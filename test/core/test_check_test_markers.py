@@ -2570,3 +2570,97 @@ def test_post_branch_join_empty_prefixes_helper_python_and_deepcopy_mock() -> No
         "test/core/test_dm.py", src_dc_mock
     )
     assert scan_m.parametrised_simulation == {}
+
+
+def test_helper_module_arg_param_shadowing_and_local_alias_snapshots() -> None:
+    """Helper -m args, shadowed test params, and local alias snapshots resolve accurately."""
+    src_mod = (
+        "import subprocess, sys, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def _invoke(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+        "def test_helper_mod():\n"
+        '    _invoke("supy")\n'
+    )
+    scan_mod = check_test_markers.scan_file_ast_guards("test/core/test_hm.py", src_mod)
+    assert scan_mod.unmarked_e2e == {"test/core/test_hm.py::test_helper_mod": ["suews"]}
+
+    src_shadow_pos = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        'cmd = ["git"]\n'
+        '@pytest.mark.parametrize("cmd", [["suews", "--help"]])\n'
+        "def test_shadow_suews(cmd):\n"
+        "    subprocess.run(cmd)\n"
+    )
+    scan_sp = check_test_markers.scan_file_ast_guards(
+        "test/core/test_sp.py", src_shadow_pos
+    )
+    assert scan_sp.unmarked_e2e == {
+        "test/core/test_sp.py::test_shadow_suews": ["suews"]
+    }
+
+    src_shadow_neg = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        'cmd = ["suews"]\n'
+        '@pytest.mark.parametrize("cmd", [["git", "--version"]])\n'
+        "def test_shadow_git(cmd):\n"
+        "    subprocess.run(cmd)\n"
+    )
+    scan_sn = check_test_markers.scan_file_ast_guards(
+        "test/core/test_sn.py", src_shadow_neg
+    )
+    assert scan_sn.unmarked_e2e == {}
+
+    src_alias = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_saved_alias():\n"
+        '    cmd = ["suews", "--help"]\n'
+        "    saved = cmd\n"
+        '    cmd = ["git", "--version"]\n'
+        "    subprocess.run(saved)\n"
+        "def test_saved_git_alias():\n"
+        '    cmd = ["git", "--version"]\n'
+        "    saved = cmd\n"
+        '    cmd = ["suews", "--help"]\n'
+        "    subprocess.run(saved)\n"
+    )
+    scan_al = check_test_markers.scan_file_ast_guards("test/core/test_al.py", src_alias)
+    assert scan_al.unmarked_e2e == {"test/core/test_al.py::test_saved_alias": ["suews"]}
+
+
+def test_inaccessible_ast_baseline_parent_reports_structured_error(
+    tmp_path: Path, capsys
+) -> None:
+    """Inaccessible --ast-baseline parent emits structured [X] without masking markers."""
+    if sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0):
+        pytest.skip("POSIX non-root directory permissions required for chmod(0o400)")
+
+    repo = _make_repo(
+        tmp_path / "repo",
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+        },
+    )
+    denied = tmp_path / "denied"
+    denied.mkdir()
+    bl = denied / "baseline.json"
+    bl.write_text('{"schema_version": 1}\n', encoding="utf-8")
+    denied.chmod(0o400)
+    try:
+        rc = check_test_markers.main([
+            "check_test_markers.py",
+            "--ast-baseline",
+            str(bl),
+            str(repo),
+        ])
+    finally:
+        denied.chmod(0o755)
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "unable to load AST baseline" in err
+    assert "test/core/test_unmarked.py" in err
+    assert err.isascii()

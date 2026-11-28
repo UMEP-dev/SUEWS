@@ -1619,6 +1619,27 @@ def _resolve_scalar_exe(expr: ast.AST, env: Mapping[str, ast.AST]) -> ast.AST | 
     return None
 
 
+def _assign_cli_binding(
+    env: dict[str, ast.AST],
+    senv: dict[str, set[str]],
+    tgts: list[str],
+    val: ast.AST,
+    resolved: set[str],
+) -> None:
+    """Record a local assignment snapshot without lazy alias drift."""
+    snap: ast.AST | None = env.get(val.id) if isinstance(val, ast.Name) else val
+    for t in tgts:
+        if resolved:
+            senv[t] = set(resolved)
+            env.pop(t, None)
+        else:
+            senv.pop(t, None)
+            if snap is not None:
+                env[t] = snap
+            else:
+                env.pop(t, None)
+
+
 def _merge_branch_envs(
     env: dict[str, ast.AST],
     senv: dict[str, set[str]],
@@ -1933,12 +1954,7 @@ class _FileAstScanner:
             tgts, val = _assign_pair(stmt)
             if val is not None and tgts:
                 resolved = self.resolve_cli(val, env, senv, seen, depth)
-                for t in tgts:
-                    env[t] = val
-                    if resolved:
-                        senv[t] = resolved
-                    else:
-                        senv.pop(t, None)
+                _assign_cli_binding(env, senv, tgts, val, resolved)
             if blocks := _child_stmt_blocks(stmt):
                 orig_env, orig_senv = dict(env), {k: set(v) for k, v in senv.items()}
                 b_envs: list[dict[str, ast.AST]] = []
@@ -2049,8 +2065,9 @@ class _FileAstScanner:
             is_py = isinstance(f0, ast.Constant) and isinstance(f0.value, str)
             if is_sys or (is_py and _PY_EXE_RE.fullmatch(_norm_base(f0.value))):
                 rest = [
-                    e.value
-                    if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                    s.value
+                    if isinstance(s := _resolve_scalar_exe(e, env), ast.Constant)
+                    and isinstance(s.value, str)
                     else None
                     for e in seq[1:]
                 ]
@@ -2188,12 +2205,7 @@ class _FileAstScanner:
             tgts, val = _assign_pair(stmt)
             if val is not None and tgts:
                 resolved = self.resolve_cli(val, env, senv)
-                for t in tgts:
-                    env[t] = val
-                    if resolved:
-                        senv[t] = resolved
-                    else:
-                        senv.pop(t, None)
+                _assign_cli_binding(env, senv, tgts, val, resolved)
             if _child_stmt_blocks(stmt):
                 cmds |= self._walk_subproc_branches(
                     stmt, env, senv, sub_mods, sub_direct, hop
@@ -2201,12 +2213,18 @@ class _FileAstScanner:
         return cmds
 
     def find_subproc_cmds(
-        self, body: list[ast.stmt], senv: Mapping[str, set[str]], hop: bool = True
+        self,
+        body: list[ast.stmt],
+        senv: Mapping[str, set[str]],
+        hop: bool = True,
+        *,
+        masked: frozenset[str] = frozenset(),
     ) -> set[str]:
         """Return SUEWS CLI commands invoked via ``subprocess`` in ``body`` (1-hop)."""
+        env = {k: v for k, v in self.mod_env.items() if k not in masked}
         return self._walk_subproc_stmts(
             body,
-            dict(self.mod_env),
+            env,
             {k: set(v) for k, v in senv.items()},
             set(self.sub_mods),
             set(self.sub_direct),
@@ -2241,16 +2259,18 @@ class _FileAstScanner:
         body: list[ast.stmt],
         count: int,
         dec_dims: list[tuple[int, dict[str, dict[str, set[int]]]]],
+        *,
+        masked: frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         """Compute per-command item weights across direct and parametrised calls."""
-        direct = self.find_subproc_cmds(body, self.fix_cmds)
+        direct = self.find_subproc_cmds(body, self.fix_cmds, masked=masked)
         cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
         no_cmd_prod: dict[str, int] = {}
         for dim, col_map in dec_dims:
             union_rows: dict[str, set[int]] = {}
             for pname, row_map in col_map.items():
                 used = self.find_subproc_cmds(
-                    body, {**self.fix_cmds, pname: set(row_map)}
+                    body, {**self.fix_cmds, pname: set(row_map)}, masked=masked
                 )
                 for cmd in used - direct:
                     union_rows.setdefault(cmd, set()).update(row_map[cmd])
@@ -2289,7 +2309,9 @@ def scan_file_ast_guards(
             scan.parametrised_simulation[nid] = n_sim
         if not has_sub_kw:
             continue
-        cmd_weights = sc.subproc_cmd_weights(fn.body, count, dec_dims)
+        cmd_weights = sc.subproc_cmd_weights(
+            fn.body, count, dec_dims, masked=frozenset(sc._param_names(fn))
+        )
         if not cmd_weights:
             continue
         if mod_e2e or ce2e or sc.has_e2e_decorator(fn.decorator_list):
@@ -2319,9 +2341,9 @@ def load_ast_guards_baseline(
         "e2e_command_caps": {},
     }
     lbl = baseline_path.as_posix()
-    if not baseline_path.exists() and not _is_link_or_junction(baseline_path):
-        return (empty, [f"AST baseline file not found: {lbl}"] if explicit else [])
     try:
+        if not baseline_path.exists() and not _is_link_or_junction(baseline_path):
+            return (empty, [f"AST baseline file not found: {lbl}"] if explicit else [])
         res = baseline_path.resolve(strict=True)
         if not explicit and not res.is_relative_to(repo_root):
             return (empty, [f"AST baseline escapes repo root: {lbl}"])

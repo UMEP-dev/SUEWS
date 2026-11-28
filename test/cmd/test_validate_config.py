@@ -1278,10 +1278,34 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
         for err in errors
         if getattr(err, "field", "").startswith("model.physics.")
     }
-    # gh#1456: STEBBS critical leaves are reported under the nested
-    # model.physics.stebbs.* path; the remaining physics params stay flat.
+    # gh#1456 + gh#2363: when STEBBS is off/omitted, only the non-STEBBS
+    # critical physics options are required; enabling STEBBS also requires the
+    # six nested model.physics.stebbs.* leaves.
     stebbs_leaf_names = set(STEBBS_PHYSICS_LEAF_RENAMES.values())
-    expected = {
+    expected_stebbs_off = {
+        f"model.physics.{name}"
+        for name in CRITICAL_PHYSICS_PARAMS
+        if name not in stebbs_leaf_names
+    }
+    assert flagged == expected_stebbs_off, (
+        f"missing fields not flagged: {expected_stebbs_off - flagged}; "
+        f"unexpected fields flagged: {flagged - expected_stebbs_off}"
+    )
+
+    payload_stebbs_on = copy.deepcopy(payload)
+    payload_stebbs_on["model"]["physics"] = {"stebbs": {"enabled": {"value": True}}}
+    config_stebbs_on = tmp_path / "missing_physics_stebbs_on.yml"
+    _write_yaml(config_stebbs_on, payload_stebbs_on)
+    is_valid_on, errors_on = validate_single_file(
+        config_stebbs_on, schema, show_details=True
+    )
+    assert not is_valid_on
+    flagged_on = {
+        getattr(err, "field", None)
+        for err in errors_on
+        if getattr(err, "field", "").startswith("model.physics.")
+    }
+    expected_stebbs_on = {
         (
             f"model.physics.stebbs.{name}"
             if name in stebbs_leaf_names
@@ -1289,9 +1313,9 @@ def test_validate_flags_missing_critical_physics_params(tmp_path: Path) -> None:
         )
         for name in CRITICAL_PHYSICS_PARAMS
     }
-    assert flagged == expected, (
-        f"missing fields not flagged: {expected - flagged}; "
-        f"unexpected fields flagged: {flagged - expected}"
+    assert flagged_on == expected_stebbs_on, (
+        f"missing fields not flagged: {expected_stebbs_on - flagged_on}; "
+        f"unexpected fields flagged: {flagged_on - expected_stebbs_on}"
     )
 
 

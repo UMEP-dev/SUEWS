@@ -16,9 +16,10 @@ Phase B assumes Phase A has completed successfully and builds upon clean YAML ou
 without duplicating parameter detection or YAML structure validation.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -51,9 +52,15 @@ from .document import (
     site_gridid as _doc_site_gridid,
     thaw_copy,
 )
+from .patch_normaliser import (
+    PatchConflict,
+    PatchConflictError,
+    detect_patch_conflicts,
+)
 from .patches import (
     PatchPlan,
     PlannedAdjustment,
+    detect_wwr_same_surface_contradictions,
     get_season,
     get_season_from_doy,
     plan_land_cover_fraction_patches,
@@ -61,15 +68,18 @@ from .patches import (
     plan_rcmethod_patches,
     plan_seasonal_patches,
     plan_setpointmethod_patches,
+    plan_soilstore_initialisation_patches,
     plan_stebbsmethod_wwr_patches,
     plan_surface_temperature_patches,
 )
 from .phase_a import forcing_date_bounds
 from .phase_b_rules import (
     SFR_FRACTION_TOL,
+    RuleEvaluationRecord,
     RulesRegistry,
     ValidationContext,
     ValidationResult,
+    compute_rule_verdict,
 )
 from .phase_b_rules.other_rules import (
     _check_surface_parameters as _rules_check_surface_parameters,
@@ -78,9 +88,11 @@ from .phase_b_rules.other_rules import (
     validate_irrigation_doy,
     validate_irrigation_parameters as _rules_validate_irrigation_parameters,
 )
-from .phase_b_rules.rules_core import rule_crash_result
+from .phase_b_rules.rules_core import _DEFAULT_RUN_VALIDATION, rule_crash_result
 from .report_schema import PhaseReport
 from .report_writer import REPORT_WRITER
+
+DEFAULT_MAX_FIX_RECHECK_ROUNDS = 5
 
 @dataclass
 class ScientificAdjustment:
@@ -110,6 +122,15 @@ class ScientificAdjustment:
     new_value: Any = None
     reason: str = ""
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
+    physics: bool = False
+    destructive: bool = False
+    rule_id: Optional[str] = None
+    fix_kind: str = "unique"
+
+    @property
+    def requires_consent(self) -> bool:
+        """Whether this adjustment changes physics or deletes/nullifies config data."""
+        return self.physics or self.destructive
 
 
 @dataclass
@@ -133,6 +154,11 @@ class ScienceSuggestion:
     severity: str = "SUGGESTION"
     path: Optional[str] = None
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
+    physics: bool = False
+    destructive: bool = False
+    rule_id: Optional[str] = None
+    fix_kind: str = "unique"
+    verdict: Optional[str] = None
 
     def __post_init__(self):
         self.severity = self.severity.upper()
@@ -141,6 +167,19 @@ class ScienceSuggestion:
             self.code = f"SCIENCE.{normalised_parameter}".upper()
         if self.path is None:
             self.path = self.parameter
+        if self.verdict is None:
+            self.verdict = compute_rule_verdict(
+                status="completed",
+                has_issue=True,
+                fix=self.fix_kind,
+                physics=self.physics,
+                destructive=self.destructive,
+            )
+
+    @property
+    def requires_consent(self) -> bool:
+        """Whether applying this suggestion requires explicit user consent."""
+        return self.physics or self.destructive
 
     def to_dict(self) -> dict:
         return {
@@ -151,6 +190,10 @@ class ScienceSuggestion:
             "message": self.message,
             "suggested_value": self.suggested_value,
             "source": self.source,
+            "verdict": self.verdict,
+            "physics": self.physics,
+            "destructive": self.destructive,
+            "rule_id": self.rule_id,
         }
 
     def to_issue(self):
@@ -171,6 +214,8 @@ class ScienceSuggestion:
             category="SCIENCE_SUGGESTION",
             suggested_value=self.suggested_value,
             applied_fix=False,
+            verdict=self.verdict,
+            rule_id=self.rule_id,
         )
 
 
@@ -189,6 +234,13 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         )
     else:
         message = f"Adjusted {parameter}: {change_summary}"
+    rule_verdict = compute_rule_verdict(
+        status="completed",
+        has_issue=True,
+        fix=adj.fix_kind,
+        physics=adj.physics,
+        destructive=adj.destructive,
+    )
     return Issue(
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
@@ -200,6 +252,8 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         category="APPLIED_FIX",
         suggested_value=adj.new_value,
         applied_fix=True,
+        verdict=rule_verdict,
+        rule_id=adj.rule_id,
     )
 
 
@@ -287,6 +341,10 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
         message=f"{adjustment.reason}. Current value: {adjustment.old_value}; suggested value: {adjustment.new_value}.",
         source=source,
         patches=adjustment.patches,
+        physics=adjustment.physics,
+        destructive=adjustment.destructive,
+        rule_id=adjustment.rule_id,
+        fix_kind=adjustment.fix_kind,
     )
 
 
@@ -710,6 +768,10 @@ def _to_scientific_adjustments(
             new_value=item.new_value,
             reason=item.reason,
             patches=item.patches,
+            physics=item.physics,
+            destructive=item.destructive,
+            rule_id=item.rule_id,
+            fix_kind=item.fix_kind,
         )
         for item in planned
     ]
@@ -795,9 +857,13 @@ def adjust_model_option_rcmethod(
 
 def adjust_model_option_setpointmethod(
     yaml_data: dict,
+    *,
+    skip_when_stebbs_off: bool = True,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Nullify unused setpoint scalars or profiles based on ``stebbs.setpoint``."""
-    plan = plan_setpointmethod_patches(yaml_data, skip_when_stebbs_off=False)
+    plan = plan_setpointmethod_patches(
+        yaml_data, skip_when_stebbs_off=skip_when_stebbs_off
+    )
     plan.apply_to_dict(yaml_data, in_place=True)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
@@ -811,6 +877,15 @@ def adjust_model_option_stebbsmethod(
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
+def adjust_soilstore_initialisation(
+    yaml_data: dict,
+) -> Tuple[dict, List[ScientificAdjustment]]:
+    """Initialise missing or zero non-water ``soilstore_id`` from ``soilstorecap``."""
+    plan = plan_soilstore_initialisation_patches(yaml_data)
+    plan.apply_to_dict(yaml_data, in_place=True)
+    return yaml_data, _to_scientific_adjustments(plan.adjustments)
+
+
 _DEFAULT_ADJUST_FUNCS = {
     "adjust_surface_temperatures": adjust_surface_temperatures,
     "adjust_land_cover_fractions": adjust_land_cover_fractions,
@@ -819,7 +894,157 @@ _DEFAULT_ADJUST_FUNCS = {
     "adjust_model_option_rcmethod": adjust_model_option_rcmethod,
     "adjust_model_option_setpointmethod": adjust_model_option_setpointmethod,
     "adjust_model_option_stebbsmethod": adjust_model_option_stebbsmethod,
+    "adjust_soilstore_initialisation": adjust_soilstore_initialisation,
 }
+
+
+def _canonical_state_fingerprint(data: Any) -> str:
+    """Return a deterministic string fingerprint for cycle/oscillation detection."""
+    return json.dumps(data, sort_keys=True, default=repr)
+
+
+def _record_or_raise_patch_conflicts(
+    conflicts: list[PatchConflict],
+    errors: Optional[List[ValidationResult]],
+) -> None:
+    if errors is None:
+        raise PatchConflictError(conflicts)
+    for conflict in conflicts:
+        path_desc = (
+            conflict.path_a
+            if conflict.path_a == conflict.path_b
+            else f"{conflict.path_a} vs {conflict.path_b}"
+        )
+        errors.append(
+            ValidationResult(
+                status="ERROR",
+                category="PATCH_CONFLICT",
+                parameter=conflict.path_a,
+                message=(
+                    f"Conflicting patches target overlapping path '{path_desc}': "
+                    f"{conflict.reason}"
+                ),
+                verdict="needs_input",
+                rule_id="patch_conflict",
+            )
+        )
+
+
+def _record_or_raise_oscillation(
+    parameter: str,
+    message: str,
+    rule_id: str,
+    errors: Optional[List[ValidationResult]],
+    *,
+    site_index: Optional[int] = None,
+    site_gridid: Optional[int] = None,
+) -> None:
+    if errors is None:
+        raise ValueError(message)
+    errors.append(
+        ValidationResult(
+            status="ERROR",
+            category="OSCILLATION",
+            parameter=parameter,
+            site_index=site_index,
+            site_gridid=site_gridid,
+            message=message,
+            verdict="needs_input",
+            rule_id=rule_id,
+        )
+    )
+
+
+def run_fix_recheck_loop(
+    yaml_data: dict,
+    planner_fn: Callable[[dict], PatchPlan],
+    *,
+    max_rounds: int = DEFAULT_MAX_FIX_RECHECK_ROUNDS,
+    errors: Optional[List[ValidationResult]] = None,
+) -> Tuple[dict, List[ScientificAdjustment]]:
+    """Apply planned patches in a bounded fix-recheck loop with conflict and oscillation guards.
+
+    Stops deterministically when:
+    - no more patches are proposed (converged);
+    - a WWR=1 vs ``same_*_wall=1`` contradiction is detected;
+    - conflicting patches target overlapping YAML paths;
+    - a post-patch state repeats a previously seen state (oscillation); or
+    - ``max_rounds`` iterations are exhausted without convergence.
+    """
+    if max_rounds < 1:
+        raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
+
+    working = thaw_copy(yaml_data)
+    current_fp = _canonical_state_fingerprint(working)
+    seen_fingerprints: set[str] = {current_fp}
+    applied_adjustments: List[ScientificAdjustment] = []
+
+    for round_idx in range(1, max_rounds + 1):
+        contradictions = detect_wwr_same_surface_contradictions(working)
+        if contradictions:
+            for site_idx, gid, msg in contradictions:
+                _record_or_raise_oscillation(
+                    "building_archetype.ratio_window_to_wall",
+                    msg,
+                    "wwr_wall_window_cleanup",
+                    errors,
+                    site_index=site_idx,
+                    site_gridid=gid,
+                )
+            return thaw_copy(yaml_data), []
+
+        plan = planner_fn(working)
+        if not plan.patches:
+            return working, applied_adjustments
+
+        conflicts = detect_patch_conflicts(plan.patches, target=working)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
+
+        next_working = plan.apply_to_dict(working, in_place=False)
+        next_fp = _canonical_state_fingerprint(next_working)
+        if next_fp == current_fp:
+            # No effective state change; treat as converged.
+            return working, applied_adjustments
+        if next_fp in seen_fingerprints:
+            _record_or_raise_oscillation(
+                "validation.fix_loop",
+                (
+                    f"Fix-recheck loop oscillated back to a previously visited "
+                    f"configuration state at round {round_idx}; aborting fix application."
+                ),
+                "fix_oscillation",
+                errors,
+            )
+            return thaw_copy(yaml_data), []
+
+        seen_fingerprints.add(next_fp)
+        current_fp = next_fp
+        working = next_working
+        applied_adjustments.extend(_to_scientific_adjustments(plan.adjustments))
+
+    # Verify whether one more round would still emit state-changing patches.
+    residual = planner_fn(working)
+    if residual.patches:
+        residual_conflicts = detect_patch_conflicts(residual.patches, target=working)
+        if residual_conflicts:
+            _record_or_raise_patch_conflicts(residual_conflicts, errors)
+            return thaw_copy(yaml_data), []
+        probe = residual.apply_to_dict(working, in_place=False)
+        if _canonical_state_fingerprint(probe) != current_fp:
+            _record_or_raise_oscillation(
+                "validation.fix_loop",
+                (
+                    f"Fix-recheck loop reached the maximum cap of {max_rounds} "
+                    "round(s) without converging; aborting fix application."
+                ),
+                "fix_round_cap",
+                errors,
+            )
+            return thaw_copy(yaml_data), []
+
+    return working, applied_adjustments
 
 
 def _plan_all_scientific_patches(
@@ -830,7 +1055,7 @@ def _plan_all_scientific_patches(
     errors: Optional[List[ValidationResult]] = None,
     apply_changes: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
-    """Run all seven Phase B planners cleanly with optional single-pass application.
+    """Run all Phase B planners cleanly with optional bounded conflict-checked application.
 
     Uses pure read-only planners (zero ``deepcopy`` in suggest mode, single copy
     in apply mode) unless a test has monkeypatched one of the ``adjust_*``
@@ -900,6 +1125,12 @@ def _plan_all_scientific_patches(
             (),
             False,
         ),
+        (
+            "adjust_soilstore_initialisation",
+            plan_soilstore_initialisation_patches,
+            (),
+            False,
+        ),
     ]
 
     # Fast pure path when no adjust_* helper was monkeypatched.
@@ -928,6 +1159,25 @@ def _plan_all_scientific_patches(
         adjustments = _to_scientific_adjustments(combined.adjustments)
         if not apply_changes:
             return None, adjustments
+
+        contradictions = detect_wwr_same_surface_contradictions(yaml_data)
+        if contradictions:
+            for site_idx, gid, msg in contradictions:
+                _record_or_raise_oscillation(
+                    "building_archetype.ratio_window_to_wall",
+                    msg,
+                    "wwr_wall_window_cleanup",
+                    errors,
+                    site_index=site_idx,
+                    site_gridid=gid,
+                )
+            return thaw_copy(yaml_data), []
+
+        conflicts = combined.detect_conflicts(target=yaml_data)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
+
         if errors is None:
             return combined.apply_to_dict(yaml_data, in_place=False), adjustments
         try:
@@ -1029,6 +1279,10 @@ def apply_science_suggestions(
         patches: List[ConfigPatch] = [
             patch for item in suggestions for patch in item.patches
         ]
+        conflicts = detect_patch_conflicts(patches, target=yaml_data)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
         applied_adjustments = [
             ScientificAdjustment(
                 parameter=item.parameter,
@@ -1038,6 +1292,10 @@ def apply_science_suggestions(
                 new_value=item.suggested_value,
                 reason=item.message,
                 patches=item.patches,
+                physics=item.physics,
+                destructive=item.destructive,
+                rule_id=item.rule_id,
+                fix_kind=item.fix_kind,
             )
             for item in suggestions
         ]
@@ -1540,6 +1798,7 @@ def run_science_check(
       the function no longer raises ``ValueError`` for that case.
     """
     science_fixes = _normalise_science_fixes(science_fixes)
+    eval_records: List[RuleEvaluationRecord] = []
     try:
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
 
@@ -1555,11 +1814,18 @@ def run_science_check(
             start_date=start_date,
             model_year=model_year,
             effective_fixes=science_fixes,
+            profile=mode,
         )
 
-        validation_results = bound_notes + RulesRegistry(
-            context=validation_context
-        ).run_validation()
+        registry = RulesRegistry(context=validation_context)
+        if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
+            rule_results = registry.run_validation()
+            eval_records = []
+        else:
+            rule_results, eval_records = registry.run_validation_with_records(
+                profile=mode
+            )
+        validation_results = bound_notes + rule_results
 
     except (ValueError, FileNotFoundError, KeyError) as e:
         # Handle initialization failures and create error report
@@ -1684,6 +1950,11 @@ def run_science_check(
         yaml_in=uptodate_yaml_file,
         yaml_out=science_yaml_file,
         text_report_path=science_report_file,
+        extra=(
+            {"rule_evaluations": [rec.to_dict() for rec in eval_records]}
+            if eval_records
+            else {}
+        ),
     )
 
     if critical_errors:

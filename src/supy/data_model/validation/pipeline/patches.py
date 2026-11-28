@@ -20,6 +20,10 @@ from datetime import datetime
 import math
 from typing import Any
 
+from ...core.type import (
+    resolve_emissions_code,
+    resolve_stebbs_shared_temp_fields,
+)
 from ..core.yaml_helpers import (
     DLSCheck,
     get_ref_or_bare,
@@ -44,8 +48,10 @@ from .document import (
     unwrap_entry,
 )
 from .patch_normaliser import (
+    PatchConflict,
     _strict_equal,
     collect_nullifiable_values,
+    detect_patch_conflicts,
     invert_patches,
     normalise_owned_patches,
 )
@@ -111,6 +117,31 @@ WALL_PARAMS_ARCHETYPE: tuple[str, ...] = (
 )
 
 
+# Fields inside ``anthropogenic_emissions.co2`` that ``suews_phys_anthro.f95``
+# still consumes for anthropogenic heat flux (QF) when ``emissions`` is 1..6
+# (CO2 fluxes disabled, QF active; #2363). Nullifying these breaks QF runs.
+_CO2_BLOCK_QF_FIELDS_1_TO_6: frozenset[str] = frozenset({
+    "emission_heat_metabolism_min",
+    "emission_heat_metabolism_max",
+    "profile_human_activity_24hr",
+    # Legacy aliases
+    "min_qf_metab",
+    "max_qf_metab",
+    "humactivity_24hr",
+})
+_CO2_BLOCK_QF_FIELDS_4_TO_6: frozenset[str] = frozenset({
+    "type_traffic_rate",
+    "traffic_rate",
+    "emission_factor_energy_vehicle",
+    "profile_traffic_24hr",
+    # Legacy aliases
+    "trafficunits",
+    "trafficrate",
+    "enef_v_jkm",
+    "traffprof_24hr",
+})
+
+
 @dataclass
 class PlannedAdjustment:
     """Adjustment metadata emitted alongside declarative :class:`ConfigPatch` items."""
@@ -122,6 +153,15 @@ class PlannedAdjustment:
     new_value: Any = None
     reason: str = ""
     patches: tuple[ConfigPatch, ...] = ()
+    physics: bool = False
+    destructive: bool = False
+    rule_id: str | None = None
+    fix_kind: str = "unique"
+
+    @property
+    def requires_consent(self) -> bool:
+        """Return True when this adjustment changes physics or nulls a whole block."""
+        return self.physics or self.destructive or self.fix_kind == "multiple"
 
 
 def _patches_equal(left: ConfigPatch, right: ConfigPatch) -> bool:
@@ -253,6 +293,10 @@ class PatchPlan:
                     new_value=adj_new,
                     reason=adj.reason,
                     patches=tuple(surviving),
+                    physics=adj.physics,
+                    destructive=adj.destructive,
+                    rule_id=adj.rule_id,
+                    fix_kind=adj.fix_kind,
                 )
             )
         return PatchPlan(
@@ -260,6 +304,12 @@ class PatchPlan:
             adjustments=norm_adjustments,
             _bound_patch_count=len(norm_patches),
         )
+
+    def detect_conflicts(
+        self, target: ConfigDocument | Mapping[str, Any] | None = None
+    ) -> list[PatchConflict]:
+        """Return any conflicting overlapping patches within this plan."""
+        return detect_patch_conflicts(self.patches, target=target)
 
     def invert(self) -> list[ConfigPatch]:
         """Return the inverse patch list that undoes this normalised plan."""
@@ -357,11 +407,16 @@ def _collect_profile_scalar_paths(
     return found
 
 
-def _collect_co2_nullifiable_paths(node: Any, prefix: str = "") -> list[str]:
+def _collect_co2_nullifiable_paths(
+    node: Any,
+    prefix: str = "",
+    *,
+    skip_keys: frozenset[str] = frozenset(),
+) -> list[str]:
     """Pure read-only twin of ``collect_nullified_paths(before, nullify_co2(before))``."""
     paths: list[str] = []
 
-    def _walk(cur: Any, cur_path: str) -> None:
+    def _walk(cur: Any, cur_path: str, is_root: bool) -> None:
         if isinstance(cur, Mapping):
             if is_ref_only(cur):
                 return
@@ -370,7 +425,7 @@ def _collect_co2_nullifiable_paths(node: Any, prefix: str = "") -> list[str]:
                     cur,
                     cur_path,
                     empty_values=(None, ""),
-                    recurse=_walk,
+                    recurse=lambda sub, p: _walk(sub, p, False),
                     paths=paths,
                 )
                 return
@@ -378,22 +433,22 @@ def _collect_co2_nullifiable_paths(node: Any, prefix: str = "") -> list[str]:
                 paths.extend(_collect_profile_scalar_paths(cur, cur_path))
                 return
             for key, val in cur.items():
-                if key == "ref":
+                if key == "ref" or (is_root and key in skip_keys):
                     continue
                 child_path = f"{cur_path}.{key}" if cur_path else str(key)
                 if isinstance(val, (Mapping, list, tuple)):
-                    _walk(val, child_path)
+                    _walk(val, child_path, False)
                 elif val not in (None, ""):
                     paths.append(child_path)
         elif isinstance(cur, (list, tuple)):
             for idx, item in enumerate(cur):
                 child_path = f"{cur_path}[{idx}]" if cur_path else f"[{idx}]"
                 if isinstance(item, (Mapping, list, tuple)):
-                    _walk(item, child_path)
+                    _walk(item, child_path, False)
                 elif item not in (None, ""):
                     paths.append(child_path)
 
-    _walk(node, prefix)
+    _walk(node, prefix, True)
     return paths
 
 
@@ -524,6 +579,8 @@ def _plan_stebbs_temperature_patches(
                         f"Set from CRU data for coordinates "
                         f"({lat:.2f}, {lng:.2f}) for month {month}"
                     ),
+                    physics=True,
+                    rule_id="initial_state_temperatures",
                 )
             )
 
@@ -547,6 +604,8 @@ def _plan_stebbs_temperature_patches(
                     old_value=str(old_val),
                     new_value=f"{diffmax_val} C",
                     reason=f"Set from CRU data for coordinates ({lat:.2f}, {lng:.2f})",
+                    physics=True,
+                    rule_id="initial_state_temperatures",
                 )
             )
 
@@ -572,6 +631,8 @@ def _plan_stebbs_temperature_patches(
                         "Set from CRU annual mean (1991-2020 normals) for "
                         f"coordinates ({lat:.2f}, {lng:.2f})"
                     ),
+                    physics=True,
+                    rule_id="initial_state_temperatures",
                 )
             )
 
@@ -612,6 +673,8 @@ def _plan_roof_wall_temperature_patches(
                             f"Set from CRU data for coordinates "
                             f"({lat:.2f}, {lng:.2f}) for month {month}"
                         ),
+                        physics=True,
+                        rule_id="initial_state_temperatures",
                     )
                 )
 
@@ -686,6 +749,8 @@ def plan_surface_temperature_patches(
                             f"Set from CRU data for coordinates "
                             f"({lat:.2f}, {lng:.2f}) for month {month}"
                         ),
+                        physics=True,
+                        rule_id="initial_state_temperatures",
                     )
                 )
 
@@ -781,6 +846,9 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                     f"Auto-corrected {max_surface}.sfr to have sum from "
                     f"{sum_check.total:.6f} to 1.0 (small floating point error)"
                 ),
+                physics=False,
+                destructive=False,
+                rule_id="land_cover_fraction_fix",
             )
         )
 
@@ -790,6 +858,8 @@ def plan_land_cover_fraction_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
 def _plan_disabled_stebbs_patches(
     plan: PatchPlan,
     sites: Any,
+    *,
+    shared_temp_fields: frozenset[str] = frozenset(),
 ) -> None:
     """Append nullification patches for disabled STEBBS blocks across sites."""
     from ...core.site import ArchetypeProperties  # noqa: PLC0415
@@ -804,7 +874,13 @@ def _plan_disabled_stebbs_patches(
             block = props.get(block_name)
             if not isinstance(block, (Mapping, list, tuple)) or not block:
                 continue
-            skip_keys = bridge_only if block_name == "building_archetype" else frozenset()
+            # Preserve STEBBS temperature fields actively consumed by EHC
+            # implicit boundaries or DyOHM deep-soil temperature (#2363).
+            skip_keys = (
+                bridge_only
+                if block_name == "building_archetype"
+                else shared_temp_fields
+            )
             nullifiable = collect_nullifiable_paths(
                 block,
                 prefix=block_name,
@@ -844,6 +920,9 @@ def _plan_disabled_stebbs_patches(
                         f"stebbsmethod switched off, nullified "
                         f"{len(nullifiable)} related parameters"
                     ),
+                    physics=False,
+                    destructive=True,
+                    rule_id="disabled_scheme_nullification",
                 )
             )
 
@@ -909,15 +988,44 @@ def _plan_site_disabled_biogenic_patches(
             old_value=bio_old,
             new_value="null",
             reason=bio_reason,
+            physics=False,
+            destructive=True,
+            rule_id="disabled_scheme_nullification",
         )
     )
+
+
+def _co2_block_qf_skip_keys(emissions_code: int | None) -> frozenset[str]:
+    """Return ``anthropogenic_emissions.co2`` keys consumed by QF for ``emissions`` 1..6.
+
+    ``suews_phys_anthro.f95`` executes QF calculations for ``emissions`` 1..6
+    even though CO2 fluxes are disabled:
+    - 1..6 read metabolic heat and human-activity profile parameters;
+    - 4..6 also read traffic rate, vehicle energy factor, traffic units, and
+      traffic profile parameters.
+    """
+    if emissions_code is None or emissions_code == 0:
+        return frozenset()
+    if emissions_code in (1, 2, 3):
+        return _CO2_BLOCK_QF_FIELDS_1_TO_6
+    if emissions_code in (4, 5, 6):
+        return _CO2_BLOCK_QF_FIELDS_1_TO_6 | _CO2_BLOCK_QF_FIELDS_4_TO_6
+    return frozenset()
 
 
 def _plan_disabled_co2_patches(
     plan: PatchPlan,
     sites: Any,
+    *,
+    emissions_code: int | None = 0,
 ) -> None:
-    """Append nullification patches for disabled CO2 and biogenic blocks."""
+    """Append nullification patches for disabled CO2 and biogenic blocks.
+
+    For ``emissions`` in ``1..6``, preserves the QF-consumed fields inside
+    ``anthropogenic_emissions.co2`` that ``suews_phys_anthro.f95`` still reads
+    (#2363).
+    """
+    co2_skip_keys = _co2_block_qf_skip_keys(emissions_code)
     for site_idx, site in enumerate(sites):
         if not isinstance(site, Mapping):
             continue
@@ -926,16 +1034,28 @@ def _plan_disabled_co2_patches(
         anth_emis = props.get("anthropogenic_emissions") or {}
         co2_block = anth_emis.get("co2") if isinstance(anth_emis, Mapping) else None
         if isinstance(co2_block, Mapping) and co2_block:
-            nullifiable = _collect_co2_nullifiable_paths(co2_block)
+            nullifiable = _collect_co2_nullifiable_paths(
+                co2_block, skip_keys=co2_skip_keys
+            )
             if not nullifiable:
-                nullifiable = collect_nullifiable_paths(co2_block)
+                nullifiable = collect_nullifiable_paths(
+                    co2_block,
+                    skip_keys=co2_skip_keys,
+                    skip_at_root_only=True,
+                )
             if nullifiable:
-                orig_values = collect_nullifiable_values(co2_block, prefix="")
+                orig_values = collect_nullifiable_values(
+                    co2_block,
+                    prefix="",
+                    skip_keys=co2_skip_keys,
+                    skip_at_root_only=True,
+                )
                 plan.patches.append(
                     ConfigPatch(
                         path=f"sites[{site_idx}].properties.anthropogenic_emissions.co2",
                         action="nullify_tree",
                         old_value=orig_values,
+                        skip_keys=tuple(co2_skip_keys),
                         had_original=True,
                         source="disabled_co2",
                     )
@@ -955,6 +1075,9 @@ def _plan_disabled_co2_patches(
                             f"emissionsmethod 0..6 (CO2 disabled), nullified "
                             f"{len(nullifiable)} related parameters"
                         ),
+                        physics=False,
+                        destructive=True,
+                        rule_id="disabled_scheme_nullification",
                     )
                 )
 
@@ -972,11 +1095,14 @@ def plan_model_dependent_nullification_patches(
     sites = _iter_sites(yaml_data)
 
     if get_stebbsmethod_value(physics) == 0:
-        _plan_disabled_stebbs_patches(plan, sites)
+        shared_temps = resolve_stebbs_shared_temp_fields(physics)
+        _plan_disabled_stebbs_patches(
+            plan, sites, shared_temp_fields=shared_temps
+        )
 
-    emissionsmethod = get_value_safe(physics, "emissions")
-    if emissionsmethod is not None and emissionsmethod in (0, 1, 2, 3, 4, 5, 6):
-        _plan_disabled_co2_patches(plan, sites)
+    emissions_code = resolve_emissions_code(physics)
+    if emissions_code is not None and emissions_code in (0, 1, 2, 3, 4, 5, 6):
+        _plan_disabled_co2_patches(plan, sites, emissions_code=emissions_code)
 
     return plan
 
@@ -1061,6 +1187,8 @@ def _plan_site_seasonal_lai_patches(
                     f"Set seasonal LAI for {season} "
                     f"(laimin={laimin}, laimax={laimax})"
                 ),
+                physics=True,
+                rule_id="seasonal_lai_albedo",
             )
         )
 
@@ -1124,6 +1252,8 @@ def _plan_site_seasonal_albedo_patches(
                     f"Set seasonal albedo for {season} on {label} "
                     "based on (alb_min, alb_max)"
                 ),
+                physics=True,
+                rule_id="seasonal_lai_albedo",
             )
         )
 
@@ -1171,18 +1301,9 @@ def _plan_site_dls_and_tz_patches(
             )
         elif s_state == "absent" and e_state == "valid" and start_dls is not None:
             dls_pairs = (("startdls", current_startdls, start_dls, "start"),)
-        elif (
-            s_state == "valid"
-            and e_state == "valid"
-            and start_dls is not None
-            and end_dls is not None
-        ):
-            # Full-pair overwrite behaviour is retained here and deferred.
-            dls_pairs = (
-                ("startdls", current_startdls, start_dls, "start"),
-                ("enddls", current_enddls, end_dls, "end"),
-            )
         else:
+            # Preserve a fully specified DST pair (valid startdls + valid enddls)
+            # as well as disabled or invalid pairs (#2348 / #2362 Stack 2 h).
             dls_pairs = ()
 
         for key, current_val, new_val, label in dls_pairs:
@@ -1206,6 +1327,8 @@ def _plan_site_dls_and_tz_patches(
                             f"Calculated DLS {label} for coordinates "
                             f"({lat:.2f}, {lng:.2f})"
                         ),
+                        physics=True,
+                        rule_id="dls_timezone_fix",
                     )
                 )
 
@@ -1231,6 +1354,8 @@ def _plan_site_dls_and_tz_patches(
                         f"Calculated timezone offset for coordinates "
                         f"({lat:.2f}, {lng:.2f})"
                     ),
+                    physics=True,
+                    rule_id="dls_timezone_fix",
                 )
             )
 
@@ -1279,6 +1404,8 @@ def plan_seasonal_patches(
                     old_value=str(current_snowalb),
                     new_value="omitted (model default applies)",
                     reason=f"Removed for {season} season (no snow expected)",
+                    physics=True,
+                    rule_id="seasonal_lai_albedo",
                 )
             )
 
@@ -1335,6 +1462,8 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                             old_value=str(old_frac),
                             new_value="0.5",
                             reason=f"capacitance == 0, set {key} to 0.5",
+                            physics=True,
+                            rule_id="rcmethod_capacity_fix",
                         )
                     )
 
@@ -1342,7 +1471,7 @@ def plan_rcmethod_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
 
 
 def plan_setpointmethod_patches(
-    yaml_data: Mapping[str, Any], *, skip_when_stebbs_off: bool = False
+    yaml_data: Mapping[str, Any], *, skip_when_stebbs_off: bool = True
 ) -> PatchPlan:
     """Plan setpoint scalar/profile cleanup patches based on ``stebbs.setpoint``."""
     plan = PatchPlan()
@@ -1384,6 +1513,8 @@ def plan_setpointmethod_patches(
                                 old_value=str(old_val),
                                 new_value="null",
                                 reason="setpoint == 2, parameter not needed",
+                                physics=True,
+                                rule_id="setpoint_cleanup",
                             )
                         )
         elif setpointmethod in (0, 1):
@@ -1420,10 +1551,165 @@ def plan_setpointmethod_patches(
                                 old_value="non-null profile entries",
                                 new_value="null",
                                 reason="setpoint == 0 or 1, profile entries not needed",
+                                physics=False,
+                                destructive=True,
+                                rule_id="setpoint_cleanup",
                             )
                         )
 
     return plan
+
+
+def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
+    """Plan physics-changing SoilstoreState initialisation patches (consent-gated).
+
+    For active non-water surfaces (``sfr > 0``) whose ``soilstorecap`` is a
+    positive finite number:
+    - If ``initial_states.<surface>.soilstore_id`` is explicitly ``None`` or
+      negative, proposes ``0.5 * soilstorecap`` (half capacity).
+    - If ``soilstore_id > soilstorecap``, proposes clamping to ``soilstorecap``.
+    """
+    plan = PatchPlan()
+    for site_idx, site in enumerate(_iter_sites(yaml_data)):
+        if not isinstance(site, Mapping):
+            continue
+        props = site.get("properties") or {}
+        land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
+        initial_states = site.get("initial_states")
+        if not isinstance(land_cover, Mapping) or not isinstance(
+            initial_states, Mapping
+        ):
+            continue
+        gid = site_gridid(site)
+
+        for surface_type in SURFACE_TYPES:
+            if surface_type == "water":
+                continue
+            surf_props = land_cover.get(surface_type)
+            surf_state = initial_states.get(surface_type)
+            if not isinstance(surf_props, Mapping) or not isinstance(
+                surf_state, Mapping
+            ):
+                continue
+            sfr = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
+            if sfr is None or sfr <= 0:
+                continue
+            if "soilstore_id" not in surf_state:
+                continue
+            cap_raw = get_ref_or_bare(surf_props, "soilstorecap")
+            if (
+                cap_raw is None
+                or isinstance(cap_raw, bool)
+                or not isinstance(cap_raw, (int, float))
+                or not math.isfinite(float(cap_raw))
+                or float(cap_raw) <= 0.0
+            ):
+                continue
+            cap = float(cap_raw)
+            cur_raw = get_ref_or_bare(surf_state, "soilstore_id")
+            if cur_raw is None:
+                target_val = round(0.5 * cap, 6)
+                reason = (
+                    f"Initialise null soilstore_id on {surface_type} to "
+                    f"50% of soilstorecap ({cap:g} mm)"
+                )
+            elif (
+                not isinstance(cur_raw, bool)
+                and isinstance(cur_raw, (int, float))
+                and math.isfinite(float(cur_raw))
+            ):
+                cur_f = float(cur_raw)
+                if cur_f < 0.0:
+                    target_val = round(0.5 * cap, 6)
+                    reason = (
+                        f"Replace negative soilstore_id ({cur_f:g}) on {surface_type} "
+                        f"with 50% of soilstorecap ({cap:g} mm)"
+                    )
+                elif cur_f > cap:
+                    target_val = cap
+                    reason = (
+                        f"Clamp soilstore_id ({cur_f:g}) on {surface_type} to "
+                        f"soilstorecap ({cap:g} mm)"
+                    )
+                else:
+                    continue
+            else:
+                continue
+
+            plan.patches.append(
+                ConfigPatch(
+                    path=f"sites[{site_idx}].initial_states.{surface_type}.soilstore_id",
+                    action="set",
+                    new_value=target_val,
+                    old_value=cur_raw,
+                    had_original=True,
+                    source="soilstore_initialisation",
+                )
+            )
+            plan.record(
+                PlannedAdjustment(
+                    parameter=f"initial_states.{surface_type}.soilstore_id",
+                    site_index=site_idx,
+                    site_gridid=gid,
+                    old_value=str(cur_raw),
+                    new_value=str(target_val),
+                    reason=reason,
+                    physics=True,
+                    destructive=False,
+                    rule_id="soilstore_initialisation",
+                )
+            )
+    return plan
+
+
+def detect_wwr_same_surface_contradictions(
+    yaml_data: Mapping[str, Any],
+) -> list[tuple[int, Any, str]]:
+    """Detect non-converging WWR=1 vs ``same_*_wall=1`` cycles before applying patches.
+
+    When STEBBS is active (``stebbs_method == 1``), a site with
+    ``ratio_window_to_wall == 1.0`` asks ``plan_stebbsmethod_wwr_patches`` to
+    nullify external wall albedo/emissivity properties, while
+    ``same_albedo_wall == 1`` or ``same_emissivity_wall == 1`` requires those
+    exact archetype properties to be non-null and equal to wall layers.
+    """
+    physics = _read_physics_mapping(yaml_data)
+    if get_stebbsmethod_value(physics) != 1:
+        return []
+    stebbs_phys = get_stebbs_block(physics)
+    same_albedo_wall = get_value_safe(stebbs_phys, "same_albedo_wall")
+    same_emissivity_wall = get_value_safe(stebbs_phys, "same_emissivity_wall")
+    if same_albedo_wall != 1 and same_emissivity_wall != 1:
+        return []
+
+    contradictions: list[tuple[int, Any, str]] = []
+    for site_idx, site in enumerate(_iter_sites(yaml_data)):
+        if not isinstance(site, Mapping):
+            continue
+        props = site.get("properties") or {}
+        bldgarc = props.get("building_archetype") if isinstance(props, Mapping) else None
+        if not isinstance(bldgarc, Mapping):
+            continue
+        wwr = read_scalar(bldgarc, "ratio_window_to_wall")
+        if wwr != 1.0:
+            continue
+        gid = site_gridid(site)
+        switches: list[str] = []
+        if same_albedo_wall == 1:
+            switches.append("same_albedo_wall=1 (requires reflectivity_wall_external)")
+        if same_emissivity_wall == 1:
+            switches.append("same_emissivity_wall=1 (requires emissivity_wall_external)")
+        contradictions.append((
+            site_idx,
+            gid,
+            (
+                "Contradictory fix cycle: ratio_window_to_wall == 1.0 nullifies "
+                "external wall archetype parameters while "
+                f"{' and '.join(switches)} requires them to be non-null. "
+                "Disable same_*_wall or set ratio_window_to_wall < 1.0."
+            ),
+        ))
+    return contradictions
 
 
 def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
@@ -1474,6 +1760,9 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 old_value=str(old_val),
                                 new_value="null",
                                 reason=reason,
+                                physics=False,
+                                destructive=True,
+                                rule_id="wwr_wall_window_cleanup",
                             )
                         )
 
@@ -1498,6 +1787,9 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
                                 old_value=str(old_val),
                                 new_value="null",
                                 reason=reason,
+                                physics=False,
+                                destructive=True,
+                                rule_id="wwr_wall_window_cleanup",
                             )
                         )
 

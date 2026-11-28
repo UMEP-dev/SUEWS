@@ -19,6 +19,7 @@ from .core.utils import (
 # Public validation engine & report schema
 from .engine import (
     ValidationEngine,
+    build_experimental_feature_issues,
     check_public_mode_restrictions,
     validate_config,
 )
@@ -31,6 +32,23 @@ from .pipeline.orchestrator import (
     setup_output_paths,
     validate_input_file,
 )
+from .pipeline.patch_normaliser import (
+    PatchConflict,
+    PatchConflictError,
+    detect_patch_conflicts,
+)
+from .pipeline.phase_b_rules import (
+    CANONICAL_BLOCKING_TABLE,
+    RuleEvaluationRecord,
+    RuleMetadata,
+    STATIC_RULE_CATALOGUE,
+    ValidationProfile,
+    blocking_for_profile,
+    build_rule_dependency_graph,
+    compute_config_verdict,
+    compute_rule_verdict,
+    resolve_rule_execution_order,
+)
 from .pipeline.report_schema import (
     Issue,
     PhaseReport,
@@ -38,13 +56,27 @@ from .pipeline.report_schema import (
 )
 
 __all__ = [
+    "CANONICAL_BLOCKING_TABLE",
     "Issue",
+    "PatchConflict",
+    "PatchConflictError",
     "PhaseReport",
+    "RuleEvaluationRecord",
+    "RuleMetadata",
+    "STATIC_RULE_CATALOGUE",
     "ValidationEngine",
+    "ValidationProfile",
     "ValidationReport",
+    "blocking_for_profile",
+    "build_experimental_feature_issues",
+    "build_rule_dependency_graph",
     "check_missing_params",
     "check_public_mode_restrictions",
+    "compute_config_verdict",
+    "compute_rule_verdict",
+    "detect_patch_conflicts",
     "logger_supy",
+    "resolve_rule_execution_order",
     "run_phase_a",
     "run_phase_b",
     "run_phase_c",

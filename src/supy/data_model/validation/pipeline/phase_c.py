@@ -22,6 +22,11 @@ from ...core.field_renames import (
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.physics_families import flatten_physics_in_config
+from ...core.type import (
+    is_ohm_active_for_storage_heat,
+    resolve_stebbs_method_code,
+    resolve_storage_heat_code,
+)
 from ..rules.hard_invariants import check_land_cover_fraction_sum
 from .document import (
     format_pydantic_loc,
@@ -99,8 +104,17 @@ def collect_critical_physics_issues(
     if not isinstance(stebbs_block, dict):
         stebbs_block = {}
 
+    sh_code = resolve_storage_heat_code(physics)
+    ohm_active = is_ohm_active_for_storage_heat(sh_code)
+    stebbs_code = resolve_stebbs_method_code(folded)
+    stebbs_active = stebbs_code != 0
+
     issues: list[Issue] = []
     for param in _CRITICAL_PHYSICS_PARAMS:
+        if param == "ohm_inc_qf" and not ohm_active:
+            continue
+        if param in _STEBBS_LEAF_NAMES and not stebbs_active:
+            continue
         if param in _STEBBS_LEAF_NAMES:
             container: dict[str, Any] = stebbs_block
             field_path = f"model.physics.stebbs.{param}"
@@ -132,6 +146,8 @@ def collect_critical_physics_issues(
                                 "Set explicitly to an appropriate non-null value - see "
                                 "documentation at https://docs.suews.io/stable"
                             ),
+                            verdict="needs_input",
+                            rule_id="critical_physics_nulls",
                         )
                     )
                 continue
@@ -158,6 +174,8 @@ def collect_critical_physics_issues(
                         "Set to appropriate non-null value - see documentation at "
                         "https://docs.suews.io/stable"
                     ),
+                    verdict="needs_input",
+                    rule_id="critical_physics_nulls",
                 )
             )
     return issues

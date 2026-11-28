@@ -23,6 +23,7 @@ target :class:`ConfigDocument` or raw mapping without mutating the target:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import datetime
 from decimal import Decimal
 from enum import Enum
@@ -1334,6 +1335,158 @@ def invert_patches(patches: Sequence[ConfigPatch]) -> list[ConfigPatch]:
     return inverse
 
 
+@dataclass(frozen=True, slots=True)
+class PatchConflict:
+    """Two patches whose target YAML paths overlap with incompatible mutations."""
+
+    path_a: str
+    path_b: str
+    patch_a: ConfigPatch
+    patch_b: ConfigPatch
+    reason: str
+
+
+class PatchConflictError(ValueError):
+    """Raised when a batch of patches contains conflicting overlapping mutations."""
+
+    def __init__(self, conflicts: Sequence[PatchConflict]) -> None:
+        self.conflicts: tuple[PatchConflict, ...] = tuple(conflicts)
+        details = "; ".join(
+            f"{c.path_a} vs {c.path_b} ({c.reason})" for c in self.conflicts
+        )
+        super().__init__(f"Conflicting configuration patches detected: {details}")
+
+
+def _nullify_skips_descendant(
+    nullify_patch: ConfigPatch,
+    nullify_tokens: tuple[PathToken, ...],
+    descendant_tokens: tuple[PathToken, ...],
+) -> bool:
+    """Return True when *nullify_patch*'s ``skip_keys`` excludes *descendant_tokens*."""
+    if not nullify_patch.skip_keys or len(descendant_tokens) <= len(nullify_tokens):
+        return False
+    first_rel = descendant_tokens[len(nullify_tokens)]
+    if _is_list_index_token(first_rel):
+        return False
+    return str(_mapping_key_from_token(first_rel)) in set(nullify_patch.skip_keys)
+
+
+def _pair_conflict_reason(
+    patch_a: ConfigPatch,
+    tokens_a: tuple[PathToken, ...],
+    patch_b: ConfigPatch,
+    tokens_b: tuple[PathToken, ...],
+) -> str | None:
+    """Return a human-readable conflict reason if *patch_a* and *patch_b* conflict."""
+    if not _tokens_overlap(tokens_a, tokens_b):
+        return None
+
+    same_path = len(tokens_a) == len(tokens_b)
+    if same_path:
+        if patch_a.action != patch_b.action:
+            return (
+                f"incompatible actions {patch_a.action!r} and {patch_b.action!r} "
+                "on the same path"
+            )
+        if patch_a.action == "set":
+            if _strict_equal(patch_a.new_value, patch_b.new_value):
+                return None
+            return (
+                f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
+                "on the same path"
+            )
+        if patch_a.action == "delete":
+            return None
+        if patch_a.action == "nullify_tree":
+            if set(patch_a.skip_keys) == set(patch_b.skip_keys):
+                return None
+            return "conflicting nullify_tree skip_keys on the same path"
+        return "conflicting actions on the same path"
+
+    # Ancestor / descendant overlap.
+    if len(tokens_a) < len(tokens_b):
+        anc_patch, anc_tokens, desc_patch, desc_tokens = (
+            patch_a,
+            tokens_a,
+            patch_b,
+            tokens_b,
+        )
+    else:
+        anc_patch, anc_tokens, desc_patch, desc_tokens = (
+            patch_b,
+            tokens_b,
+            patch_a,
+            tokens_a,
+        )
+
+    if anc_patch.action == "nullify_tree":
+        if _nullify_skips_descendant(anc_patch, anc_tokens, desc_tokens):
+            return None
+        if desc_patch.action == "set" and desc_patch.new_value is None:
+            return None
+        return (
+            f"ancestor nullify_tree overlaps descendant {desc_patch.action!r} "
+            f"with value {desc_patch.new_value!r}"
+        )
+
+    return (
+        f"ancestor {anc_patch.action!r} overlaps descendant {desc_patch.action!r}"
+    )
+
+
+def detect_patch_conflicts(
+    patches: Sequence[ConfigPatch],
+    *,
+    target: ConfigDocument | Mapping[str, Any] | None = None,
+) -> list[PatchConflict]:
+    """Detect conflicting patches targeting overlapping YAML paths before applying.
+
+    Parameters
+    ----------
+    patches : Sequence[ConfigPatch]
+        Candidate patches to check for conflicts.
+    target : ConfigDocument or Mapping, optional
+        When provided, existing container key types are resolved before
+        comparing path tokens so aliased keys (e.g. ``1`` vs ``"1"``) are
+        matched accurately.
+
+    Returns
+    -------
+    list[PatchConflict]
+        All detected conflicts in deterministic order (empty when compatible).
+    """
+    if len(patches) < 2:
+        return []
+
+    target_data = (
+        target.data if isinstance(target, ConfigDocument) else target
+    )
+    resolved: list[tuple[ConfigPatch, tuple[PathToken, ...], str]] = []
+    for patch in patches:
+        tokens = _resolve_patch_tokens(patch)
+        if target_data is not None:
+            tokens = _resolve_existing_tokens(target_data, tokens)
+        resolved.append((patch, tokens, format_path_tokens(tokens)))
+
+    conflicts: list[PatchConflict] = []
+    for idx_a in range(len(resolved)):
+        patch_a, tokens_a, path_a = resolved[idx_a]
+        for idx_b in range(idx_a + 1, len(resolved)):
+            patch_b, tokens_b, path_b = resolved[idx_b]
+            reason = _pair_conflict_reason(patch_a, tokens_a, patch_b, tokens_b)
+            if reason is not None:
+                conflicts.append(
+                    PatchConflict(
+                        path_a=path_a,
+                        path_b=path_b,
+                        patch_a=patch_a,
+                        patch_b=patch_b,
+                        reason=reason,
+                    )
+                )
+    return conflicts
+
+
 def read_original_unwrapped(
     target: ConfigDocument | Mapping[str, Any], path: str
 ) -> tuple[bool, Any]:
@@ -1347,8 +1500,11 @@ def read_original_unwrapped(
 
 __all__ = [
     "MappingKey",
+    "PatchConflict",
+    "PatchConflictError",
     "collect_nullifiable_entries",
     "collect_nullifiable_values",
+    "detect_patch_conflicts",
     "invert_patches",
     "normalise_owned_patches",
     "normalise_patches",

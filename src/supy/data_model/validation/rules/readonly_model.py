@@ -5,6 +5,17 @@ Wraps a defensive snapshot of any Pydantic ``BaseModel`` (such as
 typed attributes, ``model_fields_set``, and computed properties without being
 able to mutate the configuration or observe post-freeze mutations made by the
 caller.
+
+Threat Model
+------------
+:class:`ReadOnlyModelProxy` and :meth:`ReadOnlyModelProxy.unwrap_copy` are an
+**accidental-mutation guard for first-party SUEWS validation rules**, NOT an
+adversarial in-process CPython security sandbox. They prevent well-intentioned
+validation code from mutating a configuration in place or leaking live mutable
+containers, but they make no claim to defend against untrusted or malicious
+in-process Python code (which can bypass any Python-level wrapper via
+``ctypes``, ``gc``, ``object.__getattribute__``, module-global table inspection,
+or frame introspection).
 """
 
 from __future__ import annotations
@@ -3465,6 +3476,13 @@ class ReadOnlyModelProxy:
     are rejected explicitly with :class:`TypeError`. Backing state is held
     outside the proxy instance so private attribute access cannot leak the
     underlying mutable model.
+
+    Notes
+    -----
+    **Threat model (non-adversarial):** This proxy is an accidental-mutation
+    guard for first-party SUEWS validation rules, not an adversarial
+    in-process CPython security sandbox. Do not rely on it to isolate
+    untrusted code.
     """
 
     __slots__ = ("__weakref__",)
@@ -3563,7 +3581,15 @@ class ReadOnlyModelProxy:
         )
 
     def unwrap_copy(self) -> BaseModel:
-        """Return an independent mutable deep copy of the underlying model."""
+        """Return an independent mutable deep copy of the underlying model.
+
+        Notes
+        -----
+        Intended for trusted first-party SUEWS validation/serialisation paths
+        that need a detached copy; :class:`ReadOnlyModelProxy` and
+        :meth:`unwrap_copy` form an accidental-mutation guard rather than an
+        adversarial in-process CPython security sandbox.
+        """
         target = _PROXY_STATE[id(self)][0]
         _assert_exportable_class_attrs(target)
         return _isolate_exported_classes(_safe_snapshot_copy(target, reject_enums=True))

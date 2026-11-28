@@ -581,7 +581,11 @@ def _append_dry_run_engine_errors(
 
     from ..data_model.validation.engine import (
         ValidationEngine,
-        check_public_mode_restrictions,
+        build_experimental_feature_issues,
+    )
+    from ..data_model.validation.pipeline.report_schema import (
+        SEVERITY_ERROR,
+        SEVERITY_WARNING,
     )
 
     if pipeline != "ABC":
@@ -601,10 +605,12 @@ def _append_dry_run_engine_errors(
                 errors.append(f"Could not read YAML for extended validation: {exc}")
             return
 
-        if mode == "public":
-            for restriction in check_public_mode_restrictions(raw_data):
+        for policy_issue in build_experimental_feature_issues(
+            raw_data, mode=mode, phase=pipeline
+        ):
+            if policy_issue.severity == SEVERITY_ERROR:
                 msg = (
-                    f"{restriction} (restricted in public mode; "
+                    f"{policy_issue.message} (restricted in public mode; "
                     "use --mode dev or disable this feature)"
                 )
                 if ValidationError and ErrorCode:
@@ -612,17 +618,25 @@ def _append_dry_run_engine_errors(
                         ValidationError(
                             code=ErrorCode.VALIDATION_FAILED,
                             message=msg,
-                            field="model.physics",
+                            field=policy_issue.yaml_path or "model.physics",
                             location=str(path),
                             details={
                                 "code": "experimental_features_restricted",
-                                "issue_code": "MODE.PUBLIC.RESTRICTED_FEATURE",
+                                "issue_code": policy_issue.code,
                                 "phase": pipeline,
                             },
                         )
                     )
                 else:
                     errors.append(msg)
+            elif policy_issue.severity == SEVERITY_WARNING and warnings is not None:
+                warnings.append({
+                    "file": str(path),
+                    "message": policy_issue.message,
+                    "schema_path": policy_issue.yaml_path or "model.physics",
+                    "issue_code": policy_issue.code,
+                    "phase": pipeline,
+                })
         return
 
     engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
@@ -1025,24 +1039,32 @@ _PRELOADED_YAML_UNSET = object()
 def _experimental_features_restriction_with_data(user_yaml_file, mode):
     """Return public-mode experimental-feature violations and parsed YAML data.
 
+    Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
+    staged CLI execution enforces the exact same blocking profile gate as
+    ``ValidationEngine`` and ``--dry-run`` (Decision 35 / Decision 37).
+
     Returns
     -------
     tuple
         ``(ok, restrictions, read_error, parsed_data)`` where ``parsed_data`` is
-        the unmutated parsed YAML document in public mode (so a single CLI
+        the unmutated parsed YAML document when checked (so a single CLI
         invocation can hand it to Phase A without re-parsing the same file), or
-        ``_PRELOADED_YAML_UNSET`` when the file was not parsed.
+        ``_PRELOADED_YAML_UNSET`` when experimental features do not block in
+        *mode*.
     """
-    if mode != "public":
-        return True, [], None, _PRELOADED_YAML_UNSET  # Dev mode allows all features
+    from ..data_model.validation.engine import (
+        blocking_for_profile,
+        check_public_mode_restrictions,
+    )
+
+    if not blocking_for_profile("experimental_feature", mode):
+        return True, [], None, _PRELOADED_YAML_UNSET
 
     try:
         with open(user_yaml_file, "r", encoding="utf-8") as f:
             user_yaml_data = safe_load_yaml(f)
     except Exception as e:
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
-
-    from ..data_model.validation.engine import check_public_mode_restrictions
 
     restrictions_violated = check_public_mode_restrictions(user_yaml_data)
     if restrictions_violated:
@@ -1435,22 +1457,13 @@ def _execute_pipeline(
                 data={"file": str(user_yaml_file)},
             )
         if continue_on_error:
-            from ..data_model.validation.pipeline.report_schema import (
-                SEVERITY_ERROR,
-                Issue,
+            from ..data_model.validation.engine import (
+                build_experimental_feature_issues,
             )
 
-            policy_issues = [
-                Issue(
-                    phase=pipeline[0],
-                    severity=SEVERITY_ERROR,
-                    code="MODE.PUBLIC.RESTRICTED_FEATURE",
-                    message=msg,
-                    yaml_path="model.physics",
-                    category="POLICY",
-                )
-                for msg in restrictions_violated
-            ]
+            policy_issues = build_experimental_feature_issues(
+                preloaded_user_data, mode=mode, phase=pipeline[0]
+            )
         else:
             if out_format == "json":
                 return _emit_pipeline_startup_error(

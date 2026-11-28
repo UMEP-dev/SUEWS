@@ -784,13 +784,17 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
 ) -> None:
     """Omitted required physics switches fail consistently across mapping, SUEWSConfig, pipeline C, and CLI dry-run."""
     data = _load_sample_dict()
+    mode = "public"
     if omit_kind == "top_level":
         del data["model"]["physics"]["stability"]
     else:
+        # Under #2363, STEBBS switches are required when STEBBS is enabled.
+        data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
         del data["model"]["physics"]["stebbs"]["capacitance"]
+        mode = "dev"
 
     # 1. Pipeline C Python API rejects missing switch on raw mapping.
-    c_map_report = validate_config(data, pipeline="C", forcing="off")
+    c_map_report = validate_config(data, pipeline="C", mode=mode, forcing="off")
     assert not c_map_report.is_valid
     assert any(
         expected_path in (issue.yaml_path or "") for issue in c_map_report.errors
@@ -798,8 +802,8 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
 
     # 2. Equivalent SUEWSConfig preserves omission provenance across ABC and C.
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    abc_cfg_report = validate_config(cfg, pipeline="ABC", forcing="off")
-    c_cfg_report = validate_config(cfg, pipeline="C", forcing="off")
+    abc_cfg_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
+    c_cfg_report = validate_config(cfg, pipeline="C", mode=mode, forcing="off")
     assert not abc_cfg_report.is_valid
     assert any(
         expected_path in (issue.yaml_path or "") for issue in abc_cfg_report.errors
@@ -817,14 +821,14 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
         cfg.model.physics.stability = 3
     else:
         cfg.model.physics.stebbs.capacitance = RefValue(RCMethod.DEFAULT)
-    repaired_report = validate_config(cfg, pipeline="ABC", forcing="off")
+    repaired_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
     assert repaired_report.is_valid, repaired_report.errors
 
     # 4. CLI -p C --dry-run agrees on the same omitted switch.
     yaml_path = _write_yaml(tmp_path / f"omit_{omit_kind}.yml", data)
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "C", "--dry-run", "--format", "json", str(yaml_path)],
+        ["-p", "C", "--mode", mode, "--dry-run", "--format", "json", str(yaml_path)],
     )
     assert cli_res.exit_code == 1, cli_res.output
     cli_env = json.loads(cli_res.stdout)
@@ -902,18 +906,23 @@ def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
 
 
 def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
-    """Assigning required leaves on a default-created stebbs child makes SUEWSConfig valid."""
+    """Assigning required leaves on an enabled stebbs child makes SUEWSConfig valid."""
     sample = _load_sample_dict()
     orig = SUEWSConfig.from_dict(copy.deepcopy(sample))
 
+    # With STEBBS disabled (omitted), STEBBS leaves are inactive and accepted (#2363).
+    data_off = copy.deepcopy(sample)
+    del data_off["model"]["physics"]["stebbs"]
+    cfg_off = SUEWSConfig.from_dict(copy.deepcopy(data_off))
+    assert validate_config(cfg_off, pipeline="C", forcing="off").is_valid
+
+    # With STEBBS enabled, omitted required leaves are rejected until explicitly assigned.
     data = copy.deepcopy(sample)
-    del data["model"]["physics"]["stebbs"]
+    data["model"]["physics"]["stebbs"] = {"enabled": {"value": True}}
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
+    assert not validate_config(cfg, pipeline="C", mode="dev", forcing="off").is_valid
 
-    # Omitted stebbs block is initially rejected by both ABC and C.
-    assert not validate_config(cfg, pipeline="C", forcing="off").is_valid
-
-    # Explicitly setting all six required switches on the default child repairs it.
+    # Explicitly setting all six required switches on the enabled child repairs it.
     for leaf in (
         "capacitance",
         "setpoint",
@@ -928,8 +937,8 @@ def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
             copy.deepcopy(getattr(orig.model.physics.stebbs, leaf)),
         )
 
-    repaired_c = validate_config(cfg, pipeline="C", forcing="off")
-    repaired_abc = validate_config(cfg, pipeline="ABC", forcing="off")
+    repaired_c = validate_config(cfg, pipeline="C", mode="dev", forcing="off")
+    repaired_abc = validate_config(cfg, pipeline="ABC", mode="dev", forcing="off")
     assert repaired_c.is_valid, repaired_c.errors
     assert repaired_abc.is_valid, repaired_abc.errors
 

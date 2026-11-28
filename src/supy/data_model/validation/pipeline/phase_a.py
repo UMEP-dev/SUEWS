@@ -17,7 +17,30 @@ from ...core.field_renames import (
     normalise_vertical_layer_optical_keys_in_raw_config,
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
-from ...core.type import NULL_REJECTED_FIELDS
+from ...core.type import (
+    NULL_REJECTED_FIELDS,
+    is_biogenic_co2_active,
+    is_lambda_c_active,
+    is_narp_trans_site_active,
+    is_ohm_active_for_storage_heat,
+    is_roughness_in_active,
+    is_spartacus_active_for_net_radiation,
+    is_vertical_layers_active,
+    resolve_ehc_coupling_code,
+    resolve_emissions_code,
+    resolve_net_radiation_code,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
+    resolve_snow_use_code,
+    resolve_soil_moisture_code,
+    resolve_stebbs_method_code,
+    resolve_stebbs_shared_temp_fields,
+    resolve_storage_heat_code,
+    site_any_veg_active,
+    site_non_water_active,
+    site_rsl_may_run,
+    site_runoff_to_water_active,
+)
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
@@ -859,6 +882,170 @@ def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -
     return _undeclared_schema_paths(user_data, SUEWSConfig, "")
 
 
+_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
+    {
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+    }
+)
+_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
+    {
+        "alpha_bio_co2",
+        "beta_bio_co2",
+        "beta_enh_bio_co2",
+        "alpha_enh_bio_co2",
+        "resp_a",
+        "resp_b",
+        "min_res_bio_co2",
+        "theta_bio_co2",
+    }
+)
+_OHM_SURFACE_FIELDS = frozenset({"ohm_coef", "ohm_threshsw", "ohm_threshwd"})
+_SITE_INDEX_RE = re.compile(r"^sites\[(\d+)\](?:\.|$)")
+
+
+def _resolve_phase_a_physics_context(user_data: object) -> dict:
+    """Resolve scheme-activity flags from ``model.physics`` for Phase A gating."""
+    physics = (
+        user_data.get("model", {}).get("physics")
+        if isinstance(user_data, dict) and isinstance(user_data.get("model"), dict)
+        else None
+    )
+    if not isinstance(physics, dict):
+        physics = {}
+    sh_code = resolve_storage_heat_code(physics)
+    ehc_coupling_code = resolve_ehc_coupling_code(physics)
+    nrad_code = resolve_net_radiation_code(physics)
+    em_code = resolve_emissions_code(physics)
+    mom_code = resolve_roughness_mom_code(physics)
+    rsl_code = resolve_rsl_code(physics)
+    snow_code = resolve_snow_use_code(physics.get("snow_use"))
+    smd_code = resolve_soil_moisture_code(physics.get("soil_moisture"))
+    stebbs_code = resolve_stebbs_method_code(physics)
+    shared_stebbs_temps = resolve_stebbs_shared_temp_fields(physics)
+    sites = user_data.get("sites") if isinstance(user_data, dict) else None
+    return {
+        "physics": physics,
+        "sh_code": sh_code,
+        "ehc_coupling_code": ehc_coupling_code,
+        "nrad_code": nrad_code,
+        "em_code": em_code,
+        "mom_code": mom_code,
+        "rsl_code": rsl_code,
+        "snow_code": snow_code,
+        "smd_code": smd_code,
+        "stebbs_code": stebbs_code,
+        "shared_stebbs_temps": shared_stebbs_temps,
+        "ohm_active": is_ohm_active_for_storage_heat(sh_code),
+        "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
+        "vl_active": is_vertical_layers_active(sh_code, nrad_code),
+        "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
+        "lambda_c_active": is_lambda_c_active(sh_code),
+        "bioco2_active": is_biogenic_co2_active(em_code),
+        "narp_active": is_narp_trans_site_active(nrad_code),
+        "sites": sites if isinstance(sites, list) else [],
+    }
+
+
+def _site_land_cover_for_path(full_path: str, ctx: dict) -> dict | None:
+    """Return the site's ``properties.land_cover`` dict for a ``sites[i]...`` path."""
+    match = _SITE_INDEX_RE.match(full_path)
+    if not match:
+        return None
+    idx = int(match.group(1))
+    sites = ctx["sites"]
+    if not (0 <= idx < len(sites)):
+        return None
+    site = sites[idx]
+    if not isinstance(site, dict):
+        return None
+    props = site.get("properties")
+    if not isinstance(props, dict):
+        return None
+    lc = props.get("land_cover")
+    return lc if isinstance(lc, dict) else None
+
+
+def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bool:
+    """Return True when *full_path* belongs to an inactive physical scheme (gh#2363)."""
+    if full_path == "model.physics.ohm_inc_qf":
+        return not ctx["ohm_active"]
+    if full_path == "model.physics.stebbs" or full_path.startswith(
+        "model.physics.stebbs."
+    ):
+        return ctx["stebbs_code"] == 0
+    if full_path == "model.physics.ehc_surface_coupling":
+        return ctx["sh_code"] is not None and ctx["sh_code"] != 5
+    if full_path.startswith("model.physics.") and field_name in _EHC_IMPLICIT_PHYSICS_FIELDS:
+        return (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
+            ctx["ehc_coupling_code"] == 0
+        )
+
+    # Site-level blocks and scalars
+    if ".properties." in full_path or ".initial_states." in full_path:
+        if field_name == "spartacus" and not ctx["spartacus_active"]:
+            return True
+        if field_name == "vertical_layers" and not ctx["vl_active"]:
+            return True
+        if ".initial_states." in full_path and field_name in ("roofs", "walls"):
+            return not ctx["vl_active"]
+        if field_name == "snow" and ctx["snow_code"] == 0:
+            return True
+        if field_name == "snow_profile_24hr" and ctx["snow_code"] is not None and ctx["snow_code"] != 2:
+            return True
+        if field_name == "building_archetype" and ctx["stebbs_code"] == 0:
+            return True
+        if field_name == "stebbs" and ".properties." in full_path:
+            return ctx["stebbs_code"] == 0 and not ctx["shared_stebbs_temps"]
+        if ".properties.stebbs." in full_path and ctx["stebbs_code"] == 0:
+            return field_name not in ctx["shared_stebbs_temps"]
+        if field_name == "soil_observation" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+            return True
+        if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
+            return ctx["em_code"] == 0
+        if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
+            return True
+        if field_name == "narp_trans_site" and not ctx["narp_active"]:
+            return True
+        if field_name == "lambda_c" and not ctx["lambda_c_active"]:
+            return True
+        if field_name in ("pipecapacity", "runofftowater", "n_buildings", "h_std"):
+            lc = _site_land_cover_for_path(full_path, ctx)
+            if lc is not None:
+                if field_name == "pipecapacity" and not site_non_water_active(lc):
+                    return True
+                if field_name == "runofftowater" and not site_runoff_to_water_active(lc):
+                    return True
+                if field_name in ("n_buildings", "h_std") and not site_rsl_may_run(
+                    ctx["rsl_code"], lc
+                ):
+                    return True
+        if ".land_cover." in full_path:
+            if field_name == "soil_field_capacity" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                return True
+            if field_name == "snowpacklimit" and ctx["snow_code"] == 0:
+                return True
+            if field_name in _OHM_SURFACE_FIELDS and not ctx["ohm_active"]:
+                return True
+            if field_name in _BIOGENIC_CO2_SURFACE_FIELDS and not ctx["bioco2_active"]:
+                return True
+            if field_name == "thermal_layers":
+                sh_code = ctx["sh_code"]
+                if (
+                    sh_code is not None
+                    and sh_code not in (5, 6, 7, 8)
+                    and not ctx["spartacus_active"]
+                ):
+                    return True
+            if field_name == "lai" and not site_any_veg_active(
+                _site_land_cover_for_path(full_path, ctx)
+            ):
+                return True
+    return False
+
+
 def find_missing_parameters_from_schema(
     user_data, *, _normalised: bool = False
 ) -> list:
@@ -866,7 +1053,8 @@ def find_missing_parameters_from_schema(
 
     Replaces template-diffing against ``sample_config.yml`` with direct Pydantic
     schema introspection so Phase A never relies on the sample fixture as a
-    schema oracle.
+    schema oracle. Inactive physical-scheme parameters are skipped across all
+    profiles (gh#2363).
     """
     from ...core.config import SUEWSConfig
     from ..required_fields import WATER_DISTRIBUTION_REQUIRED
@@ -883,6 +1071,7 @@ def find_missing_parameters_from_schema(
             ("sites", None, False),
         ]
 
+    physics_ctx = _resolve_phase_a_physics_context(user_data)
     missing: list = []
 
     def _walk(node: dict, model_cls, path: str) -> None:
@@ -896,6 +1085,8 @@ def find_missing_parameters_from_schema(
                 continue
             full_path = f"{path}.{field_name}" if path else field_name
             if _is_default_backed_control_path(full_path):
+                continue
+            if _is_phase_a_field_inactive(full_path, field_name, physics_ctx):
                 continue
             is_physics = is_physics_option(full_path)
             if not is_physics and (
@@ -1097,7 +1288,12 @@ def _has_placeholder_leaves(value: object) -> bool:
 
 
 def find_missing_parameters(
-    user_data, standard_data, current_path="", *, _normalised: bool = False
+    user_data,
+    standard_data,
+    current_path="",
+    *,
+    _normalised: bool = False,
+    _physics_ctx: dict | None = None,
 ):
     missing_params = []
     if current_path == "" and not _normalised:
@@ -1105,12 +1301,20 @@ def find_missing_parameters(
         standard_data, _ = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
+    if current_path == "" and _physics_ctx is None and isinstance(user_data, dict):
+        model_node = user_data.get("model")
+        if isinstance(model_node, dict) and isinstance(model_node.get("physics"), dict):
+            _physics_ctx = _resolve_phase_a_physics_context(user_data)
 
     if isinstance(standard_data, dict):
         user_dict = user_data if isinstance(user_data, dict) else {}
         for key, standard_value in standard_data.items():
             full_path = f"{current_path}.{key}" if current_path else key
             if _is_default_backed_control_path(full_path):
+                continue
+            if _physics_ctx is not None and _is_phase_a_field_inactive(
+                full_path, key, _physics_ctx
+            ):
                 continue
             is_physics = is_physics_option(full_path)
             # Omitting a defaulted null-rejecting field gives its model default,
@@ -1136,26 +1340,34 @@ def find_missing_parameters(
                 ):
                     continue
                 nested_missing = find_missing_parameters(
-                    user_dict[key], standard_value, full_path
+                    user_dict[key],
+                    standard_value,
+                    full_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
             elif isinstance(standard_value, list) and isinstance(
                 user_dict.get(key), list
             ):
                 nested_missing = find_missing_parameters_in_lists(
-                    user_dict[key], standard_value, full_path
+                    user_dict[key],
+                    standard_value,
+                    full_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
     elif isinstance(standard_data, list):
         user_list = user_data if isinstance(user_data, list) else []
         nested_missing = find_missing_parameters_in_lists(
-            user_list, standard_data, current_path
+            user_list, standard_data, current_path, _physics_ctx=_physics_ctx
         )
         missing_params.extend(nested_missing)
     return missing_params
 
 
-def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
+def find_missing_parameters_in_lists(
+    user_list, standard_list, current_path="", *, _physics_ctx: dict | None = None
+):
     missing_params = []
 
     # Arrays whose length follows the user's nlayer: compare only elements
@@ -1166,7 +1378,10 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
                 item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
                 user_item = user_list[i]
                 nested_missing = find_missing_parameters(
-                    user_item, standard_item, item_path
+                    user_item,
+                    standard_item,
+                    item_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
         return missing_params
@@ -1177,7 +1392,7 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
         if i < len(user_list):
             user_item = user_list[i]
             nested_missing = find_missing_parameters(
-                user_item, standard_item, item_path
+                user_item, standard_item, item_path, _physics_ctx=_physics_ctx
             )
             missing_params.extend(nested_missing)
         else:
@@ -1195,7 +1410,9 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
             break
         item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
         missing_params.extend(
-            find_missing_parameters(user_list[i], standard_item, item_path)
+            find_missing_parameters(
+                user_list[i], standard_item, item_path, _physics_ctx=_physics_ctx
+            )
         )
     return missing_params
 

@@ -1407,16 +1407,13 @@ def test_plan_seasonal_patches_half_dst_and_full_pair_behaviour() -> None:
     assert applied_e["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == 295
     assert applied_e["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == {"value": calc_start}
 
-    # 3. Full pair retains existing overwrite behaviour (deferred to h).
+    # 3. Full pair is preserved by the seasonal planner (Stack 2 h).
     both = _make_site_cfg(51.5, -0.1, 0, {"startdls": 90, "enddls": 295})
     plan_both = plan_seasonal_patches(both, "2012-01-01", 2012)
-    assert [a.parameter for a in plan_both.adjustments] == [
-        "anthropogenic_emissions.startdls",
-        "anthropogenic_emissions.enddls",
-    ]
+    assert [a.parameter for a in plan_both.adjustments] == []
     applied_both = ConfigDocument.from_dict(both, normalise=False).apply_patches(plan_both.patches).data
-    assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == calc_start
-    assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == calc_end
+    assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == 90
+    assert applied_both["sites"][0]["properties"]["anthropogenic_emissions"]["enddls"] == 295
 
     # 4. Site without DST emits no DLS patch.
     no_dst = _make_site_cfg(1.35, 103.82, 8, {"startdls": 90, "enddls": None})

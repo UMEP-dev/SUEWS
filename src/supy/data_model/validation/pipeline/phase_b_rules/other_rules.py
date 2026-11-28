@@ -3,6 +3,16 @@ from .rules_core import (
     ValidationResult,
 )
 from ..document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ....core.type import (
+    is_biogenic_co2_active,
+    is_ohm_active_for_storage_heat,
+    is_spartacus_active_for_net_radiation,
+    resolve_emissions_code,
+    resolve_net_radiation_code,
+    resolve_snow_use_code,
+    resolve_soil_moisture_code,
+    resolve_storage_heat_code,
+)
 from ...core.yaml_helpers import (
     DLSCheck,
     DSTSchedule,
@@ -40,13 +50,100 @@ def _is_spartacus_enabled(yaml_data: Mapping) -> bool:
     return TypedConfigView.from_mapping(yaml_data).physics.is_spartacus_enabled
 
 
-def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[str]:
-    """Check for missing or empty parameters in a surface configuration mapping."""
+_OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "ohm_coef",
+    "ohm_threshsw",
+    "ohm_threshwd",
+})
+_SNOW_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "snowpacklimit",
+    "snowpack_limit",
+})
+_SOIL_OBS_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "soil_field_capacity",
+})
+_THERMAL_STORAGE_METHODS: frozenset[int] = frozenset({5, 6, 7, 8})
+_BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
+    "alpha_bioco2",
+    "alpha_bio_co2",
+    "alpha_enh_bioco2",
+    "beta_bioco2",
+    "beta_bio_co2",
+    "beta_enh_bioco2",
+    "min_res_bioco2",
+    "theta_bioco2",
+    "theta_bio_co2",
+    "resp_a",
+    "resp_b",
+})
+_BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
+
+
+def _inactive_surface_skip_keys(
+    physics: Mapping | None, surface_type: str
+) -> frozenset[str]:
+    """Return surface-level keys whose owning physical scheme is inactive (#2363)."""
+    skip: set[str] = set()
+    if surface_type == "water":
+        skip.add("waterdist")
+    if not isinstance(physics, Mapping) or not physics:
+        return frozenset(skip)
+
+    sh_code = resolve_storage_heat_code(physics)
+    nrad_code = resolve_net_radiation_code(physics)
+    if not is_ohm_active_for_storage_heat(sh_code):
+        skip.update(_OHM_SURFACE_FIELDS)
+    if (
+        sh_code is not None
+        and sh_code not in _THERMAL_STORAGE_METHODS
+        and not is_spartacus_active_for_net_radiation(nrad_code)
+    ):
+        skip.add("thermal_layers")
+
+    snow_raw = get_value_safe(physics, "snow_use")
+    if snow_raw is not None:
+        snow_code = resolve_snow_use_code(snow_raw)
+        if snow_code == 0:
+            skip.update(_SNOW_SURFACE_FIELDS)
+    elif "snow_use" not in physics and "snowuse" not in physics:
+        # Default snow_use is 0 (disabled).
+        skip.update(_SNOW_SURFACE_FIELDS)
+
+    smd_raw = get_value_safe(physics, "soil_moisture")
+    if smd_raw is not None:
+        smd_code = resolve_soil_moisture_code(smd_raw)
+        if smd_code is not None and smd_code != 1:
+            skip.update(_SOIL_OBS_SURFACE_FIELDS)
+    elif "soil_moisture" not in physics and "smdmethod" not in physics:
+        skip.update(_SOIL_OBS_SURFACE_FIELDS)
+
+    em_code = resolve_emissions_code(physics)
+    if surface_type in _BIOGENIC_SURFACE_TYPES and not is_biogenic_co2_active(em_code):
+        skip.update(_BIOGENIC_CO2_LEAF_FIELDS)
+
+    return frozenset(skip)
+
+
+def _check_surface_parameters(
+    surface_props: dict,
+    surface_type: str,
+    *,
+    physics: Mapping | None = None,
+) -> List[str]:
+    """Check for missing or empty parameters in a surface configuration mapping.
+
+    When *physics* is provided, fields owned by inactive physical schemes
+    (OHM under observed/EHC storage heat, ``thermal_layers`` outside
+    EHC/DyOHM, ``snowpacklimit`` when snow is off, ``soil_field_capacity``
+    when soil moisture is modelled, and biogenic CO2 when CO2 is disabled)
+    are skipped per #2363.
+    """
     missing_params = []
+    skip_keys = _inactive_surface_skip_keys(physics, surface_type)
 
     def _check_recursively(props: Mapping, path: str = ""):
         for key, value in props.items():
-            if key == "sfr":
+            if key == "sfr" or key in skip_keys:
                 continue
 
             current_path = f"{path}.{key}" if path else key
@@ -73,7 +170,18 @@ def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[st
 
 
 
-@RulesRegistry.add_rule("land_cover")
+@RulesRegistry.add_rule(
+    "land_cover",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="unique",
+    physics=False,
+    destructive=False,
+    reads=("model.physics", "sites.properties.land_cover", "sites.properties.vertical_layers"),
+    depends_on=("physics_params",),
+    when_description="always",
+    level="config_runnable",
+)
 def validate_land_cover_consistency(context) -> List[ValidationResult]:
     """
     Validate land cover fractions and associated parameters for each site.
@@ -204,39 +312,26 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
             results.extend(
                 ValidationResult.from_advisory(f)
                 for f in check_spartacus_lowest_layer_advisories(
-                    site, sfr_tol=SFR_FRACTION_TOL
+                    site, sfr_tol=SFR_FRACTION_TOL, spartacus_active=spartacus_enabled
                 )
             )
 
-        biogenic_params = {
-            "alpha_bioco2",
-            "alpha_bio_co2",
-            "alpha_enh_bioco2",
-            "beta_bioco2",
-            "beta_bio_co2",
-            "beta_enh_bioco2",
-            "min_res_bioco2",
-            "theta_bioco2",
-            "theta_bio_co2",
-            "resp_a",
-            "resp_b",
-        }
-        biogenic_surfaces = {"dectr", "evetr", "grass"}
+        physics_raw = view.physics.raw
+        em_code = resolve_emissions_code(physics_raw)
+        biogenic_disabled = not is_biogenic_co2_active(em_code)
 
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
                 surface_props = land_cover[surface_type]
-                missing_params = _check_surface_parameters(surface_props, surface_type)
+                missing_params = _check_surface_parameters(
+                    surface_props, surface_type, physics=physics_raw
+                )
 
-                if (
-                    emissionsmethod is not None
-                    and emissionsmethod in [0, 1, 2, 3, 4, 5, 6]
-                    and surface_type in biogenic_surfaces
-                ):
+                if biogenic_disabled and surface_type in _BIOGENIC_SURFACE_TYPES:
                     missing_params = [
                         p
                         for p in missing_params
-                        if p.split(".")[-1] not in biogenic_params
+                        if p.split(".")[-1] not in _BIOGENIC_CO2_LEAF_FIELDS
                     ]
 
                 for param_name in missing_params:
@@ -458,7 +553,21 @@ def _half_configured_dls_result(
     )
 
 
-@RulesRegistry.add_rule("geographic")
+@RulesRegistry.add_rule(
+    "geographic",
+    category="GEOGRAPHY",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.control.start_time",
+        "sites.properties.lat",
+        "sites.properties.lng",
+        "sites.properties.timezone",
+        "sites.properties.anthropogenic_emissions",
+    ),
+    when_description="always",
+    level="config_runnable",
+)
 def validate_geographic_parameters(context) -> List[ValidationResult]:
     """
     Validate geographic coordinates and related location parameters for each site.
@@ -746,7 +855,16 @@ def validate_irrigation_doy(
     return [ValidationResult.from_advisory(f) for f in findings]
 
 
-@RulesRegistry.add_rule("irrigation")
+@RulesRegistry.add_rule(
+    "irrigation",
+    category="IRRIGATION",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.water_use", "sites.properties.irrigation", "sites.properties.lat"),
+    depends_on=("geographic",),
+    when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
+    level="config_runnable",
+)
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
     """Validate irrigation DOY parameters for sites with active modelled irrigation."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -776,7 +894,16 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     return results
 
 
-@RulesRegistry.add_rule("veg_albedo")
+@RulesRegistry.add_rule(
+    "veg_albedo",
+    category="SEASONAL",
+    blocking_class="advisory",
+    fix="none",
+    reads=("sites.properties.land_cover", "sites.initial_states"),
+    depends_on=("land_cover",),
+    when_description="active vegetated surfaces (sfr > 0)",
+    level="config_runnable",
+)
 def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
     """Report when vegetated surfaces have null alb_id."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(

@@ -1512,29 +1512,100 @@ def _cli_from_str(text: str) -> set[str]:
     return _py_mod_cmd(list(parts[1:])) if _PY_EXE_RE.fullmatch(fb) else set()
 
 
+def _bind_call_args(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef, call: ast.Call
+) -> tuple[dict[str, ast.AST], dict[str, ast.AST]]:
+    """Bind call args and parameter defaults into ``(explicit, defaults)``."""
+    pos = [*fn.args.posonlyargs, *fn.args.args]
+    pad = len(pos) - len(fn.args.defaults)
+    defaults: dict[str, ast.AST] = {
+        p.arg: d for p, d in zip(pos[pad:], fn.args.defaults) if d is not None
+    }
+    for p, d in zip(fn.args.kwonlyargs, fn.args.kw_defaults):
+        if d is not None:
+            defaults[p.arg] = d
+    explicit: dict[str, ast.AST] = {p.arg: v for p, v in zip(pos, call.args)}
+    kw_names = {p.arg for p in (*fn.args.args, *fn.args.kwonlyargs)}
+    for k in call.keywords:
+        if k.arg in kw_names:
+            explicit[k.arg] = k.value
+    return (explicit, {k: v for k, v in defaults.items() if k not in explicit})
+
+
+def _collect_imports(stmts: list[ast.stmt]) -> tuple[set[str], set[str], set[str]]:
+    """Return ``(sub_mods, sub_direct, async_mods)`` from imports in ``stmts``."""
+    sub_mods, sub_direct, async_mods = set(), set(), set()
+    for n in _body_nodes(stmts):
+        if isinstance(n, ast.Import):
+            for a in n.names:
+                if a.name == "subprocess":
+                    sub_mods.add(a.asname or "subprocess")
+                elif a.name == "asyncio":
+                    async_mods.add(a.asname or "asyncio")
+        elif isinstance(n, ast.ImportFrom) and n.module == "subprocess":
+            sub_direct.update(
+                a.asname or a.name for a in n.names if a.name in _SUBPROC_CALLS
+            )
+    return (sub_mods, sub_direct, async_mods)
+
+
+def _param_col_counts(names: list[str], elts: list[ast.expr]) -> list[dict[str, int]]:
+    """Count per-column SUEWS CLI command occurrences across parametrize rows."""
+    col_counts: list[dict[str, int]] = [{} for _ in names]
+    for el in elts:
+        if isinstance(el, ast.Call) and _is_pytest_param_call(el):
+            cols = list(el.args)
+        elif len(names) == 1:
+            cols = [el]
+        elif isinstance(el, (ast.List, ast.Tuple)):
+            cols = list(el.elts)
+        else:
+            continue
+        for idx, val in enumerate(cols[: len(names)]):
+            row_cmds = {
+                b
+                for s in _lit_strings(val)
+                if (b := _norm_base(s)) in SUEWS_CLI_COMMANDS
+            }
+            for cmd in row_cmds:
+                col_counts[idx][cmd] = col_counts[idx].get(cmd, 0) + 1
+    return col_counts
+
+
+def _helper_sim_sets(
+    h: ast.FunctionDef | ast.AsyncFunctionDef,
+    call: ast.Call,
+    sims: set[str],
+    non_sim: set[str],
+) -> tuple[frozenset[str], frozenset[str]]:
+    """Classify bound helper parameters into ``(sim_params, non_sim_params)``."""
+    explicit, defaults = _bind_call_args(h, call)
+    hs: set[str] = set()
+    h_non: set[str] = set()
+    for pname, v in (*explicit.items(), *defaults.items()):
+        is_exp = pname in explicit
+        if _is_sim_expr(v, sims if is_exp else set(), non_sim if is_exp else set()):
+            hs.add(pname)
+        elif (is_exp and isinstance(v, ast.Name) and v.id in non_sim) or (
+            isinstance(v, ast.Call)
+            and getattr(v.func, "id", getattr(v.func, "attr", "")) in _NON_SIM_CTORS
+        ):
+            h_non.add(pname)
+    return (frozenset(hs), frozenset(h_non))
+
+
 class _FileAstScanner:
     """Syntactic single-module scanner for ``parametrised_simulation`` and ``e2e``."""
 
     def __init__(self, tree: ast.Module) -> None:
         self.tree = tree
-        self.sub_mods: set[str] = set()
-        self.sub_direct: set[str] = set()
-        self.non_sim_mods: set[str] = set()
+        self.sub_mods, self.sub_direct, async_mods = _collect_imports(tree.body)
+        self.non_sim_mods = self.sub_mods | async_mods
         self.mod_env: dict[str, ast.AST] = {}
         self.helpers: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         fixtures: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         for s in tree.body:
-            if isinstance(s, ast.Import):
-                for a in s.names:
-                    if a.name == "subprocess":
-                        self.sub_mods.add(a.asname or "subprocess")
-                    elif a.name == "asyncio":
-                        self.non_sim_mods.add(a.asname or "asyncio")
-            elif isinstance(s, ast.ImportFrom) and s.module == "subprocess":
-                self.sub_direct.update(
-                    a.asname or a.name for a in s.names if a.name in _SUBPROC_CALLS
-                )
-            elif isinstance(s, (ast.Assign, ast.AnnAssign)):
+            if isinstance(s, (ast.Assign, ast.AnnAssign)):
                 tgts, val = _assign_pair(s)
                 if val is not None:
                     self.mod_env.update(dict.fromkeys(tgts, val))
@@ -1548,7 +1619,6 @@ class _FileAstScanner:
                     fixtures.append(s)
                 elif not s.name.startswith("test"):
                     self.helpers[s.name] = s
-        self.non_sim_mods |= self.sub_mods
         self.fix_cmds: dict[str, set[str]] = {}
         for fx in fixtures:
             fenv = self._scoped_env(fx.body)
@@ -1568,11 +1638,26 @@ class _FileAstScanner:
                 env.update(dict.fromkeys(tgts, val))
         return env
 
+    @staticmethod
+    def _parse_argnames(node: ast.AST | None) -> list[str]:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return [p.strip() for p in node.value.split(",") if p.strip()]
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return [
+                e.value.strip()
+                for e in node.elts
+                if isinstance(e, ast.Constant)
+                and isinstance(e.value, str)
+                and e.value.strip()
+            ]
+        return []
+
     def parametrize_info(
         self, decs: list[ast.expr]
-    ) -> tuple[bool, int, dict[str, set[str]]]:
-        """Extract ``(is_parametrised, static_item_count, param_cli_literals)``."""
-        is_param, count, pstrs = False, 1, {}
+    ) -> tuple[bool, int, dict[str, tuple[int, dict[str, int]]]]:
+        """Extract ``(is_parametrised, total_items, param_cli_dims)``."""
+        is_param, count = False, 1
+        pdims: dict[str, tuple[int, dict[str, int]]] = {}
         for d in decs:
             if (
                 not isinstance(d, ast.Call)
@@ -1587,20 +1672,33 @@ class _FileAstScanner:
                 avals = self.mod_env.get(avals.id, avals)
             if not isinstance(avals, (ast.List, ast.Tuple, ast.Set)) or not avals.elts:
                 continue
-            count *= len(avals.elts)
-            lits = {
-                s for s in _lit_strings(avals) if _norm_base(s) in SUEWS_CLI_COMMANDS
-            }
-            for raw in _lit_strings(anames) if lits and anames is not None else ():
-                for name in (p.strip() for p in raw.split(",") if p.strip()):
-                    pstrs.setdefault(name, set()).update(lits)
-        return (is_param, count, pstrs)
+            dim = len(avals.elts)
+            count *= dim
+            names = self._parse_argnames(anames)
+            if not names:
+                continue
+            for name, counts in zip(names, _param_col_counts(names, list(avals.elts))):
+                if counts:
+                    pdims[name] = (dim, counts)
+        return (is_param, count, pdims)
 
     def count_sim_calls(
-        self, body: list[ast.stmt], init: frozenset[str] = frozenset(), hop: bool = True
+        self,
+        body: list[ast.stmt],
+        init: frozenset[str] = frozenset(),
+        init_non_sim: frozenset[str] = frozenset(),
+        hop: bool = True,
     ) -> int:
         """Count syntactic ``from_sample_data`` and simulation ``.run()`` calls."""
-        sims, non_sim = set(init), set(_NON_SIM_NAMES) | self.non_sim_mods
+        imp = _collect_imports(body)
+        sims = set(init)
+        non_sim = (
+            set(_NON_SIM_NAMES)
+            | self.non_sim_mods
+            | imp[0]
+            | imp[2]
+            | set(init_non_sim)
+        ) - sims
         calls: list[ast.Call] = []
         for n in _body_nodes(body):
             if isinstance(n, ast.Call):
@@ -1634,13 +1732,35 @@ class _FileAstScanner:
                 total += 1
             elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
                 h = self.helpers[f.id]
-                pairs = [
-                    *((a.arg, v) for a, v in zip(h.args.args, c.args)),
-                    *((k.arg, k.value) for k in c.keywords if k.arg),
-                ]
-                hs = frozenset(k for k, v in pairs if _is_sim_expr(v, sims, non_sim))
-                total += self.count_sim_calls(h.body, hs, False)
+                hs, h_non = _helper_sim_sets(h, c, sims, non_sim)
+                total += self.count_sim_calls(h.body, hs, h_non, False)
         return total
+
+    def _resolve_helper_cli(
+        self,
+        nm: str,
+        call: ast.Call,
+        env: Mapping[str, ast.AST],
+        senv: Mapping[str, set[str]],
+        seen: frozenset[str],
+        depth: int,
+    ) -> set[str]:
+        h = self.helpers[nm]
+        explicit, defaults = _bind_call_args(h, call)
+        henv = self._scoped_env(h.body)
+        hsenv: dict[str, set[str]] = {}
+        nxt = seen | {nm}
+        for k, v in explicit.items():
+            if cs := self.resolve_cli(v, env, senv, nxt, depth + 1):
+                hsenv[k] = cs
+        for k, v in defaults.items():
+            if cs := self.resolve_cli(v, self.mod_env, {}, nxt, depth + 1):
+                hsenv[k] = cs
+        out: set[str] = set()
+        for n in _body_nodes(h.body):
+            if isinstance(n, ast.Return) and n.value is not None:
+                out |= self.resolve_cli(n.value, henv, hsenv, nxt, depth + 1)
+        return out or ({"suews-engine"} if "engine" in nm.lower() else set())
 
     def resolve_cli(
         self,
@@ -1699,13 +1819,7 @@ class _FileAstScanner:
                     else ({"suews"} if nm == "resolve_suews_cli_command" else set())
                 )
             elif nm in self.helpers and nm not in seen:
-                for n in _body_nodes(self.helpers[nm].body):
-                    if isinstance(n, ast.Return) and n.value is not None:
-                        out |= self.resolve_cli(
-                            n.value, env, senv, seen | {nm}, depth + 1
-                        )
-                if not out and "engine" in nm.lower():
-                    out = {"suews-engine"}
+                out = self._resolve_helper_cli(nm, expr, env, senv, seen, depth)
             elif "engine" in nm.lower():
                 out = {"suews-engine"}
         return out
@@ -1714,14 +1828,17 @@ class _FileAstScanner:
         self, body: list[ast.stmt], senv: Mapping[str, set[str]], hop: bool = True
     ) -> set[str]:
         """Return SUEWS CLI commands invoked via ``subprocess`` in ``body`` (1-hop)."""
+        loc_mods, loc_direct, _ = _collect_imports(body)
+        sub_mods = self.sub_mods | loc_mods
+        sub_direct = self.sub_direct | loc_direct
         env, cmds = self._scoped_env(body), set()
         for n in _body_nodes(body):
             if not isinstance(n, ast.Call):
                 continue
             f = n.func
             sub_attr = isinstance(f, ast.Attribute) and f.attr in _SUBPROC_CALLS
-            is_sub = (isinstance(f, ast.Name) and f.id in self.sub_direct) or (
-                sub_attr and getattr(f.value, "id", None) in self.sub_mods
+            is_sub = (isinstance(f, ast.Name) and f.id in sub_direct) or (
+                sub_attr and getattr(f.value, "id", None) in sub_mods
             )
             if is_sub:
                 arg = (
@@ -1733,11 +1850,14 @@ class _FileAstScanner:
                     cmds |= self.resolve_cli(arg, env, senv)
             elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
                 h = self.helpers[f.id]
-                pairs = [
-                    *((a.arg, v) for a, v in zip(h.args.args, n.args)),
-                    *((k.arg, k.value) for k in n.keywords if k.arg),
-                ]
-                hp = {k: cs for k, v in pairs if (cs := self.resolve_cli(v, env, senv))}
+                explicit, defaults = _bind_call_args(h, n)
+                hp: dict[str, set[str]] = {}
+                for k, v in explicit.items():
+                    if cs := self.resolve_cli(v, env, senv):
+                        hp[k] = cs
+                for k, v in defaults.items():
+                    if cs := self.resolve_cli(v, self.mod_env, {}):
+                        hp[k] = cs
                 cmds |= self.find_subproc_cmds(h.body, {**senv, **hp}, False)
         return cmds
 
@@ -1776,7 +1896,8 @@ def scan_file_ast_guards(
 ) -> AstGuardScan:
     """Scan one test file for parametrised-simulation and subprocess ``e2e`` guards."""
     scan = AstGuardScan()
-    if "parametrize" not in source and "subprocess" not in source:
+    has_sub_kw = "subprocess" in source
+    if "parametrize" not in source and not has_sub_kw:
         return scan
     if tree is None:
         try:
@@ -1786,26 +1907,33 @@ def scan_file_ast_guards(
     mod_markers, _ = _extract_scope_pytestmark(tree.body)
     mod_e2e = "e2e" in mod_markers or "e2e" in locked_extra_markers.get(rel_posix, ())
     sc = _FileAstScanner(tree)
-    has_sub = bool(sc.sub_mods or sc.sub_direct)
     for fn, qual, cdecs, ce2e in sc.iter_tests():
-        is_param, count, pstrs = sc.parametrize_info([*cdecs, *fn.decorator_list])
+        is_param, count, pdims = sc.parametrize_info([*cdecs, *fn.decorator_list])
         nid = f"{rel_posix}::{qual}"
         if is_param and (n_sim := sc.count_sim_calls(fn.body)) > 0:
             scan.parametrised_simulation[nid] = n_sim
-        if has_sub and (cli := sc.find_subproc_cmds(fn.body, {**sc.fix_cmds, **pstrs})):
-            if (
-                mod_e2e
-                or ce2e
-                or any(
-                    _direct_pytest_marker_name(d) == "e2e" for d in fn.decorator_list
-                )
-            ):
-                for cmd in sorted(cli):
-                    scan.e2e_command_counts[cmd] = (
-                        scan.e2e_command_counts.get(cmd, 0) + count
-                    )
-            else:
-                scan.unmarked_e2e[nid] = sorted(cli)
+        if not has_sub_kw:
+            continue
+        direct = sc.find_subproc_cmds(fn.body, sc.fix_cmds)
+        cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
+        for pname, (dim, row_counts) in pdims.items():
+            extra = sc.find_subproc_cmds(
+                fn.body, {**sc.fix_cmds, pname: set(row_counts)}
+            )
+            for cmd in extra - direct:
+                weight = (count // dim) * row_counts.get(cmd, dim)
+                cmd_weights[cmd] = max(cmd_weights.get(cmd, 0), weight)
+        if not cmd_weights:
+            continue
+        if (
+            mod_e2e
+            or ce2e
+            or any(_direct_pytest_marker_name(d) == "e2e" for d in fn.decorator_list)
+        ):
+            for cmd, w in sorted(cmd_weights.items()):
+                scan.e2e_command_counts[cmd] = scan.e2e_command_counts.get(cmd, 0) + w
+        else:
+            scan.unmarked_e2e[nid] = sorted(cmd_weights)
     return scan
 
 
@@ -1884,10 +2012,11 @@ def write_ast_guards_baseline(
     baseline_path: Path, scan: AstGuardScan, *, repo_root: Path | None = None
 ) -> None:
     """Write ``scan`` as canonical ASCII-only UTF-8 JSON to ``baseline_path``."""
-    if repo_root is not None and (
-        _is_link_or_junction(baseline_path)
-        or not baseline_path.resolve().is_relative_to(repo_root)
-    ):
+    if _is_link_or_junction(baseline_path):
+        raise ValueError(
+            f"AST baseline path is a symlink or junction: {baseline_path.as_posix()}"
+        )
+    if repo_root is not None and not baseline_path.resolve().is_relative_to(repo_root):
         raise ValueError(
             f"AST baseline path escapes repo root: {baseline_path.as_posix()}"
         )

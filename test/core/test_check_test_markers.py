@@ -2171,7 +2171,7 @@ def test_ast_baseline_missing_explicit_and_update_guardrails(
         str(repo),
     ])
     assert rc == 1
-    assert "escapes repo root" in capsys.readouterr().err
+    assert "symlink or junction" in capsys.readouterr().err
 
 
 def test_live_repo_ast_baseline_file_is_valid() -> None:
@@ -2182,3 +2182,129 @@ def test_live_repo_ast_baseline_file_is_valid() -> None:
     )
     assert errs == []
     assert loaded["schema_version"] == check_test_markers.AST_BASELINE_SCHEMA_VERSION
+
+
+def test_local_subprocess_imports_and_helper_bindings() -> None:
+    """Local subprocess imports, helper defaults, posonly args, and local returns work."""
+    src_local = (
+        "import pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_local_mod():\n"
+        "    import subprocess\n"
+        '    subprocess.run(["suews", "--help"])\n'
+        "def test_local_from():\n"
+        "    from subprocess import run\n"
+        '    run(["suews-validate", "cfg.yml"])\n'
+    )
+    scan_local = check_test_markers.scan_file_ast_guards(
+        "test/core/test_loc.py", src_local
+    )
+    assert scan_local.unmarked_e2e == {
+        "test/core/test_loc.py::test_local_mod": ["suews"],
+        "test/core/test_loc.py::test_local_from": ["suews-validate"],
+    }
+
+    src_helpers = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        'def _invoke_default(cmd=("suews", "--help")):\n'
+        "    subprocess.run(cmd)\n"
+        "def _invoke_posonly(cmd, /):\n"
+        "    subprocess.run(cmd)\n"
+        "def _build_local_cmd():\n"
+        '    cmd = ["suews-convert", "--help"]\n'
+        "    return cmd\n"
+        "def test_default():\n"
+        "    _invoke_default()\n"
+        "def test_posonly():\n"
+        '    _invoke_posonly(["suews-run"])\n'
+        "def test_local_return():\n"
+        "    subprocess.run(_build_local_cmd())\n"
+    )
+    scan_h = check_test_markers.scan_file_ast_guards("test/core/test_h.py", src_helpers)
+    assert scan_h.unmarked_e2e == {
+        "test/core/test_h.py::test_default": ["suews"],
+        "test/core/test_h.py::test_posonly": ["suews-run"],
+        "test/core/test_h.py::test_local_return": ["suews-convert"],
+    }
+
+
+def test_parametrized_cli_column_isolation_and_per_command_counts() -> None:
+    """Parametrise preserves column association and counts each command accurately."""
+    src_counts = (
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("cli", ["suews", "suews-validate"])\n'
+        '@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6])\n'
+        "def test_split(cli, n):\n"
+        '    subprocess.run([cli, "--help"])\n'
+    )
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_p.py", src_counts)
+    assert scan.e2e_command_counts == {"suews": 6, "suews-validate": 6}
+
+    src_cols = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.tooling\n"
+        '@pytest.mark.parametrize("exe,label", [("git", "suews")])\n'
+        "def test_col_isolated(exe, label):\n"
+        '    subprocess.run([exe, "--version"])\n'
+    )
+    scan_cols = check_test_markers.scan_file_ast_guards("test/core/test_c.py", src_cols)
+    assert scan_cols.unmarked_e2e == {}
+    assert scan_cols.e2e_command_counts == {}
+
+
+def test_sim_helper_posonly_and_mock_exclusion_propagation() -> None:
+    """Posonly simulation helpers trigger while MagicMock exclusions propagate."""
+    src = (
+        "from unittest.mock import MagicMock\n"
+        "import pytest\n"
+        "from supy import SUEWSSimulation\n"
+        "pytestmark = pytest.mark.physics\n"
+        "def _exec_posonly(obj, /):\n"
+        "    obj.run()\n"
+        "def _exec_named(sim):\n"
+        "    sim.run()\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_real_posonly(x):\n"
+        "    _exec_posonly(SUEWSSimulation(None))\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_mock_helper(x):\n"
+        "    sim = MagicMock()\n"
+        "    _exec_named(sim)\n"
+        "    _exec_named(MagicMock())\n"
+    )
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_sh.py", src)
+    assert scan.parametrised_simulation == {
+        "test/core/test_sh.py::test_real_posonly": 1
+    }
+
+
+def test_explicit_ast_baseline_update_still_rejects_symlinks(
+    tmp_path: Path, capsys
+) -> None:
+    """Explicit --ast-baseline --update-ast-baseline refuses to write through symlinks."""
+    repo = _make_repo(
+        tmp_path / "repo",
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+        },
+    )
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"schema_version": 1}\n', encoding="utf-8")
+    link = repo / check_test_markers.DEFAULT_AST_BASELINE_REL
+    link.parent.mkdir(parents=True, exist_ok=True)
+    _create_symlink(link, outside)
+
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--ast-baseline",
+        str(link),
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "symlink or junction" in err
+    assert outside.read_text(encoding="utf-8") == '{"schema_version": 1}\n'

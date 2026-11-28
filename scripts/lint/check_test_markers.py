@@ -2427,6 +2427,12 @@ def _compact_ast_candidates(
     candidates: list[ast.AST],
 ) -> tuple[list[ast.AST], bool]:
     """Deduplicate AST candidates by structure, bounding node size and candidate count."""
+    if not candidates:
+        return ([], False)
+    if len(candidates) == 1:
+        if _ast_node_count_exceeds(candidates[0]):
+            return ([], True)
+        return (list(candidates), False)
     deduped: list[ast.AST] = []
     seen_dumps: set[str] = set()
     struct_overflow = False
@@ -2512,7 +2518,15 @@ def _merge_binding_states(
     merged_env: dict[str, list[ast.AST]] = {}
     merged_overflow: set[str] = set(first.overflowed) | set(second.overflowed)
     for key in set(first.env) | set(second.env):
-        combined = [*first.env.get(key, ()), *second.env.get(key, ())]
+        a = first.env.get(key)
+        b = second.env.get(key)
+        if not a:
+            merged_env[key] = list(b) if b else []
+            continue
+        if not b or (len(a) == len(b) and all(x is y for x, y in zip(a, b))):
+            merged_env[key] = list(a)
+            continue
+        combined = [*a, *b]
         kept, overflowed = _compact_ast_candidates(combined)
         merged_env[key] = kept
         if overflowed:
@@ -4640,6 +4654,34 @@ def _propagate_helper_clis(
                     changed = True
 
 
+def _find_subprocess_reachable_helpers(
+    helper_defs: Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef],
+    subproc_aliases: set[str],
+    subproc_funcs: set[str],
+) -> set[str]:
+    """Return module helper names that syntactically reach a ``subprocess.*`` call."""
+    direct: set[str] = set()
+    callers: dict[str, set[str]] = {name: set() for name in helper_defs}
+    for name, fn in helper_defs.items():
+        fn_aliases, fn_funcs = _scope_subprocess_names(fn, subproc_aliases, subproc_funcs)
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            if _is_subprocess_call(node, fn_aliases, fn_funcs):
+                direct.add(name)
+            elif isinstance(node.func, ast.Name) and node.func.id in helper_defs:
+                callers[node.func.id].add(name)
+    reachable = set(direct)
+    stack = list(direct)
+    while stack:
+        cur = stack.pop()
+        for caller in callers.get(cur, ()):
+            if caller not in reachable:
+                reachable.add(caller)
+                stack.append(caller)
+    return reachable
+
+
 def _analyse_module_helpers(
     tree: ast.Module,
     mod_state: _BindingState,
@@ -4667,10 +4709,15 @@ def _analyse_module_helpers(
     helper_forwarded: dict[str, set[tuple[str, str]]] = {}
     helper_overflows: dict[str, bool] = {}
 
+    reachable = _find_subprocess_reachable_helpers(
+        helper_defs, subproc_aliases, subproc_funcs
+    )
     for stmt in tree.body:
-        if isinstance(
-            stmt, (ast.FunctionDef, ast.AsyncFunctionDef)
-        ) and not _is_pytest_collected_function(stmt):
+        if (
+            isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and not _is_pytest_collected_function(stmt)
+            and stmt.name in reachable
+        ):
             (
                 param_pos,
                 param_defs,

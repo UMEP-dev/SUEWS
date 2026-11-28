@@ -1588,6 +1588,12 @@ def _bind_call_args(
         if d is not None:
             defaults[p.arg] = d
     explicit: dict[str, ast.AST] = {p.arg: v for p, v in zip(pos, call.args)}
+    if fn.args.vararg is not None and not any(
+        isinstance(a, ast.Starred) for a in call.args[: len(pos)]
+    ):
+        explicit[fn.args.vararg.arg] = ast.Tuple(
+            elts=list(call.args[len(pos) :]), ctx=ast.Load()
+        )
     kw_names = {p.arg for p in (*fn.args.args, *fn.args.kwonlyargs)}
     for k in call.keywords:
         if k.arg in kw_names:
@@ -2476,6 +2482,45 @@ class _FileAstScanner:
             for cmd in used - direct:
                 cmd_weights[cmd] = cmd_weights.get(cmd, 0) + weight
 
+    def _subproc_site_names(
+        self, body: list[ast.stmt], *, allow_helpers: bool = True
+    ) -> tuple[bool, set[str]]:
+        """Return ``(has_subproc_site, referenced_names)`` for subprocess/helper paths."""
+        sub_mods, sub_dir = set(self.sub_mods), set(self.sub_direct)
+        has_site = False
+        names: set[str] = set()
+        stack: list[list[ast.stmt]] = [body]
+        while stack:
+            for stmt in stack.pop():
+                if isinstance(stmt, (*_FUNC_NODES, ast.ClassDef)):
+                    continue
+                _record_import(stmt, sub_mods, sub_dir, set())
+                for c in _stmt_calls(stmt):
+                    f = c.func
+                    is_sub = (isinstance(f, ast.Name) and f.id in sub_dir) or (
+                        isinstance(f, ast.Attribute)
+                        and f.attr in _SUBPROC_CALLS
+                        and getattr(f.value, "id", None) in sub_mods
+                    )
+                    is_hlp = (
+                        allow_helpers
+                        and isinstance(f, ast.Name)
+                        and f.id in self.helpers
+                        and self._subproc_site_names(
+                            self.helpers[f.id].body, allow_helpers=False
+                        )[0]
+                    )
+                    if is_sub or is_hlp:
+                        has_site = True
+                        names.update(
+                            n.id for n in ast.walk(c) if isinstance(n, ast.Name)
+                        )
+                _, val = _assign_pair(stmt)
+                if val is not None:
+                    names.update(n.id for n in ast.walk(val) if isinstance(n, ast.Name))
+                stack.extend(_child_stmt_blocks(stmt))
+        return (has_site, names)
+
     def subproc_cmd_weights(
         self,
         body: list[ast.stmt],
@@ -2489,10 +2534,12 @@ class _FileAstScanner:
         base_fix = {k: v for k, v in self.fix_cmds.items() if k not in direct_params}
         direct = self.find_subproc_cmds(body, base_fix, masked=masked)
         cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
-        body_names = {
-            n.id for st in body for n in ast.walk(st) if isinstance(n, ast.Name)
-        }
-        active, prod_size = self._active_dim_buckets(dec_dims, body_names)
+        if not dec_dims:
+            return (cmd_weights, None)
+        has_site, site_names = self._subproc_site_names(body)
+        if not has_site:
+            return (cmd_weights, None)
+        active, prod_size = self._active_dim_buckets(dec_dims, site_names)
         if not active:
             return (cmd_weights, None)
         if prod_size > _MAX_PARAM_COMBOS:

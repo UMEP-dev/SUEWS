@@ -2957,3 +2957,54 @@ def test_single_column_tuple_and_trailing_comma_argnames() -> None:
     )
     assert scan_m.unmarked_e2e == {}
     assert scan_m.e2e_command_counts == {"suews": 3, "suews-mcp": 2}
+
+
+def test_helper_varargs_and_non_subprocess_param_limit_exclusion() -> None:
+    """1-hop *args helpers bind literals, and non-subprocess tests skip combo cap."""
+    src_varargs = (
+        "import pytest, subprocess, sys\n"
+        "pytestmark = pytest.mark.native\n"
+        "def _invoke(*args):\n"
+        "    subprocess.run(args)\n"
+        "def _invoke_py(*args):\n"
+        "    subprocess.run([sys.executable, *args])\n"
+        "def test_suews():\n"
+        '    _invoke("suews", "--help")\n'
+        "def test_py_mod():\n"
+        '    _invoke_py("-m", "supy")\n'
+        "def test_non_suews():\n"
+        '    _invoke("git", "--version")\n'
+    )
+    scan_v = check_test_markers.scan_file_ast_guards(
+        "test/core/test_varargs.py", src_varargs
+    )
+    assert scan_v.unmarked_e2e == {
+        "test/core/test_varargs.py::test_suews": ["suews"],
+        "test/core/test_varargs.py::test_py_mod": ["suews"],
+    }
+    scan_ve = check_test_markers.scan_file_ast_guards(
+        "test/core/test_varargs.py",
+        src_varargs.replace(
+            "pytest.mark.native", "[pytest.mark.native, pytest.mark.e2e]"
+        ),
+    )
+    assert scan_ve.unmarked_e2e == {}
+    assert scan_ve.e2e_command_counts == {"suews": 2}
+
+    decs = "\n".join(
+        f'@pytest.mark.parametrize("p{i}", ["suews", "git"])' for i in range(9)
+    )
+    args = ", ".join(f"p{i}" for i in range(9))
+    src_no_subproc = (
+        "import pytest, subprocess\n"
+        "pytestmark = pytest.mark.unit\n"
+        f"{decs}\n"
+        f"def test_no_subproc({args}):\n"
+        f"    assert ({args})\n"
+    )
+    scan_ns = check_test_markers.scan_file_ast_guards(
+        "test/core/test_no_sub.py", src_no_subproc
+    )
+    assert scan_ns.scan_errors == []
+    assert scan_ns.unmarked_e2e == {}
+    assert scan_ns.e2e_command_counts == {}

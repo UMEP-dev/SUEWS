@@ -19,6 +19,7 @@ from .type import (
     Reference,
     FlexibleRefValue,
     _EHC_ACTIVE_CONTEXT,
+    _EMISSIONS_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
     _NARP_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
@@ -48,6 +49,7 @@ from .type import (
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
     reject_null_value,
+    resolve_emissions_code,
     resolve_net_radiation_code,
     resolve_roughness_mom_code,
     resolve_rsl_code,
@@ -119,6 +121,7 @@ from .field_renames import (
 from .human_activity import (
     AnthropogenicEmissions,
     IrrigationParams,
+    _IRRIGATION_MODELLED_CONTEXT,
     _hourly_profile_from_df_state_inactive_aware,
     _hourly_profile_to_df_state_cols,
 )
@@ -5213,6 +5216,10 @@ class SiteProperties(DataModelBase):
         spartacus_token = None
         vl_token = None
         ehc_token = None
+        em_token = None
+        irr_token = None
+        water_use_obj = None
+        water_use_modelled = True
         if name in ("snow", "land_cover"):
             snow_token = _SNOW_ACTIVE_CONTEXT.set(self._is_snow_validation_active())
         if name == "snow":
@@ -5242,6 +5249,27 @@ class SiteProperties(DataModelBase):
             ehc_token = _EHC_ACTIVE_CONTEXT.set(
                 sh_code_live is None or sh_code_live == 5
             )
+        if name == "anthropogenic_emissions" and parent_cfg is not None:
+            em_code_live = (
+                resolve_emissions_code(parent_physics)
+                if parent_physics is not None
+                else None
+            )
+            em_token = _EMISSIONS_ACTIVE_CONTEXT.set(
+                em_code_live is None or em_code_live != 0
+            )
+        if name == "irrigation" and parent_cfg is not None:
+            from ..validation.rules.hard_invariants import (
+                resolve_water_use_code,
+            )
+
+            water_use_obj = (
+                getattr(parent_physics, "water_use", None)
+                if parent_physics is not None
+                else None
+            )
+            water_use_modelled = resolve_water_use_code(water_use_obj) != 1
+            irr_token = _IRRIGATION_MODELLED_CONTEXT.set(water_use_modelled)
         try:
             super().__setattr__(name, value)
         finally:
@@ -5261,6 +5289,10 @@ class SiteProperties(DataModelBase):
                 _VERTICAL_LAYERS_ACTIVE_CONTEXT.reset(vl_token)
             if ehc_token is not None:
                 _EHC_ACTIVE_CONTEXT.reset(ehc_token)
+            if em_token is not None:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(em_token)
+            if irr_token is not None:
+                _IRRIGATION_MODELLED_CONTEXT.reset(irr_token)
         if name == "snow":
             assigned = getattr(self, "snow", None)
             if isinstance(assigned, SnowParams):
@@ -5313,6 +5345,30 @@ class SiteProperties(DataModelBase):
                     vertical_layers_active=self._is_vertical_layers_validation_active(),
                     spartacus_active=self._is_spartacus_validation_active(),
                     ehc_active=(sh_code is None or sh_code == 5),
+                    config=parent_cfg,
+                )
+        elif name == "anthropogenic_emissions" and parent_cfg is not None:
+            assigned = getattr(self, "anthropogenic_emissions", None)
+            if isinstance(assigned, AnthropogenicEmissions):
+                em_code = (
+                    resolve_emissions_code(parent_physics)
+                    if parent_physics is not None
+                    else None
+                )
+                assigned._sync_emissions_validation_state(
+                    active=(em_code is None or em_code != 0),
+                    config=parent_cfg,
+                )
+        elif name == "irrigation" and parent_cfg is not None:
+            assigned = getattr(self, "irrigation", None)
+            if isinstance(assigned, IrrigationParams):
+                from ..validation.rules.hard_invariants import (
+                    is_modelled_irrigation_active,
+                )
+
+                assigned._sync_doy_validation_state(
+                    active=is_modelled_irrigation_active(water_use_obj, assigned),
+                    water_use_modelled=water_use_modelled,
                     config=parent_cfg,
                 )
 

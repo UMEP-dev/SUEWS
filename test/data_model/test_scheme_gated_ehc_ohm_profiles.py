@@ -230,6 +230,30 @@ def test_standalone_model_physics_ehc_coupling_live_activation_and_deactivation(
     phys.validate_non_null_ref_values()
 
 
+def test_model_dump_preserves_inactive_physics_wrapper_guards(
+    sample_dict: dict,
+) -> None:
+    """Dumping ``ModelPhysics`` must not strip scheme guards from wrapped inactive fields."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["resistance_ehc_indoor_roof"] = {"value": 0.25}
+    cfg = SUEWSConfig.from_dict(data)
+
+    # Trigger _serialise_model_physics -> _is_valid_active_physics_field.
+    _assert_clean_json_dump(cfg)
+    config_to_engine_yaml(cfg, for_file_output=False)
+
+    # The existing wrapper must keep its EHC guard while storage_heat != 5.
+    cfg.model.physics.resistance_ehc_indoor_roof.value = None
+    assert cfg.model.physics.resistance_ehc_indoor_roof.value is None
+
+    # Activating implicit EHC live must still enforce the field.
+    cfg.model.physics.storage_heat = 5
+    cfg.model.physics.ehc_surface_coupling = 1
+    with pytest.raises(ValueError, match="resistance_ehc_indoor_roof"):
+        cfg.validate_for_engine()
+
+
 def test_standalone_model_physics_wrapped_selector_value_mutations() -> None:
     """In-place ``.value`` mutations on standalone ``ModelPhysics`` selectors refresh OHM/EHC guards."""
     # Wrapped storage_heat.value transition 0 -> 1 must re-enable ohm_inc_qf enforcement.
@@ -878,6 +902,42 @@ def test_inactive_profile_single_missing_day_roundtrip_and_live_activation(
     rebuilt.model.physics.emissions = 2
     with pytest.raises(ValueError, match=r"popprof_24hr\.holiday"):
         rebuilt.validate_for_engine()
+
+
+def test_live_replacement_of_anthropogenic_emissions_and_irrigation_blocks(
+    sample_dict: dict,
+) -> None:
+    """Replacing ``anthropogenic_emissions`` or ``irrigation`` on ``SiteProperties`` preserves config scheme context and rebinds children."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 0
+    data["model"]["physics"]["water_use"] = 1
+    cfg = SUEWSConfig.from_dict(data)
+    props = cfg.sites[0].properties
+
+    # Dict replacement with inactive co2=None succeeds under emissions=0.
+    props.anthropogenic_emissions = {"co2": None}
+    assert props.anthropogenic_emissions.co2 is None
+
+    # Model-instance replacement binds both parent and heat/co2 children.
+    props.anthropogenic_emissions = AnthropogenicEmissions()
+    props.anthropogenic_emissions.co2 = None
+    props.anthropogenic_emissions.heat.popdensnighttime = None
+    assert props.anthropogenic_emissions.co2 is None
+    assert props.anthropogenic_emissions.heat.popdensnighttime is None
+
+    # Dict and instance replacement for irrigation under water_use=1.
+    props.irrigation = {"faut": None, "wuprofa_24hr": None}
+    assert props.irrigation.faut is None
+    assert props.irrigation.wuprofa_24hr is None
+
+    props.irrigation = IrrigationParams()
+    props.irrigation.faut = None
+    assert props.irrigation.faut is None
+
+    # Live activation rejects relaxed values on the replaced blocks.
+    cfg.model.physics.emissions = 2
+    with pytest.raises(ValueError, match=r"co2|popdensnighttime"):
+        cfg.validate_for_engine()
 
 
 def test_standalone_emissions_from_df_state_when_emissions_disabled(

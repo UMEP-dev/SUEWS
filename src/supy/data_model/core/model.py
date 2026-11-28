@@ -1337,11 +1337,18 @@ class ModelPhysics(DataModelBase):
             and value["value"] is None
         ):
             return False
+        # Detach RefValue wrappers before probing standalone validation so
+        # inherited RefValue binding never strips the live wrapper's scheme guard.
+        probe_value = (
+            {"value": value.value, "ref": value.ref}
+            if isinstance(value, RefValue)
+            else value
+        )
         tok_ohm = _OHM_ACTIVE_CONTEXT.set(None)
         tok_ehc = _EHC_ACTIVE_CONTEXT.set(None)
         tok_imp = _EHC_IMPLICIT_CONTEXT.set(None)
         try:
-            cls.model_validate({field_name: value})
+            cls.model_validate({field_name: probe_value})
             return True
         except ValueError:
             return False

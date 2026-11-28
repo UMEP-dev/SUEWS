@@ -31,7 +31,8 @@ obfuscated aliasing, dynamic ``getattr``, monkeypatching, or mutated globals:
   command (static sequence lengths in ``parametrize``; dynamic iterables = 1).
 - Baseline ratchet (``test_ast_guards_baseline.json``) fails on new/increased
   debt AND stale entries; pass ``--update-ast-baseline`` to refresh.
-Exits 0 when every check passes, 1 otherwise.
+Exits 0 when every check passes, 1 on lint or I/O failure, and 2 on CLI usage
+error.
 """
 
 from __future__ import annotations
@@ -39,13 +40,16 @@ from __future__ import annotations
 import argparse
 import ast
 from collections.abc import Mapping
+import itertools
 import json
+import math
 import os
 from pathlib import Path
 import re
 import shlex
 import stat
 import sys
+from typing import NoReturn
 
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
 LEGACY_SHIM_MARKER: str = "api"
@@ -1726,6 +1730,36 @@ def _helper_sim_sets(
     return (frozenset(hs), frozenset(h_non))
 
 
+def _collect_mod_non_sim(tree: ast.Module, base_non_sim: set[str]) -> set[str]:
+    """Collect module-level non-sim stub bindings not rebound or declared global."""
+    non_sim: set[str] = set()
+    tainted: set[str] = set()
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            tgts, val = _assign_pair(stmt)
+            if val is not None and _is_non_sim_expr(val, base_non_sim | non_sim):
+                non_sim.update(t for t in tgts if t not in tainted)
+            else:
+                tainted.update(tgts)
+                non_sim.difference_update(tgts)
+        elif isinstance(stmt, ast.Delete):
+            names = [t.id for t in stmt.targets if isinstance(t, ast.Name)]
+            tainted.update(names)
+            non_sim.difference_update(names)
+        elif isinstance(stmt, (*_FUNC_NODES, ast.ClassDef)):
+            for n in ast.walk(stmt):
+                if isinstance(n, ast.Global):
+                    tainted.update(n.names)
+                    non_sim.difference_update(n.names)
+        elif _child_stmt_blocks(stmt):
+            for n in ast.walk(stmt):
+                if isinstance(n, (ast.Assign, ast.AnnAssign)):
+                    t2, _ = _assign_pair(n)
+                    tainted.update(t2)
+                    non_sim.difference_update(t2)
+    return non_sim
+
+
 class _FileAstScanner:
     """Syntactic single-module scanner for ``parametrised_simulation`` and ``e2e``."""
 
@@ -1755,6 +1789,7 @@ class _FileAstScanner:
                 elif not s.name.startswith("test"):
                     self.helpers[s.name] = s
         self.non_sim_mods = self.sub_mods | async_mods
+        self.mod_non_sim = _collect_mod_non_sim(tree, self.non_sim_mods)
         self.fix_cmds: dict[str, set[str]] = {}
         for fx in fixtures:
             if cs := self._collect_return_cmds(
@@ -1931,7 +1966,9 @@ class _FileAstScanner:
                 elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
                     h = self.helpers[f.id]
                     hs, h_non = _helper_sim_sets(h, c, sims, non_sim)
-                    total += self.count_sim_calls(h.body, hs, h_non, False)
+                    total += self.count_sim_calls(
+                        h.body, hs, h_non, False, masked=frozenset(self._param_names(h))
+                    )
             tgts, val = _assign_pair(stmt)
             if val is not None and tgts:
                 if _is_sim_expr(val, sims, non_sim):
@@ -1942,6 +1979,9 @@ class _FileAstScanner:
                     sims.difference_update(tgts)
                 else:
                     sims.difference_update(tgts)
+                    non_sim.difference_update(
+                        t for t in tgts if t not in _NON_SIM_NAMES
+                    )
             if _child_stmt_blocks(stmt):
                 total += self._walk_sim_branches(stmt, sims, non_sim, hop)
         return total
@@ -1952,10 +1992,17 @@ class _FileAstScanner:
         init: frozenset[str] = frozenset(),
         init_non_sim: frozenset[str] = frozenset(),
         hop: bool = True,
+        *,
+        masked: frozenset[str] = frozenset(),
     ) -> int:
         """Count syntactic ``from_sample_data`` and simulation ``.run()`` calls."""
         sims = set(init)
-        non_sim = (set(_NON_SIM_NAMES) | self.non_sim_mods | set(init_non_sim)) - sims
+        non_sim = (
+            set(_NON_SIM_NAMES)
+            | self.non_sim_mods
+            | (self.mod_non_sim - masked)
+            | set(init_non_sim)
+        ) - sims
         return self._walk_sim_stmts(body, sims, non_sim, hop)
 
     @staticmethod
@@ -2319,6 +2366,53 @@ class _FileAstScanner:
                     if isinstance(m, _FUNC_NODES) and m.name.startswith("test"):
                         yield (m, f"{s.name}.{m.name}", s.decorator_list, ce2e)
 
+    @staticmethod
+    def _active_dim_buckets(dec_dims, body_names: set[str]):
+        """Build weighted row buckets for parametrize dims referencing ``body_names``."""
+        active = []
+        prod_size = 1
+        for dim, unique_rows in dec_dims:
+            buckets = []
+            covered = 0
+            for r_cmds, r_asts, rows in unique_rows.values():
+                s_over = {k: set(v) for k, v in r_cmds.items() if k in body_names}
+                e_over = {k: v for k, v in r_asts.items() if k in body_names}
+                if s_over or e_over:
+                    buckets.append((s_over, e_over, len(rows)))
+                    covered += len(rows)
+            if not buckets:
+                continue
+            if covered < dim:
+                buckets.append(({}, {}, dim - covered))
+            active.append((dim, buckets))
+            prod_size *= len(buckets)
+        return (active, prod_size)
+
+    def _accumulate_param_combos(
+        self,
+        body: list[ast.stmt],
+        base_fix: Mapping[str, set[str]],
+        direct: set[str],
+        masked: frozenset[str],
+        active,
+        rest: int,
+        cmd_weights: dict[str, int],
+    ) -> None:
+        """Evaluate joint combinations of stacked parametrize dimensions."""
+        for combo in itertools.product(*(b for _, b in active)):
+            s_over: dict[str, set[str]] = {}
+            e_over: dict[str, ast.AST] = {}
+            weight = rest
+            for sc, ea, w in combo:
+                s_over.update(sc)
+                e_over.update(ea)
+                weight *= w
+            used = self.find_subproc_cmds(
+                body, {**base_fix, **s_over}, masked=masked, env_overrides=e_over
+            )
+            for cmd in used - direct:
+                cmd_weights[cmd] = cmd_weights.get(cmd, 0) + weight
+
     def subproc_cmd_weights(
         self,
         body: list[ast.stmt],
@@ -2335,25 +2429,29 @@ class _FileAstScanner:
         body_names = {
             n.id for st in body for n in ast.walk(st) if isinstance(n, ast.Name)
         }
+        active, prod_size = self._active_dim_buckets(dec_dims, body_names)
+        if not active:
+            return cmd_weights
+        if prod_size <= 256:
+            rest = count // math.prod(dim for dim, _ in active)
+            self._accumulate_param_combos(
+                body, base_fix, direct, masked, active, rest, cmd_weights
+            )
+            return cmd_weights
         no_cmd_prod: dict[str, int] = {}
-        for dim, unique_rows in dec_dims:
-            union_rows: dict[str, set[int]] = {}
-            for r_cmds, r_asts, rows in unique_rows.values():
-                if not any(k in body_names for k in (*r_cmds, *r_asts)):
+        for dim, buckets in active:
+            hit_weight: dict[str, int] = {}
+            for s_over, e_over, w in buckets:
+                if not s_over and not e_over:
                     continue
-                s_over = {k: set(v) for k, v in r_cmds.items() if k in body_names}
-                e_over = {k: v for k, v in r_asts.items() if k in body_names}
                 used = self.find_subproc_cmds(
-                    body,
-                    {**base_fix, **s_over},
-                    masked=masked,
-                    env_overrides=e_over,
+                    body, {**base_fix, **s_over}, masked=masked, env_overrides=e_over
                 )
                 for cmd in used - direct:
-                    union_rows.setdefault(cmd, set()).update(rows)
-            for cmd, rows in union_rows.items():
+                    hit_weight[cmd] = hit_weight.get(cmd, 0) + w
+            for cmd, w in hit_weight.items():
                 prev = no_cmd_prod.get(cmd, count)
-                no_cmd_prod[cmd] = (prev // dim) * (dim - len(rows))
+                no_cmd_prod[cmd] = (prev // dim) * (dim - w)
         for cmd, absent in no_cmd_prod.items():
             cmd_weights[cmd] = count - absent
         return cmd_weights
@@ -2385,7 +2483,8 @@ def scan_file_ast_guards(
             *fn.decorator_list,
         ])
         nid = f"{rel_posix}::{qual}"
-        if is_param and (n_sim := sc.count_sim_calls(fn.body)) > 0:
+        fn_params = frozenset(sc._param_names(fn))
+        if is_param and (n_sim := sc.count_sim_calls(fn.body, masked=fn_params)) > 0:
             scan.parametrised_simulation[nid] = n_sim
         if not has_sub_kw:
             continue
@@ -2393,7 +2492,7 @@ def scan_file_ast_guards(
             fn.body,
             count,
             dec_dims,
-            masked=frozenset(sc._param_names(fn)),
+            masked=fn_params,
             direct_params=frozenset(direct_params),
         )
         if not cmd_weights:
@@ -2625,10 +2724,18 @@ def _eval_ast_baseline(
     return (path, errs or compare_ast_guards_against_baseline(ast_scan, baseline))
 
 
+class _AsciiArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser whose CLI usage diagnostics are always ASCII-safe."""
+
+    def error(self, message: str) -> NoReturn:
+        self.print_usage(sys.stderr)
+        self.exit(2, _to_ascii(f"{self.prog}: error: {message}\n"))
+
+
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     """Parse CLI arguments for ``check_test_markers.py``."""
-    p = argparse.ArgumentParser(
-        prog=Path(argv[0]).name if argv else "check_test_markers.py"
+    p = _AsciiArgumentParser(
+        prog=_to_ascii(Path(argv[0]).name) if argv else "check_test_markers.py"
     )
     p.add_argument("repo_root", nargs="?", default=None)
     p.add_argument("--ast-baseline", default=None)

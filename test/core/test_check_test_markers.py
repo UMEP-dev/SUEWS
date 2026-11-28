@@ -2787,3 +2787,67 @@ def test_joint_param_rows_try_except_branches_and_list_element_snapshots() -> No
     scan_s = check_test_markers.scan_file_ast_guards("test/core/test_ls.py", src_snap)
     assert scan_s.unmarked_e2e == {}
     assert scan_s.e2e_command_counts == {}
+
+
+def test_stacked_parametrize_dims_module_stubs_and_ascii_cli_usage(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Stacked parametrize dims, module-level stubs, and ASCII CLI errors work."""
+    src_stacked_e2e = (
+        "import pytest, subprocess\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("exe", ["python", "python3"])\n'
+        '@pytest.mark.parametrize("module", ["supy"] * 1)\n'
+        "def test_lit_mul_ignored(exe, module):\n"
+        "    pass\n"
+        '@pytest.mark.parametrize("exe", ["python", "python3"])\n'
+        '@pytest.mark.parametrize("module", [\n'
+        '    "supy", "supy", "supy", "supy", "supy", "supy",\n'
+        "])\n"
+        "def test_cli(exe, module):\n"
+        '    subprocess.run([exe, "-m", module])\n'
+    )
+    scan_e2e = check_test_markers.scan_file_ast_guards(
+        "test/core/test_stacked.py", src_stacked_e2e
+    )
+    assert scan_e2e.unmarked_e2e == {}
+    assert scan_e2e.e2e_command_counts == {"suews": 12}
+
+    src_stacked_unmarked = src_stacked_e2e.replace(
+        "[pytest.mark.native, pytest.mark.e2e]", "pytest.mark.native"
+    )
+    scan_un = check_test_markers.scan_file_ast_guards(
+        "test/core/test_stacked.py", src_stacked_unmarked
+    )
+    assert scan_un.unmarked_e2e == {"test/core/test_stacked.py::test_cli": ["suews"]}
+
+    src_mod_stub = (
+        "import pytest\n"
+        "from types import SimpleNamespace\n"
+        "pytestmark = pytest.mark.unit\n"
+        "sim = SimpleNamespace(run=lambda: None)\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_mod_stub(x):\n"
+        "    sim.run()\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_param_shadows_mod_stub(sim, x):\n"
+        "    sim.run()\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_local_rebind_shadows_mod_stub(x):\n"
+        "    sim = make_real_sim()\n"
+        "    sim.run()\n"
+    )
+    scan_ms = check_test_markers.scan_file_ast_guards(
+        "test/core/test_mod_stub.py", src_mod_stub
+    )
+    assert scan_ms.parametrised_simulation == {
+        "test/core/test_mod_stub.py::test_param_shadows_mod_stub": 1,
+        "test/core/test_mod_stub.py::test_local_rebind_shadows_mod_stub": 1,
+    }
+
+    with pytest.raises(SystemExit) as exc_info:
+        check_test_markers.main(["check_test_markers.py", "--bad-\u00e9-flag"])
+    assert exc_info.value.code == 2
+    err_out = capsys.readouterr().err
+    assert err_out.isascii()
+    assert "--bad-\\xe9-flag" in err_out

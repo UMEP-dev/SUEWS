@@ -1355,6 +1355,10 @@ _AST_BASELINE_KEYS = frozenset({
 _SUBPROC_CALLS = frozenset({"run", "Popen", "check_output", "check_call"})
 _PY_EXE_RE = re.compile(r"^(?:python(?:\d+(?:\.\d+)?)?|py)$")
 _WIN_SFX_RE = re.compile(r"\.(?:exe|cmd|bat)$")
+_ENGINE_LOCATOR_RE = re.compile(
+    r"(?:^|_)(?:locate|find|resolve|get)(?:_suews)?_engine|suews_engine"
+)
+_ENGINE_FIXTURE_NAMES = frozenset({"suews_engine_binary", "suews_engine_bin"})
 _PY_VAL_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
 _NON_SIM_NAMES = frozenset({
     "subprocess", "asyncio", "runner", "cli_runner", "click_runner", "pytest", "proc",
@@ -1712,6 +1716,43 @@ class _FileAstScanner:
                 dec_dims.append((dim, col_map))
         return (is_param, count, dec_dims)
 
+    def _walk_sim_branches(
+        self,
+        stmt: ast.stmt,
+        sims: set[str],
+        non_sim: set[str],
+        hop: bool,
+    ) -> int:
+        """Scan mutually exclusive branches from copies and merge conservatively."""
+        if isinstance(stmt, ast.If):
+            blocks = [stmt.body, stmt.orelse] if stmt.orelse else [stmt.body, []]
+        elif isinstance(stmt, ast.Match):
+            blocks = [c.body for c in stmt.cases]
+            if not any(
+                isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None
+                for c in stmt.cases
+            ):
+                blocks.append([])
+        else:
+            total = 0
+            for block in _child_stmt_blocks(stmt):
+                total += self._walk_sim_stmts(block, sims, non_sim, hop)
+            return total
+        orig_sims, orig_non = set(sims), set(non_sim)
+        total = 0
+        union_sims: set[str] = set()
+        inter_non: set[str] | None = None
+        for block in blocks:
+            b_sims, b_non = set(orig_sims), set(orig_non)
+            total += self._walk_sim_stmts(block, b_sims, b_non, hop)
+            union_sims |= b_sims
+            inter_non = b_non if inter_non is None else (inter_non & b_non)
+        sims.clear()
+        sims.update(union_sims)
+        non_sim.clear()
+        non_sim.update((inter_non or set()) - union_sims)
+        return total
+
     def _walk_sim_stmts(
         self,
         stmts: list[ast.stmt],
@@ -1760,8 +1801,8 @@ class _FileAstScanner:
                     sims.difference_update(tgts)
                 else:
                     sims.difference_update(tgts)
-            for block in _child_stmt_blocks(stmt):
-                total += self._walk_sim_stmts(block, sims, non_sim, hop)
+            if _child_stmt_blocks(stmt):
+                total += self._walk_sim_branches(stmt, sims, non_sim, hop)
         return total
 
     def count_sim_calls(
@@ -1776,6 +1817,30 @@ class _FileAstScanner:
         non_sim = (set(_NON_SIM_NAMES) | self.non_sim_mods | set(init_non_sim)) - sims
         return self._walk_sim_stmts(body, sims, non_sim, hop)
 
+    @staticmethod
+    def _is_explicit_literal_cmd(expr: ast.AST, env: Mapping[str, ast.AST]) -> bool:
+        """Return True if ``expr`` starts with a literal executable or sys.executable."""
+        cur = _unwrap(expr)
+        seen: set[str] = set()
+        while isinstance(cur, ast.Name) and cur.id in env and cur.id not in seen:
+            seen.add(cur.id)
+            cur = _unwrap(env[cur.id])
+        if isinstance(cur, ast.Constant) and isinstance(cur.value, str):
+            return True
+        if seq := _seq_items(cur, env):
+            f0 = _unwrap(seq[0])
+            while isinstance(f0, ast.Name) and f0.id in env and f0.id not in seen:
+                seen.add(f0.id)
+                f0 = _unwrap(env[f0.id])
+            if isinstance(f0, ast.Constant) and isinstance(f0.value, str):
+                return True
+            if (
+                getattr(f0, "attr", None) == "executable"
+                and getattr(getattr(f0, "value", None), "id", None) == "sys"
+            ):
+                return True
+        return False
+
     def _collect_return_cmds(
         self,
         stmts: list[ast.stmt],
@@ -1785,6 +1850,7 @@ class _FileAstScanner:
         depth: int,
         *,
         include_yield: bool = False,
+        unresolved: list[bool] | None = None,
     ) -> set[str]:
         """Walk statements in source order collecting returned/yielded CLI commands."""
         out: set[str] = set()
@@ -1801,7 +1867,14 @@ class _FileAstScanner:
                 )
             )
             for rv in vals:
-                out |= self.resolve_cli(rv, env, senv, seen, depth)
+                res = self.resolve_cli(rv, env, senv, seen, depth)
+                out |= res
+                if (
+                    unresolved is not None
+                    and not res
+                    and not self._is_explicit_literal_cmd(rv, env)
+                ):
+                    unresolved[0] = True
             tgts, val = _assign_pair(stmt)
             if val is not None and tgts:
                 resolved = self.resolve_cli(val, env, senv, seen, depth)
@@ -1811,11 +1884,55 @@ class _FileAstScanner:
                         senv[t] = resolved
                     else:
                         senv.pop(t, None)
-            for block in _child_stmt_blocks(stmt):
-                out |= self._collect_return_cmds(
-                    block, env, senv, seen, depth, include_yield=include_yield
-                )
+            if blocks := _child_stmt_blocks(stmt):
+                orig_env, orig_senv = dict(env), {k: set(v) for k, v in senv.items()}
+                for block in blocks:
+                    b_env = dict(orig_env)
+                    b_senv = {k: set(v) for k, v in orig_senv.items()}
+                    out |= self._collect_return_cmds(
+                        block,
+                        b_env,
+                        b_senv,
+                        seen,
+                        depth,
+                        include_yield=include_yield,
+                        unresolved=unresolved,
+                    )
+                    for k, v in b_senv.items():
+                        senv.setdefault(k, set()).update(v)
+                    env.update(b_env)
         return out
+
+    @staticmethod
+    def _param_names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+        names = {
+            p.arg for p in (*fn.args.posonlyargs, *fn.args.args, *fn.args.kwonlyargs)
+        }
+        if fn.args.vararg is not None:
+            names.add(fn.args.vararg.arg)
+        if fn.args.kwarg is not None:
+            names.add(fn.args.kwarg.arg)
+        return names
+
+    def _bind_helper_scope(
+        self,
+        h: ast.FunctionDef | ast.AsyncFunctionDef,
+        call: ast.Call,
+        env: Mapping[str, ast.AST],
+        senv: Mapping[str, set[str]],
+        seen: frozenset[str],
+        depth: int,
+    ) -> tuple[dict[str, ast.AST], dict[str, set[str]]]:
+        """Build an isolated ``(henv, hsenv)`` for a 1-hop helper call."""
+        masked = self._param_names(h)
+        henv = {k: v for k, v in self.mod_env.items() if k not in masked}
+        hsenv: dict[str, set[str]] = {k: set() for k in masked}
+        explicit, defaults = _bind_call_args(h, call)
+        for k, v in explicit.items():
+            hsenv[k] = self.resolve_cli(v, env, senv, seen, depth)
+        for k, v in defaults.items():
+            hsenv[k] = self.resolve_cli(v, self.mod_env, {}, seen, depth)
+        return (henv, hsenv)
 
     def _resolve_helper_cli(
         self,
@@ -1827,19 +1944,15 @@ class _FileAstScanner:
         depth: int,
     ) -> set[str]:
         h = self.helpers[nm]
-        explicit, defaults = _bind_call_args(h, call)
-        hsenv: dict[str, set[str]] = {}
         nxt = seen | {nm}
-        for k, v in explicit.items():
-            if cs := self.resolve_cli(v, env, senv, nxt, depth + 1):
-                hsenv[k] = cs
-        for k, v in defaults.items():
-            if cs := self.resolve_cli(v, self.mod_env, {}, nxt, depth + 1):
-                hsenv[k] = cs
+        henv, hsenv = self._bind_helper_scope(h, call, env, senv, nxt, depth + 1)
+        unresolved = [False]
         out = self._collect_return_cmds(
-            h.body, dict(self.mod_env), hsenv, nxt, depth + 1
+            h.body, henv, hsenv, nxt, depth + 1, unresolved=unresolved
         )
-        return out or ({"suews-engine"} if "engine" in nm.lower() else set())
+        if not out and unresolved[0] and _ENGINE_LOCATOR_RE.search(nm.lower()):
+            return {"suews-engine"}
+        return out
 
     def resolve_cli(
         self,
@@ -1859,6 +1972,10 @@ class _FileAstScanner:
             out = _cli_from_str(expr.value, is_token=is_token)
         elif seq := _seq_items(expr, env):
             f0 = _unwrap(seq[0])
+            f0_seen = set(seen)
+            while isinstance(f0, ast.Name) and f0.id in env and f0.id not in f0_seen:
+                f0_seen.add(f0.id)
+                f0 = _unwrap(env[f0.id])
             is_sys = (
                 getattr(f0, "attr", None) == "executable"
                 and getattr(getattr(f0, "value", None), "id", None) == "sys"
@@ -1873,15 +1990,18 @@ class _FileAstScanner:
                 ]
                 out = _py_mod_cmd(rest)
             else:
-                out = self.resolve_cli(f0, env, senv, seen, depth + 1, is_token=True)
+                out = self.resolve_cli(
+                    seq[0], env, senv, seen, depth + 1, is_token=True
+                )
         elif isinstance(expr, ast.Name) and expr.id not in seen:
-            out = {
-                b
-                for v in senv.get(expr.id, ())
-                if (b := _norm_base(v)) in SUEWS_CLI_COMMANDS
-            }
-            if expr.id == "suews_engine_binary":
-                out.add("suews-engine")
+            if expr.id in senv:
+                out = {
+                    b
+                    for v in senv[expr.id]
+                    if (b := _norm_base(v)) in SUEWS_CLI_COMMANDS
+                }
+            elif expr.id in _ENGINE_FIXTURE_NAMES:
+                out = {"suews-engine"}
             if expr.id in env:
                 out |= self.resolve_cli(
                     env[expr.id],
@@ -1893,12 +2013,13 @@ class _FileAstScanner:
                 )
         elif isinstance(expr, ast.Call):
             nm = getattr(expr.func, "id", getattr(expr.func, "attr", ""))
-            a0 = (
-                expr.args[0]
-                if expr.args
-                else next((k.value for k in expr.keywords if k.arg), None)
-            )
             if nm in {"resolve_suews_cli_command", "which"}:
+                kw_arg = "route" if nm == "resolve_suews_cli_command" else "cmd"
+                a0 = (
+                    expr.args[0]
+                    if expr.args
+                    else next((k.value for k in expr.keywords if k.arg == kw_arg), None)
+                )
                 out = (
                     self.resolve_cli(a0, env, senv, seen, depth + 1, is_token=True)
                     if a0 is not None
@@ -1906,9 +2027,57 @@ class _FileAstScanner:
                 )
             elif nm in self.helpers and nm not in seen:
                 out = self._resolve_helper_cli(nm, expr, env, senv, seen, depth)
-            elif "engine" in nm.lower():
+            elif _ENGINE_LOCATOR_RE.search(nm.lower()):
                 out = {"suews-engine"}
         return out
+
+    def _walk_subproc_branches(
+        self,
+        stmt: ast.stmt,
+        env: dict[str, ast.AST],
+        senv: dict[str, set[str]],
+        sub_mods: set[str],
+        sub_direct: set[str],
+        hop: bool,
+    ) -> set[str]:
+        """Scan sibling branches from copies and merge CLI bindings conservatively."""
+        if isinstance(stmt, ast.If):
+            blocks = [stmt.body, stmt.orelse] if stmt.orelse else [stmt.body, []]
+        elif isinstance(stmt, ast.Match):
+            blocks = [c.body for c in stmt.cases]
+            if not any(
+                isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None
+                for c in stmt.cases
+            ):
+                blocks.append([])
+        else:
+            cmds: set[str] = set()
+            for block in _child_stmt_blocks(stmt):
+                cmds |= self._walk_subproc_stmts(
+                    block, env, senv, sub_mods, sub_direct, hop
+                )
+            return cmds
+        orig_env = dict(env)
+        orig_senv = {k: set(v) for k, v in senv.items()}
+        orig_mods, orig_dir = set(sub_mods), set(sub_direct)
+        cmds = set()
+        merged_senv: dict[str, set[str]] = {}
+        for block in blocks:
+            b_env = dict(orig_env)
+            b_senv = {k: set(v) for k, v in orig_senv.items()}
+            b_mods, b_dir = set(orig_mods), set(orig_dir)
+            cmds |= self._walk_subproc_stmts(block, b_env, b_senv, b_mods, b_dir, hop)
+            sub_mods |= b_mods
+            sub_direct |= b_dir
+            for k, v in b_senv.items():
+                if v:
+                    merged_senv.setdefault(k, set()).update(v)
+            for k, v in b_env.items():
+                if k not in orig_env:
+                    env[k] = v
+        senv.clear()
+        senv.update(merged_senv)
+        return cmds
 
     def _walk_subproc_stmts(
         self,
@@ -1943,15 +2112,17 @@ class _FileAstScanner:
                         cmds |= self.resolve_cli(arg, env, senv)
                 elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
                     h = self.helpers[f.id]
-                    explicit, defaults = _bind_call_args(h, n)
-                    hp: dict[str, set[str]] = {}
-                    for k, v in explicit.items():
-                        if cs := self.resolve_cli(v, env, senv):
-                            hp[k] = cs
-                    for k, v in defaults.items():
-                        if cs := self.resolve_cli(v, self.mod_env, {}):
-                            hp[k] = cs
-                    cmds |= self.find_subproc_cmds(h.body, {**senv, **hp}, False)
+                    henv, hsenv = self._bind_helper_scope(
+                        h, n, env, senv, frozenset(), 0
+                    )
+                    cmds |= self._walk_subproc_stmts(
+                        h.body,
+                        henv,
+                        hsenv,
+                        set(self.sub_mods),
+                        set(self.sub_direct),
+                        False,
+                    )
             tgts, val = _assign_pair(stmt)
             if val is not None and tgts:
                 resolved = self.resolve_cli(val, env, senv)
@@ -1961,9 +2132,9 @@ class _FileAstScanner:
                         senv[t] = resolved
                     else:
                         senv.pop(t, None)
-            for block in _child_stmt_blocks(stmt):
-                cmds |= self._walk_subproc_stmts(
-                    block, env, senv, sub_mods, sub_direct, hop
+            if _child_stmt_blocks(stmt):
+                cmds |= self._walk_subproc_branches(
+                    stmt, env, senv, sub_mods, sub_direct, hop
                 )
         return cmds
 
@@ -1974,7 +2145,7 @@ class _FileAstScanner:
         return self._walk_subproc_stmts(
             body,
             dict(self.mod_env),
-            dict(senv),
+            {k: set(v) for k, v in senv.items()},
             set(self.sub_mods),
             set(self.sub_direct),
             hop,

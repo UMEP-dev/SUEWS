@@ -1826,7 +1826,7 @@ def test_parametrised_simulation_negative_non_triggers(source: str) -> None:
             "def cli_cmd():\n"
             "    return _build_cmd()\n"
             "def _build_cmd():\n"
-            '    return resolve_suews_cli_command(command="suews-validate")\n'
+            '    return resolve_suews_cli_command(route="suews-validate")\n'
             "def _invoke(cmd):\n"
             "    subprocess.run(cmd)\n"
             "def test_a(cli_cmd):\n"
@@ -2422,3 +2422,83 @@ def test_e2e_decorator_aliases_and_shell_command_argument_paths() -> None:
     scan_s = check_test_markers.scan_file_ast_guards("test/core/test_s.py", src_shell)
     assert scan_s.unmarked_e2e == {}
     assert scan_s.e2e_command_counts == {}
+
+
+def test_helper_scope_isolation_and_engine_name_non_override() -> None:
+    """Helpers do not leak caller/shadowed bindings and explicit non-SUEWS returns win."""
+    src = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        'cmd = ["suews-validate"]\n'
+        "def _invoke(cmd):\n"
+        "    subprocess.run(cmd)\n"
+        "def engine_build_command():\n"
+        '    return ["cargo", "build"]\n'
+        "def test_git_shadowed():\n"
+        '    cmd = ["suews-validate"]\n'
+        '    _invoke(["git", "--version"])\n'
+        "def test_cargo_engine_helper():\n"
+        "    subprocess.run(engine_build_command())\n"
+    )
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_iso.py", src)
+    assert scan.unmarked_e2e == {}
+    assert scan.e2e_command_counts == {}
+
+
+def test_resolve_cli_keyword_order_and_python_variable_bindings() -> None:
+    """resolve_suews_cli_command inspects route keyword and python vars resolve -m supy."""
+    src = (
+        "import subprocess, sys, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_default_route_with_env():\n"
+        '    subprocess.run(resolve_suews_cli_command(env={}) + ["--help"])\n'
+        "def test_kw_order():\n"
+        '    subprocess.run(resolve_suews_cli_command(env={}, route="suews-validate") + ["--help"])\n'
+        "def test_sys_exe_var():\n"
+        "    python = sys.executable\n"
+        '    subprocess.run([python, "-m", "supy", "--help"])\n'
+        "def test_py3_str_var():\n"
+        '    py = "python3"\n'
+        '    subprocess.run([py, "-m", "suews_mcp"])\n'
+    )
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_kw.py", src)
+    assert scan.unmarked_e2e == {
+        "test/core/test_kw.py::test_default_route_with_env": ["suews"],
+        "test/core/test_kw.py::test_kw_order": ["suews-validate"],
+        "test/core/test_kw.py::test_sys_exe_var": ["suews"],
+        "test/core/test_kw.py::test_py3_str_var": ["suews-mcp"],
+    }
+
+
+def test_mutually_exclusive_branches_preserve_sibling_state() -> None:
+    """Reassignment in one if-branch does not erase violations in the else-branch."""
+    src_cli = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_branch_cli(flag):\n"
+        '    cmd = ["suews-validate"]\n'
+        "    if flag:\n"
+        '        cmd = ["git"]\n'
+        "    else:\n"
+        "        subprocess.run(cmd)\n"
+    )
+    scan_cli = check_test_markers.scan_file_ast_guards("test/core/test_b1.py", src_cli)
+    assert scan_cli.unmarked_e2e == {
+        "test/core/test_b1.py::test_branch_cli": ["suews-validate"]
+    }
+
+    src_sim = (
+        "from unittest.mock import Mock\n"
+        "import pytest\n"
+        "pytestmark = pytest.mark.physics\n"
+        '@pytest.mark.parametrize("flag", [True, False])\n'
+        "def test_branch_sim(sim, flag):\n"
+        "    if flag:\n"
+        "        sim = Mock()\n"
+        "    else:\n"
+        "        sim.run()\n"
+    )
+    scan_sim = check_test_markers.scan_file_ast_guards("test/core/test_b2.py", src_sim)
+    assert scan_sim.parametrised_simulation == {
+        "test/core/test_b2.py::test_branch_sim": 1
+    }

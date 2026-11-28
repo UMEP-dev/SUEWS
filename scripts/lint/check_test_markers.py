@@ -1822,18 +1822,31 @@ def _walk_module_non_sim_stmts(
         if isinstance(stmt, (ast.Import, ast.ImportFrom)):
             _apply_module_non_sim_import(stmt, non_sim_mods, non_sim_classes, non_sim_vars)
         elif isinstance(stmt, ast.Assign):
+            _kill_non_sim_names(
+                _collect_written_names_in_stmt(ast.Expr(value=stmt.value)),
+                non_sim_mods,
+                non_sim_classes,
+                non_sim_vars,
+            )
             for target in stmt.targets:
                 _apply_module_non_sim_assign(
                     target, stmt.value, non_sim_mods, non_sim_classes, non_sim_vars
                 )
         elif isinstance(stmt, ast.AnnAssign):
             if stmt.value is not None:
+                _kill_non_sim_names(
+                    _collect_written_names_in_stmt(ast.Expr(value=stmt.value)),
+                    non_sim_mods,
+                    non_sim_classes,
+                    non_sim_vars,
+                )
                 _apply_module_non_sim_assign(
                     stmt.target, stmt.value, non_sim_mods, non_sim_classes, non_sim_vars
                 )
         elif isinstance(stmt, ast.AugAssign):
             _kill_non_sim_names(
-                set(_iter_assigned_names(stmt.target)),
+                _collect_written_names_in_stmt(ast.Expr(value=stmt.value))
+                | set(_iter_assigned_names(stmt.target)),
                 non_sim_mods,
                 non_sim_classes,
                 non_sim_vars,
@@ -1849,6 +1862,12 @@ def _walk_module_non_sim_stmts(
         elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             _kill_non_sim_names({stmt.name}, non_sim_mods, non_sim_classes, non_sim_vars)
         elif isinstance(stmt, ast.If):
+            _kill_non_sim_names(
+                _collect_written_names_in_stmt(ast.Expr(value=stmt.test)),
+                non_sim_mods,
+                non_sim_classes,
+                non_sim_vars,
+            )
             t_m, t_c, t_v = set(non_sim_mods), set(non_sim_classes), set(non_sim_vars)
             e_m, e_c, e_v = set(non_sim_mods), set(non_sim_classes), set(non_sim_vars)
             _walk_module_non_sim_stmts(stmt.body, t_m, t_c, t_v)
@@ -3443,14 +3462,229 @@ def _bind_unpacked_candidates(
             state.overflowed.discard(name)
 
 
+def _subscript_root_name(node: ast.AST) -> str | None:
+    """Return the root variable name of a possibly nested subscript target."""
+    cur = node
+    while isinstance(cur, ast.Subscript):
+        cur = cur.value
+    return cur.id if isinstance(cur, ast.Name) else None
+
+
+def _invalidate_mutated_binding(name: str, state: _BindingState) -> None:
+    """Drop ``name`` from ``state.env`` and mark it overflowed so subprocess calls fail closed."""
+    state.env.pop(name, None)
+    state.overflowed.add(name)
+
+
+def _apply_subscript_mutation(
+    target: ast.Subscript,
+    value: ast.AST | None,
+    state: _BindingState,
+) -> None:
+    """Track in-place list index assignment/deletion or fail closed on dynamic mutation."""
+    root = _subscript_root_name(target.value)
+    if root is None or root not in state.env:
+        return
+    idx = _eval_int_constant(target.slice) if isinstance(target.value, ast.Name) else None
+    cands = state.env[root]
+    if idx is None or not cands or not all(
+        isinstance(c, ast.List) and -len(c.elts) <= idx < len(c.elts) for c in cands
+    ):
+        _invalidate_mutated_binding(root, state)
+        return
+    if value is None:
+        rebuilt: list[ast.AST] = []
+        for cand in cands:
+            if isinstance(cand, ast.List):
+                pos = idx if idx >= 0 else len(cand.elts) + idx
+                new_elts = [*cand.elts[:pos], *cand.elts[pos + 1 :]]
+                rebuilt.append(ast.List(elts=new_elts, ctx=ast.Load()))
+        kept, cap_ov = _compact_ast_candidates(rebuilt)
+        state.env[root] = kept
+        if cap_ov:
+            state.overflowed.add(root)
+        return
+    val_cands, val_ov = _substitute_expr_values(value, state)
+    val_ov = val_ov or _expr_references_overflowed(value, state.overflowed)
+    updated: list[ast.AST] = []
+    for cand in cands:
+        if isinstance(cand, ast.List):
+            pos = idx if idx >= 0 else len(cand.elts) + idx
+            for v_cand in val_cands:
+                new_elts = [*cand.elts[:pos], v_cand, *cand.elts[pos + 1 :]]
+                updated.append(ast.List(elts=new_elts, ctx=ast.Load()))
+    kept, cap_ov = _compact_ast_candidates(updated)
+    state.env[root] = kept
+    if val_ov or cap_ov:
+        state.overflowed.add(root)
+
+
+_MUTATING_LIST_METHODS: frozenset[str] = frozenset(
+    {"append", "insert", "extend", "pop", "clear", "reverse", "sort", "remove"}
+)
+
+
+def _mutate_list_candidates_append_insert(
+    cands: list[ast.AST],
+    method: str,
+    call: ast.Call,
+    state: _BindingState,
+) -> tuple[list[ast.AST] | None, bool]:
+    """Apply ``list.append`` or ``list.insert`` across ``ast.List`` candidates."""
+    if method == "append" and len(call.args) == 1:
+        val_cands, val_ov = _substitute_expr_values(call.args[0], state)
+        val_ov = val_ov or _expr_references_overflowed(call.args[0], state.overflowed)
+        rebuilt = [
+            ast.List(elts=[*c.elts, v], ctx=ast.Load())
+            for c in cands
+            if isinstance(c, ast.List)
+            for v in val_cands
+        ]
+        return (rebuilt, val_ov)
+    if method == "insert" and len(call.args) == 2:
+        idx = _eval_int_constant(call.args[0])
+        if idx is None:
+            return (None, True)
+        val_cands, val_ov = _substitute_expr_values(call.args[1], state)
+        val_ov = val_ov or _expr_references_overflowed(call.args[1], state.overflowed)
+        rebuilt = []
+        for c in cands:
+            if isinstance(c, ast.List):
+                pos = max(0, len(c.elts) + idx) if idx < 0 else min(len(c.elts), idx)
+                for v in val_cands:
+                    rebuilt.append(
+                        ast.List(
+                            elts=[*c.elts[:pos], v, *c.elts[pos:]], ctx=ast.Load()
+                        )
+                    )
+        return (rebuilt, val_ov)
+    return (None, True)
+
+
+def _apply_list_method_mutation(call: ast.Call, state: _BindingState) -> None:
+    """Track mutating list methods on bound lists, failing closed on dynamic mutations."""
+    if (
+        not isinstance(call.func, ast.Attribute)
+        or not isinstance(call.func.value, ast.Name)
+        or call.func.attr not in _MUTATING_LIST_METHODS
+    ):
+        return
+    root = call.func.value.id
+    if root not in state.env:
+        return
+    cands = state.env[root]
+    method = call.func.attr
+    if call.keywords or not cands or not all(isinstance(c, ast.List) for c in cands):
+        _invalidate_mutated_binding(root, state)
+        return
+    rebuilt: list[ast.AST] | None = None
+    ov = False
+    if method in {"append", "insert"}:
+        rebuilt, ov = _mutate_list_candidates_append_insert(cands, method, call, state)
+    elif method == "extend" and len(call.args) == 1:
+        items, iter_ov = _expand_iterable_in_state(call.args[0], state)
+        is_empty_lit = isinstance(call.args[0], (ast.List, ast.Tuple)) and not call.args[0].elts
+        if items or is_empty_lit:
+            rebuilt = [
+                ast.List(elts=[*c.elts, *items], ctx=ast.Load())
+                for c in cands
+                if isinstance(c, ast.List)
+            ]
+            ov = iter_ov
+    elif method == "clear" and not call.args:
+        rebuilt = [ast.List(elts=[], ctx=ast.Load())]
+    elif method == "reverse" and not call.args:
+        rebuilt = [
+            ast.List(elts=list(reversed(c.elts)), ctx=ast.Load())
+            for c in cands
+            if isinstance(c, ast.List)
+        ]
+    elif method == "pop" and len(call.args) <= 1:
+        idx = -1 if not call.args else _eval_int_constant(call.args[0])
+        if idx is not None and all(
+            isinstance(c, ast.List) and -len(c.elts) <= idx < len(c.elts) for c in cands
+        ):
+            rebuilt = []
+            for c in cands:
+                if isinstance(c, ast.List):
+                    pos = idx if idx >= 0 else len(c.elts) + idx
+                    rebuilt.append(
+                        ast.List(elts=[*c.elts[:pos], *c.elts[pos + 1 :]], ctx=ast.Load())
+                    )
+    if rebuilt is None:
+        _invalidate_mutated_binding(root, state)
+        return
+    kept, cap_ov = _compact_ast_candidates(rebuilt)
+    state.env[root] = kept
+    if ov or cap_ov:
+        state.overflowed.add(root)
+
+
 def _assign_eager_target(
     target: ast.AST,
     value: ast.AST,
     state: _BindingState,
 ) -> None:
     """Eagerly substitute ``value`` in ``state`` and bind ``target`` (supporting unpacking)."""
+    if isinstance(target, ast.Subscript):
+        _apply_subscript_mutation(target, value, state)
+        return
     subst_vals, overflowed = _substitute_expr_values(value, state)
     _bind_unpacked_candidates(target, subst_vals, state, overflowed=overflowed)
+
+
+def _step_augassign_stmt(
+    stmt: ast.AugAssign,
+    state: _BindingState,
+    recorded: list[tuple[ast.Call, _BindingState]],
+) -> None:
+    """Apply an augmented assignment statement to ``state``."""
+    _record_calls_in_expr(stmt.value, state, recorded)
+    if isinstance(stmt.target, ast.Subscript):
+        root = _subscript_root_name(stmt.target.value)
+        if root is not None and root in state.env:
+            _invalidate_mutated_binding(root, state)
+        return
+    if isinstance(stmt.op, ast.Add) and isinstance(stmt.target, ast.Name):
+        prev = state.env.get(stmt.target.id)
+        if prev:
+            rhs_vals, rhs_ov = _substitute_expr_values(stmt.value, state)
+            combined = [
+                ast.BinOp(left=p, op=ast.Add(), right=rv)
+                for p in prev
+                for rv in rhs_vals
+            ]
+            kept, cap_ov = _compact_ast_candidates(combined)
+            state.env[stmt.target.id] = kept
+            if rhs_ov or cap_ov:
+                state.overflowed.add(stmt.target.id)
+
+
+def _step_delete_stmt(stmt: ast.Delete, state: _BindingState) -> None:
+    """Apply a ``del`` statement (name or subscript) to ``state``."""
+    for target in stmt.targets:
+        if isinstance(target, ast.Subscript):
+            _apply_subscript_mutation(target, None, state)
+        elif isinstance(target, ast.Name):
+            state.env.pop(target.id, None)
+            state.overflowed.discard(target.id)
+
+
+def _step_assign_stmt(
+    stmt: ast.Assign | ast.AnnAssign,
+    state: _BindingState,
+    recorded: list[tuple[ast.Call, _BindingState]],
+) -> None:
+    """Apply an assignment or annotated assignment statement to ``state``."""
+    value = stmt.value
+    if value is None:
+        return
+    _record_calls_in_expr(value, state, recorded)
+    if isinstance(value, ast.Call):
+        _apply_list_method_mutation(value, state)
+    targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+    for target in targets:
+        _assign_eager_target(target, value, state)
 
 
 def _step_single_stmt(
@@ -3463,29 +3697,16 @@ def _step_single_stmt(
     returns: list[tuple[ast.AST, _BindingState]] | None = None,
 ) -> _BindingState:
     """Process one statement in order, eagerly substituting assignment-time values."""
-    if isinstance(stmt, ast.Assign):
-        _record_calls_in_expr(stmt.value, state, recorded)
-        for target in stmt.targets:
-            _assign_eager_target(target, stmt.value, state)
-    elif isinstance(stmt, ast.AnnAssign):
-        if stmt.value is not None:
-            _record_calls_in_expr(stmt.value, state, recorded)
-            _assign_eager_target(stmt.target, stmt.value, state)
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+        _step_assign_stmt(stmt, state, recorded)
     elif isinstance(stmt, ast.AugAssign):
+        _step_augassign_stmt(stmt, state, recorded)
+    elif isinstance(stmt, ast.Delete):
+        _step_delete_stmt(stmt, state)
+    elif isinstance(stmt, ast.Expr):
         _record_calls_in_expr(stmt.value, state, recorded)
-        if isinstance(stmt.op, ast.Add) and isinstance(stmt.target, ast.Name):
-            prev = state.env.get(stmt.target.id)
-            if prev:
-                rhs_vals, rhs_ov = _substitute_expr_values(stmt.value, state)
-                combined = [
-                    ast.BinOp(left=p, op=ast.Add(), right=rv)
-                    for p in prev
-                    for rv in rhs_vals
-                ]
-                kept, cap_ov = _compact_ast_candidates(combined)
-                state.env[stmt.target.id] = kept
-                if rhs_ov or cap_ov:
-                    state.overflowed.add(stmt.target.id)
+        if isinstance(stmt.value, ast.Call):
+            _apply_list_method_mutation(stmt.value, state)
     elif isinstance(stmt, ast.Return):
         if stmt.value is not None:
             _record_calls_in_expr(stmt.value, state, recorded)
@@ -4240,19 +4461,30 @@ def _analyse_module_helpers(
     )
 
 
-def _extract_parametrize_argnames(node: ast.AST) -> list[str]:
-    """Extract parameter names from the first argument of ``@pytest.mark.parametrize``."""
+def _extract_parametrize_argnames_and_force_tuple(
+    node: ast.AST,
+) -> tuple[list[str], bool]:
+    """Return ``(param_names, force_tuple)`` matching pytest ``_parse_parametrize_args``."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return [part.strip() for part in node.value.split(",") if part.strip()]
+        has_trailing_comma = node.value.rstrip().endswith(",")
+        names = [part.strip() for part in node.value.split(",") if part.strip()]
+        force_tuple = len(names) == 1 and not has_trailing_comma
+        return (names, force_tuple)
     if isinstance(node, (ast.List, ast.Tuple)):
-        return [
+        names = [
             elt.value.strip()
             for elt in node.elts
             if isinstance(elt, ast.Constant)
             and isinstance(elt.value, str)
             and elt.value.strip()
         ]
-    return []
+        return (names, False)
+    return ([], False)
+
+
+def _extract_parametrize_argnames(node: ast.AST) -> list[str]:
+    """Extract parameter names from the first argument of ``@pytest.mark.parametrize``."""
+    return _extract_parametrize_argnames_and_force_tuple(node)[0]
 
 
 def _eval_static_bool(node: ast.AST) -> bool | None:
@@ -4322,6 +4554,8 @@ def _parse_parametrize_case_item(
     raw_item: ast.AST,
     param_names: list[str],
     mod_env: Mapping[str, ast.AST],
+    *,
+    force_tuple: bool = False,
 ) -> tuple[dict[str, ast.AST], set[str]]:
     """Parse one element of ``@pytest.mark.parametrize`` ``argvalues`` into ``(bindings, marks)``."""
     case_marks: set[str] = set()
@@ -4332,7 +4566,7 @@ def _parse_parametrize_case_item(
                 case_marks.update(
                     _extract_guaranteed_param_marks(kw.value, mod_env=mod_env)
                 )
-    elif len(param_names) > 1 and isinstance(raw_item, (ast.Tuple, ast.List)):
+    elif not force_tuple and isinstance(raw_item, (ast.Tuple, ast.List)):
         case_values = list(raw_item.elts)
     else:
         case_values = [raw_item]
@@ -4389,16 +4623,22 @@ def _parse_single_parametrize_decorator(
         elif kw.arg == "argvalues" and argvalues_node is None:
             argvalues_node = kw.value
 
-    param_names = (
-        _extract_parametrize_argnames(argnames_node) if argnames_node is not None else []
-    )
+    if argnames_node is not None:
+        param_names, force_tuple = _extract_parametrize_argnames_and_force_tuple(
+            argnames_node
+        )
+    else:
+        param_names, force_tuple = ([], False)
     if argvalues_node is None:
         return (True, param_names, None)
     raw_items = _expand_static_sequence(argvalues_node, ast_value_env)
     if raw_items is None:
         return (True, param_names, None)
     cases = [
-        _parse_parametrize_case_item(item, param_names, mod_env) for item in raw_items
+        _parse_parametrize_case_item(
+            item, param_names, mod_env, force_tuple=force_tuple
+        )
+        for item in raw_items
     ]
     return (True, param_names, cases)
 

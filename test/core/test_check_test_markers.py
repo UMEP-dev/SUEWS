@@ -3219,3 +3219,89 @@ def test_ast_guards_comp_alternatives_boolop_match_guard_and_trystar_chain(
     assert "missing-e2e-marker: test/core/test_r9_edges.py::test_match_guard_subprocess_caught" in err
     assert "parametrised-simulation: test/core/test_r9_edges.py::test_trystar_multi_handler_sim_caught" in err
     assert "missing-e2e-marker: test/core/test_r9_edges.py::test_trystar_multi_handler_subprocess_caught" in err
+
+
+def test_ast_guards_list_mutations_single_seq_parametrize_and_mod_if_walrus(
+    tmp_path: Path, capsys
+) -> None:
+    """List mutations, 1-tuple/trailing-comma parametrize, and module-level if-walrus."""
+    src = (
+        "import subprocess\n"
+        "import subprocess as runner\n"
+        "import pytest\n"
+        "pytestmark = pytest.mark.native\n\n"
+        "if (runner := SUEWSSimulation.from_sample_data()):\n"
+        "    pass\n\n"
+        "@pytest.mark.parametrize('case', [1, 2])\n"
+        "def test_mod_if_walrus_sim_caught(case):\n"
+        "    runner.run()\n\n"
+        "def test_subscript_mutation_caught():\n"
+        "    argv = ['echo', '--help']\n"
+        "    argv[0] = 'suews-validate'\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_subscript_mutation_harmless():\n"
+        "    argv = ['echo', '--help']\n"
+        "    argv[0] = 'git'\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_list_insert_mutation_caught():\n"
+        "    argv = ['--version']\n"
+        "    argv.insert(0, 'suews-mcp')\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_list_append_harmless():\n"
+        "    argv = ['git']\n"
+        "    argv.append('--version')\n"
+        "    subprocess.run(argv)\n\n"
+        "@pytest.mark.e2e\n"
+        "@pytest.mark.parametrize('i', range(11))\n"
+        "def test_subscript_cap_caught(i):\n"
+        "    argv = ['echo', '--help']\n"
+        "    argv[0] = 'suews-run'\n"
+        "    subprocess.run(argv)\n\n"
+        "@pytest.mark.e2e\n"
+        "@pytest.mark.parametrize(('exe',), [('suews',)] * 11)\n"
+        "def test_single_tuple_argnames_cap(exe):\n"
+        "    subprocess.run([exe, '--help'])\n\n"
+        "@pytest.mark.e2e\n"
+        "@pytest.mark.parametrize('exe,', [('suews-schema',)] * 11)\n"
+        "def test_trailing_comma_argnames_cap(exe):\n"
+        "    subprocess.run([exe, 'export'])\n"
+    )
+    repo = _make_repo(
+        tmp_path / "repo_r10",
+        {
+            "test/test_surface.py": UNIT_TEST_SOURCE,
+            "test/core/test_r10_edges.py": src,
+        },
+    )
+    assert _run(repo) == 1
+    err = capsys.readouterr().err
+    assert "parametrised-simulation: test/core/test_r10_edges.py::test_mod_if_walrus_sim_caught" in err
+    assert "missing-e2e-marker: test/core/test_r10_edges.py::test_subscript_mutation_caught" in err
+    assert "test_subscript_mutation_harmless" not in err
+    assert "missing-e2e-marker: test/core/test_r10_edges.py::test_list_insert_mutation_caught" in err
+    assert "test_list_append_harmless" not in err
+    assert "e2e-subprocess-cap: `suews-run`" in err
+    assert "e2e-subprocess-cap: `suews`" in err
+    assert "e2e-subprocess-cap: `suews-schema`" in err
+
+    # Differential check confirming real pytest unpacks ('exe',) and 'exe,' identically.
+    probe = tmp_path / "test_single_seq_param_probe.py"
+    probe.write_text(
+        "import pytest\n\n"
+        "@pytest.mark.parametrize(('exe',), [('suews',)])\n"
+        "def test_tuple_argname(exe):\n"
+        "    assert exe == 'suews'\n\n"
+        "@pytest.mark.parametrize('exe,', [('suews-schema',)])\n"
+        "def test_comma_argname(exe):\n"
+        "    assert exe == 'suews-schema'\n",
+        encoding="utf-8",
+    )
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-o", "addopts=", str(probe)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "2 passed" in proc.stdout

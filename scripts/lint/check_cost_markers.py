@@ -115,6 +115,7 @@ _CI_METRICS_PREFIXES = ("ci-metrics-", "ci_metrics_")
 COST_MARKERS = ("medium", "slow")
 # Outcomes whose call phase ran and so carry a measurement.
 MEASURED_OUTCOMES = frozenset({"passed", "failed", "xpassed"})
+KNOWN_OUTCOMES = frozenset({"passed", "failed", "skipped", "xfailed", "xpassed"})
 METRICS_SCHEMA_VERSION = 2
 # Log-spaced bin edges for the histogram, in CPU seconds.
 HISTOGRAM_EDGES = (0.1, 0.3, 1.0, 3.0, 10.0, 30.0, 60.0, 100.0, 300.0)
@@ -1296,7 +1297,7 @@ def histogram_lines(tests: Iterable[TestCost]) -> list[str]:
     return lines
 
 
-_LONG_CLI_OPTIONS: frozenset[str] = frozenset({
+_LEGACY_LONG_CLI_OPTIONS: frozenset[str] = frozenset({
     "--help",
     "--medium-seconds",
     "--slow-seconds",
@@ -1307,6 +1308,9 @@ _LONG_CLI_OPTIONS: frozenset[str] = frozenset({
     "--test-file",
     "--json",
     "--require-axis",
+})
+
+_LONG_CLI_OPTIONS: frozenset[str] = _LEGACY_LONG_CLI_OPTIONS | frozenset({
     "--parametrize-budget-seconds",
     "--baseline-metrics",
     "--budget-warn",
@@ -1314,7 +1318,7 @@ _LONG_CLI_OPTIONS: frozenset[str] = frozenset({
 
 
 def _resolve_cli_option(token: str) -> str | None:
-    """Resolve an exact or unambiguous argparse long-option abbreviation."""
+    """Resolve an exact or unambiguous long-option abbreviation, preserving legacy prefixes."""
     if token in {"-h", "--"}:
         return token
     if not token.startswith("--"):
@@ -1325,7 +1329,10 @@ def _resolve_cli_option(token: str) -> str | None:
     if head in _LONG_CLI_OPTIONS:
         return head
     matches = [opt for opt in _LONG_CLI_OPTIONS if opt.startswith(head)]
-    return matches[0] if len(matches) == 1 else None
+    if len(matches) == 1:
+        return matches[0]
+    legacy_matches = [opt for opt in _LEGACY_LONG_CLI_OPTIONS if opt.startswith(head)]
+    return legacy_matches[0] if len(legacy_matches) == 1 else None
 
 
 def _is_known_cli_option(token: str) -> bool:
@@ -1429,9 +1436,15 @@ def _normalise_advisory_flag_argv(
             idx += 1
             continue
         resolved = _resolve_cli_option(token)
-        if resolved in _LEGACY_VALUE_OPTIONS and "=" not in token:
-            normalised.extend(argv[idx : idx + 2])
-            idx += 2
+        head, sep, inline_val = token.partition("=")
+        if resolved in _LEGACY_LONG_CLI_OPTIONS:
+            canonical = f"{resolved}{sep}{inline_val}" if head != resolved else token
+            normalised.append(canonical)
+            if resolved in _LEGACY_VALUE_OPTIONS and not sep and idx + 1 < len(argv):
+                normalised.append(argv[idx + 1])
+                idx += 2
+            else:
+                idx += 1
             continue
         handled = _consume_advisory_flag(argv, idx, normalised, parse_advisory_errors)
         if handled is not None:
@@ -1574,51 +1587,125 @@ def _iter_baseline_artefact_paths(raw_path: Path) -> Iterator[Path]:
                 yield root / name
 
 
-def _validate_baseline_input_paths(
-    baseline_paths: list[Path],
-) -> tuple[list[Path] | None, str | None]:
-    """Validate baseline paths strictly and return concrete JSON files or an error."""
-    collected: list[Path] = []
-    for raw_path in baseline_paths:
-        if not raw_path.exists():
-            return None, f"baseline metrics path not found: {raw_path.as_posix()}"
-        has_metrics_records = False
-        for file_path in _iter_baseline_artefact_paths(raw_path):
-            collected.append(file_path)
-            try:
-                payload = json.loads(file_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeError, ValueError, RecursionError) as exc:
-                return (
-                    None,
-                    f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}",
+def _parse_strict_baseline_record(
+    record: Any,
+    *,
+    path: Path,
+    phase: str,
+    axis: str | None,
+) -> TestCost:
+    """Validate and convert one baseline JSON test record in strict mode."""
+    if not isinstance(record, dict):
+        raise ValueError(f"{path.name}: baseline test record must be a JSON object")
+    node_id = record.get("node_id")
+    if not isinstance(node_id, str) or not node_id:
+        raise ValueError(f"{path.name}: baseline test record missing valid node_id")
+    outcome = record.get("outcome")
+    if not isinstance(outcome, str) or outcome not in KNOWN_OUTCOMES:
+        raise ValueError(
+            f"{path.name}: baseline record {node_id!r} has invalid outcome {outcome!r}"
+        )
+    cpu_map = record.get("cpu_seconds")
+    wall_map = record.get("wall_seconds")
+    if not isinstance(cpu_map, dict) or not isinstance(wall_map, dict):
+        raise ValueError(
+            f"{path.name}: baseline record {node_id!r} missing cpu_seconds/wall_seconds map"
+        )
+    raw_markers = record.get("markers", [])
+    if not isinstance(raw_markers, list) or not all(
+        isinstance(m, str) for m in raw_markers
+    ):
+        raise ValueError(f"{path.name}: baseline record {node_id!r} has invalid markers")
+    raw_reasons = record.get("marker_reasons")
+    if raw_reasons is None:
+        raw_reasons = {}
+    elif not isinstance(raw_reasons, dict):
+        raise ValueError(
+            f"{path.name}: baseline record {node_id!r} has invalid marker_reasons"
+        )
+    raw_cpu = cpu_map[phase]
+    raw_wall = wall_map[phase]
+    if isinstance(raw_cpu, bool) or isinstance(raw_wall, bool):
+        raise ValueError(
+            f"{path.name}: baseline record {node_id!r} has boolean timing value"
+        )
+    selected_cpu = float(raw_cpu)
+    selected_wall = float(raw_wall)
+    call_cpu = _safe_optional_call_float(
+        cpu_map, selected_phase=phase, selected_value=selected_cpu
+    )
+    call_wall = _safe_optional_call_float(
+        wall_map, selected_phase=phase, selected_value=selected_wall
+    )
+    return TestCost(
+        node_id=node_id,
+        markers=tuple(sorted(raw_markers)),
+        cpu_seconds=selected_cpu,
+        wall_seconds=selected_wall,
+        source=path.name,
+        outcome=outcome,
+        marker_reasons=tuple(sorted((str(k), str(v)) for k, v in raw_reasons.items())),
+        axis=axis,
+        call_cpu_seconds=call_cpu,
+        call_wall_seconds=call_wall,
+    )
+
+
+def _load_single_baseline_path(
+    raw_path: Path,
+    *,
+    phase: str,
+    baseline_tests: list[TestCost],
+    baseline_skipped: list[str],
+) -> str | None:
+    """Read, validate, and collect baseline records from one explicit path in one pass."""
+    if not raw_path.exists():
+        return f"baseline metrics path not found: {raw_path.as_posix()}"
+    has_metrics_records = False
+    for file_path in _iter_baseline_artefact_paths(raw_path):
+        try:
+            payload = json.loads(file_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError, RecursionError) as exc:
+            return f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}"
+        metrics = _pytest_payload(payload, file_path)
+        if metrics is None:
+            baseline_skipped.append(file_path.as_posix())
+            continue
+        axis = source_axis(file_path)
+        for record in metrics["tests"]:
+            baseline_tests.append(
+                _parse_strict_baseline_record(
+                    record, path=file_path, phase=phase, axis=axis
                 )
-            metrics = _pytest_payload(payload, file_path)
-            if metrics is not None and metrics["tests"]:
-                has_metrics_records = True
-        if not has_metrics_records:
-            return (
-                None,
-                f"baseline metrics path {raw_path.name or raw_path.as_posix()} "
-                "has no per-test records",
             )
-    return collected, None
+            has_metrics_records = True
+    if not has_metrics_records:
+        return (
+            f"baseline metrics path {raw_path.name or raw_path.as_posix()} "
+            "has no per-test records"
+        )
+    return None
 
 
 def _load_optional_baseline_tests(
     baseline_paths: list[Path] | None,
     phase: str,
 ) -> tuple[list[TestCost] | None, str | None]:
-    """Load optional ``--baseline-metrics`` artefacts, isolating all advisory failures."""
+    """Load optional ``--baseline-metrics`` artefacts in one pass, isolating all failures."""
     if not baseline_paths:
         return None, None
+    baseline_tests: list[TestCost] = []
     baseline_skipped: list[str] = []
     try:
-        baseline_files, input_err = _validate_baseline_input_paths(baseline_paths)
-        if input_err is not None or baseline_files is None:
-            return None, input_err
-        baseline_tests, _ = load_tests(
-            baseline_files, phase=phase, skipped=baseline_skipped
-        )
+        for raw_path in baseline_paths:
+            input_err = _load_single_baseline_path(
+                raw_path,
+                phase=phase,
+                baseline_tests=baseline_tests,
+                baseline_skipped=baseline_skipped,
+            )
+            if input_err is not None:
+                return None, input_err
     except (
         UnsupportedMetricsSchema,
         KeyError,

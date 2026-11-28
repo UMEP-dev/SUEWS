@@ -1527,6 +1527,114 @@ def test_unreadable_baseline_subdir_and_strict_legacy_error_exit_codes(
     assert not out_inf_primary.exists()
 
 
+def test_legacy_short_abbreviations_and_single_pass_baseline_validation(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Legacy abbreviations (--b, --ba, --p) stay valid; baselines parse strictly in one pass."""
+    metrics = _artefact(
+        tmp_path / "unit-ok.json",
+        [
+            {
+                "node_id": "test/core/test_ok.py::test_fast",
+                "outcome": "passed",
+                "markers": ["unit"],
+                "cpu_seconds": {"setup": 1.0, "call": 0.5, "teardown": 0.0, "total": 1.5},
+                "wall_seconds": {"setup": 1.0, "call": 0.5, "teardown": 0.0, "total": 1.5},
+            }
+        ],
+    )
+    for idx, (legacy_args, key, expected) in enumerate((
+        (["--b", "3"], "band", 3.0),
+        (["--ba", "3"], "band", 3.0),
+        (["--b=3"], "band", 3.0),
+        (["--p", "setup"], "phase", "setup"),
+        (["--p=setup"], "phase", "setup"),
+    )):
+        out_json = tmp_path / f"legacy_abbrev_{idx}.json"
+        assert checker.main([str(metrics), *legacy_args, "--json", str(out_json)]) == 0
+        capsys.readouterr()
+        payload = json.loads(out_json.read_text(encoding="utf-8"))
+        assert payload["ok"] is True
+        assert payload[key] == expected
+
+    # Malformed, missing, null, or unknown baseline outcomes suppress the delta with advisory error.
+    for idx, bad_record in enumerate((
+        {
+            "node_id": "test/core/test_ok.py::test_fast",
+            "markers": ["unit"],
+            "cpu_seconds": {"call": 0.5},
+            "wall_seconds": {"call": 0.5},
+        },
+        {
+            "node_id": "test/core/test_ok.py::test_fast",
+            "outcome": None,
+            "markers": ["unit"],
+            "cpu_seconds": {"call": 0.5},
+            "wall_seconds": {"call": 0.5},
+        },
+        {
+            "node_id": "test/core/test_ok.py::test_fast",
+            "outcome": "mystery",
+            "markers": ["unit"],
+            "cpu_seconds": {"call": 0.5},
+            "wall_seconds": {"call": 0.5},
+        },
+    )):
+        bad_base = _artefact(tmp_path / f"bad_outcome_{idx}.json", [bad_record])
+        out_bad = tmp_path / f"out_bad_outcome_{idx}.json"
+        assert (
+            checker.main([
+                str(metrics),
+                "--baseline-metrics",
+                str(bad_base),
+                "--budget-warn",
+                "10",
+                "--json",
+                str(out_bad),
+            ])
+            == 0
+        )
+        capsys.readouterr()
+        parsed_bad = json.loads(out_bad.read_text(encoding="utf-8"))
+        assert parsed_bad["ok"] is True
+        assert parsed_bad["budget_delta"] is None
+        assert any("invalid outcome" in err for err in parsed_bad["advisory_errors"])
+
+    # Baseline files are read in a single pass (each file read exactly once).
+    base_one = _artefact(
+        tmp_path / "base_single_pass.json",
+        [_record("test/core/test_ok.py::test_fast", call=0.4, markers=("unit",))],
+    )
+    read_count = 0
+    orig_read_text = Path.read_text
+
+    def _counting_read_text(self: Path, *args, **kwargs) -> str:
+        nonlocal read_count
+        if self == base_one:
+            read_count += 1
+        return orig_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", _counting_read_text)
+    out_once = tmp_path / "out_single_pass.json"
+    assert (
+        checker.main([
+            str(metrics),
+            "--baseline-metrics",
+            str(base_one),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_once),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    assert read_count == 1
+    assert json.loads(out_once.read_text(encoding="utf-8"))["budget_delta"] is not None
+
+
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

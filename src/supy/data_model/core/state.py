@@ -823,7 +823,7 @@ class InitialStateVeg(SurfaceInitialState):
                 )
 
         return cls(
-            **base_instance.model_dump(),
+            **base_instance.model_dump(round_trip=True),
             alb_id=alb_id,
             lai_id=lai_id,
             gdd_id=gdd_id,
@@ -873,8 +873,8 @@ class InitialStateEvetr(InitialStateVeg):
         # Extract the EVETR-specific field
         alb_id = df.loc[grid_id, ("albevetr_id", "0")].item()
 
-        # Use `base_instance.dict()` to pass the existing attributes, excluding `alb_id` to avoid duplication
-        base_instance_dict = base_instance.model_dump()
+        # Use `model_dump(round_trip=True)` so inactive mixed-null profiles survive reconstruction
+        base_instance_dict = base_instance.model_dump(round_trip=True)
         base_instance_dict["alb_id"] = {"value": alb_id}  # Update alb_id explicitly
 
         # Return a new instance with the updated dictionary
@@ -960,7 +960,7 @@ class InitialStateDectr(InitialStateVeg):
         # Convert to RefValue
         porosity_id = RefValue(porosity_id)
         decidcap_id = RefValue(decidcap_id)
-        base_instance_dict = base_instance.model_dump()
+        base_instance_dict = base_instance.model_dump(round_trip=True)
         base_instance_dict["alb_id"] = {"value": alb_id}  # Update alb_id explicitly
 
         return cls(
@@ -1012,8 +1012,8 @@ class InitialStateGrass(InitialStateVeg):
         # Extract the GRASS-specific field
         alb_id = df.loc[grid_id, ("albgrass_id", "0")].item()
 
-        # Use `base_instance.dict()` to pass the existing attributes, excluding `alb_id` to avoid duplication
-        base_instance_dict = base_instance.model_dump()
+        # Use `model_dump(round_trip=True)` so inactive mixed-null profiles survive reconstruction
+        base_instance_dict = base_instance.model_dump(round_trip=True)
         base_instance_dict["alb_id"] = {"value": alb_id}  # Update alb_id explicitly
 
         # Return a new instance with the updated dictionary

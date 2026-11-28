@@ -351,6 +351,34 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
         config_to_engine_yaml(cfg_lumped, for_file_output=False)
 
 
+def test_inactive_ehc_vegetation_mixed_null_temperature_df_state_roundtrip(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Mixed-null inactive ``temperature`` profiles on ``evetr``, ``dectr``, and ``grass`` survive ``df_state`` round-trips."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    expected = {
+        "evetr": [10.0, None, 12.0, 13.0, 14.0],
+        "dectr": [11.0, 12.0, None, 14.0, 15.0],
+        "grass": [12.0, 13.0, 14.0, None, 16.0],
+    }
+    for surf, profile in expected.items():
+        data["sites"][0]["initial_states"][surf]["temperature"] = profile
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "ehc_veg_temp_mixed_null")
+    assert rebuilt is not None
+    for surf, profile in expected.items():
+        reloaded_t = getattr(reloaded.sites[0].initial_states, surf).temperature
+        rebuilt_t = getattr(rebuilt.sites[0].initial_states, surf).temperature
+        assert (
+            reloaded_t.value if isinstance(reloaded_t, RefValue) else reloaded_t
+        ) == profile
+        assert (
+            rebuilt_t.value if isinstance(rebuilt_t, RefValue) else rebuilt_t
+        ) == profile
+
+
 def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -> None:
     """``_check_surface_parameters`` matches native thermal-layer consumers across storage-heat schemes."""
 

@@ -17,10 +17,12 @@ name: Build release docs anchor
 # (non-`.dev`) version, `is_dev_version` is False, and no banner is emitted.
 # It then creates an off-master anchor commit and force-moves the tag onto it.
 #
-# Base branch: `rtd` (not `master`). `master` does not carry `.readthedocs.yaml`
-# or the pre-built sphinx-gallery; the `rtd` branch carries both plus the latest
-# docs source (master is merged into `rtd` by `docs-sync.yml`). Run this only
-# AFTER `docs-sync.yml` has synced the desired docs content onto `rtd`.
+# Base branch: `rtd` (not `master`). The `rtd` branch tracks the built HTML and
+# gallery output alongside the latest docs source merged from `master` by
+# `docs-sync.yml` (which keeps `docs/source/conf.py` identical to `master`).
+# Run this only AFTER `docs-sync.yml` has synced the desired docs content onto
+# `rtd`. Every anchor rebuild clears stale gallery output and executes all
+# tutorials fresh with `SPHINX_GALLERY_ABORT=true`.
 #
 # Safety
 # ------
@@ -139,16 +141,16 @@ jobs:
           python3 scripts/security/remove_legacy_namespace_pth.py
           cd docs
           make generate-rst
-          # Force a FULL clean rebuild. The rtd branch ships pre-built
-          # docs/build/html that docs-sync built with a .dev version, so it
-          # carries the "Development Version" banner on every page. An
-          # incremental sphinx-build only re-renders pages whose source
-          # changed; unchanged pages would keep the stale dev banner. The
-          # version flip (.dev -> clean) is a theme-level change that does not
-          # invalidate per-page doctrees, so we must rebuild from scratch.
-          rm -rf build
+          # Force a FULL clean rebuild of both gallery output and HTML. The rtd
+          # branch ships pre-built docs/build/html that docs-sync built with a
+          # .dev version, so it carries the "Development Version" banner on every
+          # page. An incremental sphinx-build only re-renders pages whose source
+          # changed; unchanged pages would keep the stale dev banner. Removing
+          # source/auto_examples, source/sg_execution_times.rst, and build also
+          # guarantees every tutorial executes fresh with fail-fast abort.
+          rm -rf source/auto_examples source/sg_execution_times.rst build
           echo "Building docs version from tag ${RELEASE_TAG}"
-          SUEWS_DOCS_VERSION_REF="${RELEASE_TAG}" sphinx-build -M html source build -E -a
+          SUEWS_DOCS_VERSION_REF="${RELEASE_TAG}" SPHINX_GALLERY_ABORT=true sphinx-build -M html source build -E -a
 
       # ----------------------------------------------------------------
       # 6. Sanity gate: the built HTML must NOT carry the dev banner
@@ -180,14 +182,13 @@ jobs:
           SOURCE_REF: ${{ github.event.inputs.source_ref }}
         run: |
           set -euo pipefail
-          # Mark the gallery as pre-built (RTD orchestration signal)
-          touch docs/source/auto_examples/.prebuilt
-
+          # Refresh gallery artefacts, dropping deleted/renamed files across rebuilds
+          git rm -r --cached --ignore-unmatch --quiet docs/source/auto_examples/
           git add -f docs/source/auto_examples/
-          git add -f docs/source/sg_execution_times.rst 2>/dev/null || true
+          git add -f docs/source/sg_execution_times.rst
 
           # Refresh pre-built HTML, dropping stale files from renamed pages
-          git rm -r --cached --quiet docs/build/html/ 2>/dev/null || true
+          git rm -r --cached --ignore-unmatch --quiet docs/build/html/
           git add -f docs/build/html/
 
           # Provenance metadata records the release tag this anchor serves
@@ -203,7 +204,7 @@ jobs:
               "docs_built": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "builder": "github-actions (release-docs-anchor)",
           }
-          with open("docs/.docs-source.json", "w") as f:
+          with open("docs/.docs-source.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2)
               f.write("\n")
           PY

@@ -2,7 +2,10 @@ name: Sync rtd branch from master
 
 # Merges master into the `rtd` branch and builds full HTML when docs-related
 # files change. RTD serves this branch as the `latest` (rolling) version,
-# directly from the pre-built HTML — no source compilation needed.
+# directly from the pre-built HTML -- no source compilation needed on RTD.
+# `docs/source/conf.py` is kept identical to `master` (single source of truth),
+# and every docs rebuild removes stale gallery output and executes all
+# tutorials fresh with `SPHINX_GALLERY_ABORT=true`.
 # Branch is named `rtd` (not `docs`) to avoid ref conflict with existing docs/* branches.
 #
 # Release (versioned) docs are published by moving the release tag onto an
@@ -102,14 +105,38 @@ jobs:
       - name: Merge master into rtd
         id: merge
         run: |
+          set -euo pipefail
           # Reset local rtd to match remote (explicit; avoids stale state)
           git checkout -B rtd origin/rtd
-          git merge origin/master --no-edit || {
+          if ! git merge origin/master --no-edit; then
+            # If the only conflict is a legacy rtd-only divergence in
+            # docs/source/conf.py, take origin/master's copy and finish the
+            # merge so rtd self-heals instead of stalling.
+            UNMERGED=$(git diff --name-only --diff-filter=U)
+            if [ "$UNMERGED" = "docs/source/conf.py" ]; then
+              git checkout origin/master -- docs/source/conf.py
+              git add docs/source/conf.py
+              git commit --no-edit
+              echo "merge_conflict=false" >> "$GITHUB_OUTPUT"
+              echo "conf_reconciled=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo "merge_conflict=true" >> "$GITHUB_OUTPUT"
+            echo "conf_reconciled=false" >> "$GITHUB_OUTPUT"
             git merge --abort
             exit 0
-          }
+          fi
           echo "merge_conflict=false" >> "$GITHUB_OUTPUT"
+
+          # Keep docs/source/conf.py identical to origin/master so rtd never
+          # retains a divergent Sphinx configuration.
+          git checkout origin/master -- docs/source/conf.py
+          if ! git diff --cached --quiet -- docs/source/conf.py; then
+            git commit -m "Reconcile docs/source/conf.py with master"
+            echo "conf_reconciled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "conf_reconciled=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Abort on merge conflict
         if: steps.merge.outputs.merge_conflict == 'true'
@@ -122,11 +149,19 @@ jobs:
         id: detect
         env:
           FORCE_DOCS_REBUILD: ${{ github.event.inputs.force_docs_rebuild || 'false' }}
+          CONF_RECONCILED: ${{ steps.merge.outputs.conf_reconciled }}
         run: |
+          set -euo pipefail
           FORCE="${FORCE_DOCS_REBUILD}"
           if [ "$FORCE" = "true" ]; then
             echo "docs_changed=true" >> "$GITHUB_OUTPUT"
             echo "Forced rebuild requested"
+            exit 0
+          fi
+
+          if [ "${CONF_RECONCILED}" = "true" ]; then
+            echo "docs_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Reconciled diverged docs/source/conf.py -- full rebuild"
             exit 0
           fi
 
@@ -135,7 +170,7 @@ jobs:
           if [ -f docs/.docs-source.json ]; then
             LAST_COMMIT=$(python3 -c "
           import json, pathlib
-          data = json.loads(pathlib.Path('docs/.docs-source.json').read_text())
+          data = json.loads(pathlib.Path('docs/.docs-source.json').read_text(encoding='utf-8'))
           print(data.get('source_commit', ''))
           ")
           fi
@@ -147,11 +182,13 @@ jobs:
           fi
 
           # Check if docs-related files changed between last sync and current master.
-          # Broad filter: any change under docs/, src/supy/, or src/suews/src/
-          # triggers a full rebuild (including sphinx-gallery). If CI cost becomes
-          # a concern, consider splitting into fast (RST-only) vs full (source) rebuilds.
+          # Broad filter: any change under docs/, src/supy/, src/suews/src/, or
+          # this workflow triggers a full rebuild (including fresh sphinx-gallery
+          # tutorial execution). If CI cost becomes a concern, consider splitting
+          # into fast (RST-only) vs full (source) rebuilds.
           MASTER_SHA=$(git rev-parse origin/master)
           CHANGED=$(git diff --name-only "$LAST_COMMIT" "$MASTER_SHA" -- \
+            .github/workflows/docs-sync.yml \
             docs/ \
             src/supy/ \
             src/suews/src/ || echo "error")
@@ -192,15 +229,20 @@ jobs:
         env:
           SOURCE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
+          set -euo pipefail
           uv pip install --system ".[docs]"
           python3 scripts/security/remove_legacy_namespace_pth.py
           cd docs
           # Generate data-model RST files first
           make generate-rst
-          # Build full HTML (executes tutorials via sphinx-gallery)
+          # Remove stale gallery output, timing summary, and HTML build tree so
+          # sphinx-gallery executes every tutorial fresh against master's conf.py.
+          rm -rf source/auto_examples source/sg_execution_times.rst build
+          # Build full HTML (executes all tutorials via sphinx-gallery and fails
+          # fast on any example error)
           DOCS_VERSION_REF="${SOURCE_TAG:-origin/master}"
           echo "Building docs version from ${DOCS_VERSION_REF}"
-          SUEWS_DOCS_VERSION_REF="${DOCS_VERSION_REF}" sphinx-build -M html source build
+          SUEWS_DOCS_VERSION_REF="${DOCS_VERSION_REF}" SPHINX_GALLERY_ABORT=true sphinx-build -M html source build
 
       - name: Commit docs build artefacts
         if: steps.detect.outputs.docs_changed == 'true'
@@ -208,17 +250,16 @@ jobs:
           CURRENT_MASTER: ${{ github.sha }}
           SOURCE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
-          # Create marker file
-          touch docs/source/auto_examples/.prebuilt
-
-          # Stage gallery source output (retained for provenance/inspection;
-          # not required by RTD, which serves pre-built HTML directly)
+          set -euo pipefail
+          # Clear stale cached gallery entries before re-staging fresh output
+          # (retained for provenance/inspection; RTD serves docs/build/html directly)
+          git rm -r --cached --ignore-unmatch --quiet docs/source/auto_examples/
           git add -f docs/source/auto_examples/
           git add -f docs/source/sg_execution_times.rst
 
           # Remove stale HTML before re-staging to avoid accumulating
           # files from renamed/deleted pages across rebuilds
-          git rm -r --cached --quiet docs/build/html/ 2>/dev/null || true
+          git rm -r --cached --ignore-unmatch --quiet docs/build/html/
           git add -f docs/build/html/
 
           # Update provenance metadata
@@ -231,17 +272,21 @@ jobs:
               'docs_built': datetime.datetime.now(datetime.timezone.utc).isoformat(),
               'builder': 'github-actions',
           }
-          with open('docs/.docs-source.json', 'w') as f:
+          with open('docs/.docs-source.json', 'w', encoding='utf-8') as f:
               json.dump(data, f, indent=2)
               f.write('\n')
           "
           git add docs/.docs-source.json
 
           SHORT_SHA="${CURRENT_MASTER::8}"
-          git commit -m "Update pre-built docs artefacts
+          if ! git diff --cached --quiet; then
+            git commit -m "Update pre-built docs artefacts
 
           Source: master @ ${SHORT_SHA}
-          Builder: github-actions" || echo "No docs changes to commit"
+          Builder: github-actions"
+          else
+            echo "No docs changes to commit"
+          fi
 
       # ------------------------------------------------------------------
       # 6. Update provenance even when docs not rebuilt
@@ -252,11 +297,12 @@ jobs:
           CURRENT_MASTER: ${{ github.sha }}
           SOURCE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
         run: |
+          set -euo pipefail
           python3 -c "
-          import json, pathlib, os, datetime
+          import json, pathlib, os
           path = pathlib.Path('docs/.docs-source.json')
           if path.exists():
-              data = json.loads(path.read_text())
+              data = json.loads(path.read_text(encoding='utf-8'))
           else:
               # First run: create initial provenance
               data = {
@@ -268,17 +314,22 @@ jobs:
           tag = os.environ.get('SOURCE_TAG', '')
           if tag:
               data['source_tag'] = tag
-          path.write_text(json.dumps(data, indent=2) + '\n')
+          path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
           "
           git add docs/.docs-source.json
           SHORT_SHA="${CURRENT_MASTER::8}"
-          git commit -m "Sync rtd branch with master @ ${SHORT_SHA}" || echo "No changes to commit"
+          if ! git diff --cached --quiet; then
+            git commit -m "Sync rtd branch with master @ ${SHORT_SHA}"
+          else
+            echo "No changes to commit"
+          fi
 
       # ------------------------------------------------------------------
       # 7. Validate rtd only diverges from master in docs-related paths
       # ------------------------------------------------------------------
       - name: Validate docs-only divergence
         run: |
+          set -euo pipefail
           # After merge + gallery commit, rtd should only differ from master
           # in documentation-related files. Reject any other divergence.
           FORBIDDEN=$(git diff --name-only origin/master..HEAD -- \
@@ -296,7 +347,12 @@ jobs:
             echo "Only these paths may differ: docs/, .readthedocs.yml, .gitignore, env.yml, pyproject.toml"
             exit 1
           fi
-          echo "✓ rtd branch diverges from master only in docs-allowed paths"
+
+          if ! git diff --quiet origin/master..HEAD -- docs/source/conf.py; then
+            echo "::error::rtd branch docs/source/conf.py diverges from master"
+            exit 1
+          fi
+          echo "[OK] rtd branch diverges from master only in docs-allowed paths and matches master conf.py"
 
       # ------------------------------------------------------------------
       # 8. Push rtd branch

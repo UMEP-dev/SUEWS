@@ -1416,6 +1416,116 @@ def test_missing_advisory_option_values_stay_warn_only_while_legacy_stays_fatal(
     assert exc_info.value.code == 2
     capsys.readouterr()
 
+    # Abbreviated legacy options after missing advisory flags MUST NOT be swallowed,
+    # and abbreviated advisory flags MUST still stay warn-only.
+    rc_abbrev_req = checker.main([
+        str(clean_metrics),
+        "--parametrize-budget-seconds",
+        "--require-axi=physics",
+    ])
+    assert rc_abbrev_req == 2
+    assert "missing measured metrics for required axis/axes: physics" in capsys.readouterr().out
+
+    rc_abbrev_base_req = checker.main([
+        str(clean_metrics),
+        "--baseline-metrics",
+        "--require-axi=physics",
+    ])
+    assert rc_abbrev_base_req == 2
+    assert "missing measured metrics for required axis/axes: physics" in capsys.readouterr().out
+
+    for idx, abbrev_args in enumerate((
+        ["--parametrize-budget"],
+        ["--baseline-m"],
+        ["--baseline-m="],
+        ["--budget-w", "-inf"],
+    )):
+        out_abbrev = tmp_path / f"clean_abbrev_{idx}.json"
+        assert (
+            checker.main([
+                str(clean_metrics),
+                "--json",
+                str(out_abbrev),
+                *abbrev_args,
+            ])
+            == 0
+        )
+        capsys.readouterr()
+        abbrev_payload = json.loads(out_abbrev.read_text(encoding="utf-8"))
+        assert abbrev_payload["ok"] is True
+        assert abbrev_payload["advisory_errors"]
+
+
+def test_unreadable_baseline_subdir_and_strict_legacy_error_exit_codes(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unreadable baseline subdirs suppress delta; invalid finite thresholds & Inf JSON exit 2."""
+    curr = _artefact(
+        tmp_path / "unit-curr.json",
+        [_record("test/core/test_ok.py::test_fast", call=1.5, markers=("unit",))],
+    )
+    base_root = tmp_path / "base_with_unreadable"
+    unit_dir = base_root / "unit"
+    phys_dir = base_root / "physics"
+    unit_dir.mkdir(parents=True)
+    phys_dir.mkdir(parents=True)
+    _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json",
+        [_record("test/core/test_ok.py::test_fast", call=1.0, markers=("unit",))],
+    )
+
+    real_walk = Path.walk
+
+    def _failing_walk(self: Path, *, on_error=None, **kwargs):
+        for root, dirnames, filenames in real_walk(self, on_error=on_error, **kwargs):
+            if root == phys_dir:
+                err = PermissionError(13, "Permission denied", str(phys_dir))
+                if on_error is not None:
+                    on_error(err)
+                continue
+            yield root, dirnames, filenames
+
+    monkeypatch.setattr(Path, "walk", _failing_walk)
+    out_unreadable = tmp_path / "out_unreadable.json"
+    assert (
+        checker.main([
+            str(curr),
+            "--baseline-metrics",
+            str(base_root),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_unreadable),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    parsed = json.loads(out_unreadable.read_text(encoding="utf-8"))
+    assert parsed["ok"] is True
+    assert parsed["budget_delta"] is None
+    assert any("Permission denied" in err for err in parsed["advisory_errors"])
+
+    # Invalid finite threshold (--band 0) returns exit code 2 cleanly (no uncaught ValueError).
+    out_bad_band = tmp_path / "out_bad_band.json"
+    assert checker.main([str(curr), "--band", "0", "--json", str(out_bad_band)]) == 2
+    assert "[X]" in capsys.readouterr().out
+    assert not out_bad_band.exists()
+
+    # Non-finite primary record with --json exits 2 cleanly without writing non-standard JSON.
+    inf_primary = tmp_path / "unit-inf-primary.json"
+    inf_primary.write_text(
+        '{"schema_version": 2, "tests": [{"node_id": "test/core/test_inf.py::test_x", '
+        '"outcome": "passed", "markers": ["unit"], '
+        '"cpu_seconds": {"call": 1e309}, "wall_seconds": {"call": 1.0}}]}',
+        encoding="utf-8",
+    )
+    out_inf_primary = tmp_path / "out_inf_primary.json"
+    assert checker.main([str(inf_primary), "--json", str(out_inf_primary)]) == 2
+    assert "non-finite" in capsys.readouterr().out
+    assert not out_inf_primary.exists()
+
 
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

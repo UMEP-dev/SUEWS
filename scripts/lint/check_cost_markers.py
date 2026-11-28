@@ -1296,8 +1296,7 @@ def histogram_lines(tests: Iterable[TestCost]) -> list[str]:
     return lines
 
 
-_KNOWN_CLI_OPTIONS: frozenset[str] = frozenset({
-    "-h",
+_LONG_CLI_OPTIONS: frozenset[str] = frozenset({
     "--help",
     "--medium-seconds",
     "--slow-seconds",
@@ -1311,16 +1310,32 @@ _KNOWN_CLI_OPTIONS: frozenset[str] = frozenset({
     "--parametrize-budget-seconds",
     "--baseline-metrics",
     "--budget-warn",
-    "--",
 })
 
 
+def _resolve_cli_option(token: str) -> str | None:
+    """Resolve an exact or unambiguous argparse long-option abbreviation."""
+    if token in {"-h", "--"}:
+        return token
+    if not token.startswith("--"):
+        return None
+    head, _, _ = token.partition("=")
+    if len(head) <= 2:
+        return None
+    if head in _LONG_CLI_OPTIONS:
+        return head
+    matches = [opt for opt in _LONG_CLI_OPTIONS if opt.startswith(head)]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _is_known_cli_option(token: str) -> bool:
-    """Return True when ``token`` names one of this CLI's own options."""
-    if token in _KNOWN_CLI_OPTIONS:
+    """Return True when ``token`` matches any exact, abbreviated, or ambiguous CLI option."""
+    if token in {"-h", "--"}:
         return True
-    head, sep, _ = token.partition("=")
-    return bool(sep) and head in _KNOWN_CLI_OPTIONS
+    if not token.startswith("--"):
+        return False
+    head, _, _ = token.partition("=")
+    return len(head) > 2 and any(opt.startswith(head) for opt in _LONG_CLI_OPTIONS)
 
 
 _LEGACY_VALUE_OPTIONS: frozenset[str] = frozenset({
@@ -1335,6 +1350,16 @@ _LEGACY_VALUE_OPTIONS: frozenset[str] = frozenset({
 })
 
 
+def _is_negative_budget_value(nxt: str | None) -> bool:
+    """Return True when ``nxt`` is a negative non-option token for ``--budget-warn``."""
+    return (
+        nxt is not None
+        and nxt.startswith("-")
+        and not nxt.startswith("--")
+        and nxt != "-h"
+    )
+
+
 def _consume_advisory_flag(
     argv: list[str],
     idx: int,
@@ -1343,21 +1368,24 @@ def _consume_advisory_flag(
 ) -> tuple[int, bool] | None:
     """Handle one advisory CLI option at ``argv[idx]`` or return ``None`` if non-advisory."""
     token = argv[idx]
+    resolved = _resolve_cli_option(token)
+    _, sep, inline_val = token.partition("=")
     nxt = argv[idx + 1] if idx + 1 < len(argv) else None
     result: tuple[int, bool] | None = None
-    if token == "--parametrize-budget-seconds":
+    if resolved == "--parametrize-budget-seconds" and not sep:
         if nxt is None or _is_known_cli_option(nxt):
             parse_advisory_errors.append(
                 "missing value for --parametrize-budget-seconds"
             )
             result = (idx + 1, False)
         else:
-            normalised.append(f"{token}={nxt}")
+            normalised.append(f"{resolved}={nxt}")
             result = (idx + 2, False)
-    elif token == "--baseline-metrics=":
-        parse_advisory_errors.append("empty value for --baseline-metrics")
-        result = (idx + 1, True)
-    elif token == "--baseline-metrics":
+    elif resolved == "--baseline-metrics" and sep:
+        if not inline_val:
+            parse_advisory_errors.append("empty value for --baseline-metrics")
+            result = (idx + 1, True)
+    elif resolved == "--baseline-metrics":
         if nxt is None or _is_known_cli_option(nxt):
             parse_advisory_errors.append("missing value for --baseline-metrics")
             result = (idx + 1, True)
@@ -1365,16 +1393,10 @@ def _consume_advisory_flag(
             parse_advisory_errors.append("empty value for --baseline-metrics")
             result = (idx + 2, True)
         else:
-            normalised.append(f"{token}={nxt}")
+            normalised.append(f"{resolved}={nxt}")
             result = (idx + 2, False)
-    elif (
-        token == "--budget-warn"
-        and nxt is not None
-        and nxt.startswith("-")
-        and not nxt.startswith("--")
-        and nxt != "-h"
-    ):
-        normalised.append(f"{token}={nxt}")
+    elif resolved == "--budget-warn" and not sep and _is_negative_budget_value(nxt):
+        normalised.append(f"{resolved}={nxt}")
         result = (idx + 2, False)
     return result
 
@@ -1385,9 +1407,10 @@ def _normalise_advisory_flag_argv(
     """Normalise advisory CLI flags so malformed advisory options stay warn-only.
 
     Returns ``(normalised_argv, parse_advisory_errors, baseline_arg_invalid)``.
-    Missing or empty advisory option values are converted into advisory errors
-    rather than letting ``argparse`` exit with status 2, while preserving
-    standard fatal parsing for all legacy options.
+    Missing or empty advisory option values (including unambiguous argparse
+    abbreviations) are converted into advisory errors rather than letting
+    ``argparse`` exit with status 2, while preserving standard fatal parsing
+    for all legacy options and their abbreviations.
     """
     normalised: list[str] = []
     parse_advisory_errors: list[str] = []
@@ -1405,7 +1428,8 @@ def _normalise_advisory_flag_argv(
             normalised.append(token)
             idx += 1
             continue
-        if token in _LEGACY_VALUE_OPTIONS:
+        resolved = _resolve_cli_option(token)
+        if resolved in _LEGACY_VALUE_OPTIONS and "=" not in token:
             normalised.extend(argv[idx : idx + 2])
             idx += 2
             continue
@@ -1533,26 +1557,51 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return args
 
 
-def _validate_baseline_input_paths(baseline_paths: list[Path]) -> str | None:
-    """Reject missing paths, malformed JSON, or explicit paths without metrics records."""
+def _raise_walk_error(exc: OSError) -> None:
+    """Propagate directory traversal errors instead of silently skipping unreadable dirs."""
+    raise exc
+
+
+def _iter_baseline_artefact_paths(raw_path: Path) -> Iterator[Path]:
+    """Yield baseline JSON files strictly, raising on any unreadable subdirectory."""
+    if not raw_path.is_dir():
+        yield raw_path
+        return
+    for root, dirnames, filenames in raw_path.walk(on_error=_raise_walk_error):
+        dirnames.sort()
+        for name in sorted(filenames):
+            if name.endswith(".json"):
+                yield root / name
+
+
+def _validate_baseline_input_paths(
+    baseline_paths: list[Path],
+) -> tuple[list[Path] | None, str | None]:
+    """Validate baseline paths strictly and return concrete JSON files or an error."""
+    collected: list[Path] = []
     for raw_path in baseline_paths:
         if not raw_path.exists():
-            return f"baseline metrics path not found: {raw_path.as_posix()}"
+            return None, f"baseline metrics path not found: {raw_path.as_posix()}"
         has_metrics_records = False
-        for file_path in iter_artefact_paths([raw_path]):
+        for file_path in _iter_baseline_artefact_paths(raw_path):
+            collected.append(file_path)
             try:
                 payload = json.loads(file_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, ValueError, RecursionError) as exc:
-                return f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}"
+                return (
+                    None,
+                    f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}",
+                )
             metrics = _pytest_payload(payload, file_path)
             if metrics is not None and metrics["tests"]:
                 has_metrics_records = True
         if not has_metrics_records:
             return (
+                None,
                 f"baseline metrics path {raw_path.name or raw_path.as_posix()} "
-                "has no per-test records"
+                "has no per-test records",
             )
-    return None
+    return collected, None
 
 
 def _load_optional_baseline_tests(
@@ -1564,11 +1613,11 @@ def _load_optional_baseline_tests(
         return None, None
     baseline_skipped: list[str] = []
     try:
-        input_err = _validate_baseline_input_paths(baseline_paths)
-        if input_err is not None:
+        baseline_files, input_err = _validate_baseline_input_paths(baseline_paths)
+        if input_err is not None or baseline_files is None:
             return None, input_err
         baseline_tests, _ = load_tests(
-            baseline_paths, phase=phase, skipped=baseline_skipped
+            baseline_files, phase=phase, skipped=baseline_skipped
         )
     except (
         UnsupportedMetricsSchema,

@@ -18,27 +18,47 @@ from .type import (
     RefValue,
     Reference,
     FlexibleRefValue,
+    _LAMBDA_C_ACTIVE_CONTEXT,
+    _NARP_ACTIVE_CONTEXT,
+    _ROUGHNESS_IN_ACTIVE_CONTEXT,
+    _RSL_METHOD_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
+    _SPARTACUS_ACTIVE_CONTEXT,
     _STEBBS_ACTIVE_CONTEXT,
     _STEBBS_SHARED_ACTIVE_FIELDS,
+    _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _SchemeActiveGuard,
     _WeakConfigRef,
     df_from_col_items,
     df_from_cols,
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
+    is_lambda_c_active,
+    is_roughness_in_active,
+    is_spartacus_active_for_net_radiation,
+    is_vertical_layers_active,
     merge_df_state_col_items,
     merge_df_state_cols,
     normalise_inactive_float_value,
+    normalise_inactive_int_value,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
+    reject_null_value,
+    resolve_net_radiation_code,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
     resolve_snow_use_code,
     resolve_soil_moisture_code,
     resolve_stebbs_method_code,
     resolve_stebbs_shared_temp_fields,
+    resolve_storage_heat_code,
     serialise_relaxed_ref_float,
     serialise_relaxed_ref_value,
+    site_any_veg_active,
+    site_non_water_active,
+    site_rsl_may_run,
+    site_runoff_to_water_active,
 )
 from .unit_metadata import (
     ConditionalUnitCase,
@@ -94,7 +114,12 @@ from .field_renames import (
     SNOWPARAMS_INTERMEDIATE_RENAMES,
     apply_field_renames,
 )
-from .human_activity import AnthropogenicEmissions, IrrigationParams
+from .human_activity import (
+    AnthropogenicEmissions,
+    IrrigationParams,
+    _hourly_profile_from_df_state_inactive_aware,
+    _hourly_profile_to_df_state_cols,
+)
 from .hydro import (
     WaterDistribution,
 )
@@ -1466,19 +1491,16 @@ class SnowParams(DataModelBase):
         )
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
-        null_snow_profile = False
+        from .human_activity import _normalise_inactive_hourly_profile
+
         for key, val in renamed.items():
-            if key == "snow_profile_24hr" and (
-                val is None
-                or (
-                    isinstance(val, Mapping)
-                    and "value" in val
-                    and val["value"] is None
-                    and set(val.keys()) <= {"value", "ref"}
+            if key == "snow_profile_24hr":
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=False
                 )
-            ):
-                null_snow_profile = True
-                continue
+                if ok:
+                    stashed[key] = normalised
+                    continue
             if key in cls._SNOW_NON_OPTIONAL_SCALAR_FIELDS:
                 ok, normalised = normalise_inactive_float_value(
                     val, allow_null=True, allow_non_finite=False
@@ -1490,9 +1512,6 @@ class SnowParams(DataModelBase):
 
         inst = handler(stripped)
         object.__setattr__(inst, "_snow_validation_active", False)
-        if null_snow_profile:
-            object.__setattr__(inst, "snow_profile_24hr", None)
-            inst.model_fields_set.add("snow_profile_24hr")
         for field_name, norm_val in stashed.items():
             object.__setattr__(inst, field_name, norm_val)
             inst.model_fields_set.add(field_name)
@@ -1549,6 +1568,23 @@ class SnowParams(DataModelBase):
         if value is None:
             return None
         return handler(value)
+
+    @model_serializer(mode="wrap")
+    def _serialise_snow_model(
+        self, handler: Any, info: SerializationInfo
+    ) -> Any:
+        """Omit unused incomplete/null ``snow_profile_24hr`` on engine export when snow is off."""
+        dumped = handler(self)
+        if info.round_trip or not isinstance(dumped, dict):
+            return dumped
+        if self._is_snow_validation_active():
+            return dumped
+        if "snow_profile_24hr" in dumped:
+            from .human_activity import _is_complete_hourly_profile
+
+            if not _is_complete_hourly_profile(getattr(self, "snow_profile_24hr", None)):
+                dumped.pop("snow_profile_24hr", None)
+        return dumped
 
     def __setattr__(self, name: str, value: Any) -> None:
         if (
@@ -1656,16 +1692,13 @@ class SnowParams(DataModelBase):
             self.ohm_coef if self.ohm_coef is not None else _default_snow_ohm_coef()
         )
         merge_df_state_cols(cols, ohm_coef._to_df_state_cols(grid_id, 7), fill_na=True)
-        if self.snow_profile_24hr is not None:
-            merge_df_state_cols(
-                cols,
-                self.snow_profile_24hr._to_df_state_cols(grid_id, "snowprof_24hr"),
-                fill_na=True,
-            )
-        else:
-            for hour in range(24):
-                for day_idx in (0, 1):
-                    cols[("snowprof_24hr", f"({hour}, {day_idx})")] = None
+        merge_df_state_cols(
+            cols,
+            _hourly_profile_to_df_state_cols(
+                self.snow_profile_24hr, grid_id, "snowprof_24hr"
+            ),
+            fill_na=True,
+        )
         return dict(sorted(cols.items()))
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:
@@ -1738,23 +1771,9 @@ class SnowParams(DataModelBase):
 
         # Extract HourlyProfile (DF column stays "snowprof_24hr" for the Fortran
         # bridge; the constructor takes the canonical `snow_profile_24hr`).
-        snow_prof_cols = [
-            ("snowprof_24hr", f"({hour}, {day_idx})")
-            for hour in range(24)
-            for day_idx in (0, 1)
-        ]
-        if (
-            snow_inactive
-            and all(col in df.columns for col in snow_prof_cols)
-            and all(
-                _is_missing_scalar(df.loc[grid_id, col]) for col in snow_prof_cols
-            )
-        ):
-            snow_profile_24hr = None
-        else:
-            snow_profile_24hr = HourlyProfile.from_df_state(
-                df, grid_id, "snowprof_24hr"
-            )
+        snow_profile_24hr = _hourly_profile_from_df_state_inactive_aware(
+            df, grid_id, "snowprof_24hr", inactive=snow_inactive, day_night=False
+        )
 
         # Snow's OHM parameters live at surface index 7 (df_state convention).
         ohm_params = {}
@@ -3828,6 +3847,158 @@ class SPARTACUSParams(DataModelBase):
 
     model_config = ConfigDict(title="SPARTACUS")
 
+    _SPARTACUS_INT_FIELDS: ClassVar[frozenset[str]] = frozenset({
+        "n_stream_lw_urban",
+        "n_stream_sw_urban",
+        "n_stream_lw_forest",
+        "n_stream_sw_forest",
+        "n_vegetation_region_urban",
+        "n_vegetation_region_forest",
+    })
+    _SPARTACUS_FLOAT_FIELDS: ClassVar[frozenset[str]] = frozenset({
+        "air_ext_lw",
+        "air_ext_sw",
+        "air_ssa_lw",
+        "air_ssa_sw",
+        "ground_albedo_dir_mult_fact",
+        "sw_dn_direct_frac",
+        "use_sw_direct_albedo",
+        "veg_contact_fraction_const",
+        "veg_fsd_const",
+        "veg_ssa_lw",
+        "veg_ssa_sw",
+    })
+
+    _spartacus_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_spartacus_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_spartacus_active_for_net_radiation(
+                resolve_net_radiation_code(physics)
+            )
+        return bool(getattr(self, "_spartacus_validation_active", True))
+
+    def _make_spartacus_guard(self) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        return _SchemeActiveGuard(
+            "spartacus",
+            active=bool(getattr(self, "_spartacus_validation_active", True)),
+            config=parent_cfg,
+        )
+
+    def _sync_spartacus_validation_state(
+        self, *, active: bool, config: Any | None = None
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_spartacus_validation_active", active)
+        guard = self._make_spartacus_guard()
+        for field_name in (
+            *type(self)._SPARTACUS_INT_FIELDS,
+            *type(self)._SPARTACUS_FLOAT_FIELDS,
+        ):
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                current._bind_non_optional(field_name, "number", guard=guard)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_spartacus_params(
+        cls, data: Any, handler: Any
+    ) -> "SPARTACUSParams":
+        """Relax SPARTACUSParams bounds and null checks when SPARTACUS is off inside SUEWSConfig."""
+        if isinstance(data, SPARTACUSParams):
+            return handler(data)
+        sp_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
+        if sp_ctx is None or not isinstance(data, Mapping):
+            return handler(data)
+        if sp_ctx:
+            inst = handler(data)
+            inst._sync_spartacus_validation_state(active=True)
+            return inst
+
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in data.items():
+            if key in cls._SPARTACUS_INT_FIELDS:
+                ok, normalised = normalise_inactive_int_value(val, allow_null=True)
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            elif key in cls._SPARTACUS_FLOAT_FIELDS:
+                ok, normalised = normalise_inactive_float_value(
+                    val, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            stripped[key] = val
+
+        inst = handler(stripped)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_spartacus_validation_state(active=False)
+        return inst
+
+    @field_serializer("*", mode="wrap")
+    def _serialise_spartacus_field(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        field_name = info.field_name
+        if field_name == "ref":
+            return handler(value)
+        expected = (
+            (int,)
+            if field_name in type(self)._SPARTACUS_INT_FIELDS
+            else (int, float)
+        )
+        return serialise_relaxed_ref_value(
+            value, handler, info, expected_scalar_types=expected
+        )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if (
+            name in type(self)._SPARTACUS_INT_FIELDS
+            or name in type(self)._SPARTACUS_FLOAT_FIELDS
+        ):
+            if not self._is_spartacus_validation_active():
+                if name in type(self)._SPARTACUS_INT_FIELDS:
+                    ok, normalised = normalise_inactive_int_value(
+                        value, allow_null=True
+                    )
+                else:
+                    ok, normalised = normalise_inactive_float_value(
+                        value, allow_null=True, allow_non_finite=False
+                    )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "number", guard=self._make_spartacus_guard()
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "number", guard=self._make_spartacus_guard()
+                )
+            return
+        super().__setattr__(name, value)
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        """Skip non-null RefValue enforcement on SPARTACUSParams while SPARTACUS is off."""
+        if not self._is_spartacus_validation_active():
+            return
+        super().validate_non_null_ref_values(_path)
+
     air_ext_lw: FlexibleRefValue(float) = Field(
         default=0.0,
         description="Air extinction coefficient for longwave radiation",
@@ -4030,11 +4201,16 @@ class SPARTACUSParams(DataModelBase):
         ]
 
         default_instance = cls()
+        sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
         params = {}
         for param in spartacus_params:
             col = (param, "0")
             if col in df.columns:
-                params[param] = RefValue(df.loc[grid_id, col])
+                raw = df.loc[grid_id, col]
+                if sp_inactive and (raw is None or pd.isna(raw)):
+                    params[param] = None
+                else:
+                    params[param] = RefValue(raw)
             else:
                 params[param] = getattr(default_instance, param)
 
@@ -4518,7 +4694,25 @@ class SiteProperties(DataModelBase):
     _snow_validation_active: bool = PrivateAttr(default=True)
     _soil_obs_validation_active: bool = PrivateAttr(default=True)
     _stebbs_validation_active: bool = PrivateAttr(default=True)
+    _spartacus_validation_active: bool = PrivateAttr(default=True)
+    _vertical_layers_validation_active: bool = PrivateAttr(default=True)
+    _roughness_in_validation_active: bool = PrivateAttr(default=True)
+    _narp_validation_active: bool = PrivateAttr(default=True)
+    _lambda_c_validation_active: bool = PrivateAttr(default=True)
+    _rsl_method_code: int | None = PrivateAttr(default=None)
+    _site_context_managed: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    _GATED_SITE_FLOAT_SCALARS: ClassVar[tuple[str, ...]] = (
+        "z0m_in",
+        "zdm_in",
+        "narp_trans_site",
+        "lambda_c",
+        "pipecapacity",
+        "runofftowater",
+        "h_std",
+    )
+    _GATED_SITE_INT_SCALARS: ClassVar[tuple[str, ...]] = ("n_buildings",)
 
     def _is_snow_validation_active(self) -> bool:
         """Return True when snow block requirements apply (standalone or ``snow_use != 0``)."""
@@ -4555,47 +4749,222 @@ class SiteProperties(DataModelBase):
             return code is None or code != 0
         return bool(getattr(self, "_stebbs_validation_active", True))
 
+    def _is_spartacus_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_spartacus_active_for_net_radiation(
+                resolve_net_radiation_code(physics)
+            )
+        return bool(getattr(self, "_spartacus_validation_active", True))
+
+    def _is_vertical_layers_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_vertical_layers_active(
+                resolve_storage_heat_code(physics),
+                resolve_net_radiation_code(physics),
+            )
+        return bool(getattr(self, "_vertical_layers_validation_active", True))
+
+    def _is_roughness_in_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_roughness_in_active(
+                resolve_roughness_mom_code(physics),
+                resolve_rsl_code(physics),
+            )
+        return bool(getattr(self, "_roughness_in_validation_active", True))
+
+    def _is_narp_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            nrad = resolve_net_radiation_code(physics)
+            return nrad is None or nrad != 0
+        return bool(getattr(self, "_narp_validation_active", True))
+
+    def _is_lambda_c_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_lambda_c_active(resolve_storage_heat_code(physics))
+        return bool(getattr(self, "_lambda_c_validation_active", True))
+
+    def _is_pipe_capacity_active(self) -> bool:
+        if not getattr(self, "_site_context_managed", False):
+            return True
+        return site_non_water_active(getattr(self, "land_cover", None))
+
+    def _is_runoff_to_water_active(self) -> bool:
+        if not getattr(self, "_site_context_managed", False):
+            return True
+        return site_runoff_to_water_active(getattr(self, "land_cover", None))
+
+    def _is_conductance_active(self) -> bool:
+        if not getattr(self, "_site_context_managed", False):
+            return True
+        return site_any_veg_active(getattr(self, "land_cover", None))
+
+    def _is_rsl_may_run_active(self) -> bool:
+        if not getattr(self, "_site_context_managed", False):
+            return True
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            rsl_code = resolve_rsl_code(physics)
+        else:
+            rsl_code = getattr(self, "_rsl_method_code", None)
+        return site_rsl_may_run(rsl_code, getattr(self, "land_cover", None))
+
+    def _is_site_scalar_active(self, field_name: str) -> bool:
+        if field_name in ("z0m_in", "zdm_in"):
+            return self._is_roughness_in_validation_active()
+        if field_name == "narp_trans_site":
+            return self._is_narp_validation_active()
+        if field_name == "lambda_c":
+            return self._is_lambda_c_validation_active()
+        if field_name == "pipecapacity":
+            return self._is_pipe_capacity_active()
+        if field_name == "runofftowater":
+            return self._is_runoff_to_water_active()
+        if field_name in ("n_buildings", "h_std"):
+            return self._is_rsl_may_run_active()
+        return True
+
+    def _make_site_scalar_guard(self, field_name: str) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        scheme_map = {
+            "z0m_in": "roughness_in",
+            "zdm_in": "roughness_in",
+            "narp_trans_site": "narp",
+            "lambda_c": "lambda_c",
+            "pipecapacity": "pipe_capacity",
+            "runofftowater": "runoff_to_water",
+            "n_buildings": "rsl_may_run",
+            "h_std": "rsl_may_run",
+        }
+        return _SchemeActiveGuard(
+            scheme_map[field_name],
+            active=self._is_site_scalar_active(field_name),
+            config=parent_cfg,
+            owner=self,
+        )
+
     def _sync_snow_validation_state(
         self,
         *,
         active: bool,
         soil_obs_active: bool | None = None,
         stebbs_active: bool | None = None,
+        spartacus_active: bool | None = None,
+        vertical_layers_active: bool | None = None,
+        roughness_in_active: bool | None = None,
+        narp_active: bool | None = None,
+        lambda_c_active: bool | None = None,
+        rsl_method_code: int | None = None,
         config: Any | None = None,
     ) -> None:
-        """Synchronise cached scheme activation states and owning ``SUEWSConfig`` weakref."""
+        """Synchronise cached scheme activation states, owner weakref, and RefValue guards."""
         if config is not None:
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+            object.__setattr__(self, "_site_context_managed", True)
         object.__setattr__(self, "_snow_validation_active", active)
         if soil_obs_active is not None:
             object.__setattr__(self, "_soil_obs_validation_active", soil_obs_active)
         if stebbs_active is not None:
             object.__setattr__(self, "_stebbs_validation_active", stebbs_active)
+        if spartacus_active is not None:
+            object.__setattr__(self, "_spartacus_validation_active", spartacus_active)
+        if vertical_layers_active is not None:
+            object.__setattr__(
+                self, "_vertical_layers_validation_active", vertical_layers_active
+            )
+        if roughness_in_active is not None:
+            object.__setattr__(
+                self, "_roughness_in_validation_active", roughness_in_active
+            )
+        if narp_active is not None:
+            object.__setattr__(self, "_narp_validation_active", narp_active)
+        if lambda_c_active is not None:
+            object.__setattr__(self, "_lambda_c_validation_active", lambda_c_active)
+        if rsl_method_code is not None:
+            object.__setattr__(self, "_rsl_method_code", rsl_method_code)
+        for field_name in (
+            *type(self)._GATED_SITE_FLOAT_SCALARS,
+            *type(self)._GATED_SITE_INT_SCALARS,
+        ):
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                current._bind_non_optional(
+                    field_name,
+                    "number",
+                    guard=self._make_site_scalar_guard(field_name),
+                )
 
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_optional_snow_block(
         cls, data: Any, handler: Any
     ) -> "SiteProperties":
-        """Permit null scheme blocks (``snow``, ``stebbs``, ``building_archetype``) when their scheme is off."""
+        """Permit null scheme blocks and relaxed inactive site scalars inside SUEWSConfig."""
         if isinstance(data, SiteProperties):
             return handler(data)
         snow_active = _SNOW_ACTIVE_CONTEXT.get()
         soil_obs_active = _SOIL_OBSERVED_CONTEXT.get()
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
+        spartacus_active = _SPARTACUS_ACTIVE_CONTEXT.get()
+        vl_active = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get()
+        roughness_in_active = _ROUGHNESS_IN_ACTIVE_CONTEXT.get()
+        narp_active = _NARP_ACTIVE_CONTEXT.get()
+        lambda_c_active = _LAMBDA_C_ACTIVE_CONTEXT.get()
+        rsl_code = _RSL_METHOD_CONTEXT.get()
+        in_config_ctx = any(
+            v is not None
+            for v in (
+                snow_active,
+                soil_obs_active,
+                stebbs_active,
+                spartacus_active,
+                vl_active,
+                roughness_in_active,
+                narp_active,
+                lambda_c_active,
+            )
+        )
         if not isinstance(data, Mapping):
             inst = handler(data)
-            if snow_active is not None:
-                object.__setattr__(inst, "_snow_validation_active", bool(snow_active))
-            if soil_obs_active is not None:
-                object.__setattr__(
-                    inst, "_soil_obs_validation_active", bool(soil_obs_active)
-                )
-            if stebbs_active is not None:
-                object.__setattr__(
-                    inst, "_stebbs_validation_active", bool(stebbs_active)
+            if in_config_ctx:
+                object.__setattr__(inst, "_site_context_managed", True)
+                inst._sync_snow_validation_state(
+                    active=(True if snow_active is None else bool(snow_active)),
+                    soil_obs_active=soil_obs_active,
+                    stebbs_active=stebbs_active,
+                    spartacus_active=spartacus_active,
+                    vertical_layers_active=vl_active,
+                    roughness_in_active=roughness_in_active,
+                    narp_active=narp_active,
+                    lambda_c_active=lambda_c_active,
+                    rsl_method_code=rsl_code,
                 )
             return inst
+
+        raw_lc = data.get("land_cover")
+        non_water_on = site_non_water_active(raw_lc) if in_config_ctx else True
+        runoff_on = site_runoff_to_water_active(raw_lc) if in_config_ctx else True
+        veg_on = site_any_veg_active(raw_lc) if in_config_ctx else True
+        rsl_on = (
+            site_rsl_may_run(rsl_code, raw_lc) if in_config_ctx else True
+        )
 
         null_blocks: list[str] = []
         if snow_active is False and "snow" in data and data["snow"] is None:
@@ -4609,33 +4978,97 @@ class SiteProperties(DataModelBase):
                 null_blocks.append("stebbs")
             if "building_archetype" in data and data["building_archetype"] is None:
                 null_blocks.append("building_archetype")
+        if spartacus_active is False and "spartacus" in data and data["spartacus"] is None:
+            null_blocks.append("spartacus")
+        if vl_active is False and "vertical_layers" in data and data["vertical_layers"] is None:
+            null_blocks.append("vertical_layers")
+        if in_config_ctx and not veg_on and "conductance" in data and data["conductance"] is None:
+            null_blocks.append("conductance")
 
-        payload = (
-            {k: v for k, v in data.items() if k not in null_blocks}
-            if null_blocks
-            else data
-        )
+        scalar_active_map: dict[str, bool] = {
+            "z0m_in": roughness_in_active is not False,
+            "zdm_in": roughness_in_active is not False,
+            "narp_trans_site": narp_active is not False,
+            "lambda_c": lambda_c_active is not False,
+            "pipecapacity": non_water_on,
+            "runofftowater": runoff_on,
+            "n_buildings": rsl_on,
+            "h_std": rsl_on,
+        }
+        stashed_scalars: dict[str, Any] = {}
+        payload: dict[str, Any] = {}
+        for key, val in data.items():
+            if key in null_blocks:
+                continue
+            if key in scalar_active_map and not scalar_active_map[key]:
+                if key in cls._GATED_SITE_INT_SCALARS:
+                    ok, normalised = normalise_inactive_int_value(val, allow_null=True)
+                else:
+                    ok, normalised = normalise_inactive_float_value(
+                        val, allow_null=True, allow_non_finite=False
+                    )
+                if ok:
+                    stashed_scalars[key] = normalised
+                    continue
+            payload[key] = val
+
         inst = handler(payload)
-        if snow_active is not None:
-            object.__setattr__(inst, "_snow_validation_active", bool(snow_active))
-        if soil_obs_active is not None:
-            object.__setattr__(
-                inst, "_soil_obs_validation_active", bool(soil_obs_active)
-            )
-        if stebbs_active is not None:
-            object.__setattr__(
-                inst, "_stebbs_validation_active", bool(stebbs_active)
-            )
+        if in_config_ctx:
+            object.__setattr__(inst, "_site_context_managed", True)
         for block_name in null_blocks:
             object.__setattr__(inst, block_name, None)
             inst.model_fields_set.add(block_name)
+        for field_name, norm_val in stashed_scalars.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        if in_config_ctx:
+            inst._sync_snow_validation_state(
+                active=(True if snow_active is None else bool(snow_active)),
+                soil_obs_active=soil_obs_active,
+                stebbs_active=stebbs_active,
+                spartacus_active=spartacus_active,
+                vertical_layers_active=vl_active,
+                roughness_in_active=roughness_in_active,
+                narp_active=narp_active,
+                lambda_c_active=lambda_c_active,
+                rsl_method_code=rsl_code,
+            )
         return inst
 
-    @field_serializer("snow", "stebbs", "building_archetype", mode="wrap")
+    @field_serializer(
+        "snow",
+        "stebbs",
+        "building_archetype",
+        "spartacus",
+        "vertical_layers",
+        "conductance",
+        mode="wrap",
+    )
     def _serialise_optional_snow(self, value: Any, handler: Any) -> Any:
         if value is None:
             return None
         return handler(value)
+
+    @field_serializer(
+        "z0m_in",
+        "zdm_in",
+        "narp_trans_site",
+        "lambda_c",
+        "pipecapacity",
+        "runofftowater",
+        "h_std",
+        mode="wrap",
+    )
+    def _serialise_gated_site_float(self, value: Any, handler: Any) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
+    @field_serializer("n_buildings", mode="wrap")
+    def _serialise_gated_site_int(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        return serialise_relaxed_ref_value(
+            value, handler, info, expected_scalar_types=(int,)
+        )
 
     def __setattr__(self, name: str, value: Any) -> None:
         if (
@@ -4645,6 +5078,30 @@ class SiteProperties(DataModelBase):
         ):
             object.__setattr__(self, "snow", None)
             self.model_fields_set.add("snow")
+            return
+        if (
+            name == "spartacus"
+            and value is None
+            and not self._is_spartacus_validation_active()
+        ):
+            object.__setattr__(self, "spartacus", None)
+            self.model_fields_set.add("spartacus")
+            return
+        if (
+            name == "vertical_layers"
+            and value is None
+            and not self._is_vertical_layers_validation_active()
+        ):
+            object.__setattr__(self, "vertical_layers", None)
+            self.model_fields_set.add("vertical_layers")
+            return
+        if (
+            name == "conductance"
+            and value is None
+            and not self._is_conductance_active()
+        ):
+            object.__setattr__(self, "conductance", None)
+            self.model_fields_set.add("conductance")
             return
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
@@ -4667,10 +5124,40 @@ class SiteProperties(DataModelBase):
             object.__setattr__(self, name, None)
             self.model_fields_set.add(name)
             return
+        if (
+            name in type(self)._GATED_SITE_FLOAT_SCALARS
+            or name in type(self)._GATED_SITE_INT_SCALARS
+        ):
+            if not self._is_site_scalar_active(name):
+                if name in type(self)._GATED_SITE_INT_SCALARS:
+                    ok, normalised = normalise_inactive_int_value(
+                        value, allow_null=True
+                    )
+                else:
+                    ok, normalised = normalise_inactive_float_value(
+                        value, allow_null=True, allow_non_finite=False
+                    )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "number", guard=self._make_site_scalar_guard(name)
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "number", guard=self._make_site_scalar_guard(name)
+                )
+            return
         snow_token = None
         soil_token = None
         stebbs_token = None
         shared_temp_token = None
+        spartacus_token = None
+        vl_token = None
         if name in ("snow", "land_cover"):
             snow_token = _SNOW_ACTIVE_CONTEXT.set(self._is_snow_validation_active())
         if name in ("soil_observation", "land_cover"):
@@ -4680,6 +5167,14 @@ class SiteProperties(DataModelBase):
                 self._is_stebbs_validation_active()
             )
             shared_temp_token = _STEBBS_SHARED_ACTIVE_FIELDS.set(shared_temp_active)
+        if name in ("spartacus", "vertical_layers"):
+            spartacus_token = _SPARTACUS_ACTIVE_CONTEXT.set(
+                self._is_spartacus_validation_active()
+            )
+        if name == "vertical_layers":
+            vl_token = _VERTICAL_LAYERS_ACTIVE_CONTEXT.set(
+                self._is_vertical_layers_validation_active()
+            )
         try:
             super().__setattr__(name, value)
         finally:
@@ -4691,6 +5186,10 @@ class SiteProperties(DataModelBase):
                 _STEBBS_ACTIVE_CONTEXT.reset(stebbs_token)
             if shared_temp_token is not None:
                 _STEBBS_SHARED_ACTIVE_FIELDS.reset(shared_temp_token)
+            if spartacus_token is not None:
+                _SPARTACUS_ACTIVE_CONTEXT.reset(spartacus_token)
+            if vl_token is not None:
+                _VERTICAL_LAYERS_ACTIVE_CONTEXT.reset(vl_token)
         if name == "snow":
             assigned = getattr(self, "snow", None)
             if isinstance(assigned, SnowParams):
@@ -4719,6 +5218,51 @@ class SiteProperties(DataModelBase):
                     active=self._is_stebbs_validation_active(),
                     config=parent_cfg,
                 )
+        elif name == "spartacus":
+            assigned = getattr(self, "spartacus", None)
+            if isinstance(assigned, SPARTACUSParams):
+                assigned._sync_spartacus_validation_state(
+                    active=self._is_spartacus_validation_active(),
+                    config=parent_cfg,
+                )
+        elif name == "vertical_layers":
+            assigned = getattr(self, "vertical_layers", None)
+            if isinstance(assigned, VerticalLayers):
+                sh_code = (
+                    resolve_storage_heat_code(parent_physics)
+                    if parent_physics is not None
+                    else None
+                )
+                assigned._sync_vertical_layers_validation_state(
+                    vertical_layers_active=self._is_vertical_layers_validation_active(),
+                    spartacus_active=self._is_spartacus_validation_active(),
+                    ehc_active=(sh_code is None or sh_code == 5),
+                    config=parent_cfg,
+                )
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        """Skip non-null RefValue enforcement on inactive scheme-gated site scalars."""
+        non_opt = type(self)._non_optional_ref_fields
+        for field_name in type(self).model_fields:
+            val = getattr(self, field_name, None)
+            field_path = f"{_path}.{field_name}" if _path else field_name
+            if (
+                field_name in type(self)._GATED_SITE_FLOAT_SCALARS
+                or field_name in type(self)._GATED_SITE_INT_SCALARS
+            ) and not self._is_site_scalar_active(field_name):
+                continue
+            expected_kind = non_opt.get(field_name)
+            if expected_kind is not None:
+                if val is None or (isinstance(val, RefValue) and val.value is None):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
+                elif (
+                    isinstance(val, dict)
+                    and "value" in val
+                    and val["value"] is None
+                ):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
+            if isinstance(val, DataModelBase):
+                val.validate_non_null_ref_values(field_path)
 
     @field_validator("lambda_c", mode="before")
     @classmethod
@@ -4814,15 +5358,42 @@ class SiteProperties(DataModelBase):
                 }
             )
         )
+        spartacus_obj = (
+            self.spartacus
+            if self.spartacus is not None
+            else SPARTACUSParams.model_construct(
+                **{field_name: None for field_name in SPARTACUSParams.model_fields}
+            )
+        )
+        conductance_obj = (
+            self.conductance if self.conductance is not None else Conductance()
+        )
+        vertical_layers_obj = (
+            self.vertical_layers
+            if self.vertical_layers is not None
+            else VerticalLayers.model_construct(
+                nlayer=0,
+                ndepth=5,
+                height=[None],
+                veg_frac=[],
+                veg_scale=[],
+                veg_ext=[],
+                building_frac=[],
+                building_scale=[],
+                roofs=[],
+                walls=[],
+                ref=None,
+            )
+        )
         for sub in (
             self.lumps,
-            self.spartacus,
-            self.conductance,
+            spartacus_obj,
+            conductance_obj,
             self.irrigation,
             self.anthropogenic_emissions,
             snow_obj,
             self.land_cover,
-            self.vertical_layers,
+            vertical_layers_obj,
             stebbs_obj,
             archetype_obj,
         ):
@@ -4857,6 +5428,36 @@ class SiteProperties(DataModelBase):
         Returns:
             SiteProperties: Reconstructed instance
         """
+        # Extract complex attributes first so land_cover is available when deciding
+        # whether inactive site scalars carrying NaN in df_state map to None.
+        land_cover_obj = LandCover.from_df_state(df, grid_id)
+        in_config_ctx = any(
+            v is not None
+            for v in (
+                _SNOW_ACTIVE_CONTEXT.get(),
+                _SPARTACUS_ACTIVE_CONTEXT.get(),
+                _VERTICAL_LAYERS_ACTIVE_CONTEXT.get(),
+                _ROUGHNESS_IN_ACTIVE_CONTEXT.get(),
+                _NARP_ACTIVE_CONTEXT.get(),
+                _LAMBDA_C_ACTIVE_CONTEXT.get(),
+            )
+        )
+        rsl_code_df = _RSL_METHOD_CONTEXT.get()
+        inactive_scalar_set: set[str] = set()
+        if in_config_ctx:
+            if _ROUGHNESS_IN_ACTIVE_CONTEXT.get() is False:
+                inactive_scalar_set.update(("z0m_in", "zdm_in"))
+            if _NARP_ACTIVE_CONTEXT.get() is False:
+                inactive_scalar_set.add("narp_trans_site")
+            if _LAMBDA_C_ACTIVE_CONTEXT.get() is False:
+                inactive_scalar_set.add("lambda_c")
+            if not site_non_water_active(land_cover_obj):
+                inactive_scalar_set.add("pipecapacity")
+            if not site_runoff_to_water_active(land_cover_obj):
+                inactive_scalar_set.add("runofftowater")
+            if not site_rsl_may_run(rsl_code_df, land_cover_obj):
+                inactive_scalar_set.update(("n_buildings", "h_std"))
+
         # Extract simple attributes
         params = {}
         for var in [
@@ -4877,7 +5478,11 @@ class SiteProperties(DataModelBase):
         ]:
             # Check if column exists in dataframe
             if (var, "0") in df.columns:
-                params[var] = RefValue(df.loc[grid_id, (var, "0")])
+                raw_val = df.loc[grid_id, (var, "0")]
+                if var in inactive_scalar_set and (raw_val is None or pd.isna(raw_val)):
+                    params[var] = None
+                else:
+                    params[var] = RefValue(raw_val)
             else:
                 # Use default value from the field definition if column is missing
                 # This handles backward compatibility with legacy formats
@@ -4897,7 +5502,7 @@ class SiteProperties(DataModelBase):
             df, grid_id
         )
         params["snow"] = SnowParams.from_df_state(df, grid_id)
-        params["land_cover"] = LandCover.from_df_state(df, grid_id)
+        params["land_cover"] = land_cover_obj
         params["vertical_layers"] = VerticalLayers.from_df_state(df, grid_id)
 
         params["stebbs"] = StebbsProperties.from_df_state(df, grid_id)

@@ -4,8 +4,10 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
-    model_validator,
+    SerializationInfo,
+    field_serializer,
     field_validator,
+    model_validator,
 )
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
@@ -15,12 +17,26 @@ from .type import (
     RefValue,
     Reference,
     FlexibleRefValue,
+    _EHC_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
+    _SPARTACUS_ACTIVE_CONTEXT,
+    _VERTICAL_LAYERS_ACTIVE_CONTEXT,
+    _SchemeActiveGuard,
+    _WeakConfigRef,
     df_from_col_items,
     df_from_cols,
+    is_spartacus_active_for_net_radiation,
+    is_vertical_layers_active,
     merge_df_state_col_items,
+    normalise_inactive_float_list_value,
     normalise_inactive_float_value,
+    normalise_inactive_int_value,
     reject_bool_input,
+    reject_null_value,
+    resolve_net_radiation_code,
+    resolve_storage_heat_code,
+    serialise_relaxed_ref_float,
+    serialise_relaxed_ref_value,
 )
 from ..validation.core.utils import warn_missing_params, validate_only_when_complete
 from ..._env import logger_supy
@@ -827,6 +843,171 @@ class BuildingLayer(
 ):  # May need to move VWD for material layers here for referencing
     _deprecated_cross_facet_keys: ClassVar[dict[str, str]] = {}
     _optical_df_state_spec: ClassVar[tuple[str, str] | None] = None
+    _FACET_SPARTACUS_SCALAR_FIELDS: ClassVar[tuple[str, ...]] = (
+        "alb",
+        "emis",
+        "state_limit",
+        "wet_threshold",
+        "roof_albedo_dir_mult_fact",
+        "wall_specular_frac",
+    )
+
+    _spartacus_validation_active: bool = PrivateAttr(default=True)
+    _ehc_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_spartacus_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_spartacus_active_for_net_radiation(
+                resolve_net_radiation_code(physics)
+            )
+        return bool(getattr(self, "_spartacus_validation_active", True))
+
+    def _is_facet_thermal_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            sh_code = resolve_storage_heat_code(physics)
+            nrad_code = resolve_net_radiation_code(physics)
+            if sh_code is None or nrad_code is None:
+                return True
+            return sh_code == 5 and nrad_code > 1000
+        return bool(getattr(self, "_ehc_validation_active", True)) and bool(
+            getattr(self, "_spartacus_validation_active", True)
+        )
+
+    def _make_spartacus_guard(self) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        return _SchemeActiveGuard(
+            "spartacus",
+            active=bool(getattr(self, "_spartacus_validation_active", True)),
+            config=parent_cfg,
+        )
+
+    def _sync_facet_validation_state(
+        self,
+        *,
+        spartacus_active: bool,
+        ehc_active: bool,
+        config: Any | None = None,
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_spartacus_validation_active", spartacus_active)
+        object.__setattr__(self, "_ehc_validation_active", ehc_active)
+        guard = self._make_spartacus_guard()
+        for field_name in type(self)._FACET_SPARTACUS_SCALAR_FIELDS:
+            if field_name not in type(self).model_fields:
+                continue
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                current._bind_non_optional(field_name, "number", guard=guard)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_building_layer(
+        cls, data: Any, handler: Any
+    ) -> "BuildingLayer":
+        """Relax facet optical/hydro/thermal checks when SPARTACUS/EHC facets are inactive."""
+        if isinstance(data, BuildingLayer):
+            return handler(data)
+        spartacus_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
+        ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
+        if (spartacus_ctx is not False and ehc_ctx is not False) or not isinstance(
+            data, Mapping
+        ):
+            inst = handler(data)
+            if spartacus_ctx is not None or ehc_ctx is not None:
+                inst._sync_facet_validation_state(
+                    spartacus_active=(True if spartacus_ctx is None else bool(spartacus_ctx)),
+                    ehc_active=(True if ehc_ctx is None else bool(ehc_ctx)),
+                )
+            return inst
+
+        spartacus_active = True if spartacus_ctx is None else bool(spartacus_ctx)
+        ehc_active = True if ehc_ctx is None else bool(ehc_ctx)
+        facet_thermal_active = spartacus_active and ehc_active
+
+        renamed = cls._rename_building_layer_fields(dict(data))
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in renamed.items():
+            if not spartacus_active and key in cls._FACET_SPARTACUS_SCALAR_FIELDS and key in cls.model_fields:
+                ok, normalised = normalise_inactive_float_value(
+                    val, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            if not facet_thermal_active and key == "thermal_layers" and val is None:
+                stashed[key] = None
+                continue
+            stripped[key] = val
+
+        inst = handler(stripped)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_facet_validation_state(
+            spartacus_active=spartacus_active, ehc_active=ehc_active
+        )
+        return inst
+
+    @field_serializer("alb", "emis", "state_limit", "wet_threshold", mode="wrap")
+    def _serialise_building_layer_scalar(
+        self, value: Any, handler: Any
+    ) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
+    @field_serializer("thermal_layers", mode="wrap")
+    def _serialise_building_layer_thermal(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if (
+            name in type(self)._FACET_SPARTACUS_SCALAR_FIELDS
+            and name in type(self).model_fields
+        ):
+            if not self._is_spartacus_validation_active():
+                ok, normalised = normalise_inactive_float_value(
+                    value, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "number", guard=self._make_spartacus_guard()
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "number", guard=self._make_spartacus_guard()
+                )
+            return
+        if (
+            name == "thermal_layers"
+            and value is None
+            and not self._is_facet_thermal_active()
+        ):
+            object.__setattr__(self, "thermal_layers", None)
+            self.model_fields_set.add("thermal_layers")
+            return
+        super().__setattr__(name, value)
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        if not self._is_spartacus_validation_active():
+            return
+        super().validate_non_null_ref_values(_path)
 
     @model_validator(mode="before")
     @classmethod
@@ -925,8 +1106,13 @@ class BuildingLayer(
                     opt_val.value if isinstance(opt_val, RefValue) else opt_val
                 )
         items: list[tuple[tuple[str, str], object]] = list(cols.items())
+        thermal_obj = (
+            self.thermal_layers
+            if self.thermal_layers is not None
+            else ThermalLayers()
+        )
         items.extend(
-            self.thermal_layers._to_df_state_cols(grid_id, layer_idx, facet_type).items()
+            thermal_obj._to_df_state_cols(grid_id, layer_idx, facet_type).items()
         )
         return items
 
@@ -997,14 +1183,22 @@ class BuildingLayer(
         # DataFrame columns keep the legacy fused spellings; the keys are the
         # canonical field names so the constructor does not trip its own
         # deprecation shim.
+        spartacus_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
+
+        def _read_facet_val(col_key: tuple[str, str]):
+            raw = df.loc[grid_id, col_key]
+            if spartacus_inactive and (raw is None or pd.isna(raw)):
+                return None
+            return raw
+
         params = {
-            "alb": df.loc[grid_id, (f"alb_{prefix}", layer_idx_str)],
-            "emis": df.loc[grid_id, (f"emis_{prefix}", layer_idx_str)],
-            "state_limit": df.loc[grid_id, (f"statelimit_{prefix}", layer_idx_str)],
-            "soil_store_capacity": df.loc[
-                grid_id, (f"soilstorecap_{prefix}", layer_idx_str)
-            ],
-            "wet_threshold": df.loc[grid_id, (f"wetthresh_{prefix}", layer_idx_str)],
+            "alb": _read_facet_val((f"alb_{prefix}", layer_idx_str)),
+            "emis": _read_facet_val((f"emis_{prefix}", layer_idx_str)),
+            "state_limit": _read_facet_val((f"statelimit_{prefix}", layer_idx_str)),
+            "soil_store_capacity": _read_facet_val(
+                (f"soilstorecap_{prefix}", layer_idx_str)
+            ),
+            "wet_threshold": _read_facet_val((f"wetthresh_{prefix}", layer_idx_str)),
         }
 
         # Extract facet-specific optical parameter owned by this subclass
@@ -1012,13 +1206,16 @@ class BuildingLayer(
             field_name, col_name = cls._optical_df_state_spec
             opt_key = (col_name, f"(0, {layer_idx})")
             if opt_key in df.columns:
-                params[field_name] = df.loc[grid_id, opt_key]
+                params[field_name] = _read_facet_val(opt_key)
 
         # Extract ThermalLayers
         thermal_layers = ThermalLayers.from_df_state(df, grid_id, layer_idx, facet_type)
 
-        # Convert params to VWD - move below thermal_layers if needed
-        params = {key: RefValue(value) for key, value in params.items()}
+        # Convert params to RefValue (preserving None for inactive NaN entries)
+        params = {
+            key: (None if value is None else RefValue(value))
+            for key, value in params.items()
+        }
 
         # Add thermal_layers to params
         params["thermal_layers"] = thermal_layers
@@ -1244,6 +1441,10 @@ class RoofLayer(BuildingLayer):
         },
     )
 
+    @field_serializer("roof_albedo_dir_mult_fact", mode="wrap")
+    def _serialise_roof_mult(self, value: Any, handler: Any) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
 
 class WallLayer(BuildingLayer):
     """Properties of a vertical wall facet in a SPARTACUS vertical layer."""
@@ -1266,6 +1467,10 @@ class WallLayer(BuildingLayer):
         },
     )
 
+    @field_serializer("wall_specular_frac", mode="wrap")
+    def _serialise_wall_spec(self, value: Any, handler: Any) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
 
 class VerticalLayers(DataModelBase):
     """SPARTACUS-Surface vertical layers and their roof and wall facets.
@@ -1277,6 +1482,321 @@ class VerticalLayers(DataModelBase):
     """
 
     model_config = ConfigDict(title="SPARTACUS Vertical Layers")
+
+    _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")
+    _VL_GEOMETRY_LIST_FIELDS: ClassVar[tuple[str, ...]] = (
+        "height",
+        "building_frac",
+        "building_scale",
+    )
+    _VL_VEG_LIST_FIELDS: ClassVar[tuple[str, ...]] = (
+        "veg_frac",
+        "veg_scale",
+        "veg_ext",
+    )
+    _VL_FACET_LIST_FIELDS: ClassVar[tuple[str, ...]] = ("roofs", "walls")
+
+    _vertical_layers_active: bool = PrivateAttr(default=True)
+    _spartacus_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_vertical_layers_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_vertical_layers_active(
+                resolve_storage_heat_code(physics),
+                resolve_net_radiation_code(physics),
+            )
+        return bool(getattr(self, "_vertical_layers_active", True))
+
+    def _is_spartacus_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            return is_spartacus_active_for_net_radiation(
+                resolve_net_radiation_code(physics)
+            )
+        return bool(getattr(self, "_spartacus_active", True))
+
+    def _make_vl_guard(self, scheme: Literal["vertical_layers", "spartacus"]) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        fallback = (
+            bool(getattr(self, "_vertical_layers_active", True))
+            if scheme == "vertical_layers"
+            else bool(getattr(self, "_spartacus_active", True))
+        )
+        return _SchemeActiveGuard(scheme, active=fallback, config=parent_cfg)
+
+    def _sync_vertical_layers_validation_state(
+        self,
+        *,
+        vertical_layers_active: bool,
+        spartacus_active: bool,
+        ehc_active: bool = True,
+        config: Any | None = None,
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_vertical_layers_active", vertical_layers_active)
+        object.__setattr__(self, "_spartacus_active", spartacus_active)
+        vl_guard = self._make_vl_guard("vertical_layers")
+        sp_guard = self._make_vl_guard("spartacus")
+        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
+                current._bind_non_optional(field_name, expected_kind, guard=vl_guard)
+        for field_name in type(self)._VL_VEG_LIST_FIELDS:
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                expected_kind = type(self)._non_optional_ref_fields.get(field_name, "value")
+                current._bind_non_optional(field_name, expected_kind, guard=sp_guard)
+        for facet_attr in type(self)._VL_FACET_LIST_FIELDS:
+            items = getattr(self, facet_attr, None)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, BuildingLayer):
+                        item._sync_facet_validation_state(
+                            spartacus_active=spartacus_active,
+                            ehc_active=ehc_active,
+                            config=config,
+                        )
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_vertical_layers(
+        cls, data: Any, handler: Any
+    ) -> "VerticalLayers":
+        """Relax inactive vertical_layers fields when SPARTACUS/EHC do not consume them."""
+        if isinstance(data, VerticalLayers):
+            return handler(data)
+        vl_ctx = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get()
+        sp_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
+        ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
+        if (vl_ctx is not False and sp_ctx is not False) or not isinstance(data, Mapping):
+            inst = handler(data)
+            if vl_ctx is not None or sp_ctx is not None:
+                inst._sync_vertical_layers_validation_state(
+                    vertical_layers_active=(True if vl_ctx is None else bool(vl_ctx)),
+                    spartacus_active=(True if sp_ctx is None else bool(sp_ctx)),
+                    ehc_active=(True if ehc_ctx is None else bool(ehc_ctx)),
+                )
+            return inst
+
+        vl_active = True if vl_ctx is None else bool(vl_ctx)
+        sp_active = True if sp_ctx is None else bool(sp_ctx)
+        ehc_active = True if ehc_ctx is None else bool(ehc_ctx)
+
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in data.items():
+            if not vl_active and key in cls._VL_INT_FIELDS:
+                ok, normalised = normalise_inactive_int_value(val, allow_null=True)
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            if not vl_active and key in cls._VL_GEOMETRY_LIST_FIELDS:
+                ok, normalised = normalise_inactive_float_list_value(
+                    val, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            if not sp_active and key in cls._VL_VEG_LIST_FIELDS:
+                ok, normalised = normalise_inactive_float_list_value(
+                    val, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            if not sp_active and key in cls._VL_FACET_LIST_FIELDS and val is None:
+                stashed[key] = None
+                continue
+            stripped[key] = val
+
+        inst = handler(stripped)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_vertical_layers_validation_state(
+            vertical_layers_active=vl_active,
+            spartacus_active=sp_active,
+            ehc_active=ehc_active,
+        )
+        return inst
+
+    @field_serializer("nlayer", "ndepth", mode="wrap")
+    def _serialise_vl_int(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        if not info.round_trip and not self._is_vertical_layers_active():
+            inner = value.value if isinstance(value, RefValue) else value
+            field_name = getattr(info, "field_name", "")
+            if (
+                inner is None
+                or isinstance(inner, bool)
+                or not isinstance(inner, int)
+                or (field_name == "nlayer" and not (1 <= inner <= 15))
+                or (field_name == "ndepth" and inner != 5)
+            ):
+                return None
+        return serialise_relaxed_ref_value(
+            value, handler, info, expected_scalar_types=(int,)
+        )
+
+    @field_serializer(
+        "height",
+        "veg_frac",
+        "veg_scale",
+        "veg_ext",
+        "building_frac",
+        "building_scale",
+        mode="wrap",
+    )
+    def _serialise_vl_float_list(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        if value is None:
+            return None
+        inner = value.value if isinstance(value, RefValue) else value
+        field_name = getattr(info, "field_name", "")
+        inactive = (
+            not self._is_vertical_layers_active()
+            if field_name in type(self)._VL_GEOMETRY_LIST_FIELDS
+            else not self._is_spartacus_active()
+        )
+        if (
+            not info.round_trip
+            and inactive
+            and (
+                inner is None
+                or not isinstance(inner, list)
+                or any(x is None for x in inner)
+            )
+        ):
+            return None
+        if isinstance(value, RefValue):
+            if (
+                type(value) is RefValue
+                or inner is None
+                or (isinstance(inner, list) and any(x is None for x in inner))
+            ):
+                is_json = getattr(info, "mode", "json") == "json"
+                exclude_none = bool(getattr(info, "exclude_none", False))
+                if is_json:
+                    out: dict[str, Any] = {"value": inner}
+                    if value.ref is not None:
+                        out["ref"] = (
+                            value.ref.model_dump(mode="json", exclude_none=exclude_none)
+                            if hasattr(value.ref, "model_dump")
+                            else value.ref
+                        )
+                    elif not exclude_none:
+                        out["ref"] = None
+                    return out
+                return {"value": inner, "ref": value.ref}
+            return handler(value)
+        if isinstance(value, list) and any(x is None for x in value):
+            return list(value)
+        return handler(value)
+
+    @field_serializer("roofs", "walls", mode="wrap")
+    def _serialise_vl_facets(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in type(self)._VL_INT_FIELDS:
+            if not self._is_vertical_layers_active():
+                ok, normalised = normalise_inactive_int_value(value, allow_null=True)
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "number", guard=self._make_vl_guard("vertical_layers")
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "number", guard=self._make_vl_guard("vertical_layers")
+                )
+            return
+        if name in type(self)._VL_GEOMETRY_LIST_FIELDS:
+            if not self._is_vertical_layers_active():
+                ok, normalised = normalise_inactive_float_list_value(
+                    value, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "value", guard=self._make_vl_guard("vertical_layers")
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "value", guard=self._make_vl_guard("vertical_layers")
+                )
+            return
+        if name in type(self)._VL_VEG_LIST_FIELDS:
+            if not self._is_spartacus_active():
+                ok, normalised = normalise_inactive_float_list_value(
+                    value, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            name, "value", guard=self._make_vl_guard("spartacus")
+                        )
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    name, "value", guard=self._make_vl_guard("spartacus")
+                )
+            return
+        if (
+            name in type(self)._VL_FACET_LIST_FIELDS
+            and value is None
+            and not self._is_spartacus_active()
+        ):
+            object.__setattr__(self, name, None)
+            self.model_fields_set.add(name)
+            return
+        super().__setattr__(name, value)
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        vl_active = self._is_vertical_layers_active()
+        sp_active = self._is_spartacus_active()
+        if vl_active and sp_active:
+            super().validate_non_null_ref_values(_path)
+            return
+        if not vl_active:
+            return
+        # Lumped EHC (vl_active=True, sp_active=False): enforce geometry + dims only.
+        non_opt = type(self)._non_optional_ref_fields
+        for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
+            val = getattr(self, field_name, None)
+            field_path = f"{_path}.{field_name}" if _path else field_name
+            expected_kind = non_opt.get(field_name, "value")
+            if val is None or (isinstance(val, RefValue) and val.value is None):
+                reject_null_value(None, field_path, expected_kind=expected_kind)
+            elif isinstance(val, dict) and "value" in val and val["value"] is None:
+                reject_null_value(None, field_path, expected_kind=expected_kind)
 
     nlayer: FlexibleRefValue(int) = Field(
         default=3,
@@ -1382,9 +1902,10 @@ class VerticalLayers(DataModelBase):
     ref: Optional[Reference] = None
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
-        nlayer_val = (
+        nlayer_raw = (
             self.nlayer.value if isinstance(self.nlayer, RefValue) else self.nlayer
         )
+        nlayer_val = int(nlayer_raw) if isinstance(nlayer_raw, (int, float)) and not isinstance(nlayer_raw, bool) and int(nlayer_raw) > 0 else 0
         cols = {
             ("gridiv", "0"): grid_id,
             ("nlayer", "0"): nlayer_val,
@@ -1393,7 +1914,11 @@ class VerticalLayers(DataModelBase):
             self.height.value if isinstance(self.height, RefValue) else self.height
         )
         for i in range(nlayer_val + 1):
-            cols[("height", f"({i},)")] = height_val[i]
+            cols[("height", f"({i},)")] = (
+                height_val[i]
+                if isinstance(height_val, list) and i < len(height_val)
+                else None
+            )
         for var in (
             "veg_frac",
             "veg_scale",
@@ -1406,11 +1931,19 @@ class VerticalLayers(DataModelBase):
                 field_val.value if isinstance(field_val, RefValue) else field_val
             )
             for i in range(nlayer_val):
-                cols[(f"{var}", f"({i},)")] = var_values[i]
+                cols[(f"{var}", f"({i},)")] = (
+                    var_values[i]
+                    if isinstance(var_values, list) and i < len(var_values)
+                    else None
+                )
         items: list[tuple[tuple[str, str], object]] = list(cols.items())
+        roofs_list = self.roofs if isinstance(self.roofs, list) else []
+        walls_list = self.walls if isinstance(self.walls, list) else []
         for i in range(nlayer_val):
-            items.extend(self.roofs[i]._to_df_state_items(grid_id, i, "roof"))
-            items.extend(self.walls[i]._to_df_state_items(grid_id, i, "wall"))
+            roof_obj = roofs_list[i] if i < len(roofs_list) else RoofLayer()
+            wall_obj = walls_list[i] if i < len(walls_list) else WallLayer()
+            items.extend(roof_obj._to_df_state_items(grid_id, i, "roof"))
+            items.extend(wall_obj._to_df_state_items(grid_id, i, "wall"))
         return items
 
     def _to_df_state_cols(self, grid_id: int) -> dict:
@@ -1427,9 +1960,19 @@ class VerticalLayers(DataModelBase):
         """Reconstruct VerticalLayers instance from DataFrame."""
         # Extract the number of layers
         nlayer = int(df.loc[grid_id, ("nlayer", "0")])
+        vl_inactive = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get() is False
+        sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
+
+        def _clean_list(vals: list, inactive: bool) -> list:
+            if not inactive:
+                return vals
+            return [None if (v is None or pd.isna(v)) else v for v in vals]
 
         # Extract heights for each layer boundary
-        height = [df.loc[grid_id, ("height", f"({i},)")] for i in range(nlayer + 1)]
+        height = _clean_list(
+            [df.loc[grid_id, ("height", f"({i},)")] for i in range(nlayer + 1)],
+            vl_inactive,
+        )
 
         # Extract vegetation and building parameters for each layer
         # For single layer (nlayer=1), the index format is '0' instead of '(0,)'
@@ -1439,28 +1982,43 @@ class VerticalLayers(DataModelBase):
             else:
                 return f"({i},)"
 
-        veg_frac = [
-            df.loc[grid_id, ("veg_frac", get_layer_index(i, nlayer))]
-            for i in range(nlayer)
-        ]
-        veg_scale = [
-            df.loc[grid_id, ("veg_scale", get_layer_index(i, nlayer))]
-            for i in range(nlayer)
-        ]
-        veg_ext = [
-            df.loc[grid_id, ("veg_ext", get_layer_index(i, nlayer))]
-            if ("veg_ext", get_layer_index(i, nlayer)) in df.columns
-            else -999.0
-            for i in range(nlayer)
-        ]
-        building_frac = [
-            df.loc[grid_id, ("building_frac", get_layer_index(i, nlayer))]
-            for i in range(nlayer)
-        ]
-        building_scale = [
-            df.loc[grid_id, ("building_scale", get_layer_index(i, nlayer))]
-            for i in range(nlayer)
-        ]
+        veg_frac = _clean_list(
+            [
+                df.loc[grid_id, ("veg_frac", get_layer_index(i, nlayer))]
+                for i in range(nlayer)
+            ],
+            sp_inactive,
+        )
+        veg_scale = _clean_list(
+            [
+                df.loc[grid_id, ("veg_scale", get_layer_index(i, nlayer))]
+                for i in range(nlayer)
+            ],
+            sp_inactive,
+        )
+        veg_ext = _clean_list(
+            [
+                df.loc[grid_id, ("veg_ext", get_layer_index(i, nlayer))]
+                if ("veg_ext", get_layer_index(i, nlayer)) in df.columns
+                else -999.0
+                for i in range(nlayer)
+            ],
+            sp_inactive,
+        )
+        building_frac = _clean_list(
+            [
+                df.loc[grid_id, ("building_frac", get_layer_index(i, nlayer))]
+                for i in range(nlayer)
+            ],
+            vl_inactive,
+        )
+        building_scale = _clean_list(
+            [
+                df.loc[grid_id, ("building_scale", get_layer_index(i, nlayer))]
+                for i in range(nlayer)
+            ],
+            vl_inactive,
+        )
 
         # Reconstruct roof and wall properties for each layer
         roofs = [RoofLayer.from_df_state(df, grid_id, i, "roof") for i in range(nlayer)]
@@ -1469,12 +2027,12 @@ class VerticalLayers(DataModelBase):
         # Construct and return VerticalLayers instance
         return cls(
             nlayer=RefValue(nlayer),
-            height=RefValue(height),
-            veg_frac=RefValue(veg_frac),
-            veg_scale=RefValue(veg_scale),
-            veg_ext=RefValue(veg_ext),
-            building_frac=RefValue(building_frac),
-            building_scale=RefValue(building_scale),
+            height=RefValue.model_construct(value=height, ref=None) if vl_inactive else RefValue(height),
+            veg_frac=RefValue.model_construct(value=veg_frac, ref=None) if sp_inactive else RefValue(veg_frac),
+            veg_scale=RefValue.model_construct(value=veg_scale, ref=None) if sp_inactive else RefValue(veg_scale),
+            veg_ext=RefValue.model_construct(value=veg_ext, ref=None) if sp_inactive else RefValue(veg_ext),
+            building_frac=RefValue.model_construct(value=building_frac, ref=None) if vl_inactive else RefValue(building_frac),
+            building_scale=RefValue.model_construct(value=building_scale, ref=None) if vl_inactive else RefValue(building_scale),
             roofs=roofs,
             walls=walls,
         )

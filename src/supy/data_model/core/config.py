@@ -52,41 +52,83 @@ from .profile import (
     _CANONICAL_HOUR_KEY_SET,
     CANONICAL_TEN_MINUTE_KEYS,
     DAY_NIGHT_HOURLY_PROFILE_NAMES,
+    DayNightHourlyProfile,
+    HourlyProfile,
     TenMinuteProfile,
     normalise_hourly_profile_mapping,
     normalise_ten_minute_profile_mapping,
     validate_day_night_hourly_profile,
+)
+from .human_activity import (
+    AnthropogenicEmissions,
+    AnthropogenicHeat,
+    CO2Params,
+    IrrigationParams,
 )
 from .site import (
     ArchetypeProperties,
     InitialStates,
     LAIParams,
     LandCover,
+    SPARTACUSParams,
     Site,
     SiteProperties,
     SnowParams,
     SoilObservationConfig,
     StebbsProperties,
 )
+from .surface import (
+    BuildingLayer,
+    RoofLayer,
+    VerticalLayers,
+    WallLayer,
+)
 from .type import (
     DataModelBase,
     RefValue,
     SurfaceType,
+    _EHC_ACTIVE_CONTEXT,
+    _EHC_IMPLICIT_CONTEXT,
+    _EMISSIONS_ACTIVE_CONTEXT,
+    _LAMBDA_C_ACTIVE_CONTEXT,
+    _NARP_ACTIVE_CONTEXT,
+    _OHM_ACTIVE_CONTEXT,
+    _ROUGHNESS_IN_ACTIVE_CONTEXT,
+    _RSL_METHOD_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
+    _SPARTACUS_ACTIVE_CONTEXT,
     _STEBBS_ACTIVE_CONTEXT,
     _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT,
     _STEBBS_SHARED_ACTIVE_FIELDS,
+    _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _coerce_inactive_stebbs_scalar,
     df_from_cols,
+    is_biogenic_co2_active,
     is_finite_real_number,
+    is_lambda_c_active,
     is_non_finite_value,
+    is_ohm_active_for_storage_heat,
+    is_roughness_in_active,
+    is_spartacus_active_for_net_radiation,
+    is_vertical_layers_active,
     merge_df_state_cols,
     normalise_inactive_stebbs_scalar,
+    resolve_ehc_coupling_code,
+    resolve_emissions_code,
+    resolve_lai_method_code,
+    resolve_net_radiation_code,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
     resolve_snow_use_code,
     resolve_soil_moisture_code,
     resolve_stebbs_method_code,
     resolve_stebbs_shared_temp_fields,
+    resolve_storage_heat_code,
+    site_any_veg_active,
+    site_non_water_active,
+    site_rsl_may_run,
+    site_runoff_to_water_active,
 )
 from .state import validate_sdd_id
 
@@ -837,21 +879,86 @@ class SUEWSConfig(DataModelBase):
         return code is None or code != 0
 
     @staticmethod
-    def _resolve_stebbs_shared_temp_fields_for_context(data: Any) -> frozenset[str]:
-        """Return ``properties.stebbs`` temperature fields actively consumed by EHC/DyOHM."""
+    def _extract_physics_from_config_data(data: Any) -> Any:
+        """Return ``model.physics`` from a ``SUEWSConfig`` or raw mapping, else ``None``."""
         if isinstance(data, SUEWSConfig):
-            return resolve_stebbs_shared_temp_fields(
-                getattr(getattr(data, "model", None), "physics", None)
-            )
+            return getattr(getattr(data, "model", None), "physics", None)
         if not isinstance(data, Mapping):
-            return frozenset()
+            return None
         model_raw = data.get("model")
-        physics_raw = (
+        return (
             model_raw.get("physics")
             if isinstance(model_raw, Mapping)
             else getattr(model_raw, "physics", None)
         )
-        return resolve_stebbs_shared_temp_fields(physics_raw)
+
+    @staticmethod
+    def _resolve_stebbs_shared_temp_fields_for_context(data: Any) -> frozenset[str]:
+        """Return ``properties.stebbs`` temperature fields actively consumed by EHC/DyOHM."""
+        if not isinstance(data, (SUEWSConfig, Mapping)):
+            return frozenset()
+        return resolve_stebbs_shared_temp_fields(
+            SUEWSConfig._extract_physics_from_config_data(data)
+        )
+
+    @classmethod
+    def _resolve_scheme_context_kwargs(
+        cls,
+        data: Any,
+        *,
+        stebbs_setpoint_profile_active: bool | None = None,
+    ) -> dict[str, Any]:
+        """Resolve all scheme-activation context flags from a config or raw mapping."""
+        if not isinstance(data, (SUEWSConfig, Mapping)):
+            return {
+                "water_use_modelled": True,
+                "snow_active": True,
+                "soil_observed": True,
+                "stebbs_active": True,
+                "stebbs_shared_active_fields": frozenset(),
+                "stebbs_setpoint_profile_active": stebbs_setpoint_profile_active,
+                "ehc_active": True,
+                "ehc_implicit_active": True,
+                "ohm_active": True,
+                "spartacus_active": True,
+                "vertical_layers_active": True,
+                "emissions_active": True,
+                "roughness_in_active": True,
+                "narp_active": True,
+                "lambda_c_active": True,
+                "rsl_method_code": None,
+            }
+        phys = cls._extract_physics_from_config_data(data)
+        sh_code = resolve_storage_heat_code(phys)
+        ehc_coupling = resolve_ehc_coupling_code(phys)
+        nrad_code = resolve_net_radiation_code(phys)
+        em_code = resolve_emissions_code(phys)
+        mom_code = resolve_roughness_mom_code(phys)
+        rsl_code = resolve_rsl_code(phys)
+        ehc_active = sh_code is None or sh_code == 5
+        ehc_implicit_active = ehc_active and (
+            ehc_coupling is None or ehc_coupling != 0
+        )
+        return {
+            "water_use_modelled": cls._resolve_water_use_modelled_for_context(data),
+            "snow_active": cls._resolve_snow_active_for_context(data),
+            "soil_observed": cls._resolve_soil_moisture_observed_for_context(data),
+            "stebbs_active": cls._resolve_stebbs_active_for_context(data),
+            "stebbs_shared_active_fields": cls._resolve_stebbs_shared_temp_fields_for_context(
+                data
+            ),
+            "stebbs_setpoint_profile_active": stebbs_setpoint_profile_active,
+            "ehc_active": ehc_active,
+            "ehc_implicit_active": ehc_implicit_active,
+            "ohm_active": is_ohm_active_for_storage_heat(sh_code),
+            "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
+            "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
+            "emissions_active": em_code is None or em_code != 0,
+            "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
+            "narp_active": nrad_code is None or nrad_code != 0,
+            "lambda_c_active": is_lambda_c_active(sh_code),
+            "rsl_method_code": rsl_code,
+        }
 
     @classmethod
     @contextmanager
@@ -864,10 +971,22 @@ class SUEWSConfig(DataModelBase):
         stebbs_active: bool = True,
         stebbs_shared_active_fields: frozenset[str] = frozenset(),
         stebbs_setpoint_profile_active: bool | None = None,
+        ehc_active: bool = True,
+        ehc_implicit_active: bool = True,
+        ohm_active: bool = True,
+        spartacus_active: bool = True,
+        vertical_layers_active: bool = True,
+        emissions_active: bool = True,
+        roughness_in_active: bool = True,
+        narp_active: bool = True,
+        lambda_c_active: bool = True,
+        rsl_method_code: int | None = None,
     ):
         """Propagate scheme activation flags into nested model/site/surface/state validators."""
         from .human_activity import _IRRIGATION_MODELLED_CONTEXT
+        from .model import _MODEL_PHYSICS_INACTIVE_STASH
 
+        tok_phys_stash = _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         tok_irr = _IRRIGATION_MODELLED_CONTEXT.set(water_use_modelled)
         tok_snow = _SNOW_ACTIVE_CONTEXT.set(snow_active)
         tok_soil = _SOIL_OBSERVED_CONTEXT.set(soil_observed)
@@ -878,15 +997,36 @@ class SUEWSConfig(DataModelBase):
         tok_stebbs_shared = _STEBBS_SHARED_ACTIVE_FIELDS.set(
             stebbs_shared_active_fields
         )
+        tok_ehc = _EHC_ACTIVE_CONTEXT.set(ehc_active)
+        tok_ehc_imp = _EHC_IMPLICIT_CONTEXT.set(ehc_implicit_active)
+        tok_ohm = _OHM_ACTIVE_CONTEXT.set(ohm_active)
+        tok_spartacus = _SPARTACUS_ACTIVE_CONTEXT.set(spartacus_active)
+        tok_vl = _VERTICAL_LAYERS_ACTIVE_CONTEXT.set(vertical_layers_active)
+        tok_em = _EMISSIONS_ACTIVE_CONTEXT.set(emissions_active)
+        tok_rough = _ROUGHNESS_IN_ACTIVE_CONTEXT.set(roughness_in_active)
+        tok_narp = _NARP_ACTIVE_CONTEXT.set(narp_active)
+        tok_lambda = _LAMBDA_C_ACTIVE_CONTEXT.set(lambda_c_active)
+        tok_rsl = _RSL_METHOD_CONTEXT.set(rsl_method_code)
         try:
             yield
         finally:
+            _RSL_METHOD_CONTEXT.reset(tok_rsl)
+            _LAMBDA_C_ACTIVE_CONTEXT.reset(tok_lambda)
+            _NARP_ACTIVE_CONTEXT.reset(tok_narp)
+            _ROUGHNESS_IN_ACTIVE_CONTEXT.reset(tok_rough)
+            _EMISSIONS_ACTIVE_CONTEXT.reset(tok_em)
+            _VERTICAL_LAYERS_ACTIVE_CONTEXT.reset(tok_vl)
+            _SPARTACUS_ACTIVE_CONTEXT.reset(tok_spartacus)
+            _OHM_ACTIVE_CONTEXT.reset(tok_ohm)
+            _EHC_IMPLICIT_CONTEXT.reset(tok_ehc_imp)
+            _EHC_ACTIVE_CONTEXT.reset(tok_ehc)
             _STEBBS_SHARED_ACTIVE_FIELDS.reset(tok_stebbs_shared)
             _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT.reset(tok_stebbs_setpoint)
             _STEBBS_ACTIVE_CONTEXT.reset(tok_stebbs)
             _SOIL_OBSERVED_CONTEXT.reset(tok_soil)
             _SNOW_ACTIVE_CONTEXT.reset(tok_snow)
             _IRRIGATION_MODELLED_CONTEXT.reset(tok_irr)
+            _MODEL_PHYSICS_INACTIVE_STASH.reset(tok_phys_stash)
 
     @model_validator(mode="wrap")
     @classmethod
@@ -894,15 +1034,7 @@ class SUEWSConfig(DataModelBase):
         cls, data: Any, handler: Any
     ) -> "SUEWSConfig":
         """Propagate model.physics scheme switches into nested model/site/surface/state validation."""
-        with cls._scheme_validation_context(
-            water_use_modelled=cls._resolve_water_use_modelled_for_context(data),
-            snow_active=cls._resolve_snow_active_for_context(data),
-            soil_observed=cls._resolve_soil_moisture_observed_for_context(data),
-            stebbs_active=cls._resolve_stebbs_active_for_context(data),
-            stebbs_shared_active_fields=cls._resolve_stebbs_shared_temp_fields_for_context(
-                data
-            ),
-        ):
+        with cls._scheme_validation_context(**cls._resolve_scheme_context_kwargs(data)):
             return handler(data)
 
     @model_validator(mode="before")
@@ -1053,11 +1185,12 @@ class SUEWSConfig(DataModelBase):
         """Mirror model-owned k-down split fraction to the legacy bridge slot."""
         fraction = _unwrap_value(self.model.physics.sw_dn_direct_frac)
         for site in self.sites:
-            _assign_trusted(
-                site.properties.spartacus,
-                "sw_dn_direct_frac",
-                float(fraction),
-            )
+            if site.properties is not None and site.properties.spartacus is not None:
+                _assign_trusted(
+                    site.properties.spartacus,
+                    "sw_dn_direct_frac",
+                    float(fraction),
+                )
         return self
 
     def _iter_drainage_coefficient_issues(
@@ -1652,32 +1785,41 @@ class SUEWSConfig(DataModelBase):
 
         errors = []
 
-        # Required fields that must be present and non-None
-        required_fields = [
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
+        sh_code = resolve_storage_heat_code(physics)
+        nrad_code = resolve_net_radiation_code(physics)
+        mom_code = resolve_roughness_mom_code(physics)
+        rsl_code = resolve_rsl_code(physics)
+
+        spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
+        vertical_layers_active = is_vertical_layers_active(sh_code, nrad_code)
+        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
+        narp_active = nrad_code is None or nrad_code != 0
+
+        # Always-required site fields plus model-level scheme-gated fields
+        base_required_fields = [
             "lat",
             "lng",
             "alt",
             "timezone",
             "surfacearea",
             "z",
-            "z0m_in",
-            "zdm_in",
-            "pipecapacity",
-            "runofftowater",
-            "narp_trans_site",
             "lumps",
-            "spartacus",
-            "conductance",
             "irrigation",
             "anthropogenic_emissions",
             "land_cover",
-            "vertical_layers",
         ]
-        snow_code = resolve_snow_use_code(
-            getattr(getattr(self.model, "physics", None), "snow_use", None)
-        )
+        if roughness_in_active:
+            base_required_fields.extend(["z0m_in", "zdm_in"])
+        if narp_active:
+            base_required_fields.append("narp_trans_site")
+        if spartacus_active:
+            base_required_fields.append("spartacus")
+        if vertical_layers_active:
+            base_required_fields.append("vertical_layers")
         if snow_code is None or snow_code != 0:
-            required_fields.append("snow")
+            base_required_fields.append("snow")
 
         for i, site in enumerate(self.sites):
             if not site.properties:
@@ -1687,23 +1829,37 @@ class SUEWSConfig(DataModelBase):
                 continue
 
             site_name = getattr(site, "name", f"Site {i}")
+            lc = getattr(site.properties, "land_cover", None)
+
+            site_required_fields = list(base_required_fields)
+            if site_non_water_active(lc):
+                site_required_fields.append("pipecapacity")
+            if site_runoff_to_water_active(lc):
+                site_required_fields.append("runofftowater")
+            if site_any_veg_active(lc):
+                site_required_fields.append("conductance")
 
             # Check required fields
-            for field in required_fields:
+            for field in site_required_fields:
                 value = getattr(site.properties, field, None)
                 if value is None:
                     errors.append(f"{site_name}: Required field '{field}' is missing")
                 elif isinstance(value, RefValue) and value.value is None:
                     errors.append(f"{site_name}: Required field '{field}' has no value")
 
-            # Additional physical constraint validation
+            # Additional physical constraint validation (only when z0m_in/zdm_in are consumed)
             if (
-                site.properties.z0m_in is not None
+                roughness_in_active
+                and site.properties.z0m_in is not None
                 and site.properties.zdm_in is not None
             ):
                 z0m_val = _unwrap_value(site.properties.z0m_in)
                 zdm_val = _unwrap_value(site.properties.zdm_in)
-                if z0m_val is not None and zdm_val is not None and z0m_val >= zdm_val:
+                if (
+                    is_finite_real_number(z0m_val)
+                    and is_finite_real_number(zdm_val)
+                    and float(z0m_val) >= float(zdm_val)
+                ):
                     errors.append(
                         f"{site_name}: z0m_in ({z0m_val}) must be less than zdm_in ({zdm_val})"
                     )
@@ -2385,6 +2541,517 @@ class SUEWSConfig(DataModelBase):
         return self
 
     @model_validator(mode="after")
+    def validate_scheme_gated_parameters(self) -> "SUEWSConfig":
+        """Enforce EHC, OHM, SPARTACUS, vertical-layer, profile, and site-scalar contracts.
+
+        Inactive scheme parameters are skipped (while still rejecting non-finite
+        numeric scalars or list elements); active scheme parameters are strictly
+        re-validated so live post-construction activations and ``model_construct``
+        bypasses cannot carry invalid values into YAML export, ``df_state``, or
+        the native engine (#2363).
+        """
+        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        sh_code = resolve_storage_heat_code(physics)
+        ehc_coupling = resolve_ehc_coupling_code(physics)
+        nrad_code = resolve_net_radiation_code(physics)
+        em_code = resolve_emissions_code(physics)
+        mom_code = resolve_roughness_mom_code(physics)
+        rsl_code = resolve_rsl_code(physics)
+        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
+        water_use = getattr(physics, "water_use", None) if physics is not None else None
+
+        ehc_active = sh_code is None or sh_code == 5
+        ehc_implicit_active = ehc_active and (
+            ehc_coupling is None or ehc_coupling != 0
+        )
+        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
+        vl_active = is_vertical_layers_active(sh_code, nrad_code)
+        emissions_active = em_code is None or em_code != 0
+        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
+        narp_active = nrad_code is None or nrad_code != 0
+        lambda_c_active = is_lambda_c_active(sh_code)
+        snow_active = snow_code is None or snow_code != 0
+
+        errors: list[str] = []
+
+        # 1. ModelPhysics scheme-gated fields (ohm_inc_qf + EHC controls/resistances)
+        if isinstance(physics, ModelPhysics):
+            phys_active_map = {
+                "ohm_inc_qf": ohm_active,
+                "ehc_surface_coupling": ehc_active,
+                "control_ehc_stability": ehc_implicit_active,
+                "control_ehc_initial_profile": ehc_implicit_active,
+                "resistance_ehc_indoor_roof": ehc_implicit_active,
+                "resistance_ehc_indoor_wall": ehc_implicit_active,
+            }
+            for field_name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS:
+                raw = getattr(physics, field_name, None)
+                inner = _unwrap_value(raw)
+                if not phys_active_map[field_name]:
+                    if is_non_finite_value(inner):
+                        errors.append(
+                            f"model.physics.{field_name} ({inner!r}) must be finite"
+                        )
+                    continue
+                if inner is None:
+                    errors.append(
+                        f"model.physics.{field_name} cannot be null when its owning scheme is active"
+                    )
+                    continue
+                t_ohm = _OHM_ACTIVE_CONTEXT.set(True)
+                t_ehc = _EHC_ACTIVE_CONTEXT.set(True)
+                t_imp = _EHC_IMPLICIT_CONTEXT.set(True)
+                try:
+                    validated_phys = ModelPhysics.model_validate(
+                        {field_name: self._unwrap_ref_for_strict_validation(raw)}
+                    )
+                except (ValidationError, ValueError) as exc:
+                    errors.append(f"model.physics.{field_name}: {exc}")
+                else:
+                    coerced = getattr(validated_phys, field_name)
+                    coerced_inner = (
+                        coerced.value if isinstance(coerced, RefValue) else coerced
+                    )
+                    if isinstance(raw, RefValue):
+                        synced = RefValue(value=coerced_inner, ref=raw.ref)
+                        synced._bind_non_optional(
+                            field_name,
+                            ModelPhysics._non_optional_ref_fields.get(
+                                field_name, "value"
+                            ),
+                            guard=physics._make_physics_field_guard(field_name),
+                        )
+                        object.__setattr__(physics, field_name, synced)
+                    else:
+                        object.__setattr__(physics, field_name, coerced)
+                finally:
+                    _EHC_IMPLICIT_CONTEXT.reset(t_imp)
+                    _EHC_ACTIVE_CONTEXT.reset(t_ehc)
+                    _OHM_ACTIVE_CONTEXT.reset(t_ohm)
+
+        def _check_finite_list(
+            raw_list: Any, label: str, *, require_complete: bool, exact_len: int | None = None
+        ) -> None:
+            inner = _unwrap_value(raw_list)
+            if not require_complete:
+                if isinstance(inner, (list, tuple)):
+                    for idx_el, el in enumerate(inner):
+                        if is_non_finite_value(el):
+                            errors.append(
+                                f"{label}[{idx_el}] ({el!r}) must be finite"
+                            )
+                elif is_non_finite_value(inner):
+                    errors.append(f"{label} ({inner!r}) must be finite")
+                return
+            if not isinstance(inner, (list, tuple)):
+                errors.append(f"{label} must be a list of finite numbers, got {inner!r}")
+                return
+            if exact_len is not None and len(inner) != exact_len:
+                errors.append(
+                    f"{label} must have exactly {exact_len} items (got {len(inner)})"
+                )
+                return
+            for idx_el, el in enumerate(inner):
+                if not is_finite_real_number(el):
+                    errors.append(
+                        f"{label}[{idx_el}] ({el!r}) must be a finite number"
+                    )
+                    break
+
+        def _check_profile_non_finite(prof: Any, label: str) -> None:
+            if prof is None:
+                return
+            for day_key in ("working_day", "holiday"):
+                day_map = getattr(prof, day_key, None)
+                if isinstance(day_map, Mapping):
+                    for hk, hv in day_map.items():
+                        if is_non_finite_value(hv):
+                            errors.append(
+                                f"{label}.{day_key}.{hk} ({hv!r}) must be finite"
+                            )
+                            break
+
+        def _check_active_hourly_profile(
+            prof: Any, label: str, *, day_night: bool = False
+        ) -> None:
+            # Key normalisation, missing-hour diagnostics ("missing hours: [...]"),
+            # and day-night bounds are enforced by ``validate_hourly_profile_hours``;
+            # here we check only non-finite values so we never shadow its error format.
+            _check_profile_non_finite(prof, label)
+
+        def _check_exact_int(val: Any) -> int | None:
+            if isinstance(val, (bool, np.bool_)):
+                return None
+            if isinstance(val, (int, np.integer)):
+                return int(val)
+            if isinstance(val, (float, np.floating)):
+                fval = float(val)
+                if math.isfinite(fval) and fval.is_integer():
+                    return int(fval)
+            return None
+
+        ground_surfaces = (
+            "paved",
+            "bldgs",
+            "evetr",
+            "dectr",
+            "grass",
+            "bsoil",
+            "water",
+        )
+
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"Site {i}")
+            props = getattr(site, "properties", None)
+            init_states = getattr(site, "initial_states", None)
+
+            # 2. SurfaceInitialState.temperature (EHC)
+            if init_states is not None:
+                for surf_name in ground_surfaces:
+                    surf_state = getattr(init_states, surf_name, None)
+                    if surf_state is not None:
+                        _check_finite_list(
+                            getattr(surf_state, "temperature", None),
+                            f"{site_name}: initial_states.{surf_name}.temperature",
+                            require_complete=ehc_active,
+                            exact_len=5 if ehc_active else None,
+                        )
+                for facet_attr in ("roofs", "walls"):
+                    facet_states = getattr(init_states, facet_attr, None)
+                    if isinstance(facet_states, list):
+                        for f_idx, f_state in enumerate(facet_states):
+                            _check_finite_list(
+                                getattr(f_state, "temperature", None),
+                                f"{site_name}: initial_states.{facet_attr}[{f_idx}].temperature",
+                                require_complete=ehc_active and spartacus_active,
+                                exact_len=5 if (ehc_active and spartacus_active) else None,
+                            )
+
+            if props is None:
+                continue
+
+            lc = getattr(props, "land_cover", None)
+
+            # 3. SPARTACUSParams
+            sp = getattr(props, "spartacus", None)
+            if spartacus_active:
+                if sp is None:
+                    errors.append(
+                        f"{site_name}: properties.spartacus is required when SPARTACUS is active"
+                    )
+                elif isinstance(sp, SPARTACUSParams):
+                    sp_payload = {
+                        fname: self._unwrap_ref_for_strict_validation(
+                            getattr(sp, fname, None)
+                        )
+                        for fname in (
+                            *SPARTACUSParams._SPARTACUS_INT_FIELDS,
+                            *SPARTACUSParams._SPARTACUS_FLOAT_FIELDS,
+                        )
+                    }
+                    t_sp = _SPARTACUS_ACTIVE_CONTEXT.set(True)
+                    try:
+                        validated_sp = SPARTACUSParams.model_validate(sp_payload)
+                    except (ValidationError, ValueError) as exc:
+                        errors.append(f"{site_name}: properties.spartacus: {exc}")
+                    else:
+                        guard = sp._make_spartacus_guard()
+                        for fname in sp_payload:
+                            orig = getattr(sp, fname, None)
+                            coerced = getattr(validated_sp, fname)
+                            coerced_inner = (
+                                coerced.value
+                                if isinstance(coerced, RefValue)
+                                else coerced
+                            )
+                            if isinstance(orig, RefValue):
+                                synced = RefValue(value=coerced_inner, ref=orig.ref)
+                                synced._bind_non_optional(fname, "number", guard=guard)
+                                object.__setattr__(sp, fname, synced)
+                            else:
+                                object.__setattr__(sp, fname, coerced)
+                    finally:
+                        _SPARTACUS_ACTIVE_CONTEXT.reset(t_sp)
+            elif isinstance(sp, SPARTACUSParams):
+                for fname in (
+                    *SPARTACUSParams._SPARTACUS_INT_FIELDS,
+                    *SPARTACUSParams._SPARTACUS_FLOAT_FIELDS,
+                ):
+                    val = _unwrap_value(getattr(sp, fname, None))
+                    if is_non_finite_value(val):
+                        errors.append(
+                            f"{site_name}: properties.spartacus.{fname} ({val!r}) must be finite"
+                        )
+
+            # 4. VerticalLayers & RoofLayer/WallLayer
+            vl = getattr(props, "vertical_layers", None)
+            if vl_active:
+                if vl is None:
+                    errors.append(
+                        f"{site_name}: properties.vertical_layers is required when EHC or SPARTACUS is active"
+                    )
+                elif isinstance(vl, VerticalLayers):
+                    nl_raw = _unwrap_value(vl.nlayer)
+                    nl_int = _check_exact_int(nl_raw)
+                    if nl_int is None or not (1 <= nl_int <= 15):
+                        errors.append(
+                            f"{site_name}: vertical_layers.nlayer ({nl_raw!r}) must be an integer in [1, 15]"
+                        )
+                    nd_raw = _unwrap_value(vl.ndepth)
+                    nd_int = _check_exact_int(nd_raw)
+                    if nd_int != 5:
+                        errors.append(
+                            f"{site_name}: vertical_layers.ndepth ({nd_raw!r}) must be 5"
+                        )
+                    for g_field in VerticalLayers._VL_GEOMETRY_LIST_FIELDS:
+                        _check_finite_list(
+                            getattr(vl, g_field, None),
+                            f"{site_name}: vertical_layers.{g_field}",
+                            require_complete=True,
+                        )
+                    for v_field in VerticalLayers._VL_VEG_LIST_FIELDS:
+                        _check_finite_list(
+                            getattr(vl, v_field, None),
+                            f"{site_name}: vertical_layers.{v_field}",
+                            require_complete=spartacus_active,
+                        )
+                    if spartacus_active:
+                        for f_attr, f_cls in (("roofs", RoofLayer), ("walls", WallLayer)):
+                            facets = getattr(vl, f_attr, None)
+                            if not isinstance(facets, list):
+                                errors.append(
+                                    f"{site_name}: vertical_layers.{f_attr} must be a list when SPARTACUS is active"
+                                )
+                                continue
+                            for f_idx, facet in enumerate(facets):
+                                if not isinstance(facet, BuildingLayer):
+                                    continue
+                                f_payload: dict[str, Any] = {}
+                                for f_name in f_cls._FACET_SPARTACUS_SCALAR_FIELDS:
+                                    if f_name in f_cls.model_fields:
+                                        f_payload[f_name] = (
+                                            self._unwrap_ref_for_strict_validation(
+                                                getattr(facet, f_name, None)
+                                            )
+                                        )
+                                if ehc_active and facet.thermal_layers is None:
+                                    errors.append(
+                                        f"{site_name}: vertical_layers.{f_attr}[{f_idx}].thermal_layers "
+                                        "is required when both EHC and SPARTACUS are active"
+                                    )
+                                t_sp = _SPARTACUS_ACTIVE_CONTEXT.set(True)
+                                t_ehc = _EHC_ACTIVE_CONTEXT.set(ehc_active)
+                                try:
+                                    f_cls.model_validate(f_payload)
+                                except (ValidationError, ValueError) as exc:
+                                    errors.append(
+                                        f"{site_name}: vertical_layers.{f_attr}[{f_idx}]: {exc}"
+                                    )
+                                finally:
+                                    _EHC_ACTIVE_CONTEXT.reset(t_ehc)
+                                    _SPARTACUS_ACTIVE_CONTEXT.reset(t_sp)
+            elif isinstance(vl, VerticalLayers):
+                for int_field in VerticalLayers._VL_INT_FIELDS:
+                    val = _unwrap_value(getattr(vl, int_field, None))
+                    if is_non_finite_value(val):
+                        errors.append(
+                            f"{site_name}: vertical_layers.{int_field} ({val!r}) must be finite"
+                        )
+                for list_field in (
+                    *VerticalLayers._VL_GEOMETRY_LIST_FIELDS,
+                    *VerticalLayers._VL_VEG_LIST_FIELDS,
+                ):
+                    _check_finite_list(
+                        getattr(vl, list_field, None),
+                        f"{site_name}: vertical_layers.{list_field}",
+                        require_complete=False,
+                    )
+
+            # 5. SiteProperties scheme-gated scalars
+            non_water_on = site_non_water_active(lc)
+            runoff_on = site_runoff_to_water_active(lc)
+            rsl_on = site_rsl_may_run(rsl_code, lc)
+            scalar_specs: tuple[tuple[str, bool, str], ...] = (
+                ("z0m_in", roughness_in_active, "gt0"),
+                ("zdm_in", roughness_in_active, "gt0"),
+                ("narp_trans_site", narp_active, "finite"),
+                ("lambda_c", lambda_c_active, "ge0"),
+                ("pipecapacity", non_water_on, "gt0"),
+                ("runofftowater", runoff_on, "unit"),
+                ("n_buildings", rsl_on, "int_ge0"),
+                ("h_std", rsl_on, "ge0"),
+            )
+            for fname, is_active, rule in scalar_specs:
+                val = _unwrap_value(getattr(props, fname, None))
+                if not is_active:
+                    if is_non_finite_value(val):
+                        errors.append(
+                            f"{site_name}: properties.{fname} ({val!r}) must be finite"
+                        )
+                    continue
+                if rule == "int_ge0":
+                    iv = _check_exact_int(val)
+                    if iv is None or iv < 0:
+                        errors.append(
+                            f"{site_name}: properties.{fname} ({val!r}) must be a non-negative integer"
+                        )
+                elif not is_finite_real_number(val):
+                    errors.append(
+                        f"{site_name}: properties.{fname} ({val!r}) must be a finite number"
+                    )
+                else:
+                    fval = float(val)
+                    if rule == "gt0" and fval <= 0.0:
+                        errors.append(
+                            f"{site_name}: properties.{fname} ({val!r}) must be greater than 0"
+                        )
+                    elif rule == "ge0" and fval < 0.0:
+                        errors.append(
+                            f"{site_name}: properties.{fname} ({val!r}) must be greater than or equal to 0"
+                        )
+                    elif rule == "unit" and not (0.0 <= fval <= 1.0):
+                        errors.append(
+                            f"{site_name}: properties.{fname} ({val!r}) must be in range [0, 1]"
+                        )
+
+            # 6. IrrigationParams (faut + hourly profiles)
+            irr = getattr(props, "irrigation", None)
+            if isinstance(irr, IrrigationParams):
+                irr_active = is_modelled_irrigation_active(water_use, irr)
+                faut_val = _unwrap_value(irr.faut)
+                if irr_active:
+                    if not is_finite_real_number(faut_val) or not (
+                        0.0 <= float(faut_val) <= 1.0
+                    ):
+                        errors.append(
+                            f"{site_name}: irrigation.faut ({faut_val!r}) must be finite and in range [0, 1]"
+                        )
+                    _check_active_hourly_profile(
+                        irr.wuprofa_24hr, f"{site_name}: irrigation.wuprofa_24hr"
+                    )
+                    _check_active_hourly_profile(
+                        irr.wuprofm_24hr, f"{site_name}: irrigation.wuprofm_24hr"
+                    )
+                else:
+                    if is_non_finite_value(faut_val):
+                        errors.append(
+                            f"{site_name}: irrigation.faut ({faut_val!r}) must be finite"
+                        )
+                    _check_profile_non_finite(
+                        irr.wuprofa_24hr, f"{site_name}: irrigation.wuprofa_24hr"
+                    )
+                    _check_profile_non_finite(
+                        irr.wuprofm_24hr, f"{site_name}: irrigation.wuprofm_24hr"
+                    )
+
+            # 7. AnthropogenicEmissions (heat & co2)
+            anthro = getattr(props, "anthropogenic_emissions", None)
+            if isinstance(anthro, AnthropogenicEmissions):
+                heat = getattr(anthro, "heat", None)
+                co2 = getattr(anthro, "co2", None)
+                if emissions_active:
+                    if isinstance(heat, AnthropogenicHeat):
+                        pop_night = _unwrap_value(heat.popdensnighttime)
+                        if not is_finite_real_number(pop_night) or float(pop_night) < 0.0:
+                            errors.append(
+                                f"{site_name}: anthropogenic_emissions.heat.popdensnighttime "
+                                f"({pop_night!r}) must be finite and >= 0"
+                            )
+                        _check_active_hourly_profile(
+                            heat.ahprof_24hr,
+                            f"{site_name}: anthropogenic_emissions.heat.ahprof_24hr",
+                        )
+                        _check_active_hourly_profile(
+                            heat.popprof_24hr,
+                            f"{site_name}: anthropogenic_emissions.heat.popprof_24hr",
+                            day_night=True,
+                        )
+                    if co2 is None:
+                        errors.append(
+                            f"{site_name}: anthropogenic_emissions.co2 is required when emissions != 0"
+                        )
+                    elif isinstance(co2, CO2Params):
+                        for f_name in (
+                            "fraction_fossil_fuel_heating",
+                            "fraction_fossil_fuel_non_heating",
+                        ):
+                            f_val = _unwrap_value(getattr(co2, f_name, None))
+                            if f_val is not None and (
+                                not is_finite_real_number(f_val)
+                                or not (0.0 <= float(f_val) <= 1.0)
+                            ):
+                                errors.append(
+                                    f"{site_name}: anthropogenic_emissions.co2.{f_name} "
+                                    f"({f_val!r}) must be finite and in range [0, 1]"
+                                )
+                        _check_active_hourly_profile(
+                            co2.profile_traffic_24hr,
+                            f"{site_name}: anthropogenic_emissions.co2.profile_traffic_24hr",
+                        )
+                        _check_active_hourly_profile(
+                            co2.profile_human_activity_24hr,
+                            f"{site_name}: anthropogenic_emissions.co2.profile_human_activity_24hr",
+                            day_night=True,
+                        )
+                else:
+                    if isinstance(heat, AnthropogenicHeat):
+                        pop_night = _unwrap_value(heat.popdensnighttime)
+                        if is_non_finite_value(pop_night):
+                            errors.append(
+                                f"{site_name}: anthropogenic_emissions.heat.popdensnighttime "
+                                f"({pop_night!r}) must be finite"
+                            )
+                        _check_profile_non_finite(
+                            heat.ahprof_24hr,
+                            f"{site_name}: anthropogenic_emissions.heat.ahprof_24hr",
+                        )
+                        _check_profile_non_finite(
+                            heat.popprof_24hr,
+                            f"{site_name}: anthropogenic_emissions.heat.popprof_24hr",
+                        )
+                    if isinstance(co2, CO2Params):
+                        for f_name in (
+                            "fraction_fossil_fuel_heating",
+                            "fraction_fossil_fuel_non_heating",
+                        ):
+                            f_val = _unwrap_value(getattr(co2, f_name, None))
+                            if is_non_finite_value(f_val):
+                                errors.append(
+                                    f"{site_name}: anthropogenic_emissions.co2.{f_name} "
+                                    f"({f_val!r}) must be finite"
+                                )
+                        _check_profile_non_finite(
+                            co2.profile_traffic_24hr,
+                            f"{site_name}: anthropogenic_emissions.co2.profile_traffic_24hr",
+                        )
+                        _check_profile_non_finite(
+                            co2.profile_human_activity_24hr,
+                            f"{site_name}: anthropogenic_emissions.co2.profile_human_activity_24hr",
+                        )
+
+            # 8. SnowParams.snow_profile_24hr
+            snow_obj = getattr(props, "snow", None)
+            if isinstance(snow_obj, SnowParams):
+                if snow_active and non_water_on:
+                    _check_active_hourly_profile(
+                        snow_obj.snow_profile_24hr,
+                        f"{site_name}: snow.snow_profile_24hr",
+                    )
+                else:
+                    _check_profile_non_finite(
+                        snow_obj.snow_profile_24hr,
+                        f"{site_name}: snow.snow_profile_24hr",
+                    )
+
+        if errors:
+            raise ValueError("; ".join(errors))
+
+        return self
+
+    @model_validator(mode="after")
     def set_default_vegetation_albedo(self) -> "SUEWSConfig":
         """Auto-calculate initial vegetation albedo from LAI state when missing.
 
@@ -2742,15 +3409,24 @@ class SUEWSConfig(DataModelBase):
 
         site_name = getattr(site, "name", f"Site {site_index}")
         site_has_issues = False
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        em_code = resolve_emissions_code(physics)
+        emissions_active = em_code is None or em_code != 0
+        land_cover = getattr(site.properties, "land_cover", None)
 
-        # Validate conductance parameters
-        if hasattr(site.properties, "conductance") and site.properties.conductance:
+        # Validate conductance parameters (only when at least one vegetated surface is active)
+        if (
+            hasattr(site.properties, "conductance")
+            and site.properties.conductance
+            and site_any_veg_active(land_cover)
+        ):
             if self._check_conductance(site.properties.conductance, site_name):
                 site_has_issues = True
 
-        # Validate CO2 parameters
+        # Validate CO2 parameters (only when emissions != 0)
         if (
-            hasattr(site.properties, "anthropogenic_emissions")
+            emissions_active
+            and hasattr(site.properties, "anthropogenic_emissions")
             and site.properties.anthropogenic_emissions
             and hasattr(site.properties.anthropogenic_emissions, "co2")
             and site.properties.anthropogenic_emissions.co2
@@ -2761,13 +3437,13 @@ class SUEWSConfig(DataModelBase):
                 site_has_issues = True
 
         # Validate land cover parameters
-        if hasattr(site.properties, "land_cover") and site.properties.land_cover:
-            if self._check_land_cover(site.properties.land_cover, site_name):
+        if land_cover:
+            if self._check_land_cover(land_cover, site_name):
                 site_has_issues = True
 
         # Validate LAI range parameters
-        if hasattr(site.properties, "land_cover") and site.properties.land_cover:
-            if self._check_lai_ranges(site.properties.land_cover, site_name):
+        if land_cover:
+            if self._check_lai_ranges(land_cover, site_name):
                 site_has_issues = True
 
         # Track sites with issues
@@ -2962,8 +3638,12 @@ class SUEWSConfig(DataModelBase):
                     )
                     has_issues = True
 
-            # Check vegetation parameters for grass, dectr, evetr
-            if surface_type in ["grass", "dectr", "evetr"]:
+            # Check vegetation parameters for grass, dectr, evetr (only when biogenic CO2 is active)
+            physics = getattr(getattr(self, "model", None), "physics", None)
+            em_code = resolve_emissions_code(physics)
+            if surface_type in ["grass", "dectr", "evetr"] and is_biogenic_co2_active(
+                em_code
+            ):
                 vegetation_params = {
                     "beta_bio_co2": "Biogenic CO2 exchange coefficient",
                     "alpha_bio_co2": "Biogenic CO2 exchange coefficient",
@@ -2982,9 +3662,20 @@ class SUEWSConfig(DataModelBase):
                     )
                     has_issues = True
 
-            # Check thermal layers only for surfaces that typically need them
-            # or where user has explicitly provided non-None values
-            if hasattr(surface, "thermal_layers") and surface.thermal_layers:
+            # Check thermal layers only when the active storage-heat scheme reads them
+            # (EHC=5 all surfaces, DyOHM=6 all, method 7 non-buildings, method 8 buildings).
+            sh_code = resolve_storage_heat_code(physics)
+            thermal_active = (
+                sh_code is None
+                or sh_code in (5, 6)
+                or (sh_code == 7 and surface_type != "bldgs")
+                or (sh_code == 8 and surface_type == "bldgs")
+            )
+            if (
+                thermal_active
+                and hasattr(surface, "thermal_layers")
+                and surface.thermal_layers
+            ):
                 # Only validate if at least one thermal property is explicitly set
                 thermal_layers = surface.thermal_layers
                 has_thermal_data = (
@@ -3126,13 +3817,22 @@ class SUEWSConfig(DataModelBase):
 
         # Check vegetation surface types that have LAI parameters
         vegetation_surfaces = ["grass", "dectr", "evetr"]
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        lai_method_code = resolve_lai_method_code(physics)
+        lai_calculated = lai_method_code is None or lai_method_code != 0
 
         for surface_type in vegetation_surfaces:
             if hasattr(land_cover, surface_type):
                 surface = getattr(land_cover, surface_type)
                 if surface and hasattr(surface, "lai"):
+                    # Skip surfaces with explicit zero fraction; keep working for
+                    # lightweight test doubles that omit sfr.
+                    if hasattr(surface, "sfr") and surface.sfr is not None:
+                        sfr_val = _unwrap_value(surface.sfr)
+                        if is_finite_real_number(sfr_val) and float(sfr_val) <= 0.0:
+                            continue
                     lai = surface.lai
-                    if lai:
+                    if lai and lai_calculated:
                         # Check lai_min vs lai_max
                         if (
                             hasattr(lai, "lai_min")
@@ -4493,10 +5193,14 @@ class SUEWSConfig(DataModelBase):
         # top-level physics first, then the nested stebbs container.
         stebbs = getattr(physics, "stebbs", None)
         stebbs_active = self._composed_stebbsmethod() != 0
+        ohm_active = is_ohm_active_for_storage_heat(resolve_storage_heat_code(physics))
+        base_physics_params = tuple(
+            p for p in REQUIRED_PHYSICS_OPTIONS if p != "ohm_inc_qf" or ohm_active
+        )
         params_to_check = (
-            REQUIRED_PHYSICS_OPTIONS + REQUIRED_STEBBS_SWITCHES
+            base_physics_params + REQUIRED_STEBBS_SWITCHES
             if stebbs_active
-            else REQUIRED_PHYSICS_OPTIONS
+            else base_physics_params
         )
 
         for param_name in params_to_check:
@@ -5140,10 +5844,11 @@ class SUEWSConfig(DataModelBase):
         require_drainage: Optional[bool] = None,
     ) -> None:
         """Validate scalar bounds, active-site requirements, and cross-field rules."""
-        # Normalise/revalidate STEBBS switches, properties, and archetype fields
+        # Normalise/revalidate STEBBS and scheme-gated physics/site/profile fields
         # before conditional parameter checks so live numeric-string mutations
         # (e.g. ratio_window_to_wall="0") are coerced before conditional gating.
         self.validate_stebbs_parameters()
+        self.validate_scheme_gated_parameters()
         bound_errors = self._check_execution_scalar_bounds()
         if bound_errors:
             raise ValueError("; ".join(bound_errors))
@@ -5781,6 +6486,31 @@ class SUEWSConfig(DataModelBase):
             resolve_stebbs_method_code(physics) if physics is not None else None
         )
         stebbs_active = stebbs_code is None or stebbs_code != 0
+        sh_code = resolve_storage_heat_code(physics)
+        ehc_coupling = resolve_ehc_coupling_code(physics)
+        nrad_code = resolve_net_radiation_code(physics)
+        em_code = resolve_emissions_code(physics)
+        mom_code = resolve_roughness_mom_code(physics)
+        rsl_code = resolve_rsl_code(physics)
+        ehc_active = sh_code is None or sh_code == 5
+        ehc_implicit_active = ehc_active and (
+            ehc_coupling is None or ehc_coupling != 0
+        )
+        ohm_active = is_ohm_active_for_storage_heat(sh_code)
+        spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
+        vl_active = is_vertical_layers_active(sh_code, nrad_code)
+        emissions_active = em_code is None or em_code != 0
+        roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
+        narp_active = nrad_code is None or nrad_code != 0
+        lambda_c_active = is_lambda_c_active(sh_code)
+
+        if physics is not None and hasattr(physics, "_sync_physics_validation_state"):
+            physics._sync_physics_validation_state(
+                ohm_active=ohm_active,
+                ehc_active=ehc_active,
+                ehc_implicit_active=ehc_implicit_active,
+                config=self,
+            )
         stebbs_phys = getattr(physics, "stebbs", None) if physics is not None else None
         if stebbs_phys is not None and hasattr(
             stebbs_phys, "_sync_stebbs_validation_state"
@@ -5793,50 +6523,106 @@ class SUEWSConfig(DataModelBase):
             return
         for site in sites:
             props = getattr(site, "properties", None)
-            if props is None:
-                continue
-            if hasattr(props, "_sync_snow_validation_state"):
-                props._sync_snow_validation_state(
-                    active=snow_active,
-                    soil_obs_active=soil_obs_active,
-                    stebbs_active=stebbs_active,
-                    config=self,
-                )
-            irr = getattr(props, "irrigation", None)
-            if irr is not None and hasattr(irr, "_sync_doy_validation_state"):
-                irr._sync_doy_validation_state(
-                    active=is_modelled_irrigation_active(water_use, irr),
-                    water_use_modelled=water_use_modelled,
-                    config=self,
-                )
-            snow_params = getattr(props, "snow", None)
-            if snow_params is not None and hasattr(
-                snow_params, "_sync_snow_validation_state"
-            ):
-                snow_params._sync_snow_validation_state(
-                    active=snow_active, config=self
-                )
-            soil_obs = getattr(props, "soil_observation", None)
-            if soil_obs is not None and hasattr(
-                soil_obs, "_sync_soil_obs_validation_state"
-            ):
-                soil_obs._sync_soil_obs_validation_state(
-                    active=soil_obs_active, config=self
-                )
-            stebbs_props = getattr(props, "stebbs", None)
-            if stebbs_props is not None and hasattr(
-                stebbs_props, "_sync_stebbs_validation_state"
-            ):
-                stebbs_props._sync_stebbs_validation_state(
-                    active=stebbs_active, config=self
-                )
-            arch_props = getattr(props, "building_archetype", None)
-            if arch_props is not None and hasattr(
-                arch_props, "_sync_stebbs_validation_state"
-            ):
-                arch_props._sync_stebbs_validation_state(
-                    active=stebbs_active, config=self
-                )
+            if props is not None:
+                if hasattr(props, "_sync_snow_validation_state"):
+                    props._sync_snow_validation_state(
+                        active=snow_active,
+                        soil_obs_active=soil_obs_active,
+                        stebbs_active=stebbs_active,
+                        spartacus_active=spartacus_active,
+                        vertical_layers_active=vl_active,
+                        roughness_in_active=roughness_in_active,
+                        narp_active=narp_active,
+                        lambda_c_active=lambda_c_active,
+                        rsl_method_code=rsl_code,
+                        config=self,
+                    )
+                irr = getattr(props, "irrigation", None)
+                if irr is not None and hasattr(irr, "_sync_doy_validation_state"):
+                    irr._sync_doy_validation_state(
+                        active=is_modelled_irrigation_active(water_use, irr),
+                        water_use_modelled=water_use_modelled,
+                        config=self,
+                    )
+                snow_params = getattr(props, "snow", None)
+                if snow_params is not None and hasattr(
+                    snow_params, "_sync_snow_validation_state"
+                ):
+                    snow_params._sync_snow_validation_state(
+                        active=snow_active, config=self
+                    )
+                soil_obs = getattr(props, "soil_observation", None)
+                if soil_obs is not None and hasattr(
+                    soil_obs, "_sync_soil_obs_validation_state"
+                ):
+                    soil_obs._sync_soil_obs_validation_state(
+                        active=soil_obs_active, config=self
+                    )
+                stebbs_props = getattr(props, "stebbs", None)
+                if stebbs_props is not None and hasattr(
+                    stebbs_props, "_sync_stebbs_validation_state"
+                ):
+                    stebbs_props._sync_stebbs_validation_state(
+                        active=stebbs_active, config=self
+                    )
+                arch_props = getattr(props, "building_archetype", None)
+                if arch_props is not None and hasattr(
+                    arch_props, "_sync_stebbs_validation_state"
+                ):
+                    arch_props._sync_stebbs_validation_state(
+                        active=stebbs_active, config=self
+                    )
+                sp_params = getattr(props, "spartacus", None)
+                if sp_params is not None and hasattr(
+                    sp_params, "_sync_spartacus_validation_state"
+                ):
+                    sp_params._sync_spartacus_validation_state(
+                        active=spartacus_active, config=self
+                    )
+                vl_obj = getattr(props, "vertical_layers", None)
+                if vl_obj is not None and hasattr(
+                    vl_obj, "_sync_vertical_layers_validation_state"
+                ):
+                    vl_obj._sync_vertical_layers_validation_state(
+                        vertical_layers_active=vl_active,
+                        spartacus_active=spartacus_active,
+                        ehc_active=ehc_active,
+                        config=self,
+                    )
+                anthro = getattr(props, "anthropogenic_emissions", None)
+                if anthro is not None and hasattr(
+                    anthro, "_sync_emissions_validation_state"
+                ):
+                    anthro._sync_emissions_validation_state(
+                        active=emissions_active, config=self
+                    )
+            init_states = getattr(site, "initial_states", None)
+            if init_states is not None:
+                for surf_name in (
+                    "paved",
+                    "bldgs",
+                    "evetr",
+                    "dectr",
+                    "grass",
+                    "bsoil",
+                    "water",
+                ):
+                    surf_state = getattr(init_states, surf_name, None)
+                    if surf_state is not None and hasattr(
+                        surf_state, "_sync_ehc_validation_state"
+                    ):
+                        surf_state._sync_ehc_validation_state(
+                            active=ehc_active, config=self
+                        )
+                for facet_attr in ("roofs", "walls"):
+                    facet_states = getattr(init_states, facet_attr, None)
+                    if isinstance(facet_states, list):
+                        for f_state in facet_states:
+                            if hasattr(f_state, "_sync_ehc_validation_state"):
+                                f_state._sync_ehc_validation_state(
+                                    active=ehc_active and spartacus_active,
+                                    config=self,
+                                )
 
     @model_validator(mode="after")
     def _bind_scheme_owner_refs(self) -> "SUEWSConfig":
@@ -5988,8 +6774,17 @@ class SUEWSConfig(DataModelBase):
                     level="ERROR",
                 )
 
-        # Check conductance
-        if hasattr(site.properties, "conductance") and site.properties.conductance:
+        # Check conductance (only when vegetated surfaces are active)
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        em_code = resolve_emissions_code(physics)
+        emissions_active = em_code is None or em_code != 0
+        land_cover = getattr(site.properties, "land_cover", None)
+
+        if (
+            hasattr(site.properties, "conductance")
+            and site.properties.conductance
+            and site_any_veg_active(land_cover)
+        ):
             from ..validation.core.utils import check_missing_params
 
             critical_params = {
@@ -6017,9 +6812,10 @@ class SUEWSConfig(DataModelBase):
                         level="WARNING",
                     )
 
-        # Check CO2 parameters
+        # Check CO2 parameters (only when emissions != 0)
         if (
-            hasattr(site.properties, "anthropogenic_emissions")
+            emissions_active
+            and hasattr(site.properties, "anthropogenic_emissions")
             and site.properties.anthropogenic_emissions
             and hasattr(site.properties.anthropogenic_emissions, "co2")
             and site.properties.anthropogenic_emissions.co2
@@ -6109,9 +6905,17 @@ class SUEWSConfig(DataModelBase):
                                     level="WARNING",
                                 )
 
-                        # Thermal layers check
+                        # Thermal layers check (only when active storage-heat scheme reads them)
+                        sh_code = resolve_storage_heat_code(physics)
+                        thermal_active = (
+                            sh_code is None
+                            or sh_code in (5, 6)
+                            or (sh_code == 7 and surface_type != "bldgs")
+                            or (sh_code == 8 and surface_type == "bldgs")
+                        )
                         if (
-                            hasattr(surface, "thermal_layers")
+                            thermal_active
+                            and hasattr(surface, "thermal_layers")
                             and surface.thermal_layers
                         ):
                             thermal = surface.thermal_layers
@@ -6163,9 +6967,11 @@ class SUEWSConfig(DataModelBase):
                                     ].append(site_name)
                                 has_issues = True
 
-                        # LAI range check for vegetation surfaces
+                        # LAI range check for vegetation surfaces (calculated LAI only)
+                        lai_method_code = resolve_lai_method_code(physics)
                         if (
-                            surface_type in ["grass", "dectr", "evetr"]
+                            (lai_method_code is None or lai_method_code != 0)
+                            and surface_type in ["grass", "dectr", "evetr"]
                             and hasattr(surface, "lai")
                             and surface.lai
                         ):
@@ -6216,9 +7022,11 @@ class SUEWSConfig(DataModelBase):
                                     )
 
                         # Check vegetation parameters for biogenic CO2 calculations
+                        em_code = resolve_emissions_code(physics)
                         if (
                             surface_type in ["grass", "dectr", "evetr"]
                             and sfr_value > 0
+                            and is_biogenic_co2_active(em_code)
                         ):
                             from ..validation.core.utils import check_missing_params
 
@@ -6337,6 +7145,14 @@ class SUEWSConfig(DataModelBase):
         """
         from .type import RefValue  # Import here to avoid circular import
 
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        sh_code = resolve_storage_heat_code(physics)
+        nrad_code = resolve_net_radiation_code(physics)
+        vl_active = is_vertical_layers_active(sh_code, nrad_code)
+        if not vl_active:
+            return self
+        spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
+
         for site_index, site in enumerate(self.sites):
             # Get site name (Site class has name field with default "test site")
             site_name = getattr(site, "name", f"Site {site_index + 1}")
@@ -6349,6 +7165,16 @@ class SUEWSConfig(DataModelBase):
 
             # Extract nlayer value using helper for consistent unwrapping
             nlayer_val = _unwrap_value(vertical_layers.nlayer)
+            if (
+                nlayer_val is None
+                or isinstance(nlayer_val, (bool, np.bool_))
+                or not isinstance(nlayer_val, (int, np.integer))
+                or int(nlayer_val) < 1
+            ):
+                raise ValueError(
+                    f"{site_name}: vertical_layers.nlayer ({nlayer_val!r}) must be a positive integer"
+                )
+            nlayer_val = int(nlayer_val)
 
             # Validate building heights array
             if (
@@ -6357,9 +7183,10 @@ class SUEWSConfig(DataModelBase):
             ):
                 heights_val = _unwrap_value(vertical_layers.height)
                 expected_height_len = nlayer_val + 1
-                if len(heights_val) != expected_height_len:
+                if not isinstance(heights_val, (list, tuple)) or len(heights_val) != expected_height_len:
+                    got_len = len(heights_val) if isinstance(heights_val, (list, tuple)) else 0
                     raise ValueError(
-                        f"{site_name}: Building heights array length ({len(heights_val)}) "
+                        f"{site_name}: Building heights array length ({got_len}) "
                         f"must be nlayer+1 ({expected_height_len})"
                     )
 
@@ -6369,30 +7196,36 @@ class SUEWSConfig(DataModelBase):
                 and vertical_layers.building_frac is not None
             ):
                 fractions_val = _unwrap_value(vertical_layers.building_frac)
-                if len(fractions_val) != nlayer_val:
+                if not isinstance(fractions_val, (list, tuple)) or len(fractions_val) != nlayer_val:
+                    got_len = len(fractions_val) if isinstance(fractions_val, (list, tuple)) else 0
                     raise ValueError(
-                        f"{site_name}: Building fractions array length ({len(fractions_val)}) "
+                        f"{site_name}: Building fractions array length ({got_len}) "
                         f"must match nlayer ({nlayer_val})"
                     )
 
-            if self._needs_spartacus_validation():
+            if spartacus_active:
                 fractions = _unwrap_value(vertical_layers.building_frac)
-                if any(not np.isfinite(x) or x < 0 or x > 1 for x in fractions):
+                if not isinstance(fractions, (list, tuple)) or any(
+                    not is_finite_real_number(x) or float(x) < 0 or float(x) > 1
+                    for x in fractions
+                ):
                     raise ValueError(f"{site_name}: building_frac must be finite and in [0,1]")
                 if any(fractions[i] > fractions[i - 1] for i in range(1, len(fractions))):
                     raise ValueError(f"{site_name}: building_frac cannot increase with height")
                 spartacus = site.properties.spartacus
-                for name in ("n_stream_sw_urban", "n_stream_lw_urban",
-                             "n_stream_sw_forest", "n_stream_lw_forest"):
-                    if _unwrap_value(getattr(spartacus, name)) < 1:
-                        raise ValueError(f"{site_name}: {name} must be positive")
-                land_cover = site.properties.land_cover
-                trees = sum(_unwrap_value(getattr(land_cover, name).sfr)
-                            for name in ("evetr", "dectr"))
-                if trees > 1e-12:
-                    for name in ("n_vegetation_region_urban", "n_vegetation_region_forest"):
-                        if _unwrap_value(getattr(spartacus, name)) not in (1, 2):
-                            raise ValueError(f"{site_name}: {name} must be 1 or 2")
+                if spartacus is not None:
+                    for name in ("n_stream_sw_urban", "n_stream_lw_urban",
+                                 "n_stream_sw_forest", "n_stream_lw_forest"):
+                        val = _unwrap_value(getattr(spartacus, name))
+                        if not is_finite_real_number(val) or float(val) < 1:
+                            raise ValueError(f"{site_name}: {name} must be positive")
+                    land_cover = site.properties.land_cover
+                    trees = sum(_unwrap_value(getattr(land_cover, name).sfr)
+                                for name in ("evetr", "dectr"))
+                    if trees > 1e-12:
+                        for name in ("n_vegetation_region_urban", "n_vegetation_region_forest"):
+                            if _unwrap_value(getattr(spartacus, name)) not in (1, 2):
+                                raise ValueError(f"{site_name}: {name} must be 1 or 2")
 
             # Validate building scales array
             if (
@@ -6404,27 +7237,30 @@ class SUEWSConfig(DataModelBase):
                     if isinstance(vertical_layers.building_scale, RefValue)
                     else vertical_layers.building_scale
                 )
-                if len(scales_val) != nlayer_val:
+                if not isinstance(scales_val, (list, tuple)) or len(scales_val) != nlayer_val:
+                    got_len = len(scales_val) if isinstance(scales_val, (list, tuple)) else 0
                     raise ValueError(
-                        f"{site_name}: Building scales array length ({len(scales_val)}) "
+                        f"{site_name}: Building scales array length ({got_len}) "
                         f"must match nlayer ({nlayer_val})"
                     )
 
-            # Validate roof layers count
-            if hasattr(vertical_layers, "roofs") and vertical_layers.roofs is not None:
-                if len(vertical_layers.roofs) != nlayer_val:
-                    raise ValueError(
-                        f"{site_name}: Roof layers count ({len(vertical_layers.roofs)}) "
-                        f"must match nlayer ({nlayer_val})"
-                    )
+            # Roof and wall facet arrays are only consumed by SPARTACUS (net_radiation > 1000).
+            if spartacus_active:
+                # Validate roof layers count
+                if hasattr(vertical_layers, "roofs") and vertical_layers.roofs is not None:
+                    if len(vertical_layers.roofs) != nlayer_val:
+                        raise ValueError(
+                            f"{site_name}: Roof layers count ({len(vertical_layers.roofs)}) "
+                            f"must match nlayer ({nlayer_val})"
+                        )
 
-            # Validate wall layers count
-            if hasattr(vertical_layers, "walls") and vertical_layers.walls is not None:
-                if len(vertical_layers.walls) != nlayer_val:
-                    raise ValueError(
-                        f"{site_name}: Wall layers count ({len(vertical_layers.walls)}) "
-                        f"must match nlayer ({nlayer_val})"
-                    )
+                # Validate wall layers count
+                if hasattr(vertical_layers, "walls") and vertical_layers.walls is not None:
+                    if len(vertical_layers.walls) != nlayer_val:
+                        raise ValueError(
+                            f"{site_name}: Wall layers count ({len(vertical_layers.walls)}) "
+                            f"must match nlayer ({nlayer_val})"
+                        )
 
         return self
 
@@ -6628,65 +7464,97 @@ class SUEWSConfig(DataModelBase):
             If any hourly profile is missing required hours, contains invalid hour keys,
             or has hours outside the 1-24 range.
         """
+        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
+        snow_active = snow_code is None or snow_code != 0
+        em_code = resolve_emissions_code(physics)
+        emissions_active = em_code is None or em_code != 0
+        water_use = getattr(physics, "water_use", None) if physics is not None else None
+
         for site_index, site in enumerate(self.sites):
             # Get site name (Site class has name field with default "test site")
             site_name = getattr(site, "name", f"Site {site_index + 1}")
             errors = []
 
-            # Collect all HourlyProfile instances from this site
-            hourly_profiles = []
+            # Collect HourlyProfile instances with their owning-scheme activity
+            hourly_profiles: list[tuple[str, Any, bool]] = []
+            lc = (
+                getattr(site.properties, "land_cover", None)
+                if site.properties is not None
+                else None
+            )
 
             # Snow profiles
             if site.properties and site.properties.snow:
+                snow_prof_active = snow_active and site_non_water_active(lc)
                 hourly_profiles.append((
                     "snow.snow_profile_24hr",
                     site.properties.snow.snow_profile_24hr,
+                    snow_prof_active,
                 ))
 
             # Irrigation profiles
             if site.properties and site.properties.irrigation:
                 irrigation = site.properties.irrigation
+                irr_prof_active = is_modelled_irrigation_active(water_use, irrigation)
                 hourly_profiles.extend([
-                    ("irrigation.wuprofa_24hr", irrigation.wuprofa_24hr),
-                    ("irrigation.wuprofm_24hr", irrigation.wuprofm_24hr),
+                    ("irrigation.wuprofa_24hr", irrigation.wuprofa_24hr, irr_prof_active),
+                    ("irrigation.wuprofm_24hr", irrigation.wuprofm_24hr, irr_prof_active),
                 ])
 
-            # Anthropogenic emissions profiles (heat)
+            # Anthropogenic emissions profiles
             if site.properties and site.properties.anthropogenic_emissions:
                 anthro_heat = site.properties.anthropogenic_emissions.heat
-                hourly_profiles.extend([
-                    (
-                        "anthropogenic_emissions.heat.ahprof_24hr",
-                        anthro_heat.ahprof_24hr,
-                    ),
-                    (
-                        "anthropogenic_emissions.heat.popprof_24hr",
-                        anthro_heat.popprof_24hr,
-                    ),
-                ])
+                if anthro_heat is not None:
+                    hourly_profiles.extend([
+                        (
+                            "anthropogenic_emissions.heat.ahprof_24hr",
+                            anthro_heat.ahprof_24hr,
+                            emissions_active,
+                        ),
+                        (
+                            "anthropogenic_emissions.heat.popprof_24hr",
+                            anthro_heat.popprof_24hr,
+                            emissions_active,
+                        ),
+                    ])
 
                 # CO2 profiles (traffic and human activity)
                 anthro_co2 = site.properties.anthropogenic_emissions.co2
-                hourly_profiles.extend([
-                    (
-                        "anthropogenic_emissions.co2.profile_traffic_24hr",
-                        anthro_co2.profile_traffic_24hr,
-                    ),
-                    (
-                        "anthropogenic_emissions.co2.profile_human_activity_24hr",
-                        anthro_co2.profile_human_activity_24hr,
-                    ),
-                ])
+                if anthro_co2 is not None:
+                    hourly_profiles.extend([
+                        (
+                            "anthropogenic_emissions.co2.profile_traffic_24hr",
+                            anthro_co2.profile_traffic_24hr,
+                            emissions_active,
+                        ),
+                        (
+                            "anthropogenic_emissions.co2.profile_human_activity_24hr",
+                            anthro_co2.profile_human_activity_24hr,
+                            emissions_active,
+                        ),
+                    ])
 
-            # Validate each profile
-            for profile_name, profile in hourly_profiles:
+            # Validate each profile (always normalise non-null key mappings; enforce
+            # presence, empty-map completeness, and day/night bounds only when active)
+            for profile_name, profile, is_active in hourly_profiles:
                 if profile is None:
+                    if is_active:
+                        errors.append(
+                            f"{site_name}: {profile_name} is missing while its owning scheme is active"
+                        )
                     continue
 
                 # Validate both working_day and holiday profiles
                 for day_type in ["working_day", "holiday"]:
                     day_profile = getattr(profile, day_type, None)
                     if day_profile is None:
+                        if is_active:
+                            errors.append(
+                                f"{site_name}: {profile_name}.{day_type} is missing while its owning scheme is active"
+                            )
                         continue
 
                     if not isinstance(day_profile, dict):
@@ -6697,7 +7565,7 @@ class SUEWSConfig(DataModelBase):
                         continue
 
                     # Strictly normalise keys ("01".."09" -> "1".."9") and reject
-                    # malformed, out-of-range, or colliding keys.
+                    # malformed, out-of-range, or colliding keys even when inactive.
                     try:
                         normalised = normalise_hourly_profile_mapping(day_profile)
                     except ValueError as exc:
@@ -6711,6 +7579,11 @@ class SUEWSConfig(DataModelBase):
                         or list(normalised.keys()) != list(day_profile.keys())
                     ):
                         setattr(profile, day_type, normalised)
+
+                    # Inactive schemes permit an explicit empty mapping {}; active
+                    # schemes and any non-empty mapping must cover all hours 1..24.
+                    if not is_active and len(normalised) == 0:
+                        continue
 
                     # Check complete coverage (must have canonical hours "1".."24")
                     if set(normalised.keys()) != _CANONICAL_HOUR_KEY_SET:
@@ -6730,7 +7603,7 @@ class SUEWSConfig(DataModelBase):
                             f"Issues: {', '.join(error_parts)}"
                         )
 
-                if profile_name in DAY_NIGHT_HOURLY_PROFILE_NAMES:
+                if is_active and profile_name in DAY_NIGHT_HOURLY_PROFILE_NAMES:
                     try:
                         validate_day_night_hourly_profile(profile, profile_name)
                     except ValueError as exc:
@@ -7033,17 +7906,7 @@ class SUEWSConfig(DataModelBase):
         raw_model = prepared.get("model")
         if isinstance(raw_model, Mapping):
             with cls._scheme_validation_context(
-                water_use_modelled=cls._resolve_water_use_modelled_for_context(
-                    prepared
-                ),
-                snow_active=cls._resolve_snow_active_for_context(prepared),
-                soil_observed=cls._resolve_soil_moisture_observed_for_context(
-                    prepared
-                ),
-                stebbs_active=cls._resolve_stebbs_active_for_context(prepared),
-                stebbs_shared_active_fields=cls._resolve_stebbs_shared_temp_fields_for_context(
-                    prepared
-                ),
+                **cls._resolve_scheme_context_kwargs(prepared)
             ):
                 try:
                     prepared["model"] = Model.model_validate(
@@ -7057,17 +7920,7 @@ class SUEWSConfig(DataModelBase):
             raw_sites, (str, bytes, Mapping)
         ):
             with cls._scheme_validation_context(
-                water_use_modelled=cls._resolve_water_use_modelled_for_context(
-                    prepared
-                ),
-                snow_active=cls._resolve_snow_active_for_context(prepared),
-                soil_observed=cls._resolve_soil_moisture_observed_for_context(
-                    prepared
-                ),
-                stebbs_active=cls._resolve_stebbs_active_for_context(prepared),
-                stebbs_shared_active_fields=cls._resolve_stebbs_shared_temp_fields_for_context(
-                    prepared
-                ),
+                **cls._resolve_scheme_context_kwargs(prepared)
             ):
                 validated_sites = []
                 for index, raw_site in enumerate(raw_sites):
@@ -7580,9 +8433,8 @@ class SUEWSConfig(DataModelBase):
                 stacklevel=2,
             )
 
-        # Proceed with DataFrame conversion
+        # Proceed with DataFrame conversion under full scheme-activation context
         phys = getattr(self.model, "physics", None)
-        snow_code = resolve_snow_use_code(getattr(phys, "snow_use", None))
         stebbs_code = resolve_stebbs_method_code(phys)
         stebbs_phys = getattr(phys, "stebbs", None) if phys is not None else None
         setpoint_raw = (
@@ -7593,49 +8445,47 @@ class SUEWSConfig(DataModelBase):
         setpoint_profile_active = (
             stebbs_code is None or stebbs_code != 0
         ) and setpoint_raw in (SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value)
-        snow_token = _SNOW_ACTIVE_CONTEXT.set(snow_code is None or snow_code != 0)
-        stebbs_token = _STEBBS_ACTIVE_CONTEXT.set(
-            stebbs_code is None or stebbs_code != 0
-        )
-        stebbs_setpoint_token = _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT.set(
-            setpoint_profile_active
-        )
         try:
-            grid_ids = []
-            site_col_dicts = []
-            for site in self.sites:
-                grid_id = site.gridiv
-                grid_ids.append(grid_id)
-                site_cols = site._to_df_state_cols(grid_id)
-                model_cols = self.model._to_df_state_cols(grid_id)
-                if ("sw_dn_direct_frac", "0") in model_cols:
-                    site_cols[("sw_dn_direct_frac", "0")] = model_cols[
-                        ("sw_dn_direct_frac", "0")
-                    ]
-                merge_df_state_cols(site_cols, model_cols)
-                site_cols[("config", "0")] = self.name
-                site_cols[("description", "0")] = self.description
-                site_col_dicts.append(site_cols)
-
-            if not site_col_dicts:
-                df = pd.concat([], axis=0)
-            elif len(site_col_dicts) == 1:
-                df = df_from_cols(
-                    site_col_dicts[0], index=pd.Index(grid_ids, name="grid")
+            with type(self)._scheme_validation_context(
+                **type(self)._resolve_scheme_context_kwargs(
+                    self, stebbs_setpoint_profile_active=setpoint_profile_active
                 )
-            else:
-                ordered_cols: list = []
-                seen_cols: set = set()
-                for sc in site_col_dicts:
-                    for k in sc:
-                        if k not in seen_cols:
-                            seen_cols.add(k)
-                            ordered_cols.append(k)
-                combined = {
-                    k: [sc.get(k, np.nan) for sc in site_col_dicts]
-                    for k in ordered_cols
-                }
-                df = df_from_cols(combined, index=pd.Index(grid_ids, name="grid"))
+            ):
+                grid_ids = []
+                site_col_dicts = []
+                for site in self.sites:
+                    grid_id = site.gridiv
+                    grid_ids.append(grid_id)
+                    site_cols = site._to_df_state_cols(grid_id)
+                    model_cols = self.model._to_df_state_cols(grid_id)
+                    if ("sw_dn_direct_frac", "0") in model_cols:
+                        site_cols[("sw_dn_direct_frac", "0")] = model_cols[
+                            ("sw_dn_direct_frac", "0")
+                        ]
+                    merge_df_state_cols(site_cols, model_cols)
+                    site_cols[("config", "0")] = self.name
+                    site_cols[("description", "0")] = self.description
+                    site_col_dicts.append(site_cols)
+
+                if not site_col_dicts:
+                    df = pd.concat([], axis=0)
+                elif len(site_col_dicts) == 1:
+                    df = df_from_cols(
+                        site_col_dicts[0], index=pd.Index(grid_ids, name="grid")
+                    )
+                else:
+                    ordered_cols: list = []
+                    seen_cols: set = set()
+                    for sc in site_col_dicts:
+                        for k in sc:
+                            if k not in seen_cols:
+                                seen_cols.add(k)
+                                ordered_cols.append(k)
+                    combined = {
+                        k: [sc.get(k, np.nan) for sc in site_col_dicts]
+                        for k in ordered_cols
+                    }
+                    df = df_from_cols(combined, index=pd.Index(grid_ids, name="grid"))
         except Exception as e:
             if use_conditional_validation and not strict:
                 warnings.warn(
@@ -7644,10 +8494,6 @@ class SUEWSConfig(DataModelBase):
                 raise
             else:
                 raise
-        finally:
-            _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT.reset(stebbs_setpoint_token)
-            _STEBBS_ACTIVE_CONTEXT.reset(stebbs_token)
-            _SNOW_ACTIVE_CONTEXT.reset(snow_token)
 
         # # Fix level=1 columns sorted alphabetically not numerically (i.e. 10 < 2)
         # # Filter columns based on level=0 criteria
@@ -7731,13 +8577,7 @@ class SUEWSConfig(DataModelBase):
         model = Model.from_df_state(df, grid_ids[0])
         _assign_trusted(config, "model", model)
 
-        from ..validation.rules.hard_invariants import resolve_water_use_code
-
-        water_use_code = resolve_water_use_code(model.physics.water_use)
-        snow_code = resolve_snow_use_code(model.physics.snow_use)
-        soil_code = resolve_soil_moisture_code(model.physics.soil_moisture)
         stebbs_code = resolve_stebbs_method_code(model.physics)
-        stebbs_shared_active = resolve_stebbs_shared_temp_fields(model.physics)
         stebbs_phys_df = getattr(model.physics, "stebbs", None)
         setpoint_raw_df = (
             _unwrap_value(getattr(stebbs_phys_df, "setpoint", None))
@@ -7751,12 +8591,9 @@ class SUEWSConfig(DataModelBase):
             SetpointMethod.SCHEDULED.value,
         )
         with cls._scheme_validation_context(
-            water_use_modelled=water_use_code == 0,
-            snow_active=snow_code is None or snow_code != 0,
-            soil_observed=soil_code is None or soil_code == 1,
-            stebbs_active=stebbs_code is None or stebbs_code != 0,
-            stebbs_shared_active_fields=stebbs_shared_active,
-            stebbs_setpoint_profile_active=stebbs_setpoint_active,
+            **cls._resolve_scheme_context_kwargs(
+                config, stebbs_setpoint_profile_active=stebbs_setpoint_active
+            )
         ):
             # Create list of sites
             sites = []
@@ -7822,6 +8659,7 @@ class SUEWSConfig(DataModelBase):
             self.validate_ten_minute_profile_keys()
             if not isinstance(self.model, dict):
                 self.validate_stebbs_parameters()
+                self.validate_scheme_gated_parameters()
                 if self._needs_stebbs_validation():
                     stebbs_export_issues: list[str] = []
                     same_surface_checks = (
@@ -7908,6 +8746,30 @@ class SUEWSConfig(DataModelBase):
                 elif isinstance(raw, RefValue) and raw.value is None:
                     stebbs_phys_dict[switch_name] = _null_ref_yaml_entry(raw)
 
+        if isinstance(phys_obj, ModelPhysics):
+            phys_dict = config_dict.setdefault("model", {}).setdefault("physics", {})
+            for field_name in ModelPhysics._SCHEME_GATED_PHYSICS_FIELDS:
+                if phys_obj._is_physics_field_active(field_name):
+                    continue
+                raw = getattr(phys_obj, field_name, None)
+                if raw is None and field_name in phys_obj.model_fields_set:
+                    phys_dict[field_name] = None
+                elif isinstance(raw, RefValue) and raw.value is None:
+                    phys_dict[field_name] = _null_ref_yaml_entry(raw)
+
+        def _preserve_hourly_profile_nulls(
+            parent_dict: dict[str, Any], field_name: str, prof: Any, was_set: bool
+        ) -> None:
+            if prof is None and was_set:
+                parent_dict[field_name] = None
+            elif isinstance(prof, (HourlyProfile, DayNightHourlyProfile)):
+                if prof.working_day is None or prof.holiday is None:
+                    p_dict = parent_dict.setdefault(field_name, {})
+                    if prof.working_day is None:
+                        p_dict["working_day"] = None
+                    if prof.holiday is None:
+                        p_dict["holiday"] = None
+
         sites_out = config_dict.get("sites")
         if (
             isinstance(self.sites, list)
@@ -7925,15 +8787,18 @@ class SUEWSConfig(DataModelBase):
                         props_dict["snow"] = None
                     elif isinstance(snow_obj, SnowParams):
                         snow_dict = props_dict.setdefault("snow", {})
-                        for field_name in (
-                            *SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS,
-                            "snow_profile_24hr",
-                        ):
+                        for field_name in SnowParams._SNOW_NON_OPTIONAL_SCALAR_FIELDS:
                             raw = getattr(snow_obj, field_name, None)
                             if raw is None:
                                 snow_dict[field_name] = None
                             elif isinstance(raw, RefValue) and raw.value is None:
-                                snow_dict[field_name] = {"value": None}
+                                snow_dict[field_name] = _null_ref_yaml_entry(raw)
+                        _preserve_hourly_profile_nulls(
+                            snow_dict,
+                            "snow_profile_24hr",
+                            snow_obj.snow_profile_24hr,
+                            "snow_profile_24hr" in snow_obj.model_fields_set,
+                        )
                     soil_obs_obj = getattr(props_obj, "soil_observation", None)
                     if isinstance(soil_obs_obj, SoilObservationConfig):
                         soil_obs_dict = props_dict.setdefault("soil_observation", {})
@@ -7946,7 +8811,135 @@ class SUEWSConfig(DataModelBase):
                             if raw is None:
                                 soil_obs_dict[field_name] = None
                             elif isinstance(raw, RefValue) and raw.value is None:
-                                soil_obs_dict[field_name] = {"value": None}
+                                soil_obs_dict[field_name] = _null_ref_yaml_entry(raw)
+
+                    # Preserve explicit nulls on inactive scheme-gated site blocks & scalars (#2363)
+                    for blk_name in ("spartacus", "vertical_layers", "conductance"):
+                        blk_obj = getattr(props_obj, blk_name, None)
+                        if blk_obj is None and blk_name in props_obj.model_fields_set:
+                            props_dict[blk_name] = None
+                    sp_obj = getattr(props_obj, "spartacus", None)
+                    if isinstance(sp_obj, SPARTACUSParams) and not sp_obj._is_spartacus_validation_active():
+                        sp_dict = props_dict.setdefault("spartacus", {})
+                        for field_name in (
+                            *SPARTACUSParams._SPARTACUS_INT_FIELDS,
+                            *SPARTACUSParams._SPARTACUS_FLOAT_FIELDS,
+                        ):
+                            raw = getattr(sp_obj, field_name, None)
+                            if raw is None and field_name in sp_obj.model_fields_set:
+                                sp_dict[field_name] = None
+                            elif isinstance(raw, RefValue) and raw.value is None:
+                                sp_dict[field_name] = _null_ref_yaml_entry(raw)
+                    vl_obj = getattr(props_obj, "vertical_layers", None)
+                    if isinstance(vl_obj, VerticalLayers) and (
+                        not vl_obj._is_vertical_layers_active()
+                        or not vl_obj._is_spartacus_active()
+                    ):
+                        vl_dict = props_dict.setdefault("vertical_layers", {})
+                        for field_name in (
+                            *VerticalLayers._VL_INT_FIELDS,
+                            *VerticalLayers._VL_GEOMETRY_LIST_FIELDS,
+                            *VerticalLayers._VL_VEG_LIST_FIELDS,
+                            *VerticalLayers._VL_FACET_LIST_FIELDS,
+                        ):
+                            raw = getattr(vl_obj, field_name, None)
+                            if raw is None and field_name in vl_obj.model_fields_set:
+                                vl_dict[field_name] = None
+                            elif isinstance(raw, RefValue) and raw.value is None:
+                                vl_dict[field_name] = _null_ref_yaml_entry(raw)
+                        for f_attr in ("roofs", "walls"):
+                            facets_obj = getattr(vl_obj, f_attr, None)
+                            facets_dict = vl_dict.get(f_attr)
+                            if isinstance(facets_obj, list) and isinstance(facets_dict, list):
+                                for f_obj, f_d in zip(facets_obj, facets_dict):
+                                    if not isinstance(f_obj, BuildingLayer) or not isinstance(f_d, dict):
+                                        continue
+                                    for sf_name in type(f_obj)._FACET_SPARTACUS_SCALAR_FIELDS:
+                                        if sf_name not in type(f_obj).model_fields:
+                                            continue
+                                        raw = getattr(f_obj, sf_name, None)
+                                        if raw is None and sf_name in f_obj.model_fields_set:
+                                            f_d[sf_name] = None
+                                        elif isinstance(raw, RefValue) and raw.value is None:
+                                            f_d[sf_name] = _null_ref_yaml_entry(raw)
+                                    if (
+                                        f_obj.thermal_layers is None
+                                        and "thermal_layers" in f_obj.model_fields_set
+                                    ):
+                                        f_d["thermal_layers"] = None
+                    for field_name in (
+                        *SiteProperties._GATED_SITE_FLOAT_SCALARS,
+                        *SiteProperties._GATED_SITE_INT_SCALARS,
+                    ):
+                        if props_obj._is_site_scalar_active(field_name):
+                            continue
+                        raw = getattr(props_obj, field_name, None)
+                        if raw is None and field_name in props_obj.model_fields_set:
+                            props_dict[field_name] = None
+                        elif isinstance(raw, RefValue) and raw.value is None:
+                            props_dict[field_name] = _null_ref_yaml_entry(raw)
+
+                    irr_obj = getattr(props_obj, "irrigation", None)
+                    if isinstance(irr_obj, IrrigationParams) and not irr_obj._is_doy_validation_active():
+                        irr_dict = props_dict.setdefault("irrigation", {})
+                        faut_raw = getattr(irr_obj, "faut", None)
+                        if faut_raw is None and "faut" in irr_obj.model_fields_set:
+                            irr_dict["faut"] = None
+                        elif isinstance(faut_raw, RefValue) and faut_raw.value is None:
+                            irr_dict["faut"] = _null_ref_yaml_entry(faut_raw)
+                        for p_name in ("wuprofa_24hr", "wuprofm_24hr"):
+                            _preserve_hourly_profile_nulls(
+                                irr_dict,
+                                p_name,
+                                getattr(irr_obj, p_name, None),
+                                p_name in irr_obj.model_fields_set,
+                            )
+
+                    anthro_obj = getattr(props_obj, "anthropogenic_emissions", None)
+                    if (
+                        isinstance(anthro_obj, AnthropogenicEmissions)
+                        and not anthro_obj._is_emissions_validation_active()
+                    ):
+                        anthro_dict = props_dict.setdefault("anthropogenic_emissions", {})
+                        heat_obj = getattr(anthro_obj, "heat", None)
+                        if isinstance(heat_obj, AnthropogenicHeat):
+                            heat_dict = anthro_dict.setdefault("heat", {})
+                            pop_raw = getattr(heat_obj, "popdensnighttime", None)
+                            if pop_raw is None and "popdensnighttime" in heat_obj.model_fields_set:
+                                heat_dict["popdensnighttime"] = None
+                            elif isinstance(pop_raw, RefValue) and pop_raw.value is None:
+                                heat_dict["popdensnighttime"] = _null_ref_yaml_entry(pop_raw)
+                            for p_name in ("ahprof_24hr", "popprof_24hr"):
+                                _preserve_hourly_profile_nulls(
+                                    heat_dict,
+                                    p_name,
+                                    getattr(heat_obj, p_name, None),
+                                    p_name in heat_obj.model_fields_set,
+                                )
+                        co2_obj = getattr(anthro_obj, "co2", None)
+                        if co2_obj is None and "co2" in anthro_obj.model_fields_set:
+                            anthro_dict["co2"] = None
+                        elif isinstance(co2_obj, CO2Params):
+                            co2_dict = anthro_dict.setdefault("co2", {})
+                            for f_name in (
+                                "fraction_fossil_fuel_heating",
+                                "fraction_fossil_fuel_non_heating",
+                            ):
+                                raw = getattr(co2_obj, f_name, None)
+                                if raw is None and f_name in co2_obj.model_fields_set:
+                                    co2_dict[f_name] = None
+                                elif isinstance(raw, RefValue) and raw.value is None:
+                                    co2_dict[f_name] = _null_ref_yaml_entry(raw)
+                            for p_name in (
+                                "profile_traffic_24hr",
+                                "profile_human_activity_24hr",
+                            ):
+                                _preserve_hourly_profile_nulls(
+                                    co2_dict,
+                                    p_name,
+                                    getattr(co2_obj, p_name, None),
+                                    p_name in co2_obj.model_fields_set,
+                                )
                     if stebbs_inactive_for_yaml:
                         stebbs_obj = getattr(props_obj, "stebbs", None)
                         if stebbs_obj is None:
@@ -8046,12 +9039,13 @@ class SUEWSConfig(DataModelBase):
                             "icefrac",
                             "snowwater",
                             "snowdens",
+                            "temperature",
                         ):
                             raw = getattr(surf_obj, state_field, None)
                             if raw is None:
                                 surf_dict[state_field] = None
                             elif isinstance(raw, RefValue) and raw.value is None:
-                                surf_dict[state_field] = {"value": None}
+                                surf_dict[state_field] = _null_ref_yaml_entry(raw)
 
         # Strip private implementation fields
         for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):

@@ -1,0 +1,626 @@
+"""Scheme-gated validation tests for EHC, OHM, SPARTACUS, vertical layers, profiles, and site scalars (#2363, #2348).
+
+Verifies that scheme-owned configuration checks in ``supy.data_model.core`` are
+not enforced while their owning physical scheme is inactive, while remaining
+strictly validated when the scheme is active, on standalone model construction,
+and after live post-construction activation.
+"""
+
+from __future__ import annotations
+
+import copy
+from importlib.resources import files
+import json
+from pathlib import Path
+import warnings
+
+from pydantic import ValidationError
+import pytest
+import yaml
+
+from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
+from supy.data_model.configuration.publisher import generate_json_schema
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.human_activity import (
+    AnthropogenicEmissions,
+    AnthropogenicHeat,
+    CO2Params,
+    IrrigationParams,
+)
+from supy.data_model.core.model import EHCSurfaceCoupling, ModelPhysics
+from supy.data_model.core.site import SiteProperties, SPARTACUSParams
+from supy.data_model.core.state import SurfaceInitialState
+from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
+from supy.data_model.core.type import RefValue
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.core,
+    pytest.mark.contract("C-VALID", "C-EMIT", "C-ROUNDTRIP"),
+]
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(scope="module")
+def sample_dict() -> dict:
+    """Load packaged sample configuration (OHM storage_heat=1, NARP net_radiation=3)."""
+    text = (
+        files("supy")
+        .joinpath("sample_data", "sample_config.yml")
+        .read_text(encoding="utf-8")
+    )
+    return yaml.safe_load(text)
+
+
+@pytest.fixture(scope="module")
+def spartacus_ehc_dict() -> dict:
+    """Load SPARTACUS + EHC fixture configuration."""
+    fixture = PROJECT_ROOT / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"
+    doc = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    doc["model"]["physics"]["storage_heat"] = {"value": 5}
+    return doc
+
+
+def _assert_clean_json_dump(cfg: SUEWSConfig) -> dict:
+    """Dump *cfg* in JSON mode and assert zero Pydantic serialisation warnings."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        dumped = cfg.model_dump(exclude_none=True, mode="json")
+    ser_warnings = [
+        w for w in caught if "PydanticSerializationUnexpectedValue" in str(w.message)
+    ]
+    assert not ser_warnings, f"Unexpected serialisation warnings: {ser_warnings}"
+    return dumped
+
+
+def _assert_round_trips(cfg: SUEWSConfig, tmp_path: Path, stem: str) -> SUEWSConfig:
+    """Verify engine YAML export, to_yaml/from_yaml, and to_df_state/from_df_state."""
+    cfg.validate_for_engine()
+    _assert_clean_json_dump(cfg)
+    yaml_text = config_to_engine_yaml(cfg, for_file_output=False)
+    assert isinstance(yaml_text, str) and yaml_text
+
+    out_yaml = tmp_path / f"{stem}.yml"
+    cfg.to_yaml(str(out_yaml))
+    reloaded = SUEWSConfig.from_yaml(str(out_yaml))
+    reloaded.validate_for_engine()
+
+    df_state = cfg.to_df_state()
+    rebuilt = SUEWSConfig.from_df_state(df_state)
+    rebuilt.validate_for_engine()
+    assert [s.gridiv for s in rebuilt.sites] == [s.gridiv for s in cfg.sites]
+    return reloaded
+
+
+# =============================================================================
+# 1. EHC controls, resistances, initial temperature, and thermal-layer warnings
+# =============================================================================
+
+
+@pytest.mark.parametrize(
+    ("field_name", "relaxed_value"),
+    [
+        ("ehc_surface_coupling", None),
+        ("ehc_surface_coupling", {"value": None, "ref": {"desc": "inactive"}}),
+        ("ehc_surface_coupling", "TBD"),
+        ("ehc_surface_coupling", -999),
+        ("control_ehc_stability", None),
+        ("control_ehc_stability", {"value": None}),
+        ("control_ehc_stability", "TBD"),
+        ("control_ehc_initial_profile", None),
+        ("control_ehc_initial_profile", {"value": None}),
+        ("control_ehc_initial_profile", "TBD"),
+        ("resistance_ehc_indoor_roof", None),
+        ("resistance_ehc_indoor_roof", {"value": None}),
+        ("resistance_ehc_indoor_roof", -1.5),
+        ("resistance_ehc_indoor_wall", None),
+        ("resistance_ehc_indoor_wall", -2.0),
+    ],
+)
+def test_inactive_ehc_relaxes_controls_and_resistances(
+    sample_dict: dict, tmp_path: Path, field_name: str, relaxed_value: object
+) -> None:
+    """When ``storage_heat != 5`` (OHM=1), EHC controls and resistances accept null/relaxed values."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"][field_name] = relaxed_value
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, f"ehc_inactive_{field_name}")
+
+    # Engine YAML omits inactive invalid/null values so Rust BR-02 checks stay clean.
+    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    assert field_name not in engine_doc["model"]["physics"]
+
+    # YAML round-trip preserves explicit null and RefValue.ref metadata.
+    if relaxed_value is None:
+        assert getattr(reloaded.model.physics, field_name) is None
+    elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
+        raw_val = getattr(reloaded.model.physics, field_name)
+        assert isinstance(raw_val, RefValue) and raw_val.value is None
+        if "ref" in relaxed_value:
+            assert raw_val.ref is not None
+            assert raw_val.ref.desc == "inactive"
+
+
+def test_explicit_ehc_enforces_coupling_but_relaxes_implicit_controls(
+    spartacus_ehc_dict: dict, tmp_path: Path
+) -> None:
+    """Explicit EHC (``storage_heat=5, ehc_surface_coupling=0``) relaxes implicit-only EHC controls."""
+    data = copy.deepcopy(spartacus_ehc_dict)
+    data["model"]["physics"]["ehc_surface_coupling"] = "explicit"
+    data["model"]["physics"]["control_ehc_stability"] = None
+    data["model"]["physics"]["control_ehc_initial_profile"] = None
+    data["model"]["physics"]["resistance_ehc_indoor_roof"] = -1.0
+    data["model"]["physics"]["resistance_ehc_indoor_wall"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    assert cfg.model.physics.ehc_surface_coupling.value == EHCSurfaceCoupling.EXPLICIT
+    _assert_round_trips(cfg, tmp_path, "ehc_explicit")
+
+    # Switching live to implicit EHC must fail validation on the relaxed controls.
+    cfg.model.physics.ehc_surface_coupling = EHCSurfaceCoupling.IMPLICIT
+    with pytest.raises(
+        ValueError, match=r"control_ehc_stability|resistance_ehc_indoor"
+    ):
+        cfg.validate_for_engine()
+
+
+def test_active_implicit_ehc_and_standalone_enforce_controls(
+    spartacus_ehc_dict: dict,
+) -> None:
+    """Active implicit EHC and standalone ``ModelPhysics`` reject null/invalid EHC fields."""
+    with pytest.raises((ValidationError, ValueError)):
+        ModelPhysics(ehc_surface_coupling=None)
+    with pytest.raises((ValidationError, ValueError)):
+        ModelPhysics(resistance_ehc_indoor_roof=-0.1)
+
+    data = copy.deepcopy(spartacus_ehc_dict)
+    data["model"]["physics"]["ehc_surface_coupling"] = 1
+    data["model"]["physics"]["resistance_ehc_indoor_roof"] = -0.1
+    with pytest.raises((ValidationError, ValueError)):
+        SUEWSConfig.from_dict(data)
+
+    # Non-finite values stay rejected even when EHC is inactive.
+    data_inf = copy.deepcopy(spartacus_ehc_dict)
+    data_inf["model"]["physics"]["storage_heat"] = 1
+    data_inf["model"]["physics"]["resistance_ehc_indoor_roof"] = float("nan")
+    with pytest.raises((ValidationError, ValueError)):
+        SUEWSConfig.from_dict(data_inf)
+
+
+def test_inactive_ehc_relaxes_surface_initial_temperature(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """When ``storage_heat != 5``, ``initial_states.<surf>.temperature`` accepts null/short lists."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["sites"][0]["initial_states"]["paved"]["temperature"] = None
+    data["sites"][0]["initial_states"]["bldgs"]["temperature"] = [15.0]
+    data["sites"][0]["initial_states"]["grass"]["temperature"] = {
+        "value": None,
+        "ref": {"desc": "unused"},
+    }
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, "ehc_temp_inactive")
+    assert reloaded.sites[0].initial_states.paved.temperature is None
+    assert reloaded.sites[0].initial_states.grass.temperature.value is None
+    assert reloaded.sites[0].initial_states.grass.temperature.ref.desc == "unused"
+
+    # Standalone SurfaceInitialState still enforces 5 items.
+    with pytest.raises((ValidationError, ValueError)):
+        SurfaceInitialState(temperature=[15.0])
+
+    # Activating EHC live must reject the relaxed temperatures.
+    cfg.model.physics.storage_heat = 5
+    with pytest.raises(ValueError, match="temperature"):
+        cfg.validate_for_engine()
+
+
+def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -> None:
+    """``_check_surface_parameters`` skips ``_check_thermal_layers`` under OHM and runs under EHC/DyOHM."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    cfg = SUEWSConfig.from_dict(data)
+    cfg.sites[0].properties.land_cover.paved.thermal_layers.rho_cp = []
+    cfg._validation_summary = {
+        "total_warnings": 0,
+        "sites_with_issues": [],
+        "issue_types": set(),
+        "yaml_path": None,
+        "detailed_messages": [],
+        "info_messages": [],
+    }
+    cfg._check_surface_parameters(
+        cfg.sites[0].properties.land_cover.paved, "paved", "test site"
+    )
+    assert (
+        "Missing thermal layer parameters" not in cfg._validation_summary["issue_types"]
+    )
+
+    cfg.model.physics.storage_heat = 5
+    cfg._check_surface_parameters(
+        cfg.sites[0].properties.land_cover.paved, "paved", "test site"
+    )
+    assert "Missing thermal layer parameters" in cfg._validation_summary["issue_types"]
+
+
+# =============================================================================
+# 2. OHM (ohm_inc_qf) gating
+# =============================================================================
+
+
+@pytest.mark.parametrize("inactive_sh", [0, "observed", 5])
+@pytest.mark.parametrize("relaxed_val", [None, {"value": None}, "TBD", -1])
+def test_inactive_ohm_relaxes_ohm_inc_qf(
+    sample_dict: dict,
+    spartacus_ehc_dict: dict,
+    tmp_path: Path,
+    inactive_sh: object,
+    relaxed_val: object,
+) -> None:
+    """``storage_heat`` in ``{0 (Observed), 5 (EHC)}`` does not enforce ``ohm_inc_qf``."""
+    data = copy.deepcopy(spartacus_ehc_dict if inactive_sh == 5 else sample_dict)
+    data["model"]["physics"]["storage_heat"] = inactive_sh
+    data["model"]["physics"]["ohm_inc_qf"] = relaxed_val
+
+    cfg = SUEWSConfig.from_dict(data)
+    _assert_round_trips(cfg, tmp_path, f"ohm_inactive_{inactive_sh}")
+
+    # Live activation to OHM (1) rejects the relaxed ohm_inc_qf.
+    cfg.model.physics.storage_heat = 1
+    with pytest.raises(ValueError, match="ohm_inc_qf"):
+        cfg.validate_for_engine()
+
+
+@pytest.mark.parametrize("active_sh", [1, 3, 6, 8])
+def test_active_ohm_and_standalone_enforce_ohm_inc_qf(
+    sample_dict: dict, active_sh: int
+) -> None:
+    """OHM-consuming storage-heat schemes and standalone ``ModelPhysics`` reject null/invalid ``ohm_inc_qf``."""
+    with pytest.raises((ValidationError, ValueError)):
+        ModelPhysics(ohm_inc_qf=None)
+
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = active_sh
+    data["model"]["physics"]["ohm_inc_qf"] = None
+    with pytest.raises((ValidationError, ValueError)):
+        SUEWSConfig.from_dict(data)
+
+
+# =============================================================================
+# 3. SPARTACUS and vertical_layers gating
+# =============================================================================
+
+
+def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """When ``storage_heat=1`` and ``net_radiation=3``, both ``spartacus`` and ``vertical_layers`` may be null or relaxed."""
+    # Case A: wholly null blocks
+    data_null = copy.deepcopy(sample_dict)
+    data_null["model"]["physics"]["storage_heat"] = 1
+    data_null["model"]["physics"]["net_radiation"] = 3
+    data_null["sites"][0]["properties"]["spartacus"] = None
+    data_null["sites"][0]["properties"]["vertical_layers"] = None
+
+    cfg_null = SUEWSConfig.from_dict(data_null)
+    reloaded = _assert_round_trips(cfg_null, tmp_path, "spartacus_vl_null")
+    assert reloaded.sites[0].properties.spartacus is None
+    assert reloaded.sites[0].properties.vertical_layers is None
+
+    # Case B: present blocks with relaxed/mismatched values
+    data_relaxed = copy.deepcopy(sample_dict)
+    data_relaxed["model"]["physics"]["storage_heat"] = 1
+    data_relaxed["model"]["physics"]["net_radiation"] = 3
+    data_relaxed["sites"][0]["properties"]["spartacus"]["n_stream_sw_urban"] = None
+    data_relaxed["sites"][0]["properties"]["spartacus"]["air_ext_sw"] = -5.0
+    vl = data_relaxed["sites"][0]["properties"]["vertical_layers"]
+    vl["nlayer"] = -1
+    vl["height"] = [0.0]
+    vl["building_frac"] = [0.1, 0.9]
+    vl["roofs"] = None
+    vl["walls"] = None
+
+    cfg_relaxed = SUEWSConfig.from_dict(data_relaxed)
+    _assert_round_trips(cfg_relaxed, tmp_path, "spartacus_vl_relaxed")
+
+    # Activating SPARTACUS live must fail.
+    cfg_null.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match=r"spartacus|vertical_layers"):
+        cfg_null.validate_for_engine()
+
+    # Standalone models stay strict.
+    with pytest.raises((ValidationError, ValueError)):
+        SPARTACUSParams(n_stream_sw_urban=None)
+    with pytest.raises((ValidationError, ValueError)):
+        VerticalLayers(nlayer=-1)
+    with pytest.raises((ValidationError, ValueError)):
+        RoofLayer(alb=-0.5)
+    with pytest.raises((ValidationError, ValueError)):
+        WallLayer(emis=2.0)
+
+
+def test_lumped_ehc_requires_building_geometry_but_relaxes_spartacus_facets(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Lumped EHC (``storage_heat=5, net_radiation=3``) checks geometry lengths but relaxes ``spartacus`` and ``roofs``/``walls``."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 5
+    data["model"]["physics"]["net_radiation"] = 3
+    data["sites"][0]["properties"]["spartacus"] = None
+    vl = data["sites"][0]["properties"]["vertical_layers"]
+    vl["roofs"] = None
+    vl["walls"] = None
+    vl["veg_frac"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    _assert_round_trips(cfg, tmp_path, "lumped_ehc")
+
+    # Mismatched height length still fails under lumped EHC.
+    data_bad = copy.deepcopy(data)
+    data_bad["sites"][0]["properties"]["vertical_layers"]["height"] = [0.0, 10.0]
+    with pytest.raises(
+        (ValidationError, ValueError), match="Building heights array length"
+    ):
+        SUEWSConfig.from_dict(data_bad)
+
+
+def test_active_spartacus_enforces_facets_and_params(spartacus_ehc_dict: dict) -> None:
+    """Active SPARTACUS (``net_radiation=1003``) rejects null/out-of-range ``spartacus`` and facet lengths."""
+    data_sp = copy.deepcopy(spartacus_ehc_dict)
+    data_sp["sites"][0]["properties"]["spartacus"] = None
+    with pytest.raises((ValidationError, ValueError)):
+        SUEWSConfig.from_dict(data_sp)
+
+    data_roofs = copy.deepcopy(spartacus_ehc_dict)
+    data_roofs["sites"][0]["properties"]["vertical_layers"]["roofs"] = data_roofs[
+        "sites"
+    ][0]["properties"]["vertical_layers"]["roofs"][:1]
+    with pytest.raises((ValidationError, ValueError), match="Roof layers count"):
+        SUEWSConfig.from_dict(data_roofs)
+
+
+# =============================================================================
+# 4. Hourly profiles & anthropogenic / irrigation / snow gating
+# =============================================================================
+
+
+def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """``emissions == 0`` relaxes ``co2``, ``popdensnighttime``, and all anthropogenic hourly profiles."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 0
+    anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
+    anthro["heat"]["popdensnighttime"] = None
+    anthro["heat"]["ahprof_24hr"] = {"working_day": {}, "holiday": None}
+    anthro["heat"]["popprof_24hr"] = {
+        "working_day": {str(h): 9.9 for h in range(1, 25)},
+        "holiday": None,
+    }
+    anthro["co2"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, "emissions_zero")
+    assert reloaded.sites[0].properties.anthropogenic_emissions.co2 is None
+    assert (
+        reloaded.sites[0].properties.anthropogenic_emissions.heat.popdensnighttime
+        is None
+    )
+
+    # Engine YAML omits incomplete/out-of-range inactive profiles so Rust #2043 stays clean.
+    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    heat_out = engine_doc["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
+    assert "ahprof_24hr" not in heat_out
+    assert "popprof_24hr" not in heat_out
+
+    # Warning helpers skip CO2 and biogenic CO2 when emissions == 0.
+    assert (
+        "Missing CO2 emission parameters" not in cfg._validation_summary["issue_types"]
+    )
+    assert "Missing vegetation parameters" not in cfg._validation_summary["issue_types"]
+
+    # Activating emissions live must reject null co2 and incomplete/out-of-range profiles.
+    cfg.model.physics.emissions = 2
+    with pytest.raises(
+        ValueError, match=r"co2|ahprof_24hr|popprof_24hr|popdensnighttime"
+    ):
+        cfg.validate_for_engine()
+
+    # Standalone models stay strict.
+    with pytest.raises((ValidationError, ValueError)):
+        AnthropogenicEmissions(co2=None)
+    with pytest.raises((ValidationError, ValueError)):
+        AnthropogenicHeat(popdensnighttime=-1.0)
+    with pytest.raises((ValidationError, ValueError)):
+        CO2Params(fraction_fossil_fuel_heating=2.0)
+
+
+def test_emissions_1_to_6_keeps_co2_profiles_active(sample_dict: dict) -> None:
+    """``emissions=2`` still reads CO2 profiles in Fortran and must reject null/invalid CO2 fields."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 2
+    data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"] = None
+    with pytest.raises((ValidationError, ValueError)):
+        SUEWSConfig.from_dict(data)
+
+
+def test_inactive_irrigation_relaxes_faut_and_profiles(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Non-modelled irrigation (``water_use=1`` or all ``daywat=0``) relaxes ``faut`` and ``wuprof*_24hr``."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["water_use"] = 1
+    irr = data["sites"][0]["properties"]["irrigation"]
+    irr["faut"] = None
+    irr["wuprofa_24hr"] = None
+    irr["wuprofm_24hr"] = {"working_day": {}, "holiday": None}
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, "irrigation_inactive")
+    assert reloaded.sites[0].properties.irrigation.faut is None
+    assert reloaded.sites[0].properties.irrigation.wuprofa_24hr is None
+
+    # Activating modelled irrigation live (water_use=0 with active daywat) rejects them.
+    cfg.model.physics.water_use = 0
+    cfg.sites[0].properties.irrigation.daywat.monday = 1.0
+    with pytest.raises(ValueError, match=r"faut|wuprofa_24hr|wuprofm_24hr"):
+        cfg.validate_for_engine()
+
+    # Standalone IrrigationParams stays strict.
+    with pytest.raises((ValidationError, ValueError)):
+        IrrigationParams(faut=2.0)
+
+
+def test_inactive_snow_relaxes_snow_profile_24hr(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """``snow_use == 0`` relaxes empty or null ``snow.snow_profile_24hr``."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"].pop("snow", None)
+    data["model"]["physics"]["snow_use"] = 0
+    data["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": {},
+        "holiday": None,
+    }
+
+    cfg = SUEWSConfig.from_dict(data)
+    _assert_round_trips(cfg, tmp_path, "snow_profile_inactive")
+
+    # Enabling snow live must fail on the empty/null snow_profile_24hr.
+    cfg.model.physics.snow_use = 1
+    with pytest.raises(ValueError, match="snow_profile_24hr"):
+        cfg.validate_for_engine()
+
+
+# =============================================================================
+# 5. Site required blocks, generic leaf checkers, and LAI warnings
+# =============================================================================
+
+
+def test_site_scalars_gated_on_owning_schemes(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """``z0m_in``/``zdm_in``, ``narp_trans_site``, ``lambda_c``, and RSL fields gate on owning schemes."""
+    # Case A: RST (rsl=1) + mom=2 + nrad=0 + OHM=1 -> z0m_in/zdm_in, narp_trans_site, lambda_c inactive
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["roughness_length_momentum"] = 2
+    data["model"]["physics"]["roughness_sublayer"] = 1
+    data["model"]["physics"]["net_radiation"] = 0
+    data["model"]["physics"]["storage_heat"] = 1
+    props = data["sites"][0]["properties"]
+    props["z0m_in"] = 5.0
+    props["zdm_in"] = 1.0  # z0m_in >= zdm_in permitted while roughness_in is inactive
+    props["narp_trans_site"] = None
+    props["lambda_c"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, "site_scalars_inactive")
+    assert reloaded.sites[0].properties.narp_trans_site is None
+    assert reloaded.sites[0].properties.lambda_c is None
+
+    # Case B: MOST (rsl=0) -> n_buildings and h_std inactive (RSL_cal_prms never executes)
+    data_most = copy.deepcopy(sample_dict)
+    data_most["model"]["physics"]["roughness_sublayer"] = 0
+    data_most["sites"][0]["properties"]["n_buildings"] = None
+    data_most["sites"][0]["properties"]["h_std"] = None
+    cfg_most = SUEWSConfig.from_dict(data_most)
+    reloaded_most = _assert_round_trips(cfg_most, tmp_path, "site_rsl_most_inactive")
+    assert reloaded_most.sites[0].properties.n_buildings is None
+    assert reloaded_most.sites[0].properties.h_std is None
+
+    # Standalone SiteProperties keeps strict checks.
+    with pytest.raises((ValidationError, ValueError)):
+        SiteProperties(z0m_in=-1.0)
+    with pytest.raises((ValidationError, ValueError)):
+        SiteProperties(runofftowater=2.0)
+
+    # Activating each owning scheme live triggers its exact validation.
+    cfg_rough = copy.deepcopy(cfg)
+    cfg_rough.model.physics.roughness_length_momentum = 1
+    with pytest.raises(ValueError, match="z0m_in"):
+        cfg_rough.validate_for_engine()
+
+    cfg_narp = copy.deepcopy(cfg)
+    cfg_narp.model.physics.net_radiation = 3
+    with pytest.raises(ValueError, match="narp_trans_site"):
+        cfg_narp.validate_for_engine()
+
+    cfg_dyohm = copy.deepcopy(cfg)
+    cfg_dyohm.model.physics.storage_heat = 6
+    with pytest.raises(ValueError, match="lambda_c"):
+        cfg_dyohm.validate_for_engine()
+
+    cfg_rsl = copy.deepcopy(cfg_most)
+    cfg_rsl.model.physics.roughness_sublayer = 1
+    with pytest.raises(ValueError, match=r"n_buildings|h_std"):
+        cfg_rsl.validate_for_engine()
+
+
+def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -> None:
+    """Pure-water sites relax ``pipecapacity``, ``runofftowater``, and ``conductance``."""
+    data = copy.deepcopy(sample_dict)
+    lc = data["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        lc[surf]["sfr"] = 0.0
+    lc["water"]["sfr"] = 1.0
+    data["sites"][0]["properties"]["pipecapacity"] = None
+    data["sites"][0]["properties"]["runofftowater"] = None
+    data["sites"][0]["properties"]["conductance"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded = _assert_round_trips(cfg, tmp_path, "pure_water_site")
+    assert reloaded.sites[0].properties.pipecapacity is None
+    assert reloaded.sites[0].properties.runofftowater is None
+    assert reloaded.sites[0].properties.conductance is None
+
+
+def test_lai_range_warning_gated_on_lai_method_and_sfr(sample_dict: dict) -> None:
+    """``_check_lai_ranges`` skips ``laimethod == 0`` (observed) and zero-fraction vegetation."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"].pop("leaf_area_index", None)
+    data["model"]["physics"]["laimethod"] = 0
+    data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_min"] = 9.0
+    data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_max"] = 5.0
+    cfg = SUEWSConfig.from_dict(data)
+    assert "LAI range validation" not in cfg._validation_summary["issue_types"]
+
+    data_calc = copy.deepcopy(sample_dict)
+    data_calc["model"]["physics"].pop("leaf_area_index", None)
+    data_calc["model"]["physics"]["laimethod"] = 1
+    data_calc["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_min"] = 9.0
+    data_calc["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_max"] = 5.0
+    cfg_calc = SUEWSConfig.from_dict(data_calc)
+    assert "LAI range validation" in cfg_calc._validation_summary["issue_types"]
+
+
+def test_deepcopy_owner_ref_isolation(sample_dict: dict) -> None:
+    """``deepcopy`` rebinds child scheme-gated models so mutations on copy never affect original."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["ohm_inc_qf"] = 0
+    orig = SUEWSConfig.from_dict(data)
+    cloned = copy.deepcopy(orig)
+
+    # Relax ohm_inc_qf on cloned after switching cloned to EHC/Observed; orig stays strict.
+    cloned.model.physics.storage_heat = 0
+    cloned.model.physics.ohm_inc_qf = None
+    cloned.validate_for_engine()
+
+    with pytest.raises((ValidationError, ValueError)):
+        orig.model.physics.ohm_inc_qf = None
+
+
+def test_json_schema_unchanged() -> None:
+    """Scheme-gated validation changes must not alter the published ``schema.json``."""
+    committed = json.loads(
+        (
+            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
+        ).read_text(encoding="utf-8")
+    )
+    generated = generate_json_schema()
+    assert generated == committed

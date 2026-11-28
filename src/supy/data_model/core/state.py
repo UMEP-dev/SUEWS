@@ -7,9 +7,11 @@ import pandas as pd
 from pydantic import (
     ConfigDict,
     Field,
+    PrivateAttr,
+    SerializationInfo,
+    field_serializer,
     field_validator,
     model_validator,
-    PrivateAttr,
 )
 
 from .type import (
@@ -17,11 +19,17 @@ from .type import (
     RefValue,
     Reference,
     FlexibleRefValue,
+    _EHC_ACTIVE_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
+    _SchemeActiveGuard,
+    _WeakConfigRef,
     df_from_cols,
     merge_df_state_cols,
+    normalise_inactive_float_list_value,
     normalise_inactive_float_value,
     reject_bool_input,
+    reject_null_value,
+    resolve_storage_heat_code,
     SurfaceType,
 )
 from ..._env import logger_supy
@@ -127,6 +135,8 @@ class SurfaceInitialState(DataModelBase):
         default=20.0,
     )  # We need to know which model is using this.
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
+    _ehc_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
 
@@ -138,33 +148,84 @@ class SurfaceInitialState(DataModelBase):
         "snowdens",
     )
 
+    def _is_ehc_validation_active(self) -> bool:
+        """Return True when 5-layer conduction temperature checks apply (standalone or EHC)."""
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            model = getattr(parent_cfg, "model", None)
+            physics = getattr(model, "physics", None) if model is not None else None
+            sh_code = resolve_storage_heat_code(physics)
+            return sh_code is None or sh_code == 5
+        return bool(getattr(self, "_ehc_validation_active", True))
+
+    def _make_ehc_guard(self) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        return _SchemeActiveGuard(
+            "ehc",
+            active=bool(getattr(self, "_ehc_validation_active", True)),
+            config=parent_cfg,
+        )
+
+    def _sync_ehc_validation_state(
+        self, *, active: bool, config: Any | None = None
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_ehc_validation_active", active)
+        temp_val = getattr(self, "temperature", None)
+        if isinstance(temp_val, RefValue):
+            temp_val._bind_non_optional(
+                "temperature", "value", guard=self._make_ehc_guard()
+            )
+
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_snow_initial_state(
         cls, data: Any, handler: Any
     ) -> "SurfaceInitialState":
-        """Skip per-surface snow state bounds when ``snow_use == 0`` inside SUEWSConfig."""
+        """Skip per-surface snow/EHC state bounds when their owning scheme is off inside SUEWSConfig."""
         if isinstance(data, SurfaceInitialState):
             return handler(data)
-        if _SNOW_ACTIVE_CONTEXT.get() is not False or not isinstance(data, Mapping):
-            return handler(data)
+        snow_ctx = _SNOW_ACTIVE_CONTEXT.get()
+        ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
+        if (snow_ctx is not False and ehc_ctx is not False) or not isinstance(
+            data, Mapping
+        ):
+            inst = handler(data)
+            if ehc_ctx is not None:
+                inst._sync_ehc_validation_state(active=bool(ehc_ctx))
+            return inst
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in data.items():
-            if key in cls._SNOW_STATE_FIELDS:
+            if snow_ctx is False and key in cls._SNOW_STATE_FIELDS:
                 ok, normalised = normalise_inactive_float_value(
                     val, allow_null=True, allow_non_finite=False
                 )
                 if ok:
                     stashed[key] = normalised
                     continue
+            if ehc_ctx is False and key == "temperature":
+                ok, normalised = normalise_inactive_float_list_value(
+                    val, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
             stripped[key] = val
         if not stashed:
-            return handler(data)
+            inst = handler(data)
+            if ehc_ctx is not None:
+                inst._sync_ehc_validation_state(active=bool(ehc_ctx))
+            return inst
         inst = handler(stripped)
         for field_name, norm_val in stashed.items():
             object.__setattr__(inst, field_name, norm_val)
             inst.model_fields_set.add(field_name)
+        if ehc_ctx is not None:
+            inst._sync_ehc_validation_state(active=bool(ehc_ctx))
         return inst
 
     @model_validator(mode="after")
@@ -185,13 +246,106 @@ class SurfaceInitialState(DataModelBase):
 
     @field_validator("temperature", mode="before")
     def validate_temperature(cls, v):
+        if _EHC_ACTIVE_CONTEXT.get() is False:
+            ok, normalised = normalise_inactive_float_list_value(
+                v, allow_null=True, allow_null_items=True
+            )
+            if ok:
+                return normalised
         if isinstance(v, dict):
-            value = v["value"]
+            value = v.get("value")
         else:
             value = v.value if isinstance(v, RefValue) else v
-        if len(value) != 5:
+        if not isinstance(value, (list, tuple)) or len(value) != 5:
             raise ValueError("temperature must have exactly 5 items")
         return v
+
+    @field_serializer("temperature", mode="wrap")
+    def _serialise_temperature(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        if value is None:
+            return None
+        inner = value.value if isinstance(value, RefValue) else value
+        if (
+            not info.round_trip
+            and not self._is_ehc_validation_active()
+            and (
+                inner is None
+                or not isinstance(inner, list)
+                or any(x is None for x in inner)
+            )
+        ):
+            return None
+        if isinstance(value, RefValue):
+            if (
+                type(value) is RefValue
+                or inner is None
+                or (isinstance(inner, list) and any(x is None for x in inner))
+            ):
+                is_json = getattr(info, "mode", "json") == "json"
+                exclude_none = bool(getattr(info, "exclude_none", False))
+                if is_json:
+                    out: dict[str, Any] = {"value": inner}
+                    if value.ref is not None:
+                        out["ref"] = (
+                            value.ref.model_dump(mode="json", exclude_none=exclude_none)
+                            if hasattr(value.ref, "model_dump")
+                            else value.ref
+                        )
+                    elif not exclude_none:
+                        out["ref"] = None
+                    return out
+                return {"value": inner, "ref": value.ref}
+            return handler(value)
+        if isinstance(value, list) and any(x is None for x in value):
+            return list(value)
+        return handler(value)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "temperature":
+            if not self._is_ehc_validation_active():
+                ok, normalised = normalise_inactive_float_list_value(
+                    value, allow_null=True, allow_null_items=True
+                )
+                if ok:
+                    if isinstance(normalised, RefValue):
+                        normalised._bind_non_optional(
+                            "temperature", "value", guard=self._make_ehc_guard()
+                        )
+                    object.__setattr__(self, "temperature", normalised)
+                    self.model_fields_set.add("temperature")
+                    return
+            super().__setattr__(name, value)
+            bound = getattr(self, "temperature", None)
+            if isinstance(bound, RefValue):
+                bound._bind_non_optional(
+                    "temperature", "value", guard=self._make_ehc_guard()
+                )
+            return
+        super().__setattr__(name, value)
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        """Skip non-null RefValue enforcement on ``temperature`` when EHC is disabled."""
+        if self._is_ehc_validation_active():
+            super().validate_non_null_ref_values(_path)
+            return
+        non_opt = type(self)._non_optional_ref_fields
+        for field_name in type(self).model_fields:
+            if field_name == "temperature":
+                continue
+            val = getattr(self, field_name, None)
+            field_path = f"{_path}.{field_name}" if _path else field_name
+            expected_kind = non_opt.get(field_name)
+            if expected_kind is not None:
+                if val is None or (isinstance(val, RefValue) and val.value is None):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
+                elif (
+                    isinstance(val, dict)
+                    and "value" in val
+                    and val["value"] is None
+                ):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
 
     def set_surface_type(self, surface_type: SurfaceType):
         """Set surface type"""
@@ -245,8 +399,14 @@ class SurfaceInitialState(DataModelBase):
             if isinstance(self.temperature, RefValue)
             else self.temperature
         )
-        for i, temp in enumerate(temp_values):
-            cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = temp
+        if temp_values is None:
+            for i in range(5):
+                cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = None
+        else:
+            for i in range(5):
+                cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = (
+                    temp_values[i] if i < len(temp_values) else None
+                )
         if self.tsfc is not None:
             cols[(f"tsfc_{str_type}", f"({surf_idx},)")] = (
                 self.tsfc.value if isinstance(self.tsfc, RefValue) else self.tsfc
@@ -355,10 +515,32 @@ class SurfaceInitialState(DataModelBase):
             snowdens = None
 
         # Temperature parameters
-        temperature = RefValue([
+        ehc_inactive = _EHC_ACTIVE_CONTEXT.get() is False
+        raw_temps = [
             df.loc[grid_id, (f"temp_{str_type}", f"({surf_idx}, {i})")]
             for i in range(5)
-        ])
+        ]
+        if ehc_inactive:
+            cleaned_temps = [
+                None
+                if (
+                    t is None
+                    or (
+                        isinstance(t, numbers.Real)
+                        and not isinstance(t, bool)
+                        and math.isnan(float(t))
+                    )
+                )
+                else t
+                for t in raw_temps
+            ]
+            temperature = (
+                None
+                if all(t is None for t in cleaned_temps)
+                else RefValue.model_construct(value=cleaned_temps, ref=None)
+            )
+        else:
+            temperature = RefValue(raw_temps)
 
         # Exterior and interior surface temperature
         tsfc = RefValue(safe_get_value(f"tsfc_{str_type}", surf_idx))

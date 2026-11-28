@@ -3666,7 +3666,20 @@ fn apply_config_overrides(
     config.storage_heat_method = require_i32(root, &["model", "physics", "storageheatmethod"], "")?;
     config.diagnose = require_i32(root, &["model", "control", "diagnose"], "")?;
     config.snow_use = require_i32(root, &["model", "physics", "snowuse"], "")?;
-    config.ohm_inc_qf = require_i32(root, &["model", "physics", "ohmincqf"], "")?;
+    // `OHMIncQF` is consumed by OHM/AnOHM/DyOHM (`StorageHeatMethod` 1, 3, 6, 7, 8),
+    // and never read when `StorageHeatMethod` is Observed (0) or EHC (5) (#2363).
+    let ohm_inc_qf_active = !matches!(
+        StorageHeatMethod::try_from(config.storage_heat_method),
+        Ok(StorageHeatMethod::Observed | StorageHeatMethod::Ehc)
+    );
+    if let Some(v) = require_if_active_i32(
+        root,
+        &["model", "physics", "ohmincqf"],
+        "",
+        ohm_inc_qf_active,
+    )? {
+        config.ohm_inc_qf = v;
+    }
     config.evap_method = require_i32(root, &["model", "physics", "evapmethod"], "")?;
     config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
     config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
@@ -5447,13 +5460,29 @@ pub fn load_run_config_from_value(root: &mut Value) -> Result<RunConfig, String>
     apply_config_overrides(&mut config, root, site_root, stebbs_nested)?;
 
     let site_at = site_yaml_at(site_root);
-    let nlayer = require_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?;
+    let spartacus_on = config.net_radiation_method > 1000;
+    let layers_read = vertical_layers_are_read(config.storage_heat_method, spartacus_on);
+    let nlayer = if layers_read {
+        require_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?
+    } else {
+        // When neither SPARTACUS nor EHC is active, `properties.vertical_layers`
+        // may be omitted or null (#2363); default `nlayer = 1` so `apply_ehc_overrides`
+        // still allocates `NSURF * ndepth` for DyOHM and diagnostic `Ts_*_dyohm`.
+        validate_optional_mapping(site_root, &["properties", "vertical_layers"], &site_at)?;
+        parse_optional_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?
+            .unwrap_or(1)
+    };
     if nlayer < 0 {
         return Err(format!(
             "`{site_at}.properties.vertical_layers.nlayer` must be non-negative (got {nlayer})"
         ));
     }
-    let ndepth = require_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?;
+    let ndepth = if layers_read {
+        require_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?
+    } else {
+        parse_optional_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?
+            .unwrap_or(5)
+    };
     if ndepth < 0 {
         return Err(format!(
             "`{site_at}.properties.vertical_layers.ndepth` must be non-negative (got {ndepth})"
@@ -10385,6 +10414,44 @@ mod tests {
             let err = load_run_config_from_value(&mut missing)
                 .expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
+        }
+
+        // Inactive ohm_inc_qf (storage_heat 0=Observed or 5=EHC) may be omitted/null;
+        // active OHM/DyOHM (1, 6) strictly requires it (#2363).
+        for inactive_sh in [0_i32, 5_i32] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["storage_heat"] = Value::from(inactive_sh);
+            let phys = root["model"]["physics"].as_mapping_mut().unwrap();
+            phys.remove(Value::String("ohm_inc_qf".into()));
+            phys.remove(Value::String("ohmincqf".into()));
+            let loaded = load_run_config_from_value(&mut root)
+                .expect("inactive storage_heat should permit omitting ohm_inc_qf");
+            assert_eq!(loaded.config.storage_heat_method, inactive_sh);
+        }
+        for active_sh in [1_i32, 6_i32] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["storage_heat"] = Value::from(active_sh);
+            let phys = root["model"]["physics"].as_mapping_mut().unwrap();
+            phys.remove(Value::String("ohm_inc_qf".into()));
+            phys.remove(Value::String("ohmincqf".into()));
+            let err = load_run_config_from_value(&mut root)
+                .expect_err("active OHM/DyOHM must require ohm_inc_qf");
+            assert!(err.contains("model.physics.ohm_inc_qf"), "{err}");
+        }
+
+        // Inactive vertical_layers (neither SPARTACUS nor EHC) may be omitted/null (#2363).
+        {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["net_radiation"] = Value::from(3);
+            root["model"]["physics"]["storage_heat"] = Value::from(1);
+            first_site_mut(&mut root).unwrap()["properties"]
+                .as_mapping_mut()
+                .unwrap()
+                .remove(Value::String("vertical_layers".into()));
+            let loaded = load_run_config_from_value(&mut root)
+                .expect("inactive SPARTACUS/EHC should permit omitting vertical_layers");
+            assert_eq!(loaded.nlayer, 1);
+            assert_eq!(loaded.ndepth, 5);
         }
 
         // Snow active (snow_use=1): missing paved.snowpack, snowalb, and snowfallcum fail.

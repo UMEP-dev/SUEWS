@@ -2736,3 +2736,54 @@ def test_parametrized_module_names_helper_arg_lists_and_fixture_shadowing() -> N
     )
     assert scan_fs.unmarked_e2e == {}
     assert scan_fs.e2e_command_counts == {}
+
+
+def test_joint_param_rows_try_except_branches_and_list_element_snapshots() -> None:
+    """Joint multi-column rows, try/except merges, and list-element snapshots work."""
+    src_joint = (
+        "import pytest, subprocess\n"
+        "pytestmark = pytest.mark.native\n"
+        '@pytest.mark.parametrize("exe,module", [("python3", "supy")])\n'
+        "def test_joint(exe, module):\n"
+        '    subprocess.run([exe, "-m", module])\n'
+    )
+    scan_j = check_test_markers.scan_file_ast_guards("test/core/test_jt.py", src_joint)
+    assert scan_j.unmarked_e2e == {"test/core/test_jt.py::test_joint": ["suews"]}
+
+    src_try = (
+        "from pathlib import Path\n"
+        "from unittest.mock import Mock\n"
+        "import pytest, subprocess\n"
+        "from supy import SUEWSSimulation\n"
+        "pytestmark = pytest.mark.physics\n"
+        "def test_try_cli():\n"
+        "    try:\n"
+        '        Path("optional.txt").read_text(encoding="utf-8")\n'
+        '        cmd = ["suews", "--help"]\n'
+        "    except OSError:\n"
+        '        cmd = ["git", "--version"]\n'
+        "    subprocess.run(cmd)\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_try_sim(x):\n"
+        "    try:\n"
+        "        sim = SUEWSSimulation(None)\n"
+        "    except OSError:\n"
+        "        sim = Mock()\n"
+        "    sim.run()\n"
+    )
+    scan_t = check_test_markers.scan_file_ast_guards("test/core/test_tr.py", src_try)
+    assert scan_t.unmarked_e2e == {"test/core/test_tr.py::test_try_cli": ["suews"]}
+    assert scan_t.parametrised_simulation == {"test/core/test_tr.py::test_try_sim": 1}
+
+    src_snap = (
+        "import pytest, subprocess\n"
+        "pytestmark = pytest.mark.tooling\n"
+        "def test_list_snapshot():\n"
+        '    exe = "git"\n'
+        '    cmd = [exe, "--version"]\n'
+        '    exe = "suews"\n'
+        "    subprocess.run(cmd)\n"
+    )
+    scan_s = check_test_markers.scan_file_ast_guards("test/core/test_ls.py", src_snap)
+    assert scan_s.unmarked_e2e == {}
+    assert scan_s.e2e_command_counts == {}

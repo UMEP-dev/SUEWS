@@ -1645,7 +1645,9 @@ def _assign_cli_binding(
     resolved: set[str],
 ) -> None:
     """Record a local assignment snapshot without lazy alias drift."""
-    snap: ast.AST | None = env.get(val.id) if isinstance(val, ast.Name) else val
+    snap = _resolve_arg_ast(val, env)
+    if snap is None:
+        snap = env.get(val.id) if isinstance(val, ast.Name) else val
     for t in tgts:
         if resolved:
             senv[t] = set(resolved)
@@ -1656,6 +1658,26 @@ def _assign_cli_binding(
                 env[t] = snap
             else:
                 env.pop(t, None)
+
+
+def _branch_blocks(
+    stmt: ast.stmt,
+) -> tuple[list[list[ast.stmt]], list[ast.stmt]] | None:
+    """Return ``(exclusive_branches, finally_tail)`` for branching statements."""
+    if isinstance(stmt, ast.If):
+        return ([stmt.body, stmt.orelse] if stmt.orelse else [stmt.body, []], [])
+    if isinstance(stmt, ast.Match):
+        blocks = [c.body for c in stmt.cases]
+        if not any(
+            isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None
+            for c in stmt.cases
+        ):
+            blocks.append([])
+        return (blocks, [])
+    if isinstance(stmt, (ast.Try, ast.TryStar)):
+        branches = [[*stmt.body, *stmt.orelse], *(h.body for h in stmt.handlers)]
+        return (branches, list(stmt.finalbody))
+    return None
 
 
 def _merge_branch_envs(
@@ -1758,13 +1780,17 @@ class _FileAstScanner:
             ]
         return []
 
-    def _param_col_cells(
-        self, names: list[str], elts: list[ast.expr]
-    ) -> list[dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]]:
-        """Group each parameter column's syntactic values and their row indices."""
-        cols_out: list[dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]] = [
-            {} for _ in names
-        ]
+    def _param_rows(
+        self, names: list[str], elts: list[ast.expr], ind: set[str]
+    ) -> dict[
+        tuple[object, ...],
+        tuple[dict[str, frozenset[str]], dict[str, ast.AST], set[int]],
+    ]:
+        """Group unique syntactic parameter-row bindings and their row indices."""
+        rows_out: dict[
+            tuple[object, ...],
+            tuple[dict[str, frozenset[str]], dict[str, ast.AST], set[int]],
+        ] = {}
         for row_idx, el in enumerate(elts):
             if isinstance(el, ast.Call) and _is_pytest_param_call(el):
                 cols = list(el.args)
@@ -1774,21 +1800,28 @@ class _FileAstScanner:
                 cols = list(el.elts)
             else:
                 continue
-            for idx, val in enumerate(cols[: len(names)]):
+            r_cmds: dict[str, frozenset[str]] = {}
+            r_asts: dict[str, ast.AST] = {}
+            for name, val in zip(names, cols):
+                if name in ind:
+                    continue
                 cmds = frozenset(self.resolve_cli(val, self.mod_env, {}))
                 if cmds:
-                    key = f"cli:{','.join(sorted(cmds))}"
-                    arg_ast: ast.AST | None = None
+                    r_cmds[name] = cmds
                 elif (arg_ast := _resolve_arg_ast(val, self.mod_env)) is not None:
-                    key = f"ast:{ast.dump(arg_ast)}"
-                else:
-                    continue
-                entry = cols_out[idx].get(key)
-                if entry is None:
-                    cols_out[idx][key] = (cmds, arg_ast, {row_idx})
-                else:
-                    entry[2].add(row_idx)
-        return cols_out
+                    r_asts[name] = arg_ast
+            if not r_cmds and not r_asts:
+                continue
+            key = (
+                tuple((k, tuple(sorted(v))) for k, v in sorted(r_cmds.items())),
+                tuple((k, ast.dump(v)) for k, v in sorted(r_asts.items())),
+            )
+            entry = rows_out.get(key)
+            if entry is None:
+                rows_out[key] = (r_cmds, r_asts, {row_idx})
+            else:
+                entry[2].add(row_idx)
+        return rows_out
 
     @staticmethod
     def _indirect_names(node: ast.AST | None, names: list[str]) -> set[str]:
@@ -1805,12 +1838,7 @@ class _FileAstScanner:
     def parametrize_info(self, decs: list[ast.expr]):
         """Extract ``(is_parametrised, total_items, dec_dims, direct_params)``."""
         is_param, count = False, 1
-        dec_dims: list[
-            tuple[
-                int,
-                dict[str, dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]],
-            ]
-        ] = []
+        dec_dims = []
         direct_params: set[str] = set()
         for d in decs:
             if (
@@ -1833,15 +1861,8 @@ class _FileAstScanner:
             count *= dim
             if not names:
                 continue
-            col_map = {
-                name: cells
-                for name, cells in zip(
-                    names, self._param_col_cells(names, list(avals.elts))
-                )
-                if cells and name not in ind
-            }
-            if col_map:
-                dec_dims.append((dim, col_map))
+            if rows := self._param_rows(names, list(avals.elts), ind):
+                dec_dims.append((dim, rows))
         return (is_param, count, dec_dims, direct_params)
 
     def _walk_sim_branches(
@@ -1852,20 +1873,13 @@ class _FileAstScanner:
         hop: bool,
     ) -> int:
         """Scan mutually exclusive branches from copies and merge conservatively."""
-        if isinstance(stmt, ast.If):
-            blocks = [stmt.body, stmt.orelse] if stmt.orelse else [stmt.body, []]
-        elif isinstance(stmt, ast.Match):
-            blocks = [c.body for c in stmt.cases]
-            if not any(
-                isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None
-                for c in stmt.cases
-            ):
-                blocks.append([])
-        else:
+        split = _branch_blocks(stmt)
+        if split is None:
             total = 0
             for block in _child_stmt_blocks(stmt):
                 total += self._walk_sim_stmts(block, sims, non_sim, hop)
             return total
+        blocks, tail = split
         orig_sims, orig_non = set(sims), set(non_sim)
         total = 0
         union_sims: set[str] = set()
@@ -1879,6 +1893,8 @@ class _FileAstScanner:
         sims.update(union_sims)
         non_sim.clear()
         non_sim.update((inter_non or set()) - union_sims)
+        if tail:
+            total += self._walk_sim_stmts(tail, sims, non_sim, hop)
         return total
 
     def _walk_sim_stmts(
@@ -2173,38 +2189,35 @@ class _FileAstScanner:
         hop: bool,
     ) -> set[str]:
         """Scan sibling branches from copies and merge CLI bindings conservatively."""
-        if isinstance(stmt, ast.If):
-            blocks = [stmt.body, stmt.orelse] if stmt.orelse else [stmt.body, []]
-        elif isinstance(stmt, ast.Match):
-            blocks = [c.body for c in stmt.cases]
-            if not any(
-                isinstance(c.pattern, ast.MatchAs) and c.pattern.pattern is None
-                for c in stmt.cases
-            ):
-                blocks.append([])
-        else:
+        split = _branch_blocks(stmt)
+        if split is None:
             cmds: set[str] = set()
             for block in _child_stmt_blocks(stmt):
                 cmds |= self._walk_subproc_stmts(
                     block, env, senv, sub_mods, sub_direct, hop
                 )
             return cmds
+        blocks, tail = split
         orig_env = dict(env)
         orig_senv = {k: set(v) for k, v in senv.items()}
-        orig_mods, orig_dir = set(sub_mods), set(sub_direct)
+        orig_imports = (set(sub_mods), set(sub_direct))
         cmds = set()
         b_envs: list[dict[str, ast.AST]] = []
         b_senvs: list[dict[str, set[str]]] = []
         for block in blocks:
             b_env = dict(orig_env)
             b_senv = {k: set(v) for k, v in orig_senv.items()}
-            b_mods, b_dir = set(orig_mods), set(orig_dir)
-            cmds |= self._walk_subproc_stmts(block, b_env, b_senv, b_mods, b_dir, hop)
-            sub_mods |= b_mods
-            sub_direct |= b_dir
+            b_imports = (set(orig_imports[0]), set(orig_imports[1]))
+            cmds |= self._walk_subproc_stmts(
+                block, b_env, b_senv, b_imports[0], b_imports[1], hop
+            )
+            sub_mods |= b_imports[0]
+            sub_direct |= b_imports[1]
             b_envs.append(b_env)
             b_senvs.append(b_senv)
         _merge_branch_envs(env, senv, orig_env, b_envs, b_senvs)
+        if tail:
+            cmds |= self._walk_subproc_stmts(tail, env, senv, sub_mods, sub_direct, hop)
         return cmds
 
     def _walk_subproc_stmts(
@@ -2323,20 +2336,21 @@ class _FileAstScanner:
             n.id for st in body for n in ast.walk(st) if isinstance(n, ast.Name)
         }
         no_cmd_prod: dict[str, int] = {}
-        for dim, col_map in dec_dims:
+        for dim, unique_rows in dec_dims:
             union_rows: dict[str, set[int]] = {}
-            for pname, cells in col_map.items():
-                if pname not in body_names:
+            for r_cmds, r_asts, rows in unique_rows.values():
+                if not any(k in body_names for k in (*r_cmds, *r_asts)):
                     continue
-                for cmds, arg_ast, rows in cells.values():
-                    used = self.find_subproc_cmds(
-                        body,
-                        {**base_fix, pname: set(cmds)} if cmds else base_fix,
-                        masked=masked,
-                        env_overrides={pname: arg_ast} if arg_ast is not None else {},
-                    )
-                    for cmd in used - direct:
-                        union_rows.setdefault(cmd, set()).update(rows)
+                s_over = {k: set(v) for k, v in r_cmds.items() if k in body_names}
+                e_over = {k: v for k, v in r_asts.items() if k in body_names}
+                used = self.find_subproc_cmds(
+                    body,
+                    {**base_fix, **s_over},
+                    masked=masked,
+                    env_overrides=e_over,
+                )
+                for cmd in used - direct:
+                    union_rows.setdefault(cmd, set()).update(rows)
             for cmd, rows in union_rows.items():
                 prev = no_cmd_prod.get(cmd, count)
                 no_cmd_prod[cmd] = (prev // dim) * (dim - len(rows))

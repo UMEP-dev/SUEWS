@@ -1619,6 +1619,24 @@ def _resolve_scalar_exe(expr: ast.AST, env: Mapping[str, ast.AST]) -> ast.AST | 
     return None
 
 
+def _resolve_arg_ast(expr: ast.AST, env: Mapping[str, ast.AST]) -> ast.AST | None:
+    """Resolve ``expr`` to a syntactic scalar or literal sequence AST node."""
+    if (scalar := _resolve_scalar_exe(expr, env)) is not None:
+        return scalar
+    if (seq := _seq_items(expr, env)) is not None:
+        elts: list[ast.expr] = []
+        for e in seq:
+            s = _resolve_scalar_exe(e, env)
+            if isinstance(s, ast.expr):
+                elts.append(s)
+            elif isinstance(e, ast.Constant):
+                elts.append(e)
+            else:
+                return None
+        return ast.List(elts=elts, ctx=ast.Load())
+    return None
+
+
 def _assign_cli_binding(
     env: dict[str, ast.AST],
     senv: dict[str, set[str]],
@@ -1740,11 +1758,13 @@ class _FileAstScanner:
             ]
         return []
 
-    def _param_col_rows(
+    def _param_col_cells(
         self, names: list[str], elts: list[ast.expr]
-    ) -> list[dict[str, set[int]]]:
-        """Map each parameter column to ``{cli_cmd: {row_indices}}``."""
-        col_rows: list[dict[str, set[int]]] = [{} for _ in names]
+    ) -> list[dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]]:
+        """Group each parameter column's syntactic values and their row indices."""
+        cols_out: list[dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]] = [
+            {} for _ in names
+        ]
         for row_idx, el in enumerate(elts):
             if isinstance(el, ast.Call) and _is_pytest_param_call(el):
                 cols = list(el.args)
@@ -1755,16 +1775,43 @@ class _FileAstScanner:
             else:
                 continue
             for idx, val in enumerate(cols[: len(names)]):
-                for cmd in self.resolve_cli(val, self.mod_env, {}):
-                    col_rows[idx].setdefault(cmd, set()).add(row_idx)
-        return col_rows
+                cmds = frozenset(self.resolve_cli(val, self.mod_env, {}))
+                if cmds:
+                    key = f"cli:{','.join(sorted(cmds))}"
+                    arg_ast: ast.AST | None = None
+                elif (arg_ast := _resolve_arg_ast(val, self.mod_env)) is not None:
+                    key = f"ast:{ast.dump(arg_ast)}"
+                else:
+                    continue
+                entry = cols_out[idx].get(key)
+                if entry is None:
+                    cols_out[idx][key] = (cmds, arg_ast, {row_idx})
+                else:
+                    entry[2].add(row_idx)
+        return cols_out
 
-    def parametrize_info(
-        self, decs: list[ast.expr]
-    ) -> tuple[bool, int, list[tuple[int, dict[str, dict[str, set[int]]]]]]:
-        """Extract ``(is_parametrised, total_items, [(dim, {param: {cmd: rows}})])``."""
+    @staticmethod
+    def _indirect_names(node: ast.AST | None, names: list[str]) -> set[str]:
+        if isinstance(node, ast.Constant) and node.value is True:
+            return set(names)
+        if isinstance(node, (ast.List, ast.Tuple)):
+            return {
+                e.value
+                for e in node.elts
+                if isinstance(e, ast.Constant) and isinstance(e.value, str)
+            }
+        return set()
+
+    def parametrize_info(self, decs: list[ast.expr]):
+        """Extract ``(is_parametrised, total_items, dec_dims, direct_params)``."""
         is_param, count = False, 1
-        dec_dims: list[tuple[int, dict[str, dict[str, set[int]]]]] = []
+        dec_dims: list[
+            tuple[
+                int,
+                dict[str, dict[str, tuple[frozenset[str], ast.AST | None, set[int]]]],
+            ]
+        ] = []
+        direct_params: set[str] = set()
         for d in decs:
             if (
                 not isinstance(d, ast.Call)
@@ -1775,25 +1822,27 @@ class _FileAstScanner:
             kws = {k.arg: k.value for k in d.keywords if k.arg}
             anames = kws.get("argnames", d.args[0] if d.args else None)
             avals = kws.get("argvalues", d.args[1] if len(d.args) > 1 else None)
+            names = self._parse_argnames(anames)
+            ind = self._indirect_names(kws.get("indirect"), names)
+            direct_params.update(n for n in names if n not in ind)
             if isinstance(avals, ast.Name):
                 avals = self.mod_env.get(avals.id, avals)
             if not isinstance(avals, (ast.List, ast.Tuple, ast.Set)) or not avals.elts:
                 continue
             dim = len(avals.elts)
             count *= dim
-            names = self._parse_argnames(anames)
             if not names:
                 continue
             col_map = {
-                name: rows
-                for name, rows in zip(
-                    names, self._param_col_rows(names, list(avals.elts))
+                name: cells
+                for name, cells in zip(
+                    names, self._param_col_cells(names, list(avals.elts))
                 )
-                if rows
+                if cells and name not in ind
             }
             if col_map:
                 dec_dims.append((dim, col_map))
-        return (is_param, count, dec_dims)
+        return (is_param, count, dec_dims, direct_params)
 
     def _walk_sim_branches(
         self,
@@ -2005,15 +2054,15 @@ class _FileAstScanner:
         explicit, defaults = _bind_call_args(h, call)
         for k, v in explicit.items():
             hsenv[k] = self.resolve_cli(v, env, senv, seen, depth)
-            if not hsenv[k] and (scalar := _resolve_scalar_exe(v, env)) is not None:
-                henv[k] = scalar
+            if not hsenv[k] and (arg_ast := _resolve_arg_ast(v, env)) is not None:
+                henv[k] = arg_ast
         for k, v in defaults.items():
             hsenv[k] = self.resolve_cli(v, self.mod_env, {}, seen, depth)
             if (
                 not hsenv[k]
-                and (scalar := _resolve_scalar_exe(v, self.mod_env)) is not None
+                and (arg_ast := _resolve_arg_ast(v, self.mod_env)) is not None
             ):
-                henv[k] = scalar
+                henv[k] = arg_ast
         return (henv, hsenv)
 
     def _resolve_helper_cli(
@@ -2219,9 +2268,12 @@ class _FileAstScanner:
         hop: bool = True,
         *,
         masked: frozenset[str] = frozenset(),
+        env_overrides: Mapping[str, ast.AST] | None = None,
     ) -> set[str]:
         """Return SUEWS CLI commands invoked via ``subprocess`` in ``body`` (1-hop)."""
         env = {k: v for k, v in self.mod_env.items() if k not in masked}
+        if env_overrides:
+            env.update(env_overrides)
         return self._walk_subproc_stmts(
             body,
             env,
@@ -2258,22 +2310,33 @@ class _FileAstScanner:
         self,
         body: list[ast.stmt],
         count: int,
-        dec_dims: list[tuple[int, dict[str, dict[str, set[int]]]]],
+        dec_dims,
         *,
         masked: frozenset[str] = frozenset(),
+        direct_params: frozenset[str] = frozenset(),
     ) -> dict[str, int]:
         """Compute per-command item weights across direct and parametrised calls."""
-        direct = self.find_subproc_cmds(body, self.fix_cmds, masked=masked)
+        base_fix = {k: v for k, v in self.fix_cmds.items() if k not in direct_params}
+        direct = self.find_subproc_cmds(body, base_fix, masked=masked)
         cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
+        body_names = {
+            n.id for st in body for n in ast.walk(st) if isinstance(n, ast.Name)
+        }
         no_cmd_prod: dict[str, int] = {}
         for dim, col_map in dec_dims:
             union_rows: dict[str, set[int]] = {}
-            for pname, row_map in col_map.items():
-                used = self.find_subproc_cmds(
-                    body, {**self.fix_cmds, pname: set(row_map)}, masked=masked
-                )
-                for cmd in used - direct:
-                    union_rows.setdefault(cmd, set()).update(row_map[cmd])
+            for pname, cells in col_map.items():
+                if pname not in body_names:
+                    continue
+                for cmds, arg_ast, rows in cells.values():
+                    used = self.find_subproc_cmds(
+                        body,
+                        {**base_fix, pname: set(cmds)} if cmds else base_fix,
+                        masked=masked,
+                        env_overrides={pname: arg_ast} if arg_ast is not None else {},
+                    )
+                    for cmd in used - direct:
+                        union_rows.setdefault(cmd, set()).update(rows)
             for cmd, rows in union_rows.items():
                 prev = no_cmd_prod.get(cmd, count)
                 no_cmd_prod[cmd] = (prev // dim) * (dim - len(rows))
@@ -2303,14 +2366,21 @@ def scan_file_ast_guards(
     mod_e2e = "e2e" in mod_markers or "e2e" in locked_extra_markers.get(rel_posix, ())
     sc = _FileAstScanner(tree)
     for fn, qual, cdecs, ce2e in sc.iter_tests():
-        is_param, count, dec_dims = sc.parametrize_info([*cdecs, *fn.decorator_list])
+        is_param, count, dec_dims, direct_params = sc.parametrize_info([
+            *cdecs,
+            *fn.decorator_list,
+        ])
         nid = f"{rel_posix}::{qual}"
         if is_param and (n_sim := sc.count_sim_calls(fn.body)) > 0:
             scan.parametrised_simulation[nid] = n_sim
         if not has_sub_kw:
             continue
         cmd_weights = sc.subproc_cmd_weights(
-            fn.body, count, dec_dims, masked=frozenset(sc._param_names(fn))
+            fn.body,
+            count,
+            dec_dims,
+            masked=frozenset(sc._param_names(fn)),
+            direct_params=frozenset(direct_params),
         )
         if not cmd_weights:
             continue

@@ -2664,3 +2664,75 @@ def test_inaccessible_ast_baseline_parent_reports_structured_error(
     assert "unable to load AST baseline" in err
     assert "test/core/test_unmarked.py" in err
     assert err.isascii()
+
+
+def test_parametrized_module_names_helper_arg_lists_and_fixture_shadowing() -> None:
+    """Parametrised -m names, helper arg lists, and fixture-shadowing params work."""
+    src_mod_unmarked = (
+        "import pytest, subprocess, sys\n"
+        "pytestmark = pytest.mark.native\n"
+        '@pytest.mark.parametrize("module", ["supy", "suews_mcp"])\n'
+        "def test_cli(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+    )
+    scan_mu = check_test_markers.scan_file_ast_guards(
+        "test/core/test_mu.py", src_mod_unmarked
+    )
+    assert scan_mu.unmarked_e2e == {
+        "test/core/test_mu.py::test_cli": ["suews", "suews-mcp"]
+    }
+
+    src_mod_cap = (
+        "import pytest, subprocess, sys\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("module", ['
+        + ", ".join('"supy"' for _ in range(11))
+        + "])\n"
+        "def test_cap(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+    )
+    scan_mc = check_test_markers.scan_file_ast_guards(
+        "test/core/test_mc.py", src_mod_cap
+    )
+    assert scan_mc.e2e_command_counts == {"suews": 11}
+    cap_errs = check_test_markers.compare_ast_guards_against_baseline(
+        scan_mc,
+        {
+            "schema_version": 1,
+            "parametrised_simulation": {},
+            "unmarked_e2e": {},
+            "e2e_command_caps": {},
+        },
+    )
+    assert any(
+        "e2e_command_cap: `suews` has 11 e2e items (cap 10)" in e for e in cap_errs
+    )
+
+    src_helper_list = (
+        "import pytest, subprocess, sys\n"
+        "pytestmark = pytest.mark.native\n"
+        "def _invoke(args):\n"
+        "    subprocess.run([sys.executable, *args])\n"
+        "def test_cli():\n"
+        '    _invoke(["-m", "supy"])\n'
+    )
+    scan_hl = check_test_markers.scan_file_ast_guards(
+        "test/core/test_hl.py", src_helper_list
+    )
+    assert scan_hl.unmarked_e2e == {"test/core/test_hl.py::test_cli": ["suews"]}
+
+    src_fix_shadow = (
+        "import pytest, subprocess\n"
+        "pytestmark = pytest.mark.tooling\n"
+        "@pytest.fixture\n"
+        "def cmd():\n"
+        '    return ["suews"]\n'
+        '@pytest.mark.parametrize("cmd", [["git", "--version"]])\n'
+        "def test_cli(cmd):\n"
+        "    subprocess.run(cmd)\n"
+    )
+    scan_fs = check_test_markers.scan_file_ast_guards(
+        "test/core/test_fs.py", src_fix_shadow
+    )
+    assert scan_fs.unmarked_e2e == {}
+    assert scan_fs.e2e_command_counts == {}

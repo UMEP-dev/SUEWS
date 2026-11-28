@@ -1446,6 +1446,7 @@ def _execute_pipeline(
         preloaded_user_data,
     ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
     policy_issues = []
+    has_blocking_policy_issues = False
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1464,6 +1465,7 @@ def _execute_pipeline(
             policy_issues = build_experimental_feature_issues(
                 preloaded_user_data, mode=mode, phase=pipeline[0]
             )
+            has_blocking_policy_issues = True
         else:
             if out_format == "json":
                 return _emit_pipeline_startup_error(
@@ -1480,6 +1482,24 @@ def _execute_pipeline(
                 )
             _print_experimental_features_restriction(restrictions_violated)
             return 1
+    elif preloaded_user_data is _PRELOADED_YAML_UNSET:
+        # Non-blocking profile (e.g. --mode dev): parse once to emit canonical
+        # dev-mode experimental-feature warnings and share the parsed mapping
+        # with Phase A. Malformed YAML falls through to Phase A untouched.
+        try:
+            with open(user_yaml_file, "r", encoding="utf-8") as f:
+                dev_parsed = safe_load_yaml(f)
+        except Exception:
+            dev_parsed = _PRELOADED_YAML_UNSET
+        if dev_parsed is not _PRELOADED_YAML_UNSET:
+            from ..data_model.validation.engine import (
+                build_experimental_feature_issues,
+            )
+
+            preloaded_user_data = dev_parsed
+            policy_issues = build_experimental_feature_issues(
+                dev_parsed, mode=mode, phase=pipeline[0]
+            )
 
     phase_a_preload_kwargs = (
         {"_preloaded_user_data": preloaded_user_data}
@@ -1509,12 +1529,17 @@ def _execute_pipeline(
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
         with redirect_stdout(io.StringIO()), silent_supy_logger():
-            if pipeline == "ABC" and not continue_on_error and not policy_issues:
+            if (
+                pipeline == "ABC"
+                and not continue_on_error
+                and not has_blocking_policy_issues
+            ):
                 result = run_abc_pipeline(
                     user_yaml_file,
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    prepend_issues=policy_issues or None,
                     **phase_a_preload_kwargs,
                 )
             else:

@@ -351,10 +351,33 @@ def _is_live_model_field_inactive(model_obj: BaseModel, field_name: str) -> bool
             return callable(fn_th) and not fn_th()
         return callable(fn_sp) and not fn_sp()
 
+    # SurfaceInitialState (and all surface/facet subclasses): temperature gated by EHC
+    if field_name == "temperature":
+        fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
+        if callable(fn_ehc) and not fn_ehc():
+            return True
+
     # InitialStates: roofs/walls gated by EHC/vertical layers
     if cls_name == "InitialStates" and field_name in ("roofs", "walls"):
         fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
-        return callable(fn_ehc) and not fn_ehc()
+        if callable(fn_ehc) and not fn_ehc():
+            return True
+        # Fall back to checking any facet item or parent config if InitialStates
+        # itself does not carry _is_ehc_validation_active directly.
+        parent_ref = getattr(model_obj, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            from ..core.type import (  # ruff: ignore[import-outside-top-level]
+                is_vertical_layers_active,
+                resolve_net_radiation_code,
+                resolve_storage_heat_code,
+            )
+
+            phys = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            if not is_vertical_layers_active(
+                resolve_storage_heat_code(phys), resolve_net_radiation_code(phys)
+            ):
+                return True
 
     # IrrigationParams: faut / profiles gated by modelled irrigation
     if cls_name == "IrrigationParams" and field_name in (
@@ -1238,6 +1261,36 @@ def _run_phase_b_in_memory(
                 model_year,
                 errors=adjustment_errors,
             )
+            if (
+                adjustments
+                and not adjustment_errors
+                and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
+            ):
+                post_ctx = ValidationContext(
+                    yaml_data=data,
+                    start_date=start_date,
+                    model_year=model_year,
+                    effective_fixes=effective_fixes,
+                    typed_model=None,
+                    profile=mode,
+                )
+                post_results, eval_records = RulesRegistry(
+                    context=post_ctx
+                ).run_validation_with_records(profile=mode)
+                pre_fix_infos = [
+                    r for r in rule_results if r.status == "INFO"
+                ]
+                post_info_keys = {
+                    (r.parameter, r.site_index, r.message)
+                    for r in post_results
+                    if r.status == "INFO"
+                }
+                preserved_infos = [
+                    r
+                    for r in pre_fix_infos
+                    if (r.parameter, r.site_index, r.message) not in post_info_keys
+                ]
+                validation_results = bound_notes + preserved_infos + post_results
         elif effective_fixes == "suggest":
             suggestions = phase_b.collect_science_suggestions(
                 data,
@@ -1353,6 +1406,41 @@ def _prepend_phase_issues(
         phases.append(PhaseReport(phase=phase_name, issues=issues, yaml_in=yaml_in))
 
 
+def _is_run_ready_completed(
+    *,
+    pipeline_norm: str,
+    forcing_norm: str,
+    source_path: Path | None,
+    phases: list[PhaseReport],
+    working_data: Any = None,
+) -> bool:
+    """Return True only when full ABC + real forcing validation actually completed.
+
+    Runtime-supplied forcing (``forcing.file: null``) skips forcing checks with a
+    warning and therefore stays ``config_runnable`` rather than ``run_ready``.
+    Partial pipelines (such as ``"A"`` alone) also stay ``config_runnable``.
+    """
+    if pipeline_norm != "ABC" or forcing_norm != "on" or source_path is None:
+        return False
+    phases_ran = {p.phase for p in phases}
+    if not {"A", "B", "C"}.issubset(phases_ran):
+        return False
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for issue in phase_rep.issues:
+            if (
+                phase_a.RUNTIME_FORCING_WARNING in issue.message
+                or "RUNTIME" in issue.code.upper()
+            ):
+                return False
+    if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
+        working_data
+    ):
+        return False
+    return True
+
+
 class ValidationEngine:
     """Single entry point for SUEWS YAML configuration validation.
 
@@ -1378,7 +1466,6 @@ class ValidationEngine:
                 "write_outputs=True requires a YAML file path (str or Path)."
             )
         path_str = str(Path(source).resolve())
-        run_ready_checked = forcing_norm == "on" and "A" in pipeline_norm
         raw_for_policy, _, load_err = _load_source_in_memory(
             path_str, first_phase=pipeline_norm[0]
         )
@@ -1387,7 +1474,7 @@ class ValidationEngine:
                 phases=[load_err],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
-                _run_ready_checked=run_ready_checked,
+                _run_ready_checked=False,
             )
         policy_issues = _build_policy_issues(
             raw_for_policy,
@@ -1408,7 +1495,7 @@ class ValidationEngine:
                 ],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
-                _run_ready_checked=run_ready_checked,
+                _run_ready_checked=False,
             )
         staged = run_pipeline(
             path_str,
@@ -1449,7 +1536,13 @@ class ValidationEngine:
             phases=staged_phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
-            _run_ready_checked=run_ready_checked,
+            _run_ready_checked=_is_run_ready_completed(
+                pipeline_norm=pipeline_norm,
+                forcing_norm=forcing_norm,
+                source_path=Path(path_str),
+                phases=staged_phases,
+                working_data=raw_for_policy,
+            ),
         )
 
     def validate(
@@ -1483,17 +1576,12 @@ class ValidationEngine:
         raw_data, source_path, load_error = _load_source_in_memory(
             source, first_phase=first_phase
         )
-        run_ready_checked = (
-            forcing_norm == "on"
-            and source_path is not None
-            and "A" in pipeline_norm
-        )
         if load_error is not None:
             return ValidationReport(
                 phases=[load_error],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
-                _run_ready_checked=run_ready_checked,
+                _run_ready_checked=False,
             )
         unwrapped_source: Any = (
             _unwrap_model_for_validation(source)
@@ -1518,7 +1606,7 @@ class ValidationEngine:
                 ],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
-                _run_ready_checked=run_ready_checked,
+                _run_ready_checked=False,
             )
 
         phases: list[PhaseReport] = []
@@ -1588,7 +1676,13 @@ class ValidationEngine:
             phases=phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
-            _run_ready_checked=run_ready_checked,
+            _run_ready_checked=_is_run_ready_completed(
+                pipeline_norm=pipeline_norm,
+                forcing_norm=forcing_norm,
+                source_path=source_path,
+                phases=phases,
+                working_data=working_data,
+            ),
         )
 
 

@@ -22,6 +22,7 @@ from supy.data_model.validation import (
     RuleMetadata,
     blocking_for_profile,
     build_experimental_feature_issues,
+    build_recheck_dependency_graph,
     build_rule_dependency_graph,
     compute_config_verdict,
     compute_rule_verdict,
@@ -149,10 +150,19 @@ def test_rule_catalogue_metadata_and_dependency_graph() -> None:
     assert catalogue["forcing_data"].level == "run_ready"
     assert catalogue["schema_completeness"].level == "config_runnable"
 
-    # Dependency graph resolves deterministically without cycles.
+    # Dependency graph resolves deterministically without cycles on the REAL catalogue.
     graph = RulesRegistry.dependency_graph()
     assert "option_dependencies" in graph
     assert "physics_params" in graph["option_dependencies"]
+
+    full_order = resolve_rule_execution_order(catalogue)
+    assert set(full_order) == set(catalogue.keys())
+    assert full_order.index("physics_params") < full_order.index("option_dependencies")
+    assert full_order.index("land_cover") < full_order.index("land_cover_fraction_fix")
+
+    # Recheck graph stays cleanly separated from execution ordering.
+    recheck_graph = build_recheck_dependency_graph(catalogue)
+    assert "land_cover" in recheck_graph["land_cover_fraction_fix"]
 
     # Read-after-write dependency inference + cycle rejection.
     r_write = RuleMetadata(
@@ -381,7 +391,18 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
             for w in (env_dev.get("warnings") or [])
         ), env_dev
 
-    # Normal staged CLI blocks in public mode too
+
+def test_staged_cli_public_blocks_and_dev_warns_for_experimental_features(
+    tmp_path: Path,
+) -> None:
+    """Staged ``suews validate`` blocks experimental features in public and warns in dev."""
+    data = _load_sample_dict()
+    data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    runner = CliRunner()
+
+    pub_dir = tmp_path / "staged_pub"
+    pub_dir.mkdir()
+    pub_cfg = _write_yaml(pub_dir / "stebbs_pub.yml", data)
     res_staged_pub = runner.invoke(
         validate_cli,
         [
@@ -393,12 +414,36 @@ def test_unified_public_vs_dev_experimental_gate_parity(tmp_path: Path) -> None:
             "off",
             "--format",
             "json",
-            str(cfg_path),
+            str(pub_cfg),
         ],
     )
     assert res_staged_pub.exit_code == 1, res_staged_pub.output
     env_staged_pub = json.loads(res_staged_pub.stdout)
     assert env_staged_pub["errors"][0]["code"] == "experimental_features_restricted"
+
+    dev_dir = tmp_path / "staged_dev"
+    dev_dir.mkdir()
+    dev_cfg = _write_yaml(dev_dir / "stebbs_dev.yml", data)
+    res_staged_dev = runner.invoke(
+        validate_cli,
+        [
+            "-p",
+            "ABC",
+            "--mode",
+            "dev",
+            "--forcing",
+            "off",
+            "--format",
+            "json",
+            str(dev_cfg),
+        ],
+    )
+    assert res_staged_dev.exit_code == 0, res_staged_dev.output
+    env_staged_dev = json.loads(res_staged_dev.stdout)
+    assert any(
+        w.get("code") == "MODE.DEV.EXPERIMENTAL_FEATURE"
+        for w in (env_staged_dev.get("warnings") or [])
+    ), env_staged_dev
 
 
 # ---------------------------------------------------------------------------
@@ -411,15 +456,16 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
 ):
     """Physics-changing and destructive fixes default to suggest; apply requires explicit opt-in."""
     data = _load_sample_dict()
-    data["sites"][0]["initial_states"]["paved"]["soilstore_id"] = {"value": None}
-    data["sites"][0]["properties"]["land_cover"]["paved"]["soilstorecap"] = {
+    data["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    data["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
         "value": 150.0
     }
 
-    # SoilstoreState initialisation planner is physics=True and requires consent.
+    # SoilstoreState initialisation planner targets canonical soilstore / soil_store_capacity.
     soil_plan = plan_soilstore_initialisation_patches(data)
     assert len(soil_plan.adjustments) == 1
     adj = soil_plan.adjustments[0]
+    assert adj.parameter == "initial_states.paved.soilstore"
     assert adj.physics is True
     assert adj.destructive is False
     assert adj.requires_consent is True
@@ -427,8 +473,8 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
 
     # Zero (bone-dry) and water soilstore are never overwritten.
     data_dry = deepcopy(data)
-    data_dry["sites"][0]["initial_states"]["paved"]["soilstore_id"] = {"value": 0.0}
-    data_dry["sites"][0]["initial_states"]["water"]["soilstore_id"] = {"value": None}
+    data_dry["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 0.0}
+    data_dry["sites"][0]["initial_states"]["water"]["soilstore"] = {"value": None}
     assert plan_soilstore_initialisation_patches(data_dry).adjustments == []
 
     # Destructive planners set destructive=True.
@@ -439,13 +485,11 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     )
 
     # Default suggest mode does NOT mutate YAML; issues carry verdict="suggest" and applied_fix=False.
-    orig_soilstore = deepcopy(
-        data["sites"][0]["initial_states"]["paved"]["soilstore_id"]
-    )
+    orig_soilstore = deepcopy(data["sites"][0]["initial_states"]["paved"]["soilstore"])
     rep_suggest = validate_config(
         data, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
     )
-    assert data["sites"][0]["initial_states"]["paved"]["soilstore_id"] == orig_soilstore
+    assert data["sites"][0]["initial_states"]["paved"]["soilstore"] == orig_soilstore
     soil_suggestions = [
         i for i in rep_suggest.suggestions if i.rule_id == "soilstore_initialisation"
     ]
@@ -453,10 +497,12 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     assert soil_suggestions[0].verdict == "suggest"
     assert soil_suggestions[0].applied_fix is False
 
-    # Explicit apply mode applies fixes while keeping Tree-1 verdict="suggest" separate from applied_fix=True.
+    # Explicit apply mode applies canonical soilstore fix through full ABC pipeline
+    # while keeping Tree-1 verdict="suggest" separate from applied_fix=True.
     rep_apply = validate_config(
-        data, pipeline="B", mode="public", forcing="off", science_fixes="apply"
+        data, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
     )
+    assert rep_apply.is_valid, rep_apply.errors
     soil_applied = [
         i for i in rep_apply.applied_fixes if i.rule_id == "soilstore_initialisation"
     ]
@@ -839,3 +885,292 @@ def test_advisory_rules_respect_scheme_active_flags() -> None:
         )
         == []
     )
+
+
+# ---------------------------------------------------------------------------
+# 9. Astra Round 1 regression guards (B1-B7, M8-M13)
+# ---------------------------------------------------------------------------
+
+
+def test_patch_conflict_detects_write_metadata_mismatch_with_equal_values() -> None:
+    """Same-path set patches with equal values but conflicting write_ref/wrapper conflict."""
+    p_ref_a = ConfigPatch(
+        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-a"}
+    )
+    p_ref_b = ConfigPatch(
+        "sites[0].properties.lat", "set", 51.5, write_ref={"ID": "ref-b"}
+    )
+    ref_conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
+    assert len(ref_conflicts) == 1
+    assert "write metadata" in ref_conflicts[0].reason
+
+    p_wrapped = ConfigPatch(
+        "sites[0].properties.lat", "set", 51.5, default_wrapped=True
+    )
+    p_bare = ConfigPatch("sites[0].properties.lat", "set", 51.5, default_wrapped=False)
+    wrap_conflicts = detect_patch_conflicts([p_wrapped, p_bare])
+    assert len(wrap_conflicts) == 1
+
+
+def test_apply_science_suggestions_enforces_wwr_contradiction_on_attached_and_fallback() -> (
+    None
+):
+    """Selected suggestion application enforces WWR=1 vs same_*_wall=1 on both paths."""
+    wwr_cfg = _load_sample_dict()
+    wwr_cfg["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    wwr_cfg["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    wwr_cfg["sites"][0]["properties"]["building_archetype"]["ratio_window_to_wall"] = {
+        "value": 1.0
+    }
+    orig_refl = deepcopy(
+        wwr_cfg["sites"][0]["properties"]["building_archetype"][
+            "reflectivity_wall_external"
+        ]
+    )
+
+    # 1. Attached-patch suggestion path
+    attached = ScienceSuggestion(
+        parameter="building_archetype.reflectivity_wall_external",
+        site_index=0,
+        rule_id="wwr_wall_window_cleanup",
+        patches=(
+            ConfigPatch(
+                "sites[0].properties.building_archetype.reflectivity_wall_external",
+                "set",
+                None,
+            ),
+        ),
+    )
+    errs_attached: list[ValidationResult] = []
+    out_att, app_att = apply_science_suggestions(
+        wwr_cfg, [attached], "2023-07-01", 2023, errors=errs_attached
+    )
+    assert app_att == []
+    assert any(e.category == "OSCILLATION" for e in errs_attached)
+    assert (
+        out_att["sites"][0]["properties"]["building_archetype"][
+            "reflectivity_wall_external"
+        ]
+        == orig_refl
+    )
+
+    # 2. Hand-constructed fallback path (no attached patches)
+    fallback = ScienceSuggestion(
+        parameter="building_archetype.reflectivity_wall_external",
+        site_index=0,
+        patches=(),
+    )
+    errs_fb: list[ValidationResult] = []
+    out_fb, app_fb = apply_science_suggestions(
+        wwr_cfg, [fallback], "2023-07-01", 2023, errors=errs_fb
+    )
+    assert app_fb == []
+    assert any(e.category == "OSCILLATION" for e in errs_fb)
+    assert (
+        out_fb["sites"][0]["properties"]["building_archetype"][
+            "reflectivity_wall_external"
+        ]
+        == orig_refl
+    )
+
+
+def test_canonical_ohm_thresholds_and_live_surface_temperature_null_skipped_when_inactive() -> (
+    None
+):
+    """Canonical OHM thresholds (storage_heat in {0, 5}) and inactive SurfaceInitialState.temperature pass."""
+    for sh_code in (0, 5):
+        data = _load_sample_dict()
+        data["model"]["physics"]["storage_heat"] = {"value": sh_code}
+        data["sites"][0]["properties"]["land_cover"]["paved"][
+            "ohm_threshold_summer_winter"
+        ] = {"value": None}
+        data["sites"][0]["properties"]["land_cover"]["paved"][
+            "ohm_threshold_wet_dry"
+        ] = {"value": None}
+        rep_b = validate_config(
+            data, pipeline="B", mode="public", forcing="off", science_fixes="off"
+        )
+        assert not any(
+            "ohm_threshold" in (i.yaml_path or "") or "ohm_threshold" in i.message
+            for i in rep_b.errors
+        ), rep_b.errors
+
+    # Live SUEWSConfig accepts inactive SurfaceInitialState.temperature = None under storage_heat=0.
+    data_obs = _load_sample_dict()
+    data_obs["model"]["physics"]["storage_heat"] = {"value": 0}
+    cfg_obs = SUEWSConfig.from_dict(data_obs)
+    cfg_obs.sites[0].initial_states.paved.temperature = None
+    rep_live = validate_config(cfg_obs, pipeline="C", mode="public", forcing="off")
+    assert rep_live.is_valid, rep_live.errors
+
+
+def test_phase_a_checks_active_snow_profile_and_skips_when_snow_off() -> None:
+    """Phase A flags missing snow_profile_24hr keys when snow=1 and skips when snow=0."""
+    data_on = _load_sample_dict()
+    data_on["model"]["physics"]["snow"] = {"value": 1}
+    data_on["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": {str(h): 0.0 for h in range(1, 25)}
+    }
+    missing_on = find_missing_parameters_from_schema(data_on)
+    assert any("snow_profile_24hr.holiday" in path for path, _, _ in missing_on), (
+        missing_on
+    )
+
+    data_off = deepcopy(data_on)
+    data_off["model"]["physics"]["snow"] = {"value": 0}
+    missing_off = find_missing_parameters_from_schema(data_off)
+    assert not any("snow_profile_24hr" in path for path, _, _ in missing_off)
+
+
+def test_legacy_co2_qf_metabolism_aliases_preserved_in_raw_planner() -> None:
+    """Legacy minqfmetab/maxqfmetab keys in CO2 block survive disabled-CO2 nullification."""
+    data = _load_sample_dict()
+    data["model"]["physics"]["emissions"] = {"value": 2}
+    co2 = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
+    co2["minqfmetab"] = {"value": 175.0}
+    co2["maxqfmetab"] = {"value": 250.0}
+    co2["co2pointsource"] = {"value": 1.2}
+
+    applied = plan_model_dependent_nullification_patches(data).apply_to_dict(
+        data, in_place=False
+    )
+    res_co2 = applied["sites"][0]["properties"]["anthropogenic_emissions"]["co2"]
+    assert res_co2["minqfmetab"] == {"value": 175.0}
+    assert res_co2["maxqfmetab"] == {"value": 250.0}
+    assert res_co2["co2pointsource"] == {"value": None}
+
+
+def test_run_ready_requires_completed_abc_and_non_runtime_forcing(
+    tmp_path: Path,
+) -> None:
+    """Runtime-supplied forcing and partial pipelines stay config_runnable, never run_ready."""
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    cfg_runtime = _write_yaml(tmp_path / "runtime_forcing.yml", data)
+
+    rep_runtime = validate_config(
+        cfg_runtime, pipeline="ABC", mode="public", forcing="on", science_fixes="off"
+    )
+    assert rep_runtime.is_valid, rep_runtime.errors
+    assert rep_runtime.verdict == "config_runnable"
+
+    # Phase A alone must not claim run_ready even with forcing="on".
+    rep_a_only = validate_config(
+        _SAMPLE_CONFIG_PATH,
+        pipeline="A",
+        mode="public",
+        forcing="on",
+        science_fixes="off",
+    )
+    assert rep_a_only.verdict != "run_ready"
+
+
+def test_land_cover_verdicts_and_profile_blocking_enforcement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unfixable land-cover errors get needs_input; experimental rule downgrades in dev."""
+    # Large sum error (> 1e-4) must be needs_input, NOT auto_fix.
+    bad_lc = _load_sample_dict()
+    bad_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
+    rep_bad = validate_config(
+        bad_lc, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    lc_errs = [i for i in rep_bad.errors if i.rule_id == "land_cover"]
+    assert lc_errs
+    assert all(i.verdict == "needs_input" for i in lc_errs)
+
+    # Small drift within 1e-4 gets verdict="auto_fix".
+    drift_lc = _load_sample_dict()
+    orig_paved = drift_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"][
+        "value"
+    ]
+    drift_lc["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = (
+        orig_paved + 5e-5
+    )
+    rep_drift = validate_config(
+        drift_lc, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+    )
+    drift_issues = [
+        i
+        for i in rep_drift.warnings
+        if i.rule_id == "land_cover" and i.verdict == "auto_fix"
+    ]
+    assert drift_issues
+
+    # Custom experimental_feature rule emitting ERROR blocks in public, warns in dev.
+    def _exp_rule(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [
+            ValidationResult(
+                status="ERROR",
+                category="EXPERIMENTAL",
+                parameter="model.physics.custom_exp",
+                message="experimental check triggered",
+            )
+        ]
+
+    exp_meta = RuleMetadata(
+        rule_id="custom_exp_rule",
+        phase="B",
+        blocking_class="experimental_feature",
+        fix="none",
+    )
+    monkeypatch.setitem(RulesRegistry.rules, "custom_exp_rule", _exp_rule)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "custom_exp_rule", exp_meta)
+
+    clean = _load_sample_dict()
+    rep_pub = validate_config(
+        clean, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_pub.is_valid
+    assert any(i.rule_id == "custom_exp_rule" for i in rep_pub.errors)
+
+    rep_dev = validate_config(
+        clean, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+    )
+    assert rep_dev.is_valid, rep_dev.errors
+    assert any(
+        i.rule_id == "custom_exp_rule" and i.verdict == "notice"
+        for i in rep_dev.warnings
+    )
+
+
+def test_science_fixes_apply_runs_fix_recheck_loop_in_validate_config_and_staged_cli(
+    tmp_path: Path,
+) -> None:
+    """science_fixes='apply' executes bounded fix-recheck and updates rule_evaluations post-fix."""
+    data = _load_sample_dict()
+    orig_paved = data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"]
+    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] = (
+        orig_paved + 5e-5
+    )
+
+    rep = validate_config(
+        data, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+    )
+    assert rep.is_valid, rep.errors
+    # Post-fix evaluation records exist and land_cover passed cleanly after auto-fix.
+    lc_eval = next(
+        rec for rec in rep.rule_evaluations if rec["rule_id"] == "land_cover"
+    )
+    assert lc_eval["status"] == "completed"
+    assert lc_eval["blocks"] is False
+
+    # Staged CLI apply also exercises the guarded loop and succeeds.
+    cfg_path = _write_yaml(tmp_path / "drift_apply.yml", data)
+    res = CliRunner().invoke(
+        validate_cli,
+        [
+            "-p",
+            "ABC",
+            "--mode",
+            "public",
+            "--forcing",
+            "off",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(cfg_path),
+        ],
+    )
+    assert res.exit_code == 0, res.output

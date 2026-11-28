@@ -1389,12 +1389,22 @@ def _pair_conflict_reason(
                 "on the same path"
             )
         if patch_a.action == "set":
-            if _strict_equal(patch_a.new_value, patch_b.new_value):
-                return None
-            return (
-                f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
-                "on the same path"
-            )
+            if not _strict_equal(patch_a.new_value, patch_b.new_value):
+                return (
+                    f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
+                    "on the same path"
+                )
+            if (
+                patch_a.default_wrapped != patch_b.default_wrapped
+                or patch_a.replace_raw != patch_b.replace_raw
+                or patch_a.write_style != patch_b.write_style
+                or patch_a.write_has_ref != patch_b.write_has_ref
+                or not _strict_equal(patch_a.write_ref, patch_b.write_ref)
+            ):
+                return (
+                    "conflicting write metadata (wrapper/ref semantics) on the same path"
+                )
+            return None
         if patch_a.action == "delete":
             return None
         if patch_a.action == "nullify_tree":

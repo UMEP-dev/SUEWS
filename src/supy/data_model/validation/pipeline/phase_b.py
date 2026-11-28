@@ -1140,49 +1140,39 @@ def _plan_all_scientific_patches(
     )
 
     if not any_override:
-        combined = PatchPlan()
-        for step_name, planner, _extra_args, needs_start in steps:
-            if needs_start and not has_start:
-                continue
-            if errors is None:
-                combined.extend(planner(yaml_data))
-                continue
-            try:
-                combined.extend(planner(yaml_data))
-            except Exception as exc:
-                logger_supy.debug(
-                    "Phase B adjustment %s failed", step_name, exc_info=True
-                )
-                errors.append(
-                    rule_crash_result(f"adjustment '{step_name}'", step_name, exc)
-                )
-        adjustments = _to_scientific_adjustments(combined.adjustments)
+        def _build_plan_once(target_data: dict) -> PatchPlan:
+            combined = PatchPlan()
+            for step_name, planner, _extra_args, needs_start in steps:
+                if needs_start and not has_start:
+                    continue
+                if errors is None:
+                    combined.extend(planner(target_data))
+                    continue
+                try:
+                    combined.extend(planner(target_data))
+                except Exception as exc:
+                    logger_supy.debug(
+                        "Phase B adjustment %s failed", step_name, exc_info=True
+                    )
+                    errors.append(
+                        rule_crash_result(f"adjustment '{step_name}'", step_name, exc)
+                    )
+            return combined
+
         if not apply_changes:
-            return None, adjustments
+            combined = _build_plan_once(yaml_data)
+            return None, _to_scientific_adjustments(combined.adjustments)
 
-        contradictions = detect_wwr_same_surface_contradictions(yaml_data)
-        if contradictions:
-            for site_idx, gid, msg in contradictions:
-                _record_or_raise_oscillation(
-                    "building_archetype.ratio_window_to_wall",
-                    msg,
-                    "wwr_wall_window_cleanup",
-                    errors,
-                    site_index=site_idx,
-                    site_gridid=gid,
-                )
-            return thaw_copy(yaml_data), []
-
-        conflicts = combined.detect_conflicts(target=yaml_data)
-        if conflicts:
-            _record_or_raise_patch_conflicts(conflicts, errors)
-            return thaw_copy(yaml_data), []
-
-        if errors is None:
-            return combined.apply_to_dict(yaml_data, in_place=False), adjustments
         try:
-            return combined.apply_to_dict(yaml_data, in_place=False), adjustments
+            return run_fix_recheck_loop(
+                yaml_data,
+                _build_plan_once,
+                max_rounds=DEFAULT_MAX_FIX_RECHECK_ROUNDS,
+                errors=errors,
+            )
         except Exception as exc:
+            if errors is None:
+                raise
             logger_supy.debug("Phase B patch application failed", exc_info=True)
             errors.append(
                 rule_crash_result("patch application", "apply_patches", exc)
@@ -1275,6 +1265,33 @@ def apply_science_suggestions(
     if not suggestions:
         return thaw_copy(yaml_data), []
 
+    # Enforce WWR=1 vs same_*_wall=1 contradiction guard on selected application
+    # (both attached-patch and hand-constructed fallback paths).
+    from .patches import WALL_PARAMS_ARCHETYPE, WALL_PARAMS_STEBBS
+
+    _wwr_wall_params = {
+        *(f"building_archetype.{p}" for p in WALL_PARAMS_ARCHETYPE),
+        *(f"stebbs.{p}" for p in WALL_PARAMS_STEBBS),
+    }
+    touches_wwr_wall = any(
+        item.rule_id == "wwr_wall_window_cleanup"
+        or item.parameter in _wwr_wall_params
+        for item in suggestions
+    )
+    if touches_wwr_wall:
+        contradictions = detect_wwr_same_surface_contradictions(yaml_data)
+        if contradictions:
+            for site_idx, gid, msg in contradictions:
+                _record_or_raise_oscillation(
+                    "building_archetype.ratio_window_to_wall",
+                    msg,
+                    "wwr_wall_window_cleanup",
+                    errors,
+                    site_index=site_idx,
+                    site_gridid=gid,
+                )
+            return thaw_copy(yaml_data), []
+
     if all(getattr(item, "patches", ()) for item in suggestions):
         patches: List[ConfigPatch] = [
             patch for item in suggestions for patch in item.patches
@@ -1328,6 +1345,10 @@ def apply_science_suggestions(
     if not matched:
         return thaw_copy(yaml_data), []
     matched_patches = [patch for adj in matched for patch in adj.patches]
+    conflicts = detect_patch_conflicts(matched_patches, target=yaml_data)
+    if conflicts:
+        _record_or_raise_patch_conflicts(conflicts, errors)
+        return thaw_copy(yaml_data), []
     try:
         copied = thaw_copy(yaml_data)
         apply_patches_in_place(copied, matched_patches)
@@ -1903,6 +1924,36 @@ def run_science_check(
                 model_year,
                 errors=adjustment_errors,
             )
+            if (
+                adjustments
+                and not adjustment_errors
+                and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
+            ):
+                post_ctx = ValidationContext(
+                    yaml_data=science_checked_data,
+                    start_date=start_date,
+                    model_year=model_year,
+                    effective_fixes=science_fixes,
+                    profile=mode,
+                )
+                post_results, eval_records = RulesRegistry(
+                    context=post_ctx
+                ).run_validation_with_records(profile=mode)
+                pre_fix_infos = [
+                    r for r in rule_results if r.status == "INFO"
+                ]
+                post_info_keys = {
+                    (r.parameter, r.site_index, r.message)
+                    for r in post_results
+                    if r.status == "INFO"
+                }
+                preserved_infos = [
+                    r
+                    for r in pre_fix_infos
+                    if (r.parameter, r.site_index, r.message) not in post_info_keys
+                ]
+                validation_results = bound_notes + preserved_infos + post_results
+                critical_errors = [r for r in validation_results if r.status == "ERROR"]
         elif science_fixes == "suggest":
             suggestions = collect_science_suggestions(
                 uptodate_data, start_date, model_year, errors=adjustment_errors

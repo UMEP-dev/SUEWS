@@ -54,6 +54,8 @@ _OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
     "ohm_coef",
     "ohm_threshsw",
     "ohm_threshwd",
+    "ohm_threshold_summer_winter",
+    "ohm_threshold_wet_dry",
 })
 _SNOW_SURFACE_FIELDS: frozenset[str] = frozenset({
     "snowpacklimit",
@@ -174,7 +176,7 @@ def _check_surface_parameters(
     "land_cover",
     category="LAND_COVER",
     blocking_class="invariant",
-    fix="unique",
+    fix="none",
     physics=False,
     destructive=False,
     reads=("model.physics", "sites.properties.land_cover", "sites.properties.vertical_layers"),
@@ -279,6 +281,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                                 f"auto-normalised on {sum_check.max_surface}.sfr"
                             ),
                             code=sum_check.violation.code,
+                            verdict="auto_fix",
                         )
                     )
                 else:
@@ -292,6 +295,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             message=sum_check.violation.message,
                             suggested_value=sum_check.violation.suggested_value,
                             code=sum_check.violation.code,
+                            verdict="auto_fix",
                         )
                     )
             elif sum_check.band == "error" and sum_check.violation is not None:

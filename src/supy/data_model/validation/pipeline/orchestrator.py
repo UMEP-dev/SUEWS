@@ -848,6 +848,7 @@ def run_abc_pipeline(
     forcing: str = "on",
     science_fixes: str = "suggest",
     progress: Callable[[str], None] | None = None,
+    prepend_issues: Sequence[Issue] | None = None,
     _preloaded_user_data=_PHASE_A_MISSING,
 ) -> ABCPipelineResult:
     """Run ABC once in private staging, then publish the complete output set.
@@ -863,6 +864,7 @@ def run_abc_pipeline(
         forcing=forcing,
         science_fixes=science_fixes,
         progress=progress,
+        prepend_issues=prepend_issues,
         _preloaded_user_data=_preloaded_user_data,
     )
 

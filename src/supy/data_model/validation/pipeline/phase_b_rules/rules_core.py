@@ -344,11 +344,14 @@ def build_rule_dependency_graph(
     catalogue: Mapping[str, RuleMetadata],
     rule_ids: Sequence[str] | None = None,
 ) -> dict[str, tuple[str, ...]]:
-    """Build explicit + read-after-write dependency edges for *catalogue*.
+    """Build explicit + read-after-write execution dependency edges for *catalogue*.
 
     Rule ``B`` depends on rule ``A`` when:
     - ``A`` is listed in ``B.depends_on``, OR
-    - ``A.writes`` overlaps ``B.reads`` (for ``A != B``).
+    - ``A.writes`` overlaps ``B.reads`` (for ``A != B``) and ``B`` is not already
+      an explicit prerequisite (direct or transitive ``depends_on`` ancestor) of
+      ``A`` (those reverse edges belong to post-fix rechecking, see
+      :func:`build_recheck_dependency_graph`).
     """
     selected = (
         [rid for rid in rule_ids if rid in catalogue]
@@ -356,6 +359,37 @@ def build_rule_dependency_graph(
         else list(catalogue.keys())
     )
     selected_set = set(selected)
+
+    # Precompute transitive explicit depends_on ancestors so post-fix recheck
+    # feedback edges never form cycles with execution dependencies.
+    explicit_ancestors: dict[str, set[str]] = {}
+
+    def _ancestors_of(rid: str) -> set[str]:
+        if rid in explicit_ancestors:
+            return explicit_ancestors[rid]
+        visited: set[str] = set()
+        stack = [
+            dep
+            for dep in catalogue[rid].depends_on
+            if dep in selected_set and dep != rid
+        ]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(
+                dep
+                for dep in catalogue[cur].depends_on
+                if dep in selected_set and dep != cur and dep not in visited
+            )
+        explicit_ancestors[rid] = visited
+        return visited
+
+    for rid in selected:
+        _ancestors_of(rid)
+
+    _PHASE_RANK = {"A": 0, "B": 1, "C": 2}
     graph: dict[str, tuple[str, ...]] = {}
     for rid in selected:
         meta = catalogue[rid]
@@ -366,11 +400,35 @@ def build_rule_dependency_graph(
                 deps.append(dep)
                 seen.add(dep)
         if meta.reads:
+            reader_phase_rank = _PHASE_RANK.get(meta.phase, 1)
             for other_id in selected:
                 if other_id == rid or other_id in seen:
                     continue
+                if rid in explicit_ancestors[other_id]:
+                    continue
                 other_meta = catalogue[other_id]
                 if not other_meta.writes:
+                    continue
+                writer_phase_rank = _PHASE_RANK.get(other_meta.phase, 1)
+                # Never create backward cross-phase edges (e.g. Phase B fix -> Phase A check).
+                if writer_phase_rank > reader_phase_rank:
+                    continue
+                # Within the same phase, a post-check fix planner (one with
+                # explicit check prerequisites) feeds into recheck rather than
+                # preceding pure read-only check rules in initial execution order.
+                if (
+                    writer_phase_rank == reader_phase_rank
+                    and other_meta.depends_on
+                    and not meta.writes
+                ):
+                    continue
+                # Avoid inferring a mutual cycle when both rules write into the
+                # other's reads (those are independent planners sharing a subtree).
+                if meta.writes and any(
+                    _field_paths_overlap(w_path, r_path)
+                    for w_path in meta.writes
+                    for r_path in other_meta.reads
+                ):
                     continue
                 if any(
                     _field_paths_overlap(w_path, r_path)
@@ -381,6 +439,41 @@ def build_rule_dependency_graph(
                     seen.add(other_id)
         graph[rid] = tuple(deps)
     return graph
+
+
+def build_recheck_dependency_graph(
+    catalogue: Mapping[str, RuleMetadata],
+    rule_ids: Sequence[str] | None = None,
+) -> dict[str, tuple[str, ...]]:
+    """Map each writing rule to the rules whose ``reads`` overlap its ``writes``.
+
+    Used after applying fixes to determine which validation rules must be
+    re-evaluated without introducing feedback cycles into execution ordering.
+    """
+    selected = (
+        [rid for rid in rule_ids if rid in catalogue]
+        if rule_ids is not None
+        else list(catalogue.keys())
+    )
+    rechecks: dict[str, tuple[str, ...]] = {}
+    for writer_id in selected:
+        writer_meta = catalogue[writer_id]
+        if not writer_meta.writes:
+            continue
+        impacted = tuple(
+            reader_id
+            for reader_id in selected
+            if reader_id != writer_id
+            and catalogue[reader_id].reads
+            and any(
+                _field_paths_overlap(w_path, r_path)
+                for w_path in writer_meta.writes
+                for r_path in catalogue[reader_id].reads
+            )
+        )
+        if impacted:
+            rechecks[writer_id] = impacted
+    return rechecks
 
 
 def resolve_rule_execution_order(
@@ -580,7 +673,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("sites.properties.land_cover", "sites.initial_states"),
         writes=("sites.initial_states",),
         depends_on=("land_cover",),
-        when_description="active non-water surfaces with missing or over-capacity soilstore_id",
+        when_description="active non-water surfaces with missing or over-capacity soilstore",
         level="config_runnable",
     ),
     "hot_cold_run_switch": RuleMetadata(
@@ -1028,14 +1121,21 @@ class RulesRegistry:
                 continue
 
             rule_outputs: list[ValidationResult] = []
+            rule_blocks_profile = meta.blocks(active_profile)
             try:
                 for result in rule_fn(context):
                     if result.rule_id is None:
                         result.rule_id = rule_id
+                    # Canonical blocking policy controls actual blocking across
+                    # records, issues, and reports (Decision 37): an ERROR
+                    # emitted by a rule whose blocking_class does not block in
+                    # active_profile (e.g. experimental_feature in dev) is
+                    # downgraded to WARNING so PhaseReport/ValidationReport agree.
+                    if result.status == "ERROR" and not rule_blocks_profile:
+                        result.status = "WARNING"
+                        result.severity = "WARNING"
                     if result.verdict is None and result.status not in {"PASS"}:
-                        issue_blocks = result.status == "ERROR" and meta.blocks(
-                            active_profile
-                        )
+                        issue_blocks = result.status == "ERROR" and rule_blocks_profile
                         result.verdict = compute_rule_verdict(
                             status="completed",
                             has_issue=True,
@@ -1068,15 +1168,31 @@ class RulesRegistry:
             non_pass = [r for r in rule_outputs if r.status != "PASS"]
             has_blocking = any(
                 r.status == "ERROR" for r in non_pass
-            ) and meta.blocks(active_profile)
-            rec_verdict = compute_rule_verdict(
-                status="completed",
-                has_issue=bool(non_pass),
-                fix=meta.fix,
-                physics=meta.physics,
-                destructive=meta.destructive,
-                blocks=has_blocking,
-            )
+            ) and rule_blocks_profile
+            _VERDICT_PRIORITY = {
+                "incomplete": 6,
+                "needs_input": 5,
+                "choose": 4,
+                "suggest": 3,
+                "auto_fix": 2,
+                "notice": 1,
+            }
+            explicit_verdicts = [
+                r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
+            ]
+            if explicit_verdicts:
+                rec_verdict = max(
+                    explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+                )
+            else:
+                rec_verdict = compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(non_pass),
+                    fix=meta.fix,
+                    physics=meta.physics,
+                    destructive=meta.destructive,
+                    blocks=has_blocking,
+                )
             evaluation_records.append(
                 RuleEvaluationRecord(
                     rule_id=rule_id,

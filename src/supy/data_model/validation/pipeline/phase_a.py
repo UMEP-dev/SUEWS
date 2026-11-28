@@ -902,7 +902,16 @@ _BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
         "theta_bio_co2",
     }
 )
-_OHM_SURFACE_FIELDS = frozenset({"ohm_coef", "ohm_threshsw", "ohm_threshwd"})
+_OHM_SURFACE_FIELDS = frozenset(
+    {
+        "ohm_coef",
+        "ohm_threshsw",
+        "ohm_threshwd",
+        "ohm_threshold_summer_winter",
+        "ohm_threshold_wet_dry",
+    }
+)
+_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
 _SITE_INDEX_RE = re.compile(r"^sites\[(\d+)\](?:\.|$)")
 
 
@@ -993,8 +1002,12 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
             return not ctx["vl_active"]
         if field_name == "snow" and ctx["snow_code"] == 0:
             return True
-        if field_name == "snow_profile_24hr" and ctx["snow_code"] is not None and ctx["snow_code"] != 2:
-            return True
+        if field_name == "snow_profile_24hr":
+            if ctx["snow_code"] == 0:
+                return True
+            lc = _site_land_cover_for_path(full_path, ctx)
+            if lc is not None and not site_non_water_active(lc):
+                return True
         if field_name == "building_archetype" and ctx["stebbs_code"] == 0:
             return True
         if field_name == "stebbs" and ".properties." in full_path:
@@ -1025,7 +1038,7 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
         if ".land_cover." in full_path:
             if field_name == "soil_field_capacity" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
                 return True
-            if field_name == "snowpacklimit" and ctx["snow_code"] == 0:
+            if field_name in _SNOW_SURFACE_FIELDS and ctx["snow_code"] == 0:
                 return True
             if field_name in _OHM_SURFACE_FIELDS and not ctx["ohm_active"]:
                 return True

@@ -124,9 +124,9 @@ _CO2_BLOCK_QF_FIELDS_1_TO_6: frozenset[str] = frozenset({
     "emission_heat_metabolism_min",
     "emission_heat_metabolism_max",
     "profile_human_activity_24hr",
-    # Legacy aliases
-    "min_qf_metab",
-    "max_qf_metab",
+    # Supported legacy aliases in CO2PARAMS_RENAMES
+    "minqfmetab",
+    "maxqfmetab",
     "humactivity_24hr",
 })
 _CO2_BLOCK_QF_FIELDS_4_TO_6: frozenset[str] = frozenset({
@@ -1563,11 +1563,12 @@ def plan_setpointmethod_patches(
 def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan physics-changing SoilstoreState initialisation patches (consent-gated).
 
-    For active non-water surfaces (``sfr > 0``) whose ``soilstorecap`` is a
+    For active non-water surfaces (``sfr > 0``) whose soil-store capacity
+    (canonical ``soil_store_capacity`` or legacy ``soilstorecap``) is a
     positive finite number:
-    - If ``initial_states.<surface>.soilstore_id`` is explicitly ``None`` or
-      negative, proposes ``0.5 * soilstorecap`` (half capacity).
-    - If ``soilstore_id > soilstorecap``, proposes clamping to ``soilstorecap``.
+    - If ``initial_states.<surface>.soilstore`` (or legacy ``soilstore_id``) is
+      explicitly ``None`` or negative, proposes ``0.5 * capacity``.
+    - If ``soilstore > capacity``, proposes clamping to ``capacity``.
     """
     plan = PatchPlan()
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
@@ -1594,9 +1595,16 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             sfr = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
             if sfr is None or sfr <= 0:
                 continue
-            if "soilstore_id" not in surf_state:
+            if "soilstore" in surf_state:
+                state_key = "soilstore"
+            elif "soilstore_id" in surf_state:
+                state_key = "soilstore_id"
+            else:
                 continue
-            cap_raw = get_ref_or_bare(surf_props, "soilstorecap")
+            if "soil_store_capacity" in surf_props:
+                cap_raw = get_ref_or_bare(surf_props, "soil_store_capacity")
+            else:
+                cap_raw = get_ref_or_bare(surf_props, "soilstorecap")
             if (
                 cap_raw is None
                 or isinstance(cap_raw, bool)
@@ -1606,12 +1614,12 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             ):
                 continue
             cap = float(cap_raw)
-            cur_raw = get_ref_or_bare(surf_state, "soilstore_id")
+            cur_raw = get_ref_or_bare(surf_state, state_key)
             if cur_raw is None:
                 target_val = round(0.5 * cap, 6)
                 reason = (
-                    f"Initialise null soilstore_id on {surface_type} to "
-                    f"50% of soilstorecap ({cap:g} mm)"
+                    f"Initialise null {state_key} on {surface_type} to "
+                    f"50% of soil_store_capacity ({cap:g} mm)"
                 )
             elif (
                 not isinstance(cur_raw, bool)
@@ -1622,14 +1630,14 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                 if cur_f < 0.0:
                     target_val = round(0.5 * cap, 6)
                     reason = (
-                        f"Replace negative soilstore_id ({cur_f:g}) on {surface_type} "
-                        f"with 50% of soilstorecap ({cap:g} mm)"
+                        f"Replace negative {state_key} ({cur_f:g}) on {surface_type} "
+                        f"with 50% of soil_store_capacity ({cap:g} mm)"
                     )
                 elif cur_f > cap:
                     target_val = cap
                     reason = (
-                        f"Clamp soilstore_id ({cur_f:g}) on {surface_type} to "
-                        f"soilstorecap ({cap:g} mm)"
+                        f"Clamp {state_key} ({cur_f:g}) on {surface_type} to "
+                        f"soil_store_capacity ({cap:g} mm)"
                     )
                 else:
                     continue
@@ -1638,7 +1646,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
 
             plan.patches.append(
                 ConfigPatch(
-                    path=f"sites[{site_idx}].initial_states.{surface_type}.soilstore_id",
+                    path=f"sites[{site_idx}].initial_states.{surface_type}.{state_key}",
                     action="set",
                     new_value=target_val,
                     old_value=cur_raw,
@@ -1648,7 +1656,7 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             )
             plan.record(
                 PlannedAdjustment(
-                    parameter=f"initial_states.{surface_type}.soilstore_id",
+                    parameter=f"initial_states.{surface_type}.{state_key}",
                     site_index=site_idx,
                     site_gridid=gid,
                     old_value=str(cur_raw),

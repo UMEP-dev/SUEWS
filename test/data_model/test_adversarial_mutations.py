@@ -1466,6 +1466,10 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("sites[0].properties.land_cover.paved.snowpack_limit", ("wrapped_null",)),
         ("sites[0].properties.snow.ohm_coef.winter_wet.a1", ("omit",)),
         ("sites[0].properties.snow.ohm_threshold_summer_winter", ("bare_null",)),
+        (
+            "sites[0].properties.snow.snow_profile_24hr.working_day.1",
+            ("bare_null",),
+        ),
         ("model.control.output.groups[0]", ("omit",)),
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_co2_point_source",
@@ -1513,6 +1517,10 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         # Active irrigation (including h_maintain ponding), DayProfile, LAI-power gaps (#2101) and #2156 output.dir control
         ("sites[0].properties.irrigation.h_maintain", ("omit",)),
         ("sites[0].properties.irrigation.internalwateruse_h", ("omit",)),
+        (
+            "sites[0].properties.irrigation.wuprofa_24hr.working_day.1",
+            ("bare_null",),
+        ),
         ("sites[0].properties.land_cover.grass.irrigation_fraction", ("bare_null",)),
         (
             "sites[0].properties.anthropogenic_emissions.heat.qf_a.working_day",
@@ -2260,7 +2268,7 @@ def test_cross_path_rejection_attribution_negative_controls() -> None:
             "bare_null",
         ),
         (
-            base_data,
+            spartacus_data,
             "sites[0].properties.vertical_layers.veg_frac[0]",
             "sites[0].properties.vertical_layers.veg_frac[2]",
             "bare_null",
@@ -2309,8 +2317,8 @@ def test_cross_path_rejection_attribution_negative_controls() -> None:
     # ACT / ASSERT 3: legitimate array-level length diagnostics on `omit` and the
     # documented DLS group validator remain accepted.
     for anchor_doc, target_path, mut_kind in (
-        (base_data, "sites[0].properties.vertical_layers.building_frac[2]", "omit"),
-        (base_data, "sites[0].initial_states.paved.temperature[3]", "omit"),
+        (spartacus_data, "sites[0].properties.vertical_layers.building_frac[2]", "omit"),
+        (spartacus_data, "sites[0].initial_states.paved.temperature[3]", "omit"),
         (
             build_anchor_dict("irrigation_and_dls"),
             "sites[0].properties.anthropogenic_emissions.startdls",

@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextvars import ContextVar
 from enum import Enum, StrEnum
 import inspect
 import math
@@ -15,6 +16,7 @@ from pydantic import (
     SerializationInfo,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 import yaml
@@ -46,18 +48,24 @@ from .type import (
     FlexibleRefValue,
     Reference,
     RefValue,
+    _EHC_ACTIVE_CONTEXT,
+    _EHC_IMPLICIT_CONTEXT,
+    _OHM_ACTIVE_CONTEXT,
     _STEBBS_ACTIVE_CONTEXT,
     _SchemeActiveGuard,
     _WeakConfigRef,
     df_from_col_items,
     df_from_cols,
     is_bool_scalar_or_wrapped,
+    is_ohm_active_for_storage_heat,
     merge_df_state_col_items,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
     reject_null_value,
+    resolve_ehc_coupling_code,
     resolve_stebbs_enabled_bool,
     resolve_stebbs_method_code,
+    resolve_storage_heat_code,
     serialise_relaxed_ref_value,
 )
 
@@ -1203,6 +1211,11 @@ REQUIRED_STEBBS_SWITCHES: tuple[str, ...] = (
 )
 
 
+_MODEL_PHYSICS_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
+    "_MODEL_PHYSICS_INACTIVE_STASH", default=None
+)
+
+
 class ModelPhysics(DataModelBase):
     """
     Model physics configuration options.
@@ -1210,9 +1223,189 @@ class ModelPhysics(DataModelBase):
 
     model_config = ConfigDict(title="Physics Methods", validate_assignment=True)
 
+    _EHC_IMPLICIT_FIELDS: ClassVar[tuple[str, ...]] = (
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+    )
+    _EHC_ALL_FIELDS: ClassVar[tuple[str, ...]] = (
+        "ehc_surface_coupling",
+        *_EHC_IMPLICIT_FIELDS,
+    )
+    _SCHEME_GATED_PHYSICS_FIELDS: ClassVar[tuple[str, ...]] = (
+        "ohm_inc_qf",
+        *_EHC_ALL_FIELDS,
+    )
+
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+    _ohm_validation_active: bool = PrivateAttr(default=True)
+    _ehc_validation_active: bool = PrivateAttr(default=True)
+    _ehc_implicit_validation_active: bool = PrivateAttr(default=True)
+
+    def _is_ohm_validation_active(self) -> bool:
+        """Return True when ``ohm_inc_qf`` is strictly validated."""
+        return is_ohm_active_for_storage_heat(resolve_storage_heat_code(self))
+
+    def _is_ehc_validation_active(self) -> bool:
+        """Return True when ``ehc_surface_coupling`` is strictly validated."""
+        sh_code = resolve_storage_heat_code(self)
+        return sh_code is None or sh_code == 5
+
+    def _is_ehc_implicit_validation_active(self) -> bool:
+        """Return True when implicit-EHC-only controls/resistances are strictly validated."""
+        sh_code = resolve_storage_heat_code(self)
+        if sh_code is not None and sh_code != 5:
+            return False
+        coupling = resolve_ehc_coupling_code(self)
+        return coupling is None or coupling != 0
+
+    def _is_physics_field_active(self, field_name: str) -> bool:
+        if field_name == "ohm_inc_qf":
+            return self._is_ohm_validation_active()
+        if field_name == "ehc_surface_coupling":
+            return self._is_ehc_validation_active()
+        if field_name in type(self)._EHC_IMPLICIT_FIELDS:
+            return self._is_ehc_implicit_validation_active()
+        return True
+
+    def _make_physics_field_guard(self, field_name: str) -> _SchemeActiveGuard:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if field_name == "ohm_inc_qf":
+            return _SchemeActiveGuard(
+                "ohm",
+                active=self._is_ohm_validation_active(),
+                config=parent_cfg,
+                owner=self,
+            )
+        if field_name == "ehc_surface_coupling":
+            return _SchemeActiveGuard(
+                "ehc",
+                active=self._is_ehc_validation_active(),
+                config=parent_cfg,
+                owner=self,
+            )
+        return _SchemeActiveGuard(
+            "ehc_implicit",
+            active=self._is_ehc_implicit_validation_active(),
+            config=parent_cfg,
+            owner=self,
+        )
+
+    def _sync_physics_validation_state(
+        self,
+        *,
+        ohm_active: bool | None = None,
+        ehc_active: bool | None = None,
+        ehc_implicit_active: bool | None = None,
+        config: Any | None = None,
+    ) -> None:
+        """Synchronise cached OHM/EHC activation state, owner weakref, and RefValue guards."""
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        if ohm_active is not None:
+            object.__setattr__(self, "_ohm_validation_active", ohm_active)
+        if ehc_active is not None:
+            object.__setattr__(self, "_ehc_validation_active", ehc_active)
+        if ehc_implicit_active is not None:
+            object.__setattr__(
+                self, "_ehc_implicit_validation_active", ehc_implicit_active
+            )
+        for field_name in type(self)._SCHEME_GATED_PHYSICS_FIELDS:
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                expected_kind = type(self)._non_optional_ref_fields.get(
+                    field_name, "value"
+                )
+                current._bind_non_optional(
+                    field_name,
+                    expected_kind,
+                    guard=self._make_physics_field_guard(field_name),
+                )
+
+    @classmethod
+    def _is_valid_active_physics_field(cls, field_name: str, value: Any) -> bool:
+        """Return True iff *value* satisfies strict active validation for *field_name*."""
+        if value is None:
+            return False
+        if isinstance(value, RefValue) and value.value is None:
+            return False
+        if (
+            isinstance(value, Mapping)
+            and "value" in value
+            and value["value"] is None
+        ):
+            return False
+        # Detach RefValue wrappers before probing standalone validation so
+        # inherited RefValue binding never strips the live wrapper's scheme guard.
+        probe_value = (
+            {"value": value.value, "ref": value.ref}
+            if isinstance(value, RefValue)
+            else value
+        )
+        tok_ohm = _OHM_ACTIVE_CONTEXT.set(None)
+        tok_ehc = _EHC_ACTIVE_CONTEXT.set(None)
+        tok_imp = _EHC_IMPLICIT_CONTEXT.set(None)
+        try:
+            cls.model_validate({field_name: probe_value})
+            return True
+        except ValueError:
+            return False
+        finally:
+            _EHC_IMPLICIT_CONTEXT.reset(tok_imp)
+            _EHC_ACTIVE_CONTEXT.reset(tok_ehc)
+            _OHM_ACTIVE_CONTEXT.reset(tok_ohm)
+
+    @classmethod
+    def _normalise_inactive_physics_field(
+        cls, field_name: str, value: Any
+    ) -> tuple[bool, Any]:
+        """Normalise an inactive OHM/EHC physics field without enforcing active bounds."""
+        if field_name == "control_ehc_initial_profile":
+            # Boolean values are natively valid for this control flag.
+            if isinstance(value, bool):
+                return (True, value)
+            if isinstance(value, RefValue) and isinstance(value.value, bool):
+                return (True, RefValue[bool](value=value.value, ref=value.ref))
+            if (
+                isinstance(value, Mapping)
+                and "value" in value
+                and set(value.keys()) <= {"value", "ref"}
+                and isinstance(value["value"], bool)
+            ):
+                ref_raw = value.get("ref")
+                if ref_raw is not None and not isinstance(
+                    ref_raw, (Mapping, Reference)
+                ):
+                    return (False, value)
+                ref_obj = (
+                    Reference.model_validate(ref_raw, extra="forbid")
+                    if isinstance(ref_raw, Mapping)
+                    else ref_raw
+                )
+                return (True, RefValue[bool](value=value["value"], ref=ref_obj))
+            return normalise_inactive_stebbs_scalar(
+                value, allow_null=True, allow_string=True, int_preferred=False
+            )
+        if is_bool_scalar_or_wrapped(value):
+            raise ValueError(
+                f"model.physics.{field_name} cannot be a boolean, got {value!r}"
+            )
+        return normalise_inactive_stebbs_scalar(
+            value,
+            allow_null=True,
+            allow_string=True,
+            int_preferred=(
+                field_name
+                in ("ohm_inc_qf", "ehc_surface_coupling", "control_ehc_stability")
+            ),
+        )
+
     @model_validator(mode="before")
     @classmethod
     def _rename_physics_fields(cls, values):
+        _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         if isinstance(values, dict):
             values = fold_public_physics_key_aliases(values, cls.__name__)
             # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
@@ -1233,7 +1426,59 @@ class ModelPhysics(DataModelBase):
             # subsumes the dev12 `outer_cap_fraction`/`rcmethod` -> `capacitance`
             # Column D rename by relocating it to `stebbs.capacitance`.
             values = fold_stebbs_physics(values, cls.__name__)
+
+            # Relax inactive OHM/EHC fields inside SUEWSConfig without adding
+            # a wrapper stack frame above fold_stebbs_physics (preserving
+            # stacklevel=4 deprecation warning attribution).
+            ohm_ctx = _OHM_ACTIVE_CONTEXT.get()
+            ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
+            ehc_imp_ctx = _EHC_IMPLICIT_CONTEXT.get()
+            if ohm_ctx is False or ehc_ctx is False or ehc_imp_ctx is False:
+                inactive_fields: set[str] = set()
+                if ohm_ctx is False:
+                    inactive_fields.add("ohm_inc_qf")
+                if ehc_ctx is False:
+                    inactive_fields.update(cls._EHC_ALL_FIELDS)
+                elif ehc_imp_ctx is False:
+                    inactive_fields.update(cls._EHC_IMPLICIT_FIELDS)
+                stashed: dict[str, Any] = {}
+                stripped: dict[str, Any] = {}
+                for key, val in values.items():
+                    if key in inactive_fields:
+                        if cls._is_valid_active_physics_field(key, val):
+                            stripped[key] = val
+                            continue
+                        ok, normalised = cls._normalise_inactive_physics_field(key, val)
+                        if ok:
+                            stashed[key] = normalised
+                            continue
+                    stripped[key] = val
+                if stashed:
+                    _MODEL_PHYSICS_INACTIVE_STASH.set(stashed)
+                    values = stripped
         return values
+
+    @model_validator(mode="after")
+    def _restore_inactive_scheme_switches(self) -> "ModelPhysics":
+        """Restore stashed inactive OHM/EHC values and sync live activation flags."""
+        stashed = _MODEL_PHYSICS_INACTIVE_STASH.get()
+        if stashed:
+            _MODEL_PHYSICS_INACTIVE_STASH.set(None)
+            for field_name, norm_val in stashed.items():
+                object.__setattr__(self, field_name, norm_val)
+                self.model_fields_set.add(field_name)
+        ohm_ctx = _OHM_ACTIVE_CONTEXT.get()
+        ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
+        ehc_imp_ctx = _EHC_IMPLICIT_CONTEXT.get()
+        if ohm_ctx is not None or ehc_ctx is not None or ehc_imp_ctx is not None:
+            self._sync_physics_validation_state(
+                ohm_active=(True if ohm_ctx is None else bool(ohm_ctx)),
+                ehc_active=(True if ehc_ctx is None else bool(ehc_ctx)),
+                ehc_implicit_active=(
+                    True if ehc_imp_ctx is None else bool(ehc_imp_ctx)
+                ),
+            )
+        return self
 
     @field_validator(*MODEL_PHYSICS_ENUM_FIELDS, mode="before")
     @classmethod
@@ -1445,6 +1690,127 @@ class ModelPhysics(DataModelBase):
         if not np.isfinite(inner):
             raise ValueError("EHC indoor surface resistance must be finite")
         return value
+
+    @field_serializer(
+        "ohm_inc_qf",
+        "ehc_surface_coupling",
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+        mode="wrap",
+    )
+    def _serialise_scheme_gated_physics_field(
+        self, value: Any, handler: Any, info: SerializationInfo
+    ) -> Any:
+        field_name = info.field_name
+        if field_name == "control_ehc_initial_profile":
+            if isinstance(value, bool) or (
+                isinstance(value, RefValue) and isinstance(value.value, bool)
+            ):
+                return handler(value)
+            return serialise_relaxed_ref_value(
+                value, handler, info, expected_scalar_types=(bool,)
+            )
+        expected_map: dict[str, tuple[type, ...]] = {
+            "ohm_inc_qf": (OhmIncQf,),
+            "ehc_surface_coupling": (EHCSurfaceCoupling,),
+            "control_ehc_stability": (EHCStabilityControl,),
+            "resistance_ehc_indoor_roof": (int, float),
+            "resistance_ehc_indoor_wall": (int, float),
+        }
+        return serialise_relaxed_ref_value(
+            value, handler, info, expected_scalar_types=expected_map[field_name]
+        )
+
+    @model_serializer(mode="wrap")
+    def _serialise_model_physics(
+        self, handler: Any, info: SerializationInfo
+    ) -> Any:
+        """Omit inactive relaxed/null OHM and EHC fields on engine export (``round_trip=False``)."""
+        dumped = handler(self)
+        if info.round_trip or not isinstance(dumped, dict):
+            return dumped
+        for field_name in type(self)._SCHEME_GATED_PHYSICS_FIELDS:
+            if field_name not in dumped or self._is_physics_field_active(field_name):
+                continue
+            raw = getattr(self, field_name, None)
+            if not type(self)._is_valid_active_physics_field(field_name, raw):
+                dumped.pop(field_name, None)
+        return dumped
+
+    def _refresh_physics_validation_state(self) -> None:
+        """Recompute cached OHM/EHC activation flags from current selector fields."""
+        sh_code = resolve_storage_heat_code(self)
+        coupling = resolve_ehc_coupling_code(self)
+        self._sync_physics_validation_state(
+            ohm_active=is_ohm_active_for_storage_heat(sh_code),
+            ehc_active=(sh_code is None or sh_code == 5),
+            ehc_implicit_active=(
+                (sh_code is None or sh_code == 5)
+                and (coupling is None or coupling != 0)
+            ),
+        )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name in type(self)._SCHEME_GATED_PHYSICS_FIELDS:
+            if not self._is_physics_field_active(name):
+                if not type(self)._is_valid_active_physics_field(name, value):
+                    ok, normalised = type(self)._normalise_inactive_physics_field(
+                        name, value
+                    )
+                    if ok:
+                        if isinstance(normalised, RefValue):
+                            expected_kind = type(self)._non_optional_ref_fields.get(
+                                name, "value"
+                            )
+                            normalised._bind_non_optional(
+                                name,
+                                expected_kind,
+                                guard=self._make_physics_field_guard(name),
+                            )
+                        object.__setattr__(self, name, normalised)
+                        self.model_fields_set.add(name)
+                        if name == "ehc_surface_coupling":
+                            self._refresh_physics_validation_state()
+                        return
+            super().__setattr__(name, value)
+            bound = getattr(self, name, None)
+            if isinstance(bound, RefValue):
+                expected_kind = type(self)._non_optional_ref_fields.get(name, "value")
+                bound._bind_non_optional(
+                    name, expected_kind, guard=self._make_physics_field_guard(name)
+                )
+            if name == "ehc_surface_coupling":
+                self._refresh_physics_validation_state()
+            return
+        super().__setattr__(name, value)
+        if name == "storage_heat":
+            self._refresh_physics_validation_state()
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        """Skip non-null RefValue enforcement on inactive OHM/EHC physics fields."""
+        non_opt = type(self)._non_optional_ref_fields
+        for field_name in type(self).model_fields:
+            val = getattr(self, field_name, None)
+            field_path = f"{_path}.{field_name}" if _path else field_name
+            if (
+                field_name in type(self)._SCHEME_GATED_PHYSICS_FIELDS
+                and not self._is_physics_field_active(field_name)
+            ):
+                continue
+            expected_kind = non_opt.get(field_name)
+            if expected_kind is not None:
+                if val is None or (isinstance(val, RefValue) and val.value is None):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
+                elif (
+                    isinstance(val, dict)
+                    and "value" in val
+                    and val["value"] is None
+                ):
+                    reject_null_value(None, field_path, expected_kind=expected_kind)
+            if isinstance(val, DataModelBase):
+                val.validate_non_null_ref_values(field_path)
     roughness_length_momentum: FlexibleRefValue(MomentumRoughnessMethod) = Field(
         default=MomentumRoughnessMethod.VARIABLE,
         description=_enum_description(MomentumRoughnessMethod),
@@ -1618,13 +1984,30 @@ class ModelPhysics(DataModelBase):
         for field_name, col_name in self._FIELD_COL_PAIRS:
             value = getattr(self, field_name)
             val = value.value if isinstance(value, RefValue) else value
-            cols[(col_name, "0")] = int(val)
+            if (
+                field_name in type(self)._SCHEME_GATED_PHYSICS_FIELDS
+                and not self._is_physics_field_active(field_name)
+            ):
+                if (
+                    val is None
+                    or isinstance(val, str)
+                    or (isinstance(val, float) and not val.is_integer())
+                ):
+                    cols[(col_name, "0")] = val
+                else:
+                    cols[(col_name, "0")] = int(val)
+            else:
+                cols[(col_name, "0")] = int(val)
 
         for field_name in ("resistance_ehc_indoor_roof", "resistance_ehc_indoor_wall"):
             value = getattr(self, field_name)
-            cols[(field_name, "0")] = float(
-                value.value if isinstance(value, RefValue) else value
-            )
+            val = value.value if isinstance(value, RefValue) else value
+            if not self._is_ehc_implicit_validation_active() and (
+                val is None or isinstance(val, str)
+            ):
+                cols[(field_name, "0")] = val
+            else:
+                cols[(field_name, "0")] = float(val)
 
         direct_fraction = self.sw_dn_direct_frac
         direct_fraction = (
@@ -1738,11 +2121,61 @@ class ModelPhysics(DataModelBase):
             "resistance_ehc_indoor_wall": (("resistance_ehc_indoor_wall",), 0.13),
         }
 
+        def _coerce_df_inactive_scalar(raw: Any, *, is_float: bool = False) -> Any:
+            if isinstance(raw, np.generic):
+                raw = raw.item()
+            if raw is None or (
+                isinstance(raw, numbers.Real)
+                and not isinstance(raw, bool)
+                and math.isnan(float(raw))
+            ):
+                return None
+            if pd.isna(raw):
+                return None
+            if isinstance(raw, str):
+                return RefValue(raw)
+            if is_float:
+                return RefValue(float(raw))
+            if (
+                isinstance(raw, numbers.Real)
+                and not isinstance(raw, bool)
+                and math.isfinite(float(raw))
+                and float(raw).is_integer()
+            ):
+                return RefValue(int(raw))
+            return RefValue(raw)
+
+        # Read storage_heat first so inactive OHM/EHC columns reconstruct cleanly.
+        try:
+            sh_val = int(df.loc[grid_id, ("storageheatmethod", "0")])
+        except KeyError:
+            raise ValueError("Missing attribute 'storageheatmethod' in the DataFrame")
+        ohm_active_df = is_ohm_active_for_storage_heat(sh_val)
+        ehc_active_df = sh_val == 5
+
+        ehc_coupling_raw = (
+            df.loc[grid_id, ("ehc_surface_coupling", "0")]
+            if ("ehc_surface_coupling", "0") in df.columns
+            else int(EHCSurfaceCoupling.IMPLICIT)
+        )
+        ehc_coupling_code = (
+            resolve_ehc_coupling_code({"ehc_surface_coupling": ehc_coupling_raw})
+            if ehc_active_df
+            else None
+        )
+        ehc_implicit_df = ehc_active_df and (
+            ehc_coupling_code is None or ehc_coupling_code != 0
+        )
+
         for col_name, field_name in required_attrs:
             try:
-                properties[field_name] = RefValue(int(df.loc[grid_id, (col_name, "0")]))
+                raw_val = df.loc[grid_id, (col_name, "0")]
             except KeyError:
                 raise ValueError(f"Missing attribute '{col_name}' in the DataFrame")
+            if field_name == "ohm_inc_qf" and not ohm_active_df:
+                properties[field_name] = _coerce_df_inactive_scalar(raw_val)
+            else:
+                properties[field_name] = RefValue(int(raw_val))
 
         # Optional new attributes
         for (
@@ -1751,9 +2184,20 @@ class ModelPhysics(DataModelBase):
         ), default_enum in optional_new_attrs_with_defaults.items():
             try:
                 value = df.loc[grid_id, (col_name, "0")]
-                properties[field_name] = RefValue(int(value))
             except KeyError:
                 properties[field_name] = RefValue(int(default_enum))
+                continue
+            is_inactive_ehc = (
+                field_name == "ehc_surface_coupling" and not ehc_active_df
+            ) or (
+                field_name
+                in ("control_ehc_stability", "control_ehc_initial_profile")
+                and not ehc_implicit_df
+            )
+            if is_inactive_ehc:
+                properties[field_name] = _coerce_df_inactive_scalar(value)
+            else:
+                properties[field_name] = RefValue(int(value))
 
         for field_name, (
             col_names,
@@ -1762,7 +2206,17 @@ class ModelPhysics(DataModelBase):
             for col_name in col_names:
                 col = (col_name, "0")
                 if col in df.columns:
-                    properties[field_name] = RefValue(float(df.loc[grid_id, col]))
+                    raw_val = df.loc[grid_id, col]
+                    if (
+                        field_name
+                        in ("resistance_ehc_indoor_roof", "resistance_ehc_indoor_wall")
+                        and not ehc_implicit_df
+                    ):
+                        properties[field_name] = _coerce_df_inactive_scalar(
+                            raw_val, is_float=True
+                        )
+                    else:
+                        properties[field_name] = RefValue(float(raw_val))
                     break
             else:
                 properties[field_name] = RefValue(default_value)
@@ -1860,7 +2314,15 @@ class ModelPhysics(DataModelBase):
                 )
         properties["stebbs"] = StebbsPhysics(**stebbs_props)
 
-        return cls(**properties)
+        tok_ohm = _OHM_ACTIVE_CONTEXT.set(ohm_active_df)
+        tok_ehc = _EHC_ACTIVE_CONTEXT.set(ehc_active_df)
+        tok_imp = _EHC_IMPLICIT_CONTEXT.set(ehc_implicit_df)
+        try:
+            return cls(**properties)
+        finally:
+            _EHC_IMPLICIT_CONTEXT.reset(tok_imp)
+            _EHC_ACTIVE_CONTEXT.reset(tok_ehc)
+            _OHM_ACTIVE_CONTEXT.reset(tok_ohm)
 
 
 class OutputFormat(Enum):

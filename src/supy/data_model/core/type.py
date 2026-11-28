@@ -9,6 +9,7 @@ from typing import (
     Callable,
     ClassVar,
     Generic,
+    List,
     Literal,
     Optional,
     TypeVar,
@@ -660,6 +661,9 @@ def init_df_state(grid_id: int) -> pd.DataFrame:
 _SNOW_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_SNOW_ACTIVE_CONTEXT", default=None
 )
+_SNOW_PROFILE_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_SNOW_PROFILE_ACTIVE_CONTEXT", default=None
+)
 _SOIL_OBSERVED_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_SOIL_OBSERVED_CONTEXT", default=None
 )
@@ -672,6 +676,36 @@ _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
 _STEBBS_SHARED_ACTIVE_FIELDS: ContextVar[frozenset[str]] = ContextVar(
     "_STEBBS_SHARED_ACTIVE_FIELDS", default=frozenset()
 )
+_EHC_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_EHC_ACTIVE_CONTEXT", default=None
+)
+_EHC_IMPLICIT_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_EHC_IMPLICIT_CONTEXT", default=None
+)
+_OHM_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_OHM_ACTIVE_CONTEXT", default=None
+)
+_SPARTACUS_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_SPARTACUS_ACTIVE_CONTEXT", default=None
+)
+_VERTICAL_LAYERS_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_VERTICAL_LAYERS_ACTIVE_CONTEXT", default=None
+)
+_EMISSIONS_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_EMISSIONS_ACTIVE_CONTEXT", default=None
+)
+_ROUGHNESS_IN_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_ROUGHNESS_IN_ACTIVE_CONTEXT", default=None
+)
+_NARP_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_NARP_ACTIVE_CONTEXT", default=None
+)
+_LAMBDA_C_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_LAMBDA_C_ACTIVE_CONTEXT", default=None
+)
+_RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
+    "_RSL_METHOD_CONTEXT", default=None
+)
 
 _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
     {
@@ -683,18 +717,194 @@ _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
 _DYOHM_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset({"temperature_air_annual_mean"})
 _STORAGE_HEAT_NAME_CODES: dict[str, int] = {
     "none": 0,
+    "observed": 0,
     "ohm": 1,
-    "observed": 2,
+    "ohm_without_qf": 1,
     "anohm": 3,
+    "s17": 3,
     "estm": 4,
+    "o05": 4,
     "ehc": 5,
     "dyohm": 6,
+    "l25": 6,
     "stebbs": 7,
     "dyohm_building": 8,
     "dyohm_buildings": 8,
     "dyohm_bldg": 8,
     "dyohm_bldgs": 8,
 }
+
+
+def resolve_physics_option_code(field_name: str, value: Any) -> int | None:
+    """Resolve a raw ``model.physics.<field_name>`` selector to its integer code.
+
+    Delegates orthogonal/family/readable-name normalisation to
+    ``physics_orthogonal`` and ``physics_families`` so every public YAML
+    spelling resolves identically without duplicating code tables. Returns
+    ``None`` when *value* is null, boolean, non-integer, or malformed.
+    """
+    if value is None:
+        return None
+    from .physics_families import coerce_nested_to_flat
+    from .physics_orthogonal import (
+        coerce_orthogonal_to_flat,
+        fold_storage_heat_ohm_inc_qf,
+    )
+
+    candidate: Any = value
+    if field_name == "storage_heat" and isinstance(candidate, Mapping):
+        try:
+            folded = fold_storage_heat_ohm_inc_qf(
+                {"storage_heat": dict(candidate)}, "ModelPhysics"
+            )
+            candidate = folded.get("storage_heat", candidate)
+        except ValueError:
+            return None
+
+    try:
+        candidate = coerce_orthogonal_to_flat(field_name, candidate)
+        candidate = coerce_nested_to_flat(field_name, candidate)
+    except (ValueError, TypeError):
+        return None
+
+    raw = _unwrap_selector_raw(candidate)
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, (int, float)):
+        try:
+            fval = float(raw)
+        except OverflowError:
+            return None
+        if math.isfinite(fval) and fval.is_integer():
+            return int(fval)
+        return None
+    if isinstance(raw, str):
+        text = raw.strip()
+        try:
+            fval = float(text)
+        except ValueError:
+            return None
+        if math.isfinite(fval) and fval.is_integer():
+            return int(fval)
+    return None
+
+
+def _extract_physics_raw_field(
+    physics: Any, canonical: str, aliases: tuple[str, ...] = ()
+) -> tuple[bool, Any]:
+    """Read a physics selector from a ``ModelPhysics`` instance or raw mapping."""
+    if physics is None:
+        return (False, None)
+    if isinstance(physics, Mapping):
+        for key in (canonical, *aliases):
+            if key in physics:
+                return (True, physics[key])
+        return (False, None)
+    if hasattr(physics, canonical):
+        return (True, getattr(physics, canonical))
+    return (False, None)
+
+
+def resolve_storage_heat_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.storage_heat`` to its integer code; ``1`` when omitted."""
+    found, raw = _extract_physics_raw_field(
+        physics, "storage_heat", ("storageheatmethod", "storage_heat_method")
+    )
+    if not found:
+        return 1
+    return resolve_physics_option_code("storage_heat", raw)
+
+
+def resolve_ehc_coupling_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.ehc_surface_coupling`` to 0/1; ``1`` (implicit) when omitted."""
+    found, raw = _extract_physics_raw_field(physics, "ehc_surface_coupling")
+    if not found:
+        return 1
+    unwrapped = _unwrap_selector_raw(raw)
+    if isinstance(unwrapped, bool):
+        return int(unwrapped)
+    code = resolve_physics_option_code("ehc_surface_coupling", raw)
+    return code if code in (0, 1) else None
+
+
+def resolve_net_radiation_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.net_radiation`` to its integer code; ``3`` when omitted."""
+    found, raw = _extract_physics_raw_field(
+        physics, "net_radiation", ("netradiationmethod", "net_radiation_method")
+    )
+    if not found:
+        return 3
+    return resolve_physics_option_code("net_radiation", raw)
+
+
+def resolve_emissions_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.emissions`` to its integer code; ``2`` when omitted."""
+    found, raw = _extract_physics_raw_field(
+        physics, "emissions", ("emissionsmethod", "emissions_method")
+    )
+    if not found:
+        return 2
+    return resolve_physics_option_code("emissions", raw)
+
+
+def resolve_roughness_mom_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.roughness_length_momentum`` to its integer code; ``2`` when omitted."""
+    found, raw = _extract_physics_raw_field(
+        physics,
+        "roughness_length_momentum",
+        ("roughlenmommethod", "roughlen_mom_method", "roughness_length_mom"),
+    )
+    if not found:
+        return 2
+    return resolve_physics_option_code("roughness_length_momentum", raw)
+
+
+def resolve_rsl_code(physics: Any) -> int | None:
+    """Resolve ``model.physics.roughness_sublayer`` to its integer code; ``2`` when omitted."""
+    found, raw = _extract_physics_raw_field(
+        physics,
+        "roughness_sublayer",
+        ("rslmethod", "rsl_method"),
+    )
+    if not found:
+        return 2
+    return resolve_physics_option_code("roughness_sublayer", raw)
+
+
+def is_ohm_active_for_storage_heat(sh_code: int | None) -> bool:
+    """Return True when ``ohm_inc_qf`` is consumed (all codes except 0=Observed, 5=EHC)."""
+    return sh_code is None or sh_code not in (0, 5)
+
+
+def is_spartacus_active_for_net_radiation(nrad_code: int | None) -> bool:
+    """Return True when SPARTACUS is active (``net_radiation > 1000`` or unresolved)."""
+    return nrad_code is None or nrad_code > 1000
+
+
+def is_vertical_layers_active(sh_code: int | None, nrad_code: int | None) -> bool:
+    """Return True when ``vertical_layers`` is consumed (EHC, SPARTACUS, or unresolved)."""
+    if sh_code is None or nrad_code is None:
+        return True
+    return sh_code == 5 or nrad_code > 1000
+
+
+def is_roughness_in_active(mom_code: int | None, rsl_code: int | None) -> bool:
+    """Return True when ``z0m_in``/``zdm_in`` are consumed (``mom == 1`` or ``rsl != 1``)."""
+    if mom_code is None or rsl_code is None:
+        return True
+    return mom_code == 1 or rsl_code != 1
+
+
+def is_lambda_c_active(sh_code: int | None) -> bool:
+    """Return True when ``lambda_c`` is consumed (``storage_heat in {6, 8}`` or unresolved)."""
+    return sh_code is None or sh_code in (6, 8)
+
+
+def is_biogenic_co2_active(em_code: int | None) -> bool:
+    """Return True when biogenic CO2 is active (codes 11..16, 21..26, 31..36, 41..46)."""
+    if em_code is None:
+        return True
+    return (em_code // 10) in (1, 2, 3, 4) and (em_code % 10) in (1, 2, 3, 4, 5, 6)
 
 
 def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
@@ -711,77 +921,11 @@ def resolve_stebbs_shared_temp_fields(physics: Any) -> frozenset[str]:
     if physics is None:
         return frozenset()
 
-    raw_sh: Any = None
-    found_sh = False
-    raw_ehc_coupling: Any = None
-    found_coupling = False
-    if isinstance(physics, Mapping):
-        for key in ("storage_heat", "storageheatmethod"):
-            if key in physics:
-                raw_sh = physics[key]
-                found_sh = True
-                break
-        if "ehc_surface_coupling" in physics:
-            raw_ehc_coupling = physics["ehc_surface_coupling"]
-            found_coupling = True
-    else:
-        raw_sh = getattr(physics, "storage_heat", None)
-        found_sh = raw_sh is not None
-        raw_ehc_coupling = getattr(physics, "ehc_surface_coupling", None)
-        found_coupling = raw_ehc_coupling is not None
-
-    if not found_sh:
-        return frozenset()
-
-    sh_code: int | None = None
-    unwrapped_sh = _unwrap_selector_raw(raw_sh)
-    if isinstance(unwrapped_sh, Mapping):
-        if "ohm" in unwrapped_sh:
-            sh_code = 1
-        elif "ehc" in unwrapped_sh:
-            sh_code = 5
-    elif isinstance(unwrapped_sh, bool):
-        sh_code = None
-    elif isinstance(unwrapped_sh, (int, float)):
-        try:
-            fval = float(unwrapped_sh)
-        except OverflowError:
-            fval = math.nan
-        if math.isfinite(fval) and fval.is_integer():
-            sh_code = int(fval)
-    elif isinstance(unwrapped_sh, str):
-        text = unwrapped_sh.strip().lower()
-        if text in _STORAGE_HEAT_NAME_CODES:
-            sh_code = _STORAGE_HEAT_NAME_CODES[text]
-        else:
-            try:
-                fval = float(text)
-            except ValueError:
-                fval = math.nan
-            if math.isfinite(fval) and fval.is_integer():
-                sh_code = int(fval)
-
+    sh_code = resolve_storage_heat_code(physics)
     if sh_code == 5:
-        if not found_coupling or raw_ehc_coupling is None:
-            return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
-        unwrapped_c = _unwrap_selector_raw(raw_ehc_coupling)
-        if unwrapped_c is None:
-            return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
-        if isinstance(unwrapped_c, bool):
-            return frozenset() if unwrapped_c is False else _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
-        if isinstance(unwrapped_c, (int, float)):
-            try:
-                fval = float(unwrapped_c)
-            except OverflowError:
-                return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
-            if math.isfinite(fval) and fval == 0.0:
-                return frozenset()
-            return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
-        if isinstance(unwrapped_c, str):
-            text = unwrapped_c.strip().lower()
-            if text in ("0", "explicit"):
-                return frozenset()
-            return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
+        coupling_code = resolve_ehc_coupling_code(physics)
+        if coupling_code == 0:
+            return frozenset()
         return _EHC_IMPLICIT_STEBBS_TEMP_FIELDS
 
     if sh_code in (6, 7):
@@ -1100,6 +1244,225 @@ def normalise_inactive_float_value(
     )
 
 
+def _coerce_inactive_int_scalar(
+    inner: Any, *, allow_null: bool
+) -> tuple[bool, Any]:
+    """Coerce a bare scalar inside an inactive int field without enforcing active bounds."""
+    if isinstance(inner, np.generic):
+        inner = inner.item()
+    if inner is None:
+        return (True, None) if allow_null else (False, inner)
+    if isinstance(inner, bool):
+        return (False, inner)
+    if isinstance(inner, int):
+        return (True, inner)
+    if isinstance(inner, float):
+        if math.isfinite(inner) and inner.is_integer():
+            return (True, int(inner))
+        return (False, inner)
+    return (False, inner)
+
+
+def normalise_inactive_int_value(
+    raw: Any,
+    *,
+    allow_null: bool = True,
+) -> tuple[bool, Any]:
+    """Normalise an inactive ``FlexibleRefValue(int)`` input without enforcing active bounds.
+
+    Rejects booleans, non-finite floats, fractional floats, strings, and
+    containers so native BR-02 integer type contracts stay enforced.
+    """
+    if isinstance(raw, np.generic):
+        raw = raw.item()
+
+    if isinstance(raw, RefValue):
+        ok, inner = _coerce_inactive_int_scalar(raw.value, allow_null=allow_null)
+        if not ok:
+            return (False, raw)
+        rv = (
+            RefValue[int].model_construct(value=None, ref=raw.ref)
+            if inner is None
+            else RefValue[int](value=inner, ref=raw.ref)
+        )
+        return (True, rv)
+
+    if isinstance(raw, Mapping) and "value" in raw and set(raw.keys()) <= {"value", "ref"}:
+        ok, inner = _coerce_inactive_int_scalar(raw["value"], allow_null=allow_null)
+        ref_raw = raw.get("ref")
+        if not ok or (
+            ref_raw is not None and not isinstance(ref_raw, (Mapping, Reference))
+        ):
+            return (False, raw)
+        ref_obj = (
+            Reference.model_validate(ref_raw, extra="forbid")
+            if isinstance(ref_raw, Mapping)
+            else ref_raw
+        )
+        rv = (
+            RefValue[int].model_construct(value=None, ref=ref_obj)
+            if inner is None
+            else RefValue[int](value=inner, ref=ref_obj)
+        )
+        return (True, rv)
+
+    return _coerce_inactive_int_scalar(raw, allow_null=allow_null)
+
+
+def _coerce_inactive_float_list(
+    inner: Any, *, allow_null: bool, allow_null_items: bool
+) -> tuple[bool, Any]:
+    """Coerce a bare list inside an inactive ``FlexibleRefValue(List[float])`` field."""
+    if inner is None:
+        return (True, None) if allow_null else (False, inner)
+    if not isinstance(inner, list):
+        return (False, inner)
+    out: list[float | None] = []
+    for item in inner:
+        if isinstance(item, np.generic):
+            item = item.item()
+        if item is None:
+            if not allow_null_items:
+                return (False, inner)
+            out.append(None)
+            continue
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            return (False, inner)
+        try:
+            fval = float(item)
+        except OverflowError:
+            return (False, inner)
+        if not math.isfinite(fval):
+            return (False, inner)
+        out.append(fval)
+    return (True, out)
+
+
+def normalise_inactive_float_list_value(
+    raw: Any,
+    *,
+    allow_null: bool = True,
+    allow_null_items: bool = True,
+) -> tuple[bool, Any]:
+    """Normalise an inactive ``FlexibleRefValue(List[float])`` without active length checks."""
+    if isinstance(raw, RefValue):
+        ok, inner = _coerce_inactive_float_list(
+            raw.value, allow_null=allow_null, allow_null_items=allow_null_items
+        )
+        if not ok:
+            return (False, raw)
+        if isinstance(inner, list) and not any(x is None for x in inner):
+            rv = RefValue[List[float]](value=inner, ref=raw.ref)
+        else:
+            rv = RefValue[List[float]].model_construct(value=inner, ref=raw.ref)
+        return (True, rv)
+
+    if isinstance(raw, Mapping) and "value" in raw and set(raw.keys()) <= {"value", "ref"}:
+        ok, inner = _coerce_inactive_float_list(
+            raw["value"], allow_null=allow_null, allow_null_items=allow_null_items
+        )
+        ref_raw = raw.get("ref")
+        if not ok or (
+            ref_raw is not None and not isinstance(ref_raw, (Mapping, Reference))
+        ):
+            return (False, raw)
+        ref_obj = (
+            Reference.model_validate(ref_raw, extra="forbid")
+            if isinstance(ref_raw, Mapping)
+            else ref_raw
+        )
+        if isinstance(inner, list) and not any(x is None for x in inner):
+            rv = RefValue[List[float]](value=inner, ref=ref_obj)
+        else:
+            rv = RefValue[List[float]].model_construct(value=inner, ref=ref_obj)
+        return (True, rv)
+
+    return _coerce_inactive_float_list(
+        raw, allow_null=allow_null, allow_null_items=allow_null_items
+    )
+
+
+def _extract_sfr_map(land_cover: Any) -> dict[str, float] | None:
+    """Extract resolved ``sfr`` floats for the seven land-cover surfaces, or ``None`` if unresolved."""
+    if land_cover is None:
+        return None
+    sfr_map: dict[str, float] = {}
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"):
+        if isinstance(land_cover, Mapping):
+            surf_obj = land_cover.get(surf)
+            if surf_obj is None:
+                # Omitted surface falls back to Pydantic default sfr = 1/7 (> 0).
+                sfr_map[surf] = 1.0 / 7.0
+                continue
+            raw_sfr = surf_obj.get("sfr", 1.0 / 7.0) if isinstance(surf_obj, Mapping) else getattr(surf_obj, "sfr", 1.0 / 7.0)
+        else:
+            surf_obj = getattr(land_cover, surf, None)
+            if surf_obj is None:
+                return None
+            raw_sfr = getattr(surf_obj, "sfr", None)
+        val = _unwrap_selector_raw(raw_sfr)
+        if not is_finite_real_number(val):
+            return None
+        sfr_map[surf] = float(val)
+    return sfr_map
+
+
+def is_narp_trans_site_active(net_radiation_code: int | None) -> bool:
+    """Return True only when Fortran NARP reads ``narp_trans_site``.
+
+    ``suews_phys_narp.f95`` reads ``narp_trans_site`` only under
+    ``ldown_option == 4`` or ``5``, which no currently supported
+    ``NetRadiationMethod`` produces (matching ``yaml_config.rs``).
+    """
+    _ = net_radiation_code
+    return False
+
+
+def site_non_water_active(land_cover: Any) -> bool:
+    """Return True when any non-water surface has ``sfr > 0`` (or ``sfr`` unresolved)."""
+    sfr_map = _extract_sfr_map(land_cover)
+    if sfr_map is None:
+        return True
+    return any(
+        sfr_map[s] > 0.0 for s in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+    )
+
+
+def site_runoff_to_water_active(land_cover: Any) -> bool:
+    """Return True when non-water surfaces are active and ``water.sfr > float32(1e-7)``."""
+    sfr_map = _extract_sfr_map(land_cover)
+    if sfr_map is None:
+        return True
+    non_water = any(
+        sfr_map[s] > 0.0 for s in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
+    )
+    return non_water and sfr_map["water"] > float(np.float32(1e-7))
+
+
+def site_any_veg_active(land_cover: Any) -> bool:
+    """Return True when any vegetated surface has ``sfr > 0`` (or ``sfr`` unresolved)."""
+    sfr_map = _extract_sfr_map(land_cover)
+    if sfr_map is None:
+        return True
+    return any(sfr_map[s] > 0.0 for s in ("evetr", "dectr", "grass"))
+
+
+def site_rsl_may_run(rsl_code: int | None, land_cover: Any) -> bool:
+    """Return True when ``RSL_cal_prms`` can execute (exact Fortran/Rust f32 thresholds)."""
+    if rsl_code is None:
+        return True
+    if rsl_code == 1:
+        return True
+    if rsl_code != 2:
+        return False
+    sfr_map = _extract_sfr_map(land_cover)
+    if sfr_map is None:
+        return True
+    bldg = sfr_map["bldgs"]
+    pai_upper = bldg + sfr_map["evetr"] + sfr_map["dectr"]
+    return pai_upper > float(np.float32(0.1)) and bldg < float(np.float32(0.68))
+
+
 _NON_FINITE_STRINGS: frozenset[str] = frozenset(
     {"nan", "+nan", "-nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}
 )
@@ -1376,7 +1739,25 @@ class _SchemeActiveGuard:
 
     def __init__(
         self,
-        scheme: Literal["snow", "soil_obs", "stebbs"],
+        scheme: Literal[
+            "snow",
+            "soil_obs",
+            "stebbs",
+            "ehc",
+            "ehc_facet",
+            "ehc_implicit",
+            "ohm",
+            "spartacus",
+            "vertical_layers",
+            "emissions",
+            "roughness_in",
+            "narp",
+            "lambda_c",
+            "irrigation_modelled",
+            "pipe_capacity",
+            "runoff_to_water",
+            "rsl_may_run",
+        ],
         *,
         active: bool = True,
         config: Any | None = None,
@@ -1389,6 +1770,7 @@ class _SchemeActiveGuard:
 
     def __call__(self) -> bool:
         parent_cfg = self._config_ref.get()
+        owner = self._owner_ref.get()
         if parent_cfg is not None:
             model = getattr(parent_cfg, "model", None)
             physics = getattr(model, "physics", None) if model is not None else None
@@ -1399,13 +1781,87 @@ class _SchemeActiveGuard:
             if self._scheme == "stebbs":
                 code = resolve_stebbs_method_code(physics)
                 return code is None or code != 0
-            raw = getattr(physics, "soil_moisture", None) if physics is not None else None
-            code = resolve_soil_moisture_code(raw)
-            return code is None or code == 1
-        owner = self._owner_ref.get()
-        if owner is not None and self._scheme == "stebbs":
-            enabled_bool = resolve_stebbs_enabled_bool(getattr(owner, "enabled", None))
-            return enabled_bool is not False
+            if self._scheme == "soil_obs":
+                raw = getattr(physics, "soil_moisture", None) if physics is not None else None
+                code = resolve_soil_moisture_code(raw)
+                return code is None or code == 1
+            if self._scheme == "ehc":
+                sh_code = resolve_storage_heat_code(physics)
+                return sh_code is None or sh_code == 5
+            if self._scheme == "ehc_facet":
+                sh_code = resolve_storage_heat_code(physics)
+                ehc_on = sh_code is None or sh_code == 5
+                return ehc_on and is_spartacus_active_for_net_radiation(
+                    resolve_net_radiation_code(physics)
+                )
+            if self._scheme == "ehc_implicit":
+                sh_code = resolve_storage_heat_code(physics)
+                if sh_code is not None and sh_code != 5:
+                    return False
+                coupling = resolve_ehc_coupling_code(physics)
+                return coupling is None or coupling != 0
+            if self._scheme == "ohm":
+                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(physics))
+            if self._scheme == "spartacus":
+                return is_spartacus_active_for_net_radiation(
+                    resolve_net_radiation_code(physics)
+                )
+            if self._scheme == "vertical_layers":
+                return is_vertical_layers_active(
+                    resolve_storage_heat_code(physics),
+                    resolve_net_radiation_code(physics),
+                )
+            if self._scheme == "emissions":
+                em_code = resolve_emissions_code(physics)
+                return em_code is None or em_code != 0
+            if self._scheme == "roughness_in":
+                return is_roughness_in_active(
+                    resolve_roughness_mom_code(physics),
+                    resolve_rsl_code(physics),
+                )
+            if self._scheme == "narp":
+                return is_narp_trans_site_active(resolve_net_radiation_code(physics))
+            if self._scheme == "lambda_c":
+                return is_lambda_c_active(resolve_storage_heat_code(physics))
+            if self._scheme == "irrigation_modelled":
+                from ..validation.rules.hard_invariants import (
+                    is_modelled_irrigation_active,
+                )
+
+                water_use = (
+                    getattr(physics, "water_use", None) if physics is not None else None
+                )
+                return is_modelled_irrigation_active(water_use, owner)
+            if self._scheme == "pipe_capacity":
+                lc = getattr(owner, "land_cover", None) if owner is not None else None
+                return site_non_water_active(lc)
+            if self._scheme == "runoff_to_water":
+                lc = getattr(owner, "land_cover", None) if owner is not None else None
+                return site_runoff_to_water_active(lc)
+            if self._scheme == "rsl_may_run":
+                lc = getattr(owner, "land_cover", None) if owner is not None else None
+                return site_rsl_may_run(resolve_rsl_code(physics), lc)
+        if owner is not None:
+            if self._scheme == "stebbs":
+                enabled_bool = resolve_stebbs_enabled_bool(
+                    getattr(owner, "enabled", None)
+                )
+                return enabled_bool is not False
+            if self._scheme == "ohm":
+                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(owner))
+            if self._scheme == "ehc":
+                sh_code = resolve_storage_heat_code(owner)
+                return sh_code is None or sh_code == 5
+            if self._scheme == "ehc_implicit":
+                sh_code = resolve_storage_heat_code(owner)
+                if sh_code is not None and sh_code != 5:
+                    return False
+                coupling = resolve_ehc_coupling_code(owner)
+                return coupling is None or coupling != 0
+            if self._scheme == "pipe_capacity":
+                return site_non_water_active(getattr(owner, "land_cover", None))
+            if self._scheme == "runoff_to_water":
+                return site_runoff_to_water_active(getattr(owner, "land_cover", None))
         return self._fallback_active
 
     def __getstate__(self) -> tuple[str, bool]:

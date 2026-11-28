@@ -1171,22 +1171,109 @@
         "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.*.*",
         "sites[0].properties.anthropogenic_emissions.heat.popprof_24hr.*.*",
         "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.*.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.*.*",
-        "sites[0].properties.irrigation.wuprofa_24hr.*.*",
-        "sites[0].properties.irrigation.wuprofm_24hr.*.*",
-        "sites[0].properties.snow.snow_profile_24hr.*.*"
+        "sites[0].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.*.*"
       ],
       "mutations": {
         "bare_null": "null_or_empty"
       },
       "category": "active_gap",
-      "active_condition": "Active for 24-hour diurnal profiles; setting an hour slot to null passes validation and emits null into engine YAML.",
+      "active_condition": "Active for anthropogenic 24-hour diurnal profiles when emissions != 0; setting an hour slot to null passes validation and emits null into engine YAML.",
       "owner_issue": "#2309",
       "related_issues": [
         "#1991",
         "#2101"
       ],
       "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
+    },
+    {
+      "id": "hourly-profile-slot-bare-null-active-irrigation",
+      "anchors": [
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.irrigation.wuprofa_24hr.*.*",
+        "sites[0].properties.irrigation.wuprofm_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Active when modelled irrigation is enabled (water_use=0 with active daywat).",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#1991",
+        "#2101"
+      ],
+      "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
+    },
+    {
+      "id": "hourly-profile-slot-bare-null-inactive-irrigation",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.irrigation.wuprofa_24hr.*.*",
+        "sites[0].properties.irrigation.wuprofm_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when modelled irrigation is disabled (water_use=1 or all daywat=0); incomplete inactive profiles are omitted on engine export.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Inactive irrigation hourly profiles carrying null slots are omitted from engine YAML."
+    },
+    {
+      "id": "hourly-profile-slot-bare-null-active-snow",
+      "anchors": [
+        "snow_cold"
+      ],
+      "path_patterns": [
+        "sites[0].properties.snow.snow_profile_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Active when snow_use != 0 (snow_cold).",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#1991",
+        "#2101"
+      ],
+      "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
+    },
+    {
+      "id": "hourly-profile-slot-bare-null-inactive-snow",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.snow.snow_profile_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when snow_use == 0; incomplete inactive snow profiles are omitted on engine export.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Inactive snow hourly profiles carrying null slots are omitted from engine YAML."
     },
     {
       "id": "stebbs-144step-profile-slots-inactive",
@@ -1487,6 +1574,224 @@
         "#1991"
       ],
       "rationale": "Passing {value: null} to lai.{base_temperature, gdd_full, lai_max} raises an uncaught TypeError comparing float and NoneType wrapped as 'suspected schema drift' with no field path attribution."
+    },
+    {
+      "id": "ehc-initial-temperature-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].initial_states.*.temperature[*]",
+        "sites[0].initial_states.roofs[*].temperature[*]",
+        "sites[0].initial_states.walls[*].temperature[*]"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when storage_heat != 5 (EHC disabled); strictly enforced on spartacus_ehc_stebbs.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Initial conduction-profile temperatures are only consumed by EHC (storage_heat=5); inactive 5-element lists with null elements are relaxed and omitted/nulled from engine YAML while wrong-length lists stay rejected."
+    },
+    {
+      "id": "narp-trans-site-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.narp_trans_site"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive across all supported net_radiation methods: Fortran suews_phys_narp.f95 only reads narp_trans_site under ldown_option == 4 or 5, which RadMethod does not emit (matching yaml_config.rs).",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "narp_trans_site is unconsumed by supported net_radiation methods and accepts explicit null while still rejecting malformed or non-finite values."
+    },
+    {
+      "id": "irrigation-faut-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.irrigation.faut"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when modelled irrigation is off (water_use=1 or all daywat=0); strictly enforced on irrigation_and_dls.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Automatic irrigation fraction faut is only read when modelled irrigation runs."
+    },
+    {
+      "id": "lambda-c-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.lambda_c"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when storage_heat is not building DyOHM (6 or 8); strictly enforced on observed_and_dyohm.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Building-aspect-ratio lambda_c is only consumed by DyOHM building methods 6 and 8."
+    },
+    {
+      "id": "spartacus-params-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.spartacus.*"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when net_radiation <= 1000 (SPARTACUS disabled); strictly enforced on spartacus_ehc_stebbs.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "SPARTACUS radiation parameters are not consumed when SPARTACUS is inactive."
+    },
+    {
+      "id": "vertical-layers-scalars-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.vertical_layers.nlayer",
+        "sites[0].properties.vertical_layers.ndepth",
+        "sites[0].properties.vertical_layers.roofs[*].alb",
+        "sites[0].properties.vertical_layers.roofs[*].emis",
+        "sites[0].properties.vertical_layers.roofs[*].state_limit",
+        "sites[0].properties.vertical_layers.roofs[*].wet_threshold",
+        "sites[0].properties.vertical_layers.roofs[*].roof_albedo_dir_mult_fact",
+        "sites[0].properties.vertical_layers.walls[*].alb",
+        "sites[0].properties.vertical_layers.walls[*].emis",
+        "sites[0].properties.vertical_layers.walls[*].state_limit",
+        "sites[0].properties.vertical_layers.walls[*].wet_threshold",
+        "sites[0].properties.vertical_layers.walls[*].wall_specular_frac"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when neither EHC (storage_heat=5) nor SPARTACUS (net_radiation > 1000) is active; strictly enforced on spartacus_ehc_stebbs.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Vertical-layer dimensions and SPARTACUS facet scalars are relaxed when neither EHC nor SPARTACUS is active."
+    },
+    {
+      "id": "vertical-layers-arrays-bare-null-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.vertical_layers.height[*]",
+        "sites[0].properties.vertical_layers.building_frac[*]",
+        "sites[0].properties.vertical_layers.building_scale[*]",
+        "sites[0].properties.vertical_layers.veg_frac[*]",
+        "sites[0].properties.vertical_layers.veg_scale[*]",
+        "sites[0].properties.vertical_layers.veg_ext[*]"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when neither EHC (storage_heat=5) nor SPARTACUS (net_radiation > 1000) is active; strictly enforced on spartacus_ehc_stebbs.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Vertical-layer geometry and vegetation arrays with null elements are relaxed and omitted from engine YAML when inactive; wrapped_null inside float lists stays rejected."
+    },
+    {
+      "id": "vertical-layers-geometry-omit-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.vertical_layers.height[*]",
+        "sites[0].properties.vertical_layers.building_frac[*]",
+        "sites[0].properties.vertical_layers.building_scale[*]"
+      ],
+      "mutations": {
+        "omit": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when neither EHC nor SPARTACUS is active; strictly enforced on spartacus_ehc_stebbs.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "Vertical-layer geometry arrays are not length-checked when neither EHC nor SPARTACUS is active."
     },
     {
       "id": "profile-slots-wrapped-null-unattributed-typeerror",

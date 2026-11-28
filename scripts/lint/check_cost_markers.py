@@ -1096,6 +1096,49 @@ def classify(
     return Finding("slow-without-reason", test, wanted or "no cost marker")
 
 
+def _safe_repr(value: object, max_len: int = 80) -> str:
+    """Return a bounded printable ASCII representation without raising."""
+    if (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and value.bit_length() > 256
+    ):
+        return f"<int (~{value.bit_length()} bits)>"
+    try:
+        text = repr(value)
+    except Exception:
+        text = f"<{type(value).__name__}>"
+    text = _sanitise_diagnostic(text)
+    if len(text) > max_len:
+        return text[: max_len - 3] + "..."
+    return text
+
+
+def _for_call_diagnostics(tests: list[TestCost], phase: str) -> list[TestCost]:
+    """Ensure call-phase diagnostics only fall back to ``cpu_seconds`` when ``phase == 'call'``."""
+    if phase == "call":
+        return tests
+    return [
+        TestCost(
+            node_id=t.node_id,
+            markers=t.markers,
+            cpu_seconds=t.cpu_seconds,
+            wall_seconds=t.wall_seconds,
+            source=t.source,
+            outcome=t.outcome,
+            marker_reasons=t.marker_reasons,
+            axis=t.axis,
+            call_cpu_seconds=(
+                t.call_cpu_seconds if t.call_cpu_seconds is not None else math.nan
+            ),
+            call_wall_seconds=(
+                t.call_wall_seconds if t.call_wall_seconds is not None else math.nan
+            ),
+        )
+        for t in tests
+    ]
+
+
 def _coerce_advisory_float(
     raw: float | str | None,
     *,
@@ -1115,13 +1158,15 @@ def _coerce_advisory_float(
         value = float(raw)
     except (TypeError, ValueError, OverflowError):
         advisory_errors.append(
-            f"invalid {name} {raw!r} (expected a finite number)"
+            f"invalid {name} {_safe_repr(raw)} (expected a finite number)"
         )
         return fallback
     bound_ok = value >= 0.0 if allow_zero else value > 0.0
     if not math.isfinite(value) or not bound_ok:
         bound_desc = "finite and non-negative" if allow_zero else "finite and positive"
-        advisory_errors.append(f"invalid {name} {raw!r} (must be {bound_desc})")
+        advisory_errors.append(
+            f"invalid {name} {_safe_repr(raw)} (must be {bound_desc})"
+        )
         return fallback
     return value
 
@@ -1201,22 +1246,30 @@ def check_costs(
         if finding is not None:
             report.findings.append(finding)
 
+    call_raw_tests = _for_call_diagnostics(raw_tests, phase)
+    call_raw_baseline = (
+        None if raw_baseline is None else _for_call_diagnostics(raw_baseline, phase)
+    )
     try:
-        report.axis_summary = summarise_axis_cpu(raw_tests)
+        report.axis_summary = summarise_axis_cpu(call_raw_tests)
     except (ValueError, TypeError, OverflowError) as exc:
         report.advisory_errors.append(f"axis summary unavailable: {exc}")
     try:
-        call_measured = [t for t in largest_call_per_node(raw_tests) if t.measured]
+        call_measured = [
+            t for t in largest_call_per_node(call_raw_tests) if t.measured
+        ]
         report.explosion_warnings = detect_parametrize_explosions(
             call_measured, threshold_seconds=safe_explosion
         )
     except (ValueError, TypeError, OverflowError) as exc:
-        report.advisory_errors.append(f"parametrisation explosion check unavailable: {exc}")
-    if raw_baseline is not None or safe_budget is not None:
+        report.advisory_errors.append(
+            f"parametrisation explosion check unavailable: {exc}"
+        )
+    if call_raw_baseline is not None or safe_budget is not None:
         try:
             report.budget_delta = compute_budget_delta(
-                raw_tests,
-                baseline_tests=raw_baseline,
+                call_raw_tests,
+                baseline_tests=call_raw_baseline,
                 budget_seconds=safe_budget,
             )
         except (ValueError, TypeError, OverflowError) as exc:
@@ -1270,9 +1323,75 @@ def _is_known_cli_option(token: str) -> bool:
     return bool(sep) and head in _KNOWN_CLI_OPTIONS
 
 
-def _normalise_advisory_flag_argv(argv: list[str]) -> list[str]:
-    """Attach negative/special advisory values with ``=`` so argparse stays warn-only."""
+_LEGACY_VALUE_OPTIONS: frozenset[str] = frozenset({
+    "--medium-seconds",
+    "--slow-seconds",
+    "--band",
+    "--phase",
+    "--markdown",
+    "--test-file",
+    "--json",
+    "--require-axis",
+})
+
+
+def _consume_advisory_flag(
+    argv: list[str],
+    idx: int,
+    normalised: list[str],
+    parse_advisory_errors: list[str],
+) -> tuple[int, bool] | None:
+    """Handle one advisory CLI option at ``argv[idx]`` or return ``None`` if non-advisory."""
+    token = argv[idx]
+    nxt = argv[idx + 1] if idx + 1 < len(argv) else None
+    result: tuple[int, bool] | None = None
+    if token == "--parametrize-budget-seconds":
+        if nxt is None or _is_known_cli_option(nxt):
+            parse_advisory_errors.append(
+                "missing value for --parametrize-budget-seconds"
+            )
+            result = (idx + 1, False)
+        else:
+            normalised.append(f"{token}={nxt}")
+            result = (idx + 2, False)
+    elif token == "--baseline-metrics=":
+        parse_advisory_errors.append("empty value for --baseline-metrics")
+        result = (idx + 1, True)
+    elif token == "--baseline-metrics":
+        if nxt is None or _is_known_cli_option(nxt):
+            parse_advisory_errors.append("missing value for --baseline-metrics")
+            result = (idx + 1, True)
+        elif not nxt:
+            parse_advisory_errors.append("empty value for --baseline-metrics")
+            result = (idx + 2, True)
+        else:
+            normalised.append(f"{token}={nxt}")
+            result = (idx + 2, False)
+    elif (
+        token == "--budget-warn"
+        and nxt is not None
+        and nxt.startswith("-")
+        and not nxt.startswith("--")
+        and nxt != "-h"
+    ):
+        normalised.append(f"{token}={nxt}")
+        result = (idx + 2, False)
+    return result
+
+
+def _normalise_advisory_flag_argv(
+    argv: list[str],
+) -> tuple[list[str], list[str], bool]:
+    """Normalise advisory CLI flags so malformed advisory options stay warn-only.
+
+    Returns ``(normalised_argv, parse_advisory_errors, baseline_arg_invalid)``.
+    Missing or empty advisory option values are converted into advisory errors
+    rather than letting ``argparse`` exit with status 2, while preserving
+    standard fatal parsing for all legacy options.
+    """
     normalised: list[str] = []
+    parse_advisory_errors: list[str] = []
+    baseline_arg_invalid = False
     idx = 0
     end_of_options = False
     while idx < len(argv):
@@ -1286,21 +1405,18 @@ def _normalise_advisory_flag_argv(argv: list[str]) -> list[str]:
             normalised.append(token)
             idx += 1
             continue
-        if token == "--parametrize-budget-seconds" and idx + 1 < len(argv):
-            nxt = argv[idx + 1]
-            if not _is_known_cli_option(nxt):
-                normalised.append(f"{token}={nxt}")
-                idx += 2
-                continue
-        if token == "--budget-warn" and idx + 1 < len(argv):
-            nxt = argv[idx + 1]
-            if nxt.startswith("-") and not nxt.startswith("--") and nxt != "-h":
-                normalised.append(f"{token}={nxt}")
-                idx += 2
-                continue
+        if token in _LEGACY_VALUE_OPTIONS:
+            normalised.extend(argv[idx : idx + 2])
+            idx += 2
+            continue
+        handled = _consume_advisory_flag(argv, idx, normalised, parse_advisory_errors)
+        if handled is not None:
+            idx, bad_baseline = handled
+            baseline_arg_invalid = baseline_arg_invalid or bad_baseline
+            continue
         normalised.append(token)
         idx += 1
-    return normalised
+    return normalised, parse_advisory_errors, baseline_arg_invalid
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -1408,24 +1524,34 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         ),
     )
     raw_argv = sys.argv[1:] if argv is None else list(argv)
-    return parser.parse_args(_normalise_advisory_flag_argv(raw_argv))
+    normalised_argv, parse_advisory_errors, baseline_arg_invalid = (
+        _normalise_advisory_flag_argv(raw_argv)
+    )
+    args = parser.parse_args(normalised_argv)
+    args.parse_advisory_errors = parse_advisory_errors
+    args.baseline_arg_invalid = baseline_arg_invalid
+    return args
 
 
 def _validate_baseline_input_paths(baseline_paths: list[Path]) -> str | None:
-    """Reject missing paths, malformed JSON, or explicitly named non-metrics baseline files."""
+    """Reject missing paths, malformed JSON, or explicit paths without metrics records."""
     for raw_path in baseline_paths:
         if not raw_path.exists():
             return f"baseline metrics path not found: {raw_path.as_posix()}"
-        is_explicit_file = raw_path.is_file()
+        has_metrics_records = False
         for file_path in iter_artefact_paths([raw_path]):
             try:
                 payload = json.loads(file_path.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, ValueError, RecursionError) as exc:
                 return f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}"
-            if is_explicit_file and _pytest_payload(payload, file_path) is None:
-                return (
-                    f"baseline metrics file {file_path.name} has no per-test records"
-                )
+            metrics = _pytest_payload(payload, file_path)
+            if metrics is not None and metrics["tests"]:
+                has_metrics_records = True
+        if not has_metrics_records:
+            return (
+                f"baseline metrics path {raw_path.name or raw_path.as_posix()} "
+                "has no per-test records"
+            )
     return None
 
 
@@ -1467,6 +1593,34 @@ def _load_optional_baseline_tests(
     return baseline_tests, None
 
 
+def _resolve_baseline_and_budget_args(
+    args: argparse.Namespace,
+) -> tuple[list[TestCost] | None, str | None, list[str]]:
+    """Load optional baseline metrics and isolate advisory CLI parse/baseline errors."""
+    extra_advisory_errors: list[str] = list(getattr(args, "parse_advisory_errors", ()))
+    baseline_arg_invalid = bool(getattr(args, "baseline_arg_invalid", False))
+    if baseline_arg_invalid:
+        baseline_tests, baseline_err = None, None
+    else:
+        baseline_tests, baseline_err = _load_optional_baseline_tests(
+            args.baseline_paths, args.phase
+        )
+    baseline_failed = baseline_arg_invalid or baseline_err is not None
+    budget_warn_arg = args.budget_warn
+    if baseline_failed and budget_warn_arg is not None:
+        _coerce_advisory_float(
+            budget_warn_arg,
+            name="--budget-warn",
+            allow_zero=True,
+            fallback=None,
+            advisory_errors=extra_advisory_errors,
+        )
+        budget_warn_arg = None
+    if baseline_err is not None:
+        extra_advisory_errors.append(baseline_err)
+    return baseline_tests, budget_warn_arg, extra_advisory_errors
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the cost-marker and warn-only dynamic CPU budget CLI."""
     args = _parse_args(argv)
@@ -1491,22 +1645,9 @@ def main(argv: list[str] | None = None) -> int:
                 f"(measured axes present: {found_str})"
             )
             return 2
-    baseline_tests, baseline_err = _load_optional_baseline_tests(
-        args.baseline_paths, args.phase
+    baseline_tests, budget_warn_arg, extra_advisory_errors = (
+        _resolve_baseline_and_budget_args(args)
     )
-    extra_advisory_errors: list[str] = []
-    budget_warn_arg = args.budget_warn
-    if baseline_err is not None and budget_warn_arg is not None:
-        _coerce_advisory_float(
-            budget_warn_arg,
-            name="--budget-warn",
-            allow_zero=True,
-            fallback=None,
-            advisory_errors=extra_advisory_errors,
-        )
-        budget_warn_arg = None
-    if baseline_err is not None:
-        extra_advisory_errors.append(baseline_err)
     try:
         report = check_costs(
             tests,

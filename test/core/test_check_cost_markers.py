@@ -1356,3 +1356,149 @@ def test_negative_special_advisory_flags_stay_warn_only_on_cli(
     assert bare_payload["budget_delta"]["budget_seconds"] == pytest.approx(
         checker.DEFAULT_PR_ADDED_CPU_BUDGET_SECONDS
     )
+
+
+def test_missing_advisory_option_values_stay_warn_only_while_legacy_stays_fatal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Missing or empty advisory flag values never exit 2; legacy flags still fail parsing."""
+    clean_metrics = _artefact(
+        tmp_path / "unit-clean.json",
+        [_record("test/core/test_ok.py::test_fast", call=0.2, markers=("unit",))],
+    )
+    failing_metrics = _artefact(
+        tmp_path / "unit-fail.json",
+        [_record("test/core/test_slow.py::test_unmarked", call=25.0, markers=("unit",))],
+    )
+    valid_base = _artefact(
+        tmp_path / "unit-base.json",
+        [_record("test/core/test_ok.py::test_fast", call=0.1, markers=("unit",))],
+    )
+
+    for idx, extra_args in enumerate((
+        ["--parametrize-budget-seconds"],
+        ["--baseline-metrics"],
+        ["--baseline-metrics="],
+        ["--baseline-metrics", ""],
+        ["--baseline-metrics", str(valid_base), "--baseline-metrics"],
+    )):
+        out_clean = tmp_path / f"clean_missing_{idx}.json"
+        rc_clean = checker.main([
+            str(clean_metrics),
+            "--json",
+            str(out_clean),
+            *extra_args,
+        ])
+        assert rc_clean == 0
+        capsys.readouterr()
+        payload_clean = json.loads(out_clean.read_text(encoding="utf-8"))
+        assert payload_clean["ok"] is True
+        assert payload_clean["advisory_errors"]
+        if any(arg.startswith("--baseline-metrics") for arg in extra_args):
+            assert payload_clean["budget_delta"] is None
+
+        out_fail = tmp_path / f"fail_missing_{idx}.json"
+        rc_fail = checker.main([
+            str(failing_metrics),
+            *extra_args,
+            "--json",
+            str(out_fail),
+        ])
+        assert rc_fail == 1
+        capsys.readouterr()
+        payload_fail = json.loads(out_fail.read_text(encoding="utf-8"))
+        assert payload_fail["ok"] is False
+        assert payload_fail["advisory_errors"]
+
+    # Legacy option missing its value must still exit 2 via argparse.
+    with pytest.raises(SystemExit) as exc_info:
+        checker.main([str(clean_metrics), "--medium-seconds"])
+    assert exc_info.value.code == 2
+    capsys.readouterr()
+
+
+def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Python API isolates omitted call fields under non-call phases and huge/broken repr inputs."""
+    # 1) Under phase="setup", omitting call_cpu_seconds/call_wall_seconds must NOT treat
+    #    setup CPU as call CPU or emit a false explosion warning.
+    setup_records = [
+        checker.TestCost(
+            f"test/core/test_s.py::test_p[{i}]",
+            ("unit",),
+            11.0,
+            11.0,
+            "unit.json",
+            axis="unit",
+        )
+        for i in range(2)
+    ]
+    report_setup = checker.check_costs(
+        setup_records, phase="setup", budget_warn_seconds=5.0
+    )
+    assert report_setup.ok is True
+    assert report_setup.axis_summary == []
+    assert report_setup.explosion_warnings == []
+    assert report_setup.budget_delta is None
+    assert len(report_setup.advisory_errors) == 3
+
+    # 2) Huge integer (exceeding Python 3.12 int_max_str_digits) and broken __repr__
+    #    objects must not raise while formatting advisory error diagnostics.
+    class _BrokenRepr:
+        def __repr__(self) -> str:
+            raise RuntimeError("boom")
+
+    huge = 10**5000
+    report_huge = checker.check_costs(
+        [checker.TestCost("test/core/test_ok.py::test_fast", (), 0.5, 0.5, "unit.json")],
+        explosion_seconds=huge,
+        budget_warn_seconds=huge,
+    )
+    assert report_huge.ok is True
+    assert len(report_huge.advisory_errors) == 2
+    assert all(err.isascii() for err in report_huge.advisory_errors)
+
+    report_broken = checker.check_costs(
+        [checker.TestCost("test/core/test_ok.py::test_fast", (), 0.5, 0.5, "unit.json")],
+        explosion_seconds=_BrokenRepr(),  # type: ignore[arg-type]
+        budget_warn_seconds=_BrokenRepr(),  # type: ignore[arg-type]
+    )
+    assert report_broken.ok is True
+    assert len(report_broken.advisory_errors) == 2
+
+    # 3) Explicitly supplied empty or sidecar-only baseline directories suppress budget delta.
+    curr = _artefact(
+        tmp_path / "unit-curr.json",
+        [_record("test/core/test_ok.py::test_fast", call=1.5, markers=("unit",))],
+    )
+    valid_base = _artefact(
+        tmp_path / "unit-valid-base.json",
+        [_record("test/core/test_ok.py::test_fast", call=1.0, markers=("unit",))],
+    )
+    empty_dir = tmp_path / "empty-physics-dir"
+    empty_dir.mkdir()
+    sidecar_dir = tmp_path / "sidecar-only-dir"
+    sidecar_dir.mkdir()
+    (sidecar_dir / "workflow.json").write_text(
+        json.dumps({"workflow": "summary"}), encoding="utf-8"
+    )
+    for bad_dir in (empty_dir, sidecar_dir):
+        out_json = tmp_path / f"out_{bad_dir.name}.json"
+        rc = checker.main([
+            str(curr),
+            "--baseline-metrics",
+            str(valid_base),
+            "--baseline-metrics",
+            str(bad_dir),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_json),
+        ])
+        assert rc == 0
+        capsys.readouterr()
+        parsed = json.loads(out_json.read_text(encoding="utf-8"))
+        assert parsed["ok"] is True
+        assert parsed["budget_delta"] is None
+        assert any("has no per-test records" in err for err in parsed["advisory_errors"])

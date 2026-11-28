@@ -1587,14 +1587,14 @@ class SnowParams(DataModelBase):
         return dumped
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if (
-            name == "snow_profile_24hr"
-            and value is None
-            and not self._is_snow_validation_active()
-        ):
-            object.__setattr__(self, "snow_profile_24hr", None)
-            self.model_fields_set.add("snow_profile_24hr")
-            return
+        if name == "snow_profile_24hr" and not self._is_snow_validation_active():
+            from .human_activity import _normalise_inactive_hourly_profile
+
+            ok, normalised = _normalise_inactive_hourly_profile(value, day_night=False)
+            if ok:
+                object.__setattr__(self, "snow_profile_24hr", normalised)
+                self.model_fields_set.add("snow_profile_24hr")
+                return
         if name in type(self)._SNOW_ALL_SCALAR_FIELDS:
             raw_check = value.value if isinstance(value, RefValue) else (
                 value["value"]
@@ -5350,35 +5350,36 @@ class SiteProperties(DataModelBase):
         conductance_obj = (
             self.conductance if self.conductance is not None else Conductance()
         )
-        vertical_layers_obj = (
-            self.vertical_layers
-            if self.vertical_layers is not None
-            else VerticalLayers.model_construct(
-                nlayer=0,
-                ndepth=5,
-                height=[None],
-                veg_frac=[],
-                veg_scale=[],
-                veg_ext=[],
-                building_frac=[],
-                building_scale=[],
-                roofs=[],
-                walls=[],
-                ref=None,
+        if self.vertical_layers is not None:
+            sub_items = (
+                self.lumps,
+                spartacus_obj,
+                conductance_obj,
+                self.irrigation,
+                self.anthropogenic_emissions,
+                snow_obj,
+                self.land_cover,
+                self.vertical_layers,
+                stebbs_obj,
+                archetype_obj,
             )
-        )
-        for sub in (
-            self.lumps,
-            spartacus_obj,
-            conductance_obj,
-            self.irrigation,
-            self.anthropogenic_emissions,
-            snow_obj,
-            self.land_cover,
-            vertical_layers_obj,
-            stebbs_obj,
-            archetype_obj,
-        ):
+        else:
+            items.extend((
+                (("nlayer", "0"), 0),
+                (("height", "(0,)"), None),
+            ))
+            sub_items = (
+                self.lumps,
+                spartacus_obj,
+                conductance_obj,
+                self.irrigation,
+                self.anthropogenic_emissions,
+                snow_obj,
+                self.land_cover,
+                stebbs_obj,
+                archetype_obj,
+            )
+        for sub in sub_items:
             if hasattr(sub, "_to_df_state_items"):
                 items.extend(sub._to_df_state_items(grid_id))
             else:
@@ -5485,7 +5486,16 @@ class SiteProperties(DataModelBase):
         )
         params["snow"] = SnowParams.from_df_state(df, grid_id)
         params["land_cover"] = land_cover_obj
-        params["vertical_layers"] = VerticalLayers.from_df_state(df, grid_id)
+        if (
+            _VERTICAL_LAYERS_ACTIVE_CONTEXT.get() is False
+            and ("nlayer", "0") in df.columns
+            and int(df.loc[grid_id, ("nlayer", "0")]) == 0
+            and ("height", "(0,)") in df.columns
+            and pd.isna(df.loc[grid_id, ("height", "(0,)")])
+        ):
+            params["vertical_layers"] = None
+        else:
+            params["vertical_layers"] = VerticalLayers.from_df_state(df, grid_id)
 
         params["stebbs"] = StebbsProperties.from_df_state(df, grid_id)
         params["building_archetype"] = ArchetypeProperties.from_df_state(df, grid_id)

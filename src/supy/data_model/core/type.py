@@ -1847,6 +1847,17 @@ class _SchemeActiveGuard:
                     getattr(owner, "enabled", None)
                 )
                 return enabled_bool is not False
+            if self._scheme == "ohm":
+                return is_ohm_active_for_storage_heat(resolve_storage_heat_code(owner))
+            if self._scheme == "ehc":
+                sh_code = resolve_storage_heat_code(owner)
+                return sh_code is None or sh_code == 5
+            if self._scheme == "ehc_implicit":
+                sh_code = resolve_storage_heat_code(owner)
+                if sh_code is not None and sh_code != 5:
+                    return False
+                coupling = resolve_ehc_coupling_code(owner)
+                return coupling is None or coupling != 0
             if self._scheme == "pipe_capacity":
                 return site_non_water_active(getattr(owner, "land_cover", None))
             if self._scheme == "runoff_to_water":

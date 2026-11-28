@@ -26,6 +26,7 @@ from supy.data_model.core.human_activity import (
     AnthropogenicHeat,
     CO2Params,
     IrrigationParams,
+    _hourly_profile_to_df_state_cols,  # ruff: ignore[import-private-name]
 )
 from supy.data_model.core.model import EHCSurfaceCoupling, ModelPhysics
 from supy.data_model.core.site import SiteProperties, SPARTACUSParams
@@ -229,6 +230,30 @@ def test_standalone_model_physics_ehc_coupling_live_activation_and_deactivation(
     phys.validate_non_null_ref_values()
 
 
+def test_standalone_model_physics_wrapped_selector_value_mutations() -> None:
+    """In-place ``.value`` mutations on standalone ``ModelPhysics`` selectors refresh OHM/EHC guards."""
+    # Wrapped storage_heat.value transition 0 -> 1 must re-enable ohm_inc_qf enforcement.
+    phys_ohm = ModelPhysics()
+    phys_ohm.storage_heat = RefValue(0)
+    phys_ohm.ohm_inc_qf = None
+    phys_ohm.storage_heat.value = 1
+    with pytest.raises((ValidationError, ValueError)):
+        phys_ohm.validate_non_null_ref_values()
+    with pytest.raises((ValidationError, ValueError)):
+        phys_ohm.ohm_inc_qf = None
+
+    # Wrapped ehc_surface_coupling.value transition 0 -> 1 must re-enable implicit-EHC enforcement.
+    phys_ehc = ModelPhysics()
+    phys_ehc.storage_heat = RefValue(5)
+    phys_ehc.ehc_surface_coupling = RefValue(0)
+    phys_ehc.control_ehc_stability = None
+    phys_ehc.ehc_surface_coupling.value = 1
+    with pytest.raises((ValidationError, ValueError)):
+        phys_ehc.validate_non_null_ref_values()
+    with pytest.raises((ValidationError, ValueError)):
+        phys_ehc.control_ehc_stability = None
+
+
 def test_inactive_ehc_relaxes_surface_initial_temperature(
     sample_dict: dict, tmp_path: Path
 ) -> None:
@@ -395,11 +420,14 @@ def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
     data_null["sites"][0]["properties"]["vertical_layers"] = None
 
     cfg_null = SUEWSConfig.from_dict(data_null)
-    reloaded, _ = _assert_round_trips(cfg_null, tmp_path, "spartacus_vl_null")
+    reloaded, rebuilt = _assert_round_trips(cfg_null, tmp_path, "spartacus_vl_null")
+    assert rebuilt is not None
     assert reloaded.sites[0].properties.spartacus is None
     assert reloaded.sites[0].properties.vertical_layers is None
+    assert rebuilt.sites[0].properties.vertical_layers is None
 
-    # Case B: present blocks with relaxed/mismatched values
+    # Case B: present blocks with relaxed/mismatched values round-trip via YAML,
+    # pass engine YAML export, and raise explicitly on to_df_state() instead of rewriting.
     data_relaxed = copy.deepcopy(sample_dict)
     data_relaxed["model"]["physics"]["storage_heat"] = 1
     data_relaxed["model"]["physics"]["net_radiation"] = 3
@@ -413,7 +441,17 @@ def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
     vl["walls"] = None
 
     cfg_relaxed = SUEWSConfig.from_dict(data_relaxed)
-    _assert_round_trips(cfg_relaxed, tmp_path, "spartacus_vl_relaxed")
+    reloaded_rel, _ = _assert_round_trips(
+        cfg_relaxed, tmp_path, "spartacus_vl_relaxed", check_df_state=False
+    )
+    vl_rel = reloaded_rel.sites[0].properties.vertical_layers
+    assert vl_rel.nlayer == -1
+    assert vl_rel.height == [0.0]
+    assert vl_rel.building_frac == [0.1, 0.9]
+    assert vl_rel.roofs is None
+    assert vl_rel.walls is None
+    with pytest.raises(ValueError, match="Cannot export vertical_layers"):
+        cfg_relaxed.to_df_state()
 
     # Case C: positive nlayer with mismatched finite height list passes while inactive,
     # and activating EHC live rejects BOTH ordinary to_yaml() AND config_to_engine_yaml().
@@ -434,6 +472,23 @@ def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
     with pytest.raises(ValueError, match=r"spartacus|vertical_layers"):
         cfg_null.validate_for_engine()
 
+
+def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Inactive facet ``thermal_layers=None`` round-trips losslessly, and cross-facet warnings point to caller."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["net_radiation"] = 3
+    data["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"] = (
+        None
+    )
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "facet_thermal_null")
+    assert rebuilt is not None
+    assert reloaded.sites[0].properties.vertical_layers.roofs[0].thermal_layers is None
+    assert rebuilt.sites[0].properties.vertical_layers.roofs[0].thermal_layers is None
+
     # Standalone models stay strict.
     with pytest.raises((ValidationError, ValueError)):
         SPARTACUSParams(n_stream_sw_urban=None)
@@ -443,6 +498,21 @@ def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
         RoofLayer(alb=-0.5)
     with pytest.raises((ValidationError, ValueError)):
         WallLayer(emis=2.0)
+
+    # Cross-facet deprecation warnings must attribute to the caller line, not surface.py.
+    with warnings.catch_warnings(record=True) as caught_init:
+        warnings.simplefilter("always")
+        RoofLayer(wall_specular_frac=0.5)  # caller line check
+    dep_init = [w for w in caught_init if issubclass(w.category, DeprecationWarning)]
+    assert len(dep_init) == 1
+    assert Path(dep_init[0].filename).resolve() == Path(__file__).resolve()
+
+    with warnings.catch_warnings(record=True) as caught_val:
+        warnings.simplefilter("always")
+        WallLayer.model_validate({"roof_albedo_dir_mult_fact": 1.2})
+    dep_val = [w for w in caught_val if issubclass(w.category, DeprecationWarning)]
+    assert len(dep_val) == 1
+    assert Path(dep_val[0].filename).resolve() == Path(__file__).resolve()
 
 
 def test_lumped_ehc_requires_building_geometry_but_relaxes_spartacus_facets(
@@ -459,7 +529,14 @@ def test_lumped_ehc_requires_building_geometry_but_relaxes_spartacus_facets(
     vl["veg_frac"] = None
 
     cfg = SUEWSConfig.from_dict(data)
-    _assert_round_trips(cfg, tmp_path, "lumped_ehc")
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "lumped_ehc")
+    assert rebuilt is not None
+    assert reloaded.sites[0].properties.vertical_layers.roofs is None
+    assert reloaded.sites[0].properties.vertical_layers.walls is None
+    assert reloaded.sites[0].properties.vertical_layers.veg_frac is None
+    assert rebuilt.sites[0].properties.vertical_layers.roofs is None
+    assert rebuilt.sites[0].properties.vertical_layers.walls is None
+    assert rebuilt.sites[0].properties.vertical_layers.veg_frac is None
 
     # Mismatched height length still fails under lumped EHC.
     data_bad = copy.deepcopy(data)
@@ -628,6 +705,27 @@ def test_inactive_snow_relaxes_snow_profile_24hr(
 
     cfg = SUEWSConfig.from_dict(data)
     _assert_round_trips(cfg, tmp_path, "snow_profile_inactive")
+
+    # Assigning a complete mapping to snow_profile_24hr while snow is off must
+    # normalise to HourlyProfile and preserve all 48 values through df_state.
+    full_map = {
+        "working_day": {str(h): float(h) * 0.01 for h in range(1, 25)},
+        "holiday": {str(h): float(h) * 0.02 for h in range(1, 25)},
+    }
+    cfg_map = copy.deepcopy(cfg)
+    cfg_map.sites[0].properties.snow.snow_profile_24hr = full_map
+    _, rebuilt_map = _assert_round_trips(cfg_map, tmp_path, "snow_profile_map_assign")
+    assert rebuilt_map is not None
+    assert rebuilt_map.sites[0].properties.snow.snow_profile_24hr.working_day[
+        "24"
+    ] == pytest.approx(0.24)
+    assert rebuilt_map.sites[0].properties.snow.snow_profile_24hr.holiday[
+        "24"
+    ] == pytest.approx(0.48)
+
+    # Shared df_state profile exporter must reject non-HourlyProfile mappings explicitly.
+    with pytest.raises(TypeError, match="HourlyProfile"):
+        _hourly_profile_to_df_state_cols(full_map, 1, "snowprof_24hr")  # type: ignore[arg-type]
 
     # Enabling snow live must fail on the empty/null snow_profile_24hr.
     cfg.model.physics.snow_use = 1

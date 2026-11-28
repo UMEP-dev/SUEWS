@@ -405,6 +405,11 @@ def _hourly_profile_to_df_state_cols(
             for hour in range(24):
                 cols[(param_name, f"({hour}, {day_idx})")] = None
         return cols
+    if not isinstance(profile, HourlyProfile):
+        raise TypeError(
+            f"{param_name} must be an HourlyProfile or None for df_state export, "
+            f"got {type(profile).__name__}"
+        )
     for day_idx, day_key in ((0, "working_day"), (1, "holiday")):
         day_map = getattr(profile, day_key, None)
         if not isinstance(day_map, Mapping):

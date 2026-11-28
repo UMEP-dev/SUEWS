@@ -985,8 +985,10 @@ class SUEWSConfig(DataModelBase):
         """Propagate scheme activation flags into nested model/site/surface/state validators."""
         from .human_activity import _IRRIGATION_MODELLED_CONTEXT
         from .model import _MODEL_PHYSICS_INACTIVE_STASH
+        from .surface import _BUILDING_LAYER_INACTIVE_STASH
 
         tok_phys_stash = _MODEL_PHYSICS_INACTIVE_STASH.set(None)
+        tok_bl_stash = _BUILDING_LAYER_INACTIVE_STASH.set(None)
         tok_irr = _IRRIGATION_MODELLED_CONTEXT.set(water_use_modelled)
         tok_snow = _SNOW_ACTIVE_CONTEXT.set(snow_active)
         tok_soil = _SOIL_OBSERVED_CONTEXT.set(soil_observed)
@@ -1026,6 +1028,7 @@ class SUEWSConfig(DataModelBase):
             _SOIL_OBSERVED_CONTEXT.reset(tok_soil)
             _SNOW_ACTIVE_CONTEXT.reset(tok_snow)
             _IRRIGATION_MODELLED_CONTEXT.reset(tok_irr)
+            _BUILDING_LAYER_INACTIVE_STASH.reset(tok_bl_stash)
             _MODEL_PHYSICS_INACTIVE_STASH.reset(tok_phys_stash)
 
     @model_validator(mode="wrap")

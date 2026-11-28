@@ -1245,32 +1245,20 @@ class ModelPhysics(DataModelBase):
 
     def _is_ohm_validation_active(self) -> bool:
         """Return True when ``ohm_inc_qf`` is strictly validated."""
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            return is_ohm_active_for_storage_heat(resolve_storage_heat_code(self))
-        return bool(getattr(self, "_ohm_validation_active", True))
+        return is_ohm_active_for_storage_heat(resolve_storage_heat_code(self))
 
     def _is_ehc_validation_active(self) -> bool:
         """Return True when ``ehc_surface_coupling`` is strictly validated."""
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            sh_code = resolve_storage_heat_code(self)
-            return sh_code is None or sh_code == 5
-        return bool(getattr(self, "_ehc_validation_active", True))
+        sh_code = resolve_storage_heat_code(self)
+        return sh_code is None or sh_code == 5
 
     def _is_ehc_implicit_validation_active(self) -> bool:
         """Return True when implicit-EHC-only controls/resistances are strictly validated."""
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            sh_code = resolve_storage_heat_code(self)
-            if sh_code is not None and sh_code != 5:
-                return False
-            coupling = resolve_ehc_coupling_code(self)
-            return coupling is None or coupling != 0
-        return bool(getattr(self, "_ehc_implicit_validation_active", True))
+        sh_code = resolve_storage_heat_code(self)
+        if sh_code is not None and sh_code != 5:
+            return False
+        coupling = resolve_ehc_coupling_code(self)
+        return coupling is None or coupling != 0
 
     def _is_physics_field_active(self, field_name: str) -> bool:
         if field_name == "ohm_inc_qf":
@@ -1287,19 +1275,22 @@ class ModelPhysics(DataModelBase):
         if field_name == "ohm_inc_qf":
             return _SchemeActiveGuard(
                 "ohm",
-                active=bool(getattr(self, "_ohm_validation_active", True)),
+                active=self._is_ohm_validation_active(),
                 config=parent_cfg,
+                owner=self,
             )
         if field_name == "ehc_surface_coupling":
             return _SchemeActiveGuard(
                 "ehc",
-                active=bool(getattr(self, "_ehc_validation_active", True)),
+                active=self._is_ehc_validation_active(),
                 config=parent_cfg,
+                owner=self,
             )
         return _SchemeActiveGuard(
             "ehc_implicit",
-            active=bool(getattr(self, "_ehc_implicit_validation_active", True)),
+            active=self._is_ehc_implicit_validation_active(),
             config=parent_cfg,
+            owner=self,
         )
 
     def _sync_physics_validation_state(

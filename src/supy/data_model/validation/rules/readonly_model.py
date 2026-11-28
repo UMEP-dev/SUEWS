@@ -851,6 +851,9 @@ _SAFE_DEFAULTDICT_FACTORIES: frozenset[Any] = frozenset({
 })
 
 
+_FROZENDICT_TYPE: type[Any] | None = getattr(builtins, "frozendict", None)
+
+
 def _detach_mapping_value(
     value: Any,
     memo: dict[int, Any],
@@ -860,6 +863,23 @@ def _detach_mapping_value(
 ) -> tuple[bool, Any]:
     """Detach supported mapping types while preserving ``defaultdict``/``OrderedDict``/``Counter``."""
     val_type = type(value)
+    if _FROZENDICT_TYPE is not None and val_type is _FROZENDICT_TYPE:
+        obj_id = id(value)
+        detached_items: dict[Any, Any] = {}
+        for k, v in value.items():
+            _assert_safe_hashable_key(k)
+            detached_items[
+                _detach_snapshot_tree(
+                    k, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+                )
+            ] = _detach_snapshot_tree(
+                v, memo, reject_enums=reject_enums, wrap_enums=wrap_enums
+            )
+        detached_fd = (
+            memo[obj_id] if obj_id in memo else _FROZENDICT_TYPE(detached_items)
+        )
+        memo[obj_id] = detached_fd
+        return True, detached_fd
     out_map: dict[Any, Any]
     if val_type in {dict, MappingProxyType}:
         out_map = {}
@@ -1455,7 +1475,9 @@ _STDLIB_ALIAS_TYPES: frozenset[type[Any]] = frozenset(
         getattr(typing, "_GenericAlias", None),
         getattr(typing, "_CallableGenericAlias", None),
         getattr(typing, "_TupleType", None),
-        getattr(typing, "_UnionGenericAlias", None),
+        # Resolve runtime Union alias type without touching deprecated
+        # typing._UnionGenericAlias (Python 3.15+, slated for removal in 3.17).
+        type(operator.getitem(Union, (int, str))),
         getattr(typing, "_LiteralGenericAlias", None),
         getattr(typing, "_AnnotatedAlias", None),
         getattr(typing, "_SpecialGenericAlias", None),
@@ -1704,7 +1726,7 @@ def _iter_snapshot_children(
         defaultdict,
         MappingProxyType,
         _ReadOnlyMaterialisingMapping,
-    }:
+    } or (_FROZENDICT_TYPE is not None and type(obj) is _FROZENDICT_TYPE):
         for k, v in obj.items():
             children.extend((k, v))
     elif isinstance(obj, tuple) and not isinstance(obj, _ReadOnlyMaterialisingTuple):
@@ -1915,12 +1937,14 @@ _STD_EQ_METHODS = frozenset({
     datetime.time.__eq__,
     datetime.date.__eq__,
     datetime.timedelta.__eq__,
+    *((_FROZENDICT_TYPE.__eq__,) if _FROZENDICT_TYPE is not None else ()),
 })
 _STD_HASH_METHODS = frozenset({
     None,
     object.__hash__,
     dict.__hash__,
     MappingProxyType.__hash__,
+    *((_FROZENDICT_TYPE.__hash__,) if _FROZENDICT_TYPE is not None else ()),
     list.__hash__,
     tuple.__hash__,
     deque.__hash__,
@@ -2007,25 +2031,73 @@ def _get_vetted_suews_hooks() -> tuple[
     frozenset[tuple[type[Any], str]],
 ]:
     """Return exact vetted SUEWS core serializers, computed fields, and properties."""
-    from ...core.human_activity import IrrigationParams  # noqa: PLC0415
+    from ...core.human_activity import (  # noqa: PLC0415
+        AnthropogenicEmissions,
+        AnthropogenicHeat,
+        CO2Params,
+        IrrigationParams,
+    )
     from ...core.hydro import StorageDrainParams  # noqa: PLC0415
-    from ...core.model import ModelControl, OutputControl  # noqa: PLC0415
+    from ...core.model import (  # noqa: PLC0415
+        ModelControl,
+        ModelPhysics,
+        OutputControl,
+        StebbsPhysics,
+    )
+    from ...core.profile import TenMinuteProfile  # noqa: PLC0415
     from ...core.site import (  # noqa: PLC0415
+        ArchetypeProperties,
         SiteProperties,
         SnowParams,
         SoilObservationConfig,
+        SPARTACUSParams,
         StebbsProperties,
+    )
+    from ...core.state import SurfaceInitialState  # noqa: PLC0415
+    from ...core.surface import (  # noqa: PLC0415
+        BuildingLayer,
+        RoofLayer,
+        VerticalLayers,
+        WallLayer,
     )
     from ...core.type import RefValue  # noqa: PLC0415
 
     funcs = (
         RefValue._serialize_with_value_key,
         SiteProperties._serialise_optional_snow,
+        SiteProperties._serialise_gated_site_float,
+        SiteProperties._serialise_gated_site_int,
         IrrigationParams._serialise_irrigation_doy,
+        IrrigationParams._serialise_faut,
+        IrrigationParams._serialise_irrigation_hourly_profile,
+        IrrigationParams._serialise_irrigation_model,
+        AnthropogenicHeat._serialise_anthro_heat_gated,
+        AnthropogenicHeat._serialise_anthro_heat_model,
+        CO2Params._serialise_co2_fraction,
+        CO2Params._serialise_co2_profile,
+        CO2Params._serialise_co2_model,
+        AnthropogenicEmissions._serialise_co2_block,
         SnowParams._serialise_snow_scalar,
         SnowParams._serialise_snow_profile,
+        SnowParams._serialise_snow_model,
         SoilObservationConfig._serialise_soil_observation_field,
+        SPARTACUSParams._serialise_spartacus_field,
         StorageDrainParams._dump_storage,
+        ModelPhysics._serialise_scheme_gated_physics_field,
+        ModelPhysics._serialise_model_physics,
+        StebbsPhysics._serialise_stebbs_subordinate_switch,
+        TenMinuteProfile._serialise_ten_minute_profile_day,
+        ArchetypeProperties._serialise_archetype_field,
+        ArchetypeProperties._serialise_archetype_model,
+        StebbsProperties._serialise_stebbs_field,
+        SurfaceInitialState._serialise_temperature,
+        BuildingLayer._serialise_building_layer_scalar,
+        BuildingLayer._serialise_building_layer_thermal,
+        RoofLayer._serialise_roof_mult,
+        WallLayer._serialise_wall_spec,
+        VerticalLayers._serialise_vl_int,
+        VerticalLayers._serialise_vl_float_list,
+        VerticalLayers._serialise_vl_facets,
     )
     return (
         frozenset(getattr(fn, "__func__", fn) for fn in funcs),
@@ -2401,6 +2473,8 @@ def _is_passthrough_class_meta(value: Any) -> bool:
 
     return (
         value is None
+        or value is _dc_mod.MISSING
+        or value is _dc_mod.KW_ONLY
         or _is_exact_immutable_scalar(value)
         or type(value) in _MODEL_EXTRA_IMMUTABLE_TYPES
         or type(value) in {ForwardRef, TypeVar}
@@ -2418,7 +2492,6 @@ def _is_passthrough_class_meta(value: Any) -> bool:
                 MethodWrapperType,
                 ModuleType,
                 SchemaSerializer,
-                _dc_mod._MISSING_TYPE,
                 _dc_mod._FIELD_BASE,
             ),
         )
@@ -2465,7 +2538,7 @@ def _clone_class_meta_object(value: Any, memo: dict[int, Any]) -> Any:
         frozenset,
         MappingProxyType,
         functools.partial,
-    }:
+    } or (_FROZENDICT_TYPE is not None and val_type is _FROZENDICT_TYPE):
         return _clone_class_meta_container(value, memo)
     if (
         val_type
@@ -2533,6 +2606,14 @@ def _clone_class_meta_container(value: Any, memo: dict[int, Any]) -> Any:
         )
         memo[obj_id] = out_partial
         return out_partial
+    if _FROZENDICT_TYPE is not None and val_type is _FROZENDICT_TYPE:
+        cloned_items = {
+            _clone_class_meta_object(k, memo): _clone_class_meta_object(v, memo)
+            for k, v in value.items()
+        }
+        out_fd = memo[obj_id] if obj_id in memo else _FROZENDICT_TYPE(cloned_items)
+        memo[obj_id] = out_fd
+        return out_fd
     out_mp = MappingProxyType({
         _clone_class_meta_object(k, memo): _clone_class_meta_object(v, memo)
         for k, v in value.items()

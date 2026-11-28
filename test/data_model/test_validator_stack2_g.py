@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections import deque
 from copy import copy, deepcopy
 from dataclasses import FrozenInstanceError, dataclass
@@ -12,9 +13,14 @@ import functools
 from importlib.resources import files
 import ipaddress
 import math
+import operator
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import subprocess
+import sys
 from types import MappingProxyType
+from typing import Union
 from uuid import UUID
+import warnings
 from zoneinfo import ZoneInfo
 
 import numpy as np
@@ -24,6 +30,7 @@ from pydantic import (
     Field,
     PrivateAttr,
     computed_field,
+    create_model,
     field_serializer,
 )
 import pytest
@@ -88,7 +95,7 @@ from supy.data_model.validation.rules import (
 )
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.unit,
     pytest.mark.cfg,
     pytest.mark.contract("C-VALID", "C-ERROR", "C-SCHEMA"),
 ]
@@ -4943,3 +4950,56 @@ def test_r19_setter_bypass_frozen_pdc_metadata_unwrap_and_fn_builtins() -> None:
     with pytest.raises(TypeError, match="unvetted custom __hash__"):
         hash(ro_fb)
     assert hash_events == []
+
+
+def test_union_annotations_freeze_without_deprecation_warning() -> None:
+    """Fresh import and freezing Union/PEP 604 annotations avoid DeprecationWarning."""
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "error::DeprecationWarning:supy",
+            "-c",
+            "import supy.data_model.validation.rules.readonly_model",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+
+    union_model_cls = create_model(
+        "_UnionAnnotationModel",
+        legacy_union=(operator.getitem(Union, (int, str)), 1),
+        pep604_union=(int | str, 2),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        ro = freeze_model(union_model_cls(legacy_union=1, pep604_union="ok"))
+        assert ro.model_fields["legacy_union"].annotation == "int | str"
+        assert ro.model_fields["pep604_union"].annotation == "int | str"
+        assert ro.unwrap_copy().model_dump() == {
+            "legacy_union": 1,
+            "pep604_union": "ok",
+        }
+
+    frozendict_cls = getattr(builtins, "frozendict", None)
+    if frozendict_cls is not None:
+
+        class _FDChild(BaseModel):
+            x: int = Field(default=1, json_schema_extra={"tags": ["orig"]})
+
+        class _FDHost(BaseModel):
+            model_config = ConfigDict(arbitrary_types_allowed=True)
+            payload: object
+
+        items: list[object] = []
+        cyclic_fd = frozendict_cls({"items": items, "child": _FDChild(x=3)})
+        items.append(cyclic_fd)
+        exported_fd_host = freeze_model(_FDHost(payload=cyclic_fd)).unwrap_copy()
+        copied_fd = exported_fd_host.payload
+        assert type(copied_fd) is frozendict_cls
+        assert copied_fd["items"][0] is copied_fd
+        copied_child = copied_fd["child"]
+        type(copied_child).model_fields.clear()
+        assert "x" in _FDChild.model_fields

@@ -211,8 +211,11 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
         check_exact=True,
     )
 
-    # 4. Pure-water site (all non-water sfr == 0.0, water.sfr == 1.0) relaxes pipecapacity and runofftowater
+    # 4. Pure-water site (all non-water sfr == 0.0, water.sfr == 1.0) relaxes pipecapacity,
+    # runofftowater, and (even when snow_use == 1) snow_profile_24hr.
     base_water = deepcopy(_base_sample_dict)
+    base_water["model"]["physics"].pop("snow", None)
+    base_water["model"]["physics"]["snow_use"] = 1
     lc = base_water["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
         lc[surf]["sfr"] = 0.0
@@ -220,6 +223,10 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     relaxed_water = deepcopy(base_water)
     relaxed_water["sites"][0]["properties"]["pipecapacity"] = None
     relaxed_water["sites"][0]["properties"]["runofftowater"] = None
+    relaxed_water["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": {},
+        "holiday": None,
+    }
     pdt.assert_frame_equal(
         _run_df(relaxed_water, _short_forcing_df),
         _run_df(base_water, _short_forcing_df),

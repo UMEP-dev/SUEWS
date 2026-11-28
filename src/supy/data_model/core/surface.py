@@ -1954,6 +1954,14 @@ class VerticalLayers(DataModelBase):
                 f"Cannot export vertical_layers with nlayer={nlayer_raw!r} to df_state; "
                 "df_state requires a positive integer nlayer or vertical_layers=None."
             )
+        ndepth_raw = (
+            self.ndepth.value if isinstance(self.ndepth, RefValue) else self.ndepth
+        )
+        if isinstance(ndepth_raw, bool) or ndepth_raw != 5:
+            raise ValueError(
+                f"Cannot export vertical_layers with ndepth={ndepth_raw!r} to df_state; "
+                "df_state has a fixed 5-depth layout (ndepth=5) or vertical_layers=None."
+            )
         nlayer_val = nlayer_raw
         cols: dict[tuple[str, str], object] = {
             ("gridiv", "0"): grid_id,

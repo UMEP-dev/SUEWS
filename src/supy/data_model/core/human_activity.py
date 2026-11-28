@@ -1870,7 +1870,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         """
 
         # Extract scalar attributes
-        scalar_params = {
+        raw_scalars = {
             "emission_co2_point_source": df.loc[grid_id, ("co2pointsource", "0")],
             "emission_factor_co2_fuel": df.loc[grid_id, ("ef_umolco2perj", "0")],
             "emission_factor_energy_vehicle": df.loc[grid_id, ("enef_v_jkm", "0")],
@@ -1884,9 +1884,28 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "emission_heat_metabolism_min": df.loc[grid_id, ("minqfmetab", "0")],
             "type_traffic_rate": df.loc[grid_id, ("trafficunits", "0")],
         }
+        allow_inactive = (
+            _EMISSIONS_ACTIVE_CONTEXT.get() is False
+            or _is_emissions_inactive_in_df_state(df, grid_id)
+        )
+        if allow_inactive:
+            all_scalars_null = all(pd.isna(v) for v in raw_scalars.values())
+            all_day_null = all(
+                pd.isna(df.loc[grid_id, (col_name, f"({day_idx},)")])
+                for col_name in ("fcef_v_kgkm", "trafficrate")
+                for day_idx in (0, 1)
+            )
+            all_hourly_null = all(
+                pd.isna(df.loc[grid_id, (col_name, f"({hour}, {day_idx})")])
+                for col_name in ("traffprof_24hr", "humactivity_24hr")
+                for day_idx in (0, 1)
+                for hour in range(24)
+            )
+            if all_scalars_null and all_day_null and all_hourly_null:
+                return None
 
         # Convert scalar attributes to RefValue
-        scalar_params = {key: RefValue(value) for key, value in scalar_params.items()}
+        scalar_params = {key: RefValue(value) for key, value in raw_scalars.items()}
 
         # Extract DayProfile attributes
         day_profiles = {
@@ -1897,7 +1916,6 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         }
 
         # Extract HourlyProfile attributes
-        allow_inactive = _is_emissions_inactive_in_df_state(df, grid_id)
         if allow_inactive:
             hourly_profiles = {
                 "profile_traffic_24hr": _hourly_profile_from_df_state_inactive_aware(
@@ -2074,8 +2092,31 @@ class AnthropogenicEmissions(DataModelBase):
             ),
         }
         merge_df_state_cols(cols, self.heat._to_df_state_cols(grid_id))
-        co2_obj = self.co2 if self.co2 is not None else CO2Params()
-        merge_df_state_cols(cols, co2_obj._to_df_state_cols(grid_id))
+        if self.co2 is not None:
+            merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
+        else:
+            null_co2: dict[tuple[str, str], object] = {("gridiv", "0"): grid_id}
+            for scalar_col in (
+                "co2pointsource",
+                "ef_umolco2perj",
+                "enef_v_jkm",
+                "frfossilfuel_heat",
+                "frfossilfuel_nonheat",
+                "maxfcmetab",
+                "maxqfmetab",
+                "minfcmetab",
+                "minqfmetab",
+                "trafficunits",
+            ):
+                null_co2[(scalar_col, "0")] = None
+            for day_col in ("fcef_v_kgkm", "trafficrate"):
+                null_co2[(day_col, "(0,)")] = None
+                null_co2[(day_col, "(1,)")] = None
+            for hour_col in ("traffprof_24hr", "humactivity_24hr"):
+                for day_idx in (0, 1):
+                    for hour in range(24):
+                        null_co2[(hour_col, f"({hour}, {day_idx})")] = None
+            merge_df_state_cols(cols, null_co2)
         return cols
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:
@@ -2119,4 +2160,12 @@ class AnthropogenicEmissions(DataModelBase):
         # Reconstruct CO2 parameters
         co2 = CO2Params.from_df_state(df, grid_id)
 
+        if _EMISSIONS_ACTIVE_CONTEXT.get() is None and _is_emissions_inactive_in_df_state(
+            df, grid_id
+        ):
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)

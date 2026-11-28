@@ -18,11 +18,13 @@ from .type import (
     RefValue,
     Reference,
     FlexibleRefValue,
+    _EHC_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
     _NARP_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
+    _SNOW_PROFILE_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
     _SPARTACUS_ACTIVE_CONTEXT,
     _STEBBS_ACTIVE_CONTEXT,
@@ -1274,7 +1276,9 @@ class SnowParams(DataModelBase):
     )
 
     _snow_validation_active: bool = PrivateAttr(default=True)
+    _snow_profile_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+    _parent_site_props_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
     def _is_snow_validation_active(self) -> bool:
         """Return True when snow parameter constraints apply (standalone or ``snow_use != 0``)."""
@@ -1287,6 +1291,16 @@ class SnowParams(DataModelBase):
             code = resolve_snow_use_code(snow_use)
             return code is None or code != 0
         return bool(getattr(self, "_snow_validation_active", True))
+
+    def _is_snow_profile_active(self) -> bool:
+        """Return True when ``snow_profile_24hr`` is active (``snow_use != 0`` and any non-water ``sfr > 0``)."""
+        if not self._is_snow_validation_active():
+            return False
+        props_ref = getattr(self, "_parent_site_props_ref", None)
+        props = props_ref.get() if props_ref is not None else None
+        if props is not None:
+            return site_non_water_active(getattr(props, "land_cover", None))
+        return bool(getattr(self, "_snow_profile_validation_active", True))
 
     def _make_snow_guard(self) -> _SchemeActiveGuard:
         parent_ref = getattr(self, "_parent_config_ref", None)
@@ -1302,11 +1316,21 @@ class SnowParams(DataModelBase):
         *,
         active: bool,
         config: Any | None = None,
+        site_props: Any | None = None,
+        profile_active: bool | None = None,
     ) -> None:
         """Synchronise cached snow activation state, owner weakref, and RefValue guards."""
         if config is not None:
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        if site_props is not None:
+            object.__setattr__(
+                self, "_parent_site_props_ref", _WeakConfigRef(site_props)
+            )
         object.__setattr__(self, "_snow_validation_active", active)
+        if profile_active is not None:
+            object.__setattr__(self, "_snow_profile_validation_active", profile_active)
+        elif not active:
+            object.__setattr__(self, "_snow_profile_validation_active", False)
         guard = self._make_snow_guard()
         for field_name in type(self)._SNOW_NON_OPTIONAL_SCALAR_FIELDS:
             current = getattr(self, field_name, None)
@@ -1474,15 +1498,23 @@ class SnowParams(DataModelBase):
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_snow_params(cls, data: Any, handler: Any) -> "SnowParams":
-        """Relax SnowParams scalar bounds/null checks when ``snow_use == 0`` inside SUEWSConfig."""
+        """Relax SnowParams scalar/profile checks when snow (or snow_profile_24hr) is inactive."""
         if isinstance(data, SnowParams):
             return handler(data)
         snow_active = _SNOW_ACTIVE_CONTEXT.get()
-        if snow_active is None or not isinstance(data, Mapping):
+        snow_prof_ctx = _SNOW_PROFILE_ACTIVE_CONTEXT.get()
+        if (snow_active is None and snow_prof_ctx is None) or not isinstance(
+            data, Mapping
+        ):
             return handler(data)
-        if snow_active:
+        scalars_active = True if snow_active is None else bool(snow_active)
+        profile_active = scalars_active and (
+            True if snow_prof_ctx is None else bool(snow_prof_ctx)
+        )
+        if scalars_active and profile_active:
             inst = handler(data)
             object.__setattr__(inst, "_snow_validation_active", True)
+            object.__setattr__(inst, "_snow_profile_validation_active", True)
             return inst
 
         renamed = apply_field_renames(dict(data), SNOWPARAMS_RENAMES, cls.__name__)
@@ -1494,14 +1526,14 @@ class SnowParams(DataModelBase):
         from .human_activity import _normalise_inactive_hourly_profile
 
         for key, val in renamed.items():
-            if key == "snow_profile_24hr":
+            if not profile_active and key == "snow_profile_24hr":
                 ok, normalised = _normalise_inactive_hourly_profile(
                     val, day_night=False
                 )
                 if ok:
                     stashed[key] = normalised
                     continue
-            if key in cls._SNOW_NON_OPTIONAL_SCALAR_FIELDS:
+            if not scalars_active and key in cls._SNOW_NON_OPTIONAL_SCALAR_FIELDS:
                 ok, normalised = normalise_inactive_float_value(
                     val, allow_null=True, allow_non_finite=False
                 )
@@ -1511,11 +1543,14 @@ class SnowParams(DataModelBase):
             stripped[key] = val
 
         inst = handler(stripped)
-        object.__setattr__(inst, "_snow_validation_active", False)
+        object.__setattr__(inst, "_snow_validation_active", scalars_active)
+        object.__setattr__(inst, "_snow_profile_validation_active", profile_active)
         for field_name, norm_val in stashed.items():
             object.__setattr__(inst, field_name, norm_val)
             inst.model_fields_set.add(field_name)
-        inst._sync_snow_validation_state(active=False)
+        inst._sync_snow_validation_state(
+            active=scalars_active, profile_active=profile_active
+        )
         return inst
 
     @model_validator(mode="before")
@@ -1573,11 +1608,11 @@ class SnowParams(DataModelBase):
     def _serialise_snow_model(
         self, handler: Any, info: SerializationInfo
     ) -> Any:
-        """Omit unused incomplete/null ``snow_profile_24hr`` on engine export when snow is off."""
+        """Omit unused incomplete/null ``snow_profile_24hr`` on engine export when snow profile is inactive."""
         dumped = handler(self)
         if info.round_trip or not isinstance(dumped, dict):
             return dumped
-        if self._is_snow_validation_active():
+        if self._is_snow_profile_active():
             return dumped
         if "snow_profile_24hr" in dumped:
             from .human_activity import _is_complete_hourly_profile
@@ -1587,7 +1622,7 @@ class SnowParams(DataModelBase):
         return dumped
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name == "snow_profile_24hr" and not self._is_snow_validation_active():
+        if name == "snow_profile_24hr" and not self._is_snow_profile_active():
             from .human_activity import _normalise_inactive_hourly_profile
 
             ok, normalised = _normalise_inactive_hourly_profile(value, day_night=False)
@@ -1771,8 +1806,11 @@ class SnowParams(DataModelBase):
 
         # Extract HourlyProfile (DF column stays "snowprof_24hr" for the Fortran
         # bridge; the constructor takes the canonical `snow_profile_24hr`).
+        snow_prof_inactive = (
+            snow_inactive or _SNOW_PROFILE_ACTIVE_CONTEXT.get() is False
+        )
         snow_profile_24hr = _hourly_profile_from_df_state_inactive_aware(
-            df, grid_id, "snowprof_24hr", inactive=snow_inactive, day_night=False
+            df, grid_id, "snowprof_24hr", inactive=snow_prof_inactive, day_night=False
         )
 
         # Snow's OHM parameters live at surface index 7 (df_state convention).
@@ -5003,7 +5041,13 @@ class SiteProperties(DataModelBase):
                     continue
             payload[key] = val
 
-        inst = handler(payload)
+        snow_prof_token = _SNOW_PROFILE_ACTIVE_CONTEXT.set(
+            (snow_active is not False) and non_water_on
+        )
+        try:
+            inst = handler(payload)
+        finally:
+            _SNOW_PROFILE_ACTIVE_CONTEXT.reset(snow_prof_token)
         if in_config_ctx:
             object.__setattr__(inst, "_site_context_managed", True)
         for block_name in null_blocks:
@@ -5023,6 +5067,13 @@ class SiteProperties(DataModelBase):
                 narp_active=narp_active,
                 lambda_c_active=lambda_c_active,
                 rsl_method_code=rsl_code,
+            )
+        snow_inst = getattr(inst, "snow", None)
+        if isinstance(snow_inst, SnowParams):
+            snow_inst._sync_snow_validation_state(
+                active=(True if snow_active is None else bool(snow_active)),
+                site_props=inst,
+                profile_active=(snow_active is not False) and non_water_on,
             )
         return inst
 
@@ -5135,13 +5186,19 @@ class SiteProperties(DataModelBase):
                 )
             return
         snow_token = None
+        snow_prof_token = None
         soil_token = None
         stebbs_token = None
         shared_temp_token = None
         spartacus_token = None
         vl_token = None
+        ehc_token = None
         if name in ("snow", "land_cover"):
             snow_token = _SNOW_ACTIVE_CONTEXT.set(self._is_snow_validation_active())
+        if name == "snow":
+            snow_prof_token = _SNOW_PROFILE_ACTIVE_CONTEXT.set(
+                self._is_snow_validation_active() and self._is_pipe_capacity_active()
+            )
         if name in ("soil_observation", "land_cover"):
             soil_token = _SOIL_OBSERVED_CONTEXT.set(self._is_soil_observation_active())
         if name in ("stebbs", "building_archetype"):
@@ -5157,11 +5214,21 @@ class SiteProperties(DataModelBase):
             vl_token = _VERTICAL_LAYERS_ACTIVE_CONTEXT.set(
                 self._is_vertical_layers_validation_active()
             )
+            sh_code_live = (
+                resolve_storage_heat_code(parent_physics)
+                if parent_physics is not None
+                else None
+            )
+            ehc_token = _EHC_ACTIVE_CONTEXT.set(
+                sh_code_live is None or sh_code_live == 5
+            )
         try:
             super().__setattr__(name, value)
         finally:
             if snow_token is not None:
                 _SNOW_ACTIVE_CONTEXT.reset(snow_token)
+            if snow_prof_token is not None:
+                _SNOW_PROFILE_ACTIVE_CONTEXT.reset(snow_prof_token)
             if soil_token is not None:
                 _SOIL_OBSERVED_CONTEXT.reset(soil_token)
             if stebbs_token is not None:
@@ -5172,12 +5239,19 @@ class SiteProperties(DataModelBase):
                 _SPARTACUS_ACTIVE_CONTEXT.reset(spartacus_token)
             if vl_token is not None:
                 _VERTICAL_LAYERS_ACTIVE_CONTEXT.reset(vl_token)
+            if ehc_token is not None:
+                _EHC_ACTIVE_CONTEXT.reset(ehc_token)
         if name == "snow":
             assigned = getattr(self, "snow", None)
             if isinstance(assigned, SnowParams):
                 assigned._sync_snow_validation_state(
                     active=self._is_snow_validation_active(),
                     config=parent_cfg,
+                    site_props=self,
+                    profile_active=(
+                        self._is_snow_validation_active()
+                        and self._is_pipe_capacity_active()
+                    ),
                 )
         elif name == "soil_observation":
             assigned = getattr(self, "soil_observation", None)
@@ -5484,7 +5558,14 @@ class SiteProperties(DataModelBase):
         params["anthropogenic_emissions"] = AnthropogenicEmissions.from_df_state(
             df, grid_id
         )
-        params["snow"] = SnowParams.from_df_state(df, grid_id)
+        snow_prof_tok = _SNOW_PROFILE_ACTIVE_CONTEXT.set(
+            (_SNOW_ACTIVE_CONTEXT.get() is not False)
+            and site_non_water_active(land_cover_obj)
+        )
+        try:
+            params["snow"] = SnowParams.from_df_state(df, grid_id)
+        finally:
+            _SNOW_PROFILE_ACTIVE_CONTEXT.reset(snow_prof_tok)
         params["land_cover"] = land_cover_obj
         if (
             _VERTICAL_LAYERS_ACTIVE_CONTEXT.get() is False

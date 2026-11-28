@@ -331,6 +331,25 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
     with pytest.raises(ValueError, match="temperature"):
         reloaded.validate_for_engine()
 
+    # Live activation to lumped EHC (storage_heat=5, net_radiation=3) must also reject
+    # any supplied facet temperature containing None, matching Rust yaml_config.rs.
+    data_lumped = copy.deepcopy(sample_dict)
+    data_lumped["model"]["physics"]["storage_heat"] = 1
+    data_lumped["model"]["physics"]["net_radiation"] = 3
+    data_lumped["sites"][0]["initial_states"]["roofs"][0]["temperature"] = [
+        15.0,
+        None,
+        15.0,
+        15.0,
+        15.0,
+    ]
+    cfg_lumped = SUEWSConfig.from_dict(data_lumped)
+    cfg_lumped.model.physics.storage_heat = 5
+    with pytest.raises(ValueError, match=r"roofs\[0\]\.temperature"):
+        cfg_lumped.validate_for_engine()
+    with pytest.raises(ValueError, match=r"roofs\[0\]\.temperature"):
+        config_to_engine_yaml(cfg_lumped, for_file_output=False)
+
 
 def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -> None:
     """``_check_surface_parameters`` skips ``_check_thermal_layers`` under OHM and runs under EHC/DyOHM."""
@@ -515,6 +534,47 @@ def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
     assert Path(dep_val[0].filename).resolve() == Path(__file__).resolve()
 
 
+def test_spartacus_without_ehc_preserves_null_facet_thermal_layers_and_live_replace(
+    spartacus_ehc_dict: dict, tmp_path: Path
+) -> None:
+    """With SPARTACUS on (``net_radiation=1003``) and EHC off (``storage_heat=7``), facet ``thermal_layers=None`` round-trips and supports live block replacement."""
+    data = copy.deepcopy(spartacus_ehc_dict)
+    data["model"]["physics"]["storage_heat"] = 7
+    data["model"]["physics"]["net_radiation"] = 1003
+    data["sites"][0]["properties"]["vertical_layers"]["roofs"][0]["thermal_layers"] = (
+        None
+    )
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "spartacus_no_ehc_thermal")
+    assert rebuilt is not None
+    assert reloaded.sites[0].properties.vertical_layers.roofs[0].thermal_layers is None
+    assert rebuilt.sites[0].properties.vertical_layers.roofs[0].thermal_layers is None
+
+    # Whole-block live replacement of vertical_layers must propagate _EHC_ACTIVE_CONTEXT=False.
+    vl_replacement = copy.deepcopy(data["sites"][0]["properties"]["vertical_layers"])
+    vl_replacement["walls"][0]["thermal_layers"] = None
+    cfg.sites[0].properties.vertical_layers = vl_replacement
+    assert cfg.sites[0].properties.vertical_layers.walls[0].thermal_layers is None
+
+
+def test_inactive_vertical_layers_relaxed_ndepth_yaml_and_df_state_contract(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Relaxed inactive ``ndepth`` (``None`` or ``-1``) round-trips via YAML and raises explicitly on ``to_df_state()``."""
+    for relaxed_ndepth in (None, -1):
+        data = copy.deepcopy(sample_dict)
+        data["model"]["physics"]["storage_heat"] = 1
+        data["model"]["physics"]["net_radiation"] = 3
+        data["sites"][0]["properties"]["vertical_layers"]["ndepth"] = relaxed_ndepth
+        cfg = SUEWSConfig.from_dict(data)
+        reloaded, _ = _assert_round_trips(
+            cfg, tmp_path, f"vl_ndepth_{relaxed_ndepth}", check_df_state=False
+        )
+        assert reloaded.sites[0].properties.vertical_layers.ndepth == relaxed_ndepth
+        with pytest.raises(ValueError, match="ndepth"):
+            cfg.to_df_state()
+
+
 def test_lumped_ehc_requires_building_geometry_but_relaxes_spartacus_facets(
     sample_dict: dict, tmp_path: Path
 ) -> None:
@@ -586,6 +646,7 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
     reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "emissions_zero")
     assert rebuilt is not None
     assert reloaded.sites[0].properties.anthropogenic_emissions.co2 is None
+    assert rebuilt.sites[0].properties.anthropogenic_emissions.co2 is None
     assert (
         reloaded.sites[0].properties.anthropogenic_emissions.heat.popdensnighttime
         is None
@@ -594,6 +655,12 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         rebuilt.sites[0].properties.anthropogenic_emissions.heat.popdensnighttime
         is None
     )
+    rebuilt_active = copy.deepcopy(rebuilt)
+    rebuilt_active.model.physics.emissions = 2
+    with pytest.raises(ValueError, match="co2"):
+        rebuilt_active.validate_scheme_gated_parameters()
+    with pytest.raises(ValueError, match=r"co2|ahprof_24hr|popprof_24hr"):
+        rebuilt_active.validate_for_engine()
 
     # Engine YAML omits incomplete/out-of-range inactive profiles so Rust #2043 stays clean.
     engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
@@ -731,6 +798,27 @@ def test_inactive_snow_relaxes_snow_profile_24hr(
     cfg.model.physics.snow_use = 1
     with pytest.raises(ValueError, match="snow_profile_24hr"):
         cfg.validate_for_engine()
+
+
+def test_pure_water_snow_enabled_omits_inactive_snow_profile_in_engine_yaml(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Pure-water site with ``snow_use=1`` omits empty ``snow_profile_24hr`` from engine YAML so Rust accepts it."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"].pop("snow", None)
+    data["model"]["physics"]["snow_use"] = 1
+    lc = data["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        lc[surf]["sfr"] = 0.0
+    lc["water"]["sfr"] = 1.0
+    data["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
+        "working_day": {},
+        "holiday": None,
+    }
+    cfg = SUEWSConfig.from_dict(data)
+    _assert_round_trips(cfg, tmp_path, "pure_water_snow_on")
+    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    assert "snow_profile_24hr" not in engine_doc["sites"][0]["properties"]["snow"]
 
 
 # =============================================================================

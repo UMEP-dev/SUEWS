@@ -2030,7 +2030,9 @@ class SUEWSConfig(DataModelBase):
                         f"{site_name}: precipitation_threshold_albedo_reset ({precip_alb_val}) "
                         "must be greater than or equal to 0"
                     )
-                if snow_params.snow_profile_24hr is None:
+                if snow_params.snow_profile_24hr is None and site_non_water_active(
+                    getattr(site.properties, "land_cover", None)
+                ):
                     errors.append(
                         f"{site_name}: snow.snow_profile_24hr is missing when snow_use is enabled"
                     )
@@ -2729,11 +2731,16 @@ class SUEWSConfig(DataModelBase):
                     facet_states = getattr(init_states, facet_attr, None)
                     if isinstance(facet_states, list):
                         for f_idx, f_state in enumerate(facet_states):
+                            raw_ft = getattr(f_state, "temperature", None)
+                            inner_ft = _unwrap_value(raw_ft)
+                            must_be_complete = ehc_active and (
+                                spartacus_active or inner_ft is not None
+                            )
                             _check_finite_list(
-                                getattr(f_state, "temperature", None),
+                                raw_ft,
                                 f"{site_name}: initial_states.{facet_attr}[{f_idx}].temperature",
-                                require_complete=ehc_active and spartacus_active,
-                                exact_len=5 if (ehc_active and spartacus_active) else None,
+                                require_complete=must_be_complete,
+                                exact_len=5 if must_be_complete else None,
                             )
 
             if props is None:
@@ -6551,7 +6558,11 @@ class SUEWSConfig(DataModelBase):
                     snow_params, "_sync_snow_validation_state"
                 ):
                     snow_params._sync_snow_validation_state(
-                        active=snow_active, config=self
+                        active=snow_active,
+                        config=self,
+                        site_props=props,
+                        profile_active=snow_active
+                        and site_non_water_active(getattr(props, "land_cover", None)),
                     )
                 soil_obs = getattr(props, "soil_observation", None)
                 if soil_obs is not None and hasattr(
@@ -8813,7 +8824,7 @@ class SUEWSConfig(DataModelBase):
                                 soil_obs_dict[field_name] = _null_ref_yaml_entry(raw)
 
                     # Preserve explicit nulls on inactive scheme-gated site blocks & scalars (#2363)
-                    for blk_name in ("spartacus", "vertical_layers", "conductance"):
+                    for blk_name in ("spartacus", "vertical_layers"):
                         blk_obj = getattr(props_obj, blk_name, None)
                         if blk_obj is None and blk_name in props_obj.model_fields_set:
                             props_dict[blk_name] = None
@@ -8830,42 +8841,64 @@ class SUEWSConfig(DataModelBase):
                             elif isinstance(raw, RefValue) and raw.value is None:
                                 sp_dict[field_name] = _null_ref_yaml_entry(raw)
                     vl_obj = getattr(props_obj, "vertical_layers", None)
-                    if isinstance(vl_obj, VerticalLayers) and (
-                        not vl_obj._is_vertical_layers_active()
-                        or not vl_obj._is_spartacus_active()
-                    ):
-                        vl_dict = props_dict.setdefault("vertical_layers", {})
-                        for field_name in (
-                            *VerticalLayers._VL_INT_FIELDS,
-                            *VerticalLayers._VL_GEOMETRY_LIST_FIELDS,
-                            *VerticalLayers._VL_VEG_LIST_FIELDS,
-                            *VerticalLayers._VL_FACET_LIST_FIELDS,
+                    if isinstance(vl_obj, VerticalLayers):
+                        vl_dict = props_dict.get("vertical_layers")
+                        if (
+                            not vl_obj._is_vertical_layers_active()
+                            or not vl_obj._is_spartacus_active()
                         ):
-                            raw = getattr(vl_obj, field_name, None)
-                            if raw is None and field_name in vl_obj.model_fields_set:
-                                vl_dict[field_name] = None
-                            elif isinstance(raw, RefValue) and raw.value is None:
-                                vl_dict[field_name] = _null_ref_yaml_entry(raw)
-                        for f_attr in ("roofs", "walls"):
-                            facets_obj = getattr(vl_obj, f_attr, None)
-                            facets_dict = vl_dict.get(f_attr)
-                            if isinstance(facets_obj, list) and isinstance(facets_dict, list):
-                                for f_obj, f_d in zip(facets_obj, facets_dict):
-                                    if not isinstance(f_obj, BuildingLayer) or not isinstance(f_d, dict):
-                                        continue
-                                    for sf_name in type(f_obj)._FACET_SPARTACUS_SCALAR_FIELDS:
-                                        if sf_name not in type(f_obj).model_fields:
+                            vl_dict = props_dict.setdefault("vertical_layers", {})
+                            for field_name in (
+                                *VerticalLayers._VL_INT_FIELDS,
+                                *VerticalLayers._VL_GEOMETRY_LIST_FIELDS,
+                                *VerticalLayers._VL_VEG_LIST_FIELDS,
+                                *VerticalLayers._VL_FACET_LIST_FIELDS,
+                            ):
+                                raw = getattr(vl_obj, field_name, None)
+                                if raw is None and field_name in vl_obj.model_fields_set:
+                                    vl_dict[field_name] = None
+                                elif isinstance(raw, RefValue) and raw.value is None:
+                                    vl_dict[field_name] = _null_ref_yaml_entry(raw)
+                        if isinstance(vl_dict, dict):
+                            for f_attr in ("roofs", "walls"):
+                                facets_obj = getattr(vl_obj, f_attr, None)
+                                facets_dict = vl_dict.get(f_attr)
+                                if isinstance(facets_obj, list) and isinstance(
+                                    facets_dict, list
+                                ):
+                                    for f_obj, f_d in zip(facets_obj, facets_dict):
+                                        if not isinstance(
+                                            f_obj, BuildingLayer
+                                        ) or not isinstance(f_d, dict):
                                             continue
-                                        raw = getattr(f_obj, sf_name, None)
-                                        if raw is None and sf_name in f_obj.model_fields_set:
-                                            f_d[sf_name] = None
-                                        elif isinstance(raw, RefValue) and raw.value is None:
-                                            f_d[sf_name] = _null_ref_yaml_entry(raw)
-                                    if (
-                                        f_obj.thermal_layers is None
-                                        and "thermal_layers" in f_obj.model_fields_set
-                                    ):
-                                        f_d["thermal_layers"] = None
+                                        if not f_obj._is_spartacus_validation_active():
+                                            for sf_name in type(
+                                                f_obj
+                                            )._FACET_SPARTACUS_SCALAR_FIELDS:
+                                                if sf_name not in type(
+                                                    f_obj
+                                                ).model_fields:
+                                                    continue
+                                                raw = getattr(f_obj, sf_name, None)
+                                                if (
+                                                    raw is None
+                                                    and sf_name in f_obj.model_fields_set
+                                                ):
+                                                    f_d[sf_name] = None
+                                                elif (
+                                                    isinstance(raw, RefValue)
+                                                    and raw.value is None
+                                                ):
+                                                    f_d[sf_name] = (
+                                                        _null_ref_yaml_entry(raw)
+                                                    )
+                                        if (
+                                            not f_obj._is_facet_thermal_active()
+                                            and f_obj.thermal_layers is None
+                                            and "thermal_layers"
+                                            in f_obj.model_fields_set
+                                        ):
+                                            f_d["thermal_layers"] = None
                     for field_name in (
                         *SiteProperties._GATED_SITE_FLOAT_SCALARS,
                         *SiteProperties._GATED_SITE_INT_SCALARS,

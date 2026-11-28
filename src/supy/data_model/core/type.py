@@ -661,6 +661,9 @@ def init_df_state(grid_id: int) -> pd.DataFrame:
 _SNOW_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_SNOW_ACTIVE_CONTEXT", default=None
 )
+_SNOW_PROFILE_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_SNOW_PROFILE_ACTIVE_CONTEXT", default=None
+)
 _SOIL_OBSERVED_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_SOIL_OBSERVED_CONTEXT", default=None
 )

@@ -606,6 +606,64 @@ def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
     assert Path(dep_val[0].filename).resolve() == Path(__file__).resolve()
 
 
+def test_inactive_facet_optical_bare_null_roundtrip_and_live_activation(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Bare-null facet optical scalars survive ``df_state`` as ``None`` and fail on live SPARTACUS activation."""
+    data_opt = copy.deepcopy(sample_dict)
+    data_opt["model"]["physics"]["storage_heat"] = 1
+    data_opt["model"]["physics"]["net_radiation"] = 3
+    data_opt["sites"][0]["properties"]["vertical_layers"]["roofs"][0][
+        "roof_albedo_dir_mult_fact"
+    ] = None
+    data_opt["sites"][0]["properties"]["vertical_layers"]["walls"][0][
+        "wall_specular_frac"
+    ] = None
+
+    cfg_opt = SUEWSConfig.from_dict(data_opt)
+    reloaded_opt, rebuilt_opt = _assert_round_trips(
+        cfg_opt, tmp_path, "facet_optical_null"
+    )
+    assert rebuilt_opt is not None
+    assert (
+        reloaded_opt
+        .sites[0]
+        .properties.vertical_layers.roofs[0]
+        .roof_albedo_dir_mult_fact
+        is None
+    )
+    assert (
+        reloaded_opt.sites[0].properties.vertical_layers.walls[0].wall_specular_frac
+        is None
+    )
+    assert (
+        rebuilt_opt
+        .sites[0]
+        .properties.vertical_layers.roofs[0]
+        .roof_albedo_dir_mult_fact
+        is None
+    )
+    assert (
+        rebuilt_opt.sites[0].properties.vertical_layers.walls[0].wall_specular_frac
+        is None
+    )
+
+    # Activating SPARTACUS live on the df_state-rebuilt config must reject BOTH null optical fields.
+    rebuilt_roof = copy.deepcopy(rebuilt_opt)
+    rebuilt_roof.sites[0].properties.vertical_layers.walls[0].wall_specular_frac = 0.0
+    rebuilt_roof.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match="roof_albedo_dir_mult_fact"):
+        rebuilt_roof.validate_for_engine()
+
+    rebuilt_wall = copy.deepcopy(rebuilt_opt)
+    rebuilt_wall.sites[0].properties.vertical_layers.roofs[
+        0
+    ].roof_albedo_dir_mult_fact = 1.0
+    rebuilt_wall.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match="wall_specular_frac"):
+        rebuilt_wall.validate_for_engine()
+
+
 def test_spartacus_without_ehc_preserves_null_facet_thermal_layers_and_live_replace(
     spartacus_ehc_dict: dict, tmp_path: Path
 ) -> None:
@@ -760,6 +818,38 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         AnthropogenicHeat(popdensnighttime=-1.0)
     with pytest.raises((ValidationError, ValueError)):
         CO2Params(fraction_fossil_fuel_heating=2.0)
+
+
+def test_inactive_profile_single_missing_day_roundtrip_and_live_activation(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Missing ``holiday=None`` with valid ``working_day`` survives ``df_state`` as ``None`` and fails on live activation."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 0
+    data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "popprof_24hr"
+    ] = {
+        "working_day": {str(h): 1.0 for h in range(1, 25)},
+        "holiday": None,
+    }
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "popprof_missing_holiday")
+    assert rebuilt is not None
+    assert (
+        reloaded.sites[0].properties.anthropogenic_emissions.heat.popprof_24hr.holiday
+        is None
+    )
+    rebuilt_prof = rebuilt.sites[0].properties.anthropogenic_emissions.heat.popprof_24hr
+    assert rebuilt_prof is not None
+    assert rebuilt_prof.holiday is None
+    assert rebuilt_prof.working_day["1"] == pytest.approx(1.0)
+    assert rebuilt_prof.working_day["24"] == pytest.approx(1.0)
+
+    # With all other fields valid, activating emissions live must reject popprof_24hr.holiday.
+    rebuilt.model.physics.emissions = 2
+    with pytest.raises(ValueError, match=r"popprof_24hr\.holiday"):
+        rebuilt.validate_for_engine()
 
 
 def test_standalone_emissions_from_df_state_when_emissions_disabled(

@@ -1114,10 +1114,9 @@ class BuildingLayer(
         if self._optical_df_state_spec is not None:
             field_name, col_name = self._optical_df_state_spec
             opt_val = getattr(self, field_name, None)
-            if opt_val is not None:
-                cols[col_name, f"(0, {layer_idx})"] = (
-                    opt_val.value if isinstance(opt_val, RefValue) else opt_val
-                )
+            cols[col_name, f"(0, {layer_idx})"] = (
+                opt_val.value if isinstance(opt_val, RefValue) else opt_val
+            )
         items: list[tuple[tuple[str, str], object]] = list(cols.items())
         if self.thermal_layers is not None:
             items.extend(

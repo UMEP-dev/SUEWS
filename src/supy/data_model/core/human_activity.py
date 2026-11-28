@@ -471,10 +471,16 @@ def _hourly_profile_from_df_state_inactive_aware(
         str(hour + 1): _clean(df.loc[grid_id, (param_name, f"({hour}, 1)")])
         for hour in range(24)
     }
-    if all(v is None for v in wd.values()) and all(v is None for v in hol.values()):
+    wd_all_null = all(v is None for v in wd.values())
+    hol_all_null = all(v is None for v in hol.values())
+    if wd_all_null and hol_all_null:
         return None
     cls_target = DayNightHourlyProfile if day_night else HourlyProfile
-    return cls_target.model_construct(working_day=wd, holiday=hol, ref=None)
+    return cls_target.model_construct(
+        working_day=(None if wd_all_null else wd),
+        holiday=(None if hol_all_null else hol),
+        ref=None,
+    )
 
 
 class IrrigationParams(

@@ -1835,21 +1835,29 @@ class _FileAstScanner:
         return any("e2e" in _inspect_decorator_expr(d, self.mark_env)[0] for d in decs)
 
     @staticmethod
-    def _parse_argnames(node: ast.AST | None) -> list[str]:
+    def _parse_argnames(node: ast.AST | None) -> tuple[list[str], bool]:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return [p.strip() for p in node.value.split(",") if p.strip()]
+            has_trailing_comma = node.value.rstrip().endswith(",")
+            names = [p.strip() for p in node.value.split(",") if p.strip()]
+            return (names, len(names) == 1 and not has_trailing_comma)
         if isinstance(node, (ast.List, ast.Tuple)):
-            return [
+            names = [
                 e.value.strip()
                 for e in node.elts
                 if isinstance(e, ast.Constant)
                 and isinstance(e.value, str)
                 and e.value.strip()
             ]
-        return []
+            return (names, False)
+        return ([], False)
 
     def _param_rows(
-        self, names: list[str], elts: list[ast.expr], ind: set[str]
+        self,
+        names: list[str],
+        elts: list[ast.expr],
+        ind: set[str],
+        *,
+        force_tuple: bool = True,
     ) -> dict[
         tuple[object, ...],
         tuple[dict[str, frozenset[str]], dict[str, ast.AST], set[int]],
@@ -1862,7 +1870,7 @@ class _FileAstScanner:
         for row_idx, el in enumerate(elts):
             if isinstance(el, ast.Call) and _is_pytest_param_call(el):
                 cols = list(el.args)
-            elif len(names) == 1:
+            elif force_tuple:
                 cols = [el]
             elif isinstance(el, (ast.List, ast.Tuple)):
                 cols = list(el.elts)
@@ -1917,8 +1925,10 @@ class _FileAstScanner:
             is_param = True
             kws = {k.arg: k.value for k in d.keywords if k.arg}
             anames = kws.get("argnames", d.args[0] if d.args else None)
+            if isinstance(anames, ast.Name):
+                anames = self.mod_env.get(anames.id, anames)
             avals = kws.get("argvalues", d.args[1] if len(d.args) > 1 else None)
-            names = self._parse_argnames(anames)
+            names, force_tuple = self._parse_argnames(anames)
             ind = self._indirect_names(kws.get("indirect"), names)
             direct_params.update(n for n in names if n not in ind)
             if isinstance(avals, ast.Name):
@@ -1929,7 +1939,9 @@ class _FileAstScanner:
             count *= dim
             if not names:
                 continue
-            if rows := self._param_rows(names, list(avals.elts), ind):
+            if rows := self._param_rows(
+                names, list(avals.elts), ind, force_tuple=force_tuple
+            ):
                 dec_dims.append((dim, rows))
         return (is_param, count, dec_dims, direct_params)
 

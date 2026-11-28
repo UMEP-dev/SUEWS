@@ -2923,3 +2923,37 @@ def test_stacked_parametrize_canonical_collapse_and_combo_bound(
         == 1
     )
     assert not baseline_path.exists()
+
+
+def test_single_column_tuple_and_trailing_comma_argnames() -> None:
+    """Single-column tuple/list/trailing-comma argnames unpack row tuples per pytest."""
+    src_unmarked = (
+        "import pytest, subprocess, sys\n"
+        "pytestmark = pytest.mark.native\n"
+        '@pytest.mark.parametrize(("module",), [("supy",), ("suews_mcp",)])\n'
+        "def test_tuple_argname(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+        '@pytest.mark.parametrize(["module"], [("supy",), pytest.param("suews_mcp")])\n'
+        "def test_list_argname(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+        '@pytest.mark.parametrize("module,", [("supy",)])\n'
+        "def test_trailing_comma(module):\n"
+        '    subprocess.run([sys.executable, "-m", module])\n'
+    )
+    scan_u = check_test_markers.scan_file_ast_guards(
+        "test/core/test_argnames.py", src_unmarked
+    )
+    assert scan_u.unmarked_e2e == {
+        "test/core/test_argnames.py::test_tuple_argname": ["suews", "suews-mcp"],
+        "test/core/test_argnames.py::test_list_argname": ["suews", "suews-mcp"],
+        "test/core/test_argnames.py::test_trailing_comma": ["suews"],
+    }
+
+    src_e2e = src_unmarked.replace(
+        "pytest.mark.native", "[pytest.mark.native, pytest.mark.e2e]"
+    )
+    scan_m = check_test_markers.scan_file_ast_guards(
+        "test/core/test_argnames.py", src_e2e
+    )
+    assert scan_m.unmarked_e2e == {}
+    assert scan_m.e2e_command_counts == {"suews": 3, "suews-mcp": 2}

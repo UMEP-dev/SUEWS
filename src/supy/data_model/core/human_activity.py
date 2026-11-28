@@ -1371,7 +1371,10 @@ class AnthropogenicHeat(
         }
 
         # Extract HourlyProfile attributes
-        allow_inactive = _is_emissions_inactive_in_df_state(df, grid_id)
+        allow_inactive = (
+            _EMISSIONS_ACTIVE_CONTEXT.get() is False
+            or _is_emissions_inactive_in_df_state(df, grid_id)
+        )
         if allow_inactive:
             hourly_profiles = {
                 "ahprof_24hr": _hourly_profile_from_df_state_inactive_aware(
@@ -1398,6 +1401,16 @@ class AnthropogenicHeat(
             popdensnighttime = None
 
         # Construct and return AnthropogenicHeat instance
+        if allow_inactive and _EMISSIONS_ACTIVE_CONTEXT.get() is None:
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                return cls(
+                    **day_profiles,
+                    **hourly_profiles,
+                    popdensnighttime=popdensnighttime,
+                )
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(
             **day_profiles,
             **hourly_profiles,
@@ -1939,6 +1952,16 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             }
 
         # Construct and return CO2Params instance
+        if allow_inactive and _EMISSIONS_ACTIVE_CONTEXT.get() is None:
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                return cls(
+                    **scalar_params,
+                    **day_profiles,
+                    **hourly_profiles,
+                )
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(
             **scalar_params,
             **day_profiles,
@@ -2154,18 +2177,21 @@ class AnthropogenicEmissions(DataModelBase):
         )
         enddls = None if _is_zero_doy_sentinel(enddls_val) else RefValue(enddls_val)
 
+        if _EMISSIONS_ACTIVE_CONTEXT.get() is None and _is_emissions_inactive_in_df_state(
+            df, grid_id
+        ):
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                heat = AnthropogenicHeat.from_df_state(df, grid_id)
+                co2 = CO2Params.from_df_state(df, grid_id)
+                return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
+
         # Reconstruct heat parameters
         heat = AnthropogenicHeat.from_df_state(df, grid_id)
 
         # Reconstruct CO2 parameters
         co2 = CO2Params.from_df_state(df, grid_id)
 
-        if _EMISSIONS_ACTIVE_CONTEXT.get() is None and _is_emissions_inactive_in_df_state(
-            df, grid_id
-        ):
-            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
-            try:
-                return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)
-            finally:
-                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)

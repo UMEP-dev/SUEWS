@@ -117,7 +117,6 @@ from .type import (
     normalise_inactive_stebbs_scalar,
     resolve_ehc_coupling_code,
     resolve_emissions_code,
-    resolve_lai_method_code,
     resolve_net_radiation_code,
     resolve_roughness_mom_code,
     resolve_rsl_code,
@@ -3671,17 +3670,18 @@ class SUEWSConfig(DataModelBase):
                     )
                     has_issues = True
 
-            # Check thermal layers only when the active storage-heat scheme reads them
-            # (EHC=5 all surfaces, DyOHM=6 all, method 7 non-buildings, method 8 buildings).
+            # Match native thermal-layer consumers (suews_ctrl_driver.f95 / yaml_config.rs):
+            # - EHC=5, DyOHM=6, STEBBS=7 non-bldgs, DyOHM-bldg=8 bldgs: dz, k, rho_cp required.
+            # - STEBBS=7 bldgs, DyOHM-bldg=8 non-bldgs: thermal_layers unused.
+            # - Other methods (e.g. OHM=1, Observed=0, AnOHM=3, LUMPS=4): dz unused and
+            #   k/rho_cp optional when absent, but explicitly supplied k/rho_cp arrays are
+            #   still read by diagnostic suews_update_tsurf_dyohm and must be non-empty.
             sh_code = resolve_storage_heat_code(physics)
-            thermal_active = (
-                sh_code is None
-                or sh_code in (5, 6)
-                or (sh_code == 7 and surface_type != "bldgs")
-                or (sh_code == 8 and surface_type == "bldgs")
+            require_all_thermal, check_supplied_k_cp = (
+                self._surface_thermal_layer_contract(sh_code, surface_type)
             )
             if (
-                thermal_active
+                (require_all_thermal or check_supplied_k_cp)
                 and hasattr(surface, "thermal_layers")
                 and surface.thermal_layers
             ):
@@ -3698,14 +3698,40 @@ class SUEWSConfig(DataModelBase):
 
                 if has_thermal_data:
                     if self._check_thermal_layers(
-                        surface.thermal_layers, surface_type, site_name
+                        surface.thermal_layers,
+                        surface_type,
+                        site_name,
+                        require_all=require_all_thermal,
                     ):
                         has_issues = True
 
         return has_issues
 
+    @staticmethod
+    def _surface_thermal_layer_contract(
+        sh_code: int | None, surface_type: str
+    ) -> tuple[bool, bool]:
+        """Return ``(require_all, check_supplied_k_cp)`` for *surface_type* under *sh_code*."""
+        if (
+            sh_code is None
+            or sh_code in (5, 6)
+            or (sh_code == 7 and surface_type != "bldgs")
+            or (sh_code == 8 and surface_type == "bldgs")
+        ):
+            return (True, True)
+        if (sh_code == 7 and surface_type == "bldgs") or (
+            sh_code == 8 and surface_type != "bldgs"
+        ):
+            return (False, False)
+        return (False, True)
+
     def _check_thermal_layers(
-        self, thermal_layers, surface_type: str, site_name: str
+        self,
+        thermal_layers,
+        surface_type: str,
+        site_name: str,
+        *,
+        require_all: bool = True,
     ) -> bool:
         """
         Check thermal layer parameters for a specific surface type.
@@ -3722,6 +3748,11 @@ class SUEWSConfig(DataModelBase):
             The type of surface being checked (e.g., "walls", "roofs").
         site_name : str
             The name of the site for reporting issues.
+        require_all : bool, default True
+            When True, require non-empty ``dz``, ``k``, and ``rho_cp``. When False
+            (diagnostic layer-1 consumer only, e.g. OHM/AnOHM/LUMPS), skip ``dz``
+            and accept absent ``k``/``rho_cp``, while still flagging explicitly
+            supplied empty/malformed ``k`` or ``rho_cp`` arrays.
 
         Returns
         -------
@@ -3737,54 +3768,51 @@ class SUEWSConfig(DataModelBase):
         """
         missing_params = []
 
-        def _is_valid_layer_array(field):
-            # Handle both RefValue wrappers and plain lists
-            if hasattr(field, "value") and isinstance(field.value, list):
-                # RefValue wrapper case
-                return len(field.value) > 0
-            elif isinstance(field, list):
-                # Plain list case
-                return len(field) > 0
-            else:
-                # Neither RefValue nor list
-                return False
+        def _unwrap_layer_field(field):
+            return field.value if hasattr(field, "value") else field
 
-        if not hasattr(thermal_layers, "dz") or not _is_valid_layer_array(
-            thermal_layers.dz
+        def _is_valid_layer_array(field):
+            val = _unwrap_layer_field(field)
+            return isinstance(val, list) and len(val) > 0
+
+        if require_all and (
+            not hasattr(thermal_layers, "dz")
+            or not _is_valid_layer_array(thermal_layers.dz)
         ):
             missing_params.append("dz (Layer thickness)")
-        if not hasattr(thermal_layers, "k") or not _is_valid_layer_array(
-            thermal_layers.k
-        ):
+
+        k_field = getattr(thermal_layers, "k", None)
+        k_supplied = _unwrap_layer_field(k_field) is not None
+        if (require_all or k_supplied) and not _is_valid_layer_array(k_field):
             missing_params.append("k (Thermal conductivity)")
 
-        missing_rho_cp = not hasattr(
-            thermal_layers, "rho_cp"
-        ) or not _is_valid_layer_array(thermal_layers.rho_cp)
+        rho_cp_field = getattr(thermal_layers, "rho_cp", None)
+        rho_cp_supplied = _unwrap_layer_field(rho_cp_field) is not None
+        missing_rho_cp = (
+            require_all or rho_cp_supplied
+        ) and not _is_valid_layer_array(rho_cp_field)
         if missing_rho_cp:
             missing_params.append("rho_cp (Volumetric heat capacity)")
 
-        if missing_params:
-            # Check if this is a cp naming issue (cp instead of rho_cp)
-            yaml_path = getattr(self, "_yaml_path", None)
-            surface_path = f"sites/0/properties/land_cover/{surface_type}"
+        yaml_path = getattr(self, "_yaml_path", None)
+        surface_path = f"sites/0/properties/land_cover/{surface_type}"
+        has_cp_naming_issue = bool(
+            yaml_path
+            and (missing_rho_cp or not rho_cp_supplied)
+            and self._check_raw_yaml_for_cp_field(yaml_path, surface_path)
+        )
+        if has_cp_naming_issue:
+            self._validation_summary["total_warnings"] += 1
+            self._validation_summary["issue_types"].add(
+                "Incorrect naming of thermal layer parameters"
+            )
+            return True
 
-            if (
-                missing_rho_cp
-                and yaml_path
-                and self._check_raw_yaml_for_cp_field(yaml_path, surface_path)
-            ):
-                # This is a naming issue, not a missing parameter issue
-                self._validation_summary["total_warnings"] += 1
-                self._validation_summary["issue_types"].add(
-                    "Incorrect naming of thermal layer parameters"
-                )
-            else:
-                # Regular missing parameters
-                self._validation_summary["total_warnings"] += len(missing_params)
-                self._validation_summary["issue_types"].add(
-                    "Missing thermal layer parameters"
-                )
+        if missing_params:
+            self._validation_summary["total_warnings"] += len(missing_params)
+            self._validation_summary["issue_types"].add(
+                "Missing thermal layer parameters"
+            )
             return True
         return False
 
@@ -3824,11 +3852,11 @@ class SUEWSConfig(DataModelBase):
         if land_cover is None:
             return False
 
-        # Check vegetation surface types that have LAI parameters
+        # Check vegetation surface types that have LAI parameters.
+        # Keep lai_min <= lai_max active under observed LAI too because Fortran
+        # update_Veg reads LAIMin/LAIMax regardless of laimethod; base_temperature
+        # and gdd_full also remain required in Rust yaml_config.rs (#2002).
         vegetation_surfaces = ["grass", "dectr", "evetr"]
-        physics = getattr(getattr(self, "model", None), "physics", None)
-        lai_method_code = resolve_lai_method_code(physics)
-        lai_calculated = lai_method_code is None or lai_method_code != 0
 
         for surface_type in vegetation_surfaces:
             if hasattr(land_cover, surface_type):
@@ -3841,7 +3869,7 @@ class SUEWSConfig(DataModelBase):
                         if is_finite_real_number(sfr_val) and float(sfr_val) <= 0.0:
                             continue
                     lai = surface.lai
-                    if lai and lai_calculated:
+                    if lai:
                         # Check lai_min vs lai_max
                         if (
                             hasattr(lai, "lai_min")
@@ -6914,20 +6942,43 @@ class SUEWSConfig(DataModelBase):
                                     level="WARNING",
                                 )
 
-                        # Thermal layers check (only when active storage-heat scheme reads them)
+                        # Thermal layers check matching native consumer contract
                         sh_code = resolve_storage_heat_code(physics)
-                        thermal_active = (
-                            sh_code is None
-                            or sh_code in (5, 6)
-                            or (sh_code == 7 and surface_type != "bldgs")
-                            or (sh_code == 8 and surface_type == "bldgs")
+                        require_all_thermal, check_supplied_k_cp = (
+                            self._surface_thermal_layer_contract(sh_code, surface_type)
                         )
                         if (
-                            thermal_active
+                            (require_all_thermal or check_supplied_k_cp)
                             and hasattr(surface, "thermal_layers")
                             and surface.thermal_layers
                         ):
                             thermal = surface.thermal_layers
+                            k_field = getattr(thermal, "k", None)
+                            rho_cp_field = getattr(thermal, "rho_cp", None)
+                            k_val = (
+                                k_field.value if hasattr(k_field, "value") else k_field
+                            )
+                            rho_cp_val = (
+                                rho_cp_field.value
+                                if hasattr(rho_cp_field, "value")
+                                else rho_cp_field
+                            )
+                            if require_all_thermal:
+                                thermal_invalid = (
+                                    not _is_valid_layer_array(
+                                        getattr(thermal, "dz", None)
+                                    )
+                                    or not _is_valid_layer_array(k_field)
+                                    or not _is_valid_layer_array(rho_cp_field)
+                                )
+                            else:
+                                thermal_invalid = (
+                                    k_val is not None
+                                    and not _is_valid_layer_array(k_field)
+                                ) or (
+                                    rho_cp_val is not None
+                                    and not _is_valid_layer_array(rho_cp_field)
+                                )
 
                             # First check if the raw YAML contains 'cp' instead of 'rho_cp'
                             yaml_path = getattr(self, "_yaml_path", None)
@@ -6946,15 +6997,7 @@ class SUEWSConfig(DataModelBase):
                                     surface.thermal_layers, surface_type, site_name
                                 ):
                                     has_issues = True
-                            elif (
-                                not _is_valid_layer_array(getattr(thermal, "dz", None))
-                                or not _is_valid_layer_array(
-                                    getattr(thermal, "k", None)
-                                )
-                                or not _is_valid_layer_array(
-                                    getattr(thermal, "rho_cp", None)
-                                )
-                            ):
+                            elif thermal_invalid:
                                 annotator.add_issue(
                                     path=f"{path}/thermal_layers",
                                     param="thermal_layers",
@@ -6976,11 +7019,9 @@ class SUEWSConfig(DataModelBase):
                                     ].append(site_name)
                                 has_issues = True
 
-                        # LAI range check for vegetation surfaces (calculated LAI only)
-                        lai_method_code = resolve_lai_method_code(physics)
+                        # LAI range check for present vegetation surfaces
                         if (
-                            (lai_method_code is None or lai_method_code != 0)
-                            and surface_type in ["grass", "dectr", "evetr"]
+                            surface_type in ["grass", "dectr", "evetr"]
                             and hasattr(surface, "lai")
                             and surface.lai
                         ):

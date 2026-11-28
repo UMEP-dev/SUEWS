@@ -871,16 +871,6 @@ def resolve_rsl_code(physics: Any) -> int | None:
     return resolve_physics_option_code("roughness_sublayer", raw)
 
 
-def resolve_lai_method_code(physics: Any) -> int | None:
-    """Resolve ``model.physics.laimethod`` / ``leaf_area_index`` to 0/1; ``1`` when omitted."""
-    found, raw = _extract_physics_raw_field(
-        physics, "laimethod", ("leaf_area_index", "lai_method")
-    )
-    if not found:
-        return 1
-    return resolve_physics_option_code("laimethod", raw)
-
-
 def is_ohm_active_for_storage_heat(sh_code: int | None) -> bool:
     """Return True when ``ohm_inc_qf`` is consumed (all codes except 0=Observed, 5=EHC)."""
     return sh_code is None or sh_code not in (0, 5)

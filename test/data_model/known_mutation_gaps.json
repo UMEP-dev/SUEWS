@@ -324,17 +324,15 @@
       ],
       "mutations": {
         "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
+        "bare_null": "dropped"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when leaf_area_index=observed (laimethod=0); rejected on all 3 mutations on the 5 modelled-LAI anchors.",
+      "active_condition": "Inactive when leaf_area_index=observed (laimethod=0); rejected on all 3 mutations on the 5 modelled-LAI anchors (wrapped_null already rejected on all 6).",
       "owner_issue": "#2083",
       "related_issues": [
-        "#2101",
-        "#2363"
+        "#2101"
       ],
-      "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing; _check_lai_ranges now skips laimethod=0."
+      "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing."
     },
     {
       "id": "co2-anthropogenic-scalars-active",
@@ -1558,6 +1556,7 @@
         "co2_methods",
         "snow_cold",
         "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
         "irrigation_and_dls"
       ],
       "path_patterns": [
@@ -1569,7 +1568,7 @@
         "wrapped_null": "unattributed_rejection"
       },
       "category": "active_gap",
-      "active_condition": "Triggered when {value: null} is supplied on active vegetated LAI parameters under modelled LAI (laimethod=1).",
+      "active_condition": "Always triggered when {value: null} is supplied on vegetated LAI parameters.",
       "owner_issue": "#2309",
       "related_issues": [
         "#1991"

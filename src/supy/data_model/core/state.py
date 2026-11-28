@@ -1550,6 +1550,22 @@ class InitialStates(DataModelBase):
                     break
             return layers
 
+        def detect_exported_facet_count(layer_name: str) -> int:
+            count = 0
+            while True:
+                col_arr = (f"state_{layer_name}", f"({count},)")
+                col_scalar = (f"state_{layer_name}", str(count))
+                if col_arr in df.columns:
+                    raw = df.loc[grid_id, col_arr]
+                elif col_scalar in df.columns:
+                    raw = df.loc[grid_id, col_scalar]
+                else:
+                    break
+                if raw is None or pd.isna(raw):
+                    break
+                count += 1
+            return count
+
         # Detect the actual number of layers
         # First try to get nlayer directly from the dataframe
         try:
@@ -1563,8 +1579,17 @@ class InitialStates(DataModelBase):
                 f"Consider adding nlayer to your GridLayout configuration."
             )
 
-        roofs = reconstruct_layers("roof", SurfaceInitialState, n_layers)
-        walls = reconstruct_layers("wall", SurfaceInitialState, n_layers)
+        # When properties.vertical_layers is None (encoded as nlayer == 0),
+        # preserve independently exported roof/wall initial-state layers.
+        n_roofs = (
+            detect_exported_facet_count("roof") if n_layers == 0 else n_layers
+        )
+        n_walls = (
+            detect_exported_facet_count("wall") if n_layers == 0 else n_layers
+        )
+
+        roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
+        walls = reconstruct_layers("wall", SurfaceInitialState, n_walls)
 
         dqndt = df.loc[grid_id, ("dqndt", "0")]
         dqnsdt = df.loc[grid_id, ("dqnsdt", "0")]

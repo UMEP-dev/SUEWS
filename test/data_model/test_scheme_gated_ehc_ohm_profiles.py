@@ -352,19 +352,26 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
 
 
 def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -> None:
-    """``_check_surface_parameters`` skips ``_check_thermal_layers`` under OHM and runs under EHC/DyOHM."""
+    """``_check_surface_parameters`` matches native thermal-layer consumers across storage-heat schemes."""
+
+    def _reset_summary(cfg_obj: SUEWSConfig) -> None:
+        cfg_obj._validation_summary = {
+            "total_warnings": 0,
+            "sites_with_issues": [],
+            "issue_types": set(),
+            "yaml_path": None,
+            "detailed_messages": [],
+            "info_messages": [],
+        }
+
+    # Under OHM (1), dz is unused and absent k/rho_cp are optional, but an explicitly
+    # supplied empty rho_cp=[] is rejected by Rust (diagnostic suews_update_tsurf_dyohm)
+    # and must still warn.
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["storage_heat"] = 1
     cfg = SUEWSConfig.from_dict(data)
-    cfg.sites[0].properties.land_cover.paved.thermal_layers.rho_cp = []
-    cfg._validation_summary = {
-        "total_warnings": 0,
-        "sites_with_issues": [],
-        "issue_types": set(),
-        "yaml_path": None,
-        "detailed_messages": [],
-        "info_messages": [],
-    }
+    cfg.sites[0].properties.land_cover.paved.thermal_layers.dz = []
+    _reset_summary(cfg)
     cfg._check_surface_parameters(
         cfg.sites[0].properties.land_cover.paved, "paved", "test site"
     )
@@ -372,7 +379,38 @@ def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -
         "Missing thermal layer parameters" not in cfg._validation_summary["issue_types"]
     )
 
+    cfg.sites[0].properties.land_cover.paved.thermal_layers.rho_cp = []
+    _reset_summary(cfg)
+    cfg._check_surface_parameters(
+        cfg.sites[0].properties.land_cover.paved, "paved", "test site"
+    )
+    assert "Missing thermal layer parameters" in cfg._validation_summary["issue_types"]
+
+    # Under STEBBS (7) on bldgs and DyOHM-building (8) on non-bldgs, surface_depth=0
+    # skips even diagnostic layer-1 reads.
+    cfg.model.physics.storage_heat = 7
+    cfg.sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp = []
+    _reset_summary(cfg)
+    cfg._check_surface_parameters(
+        cfg.sites[0].properties.land_cover.bldgs, "bldgs", "test site"
+    )
+    assert (
+        "Missing thermal layer parameters" not in cfg._validation_summary["issue_types"]
+    )
+
+    cfg.model.physics.storage_heat = 8
+    _reset_summary(cfg)
+    cfg._check_surface_parameters(
+        cfg.sites[0].properties.land_cover.paved, "paved", "test site"
+    )
+    assert (
+        "Missing thermal layer parameters" not in cfg._validation_summary["issue_types"]
+    )
+
+    # Under EHC (5), empty dz alone must warn.
     cfg.model.physics.storage_heat = 5
+    cfg.sites[0].properties.land_cover.paved.thermal_layers.rho_cp = [1.0e6] * 5
+    _reset_summary(cfg)
     cfg._check_surface_parameters(
         cfg.sites[0].properties.land_cover.paved, "paved", "test site"
     )
@@ -427,24 +465,63 @@ def test_active_ohm_and_standalone_enforce_ohm_inc_qf(
 # =============================================================================
 
 
-def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
+def test_inactive_spartacus_and_vertical_layers_null_preserves_facet_states(
     sample_dict: dict, tmp_path: Path
 ) -> None:
-    """When ``storage_heat=1`` and ``net_radiation=3``, both ``spartacus`` and ``vertical_layers`` may be null or relaxed."""
-    # Case A: wholly null blocks
+    """When ``storage_heat=1`` and ``net_radiation=3``, wholly null ``spartacus`` and ``vertical_layers`` round-trip and preserve roof/wall initial states."""
     data_null = copy.deepcopy(sample_dict)
     data_null["model"]["physics"]["storage_heat"] = 1
     data_null["model"]["physics"]["net_radiation"] = 3
     data_null["sites"][0]["properties"]["spartacus"] = None
     data_null["sites"][0]["properties"]["vertical_layers"] = None
+    for idx, (r_st, r_soil, w_st, w_soil) in enumerate([
+        (1.25, 11.0, 4.25, 44.0),
+        (2.5, 22.0, 5.5, 55.0),
+        (3.75, 33.0, 6.75, 66.0),
+    ]):
+        data_null["sites"][0]["initial_states"]["roofs"][idx]["state"] = r_st
+        data_null["sites"][0]["initial_states"]["roofs"][idx]["soilstore"] = r_soil
+        data_null["sites"][0]["initial_states"]["walls"][idx]["state"] = w_st
+        data_null["sites"][0]["initial_states"]["walls"][idx]["soilstore"] = w_soil
 
     cfg_null = SUEWSConfig.from_dict(data_null)
     reloaded, rebuilt = _assert_round_trips(cfg_null, tmp_path, "spartacus_vl_null")
     assert rebuilt is not None
     assert reloaded.sites[0].properties.spartacus is None
     assert reloaded.sites[0].properties.vertical_layers is None
+    assert rebuilt.sites[0].properties.spartacus is None
     assert rebuilt.sites[0].properties.vertical_layers is None
+    assert [r.state.value for r in rebuilt.sites[0].initial_states.roofs] == [
+        pytest.approx(1.25),
+        pytest.approx(2.5),
+        pytest.approx(3.75),
+    ]
+    assert [r.soilstore.value for r in rebuilt.sites[0].initial_states.roofs] == [
+        pytest.approx(11.0),
+        pytest.approx(22.0),
+        pytest.approx(33.0),
+    ]
+    assert [w.state.value for w in rebuilt.sites[0].initial_states.walls] == [
+        pytest.approx(4.25),
+        pytest.approx(5.5),
+        pytest.approx(6.75),
+    ]
+    assert [w.soilstore.value for w in rebuilt.sites[0].initial_states.walls] == [
+        pytest.approx(44.0),
+        pytest.approx(55.0),
+        pytest.approx(66.0),
+    ]
 
+    # Activating SPARTACUS live must fail.
+    cfg_null.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match=r"spartacus|vertical_layers"):
+        cfg_null.validate_for_engine()
+
+
+def test_inactive_spartacus_and_vertical_layers_accept_relaxed(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """When ``storage_heat=1`` and ``net_radiation=3``, relaxed ``spartacus`` and ``vertical_layers`` round-trip via YAML and reject live activation."""
     # Case B: present blocks with relaxed/mismatched values round-trip via YAML,
     # pass engine YAML export, and raise explicitly on to_df_state() instead of rewriting.
     data_relaxed = copy.deepcopy(sample_dict)
@@ -485,11 +562,6 @@ def test_inactive_spartacus_and_vertical_layers_accept_null_and_relaxed(
         cfg_mismatch.to_yaml(str(tmp_path / "should_fail_ehc_geom.yml"))
     with pytest.raises(ValueError, match="Building heights array length"):
         config_to_engine_yaml(cfg_mismatch, for_file_output=False)
-
-    # Activating SPARTACUS live must fail.
-    cfg_null.model.physics.net_radiation = 1003
-    with pytest.raises(ValueError, match=r"spartacus|vertical_layers"):
-        cfg_null.validate_for_engine()
 
 
 def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
@@ -688,6 +760,40 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         AnthropogenicHeat(popdensnighttime=-1.0)
     with pytest.raises((ValidationError, ValueError)):
         CO2Params(fraction_fossil_fuel_heating=2.0)
+
+
+def test_standalone_emissions_from_df_state_when_emissions_disabled(
+    sample_dict: dict,
+) -> None:
+    """Standalone ``AnthropogenicEmissions``, ``AnthropogenicHeat``, and ``CO2Params`` ``from_df_state`` honour ``emissionsmethod == 0``."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 0
+    anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
+    anthro["heat"]["popdensnighttime"] = None
+    anthro["co2"] = None
+
+    cfg = SUEWSConfig.from_dict(data)
+    df_null_co2 = cfg.to_df_state()
+    grid_id = df_null_co2.index[0]
+
+    rebuilt_anthro = AnthropogenicEmissions.from_df_state(df_null_co2, grid_id)
+    assert rebuilt_anthro.heat.popdensnighttime is None
+    assert rebuilt_anthro.co2 is None
+
+    rebuilt_heat = AnthropogenicHeat.from_df_state(df_null_co2, grid_id)
+    assert rebuilt_heat.popdensnighttime is None
+    assert CO2Params.from_df_state(df_null_co2, grid_id) is None
+
+    # Present CO2 block with relaxed inactive fraction also reconstructs standalone.
+    data_co2 = copy.deepcopy(sample_dict)
+    data_co2["model"]["physics"]["emissions"] = 0
+    data_co2["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+        "fraction_fossil_fuel_heating"
+    ] = 2.5
+    df_relaxed_co2 = SUEWSConfig.from_dict(data_co2).to_df_state()
+    rebuilt_co2 = CO2Params.from_df_state(df_relaxed_co2, df_relaxed_co2.index[0])
+    assert rebuilt_co2 is not None
+    assert rebuilt_co2.fraction_fossil_fuel_heating.value == pytest.approx(2.5)
 
 
 def test_emissions_1_to_6_keeps_co2_profiles_active(sample_dict: dict) -> None:
@@ -941,23 +1047,25 @@ def test_surface_fraction_gated_site_fields(sample_dict: dict, tmp_path: Path) -
         SUEWSConfig.from_dict(data_no_cond)
 
 
-def test_lai_range_warning_gated_on_lai_method_and_sfr(sample_dict: dict) -> None:
-    """``_check_lai_ranges`` skips ``laimethod == 0`` (observed) and zero-fraction vegetation."""
+def test_lai_range_warning_gated_on_sfr_and_active_under_observed_lai(
+    sample_dict: dict,
+) -> None:
+    """``_check_lai_ranges`` still checks present vegetation under ``laimethod == 0`` (consumed by ``update_Veg``) and skips zero-fraction vegetation."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].pop("leaf_area_index", None)
     data["model"]["physics"]["laimethod"] = 0
     data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_min"] = 9.0
     data["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_max"] = 5.0
     cfg = SUEWSConfig.from_dict(data)
-    assert "LAI range validation" not in cfg._validation_summary["issue_types"]
+    assert "LAI range validation" in cfg._validation_summary["issue_types"]
 
-    data_calc = copy.deepcopy(sample_dict)
-    data_calc["model"]["physics"].pop("leaf_area_index", None)
-    data_calc["model"]["physics"]["laimethod"] = 1
-    data_calc["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_min"] = 9.0
-    data_calc["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_max"] = 5.0
-    cfg_calc = SUEWSConfig.from_dict(data_calc)
-    assert "LAI range validation" in cfg_calc._validation_summary["issue_types"]
+    data_zero = copy.deepcopy(data)
+    lc = data_zero["sites"][0]["properties"]["land_cover"]
+    grass_sfr = lc["grass"]["sfr"]["value"]
+    lc["paved"]["sfr"]["value"] += grass_sfr
+    lc["grass"]["sfr"]["value"] = 0.0
+    cfg_zero = SUEWSConfig.from_dict(data_zero)
+    assert "LAI range validation" not in cfg_zero._validation_summary["issue_types"]
 
 
 def test_deepcopy_owner_ref_isolation(sample_dict: dict) -> None:

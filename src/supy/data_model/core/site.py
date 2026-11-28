@@ -4206,7 +4206,9 @@ class SPARTACUSParams(DataModelBase):
         )
 
     @classmethod
-    def from_df_state(cls, df: pd.DataFrame, grid_id: int) -> "SPARTACUSParams":
+    def from_df_state(
+        cls, df: pd.DataFrame, grid_id: int
+    ) -> Optional["SPARTACUSParams"]:
         """
         Reconstruct SPARTACUSParams from DataFrame state format.
 
@@ -4215,7 +4217,8 @@ class SPARTACUSParams(DataModelBase):
             grid_id: Grid ID for the DataFrame index
 
         Returns:
-            SPARTACUSParams: An instance of SPARTACUSParams
+            SPARTACUSParams | None: An instance of SPARTACUSParams, or None when
+            SPARTACUS is inactive and all SPARTACUS columns are null/NaN.
         """
 
         spartacus_params = [
@@ -4240,6 +4243,23 @@ class SPARTACUSParams(DataModelBase):
 
         default_instance = cls()
         sp_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
+        # Exclude sw_dn_direct_frac because SUEWSConfig.to_df_state overwrites that
+        # shared column with model.physics.sw_dn_direct_frac even when spartacus is None.
+        spartacus_own_params = [
+            param for param in spartacus_params if param != "sw_dn_direct_frac"
+        ]
+        present_own_cols = [
+            (param, "0") for param in spartacus_own_params if (param, "0") in df.columns
+        ]
+        if (
+            sp_inactive
+            and len(present_own_cols) == len(spartacus_own_params)
+            and all(
+                (raw := df.loc[grid_id, col]) is None or pd.isna(raw)
+                for col in present_own_cols
+            )
+        ):
+            return None
         params = {}
         for param in spartacus_params:
             col = (param, "0")

@@ -2851,3 +2851,75 @@ def test_stacked_parametrize_dims_module_stubs_and_ascii_cli_usage(
     err_out = capsys.readouterr().err
     assert err_out.isascii()
     assert "--bad-\\xe9-flag" in err_out
+
+
+def test_stacked_parametrize_canonical_collapse_and_combo_bound(
+    tmp_path: Path,
+) -> None:
+    """Large literal tables collapse canonically; >256 canonical combos fail closed."""
+    rows_lit = ", ".join(f'("supy", "case_{i}")' for i in range(129))
+    src_collapse = (
+        "import pytest, subprocess\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("exe", ["python", "python3"])\n'
+        f'@pytest.mark.parametrize("module,case", [{rows_lit}])\n'
+        "def test_many_cases(exe, module, case):\n"
+        "    assert case\n"
+        '    subprocess.run([exe, "-m", module, "--help"])\n'
+    )
+    scan_ok = check_test_markers.scan_file_ast_guards(
+        "test/core/test_many.py", src_collapse
+    )
+    assert scan_ok.scan_errors == []
+    assert scan_ok.e2e_command_counts == {"suews": 258}
+    scan_unm = check_test_markers.scan_file_ast_guards(
+        "test/core/test_many.py",
+        src_collapse.replace(
+            "[pytest.mark.native, pytest.mark.e2e]", "pytest.mark.native"
+        ),
+    )
+    assert scan_unm.scan_errors == []
+    assert scan_unm.unmarked_e2e == {
+        "test/core/test_many.py::test_many_cases": ["suews"]
+    }
+
+    decs = "\n".join(
+        f'@pytest.mark.parametrize("p{i}", ["suews", "git"])' for i in range(9)
+    )
+    args = ", ".join(f"p{i}" for i in range(9))
+    body_refs = "\n".join(f"    subprocess.run([p{i}, '--help'])" for i in range(9))
+    src_over = (
+        "import pytest, subprocess\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        f"{decs}\n"
+        f"def test_over_bound({args}):\n"
+        f"{body_refs}\n"
+    )
+    scan_over = check_test_markers.scan_file_ast_guards(
+        "test/core/test_over.py", src_over
+    )
+    assert len(scan_over.scan_errors) == 1
+    assert "e2e_param_limit:" in scan_over.scan_errors[0]
+    assert "(512)" in scan_over.scan_errors[0]
+    errs = check_test_markers.compare_ast_guards_against_baseline(
+        scan_over,
+        {
+            "schema_version": 1,
+            "parametrised_simulation": {},
+            "unmarked_e2e": {},
+            "e2e_command_caps": {},
+        },
+    )
+    assert any("e2e_param_limit:" in e for e in errs)
+
+    _make_repo(tmp_path, {"test/core/test_over.py": src_over})
+    baseline_path = tmp_path / "scripts/lint/test_ast_guards_baseline.json"
+    assert (
+        check_test_markers.main([
+            "check_test_markers.py",
+            str(tmp_path),
+            "--update-ast-baseline",
+        ])
+        == 1
+    )
+    assert not baseline_path.exists()

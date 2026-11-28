@@ -1349,6 +1349,7 @@ def find_orphan_test_files(
 DEFAULT_AST_BASELINE_REL = "scripts/lint/test_ast_guards_baseline.json"
 AST_BASELINE_SCHEMA_VERSION = 1
 DEFAULT_E2E_COMMAND_CAP = 10
+_MAX_PARAM_COMBOS = 256
 SUEWS_CLI_COMMANDS = frozenset({
     "suews", "suews-validate", "suews-mcp", "suews-engine",
     "suews-convert", "suews-run", "suews-schema", "suews-inspect",
@@ -1381,6 +1382,7 @@ class AstGuardScan:
         self.parametrised_simulation: dict[str, int] = {}
         self.unmarked_e2e: dict[str, list[str]] = {}
         self.e2e_command_counts: dict[str, int] = {}
+        self.scan_errors: list[str] = []
 
 
 def _assign_pair(node: ast.AST) -> tuple[list[str], ast.AST | None]:
@@ -1728,6 +1730,37 @@ def _helper_sim_sets(
         elif _is_non_sim_expr(v, non_sim if is_exp else set()):
             h_non.add(pname)
     return (frozenset(hs), frozenset(h_non))
+
+
+def _canon_cli_ast(node: ast.AST) -> ast.AST:
+    """Collapse CLI-irrelevant literal values into semantic equivalence classes."""
+    if isinstance(node, ast.Constant):
+        if not isinstance(node.value, str):
+            return ast.Constant(value=None)
+        s = node.value
+        if (
+            s == "-c"
+            or s.startswith("-m")
+            or _cli_from_str(s, is_token=True)
+            or _cli_from_str(s, is_token=False)
+            or _py_mod_cmd(["-m", s])
+        ):
+            out: ast.AST = node
+        elif s in _PY_VAL_FLAGS:
+            out = ast.Constant(value="-W")
+        elif s.startswith("-"):
+            out = ast.Constant(value="-_")
+        elif _PY_EXE_RE.fullmatch(_norm_base(s)):
+            out = ast.Constant(value="python")
+        else:
+            out = ast.Constant(value="__other__")
+        return out
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return ast.List(
+            elts=[_canon_cli_ast(e) for e in node.elts],
+            ctx=ast.Load(),
+        )
+    return node
 
 
 def _collect_mod_non_sim(tree: ast.Module, base_non_sim: set[str]) -> set[str]:
@@ -2367,25 +2400,43 @@ class _FileAstScanner:
                         yield (m, f"{s.name}.{m.name}", s.decorator_list, ce2e)
 
     @staticmethod
-    def _active_dim_buckets(dec_dims, body_names: set[str]):
-        """Build weighted row buckets for parametrize dims referencing ``body_names``."""
+    def _dim_canonical_buckets(dim: int, unique_rows, body_names: set[str]):
+        """Merge rows of one parametrize dimension by canonical CLI equivalence."""
+        merged: dict[tuple, list] = {}
+        covered = 0
+        for r_cmds, r_asts, rows in unique_rows.values():
+            s_over = {k: set(v) for k, v in r_cmds.items() if k in body_names}
+            e_over = {
+                k: _canon_cli_ast(v) for k, v in r_asts.items() if k in body_names
+            }
+            if not s_over and not e_over:
+                continue
+            key = (
+                tuple(sorted((k, tuple(sorted(v))) for k, v in s_over.items())),
+                tuple(sorted((k, ast.dump(v)) for k, v in e_over.items())),
+            )
+            w = len(rows)
+            if key in merged:
+                merged[key][2] += w
+            else:
+                merged[key] = [s_over, e_over, w]
+            covered += w
+        if not merged:
+            return []
+        buckets = [tuple(item) for item in merged.values()]
+        if covered < dim:
+            buckets.append(({}, {}, dim - covered))
+        return buckets
+
+    @classmethod
+    def _active_dim_buckets(cls, dec_dims, body_names: set[str]):
+        """Build canonical weighted buckets for parametrize dims touching ``body_names``."""
         active = []
         prod_size = 1
         for dim, unique_rows in dec_dims:
-            buckets = []
-            covered = 0
-            for r_cmds, r_asts, rows in unique_rows.values():
-                s_over = {k: set(v) for k, v in r_cmds.items() if k in body_names}
-                e_over = {k: v for k, v in r_asts.items() if k in body_names}
-                if s_over or e_over:
-                    buckets.append((s_over, e_over, len(rows)))
-                    covered += len(rows)
-            if not buckets:
-                continue
-            if covered < dim:
-                buckets.append(({}, {}, dim - covered))
-            active.append((dim, buckets))
-            prod_size *= len(buckets)
+            if buckets := cls._dim_canonical_buckets(dim, unique_rows, body_names):
+                active.append((dim, buckets))
+                prod_size *= len(buckets)
         return (active, prod_size)
 
     def _accumulate_param_combos(
@@ -2421,8 +2472,8 @@ class _FileAstScanner:
         *,
         masked: frozenset[str] = frozenset(),
         direct_params: frozenset[str] = frozenset(),
-    ) -> dict[str, int]:
-        """Compute per-command item weights across direct and parametrised calls."""
+    ) -> tuple[dict[str, int], str | None]:
+        """Compute per-command item weights and fail closed above the combo bound."""
         base_fix = {k: v for k, v in self.fix_cmds.items() if k not in direct_params}
         direct = self.find_subproc_cmds(body, base_fix, masked=masked)
         cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
@@ -2431,30 +2482,18 @@ class _FileAstScanner:
         }
         active, prod_size = self._active_dim_buckets(dec_dims, body_names)
         if not active:
-            return cmd_weights
-        if prod_size <= 256:
-            rest = count // math.prod(dim for dim, _ in active)
-            self._accumulate_param_combos(
-                body, base_fix, direct, masked, active, rest, cmd_weights
+            return (cmd_weights, None)
+        if prod_size > _MAX_PARAM_COMBOS:
+            return (
+                cmd_weights,
+                f"exceeds {_MAX_PARAM_COMBOS} canonical CLI parametrize combinations "
+                f"({prod_size}); split or simplify stacked parametrize dimensions",
             )
-            return cmd_weights
-        no_cmd_prod: dict[str, int] = {}
-        for dim, buckets in active:
-            hit_weight: dict[str, int] = {}
-            for s_over, e_over, w in buckets:
-                if not s_over and not e_over:
-                    continue
-                used = self.find_subproc_cmds(
-                    body, {**base_fix, **s_over}, masked=masked, env_overrides=e_over
-                )
-                for cmd in used - direct:
-                    hit_weight[cmd] = hit_weight.get(cmd, 0) + w
-            for cmd, w in hit_weight.items():
-                prev = no_cmd_prod.get(cmd, count)
-                no_cmd_prod[cmd] = (prev // dim) * (dim - w)
-        for cmd, absent in no_cmd_prod.items():
-            cmd_weights[cmd] = count - absent
-        return cmd_weights
+        rest = count // math.prod(dim for dim, _ in active)
+        self._accumulate_param_combos(
+            body, base_fix, direct, masked, active, rest, cmd_weights
+        )
+        return (cmd_weights, None)
 
 
 def scan_file_ast_guards(
@@ -2488,13 +2527,15 @@ def scan_file_ast_guards(
             scan.parametrised_simulation[nid] = n_sim
         if not has_sub_kw:
             continue
-        cmd_weights = sc.subproc_cmd_weights(
+        cmd_weights, limit_err = sc.subproc_cmd_weights(
             fn.body,
             count,
             dec_dims,
             masked=fn_params,
             direct_params=frozenset(direct_params),
         )
+        if limit_err is not None:
+            scan.scan_errors.append(f"e2e_param_limit: {nid} {limit_err}")
         if not cmd_weights:
             continue
         if mod_e2e or ce2e or sc.has_e2e_decorator(fn.decorator_list):
@@ -2622,7 +2663,7 @@ def compare_ast_guards_against_baseline(
     default_e2e_cap: int = DEFAULT_E2E_COMMAND_CAP,
 ) -> list[str]:
     """Enforce monotonic AST-guard ratchet: fail on new debt AND stale entries."""
-    errs: list[str] = []
+    errs: list[str] = list(scan.scan_errors)
     b_sim = baseline["parametrised_simulation"]
     b_unm = baseline["unmarked_e2e"]
     b_caps = baseline["e2e_command_caps"]
@@ -2703,6 +2744,7 @@ def _check_axis_markers(
             part = scan_file_ast_guards(rel_posix, source, tree=tree)
             ast_scan.parametrised_simulation.update(part.parametrised_simulation)
             ast_scan.unmarked_e2e.update(part.unmarked_e2e)
+            ast_scan.scan_errors.extend(part.scan_errors)
             for cmd, cnt in part.e2e_command_counts.items():
                 ast_scan.e2e_command_counts[cmd] = (
                     ast_scan.e2e_command_counts.get(cmd, 0) + cnt
@@ -2717,7 +2759,7 @@ def _eval_ast_baseline(
     explicit = baseline_arg is not None
     path = Path(baseline_arg) if explicit else repo_root / DEFAULT_AST_BASELINE_REL
     if update:
-        return (path, [])
+        return (path, list(ast_scan.scan_errors))
     baseline, errs = load_ast_guards_baseline(
         path, repo_root=repo_root, explicit=explicit
     )

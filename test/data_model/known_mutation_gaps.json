@@ -1591,7 +1591,6 @@
         "sites[0].initial_states.walls[*].temperature[*]"
       ],
       "mutations": {
-        "omit": "dropped",
         "bare_null": "dropped"
       },
       "category": "inactive_optional",
@@ -1601,7 +1600,33 @@
         "#2363",
         "#2348"
       ],
-      "rationale": "Initial conduction-profile temperatures are only consumed by EHC (storage_heat=5); inactive lists with omitted or null elements are relaxed and omitted from engine YAML when incomplete."
+      "rationale": "Initial conduction-profile temperatures are only consumed by EHC (storage_heat=5); inactive 5-element lists with null elements are relaxed and omitted/nulled from engine YAML while wrong-length lists stay rejected."
+    },
+    {
+      "id": "narp-trans-site-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.narp_trans_site"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive across all supported net_radiation methods: Fortran suews_phys_narp.f95 only reads narp_trans_site under ldown_option == 4 or 5, which RadMethod does not emit (matching yaml_config.rs).",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2363",
+        "#2348"
+      ],
+      "rationale": "narp_trans_site is unconsumed by supported net_radiation methods and accepts explicit null while still rejecting malformed or non-finite values."
     },
     {
       "id": "irrigation-faut-inactive",

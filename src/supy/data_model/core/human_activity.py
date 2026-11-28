@@ -431,17 +431,30 @@ def _hourly_profile_from_df_state_inactive_aware(
             )
         return HourlyProfile.from_df_state(df, grid_id, param_name)
 
+    from ...util._missing import SUEWS_MISSING  # noqa: PLC0415
+
     def _clean(raw: Any) -> float | None:
-        if raw is None or (
-            isinstance(raw, (int, float, np.number))
-            and not isinstance(raw, bool)
-            and math.isnan(float(raw))
-        ):
+        if raw is None:
             return None
+        if isinstance(raw, (int, float, np.number)) and not isinstance(raw, bool):
+            fval = float(raw)
+            if math.isnan(fval):
+                return None
+            if not math.isfinite(fval):
+                raise ValueError(
+                    f"{param_name} contains non-finite value {raw!r} in df_state"
+                )
+            if day_night and fval == SUEWS_MISSING:
+                return None
+            return fval
         if pd.isna(raw):
             return None
         fval = float(raw)
-        if day_night and fval <= -999.0:
+        if not math.isfinite(fval):
+            raise ValueError(
+                f"{param_name} contains non-finite value {raw!r} in df_state"
+            )
+        if day_night and fval == SUEWS_MISSING:
             return None
         return fval
 

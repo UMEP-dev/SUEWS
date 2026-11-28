@@ -1414,6 +1414,17 @@ def _extract_sfr_map(land_cover: Any) -> dict[str, float] | None:
     return sfr_map
 
 
+def is_narp_trans_site_active(net_radiation_code: int | None) -> bool:
+    """Return True only when Fortran NARP reads ``narp_trans_site``.
+
+    ``suews_phys_narp.f95`` reads ``narp_trans_site`` only under
+    ``ldown_option == 4`` or ``5``, which no currently supported
+    ``NetRadiationMethod`` produces (matching ``yaml_config.rs``).
+    """
+    _ = net_radiation_code
+    return False
+
+
 def site_non_water_active(land_cover: Any) -> bool:
     """Return True when any non-water surface has ``sfr > 0`` (or ``sfr`` unresolved)."""
     sfr_map = _extract_sfr_map(land_cover)
@@ -1809,8 +1820,7 @@ class _SchemeActiveGuard:
                     resolve_rsl_code(physics),
                 )
             if self._scheme == "narp":
-                nrad = resolve_net_radiation_code(physics)
-                return nrad is None or nrad != 0
+                return is_narp_trans_site_active(resolve_net_radiation_code(physics))
             if self._scheme == "lambda_c":
                 return is_lambda_c_active(resolve_storage_heat_code(physics))
             if self._scheme == "irrigation_modelled":

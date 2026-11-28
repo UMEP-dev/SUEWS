@@ -212,8 +212,14 @@ class SurfaceInitialState(DataModelBase):
                     val, allow_null=True, allow_null_items=True
                 )
                 if ok:
-                    stashed[key] = normalised
-                    continue
+                    inner = (
+                        normalised.value
+                        if isinstance(normalised, RefValue)
+                        else normalised
+                    )
+                    if inner is None or (isinstance(inner, list) and len(inner) == 5):
+                        stashed[key] = normalised
+                        continue
             stripped[key] = val
         if not stashed:
             inst = handler(data)
@@ -251,7 +257,12 @@ class SurfaceInitialState(DataModelBase):
                 v, allow_null=True, allow_null_items=True
             )
             if ok:
-                return normalised
+                inner = (
+                    normalised.value if isinstance(normalised, RefValue) else normalised
+                )
+                if inner is None or (isinstance(inner, list) and len(inner) == 5):
+                    return normalised
+                raise ValueError("temperature must have exactly 5 items")
         if isinstance(v, dict):
             value = v.get("value")
         else:
@@ -273,6 +284,7 @@ class SurfaceInitialState(DataModelBase):
             and (
                 inner is None
                 or not isinstance(inner, list)
+                or len(inner) != 5
                 or any(x is None for x in inner)
             )
         ):
@@ -309,6 +321,15 @@ class SurfaceInitialState(DataModelBase):
                     value, allow_null=True, allow_null_items=True
                 )
                 if ok:
+                    inner = (
+                        normalised.value
+                        if isinstance(normalised, RefValue)
+                        else normalised
+                    )
+                    if inner is not None and (
+                        not isinstance(inner, list) or len(inner) != 5
+                    ):
+                        raise ValueError("temperature must have exactly 5 items")
                     if isinstance(normalised, RefValue):
                         normalised._bind_non_optional(
                             "temperature", "value", guard=self._make_ehc_guard()
@@ -403,10 +424,15 @@ class SurfaceInitialState(DataModelBase):
             for i in range(5):
                 cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = None
         else:
-            for i in range(5):
-                cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = (
-                    temp_values[i] if i < len(temp_values) else None
+            if not isinstance(temp_values, (list, tuple)) or len(temp_values) != 5:
+                raise ValueError(
+                    f"Cannot export initial_states temperature with length "
+                    f"{len(temp_values) if isinstance(temp_values, (list, tuple)) else type(temp_values).__name__} "
+                    f"to fixed 5-layer df_state (temp_{str_type}[{surf_idx}]); "
+                    f"df_state supports only None or 5-element temperature profiles."
                 )
+            for i in range(5):
+                cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = temp_values[i]
         if self.tsfc is not None:
             cols[(f"tsfc_{str_type}", f"({surf_idx},)")] = (
                 self.tsfc.value if isinstance(self.tsfc, RefValue) else self.tsfc

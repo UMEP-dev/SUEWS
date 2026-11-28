@@ -107,6 +107,7 @@ from .type import (
     is_biogenic_co2_active,
     is_finite_real_number,
     is_lambda_c_active,
+    is_narp_trans_site_active,
     is_non_finite_value,
     is_ohm_active_for_storage_heat,
     is_roughness_in_active,
@@ -125,7 +126,6 @@ from .type import (
     resolve_stebbs_method_code,
     resolve_stebbs_shared_temp_fields,
     resolve_storage_heat_code,
-    site_any_veg_active,
     site_non_water_active,
     site_rsl_may_run,
     site_runoff_to_water_active,
@@ -955,7 +955,7 @@ class SUEWSConfig(DataModelBase):
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
             "emissions_active": em_code is None or em_code != 0,
             "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
-            "narp_active": nrad_code is None or nrad_code != 0,
+            "narp_active": is_narp_trans_site_active(nrad_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
             "rsl_method_code": rsl_code,
         }
@@ -1795,9 +1795,13 @@ class SUEWSConfig(DataModelBase):
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vertical_layers_active = is_vertical_layers_active(sh_code, nrad_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = nrad_code is None or nrad_code != 0
+        narp_active = is_narp_trans_site_active(nrad_code)
 
-        # Always-required site fields plus model-level scheme-gated fields
+        # Always-required site fields plus model-level scheme-gated fields.
+        # `conductance` stays unconditionally required because Fortran
+        # `update_debug_info` (`suews_ctrl_driver.f95`) and `SurfaceResistance`
+        # (`suews_phys_resist.f95`) as well as Rust `apply_conductance_overrides`
+        # (`yaml_config.rs`) read it regardless of vegetation fraction.
         base_required_fields = [
             "lat",
             "lng",
@@ -1806,6 +1810,7 @@ class SUEWSConfig(DataModelBase):
             "surfacearea",
             "z",
             "lumps",
+            "conductance",
             "irrigation",
             "anthropogenic_emissions",
             "land_cover",
@@ -1836,8 +1841,6 @@ class SUEWSConfig(DataModelBase):
                 site_required_fields.append("pipecapacity")
             if site_runoff_to_water_active(lc):
                 site_required_fields.append("runofftowater")
-            if site_any_veg_active(lc):
-                site_required_fields.append("conductance")
 
             # Check required fields
             for field in site_required_fields:
@@ -2571,7 +2574,7 @@ class SUEWSConfig(DataModelBase):
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = em_code is None or em_code != 0
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = nrad_code is None or nrad_code != 0
+        narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
         snow_active = snow_code is None or snow_code != 0
 
@@ -3414,12 +3417,8 @@ class SUEWSConfig(DataModelBase):
         emissions_active = em_code is None or em_code != 0
         land_cover = getattr(site.properties, "land_cover", None)
 
-        # Validate conductance parameters (only when at least one vegetated surface is active)
-        if (
-            hasattr(site.properties, "conductance")
-            and site.properties.conductance
-            and site_any_veg_active(land_cover)
-        ):
+        # Validate conductance parameters (always required by Fortran/Rust regardless of vegetation sfr)
+        if hasattr(site.properties, "conductance") and site.properties.conductance:
             if self._check_conductance(site.properties.conductance, site_name):
                 site_has_issues = True
 
@@ -6501,7 +6500,7 @@ class SUEWSConfig(DataModelBase):
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
         emissions_active = em_code is None or em_code != 0
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
-        narp_active = nrad_code is None or nrad_code != 0
+        narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
 
         if physics is not None and hasattr(physics, "_sync_physics_validation_state"):
@@ -6780,11 +6779,7 @@ class SUEWSConfig(DataModelBase):
         emissions_active = em_code is None or em_code != 0
         land_cover = getattr(site.properties, "land_cover", None)
 
-        if (
-            hasattr(site.properties, "conductance")
-            and site.properties.conductance
-            and site_any_veg_active(land_cover)
-        ):
+        if hasattr(site.properties, "conductance") and site.properties.conductance:
             from ..validation.core.utils import check_missing_params
 
             critical_params = {
@@ -8660,6 +8655,7 @@ class SUEWSConfig(DataModelBase):
             if not isinstance(self.model, dict):
                 self.validate_stebbs_parameters()
                 self.validate_scheme_gated_parameters()
+                self.validate_building_layers()
                 if self._needs_stebbs_validation():
                     stebbs_export_issues: list[str] = []
                     same_surface_checks = (
@@ -9046,6 +9042,23 @@ class SUEWSConfig(DataModelBase):
                                 surf_dict[state_field] = None
                             elif isinstance(raw, RefValue) and raw.value is None:
                                 surf_dict[state_field] = _null_ref_yaml_entry(raw)
+                    for facet_attr in ("roofs", "walls"):
+                        facet_objs = getattr(init_obj, facet_attr, None)
+                        facet_dicts = init_dict.get(facet_attr)
+                        if not isinstance(facet_objs, list) or not isinstance(
+                            facet_dicts, list
+                        ):
+                            continue
+                        for facet_obj, facet_dict in zip(
+                            facet_objs, facet_dicts, strict=False
+                        ):
+                            if not isinstance(facet_dict, dict):
+                                continue
+                            raw_t = getattr(facet_obj, "temperature", None)
+                            if raw_t is None:
+                                facet_dict["temperature"] = None
+                            elif isinstance(raw_t, RefValue) and raw_t.value is None:
+                                facet_dict["temperature"] = _null_ref_yaml_entry(raw_t)
 
         # Strip private implementation fields
         for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):

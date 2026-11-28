@@ -76,7 +76,15 @@ def _relax_inactive_ehc_and_vl(doc: dict) -> None:
     doc["sites"][0]["properties"]["vertical_layers"] = None
     doc["sites"][0]["properties"]["lambda_c"] = None
     doc["sites"][0]["initial_states"]["paved"]["temperature"] = None
-    doc["sites"][0]["initial_states"]["bldgs"]["temperature"] = [15.0]
+    doc["sites"][0]["initial_states"]["bldgs"]["temperature"] = [
+        15.0,
+        None,
+        15.0,
+        15.0,
+        15.0,
+    ]
+    doc["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
+    doc["sites"][0]["initial_states"]["walls"][0]["temperature"] = None
 
 
 def _relax_inactive_snow_profile(doc: dict) -> None:
@@ -189,14 +197,31 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
         check_exact=True,
     )
 
-    # 3. Inactive n_buildings/h_std under MOST (rsl=0)
+    # 3. Inactive n_buildings/h_std under MOST (rsl=0) + inactive narp_trans_site under net_radiation=3
     base_most = deepcopy(_base_sample_dict)
     base_most["model"]["physics"]["roughness_sublayer"] = 0
+    base_most["model"]["physics"]["net_radiation"] = 3
     relaxed_most = deepcopy(base_most)
     relaxed_most["sites"][0]["properties"]["n_buildings"] = None
     relaxed_most["sites"][0]["properties"]["h_std"] = None
+    relaxed_most["sites"][0]["properties"]["narp_trans_site"] = None
     pdt.assert_frame_equal(
         _run_df(relaxed_most, _short_forcing_df),
         _run_df(base_most, _short_forcing_df),
+        check_exact=True,
+    )
+
+    # 4. Pure-water site (all non-water sfr == 0.0, water.sfr == 1.0) relaxes pipecapacity and runofftowater
+    base_water = deepcopy(_base_sample_dict)
+    lc = base_water["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        lc[surf]["sfr"] = 0.0
+    lc["water"]["sfr"] = 1.0
+    relaxed_water = deepcopy(base_water)
+    relaxed_water["sites"][0]["properties"]["pipecapacity"] = None
+    relaxed_water["sites"][0]["properties"]["runofftowater"] = None
+    pdt.assert_frame_equal(
+        _run_df(relaxed_water, _short_forcing_df),
+        _run_df(base_water, _short_forcing_df),
         check_exact=True,
     )

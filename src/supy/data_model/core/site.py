@@ -35,6 +35,7 @@ from .type import (
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
     is_lambda_c_active,
+    is_narp_trans_site_active,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
     is_vertical_layers_active,
@@ -55,7 +56,6 @@ from .type import (
     resolve_storage_heat_code,
     serialise_relaxed_ref_float,
     serialise_relaxed_ref_value,
-    site_any_veg_active,
     site_non_water_active,
     site_rsl_may_run,
     site_runoff_to_water_active,
@@ -4786,8 +4786,7 @@ class SiteProperties(DataModelBase):
         parent_cfg = parent_ref.get() if parent_ref is not None else None
         if parent_cfg is not None:
             physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            nrad = resolve_net_radiation_code(physics)
-            return nrad is None or nrad != 0
+            return is_narp_trans_site_active(resolve_net_radiation_code(physics))
         return bool(getattr(self, "_narp_validation_active", True))
 
     def _is_lambda_c_validation_active(self) -> bool:
@@ -4807,11 +4806,6 @@ class SiteProperties(DataModelBase):
         if not getattr(self, "_site_context_managed", False):
             return True
         return site_runoff_to_water_active(getattr(self, "land_cover", None))
-
-    def _is_conductance_active(self) -> bool:
-        if not getattr(self, "_site_context_managed", False):
-            return True
-        return site_any_veg_active(getattr(self, "land_cover", None))
 
     def _is_rsl_may_run_active(self) -> bool:
         if not getattr(self, "_site_context_managed", False):
@@ -4961,7 +4955,6 @@ class SiteProperties(DataModelBase):
         raw_lc = data.get("land_cover")
         non_water_on = site_non_water_active(raw_lc) if in_config_ctx else True
         runoff_on = site_runoff_to_water_active(raw_lc) if in_config_ctx else True
-        veg_on = site_any_veg_active(raw_lc) if in_config_ctx else True
         rsl_on = (
             site_rsl_may_run(rsl_code, raw_lc) if in_config_ctx else True
         )
@@ -4982,8 +4975,6 @@ class SiteProperties(DataModelBase):
             null_blocks.append("spartacus")
         if vl_active is False and "vertical_layers" in data and data["vertical_layers"] is None:
             null_blocks.append("vertical_layers")
-        if in_config_ctx and not veg_on and "conductance" in data and data["conductance"] is None:
-            null_blocks.append("conductance")
 
         scalar_active_map: dict[str, bool] = {
             "z0m_in": roughness_in_active is not False,
@@ -5041,7 +5032,6 @@ class SiteProperties(DataModelBase):
         "building_archetype",
         "spartacus",
         "vertical_layers",
-        "conductance",
         mode="wrap",
     )
     def _serialise_optional_snow(self, value: Any, handler: Any) -> Any:
@@ -5094,14 +5084,6 @@ class SiteProperties(DataModelBase):
         ):
             object.__setattr__(self, "vertical_layers", None)
             self.model_fields_set.add("vertical_layers")
-            return
-        if (
-            name == "conductance"
-            and value is None
-            and not self._is_conductance_active()
-        ):
-            object.__setattr__(self, "conductance", None)
-            self.model_fields_set.add("conductance")
             return
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None

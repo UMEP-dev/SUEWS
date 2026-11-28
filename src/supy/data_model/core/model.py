@@ -1741,6 +1741,19 @@ class ModelPhysics(DataModelBase):
                 dumped.pop(field_name, None)
         return dumped
 
+    def _refresh_physics_validation_state(self) -> None:
+        """Recompute cached OHM/EHC activation flags from current selector fields."""
+        sh_code = resolve_storage_heat_code(self)
+        coupling = resolve_ehc_coupling_code(self)
+        self._sync_physics_validation_state(
+            ohm_active=is_ohm_active_for_storage_heat(sh_code),
+            ehc_active=(sh_code is None or sh_code == 5),
+            ehc_implicit_active=(
+                (sh_code is None or sh_code == 5)
+                and (coupling is None or coupling != 0)
+            ),
+        )
+
     def __setattr__(self, name: str, value: Any) -> None:
         if name in type(self)._SCHEME_GATED_PHYSICS_FIELDS:
             if not self._is_physics_field_active(name):
@@ -1760,6 +1773,8 @@ class ModelPhysics(DataModelBase):
                             )
                         object.__setattr__(self, name, normalised)
                         self.model_fields_set.add(name)
+                        if name == "ehc_surface_coupling":
+                            self._refresh_physics_validation_state()
                         return
             super().__setattr__(name, value)
             bound = getattr(self, name, None)
@@ -1768,19 +1783,12 @@ class ModelPhysics(DataModelBase):
                 bound._bind_non_optional(
                     name, expected_kind, guard=self._make_physics_field_guard(name)
                 )
+            if name == "ehc_surface_coupling":
+                self._refresh_physics_validation_state()
             return
         super().__setattr__(name, value)
-        if name in ("storage_heat", "ehc_surface_coupling"):
-            sh_code = resolve_storage_heat_code(self)
-            coupling = resolve_ehc_coupling_code(self)
-            self._sync_physics_validation_state(
-                ohm_active=is_ohm_active_for_storage_heat(sh_code),
-                ehc_active=(sh_code is None or sh_code == 5),
-                ehc_implicit_active=(
-                    (sh_code is None or sh_code == 5)
-                    and (coupling is None or coupling != 0)
-                ),
-            )
+        if name == "storage_heat":
+            self._refresh_physics_validation_state()
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
         """Skip non-null RefValue enforcement on inactive OHM/EHC physics fields."""

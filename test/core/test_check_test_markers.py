@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -3305,3 +3306,92 @@ def test_ast_guards_list_mutations_single_seq_parametrize_and_mod_if_walrus(
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "2 passed" in proc.stdout
+
+
+def test_ast_guards_aliases_extend_expr_mut_py_mod_fwd_exec_override_perf_and_scoped_import(
+    tmp_path: Path, capsys
+) -> None:
+    """List aliases, extend alternatives, expr mutations, py-m fwd, executable=, perf, scoped imports."""
+    doubling = "\n".join("    tree = [tree, tree]" for _ in range(40))
+    src = (
+        "import subprocess\n"
+        "import sys\n"
+        "import pytest\n"
+        "pytestmark = pytest.mark.native\n\n"
+        "def launch_mod(module):\n"
+        "    subprocess.run([sys.executable, '-m', module])\n\n"
+        "def test_alias_subscript_mutation_caught():\n"
+        "    argv = ['echo', '--help']\n"
+        "    alias = argv\n"
+        "    alias[0] = 'suews'\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_alias_method_mutation_caught():\n"
+        "    argv = []\n"
+        "    alias = argv\n"
+        "    alias.append('suews-validate')\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_alias_harmless_not_flagged():\n"
+        "    argv = ['echo', '--help']\n"
+        "    alias = argv\n"
+        "    alias[0] = 'git'\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_extend_alternatives_caught():\n"
+        "    argv = []\n"
+        "    argv.extend(['echo'] if False else ['suews-mcp'])\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_expr_boundary_assert_mutation_caught():\n"
+        "    argv = []\n"
+        "    assert argv.append('suews-run') is None\n"
+        "    subprocess.run(argv)\n\n"
+        "def test_helper_python_m_forwarded_caught():\n"
+        "    launch_mod('supy.cmd.suews_cli')\n\n"
+        "def test_helper_python_m_harmless():\n"
+        "    launch_mod('json')\n\n"
+        "def test_executable_override_caught():\n"
+        "    subprocess.run(['display-name', '--help'], executable='suews-schema')\n\n"
+        "def test_executable_override_harmless_reverse():\n"
+        "    subprocess.run(['suews', '--help'], executable='/bin/echo')\n\n"
+        "def test_structural_doubling_bounded():\n"
+        "    tree = []\n"
+        f"{doubling}\n"
+        "    assert tree is not None\n"
+    )
+    scoped_src = (
+        "import pytest\n"
+        "pytestmark = pytest.mark.native\n\n"
+        "def _helper_local_import():\n"
+        "    from subprocess import run\n"
+        "    run(['git', '--version'])\n\n"
+        "def test_unrelated_stub_not_polluted_by_helper_import():\n"
+        "    def run(cmd):\n"
+        "        return cmd\n"
+        "    run(['suews', '--help'])\n\n"
+        "def test_local_subprocess_import_caught():\n"
+        "    from subprocess import run\n"
+        "    run(['suews-convert', '--help'])\n"
+    )
+    repo = _make_repo(
+        tmp_path / "repo_r11",
+        {
+            "test/test_surface.py": UNIT_TEST_SOURCE,
+            "test/core/test_r11_edges.py": src,
+            "test/core/test_r11_scoped.py": scoped_src,
+        },
+    )
+    t0 = time.perf_counter()
+    assert _run(repo) == 1
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 3.0, f"expected bounded structural check (< 3s), took {elapsed:.2f}s"
+    err = capsys.readouterr().err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_alias_subscript_mutation_caught" in err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_alias_method_mutation_caught" in err
+    assert "test_alias_harmless_not_flagged" not in err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_extend_alternatives_caught" in err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_expr_boundary_assert_mutation_caught" in err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_helper_python_m_forwarded_caught" in err
+    assert "test_helper_python_m_harmless" not in err
+    assert "missing-e2e-marker: test/core/test_r11_edges.py::test_executable_override_caught" in err
+    assert "test_executable_override_harmless_reverse" not in err
+    assert "test_structural_doubling_bounded" not in err
+    assert "test_unrelated_stub_not_polluted_by_helper_import" not in err
+    assert "missing-e2e-marker: test/core/test_r11_scoped.py::test_local_subprocess_import_caught" in err

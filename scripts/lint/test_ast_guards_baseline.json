@@ -11,6 +11,7 @@
     "test/core/test_ehc_implicit.py::test_implicit_checkpoint_continuation_matches_continuous_run": 1,
     "test/core/test_ehc_implicit.py::test_stability_control_checkpoint_after_august_cycle": 3,
     "test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference": 1,
+    "test/core/test_ehc_reference.py::test_default_ehc_startup_matches_committed_reference": 1,
     "test/core/test_ehc_regression.py::test_ehc_building_facets_evap_matches_qe": 2,
     "test/core/test_forcing_timestamp_reference.py::test_source_clock_default_through_supported_entry_points": 1,
     "test/core/test_grid_identity.py::test_normalised_source_duplicates_are_rejected": 1,

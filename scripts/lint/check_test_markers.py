@@ -1731,22 +1731,51 @@ def _is_non_simulation_run_receiver(
     )
 
 
+def _tree_imports_subprocess(tree: ast.Module) -> bool:
+    """Return True when ``tree`` imports ``subprocess`` anywhere (module or nested scope)."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            alias.name == "subprocess" for alias in node.names
+        ):
+            return True
+        if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
+            return True
+    return False
+
+
+def _collect_subprocess_imports_in_stmts(
+    stmts: list[ast.stmt],
+) -> tuple[set[str], set[str]]:
+    """Collect ``subprocess`` module aliases and direct funcs in ``stmts`` (lexical scope only)."""
+    subproc_aliases: set[str] = set()
+    subproc_funcs: set[str] = set()
+    stack: list[ast.stmt] = list(stmts)
+    while stack:
+        stmt = stack.pop()
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            continue
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                if alias.name == "subprocess":
+                    subproc_aliases.add(alias.asname or "subprocess")
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module == "subprocess":
+            for alias in stmt.names:
+                if alias.name in _SUBPROCESS_CALL_METHODS:
+                    subproc_funcs.add(alias.asname or alias.name)
+        else:
+            for child in ast.iter_child_nodes(stmt):
+                if isinstance(child, ast.stmt):
+                    stack.append(child)
+                elif isinstance(child, (ast.ExceptHandler, ast.match_case)):
+                    stack.extend(child.body)
+    return (subproc_aliases, subproc_funcs)
+
+
 def _collect_subprocess_imports(
     tree: ast.Module,
 ) -> tuple[set[str], set[str]]:
-    """Collect module aliases and direct imports for ``subprocess`` calls."""
-    subproc_aliases: set[str] = {"subprocess"}
-    subproc_funcs: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "subprocess":
-                    subproc_aliases.add(alias.asname or "subprocess")
-        elif isinstance(node, ast.ImportFrom) and node.module == "subprocess":
-            for alias in node.names:
-                if alias.name in _SUBPROCESS_CALL_METHODS:
-                    subproc_funcs.add(alias.asname or alias.name)
-    return (subproc_aliases, subproc_funcs)
+    """Collect module-level ``subprocess`` aliases and direct function imports."""
+    return _collect_subprocess_imports_in_stmts(tree.body)
 
 
 def _kill_non_sim_names(
@@ -2378,19 +2407,39 @@ def _is_cli_relevant_candidate(node: ast.AST) -> bool:
     return False
 
 
+_MAX_AST_NODE_COUNT: int = 512
+
+
+def _ast_node_count_exceeds(node: ast.AST, limit: int = _MAX_AST_NODE_COUNT) -> bool:
+    """Return True when ``node`` contains more than ``limit`` AST nodes (bounded traversal)."""
+    count = 0
+    stack: list[ast.AST] = [node]
+    while stack:
+        cur = stack.pop()
+        count += 1
+        if count > limit:
+            return True
+        stack.extend(ast.iter_child_nodes(cur))
+    return False
+
+
 def _compact_ast_candidates(
     candidates: list[ast.AST],
 ) -> tuple[list[ast.AST], bool]:
-    """Deduplicate AST candidates by structure, preserving CLI-relevant items on cap."""
+    """Deduplicate AST candidates by structure, bounding node size and candidate count."""
     deduped: list[ast.AST] = []
     seen_dumps: set[str] = set()
+    struct_overflow = False
     for node in candidates:
+        if _ast_node_count_exceeds(node):
+            struct_overflow = True
+            continue
         dump = ast.dump(node)
         if dump not in seen_dumps:
             seen_dumps.add(dump)
             deduped.append(node)
     if len(deduped) <= _MAX_BRANCH_BINDINGS:
-        return (deduped, False)
+        return (deduped, struct_overflow)
     priority = [node for node in deduped if _is_cli_relevant_candidate(node)]
     rest = [node for node in deduped if not _is_cli_relevant_candidate(node)]
     kept = (priority + rest)[:_MAX_BRANCH_BINDINGS]
@@ -2398,28 +2447,68 @@ def _compact_ast_candidates(
 
 
 class _BindingState:
-    """Point-in-time variable bindings plus explicit overflow tracking for subprocess AST."""
+    """Point-in-time variable bindings, mutable list aliases, and overflow tracking."""
 
     def __init__(
         self,
         env: Mapping[str, list[ast.AST]] | None = None,
         overflowed: set[str] | frozenset[str] | None = None,
+        aliases: Mapping[str, set[str]] | None = None,
     ) -> None:
         self.env: dict[str, list[ast.AST]] = (
             {k: list(v) for k, v in env.items()} if env else {}
         )
         self.overflowed: set[str] = set(overflowed) if overflowed else set()
+        self.aliases: dict[str, set[str]] = (
+            {k: set(v) for k, v in aliases.items() if v} if aliases else {}
+        )
 
     def clone(self) -> _BindingState:
         """Return a shallow copy of this binding state."""
-        return _BindingState(self.env, self.overflowed)
+        return _BindingState(self.env, self.overflowed, self.aliases)
+
+
+def _unlink_alias(state: _BindingState, name: str) -> None:
+    """Detach ``name`` from any mutable list alias peers."""
+    peers = state.aliases.pop(name, None)
+    if not peers:
+        return
+    for peer in peers:
+        p_set = state.aliases.get(peer)
+        if p_set is not None:
+            p_set.discard(name)
+            if not p_set:
+                state.aliases.pop(peer, None)
+
+
+def _link_alias(state: _BindingState, dst: str, src: str) -> None:
+    """Record that ``dst`` and ``src`` may alias the same mutable list object."""
+    if dst == src:
+        return
+    _unlink_alias(state, dst)
+    group = {src, *state.aliases.get(src, ())}
+    for member in group:
+        state.aliases.setdefault(member, set()).add(dst)
+    state.aliases[dst] = set(group)
+
+
+def _alias_group(state: _BindingState, name: str) -> set[str]:
+    """Return ``name`` together with all variables potentially aliasing the same list."""
+    visited: set[str] = {name}
+    stack = list(state.aliases.get(name, ()))
+    while stack:
+        cur = stack.pop()
+        if cur not in visited:
+            visited.add(cur)
+            stack.extend(state.aliases.get(cur, ()))
+    return visited
 
 
 def _merge_binding_states(
     first: _BindingState,
     second: _BindingState,
 ) -> _BindingState:
-    """Conservatively union candidate bindings from two control-flow branches."""
+    """Conservatively union candidate bindings and mutable aliases from two branches."""
     merged_env: dict[str, list[ast.AST]] = {}
     merged_overflow: set[str] = set(first.overflowed) | set(second.overflowed)
     for key in set(first.env) | set(second.env):
@@ -2428,7 +2517,13 @@ def _merge_binding_states(
         merged_env[key] = kept
         if overflowed:
             merged_overflow.add(key)
-    return _BindingState(merged_env, merged_overflow)
+    merged_aliases: dict[str, set[str]] = {}
+    for key in set(first.aliases) | set(second.aliases):
+        peers = set(first.aliases.get(key, ())) | set(second.aliases.get(key, ()))
+        peers.discard(key)
+        if peers:
+            merged_aliases[key] = peers
+    return _BindingState(merged_env, merged_overflow, merged_aliases)
 
 
 def _substitute_seq_elements(
@@ -2527,6 +2622,8 @@ def _substitute_expr_values(
     depth: int = 0,
 ) -> tuple[list[ast.AST], bool]:
     """Eagerly replace active variable references with their assignment-time AST values."""
+    if _ast_node_count_exceeds(expr):
+        return ([], True)
     result: tuple[list[ast.AST], bool] = ([expr], False)
     if depth <= 6:
         if isinstance(expr, ast.Name) and isinstance(expr.ctx, ast.Load):
@@ -2887,18 +2984,34 @@ def _expand_static_sequence(
     return result
 
 
+def _expand_iterable_variants_in_state(
+    iter_expr: ast.AST,
+    state: _BindingState,
+) -> tuple[list[list[ast.AST]], bool, bool]:
+    """Expand an iterable into separate candidate lists, returning ``(variants, ov, all_ok)``."""
+    subst_iters, overflowed = _substitute_expr_values(iter_expr, state)
+    overflowed = overflowed or _expr_references_overflowed(iter_expr, state.overflowed)
+    single_env = {k: v[0] for k, v in state.env.items() if len(v) == 1}
+    variants: list[list[ast.AST]] = []
+    all_ok = bool(subst_iters)
+    for cand in subst_iters:
+        expanded = _expand_static_sequence(cand, single_env)
+        if expanded is None:
+            all_ok = False
+        else:
+            variants.append(expanded)
+    return (variants, overflowed, all_ok)
+
+
 def _expand_iterable_in_state(
     iter_expr: ast.AST,
     state: _BindingState,
 ) -> tuple[list[ast.AST], bool]:
     """Expand a ``for`` loop iterable using current eager bindings."""
-    subst_iters, overflowed = _substitute_expr_values(iter_expr, state)
-    single_env = {k: v[0] for k, v in state.env.items() if len(v) == 1}
+    variants, overflowed, _all_ok = _expand_iterable_variants_in_state(iter_expr, state)
     collected: list[ast.AST] = []
-    for cand in subst_iters:
-        expanded = _expand_static_sequence(cand, single_env)
-        if expanded is not None:
-            collected.extend(expanded)
+    for seq in variants:
+        collected.extend(seq)
     return (collected, overflowed)
 
 
@@ -3071,6 +3184,16 @@ def _record_calls_in_boolop(
     state.overflowed = merged.overflowed
 
 
+def _is_potentially_relevant_call(call: ast.Call) -> bool:
+    """Return True when ``call`` could be a subprocess invocation or module helper call."""
+    if isinstance(call.func, ast.Name):
+        return True
+    return (
+        isinstance(call.func, ast.Attribute)
+        and call.func.attr in _SUBPROCESS_CALL_METHODS
+    )
+
+
 def _record_calls_in_expr(
     expr: ast.AST,
     state: _BindingState,
@@ -3078,7 +3201,7 @@ def _record_calls_in_expr(
     *,
     enclosing_state: _BindingState | None = None,
 ) -> None:
-    """Record every ``ast.Call`` inside ``expr`` with expression-scoped bindings."""
+    """Record relevant ``ast.Call`` nodes inside ``expr`` and apply in-expression mutations."""
     if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
         _record_calls_in_comp(expr, state, recorded, enclosing_state)
         return
@@ -3113,6 +3236,7 @@ def _record_calls_in_expr(
         merged = _merge_binding_states(body_state, else_state)
         state.env = merged.env
         state.overflowed = merged.overflowed
+        state.aliases = merged.aliases
         if (
             enclosing_state is not None
             and enc_body is not None
@@ -3121,11 +3245,16 @@ def _record_calls_in_expr(
             m_enc = _merge_binding_states(enc_body, enc_else)
             enclosing_state.env = m_enc.env
             enclosing_state.overflowed = m_enc.overflowed
+            enclosing_state.aliases = m_enc.aliases
         return
     for child in ast.iter_child_nodes(expr):
         _record_calls_in_expr(child, state, recorded, enclosing_state=enclosing_state)
     if isinstance(expr, ast.Call):
-        recorded.append((expr, state.clone()))
+        _apply_list_method_mutation(expr, state)
+        if enclosing_state is not None:
+            _apply_list_method_mutation(expr, enclosing_state)
+        if _is_potentially_relevant_call(expr):
+            recorded.append((expr, state.clone()))
 
 
 _MAX_LOOP_FIXPOINT_ITERS: int = 6
@@ -3471,9 +3600,24 @@ def _subscript_root_name(node: ast.AST) -> str | None:
 
 
 def _invalidate_mutated_binding(name: str, state: _BindingState) -> None:
-    """Drop ``name`` from ``state.env`` and mark it overflowed so subprocess calls fail closed."""
-    state.env.pop(name, None)
-    state.overflowed.add(name)
+    """Drop ``name`` and all its list aliases and mark them overflowed to fail closed."""
+    for peer in _alias_group(state, name):
+        state.env.pop(peer, None)
+        state.overflowed.add(peer)
+
+
+def _update_alias_group_lists(
+    name: str,
+    rebuilt: list[ast.AST],
+    overflowed: bool,
+    state: _BindingState,
+) -> None:
+    """Write mutated list candidates and overflow state across ``name`` and all its aliases."""
+    kept, cap_ov = _compact_ast_candidates(rebuilt)
+    for peer in _alias_group(state, name):
+        state.env[peer] = list(kept)
+        if overflowed or cap_ov:
+            state.overflowed.add(peer)
 
 
 def _apply_subscript_mutation(
@@ -3481,7 +3625,7 @@ def _apply_subscript_mutation(
     value: ast.AST | None,
     state: _BindingState,
 ) -> None:
-    """Track in-place list index assignment/deletion or fail closed on dynamic mutation."""
+    """Track in-place list index assignment/deletion across aliases or fail closed."""
     root = _subscript_root_name(target.value)
     if root is None or root not in state.env:
         return
@@ -3499,10 +3643,7 @@ def _apply_subscript_mutation(
                 pos = idx if idx >= 0 else len(cand.elts) + idx
                 new_elts = [*cand.elts[:pos], *cand.elts[pos + 1 :]]
                 rebuilt.append(ast.List(elts=new_elts, ctx=ast.Load()))
-        kept, cap_ov = _compact_ast_candidates(rebuilt)
-        state.env[root] = kept
-        if cap_ov:
-            state.overflowed.add(root)
+        _update_alias_group_lists(root, rebuilt, False, state)
         return
     val_cands, val_ov = _substitute_expr_values(value, state)
     val_ov = val_ov or _expr_references_overflowed(value, state.overflowed)
@@ -3513,10 +3654,7 @@ def _apply_subscript_mutation(
             for v_cand in val_cands:
                 new_elts = [*cand.elts[:pos], v_cand, *cand.elts[pos + 1 :]]
                 updated.append(ast.List(elts=new_elts, ctx=ast.Load()))
-    kept, cap_ov = _compact_ast_candidates(updated)
-    state.env[root] = kept
-    if val_ov or cap_ov:
-        state.overflowed.add(root)
+    _update_alias_group_lists(root, updated, val_ov, state)
 
 
 _MUTATING_LIST_METHODS: frozenset[str] = frozenset(
@@ -3562,7 +3700,7 @@ def _mutate_list_candidates_append_insert(
 
 
 def _apply_list_method_mutation(call: ast.Call, state: _BindingState) -> None:
-    """Track mutating list methods on bound lists, failing closed on dynamic mutations."""
+    """Track mutating list methods across bound lists and aliases, failing closed if dynamic."""
     if (
         not isinstance(call.func, ast.Attribute)
         or not isinstance(call.func.value, ast.Name)
@@ -3582,13 +3720,15 @@ def _apply_list_method_mutation(call: ast.Call, state: _BindingState) -> None:
     if method in {"append", "insert"}:
         rebuilt, ov = _mutate_list_candidates_append_insert(cands, method, call, state)
     elif method == "extend" and len(call.args) == 1:
-        items, iter_ov = _expand_iterable_in_state(call.args[0], state)
-        is_empty_lit = isinstance(call.args[0], (ast.List, ast.Tuple)) and not call.args[0].elts
-        if items or is_empty_lit:
+        variants, iter_ov, all_ok = _expand_iterable_variants_in_state(
+            call.args[0], state
+        )
+        if variants and all_ok:
             rebuilt = [
-                ast.List(elts=[*c.elts, *items], ctx=ast.Load())
+                ast.List(elts=[*c.elts, *seq], ctx=ast.Load())
                 for c in cands
                 if isinstance(c, ast.List)
+                for seq in variants
             ]
             ov = iter_ov
     elif method == "clear" and not call.args:
@@ -3614,10 +3754,7 @@ def _apply_list_method_mutation(call: ast.Call, state: _BindingState) -> None:
     if rebuilt is None:
         _invalidate_mutated_binding(root, state)
         return
-    kept, cap_ov = _compact_ast_candidates(rebuilt)
-    state.env[root] = kept
-    if ov or cap_ov:
-        state.overflowed.add(root)
+    _update_alias_group_lists(root, rebuilt, ov, state)
 
 
 def _assign_eager_target(
@@ -3625,12 +3762,24 @@ def _assign_eager_target(
     value: ast.AST,
     state: _BindingState,
 ) -> None:
-    """Eagerly substitute ``value`` in ``state`` and bind ``target`` (supporting unpacking)."""
+    """Eagerly substitute ``value`` in ``state``, bind ``target``, and track list aliases."""
     if isinstance(target, ast.Subscript):
         _apply_subscript_mutation(target, value, state)
         return
+    alias_src = (
+        value.id
+        if isinstance(target, ast.Name)
+        and isinstance(value, ast.Name)
+        and value.id in state.env
+        and any(isinstance(c, ast.List) for c in state.env[value.id])
+        else None
+    )
+    for name in _iter_assigned_names(target):
+        _unlink_alias(state, name)
     subst_vals, overflowed = _substitute_expr_values(value, state)
     _bind_unpacked_candidates(target, subst_vals, state, overflowed=overflowed)
+    if alias_src is not None and isinstance(target, ast.Name):
+        _link_alias(state, target.id, alias_src)
 
 
 def _step_augassign_stmt(
@@ -3654,10 +3803,13 @@ def _step_augassign_stmt(
                 for p in prev
                 for rv in rhs_vals
             ]
-            kept, cap_ov = _compact_ast_candidates(combined)
-            state.env[stmt.target.id] = kept
-            if rhs_ov or cap_ov:
-                state.overflowed.add(stmt.target.id)
+            if any(isinstance(p, ast.List) for p in prev):
+                _update_alias_group_lists(stmt.target.id, combined, rhs_ov, state)
+            else:
+                kept, cap_ov = _compact_ast_candidates(combined)
+                state.env[stmt.target.id] = kept
+                if rhs_ov or cap_ov:
+                    state.overflowed.add(stmt.target.id)
 
 
 def _step_delete_stmt(stmt: ast.Delete, state: _BindingState) -> None:
@@ -3666,6 +3818,7 @@ def _step_delete_stmt(stmt: ast.Delete, state: _BindingState) -> None:
         if isinstance(target, ast.Subscript):
             _apply_subscript_mutation(target, None, state)
         elif isinstance(target, ast.Name):
+            _unlink_alias(state, target.id)
             state.env.pop(target.id, None)
             state.overflowed.discard(target.id)
 
@@ -3680,8 +3833,6 @@ def _step_assign_stmt(
     if value is None:
         return
     _record_calls_in_expr(value, state, recorded)
-    if isinstance(value, ast.Call):
-        _apply_list_method_mutation(value, state)
     targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
     for target in targets:
         _assign_eager_target(target, value, state)
@@ -3705,8 +3856,6 @@ def _step_single_stmt(
         _step_delete_stmt(stmt, state)
     elif isinstance(stmt, ast.Expr):
         _record_calls_in_expr(stmt.value, state, recorded)
-        if isinstance(stmt.value, ast.Call):
-            _apply_list_method_mutation(stmt.value, state)
     elif isinstance(stmt, ast.Return):
         if stmt.value is not None:
             _record_calls_in_expr(stmt.value, state, recorded)
@@ -3781,34 +3930,68 @@ def _is_subprocess_call(
     return isinstance(func, ast.Name) and func.id in subproc_funcs
 
 
-def _extract_subprocess_cmd_arg(call: ast.Call) -> ast.AST | None:
-    """Return the command expression passed to a ``subprocess.*`` call."""
-    if call.args:
-        return call.args[0]
+def _extract_subprocess_call_spec(
+    call: ast.Call,
+) -> tuple[ast.AST | None, ast.AST | None]:
+    """Return ``(args_expr, executable_override)`` for a ``subprocess.*`` call."""
+    args_expr: ast.AST | None = call.args[0] if call.args else None
+    exec_expr: ast.AST | None = None
+    shell_expr: ast.AST | None = None
     for kw in call.keywords:
-        if kw.arg == "args":
-            return kw.value
-    return None
+        if kw.arg == "args" and args_expr is None:
+            args_expr = kw.value
+        elif kw.arg == "executable":
+            exec_expr = kw.value
+        elif kw.arg == "shell":
+            shell_expr = kw.value
+    if (
+        exec_expr is not None
+        and isinstance(exec_expr, ast.Constant)
+        and exec_expr.value is None
+    ):
+        exec_expr = None
+    if shell_expr is not None and _eval_static_bool(shell_expr) is True:
+        exec_expr = None
+    return (args_expr, exec_expr)
 
 
 def _extract_forwarded_param_names(
-    cmd_arg: ast.AST,
+    cmd_arg: ast.AST | None,
     env: Mapping[str, list[ast.AST]],
     param_names: set[str],
-) -> set[str]:
-    """Return parameter names of a helper that flow into ``subprocess`` ``argv[0]``."""
-    forwarded: set[str] = set()
+    *,
+    executable_override: ast.AST | None = None,
+) -> set[tuple[str, str]]:
+    """Return ``(param_name, slot)`` pairs flowing into ``argv[0]``/``executable`` or ``-m``."""
+    forwarded: set[tuple[str, str]] = set()
+
+    def _collect_expr_params(node: ast.AST, slot: str) -> None:
+        unwrapped = _unwrap_path_conversion(node)
+        if isinstance(unwrapped, ast.Name) and unwrapped.id in param_names:
+            forwarded.add((unwrapped.id, slot))
+        elif isinstance(unwrapped, ast.Call):
+            for arg in unwrapped.args:
+                arg_u = _unwrap_path_conversion(arg)
+                if isinstance(arg_u, ast.Name) and arg_u.id in param_names:
+                    forwarded.add((arg_u.id, slot))
+
+    if executable_override is not None:
+        _collect_expr_params(executable_override, "exe")
+        if cmd_arg is not None and _is_python_executable_expr(executable_override, env):
+            for elems in _flatten_argv_variants(cmd_arg, env):
+                for el in elems[1:]:
+                    _collect_expr_params(el, "mod")
+        return forwarded
+
+    if cmd_arg is None:
+        return forwarded
     for elems in _flatten_argv_variants(cmd_arg, env):
         if not elems:
             continue
-        first = _unwrap_path_conversion(elems[0])
-        if isinstance(first, ast.Name) and first.id in param_names:
-            forwarded.add(first.id)
-        elif isinstance(first, ast.Call):
-            for arg in first.args:
-                unwrapped = _unwrap_path_conversion(arg)
-                if isinstance(unwrapped, ast.Name) and unwrapped.id in param_names:
-                    forwarded.add(unwrapped.id)
+        _collect_expr_params(elems[0], "exe")
+        if _is_python_executable_expr(elems[0], env):
+            for el in elems[1:]:
+                _collect_expr_params(el, "mod")
     return forwarded
 
 
@@ -4176,15 +4359,49 @@ def _expr_mentions_helper_call(
 
 
 def _resolve_subprocess_clis(
-    cmd_arg: ast.AST,
+    cmd_arg: ast.AST | None,
     call_state: _BindingState,
     mod_state: _BindingState,
     helper_defs: Mapping[str, ast.FunctionDef | ast.AsyncFunctionDef],
     helper_def_states: Mapping[str, _BindingState],
     *,
     shadowed_names: frozenset[str] = frozenset(),
+    executable_override: ast.AST | None = None,
 ) -> tuple[set[str], bool]:
-    """Resolve canonical SUEWS CLI command(s) invoked by ``cmd_arg`` and overflow flag."""
+    """Resolve canonical SUEWS CLI command(s) invoked by ``cmd_arg`` and ``executable``."""
+    if executable_override is not None:
+        exec_list = ast.List(elts=[executable_override], ctx=ast.Load())
+        clis, ov = _resolve_subprocess_clis(
+            exec_list,
+            call_state,
+            mod_state,
+            helper_defs,
+            helper_def_states,
+            shadowed_names=shadowed_names,
+            executable_override=None,
+        )
+        if cmd_arg is not None and _is_python_executable_expr(
+            executable_override, call_state.env
+        ):
+            for elems in _flatten_argv_variants(cmd_arg, call_state.env):
+                syn = ast.List(
+                    elts=[executable_override, *elems[1:]], ctx=ast.Load()
+                )
+                syn_clis, syn_ov = _resolve_subprocess_clis(
+                    syn,
+                    call_state,
+                    mod_state,
+                    helper_defs,
+                    helper_def_states,
+                    shadowed_names=shadowed_names,
+                    executable_override=None,
+                )
+                clis.update(syn_clis)
+                ov = ov or syn_ov
+        return (clis, ov)
+
+    if cmd_arg is None:
+        return (set(), False)
     ov_flag = [_expr_references_overflowed(cmd_arg, call_state.overflowed)]
     clis = _detect_suews_clis_in_expr(
         cmd_arg, call_state.env, overflow_flag=ov_flag
@@ -4223,6 +4440,19 @@ def _extract_param_defaults(
     return _extract_args_defaults(fn.args, mod_state)
 
 
+def _scope_subprocess_names(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    mod_aliases: set[str],
+    mod_funcs: set[str],
+) -> tuple[set[str], set[str]]:
+    """Return active ``(subproc_aliases, subproc_funcs)`` inside ``fn``."""
+    params = _args_param_names(fn.args)
+    local_aliases, local_funcs = _collect_subprocess_imports_in_stmts(fn.body)
+    aliases = (mod_aliases - params) | local_aliases
+    funcs = (mod_funcs - params) | local_funcs
+    return (aliases, funcs)
+
+
 def _scan_single_helper(
     stmt: ast.FunctionDef | ast.AsyncFunctionDef,
     mod_state: _BindingState,
@@ -4236,35 +4466,35 @@ def _scan_single_helper(
     dict[str, list[ast.AST]],
     set[str],
     set[str],
-    set[str],
+    set[tuple[str, str]],
     bool,
     list[tuple[ast.Call, _BindingState]],
 ]:
     """Inspect one module-level helper in statement order for CLI calls, params, and overflow."""
-    pos_args = [
-        *(arg.arg for arg in stmt.args.posonlyargs),
-        *(arg.arg for arg in stmt.args.args),
-    ]
-    param_pos = {name: idx for idx, name in enumerate(pos_args)}
+    param_pos = {
+        arg.arg: idx
+        for idx, arg in enumerate([*stmt.args.posonlyargs, *stmt.args.args])
+    }
     all_params = set(param_pos) | {arg.arg for arg in stmt.args.kwonlyargs}
     param_defaults = _extract_param_defaults(stmt, def_state)
     entry_state = mod_state.clone()
     for p_name in all_params:
+        _unlink_alias(entry_state, p_name)
         entry_state.env.pop(p_name, None)
         entry_state.overflowed.discard(p_name)
 
     recorded: list[tuple[ast.Call, _BindingState]] = []
     _record_calls_in_stmt_order(stmt.body, entry_state, recorded)
 
+    fn_aliases, fn_funcs = _scope_subprocess_names(stmt, subproc_aliases, subproc_funcs)
     clis: set[str] = set()
-    forwarded: set[str] = set()
+    forwarded: set[tuple[str, str]] = set()
     helper_overflow = False
     helper_calls: list[tuple[ast.Call, _BindingState]] = []
-    shadowed = frozenset(_args_param_names(stmt.args))
     for call, call_state in recorded:
-        if _is_subprocess_call(call, subproc_aliases, subproc_funcs):
-            cmd_arg = _extract_subprocess_cmd_arg(call)
-            if cmd_arg is None:
+        if _is_subprocess_call(call, fn_aliases, fn_funcs):
+            cmd_arg, exec_override = _extract_subprocess_call_spec(call)
+            if cmd_arg is None and exec_override is None:
                 continue
             found_clis, ov = _resolve_subprocess_clis(
                 cmd_arg,
@@ -4272,12 +4502,18 @@ def _scan_single_helper(
                 mod_state,
                 helper_defs,
                 helper_def_states,
-                shadowed_names=shadowed,
+                shadowed_names=frozenset(_args_param_names(stmt.args)),
+                executable_override=exec_override,
             )
             clis.update(found_clis)
             helper_overflow = helper_overflow or ov
             forwarded.update(
-                _extract_forwarded_param_names(cmd_arg, call_state.env, all_params)
+                _extract_forwarded_param_names(
+                    cmd_arg,
+                    call_state.env,
+                    all_params,
+                    executable_override=exec_override,
+                )
             )
         elif isinstance(call.func, ast.Name):
             helper_calls.append((call, call_state))
@@ -4308,12 +4544,31 @@ def _bound_call_arg_candidates(
     return list(param_defaults.get(param_name, ()))
 
 
+def _detect_forwarded_slot_clis(
+    arg_expr: ast.AST,
+    slot: str,
+    call_state: _BindingState,
+) -> tuple[set[str], bool]:
+    """Detect SUEWS CLIs for a forwarded argument bound to either ``exe`` or ``mod`` slot."""
+    ov_flag = [_expr_references_overflowed(arg_expr, call_state.overflowed)]
+    probe: ast.AST = (
+        ast.List(
+            elts=[ast.Constant(value="python"), ast.Constant(value="-m"), arg_expr],
+            ctx=ast.Load(),
+        )
+        if slot == "mod"
+        else arg_expr
+    )
+    found = _detect_suews_clis_in_expr(probe, call_state.env, overflow_flag=ov_flag)
+    return (found, ov_flag[0])
+
+
 def _propagate_single_helper_call(
     helper_name: str,
     call: ast.Call,
     call_state: _BindingState,
     helper_clis: dict[str, set[str]],
-    helper_forwarded: dict[str, set[str]],
+    helper_forwarded: dict[str, set[tuple[str, str]]],
     helper_overflows: dict[str, bool],
     helper_param_positions: Mapping[str, dict[str, int]],
     helper_param_defaults: Mapping[str, dict[str, list[ast.AST]]],
@@ -4333,23 +4588,21 @@ def _propagate_single_helper_call(
         helper_overflows[helper_name] = True
     callee_pos = helper_param_positions.get(callee, {})
     callee_defs = helper_param_defaults.get(callee, {})
-    for param_name in helper_forwarded.get(callee, ()):
+    for param_name, slot in helper_forwarded.get(callee, ()):
         for arg_expr in _bound_call_arg_candidates(
             call, param_name, callee_pos, callee_defs
         ):
-            ov_flag = [_expr_references_overflowed(arg_expr, call_state.overflowed)]
-            helper_clis[helper_name].update(
-                _detect_suews_clis_in_expr(
-                    arg_expr, call_state.env, overflow_flag=ov_flag
-                )
+            slot_clis, slot_ov = _detect_forwarded_slot_clis(
+                arg_expr, slot, call_state
             )
-            if ov_flag[0]:
+            helper_clis[helper_name].update(slot_clis)
+            if slot_ov:
                 helper_overflows[helper_name] = True
-            helper_forwarded[helper_name].update(
-                _extract_forwarded_param_names(
-                    arg_expr, call_state.env, helper_all_params[helper_name]
-                )
+            outer_fwd = _extract_forwarded_param_names(
+                arg_expr, call_state.env, helper_all_params[helper_name]
             )
+            for outer_p, _ in outer_fwd:
+                helper_forwarded[helper_name].add((outer_p, slot))
     after = (
         len(helper_clis[helper_name]),
         len(helper_forwarded[helper_name]),
@@ -4360,7 +4613,7 @@ def _propagate_single_helper_call(
 
 def _propagate_helper_clis(
     helper_clis: dict[str, set[str]],
-    helper_forwarded: dict[str, set[str]],
+    helper_forwarded: dict[str, set[tuple[str, str]]],
     helper_overflows: dict[str, bool],
     helper_param_positions: Mapping[str, dict[str, int]],
     helper_param_defaults: Mapping[str, dict[str, list[ast.AST]]],
@@ -4398,7 +4651,7 @@ def _analyse_module_helpers(
     dict[str, set[str]],
     dict[str, dict[str, int]],
     dict[str, dict[str, list[ast.AST]]],
-    dict[str, set[str]],
+    dict[str, set[tuple[str, str]]],
     dict[str, bool],
 ]:
     """Analyse module-level non-test helpers for SUEWS CLI subprocess calls and overflows.
@@ -4411,7 +4664,7 @@ def _analyse_module_helpers(
     helper_param_positions: dict[str, dict[str, int]] = {}
     helper_param_defaults: dict[str, dict[str, list[ast.AST]]] = {}
     helper_all_params: dict[str, set[str]] = {}
-    helper_forwarded: dict[str, set[str]] = {}
+    helper_forwarded: dict[str, set[tuple[str, str]]] = {}
     helper_overflows: dict[str, bool] = {}
 
     for stmt in tree.body:
@@ -5058,7 +5311,7 @@ def _count_param_simulation_calls(
 
 def _resolve_forwarded_helper_clis(
     call: ast.Call,
-    forwarded_params: set[str],
+    forwarded_params: set[tuple[str, str]],
     param_pos: Mapping[str, int],
     param_defaults: Mapping[str, list[ast.AST]],
     call_state: _BindingState,
@@ -5066,17 +5319,15 @@ def _resolve_forwarded_helper_clis(
     """Detect SUEWS CLI commands passed through forwarded helper parameters (or defaults)."""
     found: set[str] = set()
     overflowed = False
-    for param_name in forwarded_params:
+    for param_name, slot in forwarded_params:
         for arg_expr in _bound_call_arg_candidates(
             call, param_name, param_pos, param_defaults
         ):
-            ov_flag = [_expr_references_overflowed(arg_expr, call_state.overflowed)]
-            found.update(
-                _detect_suews_clis_in_expr(
-                    arg_expr, call_state.env, overflow_flag=ov_flag
-                )
+            slot_clis, slot_ov = _detect_forwarded_slot_clis(
+                arg_expr, slot, call_state
             )
-            overflowed = overflowed or ov_flag[0]
+            found.update(slot_clis)
+            overflowed = overflowed or slot_ov
     return (found, overflowed)
 
 
@@ -5088,6 +5339,7 @@ def _build_test_entry_state(
     """Create initial binding state for ``fn`` with parameters shadowed and seeded."""
     entry_state = mod_state.clone()
     for p_name in _func_param_names(fn):
+        _unlink_alias(entry_state, p_name)
         entry_state.env.pop(p_name, None)
         entry_state.overflowed.discard(p_name)
     if param_bindings:
@@ -5125,6 +5377,23 @@ def _argv_head_references_names(
     return False
 
 
+def _fn_may_invoke_subprocess(
+    fn: ast.FunctionDef | ast.AsyncFunctionDef,
+    fn_aliases: set[str],
+    fn_funcs: set[str],
+    active_helpers: frozenset[str],
+) -> bool:
+    """Return True if ``fn.body`` syntactically calls subprocess or an active subprocess helper."""
+    for node in ast.walk(fn):
+        if not isinstance(node, ast.Call):
+            continue
+        if _is_subprocess_call(node, fn_aliases, fn_funcs):
+            return True
+        if isinstance(node.func, ast.Name) and node.func.id in active_helpers:
+            return True
+    return False
+
+
 def _collect_test_subprocess_clis(
     fn: ast.FunctionDef | ast.AsyncFunctionDef,
     ctx: _FileAstGuardContext,
@@ -5132,30 +5401,38 @@ def _collect_test_subprocess_clis(
     unresolvable_params: frozenset[str] = frozenset(),
 ) -> tuple[set[str], bool]:
     """Collect canonical SUEWS CLI commands invoked via subprocess by ``fn``."""
-    entry_state = _build_test_entry_state(fn, ctx.mod_state, param_bindings)
+    fn_aliases, fn_funcs = _scope_subprocess_names(
+        fn, ctx.subproc_aliases, ctx.subproc_funcs
+    )
+    if not _fn_may_invoke_subprocess(fn, fn_aliases, fn_funcs, ctx.active_subproc_helpers):
+        return (set(), False)
     recorded: list[tuple[ast.Call, _BindingState]] = []
-    _record_calls_in_stmt_order(fn.body, entry_state, recorded)
+    _record_calls_in_stmt_order(
+        fn.body, _build_test_entry_state(fn, ctx.mod_state, param_bindings), recorded
+    )
 
     found: set[str] = set()
     overflowed = False
-    shadowed = frozenset(_func_param_names(fn))
     for call, call_state in recorded:
-        if _is_subprocess_call(call, ctx.subproc_aliases, ctx.subproc_funcs):
-            cmd_arg = _extract_subprocess_cmd_arg(call)
-            if cmd_arg is not None:
+        if _is_subprocess_call(call, fn_aliases, fn_funcs):
+            cmd_arg, exec_override = _extract_subprocess_call_spec(call)
+            if cmd_arg is not None or exec_override is not None:
                 clis, ov = _resolve_subprocess_clis(
                     cmd_arg,
                     call_state,
                     ctx.mod_state,
                     ctx.helper_defs,
                     ctx.helper_def_states,
-                    shadowed_names=shadowed,
+                    shadowed_names=frozenset(_func_param_names(fn)),
+                    executable_override=exec_override,
                 )
                 found.update(clis)
+                probe = exec_override if exec_override is not None else cmd_arg
                 if ov or (
                     not clis
+                    and probe is not None
                     and _argv_head_references_names(
-                        cmd_arg, call_state.env, unresolvable_params
+                        probe, call_state.env, unresolvable_params
                     )
                 ):
                     overflowed = True
@@ -5181,7 +5458,7 @@ def _collect_test_subprocess_clis(
                         _argv_head_references_names(
                             arg_expr, call_state.env, unresolvable_params
                         )
-                        for p in forwarded
+                        for p, _slot in forwarded
                         for arg_expr in _bound_call_arg_candidates(
                             call,
                             p,
@@ -5207,34 +5484,55 @@ class _FileAstGuardContext:
         self.rel_posix = rel_posix
         self.mod_env = _build_single_assign_env(tree)
         self.ast_value_env = _build_ast_value_env(tree)
-        self.mod_state, self.helper_def_states = _build_module_binding_state(tree)
         mod_markers, _ = _extract_scope_pytestmark(tree.body)
         self.mod_pm_exprs = _extract_scope_pytestmark_exprs(tree.body)
         self.file_e2e = ("e2e" in mod_markers) or (
             "e2e" in extra_markers.get(rel_posix, ())
         )
         self.file_param = "parametrize" in mod_markers
-        self.subproc_aliases, self.subproc_funcs = _collect_subprocess_imports(tree)
         (
             self.non_sim_mods,
             self.non_sim_classes,
             self.mod_non_sim_vars,
         ) = _collect_module_non_sim_bindings(tree)
-        self.helper_defs = _collect_helper_defs(tree)
-        (
-            self.helper_clis,
-            self.helper_param_positions,
-            self.helper_param_defaults,
-            self.helper_forwarded,
-            self.helper_overflows,
-        ) = _analyse_module_helpers(
-            tree,
-            self.mod_state,
-            self.helper_def_states,
-            self.subproc_aliases,
-            self.subproc_funcs,
-            self.helper_defs,
-        )
+        self.has_subprocess = _tree_imports_subprocess(tree)
+        if self.has_subprocess:
+            self.mod_state, self.helper_def_states = _build_module_binding_state(tree)
+            self.subproc_aliases, self.subproc_funcs = _collect_subprocess_imports(tree)
+            self.helper_defs = _collect_helper_defs(tree)
+            (
+                self.helper_clis,
+                self.helper_param_positions,
+                self.helper_param_defaults,
+                self.helper_forwarded,
+                self.helper_overflows,
+            ) = _analyse_module_helpers(
+                tree,
+                self.mod_state,
+                self.helper_def_states,
+                self.subproc_aliases,
+                self.subproc_funcs,
+                self.helper_defs,
+            )
+            self.active_subproc_helpers: frozenset[str] = frozenset(
+                h
+                for h in self.helper_clis
+                if self.helper_clis[h]
+                or self.helper_forwarded.get(h)
+                or self.helper_overflows.get(h)
+            )
+        else:
+            self.mod_state = _BindingState()
+            self.helper_def_states = {}
+            self.subproc_aliases = set()
+            self.subproc_funcs = set()
+            self.helper_defs = {}
+            self.helper_clis = {}
+            self.helper_param_positions = {}
+            self.helper_param_defaults = {}
+            self.helper_forwarded = {}
+            self.helper_overflows = {}
+            self.active_subproc_helpers = frozenset()
         self.per_node_e2e_counts: dict[tuple[str, str], int] = {}
 
 
@@ -5384,10 +5682,11 @@ def _visit_ast_guard_function(
             snapshot.parametrized_simulations[node_id] = max(
                 snapshot.parametrized_simulations.get(node_id, 0), sim_calls
             )
-    all_decs = [*ctx.mod_pm_exprs, *enclosing_decs, *fn.decorator_list]
-    _record_function_subprocess_results(
-        ctx, snapshot, fn, node_id, all_decs, base_is_e2e=base_is_e2e
-    )
+    if ctx.has_subprocess:
+        all_decs = [*ctx.mod_pm_exprs, *enclosing_decs, *fn.decorator_list]
+        _record_function_subprocess_results(
+            ctx, snapshot, fn, node_id, all_decs, base_is_e2e=base_is_e2e
+        )
 
 
 def _is_skipped_static_if_test(test: ast.AST) -> bool:

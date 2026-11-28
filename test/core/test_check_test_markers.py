@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -1625,3 +1626,559 @@ def test_find_orphan_test_files_accepts_custom_makefile_path(tmp_path: Path) -> 
 
     assert errors == []
     assert orphans == ["test/stray/test_bad.py"]
+
+
+# ---------------------------------------------------------------------------
+# Syntactic AST guards (gh#2349, gh#2366)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "def test_sd(x):\n"
+            "    SUEWSSimulation.from_sample_data()\n",
+            {"test/core/test_x.py::test_sd": 1},
+        ),
+        (
+            "import pytest\n"
+            "import supy as sp\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "async def test_async_chain(x):\n"
+            "    sp.SUEWSSimulation.from_sample_data().run()\n",
+            {"test/core/test_x.py::test_async_chain": 2},
+        ),
+        (
+            "import pytest\n"
+            "from copy import deepcopy\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "def test_local_and_deepcopy(x):\n"
+            "    obj: SUEWSSimulation = SUEWSSimulation(None)\n"
+            "    obj.run()\n"
+            "    deepcopy(obj).run()\n",
+            {"test/core/test_x.py::test_local_and_deepcopy": 2},
+        ),
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "class TestParamClass:\n"
+            "    def test_m(self, x):\n"
+            "        sim = SUEWSSimulation(None)\n"
+            "        sim.run()\n",
+            {"test/core/test_x.py::TestParamClass.test_m": 1},
+        ),
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            "def _run_helper(s):\n"
+            "    s.run()\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "def test_helper_hop(x):\n"
+            "    sim = SUEWSSimulation(None)\n"
+            "    _run_helper(sim)\n"
+            "    _run_helper(s=sim)\n",
+            {"test/core/test_x.py::test_helper_hop": 2},
+        ),
+        (
+            "import pytest\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "def test_fixture_sim_run(sim, x):\n"
+            "    sim.run()\n",
+            {"test/core/test_x.py::test_fixture_sim_run": 1},
+        ),
+    ],
+)
+def test_parametrised_simulation_positive_detections(
+    source: str, expected: dict[str, int]
+) -> None:
+    """Parametrised tests invoking from_sample_data or sim.run are flagged."""
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_x.py", source)
+    assert scan.parametrised_simulation == expected
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            "def test_non_parametrised():\n"
+            "    SUEWSSimulation.from_sample_data().run()\n"
+        ),
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.fixture(scope="session")\n'
+            "def shared_output():\n"
+            "    return SUEWSSimulation.from_sample_data().run()\n"
+            '@pytest.mark.parametrize("col", ["QH", "QE"])\n'
+            "def test_fixture_injected_output(shared_output, col):\n"
+            "    assert col in shared_output\n"
+        ),
+        (
+            "import asyncio\n"
+            "import asyncio as aio\n"
+            "import subprocess\n"
+            "from types import SimpleNamespace\n"
+            "from unittest.mock import MagicMock\n"
+            "from click.testing import CliRunner\n"
+            "import pytest\n"
+            "pytestmark = pytest.mark.unit\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "def test_non_sim_runs(x):\n"
+            '    subprocess.run(["git", "status"], check=False)\n'
+            "    asyncio.run(None)\n"
+            "    aio.run(None)\n"
+            "    runner = CliRunner()\n"
+            "    runner.invoke(None, [])\n"
+            "    runner.run()\n"
+            "    sim = SimpleNamespace(run=lambda: None)\n"
+            "    sim.run()\n"
+            "    mock_sim = MagicMock()\n"
+            "    mock_sim.run()\n"
+        ),
+        (
+            "import pytest\n"
+            "from supy import SUEWSSimulation\n"
+            "pytestmark = pytest.mark.physics\n"
+            '@pytest.mark.parametrize("x", [1, 2])\n'
+            "class TestIgnored:\n"
+            "    __test__ = False\n"
+            "    def test_m(self, x):\n"
+            "        SUEWSSimulation.from_sample_data().run()\n"
+        ),
+    ],
+)
+def test_parametrised_simulation_negative_non_triggers(source: str) -> None:
+    """Non-parametrised tests, fixture outputs, and non-sim .run() do not trigger."""
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_x.py", source)
+    assert scan.parametrised_simulation == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "expected_cmds"),
+    [
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    subprocess.run(["suews-validate", "cfg.yml"])\n',
+            ["suews-validate"],
+        ),
+        (
+            "from subprocess import Popen\nimport pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    Popen(("suews", "--help"))\n',
+            ["suews"],
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    subprocess.check_output("suews-convert --help", shell=True)\n',
+            ["suews-convert"],
+        ),
+        (
+            "import subprocess, sys, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    subprocess.check_call([sys.executable, "-m", "supy", "--help"])\n',
+            ["suews"],
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    subprocess.run(["python3", "-W", "default", "-m", "suews_mcp"])\n',
+            ["suews-mcp"],
+        ),
+        (
+            "import shutil, subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'CMD = ["suews-schema"]\n'
+            "def test_a():\n"
+            "    subprocess.run(CMD)\n"
+            '    subprocess.run([shutil.which("suews-run"), "--help"])\n',
+            ["suews-run", "suews-schema"],
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            "def test_a(suews_engine_binary):\n"
+            "    subprocess.run([str(suews_engine_binary)])\n"
+            '    subprocess.run(resolve_suews_cli_command() + ["--help"])\n',
+            ["suews", "suews-engine"],
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            "@pytest.fixture\n"
+            "def cli_cmd():\n"
+            "    return _build_cmd()\n"
+            "def _build_cmd():\n"
+            '    return resolve_suews_cli_command(command="suews-validate")\n'
+            "def _invoke(cmd):\n"
+            "    subprocess.run(cmd)\n"
+            "def test_a(cli_cmd):\n"
+            "    _invoke(cmd=cli_cmd)\n",
+            ["suews-validate"],
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            '@pytest.mark.parametrize("cli", ["suews", "suews-validate"])\n'
+            "def test_a(cli):\n"
+            '    subprocess.run([cli, "--help"])\n',
+            ["suews", "suews-validate"],
+        ),
+    ],
+)
+def test_subprocess_e2e_positive_detections(
+    source: str, expected_cmds: list[str]
+) -> None:
+    """Subprocess SUEWS CLI invocations without @pytest.mark.e2e are flagged."""
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_x.py", source)
+    assert scan.unmarked_e2e == {"test/core/test_x.py::test_a": expected_cmds}
+    assert scan.e2e_command_counts == {}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.tooling\n"
+            'def test_git():\n    subprocess.run(["git", "status"])\n'
+        ),
+        (
+            "import subprocess, sys, pytest\n"
+            "pytestmark = pytest.mark.tooling\n"
+            'def test_pytest():\n    subprocess.run([sys.executable, "-m", "pytest", "--version"])\n'
+        ),
+        (
+            "import subprocess, sys, pytest\n"
+            "pytestmark = pytest.mark.tooling\n"
+            'def test_dash_c():\n    subprocess.run([sys.executable, "-c", "import supy"])\n'
+        ),
+    ],
+)
+def test_subprocess_e2e_negative_non_triggers(source: str) -> None:
+    """Non-SUEWS subprocess calls do not require @pytest.mark.e2e."""
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_x.py", source)
+    assert scan.unmarked_e2e == {}
+    assert scan.e2e_command_counts == {}
+
+
+@pytest.mark.parametrize(
+    ("source", "locked_extra"),
+    [
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+            'def test_a():\n    subprocess.run(["suews-validate"])\n',
+            {},
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            "class TestCli:\n"
+            "    pytestmark = pytest.mark.e2e\n"
+            '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
+            {},
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            "@pytest.mark.e2e\n"
+            "class TestCli:\n"
+            '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
+            {},
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            "@pytest.mark.e2e\n"
+            'def test_a():\n    subprocess.run(["suews-validate"])\n',
+            {},
+        ),
+        (
+            "import subprocess, pytest\n"
+            "pytestmark = pytest.mark.native\n"
+            'def test_a():\n    subprocess.run(["suews-validate"])\n',
+            {"test/core/test_x.py": ("e2e",)},
+        ),
+    ],
+)
+def test_subprocess_e2e_marker_levels_accepted(
+    source: str, locked_extra: dict[str, tuple[str, ...]]
+) -> None:
+    """Module, class, function, and locked-PR e2e markers satisfy the guard."""
+    scan = check_test_markers.scan_file_ast_guards(
+        "test/core/test_x.py", source, locked_extra_markers=locked_extra
+    )
+    assert scan.unmarked_e2e == {}
+    assert scan.e2e_command_counts == {"suews-validate": 1}
+
+
+def test_e2e_command_cap_and_parametrize_counting() -> None:
+    """Per-command e2e caps count static parametrize products and dynamic iterables as 1."""
+    src_stacked = (
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("a", [1, 2, 3])\n'
+        '@pytest.mark.parametrize("b", [1, 2, 3, 4])\n'
+        "def test_many(a, b):\n"
+        '    subprocess.run(["suews-validate"])\n'
+    )
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_c.py", src_stacked)
+    assert scan.e2e_command_counts == {"suews-validate": 12}
+
+    empty_base = {
+        "schema_version": 1,
+        "parametrised_simulation": {},
+        "unmarked_e2e": {},
+        "e2e_command_caps": {},
+    }
+    errs = check_test_markers.compare_ast_guards_against_baseline(scan, empty_base)
+    assert len(errs) == 1
+    assert "e2e_command_cap: `suews-validate` has 12 e2e items (cap 10)" in errs[0]
+
+    # Exact baseline override passes; lower observed or unnecessary <=10 override fails as STALE.
+    assert (
+        check_test_markers.compare_ast_guards_against_baseline(
+            scan, {**empty_base, "e2e_command_caps": {"suews-validate": 12}}
+        )
+        == []
+    )
+    stale_errs = check_test_markers.compare_ast_guards_against_baseline(
+        scan, {**empty_base, "e2e_command_caps": {"suews-validate": 15}}
+    )
+    assert any("STALE `suews-validate`" in e for e in stale_errs)
+
+    # Dynamic iterable counts as 1 item under documented syntactic scope.
+    src_dynamic = (
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("i", range(20))\n'
+        "def test_dyn(i):\n"
+        '    subprocess.run(["suews-validate"])\n'
+    )
+    dyn_scan = check_test_markers.scan_file_ast_guards(
+        "test/core/test_d.py", src_dynamic
+    )
+    assert dyn_scan.e2e_command_counts == {"suews-validate": 1}
+    assert (
+        check_test_markers.compare_ast_guards_against_baseline(dyn_scan, empty_base)
+        == []
+    )
+    unnecessary = check_test_markers.compare_ast_guards_against_baseline(
+        dyn_scan, {**empty_base, "e2e_command_caps": {"suews-validate": 10}}
+    )
+    assert any("STALE `suews-validate`" in e for e in unnecessary)
+
+
+def test_ast_baseline_ratchet_and_update_workflow(tmp_path: Path, capsys) -> None:
+    """Monotonic ratchet rejects new, increased, and stale AST debt and updates cleanly."""
+    param_src = (
+        "import pytest\n"
+        "from supy import SUEWSSimulation\n"
+        "pytestmark = pytest.mark.physics\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_sim(x):\n"
+        "    SUEWSSimulation.from_sample_data()\n"
+    )
+    e2e_src = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        'def test_cli():\n    subprocess.run(["suews-validate"])\n'
+    )
+    repo = _make_repo(
+        tmp_path,
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_sim.py": param_src,
+            "test/core/test_cli.py": e2e_src,
+        },
+    )
+
+    # Unbaselined violations fail.
+    rc = _run(repo)
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "parametrised_simulation: NEW test/core/test_sim.py::test_sim" in err
+    assert "unmarked_e2e: NEW test/core/test_cli.py::test_cli" in err
+    assert err.isascii()
+
+    # --update-ast-baseline writes canonical ASCII baseline; subsequent run passes.
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert "[OK] Updated AST guards baseline" in out
+    baseline_file = repo / check_test_markers.DEFAULT_AST_BASELINE_REL
+    assert baseline_file.is_file()
+    raw_text = baseline_file.read_text(encoding="utf-8")
+    assert raw_text.isascii()
+    assert json.loads(raw_text)["parametrised_simulation"] == {
+        "test/core/test_sim.py::test_sim": 1
+    }
+
+    assert _run(repo) == 0
+    capsys.readouterr()
+
+    # Increasing call count fails with INCREASED.
+    (repo / "test/core/test_sim.py").write_text(
+        param_src + "    SUEWSSimulation.from_sample_data()\n", encoding="utf-8"
+    )
+    rc = _run(repo)
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "INCREASED test/core/test_sim.py::test_sim (1 -> 2)" in err
+
+    # Removing both violations triggers STALE until baseline is refreshed.
+    (repo / "test/core/test_sim.py").write_text(PHYSICS_TEST_SOURCE, encoding="utf-8")
+    (repo / "test/core/test_cli.py").write_text(
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        'def test_cli():\n    subprocess.run(["suews-validate"])\n',
+        encoding="utf-8",
+    )
+    rc = _run(repo)
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "parametrised_simulation: STALE test/core/test_sim.py::test_sim" in err
+    assert "unmarked_e2e: STALE test/core/test_cli.py::test_cli" in err
+
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    capsys.readouterr()
+    assert rc == 0
+    assert _run(repo) == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "expected_fragment"),
+    [
+        ("{not json", "unable to load AST baseline"),
+        ('{"schema_version": true}', "expected schema_version 1"),
+        ('{"schema_version": 2}', "expected schema_version 1"),
+        ('{"schema_version": 1, "bogus": {}}', "unknown baseline keys"),
+        (
+            '{"schema_version": 1, "parametrised_simulation": {"a": 0}}',
+            "invalid parametrised_simulation",
+        ),
+        (
+            '{"schema_version": 1, "unmarked_e2e": {"a": []}}',
+            "invalid unmarked_e2e",
+        ),
+        (
+            '{"schema_version": 1, "e2e_command_caps": {"suews": true}}',
+            "invalid e2e_command_caps",
+        ),
+    ],
+)
+def test_ast_baseline_malformed_json_fails_closed(
+    tmp_path: Path, capsys, content: str, expected_fragment: str
+) -> None:
+    """Malformed or schema-invalid baseline JSON fails closed with [X]."""
+    repo = _make_repo(
+        tmp_path,
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+        },
+    )
+    bad_path = tmp_path / "bad_baseline.json"
+    bad_path.write_text(content, encoding="utf-8")
+
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--ast-baseline",
+        str(bad_path),
+        str(repo),
+    ])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "[X]" in err
+    assert expected_fragment in err
+    assert err.isascii()
+
+
+def test_ast_baseline_missing_explicit_and_update_guardrails(
+    tmp_path: Path, capsys
+) -> None:
+    """Explicit missing baseline, broken-tree update, and escaping symlink fail closed."""
+    repo = _make_repo(
+        tmp_path / "repo",
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+        },
+    )
+
+    # Explicit missing --ast-baseline fails closed.
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--ast-baseline",
+        str(tmp_path / "missing.json"),
+        str(repo),
+    ])
+    assert rc == 1
+    assert "AST baseline file not found" in capsys.readouterr().err
+
+    # --update-ast-baseline refuses to overwrite when a test file fails lint.
+    (repo / "test/core/test_broken.py").write_text("def broken(:\n", encoding="utf-8")
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    assert rc == 1
+    capsys.readouterr()
+    assert not (repo / check_test_markers.DEFAULT_AST_BASELINE_REL).exists()
+    (repo / "test/core/test_broken.py").unlink()
+
+    # Escaping default baseline symlink is rejected on both read and write.
+    outside = tmp_path / "outside.json"
+    outside.write_text('{"schema_version": 1}\n', encoding="utf-8")
+    default_bl = repo / check_test_markers.DEFAULT_AST_BASELINE_REL
+    default_bl.parent.mkdir(parents=True, exist_ok=True)
+    _create_symlink(default_bl, outside)
+
+    rc = _run(repo)
+    assert rc == 1
+    assert "escapes repo root" in capsys.readouterr().err
+
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    assert rc == 1
+    assert "escapes repo root" in capsys.readouterr().err
+
+
+def test_live_repo_ast_baseline_file_is_valid() -> None:
+    """Committed test_ast_guards_baseline.json parses cleanly under schema v1."""
+    baseline_path = REPO_ROOT / check_test_markers.DEFAULT_AST_BASELINE_REL
+    loaded, errs = check_test_markers.load_ast_guards_baseline(
+        baseline_path, repo_root=REPO_ROOT.resolve(), explicit=True
+    )
+    assert errs == []
+    assert loaded["schema_version"] == check_test_markers.AST_BASELINE_SCHEMA_VERSION

@@ -1,41 +1,49 @@
 #!/usr/bin/env python3
-"""Static lint for pytest dependency-axis markers and test-lane coverage (gh#1300, gh#2349).
+"""Static lint for pytest markers, lane coverage, and AST guards (gh#1300, gh#2349).
 
-Complements the pytest_collection_finish hook in test/conftest.py. The
-hook is the authoritative runtime check, but it requires importing supy
-(which requires a compiled build). This script is a supy-free static
-pass so CI can lint marker presence and lane coverage without building --
-keep CI cheap for test-only PRs.
+Complements ``test/conftest.py`` without importing ``supy`` so CI can lint
+marker presence, lane coverage, and test-cost AST guards without a build.
 
-Checks two invariants under ``test/``:
-1. Every pytest-discoverable file (``test_*.py`` or ``*_test.py``) outside
-   ``AUTO_APPLIED_DIRS`` declares exactly one primary dependency axis in
-   ``AXIS_MARKERS`` (``tooling``, ``unit``, ``native``, or ``physics``) via
-   module-level ``pytestmark``, without retired ``api`` markers or conflicting
-   per-test/class axis decorators. Open-PR files listed in
-   ``LOCKED_PR_FILE_AXES`` may retain their legacy ``api`` marker until those
-   PRs land and ``W1-7`` removes the compatibility shim.
-2. Every pytest-discoverable file under ``test/`` lies inside either
-   ``Makefile``'s ``TEST_DEFAULT_PATHS`` or ``PERIPHERAL_TEST_DIRS``, and
-   every entry in ``TEST_DEFAULT_PATHS`` parses cleanly and exists under
-   ``test/``.
+Checks four invariants under ``test/``:
+1. Every discoverable file outside ``AUTO_APPLIED_DIRS`` declares one primary
+   axis in ``AXIS_MARKERS`` via module ``pytestmark`` (``LOCKED_PR_FILE_AXES``
+   compatibility for open held PRs).
+2. Every discoverable file lies inside ``Makefile``'s ``TEST_DEFAULT_PATHS`` or
+   ``PERIPHERAL_TEST_DIRS`` (literal assignments only; dynamic Make fails closed).
+3. ``parametrised_simulation``: parametrised tests do not run simulations directly.
+4. ``unmarked_e2e`` / ``e2e_command_cap``: subprocess SUEWS CLI tests carry
+   ``@pytest.mark.e2e`` and stay within per-command caps.
 
-The ``Makefile`` parser intentionally supports only direct literal
-``TEST_DEFAULT_PATHS`` assignments (plus backslash continuations, inline
-comments, and ``+=`` appends) and fails closed on dynamic Make constructs
-(``include``, ``eval``, ``call``, ``define``, conditionals, variable
-references, computed names, and unsupported operators).
-
+Syntactic AST Guards -- Documented Scope
+----------------------------------------
+Invariants 3 and 4 are fast, deterministic, syntactic-only AST lints for
+ordinary test code, NOT an abstract interpreter or security sandbox against
+obfuscated aliasing, dynamic ``getattr``, monkeypatching, or mutated globals:
+- ``parametrised_simulation`` checks ``@pytest.mark.parametrize`` tests
+  (function or ``Test*`` class) for direct or 1-hop module-helper calls to
+  ``SUEWSSimulation.from_sample_data`` or ``<sim>.run(...)`` on simulation
+  instances/``deepcopy`` or simulation-named variables (excluding ``subprocess``,
+  ``asyncio``, ``CliRunner``/``runner``, and mock/namespace stubs).
+- ``unmarked_e2e`` / ``e2e_command_cap`` checks ``subprocess.{run, Popen,
+  check_output, check_call}`` (direct or 1-hop helpers) whose command resolves
+  syntactically to ``SUEWS_CLI_COMMANDS`` or ``python -m supy|suews_mcp``;
+  requires ``@pytest.mark.e2e`` and enforces ``DEFAULT_E2E_COMMAND_CAP`` per
+  command (static sequence lengths in ``parametrize``; dynamic iterables = 1).
+- Baseline ratchet (``test_ast_guards_baseline.json``) fails on new/increased
+  debt AND stale entries; pass ``--update-ast-baseline`` to refresh.
 Exits 0 when every check passes, 1 otherwise.
 """
 
 from __future__ import annotations
 
+import argparse
 import ast
 from collections.abc import Mapping
+import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 
@@ -711,6 +719,8 @@ def _inspect_param_marks_in_scope(
 
 def inspect_file_axis_markers(
     source: str,
+    *,
+    tree: ast.Module | None = None,
 ) -> tuple[set[str], set[str], bool, bool, str | None, list[str]]:
     """Inspect module-level and nested axis/legacy markers in Python source.
 
@@ -726,10 +736,11 @@ def inspect_file_axis_markers(
         ``SyntaxError`` message, and ``unsupported_forms`` records dynamic,
         reassigned, mutated, aliased, or conditional marker declarations.
     """
-    try:
-        tree = ast.parse(source)
-    except SyntaxError as exc:
-        return (set(), set(), False, False, exc.msg or "invalid syntax", [])
+    if tree is None:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            return (set(), set(), False, False, exc.msg or "invalid syntax", [])
 
     mod_env = _build_single_assign_env(tree)
     mod_markers, unsupported = _extract_scope_pytestmark(tree.body)
@@ -854,6 +865,7 @@ def check_file_axis_markers(
     *,
     locked_axes: Mapping[str, str] = LOCKED_PR_FILE_AXES,
     auto_applied: bool = False,
+    tree: ast.Module | None = None,
 ) -> str | None:
     """Validate a single test file's primary dependency-axis marker declaration.
 
@@ -862,7 +874,7 @@ def check_file_axis_markers(
     ASCII-safe error string explaining the violation.
     """
     mod_axes, dec_axes, mod_has_api, dec_has_api, syntax_error, unsupported = (
-        inspect_file_axis_markers(source)
+        inspect_file_axis_markers(source, tree=tree)
     )
     if syntax_error is not None:
         return f"{rel_posix}: syntax error ({syntax_error})"
@@ -1330,18 +1342,623 @@ def find_orphan_test_files(
     return (errors, orphans)
 
 
+DEFAULT_AST_BASELINE_REL = "scripts/lint/test_ast_guards_baseline.json"
+AST_BASELINE_SCHEMA_VERSION = 1
+DEFAULT_E2E_COMMAND_CAP = 10
+SUEWS_CLI_COMMANDS = frozenset({
+    "suews", "suews-validate", "suews-mcp", "suews-engine",
+    "suews-convert", "suews-run", "suews-schema", "suews-inspect",
+})  # fmt: skip
+_AST_BASELINE_KEYS = frozenset({
+    "schema_version", "parametrised_simulation", "unmarked_e2e", "e2e_command_caps",
+})  # fmt: skip
+_SUBPROC_CALLS = frozenset({"run", "Popen", "check_output", "check_call"})
+_PY_EXE_RE = re.compile(r"^(?:python(?:\d+(?:\.\d+)?)?|py)$")
+_WIN_SFX_RE = re.compile(r"\.(?:exe|cmd|bat)$")
+_PY_VAL_FLAGS = frozenset({"-W", "-X", "--check-hash-based-pycs"})
+_NON_SIM_NAMES = frozenset({
+    "subprocess", "asyncio", "runner", "cli_runner", "click_runner", "pytest", "proc",
+})  # fmt: skip
+_NON_SIM_CTORS = frozenset({"CliRunner", "SimpleNamespace", "MagicMock", "Mock"})
+_SIM_FACTORIES = frozenset({
+    "from_sample_data", "from_state", "from_checkpoint", "from_yaml", "from_dict",
+})  # fmt: skip
+_FUNC_NODES = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+class AstGuardScan:
+    """Aggregated syntactic AST guard findings across a repository test tree."""
+
+    def __init__(self) -> None:
+        self.parametrised_simulation: dict[str, int] = {}
+        self.unmarked_e2e: dict[str, list[str]] = {}
+        self.e2e_command_counts: dict[str, int] = {}
+
+
+def _body_nodes(stmts: list[ast.stmt]):
+    """Yield AST nodes in ``stmts`` without descending into nested defs/classes."""
+    stack: list[ast.AST] = list(reversed(stmts))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (*_FUNC_NODES, ast.ClassDef)):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+
+
+def _assign_pair(node: ast.AST) -> tuple[list[str], ast.AST | None]:
+    """Return ``(target_names, value)`` for ``Assign`` or ``AnnAssign``."""
+    if isinstance(node, ast.Assign):
+        return ([t.id for t in node.targets if isinstance(t, ast.Name)], node.value)
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+        return ([node.target.id], node.value)
+    return ([], None)
+
+
+def _lit_strings(node: ast.AST) -> set[str]:
+    """Collect string literals from constants, sequences, or ``pytest.param``."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return {node.value}
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return {s for e in node.elts for s in _lit_strings(e)}
+    if isinstance(node, ast.Call) and _is_pytest_param_call(node):
+        return {s for a in node.args for s in _lit_strings(a)}
+    return set()
+
+
+def _norm_base(token: str) -> str:
+    """Return lowercased executable basename without Windows script suffixes."""
+    return _WIN_SFX_RE.sub(
+        "", token.strip().replace("\\", "/").rsplit("/", 1)[-1].lower()
+    )
+
+
+def _is_sim_expr(
+    node: ast.AST, sims: set[str], non_sim: set[str], *, ctor_only: bool = False
+) -> bool:
+    """Return True if ``node`` syntactically represents a ``SUEWSSimulation``."""
+    if isinstance(node, ast.Call):
+        f = node.func
+        if isinstance(f, ast.Name) and f.id in {"SUEWSSimulation", "from_sample_data"}:
+            return True
+        if isinstance(f, ast.Attribute):
+            own = getattr(f.value, "id", getattr(f.value, "attr", ""))
+            if f.attr == "SUEWSSimulation" or (
+                f.attr in _SIM_FACTORIES and own == "SUEWSSimulation"
+            ):
+                return True
+        if (
+            not ctor_only
+            and node.args
+            and getattr(f, "id", getattr(f, "attr", "")) == "deepcopy"
+        ):
+            return _is_sim_expr(node.args[0], sims, non_sim)
+        return False
+    if ctor_only or not isinstance(node, ast.Name) or node.id in non_sim:
+        return False
+    lo = node.id.lower()
+    return (
+        node.id in sims
+        or lo in {"sim", "simulation"}
+        or lo.startswith(("sim_", "simulation_"))
+        or lo.endswith(("_sim", "_simulation"))
+    )
+
+
+def _py_mod_cmd(tokens: list[str | None]) -> set[str]:
+    """Scan Python interpreter args for ``-m supy...`` or ``-m suews_mcp...``."""
+    i, mod = 0, None
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok is None or tok == "-c" or not tok.startswith("-"):
+            break
+        if tok.startswith("-m"):
+            mod = tok[2:] or (tokens[i + 1] if i + 1 < len(tokens) else None)
+            break
+        i += 2 if tok in _PY_VAL_FLAGS else 1
+    if mod and (mod == "supy" or mod.startswith("supy.")):
+        return {"suews"}
+    if mod and (mod == "suews_mcp" or mod.startswith("suews_mcp.")):
+        return {"suews-mcp"}
+    return set()
+
+
+def _seq_items(node: ast.AST, env: Mapping[str, ast.AST], depth: int = 0):
+    """Flatten literal list/tuple, ``+``, and ``*starred`` command expressions."""
+    if depth > 4:
+        return None
+    if isinstance(node, (ast.List, ast.Tuple)):
+        out: list[ast.AST] = []
+        for e in node.elts:
+            if isinstance(e, ast.Starred):
+                out.extend(_seq_items(e.value, env, depth + 1) or [e.value])
+            else:
+                out.append(e)
+        return out
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        lt = _seq_items(node.left, env, depth + 1) or [node.left]
+        rt = _seq_items(node.right, env, depth + 1) or [node.right]
+        return [*lt, *rt]
+    return (
+        _seq_items(env[node.id], env, depth + 1)
+        if isinstance(node, ast.Name) and node.id in env
+        else None
+    )
+
+
+def _unwrap(node: ast.AST) -> ast.AST:
+    """Unwrap ``str(x)``, ``os.fspath(x)``, and ``Path(x)`` syntactically."""
+    while isinstance(node, ast.Call) and len(node.args) == 1:
+        if getattr(node.func, "id", getattr(node.func, "attr", "")) not in {
+            "str",
+            "fspath",
+            "Path",
+        }:
+            break
+        node = node.args[0]
+    return node
+
+
+def _cli_from_str(text: str) -> set[str]:
+    """Classify a literal CLI token or shell command string."""
+    if (base := _norm_base(text)) in SUEWS_CLI_COMMANDS:
+        return {base}
+    try:
+        parts = shlex.split(text)
+    except ValueError:
+        parts = text.split()
+    fb = _norm_base(parts[0]) if parts else ""
+    if fb in SUEWS_CLI_COMMANDS:
+        return {fb}
+    return _py_mod_cmd(list(parts[1:])) if _PY_EXE_RE.fullmatch(fb) else set()
+
+
+class _FileAstScanner:
+    """Syntactic single-module scanner for ``parametrised_simulation`` and ``e2e``."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self.tree = tree
+        self.sub_mods: set[str] = set()
+        self.sub_direct: set[str] = set()
+        self.non_sim_mods: set[str] = set()
+        self.mod_env: dict[str, ast.AST] = {}
+        self.helpers: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
+        fixtures: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+        for s in tree.body:
+            if isinstance(s, ast.Import):
+                for a in s.names:
+                    if a.name == "subprocess":
+                        self.sub_mods.add(a.asname or "subprocess")
+                    elif a.name == "asyncio":
+                        self.non_sim_mods.add(a.asname or "asyncio")
+            elif isinstance(s, ast.ImportFrom) and s.module == "subprocess":
+                self.sub_direct.update(
+                    a.asname or a.name for a in s.names if a.name in _SUBPROC_CALLS
+                )
+            elif isinstance(s, (ast.Assign, ast.AnnAssign)):
+                tgts, val = _assign_pair(s)
+                if val is not None:
+                    self.mod_env.update(dict.fromkeys(tgts, val))
+            elif isinstance(s, _FUNC_NODES):
+                decs = [
+                    d.func if isinstance(d, ast.Call) else d for d in s.decorator_list
+                ]
+                if any(
+                    getattr(d, "attr", getattr(d, "id", "")) == "fixture" for d in decs
+                ):
+                    fixtures.append(s)
+                elif not s.name.startswith("test"):
+                    self.helpers[s.name] = s
+        self.non_sim_mods |= self.sub_mods
+        self.fix_cmds: dict[str, set[str]] = {}
+        for fx in fixtures:
+            fenv = self._scoped_env(fx.body)
+            rets = [
+                n.value
+                for n in _body_nodes(fx.body)
+                if isinstance(n, (ast.Return, ast.Yield)) and n.value is not None
+            ]
+            if cs := {c for rv in rets for c in self.resolve_cli(rv, fenv, {})}:
+                self.fix_cmds[fx.name] = cs
+
+    def _scoped_env(self, body: list[ast.stmt]) -> dict[str, ast.AST]:
+        env = dict(self.mod_env)
+        for n in _body_nodes(body):
+            tgts, val = _assign_pair(n)
+            if val is not None:
+                env.update(dict.fromkeys(tgts, val))
+        return env
+
+    def parametrize_info(
+        self, decs: list[ast.expr]
+    ) -> tuple[bool, int, dict[str, set[str]]]:
+        """Extract ``(is_parametrised, static_item_count, param_cli_literals)``."""
+        is_param, count, pstrs = False, 1, {}
+        for d in decs:
+            if (
+                not isinstance(d, ast.Call)
+                or _direct_pytest_marker_name(d) != "parametrize"
+            ):
+                continue
+            is_param = True
+            kws = {k.arg: k.value for k in d.keywords if k.arg}
+            anames = kws.get("argnames", d.args[0] if d.args else None)
+            avals = kws.get("argvalues", d.args[1] if len(d.args) > 1 else None)
+            if isinstance(avals, ast.Name):
+                avals = self.mod_env.get(avals.id, avals)
+            if not isinstance(avals, (ast.List, ast.Tuple, ast.Set)) or not avals.elts:
+                continue
+            count *= len(avals.elts)
+            lits = {
+                s for s in _lit_strings(avals) if _norm_base(s) in SUEWS_CLI_COMMANDS
+            }
+            for raw in _lit_strings(anames) if lits and anames is not None else ():
+                for name in (p.strip() for p in raw.split(",") if p.strip()):
+                    pstrs.setdefault(name, set()).update(lits)
+        return (is_param, count, pstrs)
+
+    def count_sim_calls(
+        self, body: list[ast.stmt], init: frozenset[str] = frozenset(), hop: bool = True
+    ) -> int:
+        """Count syntactic ``from_sample_data`` and simulation ``.run()`` calls."""
+        sims, non_sim = set(init), set(_NON_SIM_NAMES) | self.non_sim_mods
+        calls: list[ast.Call] = []
+        for n in _body_nodes(body):
+            if isinstance(n, ast.Call):
+                calls.append(n)
+                continue
+            tgts, val = _assign_pair(n)
+            if val is None or not tgts:
+                continue
+            if _is_sim_expr(val, sims, non_sim):
+                sims.update(tgts)
+                non_sim.difference_update(tgts)
+            elif isinstance(val, ast.Call) and (
+                getattr(val.func, "id", getattr(val.func, "attr", "")) in _NON_SIM_CTORS
+            ):
+                non_sim.update(tgts)
+                sims.difference_update(tgts)
+        total = 0
+        for c in calls:
+            f = c.func
+            fnm = getattr(f, "id", getattr(f, "attr", ""))
+            sd = fnm == "from_sample_data" and (
+                isinstance(f, ast.Name)
+                or _is_sim_expr(c, sims, non_sim, ctor_only=True)
+            )
+            run = (
+                isinstance(f, ast.Attribute)
+                and f.attr == "run"
+                and _is_sim_expr(f.value, sims, non_sim)
+            )
+            if sd or run:
+                total += 1
+            elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
+                h = self.helpers[f.id]
+                pairs = [
+                    *((a.arg, v) for a, v in zip(h.args.args, c.args)),
+                    *((k.arg, k.value) for k in c.keywords if k.arg),
+                ]
+                hs = frozenset(k for k, v in pairs if _is_sim_expr(v, sims, non_sim))
+                total += self.count_sim_calls(h.body, hs, False)
+        return total
+
+    def resolve_cli(
+        self,
+        expr: ast.AST,
+        env: Mapping[str, ast.AST],
+        senv: Mapping[str, set[str]],
+        seen: frozenset[str] = frozenset(),
+        depth: int = 0,
+    ) -> set[str]:
+        """Syntactically resolve SUEWS CLI command names invoked by ``expr``."""
+        if depth > 6:
+            return set()
+        expr, out = _unwrap(expr), set()
+        if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+            out = _cli_from_str(expr.value)
+        elif seq := _seq_items(expr, env):
+            f0 = _unwrap(seq[0])
+            is_sys = (
+                getattr(f0, "attr", None) == "executable"
+                and getattr(getattr(f0, "value", None), "id", None) == "sys"
+            )
+            is_py = isinstance(f0, ast.Constant) and isinstance(f0.value, str)
+            if is_sys or (is_py and _PY_EXE_RE.fullmatch(_norm_base(f0.value))):
+                rest = [
+                    e.value
+                    if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                    else None
+                    for e in seq[1:]
+                ]
+                out = _py_mod_cmd(rest)
+            else:
+                out = self.resolve_cli(f0, env, senv, seen, depth + 1)
+        elif isinstance(expr, ast.Name) and expr.id not in seen:
+            out = {
+                b
+                for v in senv.get(expr.id, ())
+                if (b := _norm_base(v)) in SUEWS_CLI_COMMANDS
+            }
+            if expr.id == "suews_engine_binary":
+                out.add("suews-engine")
+            if expr.id in env:
+                out |= self.resolve_cli(
+                    env[expr.id], env, senv, seen | {expr.id}, depth + 1
+                )
+        elif isinstance(expr, ast.Call):
+            nm = getattr(expr.func, "id", getattr(expr.func, "attr", ""))
+            a0 = (
+                expr.args[0]
+                if expr.args
+                else next((k.value for k in expr.keywords if k.arg), None)
+            )
+            if nm in {"resolve_suews_cli_command", "which"}:
+                out = (
+                    self.resolve_cli(a0, env, senv, seen, depth + 1)
+                    if a0 is not None
+                    else ({"suews"} if nm == "resolve_suews_cli_command" else set())
+                )
+            elif nm in self.helpers and nm not in seen:
+                for n in _body_nodes(self.helpers[nm].body):
+                    if isinstance(n, ast.Return) and n.value is not None:
+                        out |= self.resolve_cli(
+                            n.value, env, senv, seen | {nm}, depth + 1
+                        )
+                if not out and "engine" in nm.lower():
+                    out = {"suews-engine"}
+            elif "engine" in nm.lower():
+                out = {"suews-engine"}
+        return out
+
+    def find_subproc_cmds(
+        self, body: list[ast.stmt], senv: Mapping[str, set[str]], hop: bool = True
+    ) -> set[str]:
+        """Return SUEWS CLI commands invoked via ``subprocess`` in ``body`` (1-hop)."""
+        env, cmds = self._scoped_env(body), set()
+        for n in _body_nodes(body):
+            if not isinstance(n, ast.Call):
+                continue
+            f = n.func
+            sub_attr = isinstance(f, ast.Attribute) and f.attr in _SUBPROC_CALLS
+            is_sub = (isinstance(f, ast.Name) and f.id in self.sub_direct) or (
+                sub_attr and getattr(f.value, "id", None) in self.sub_mods
+            )
+            if is_sub:
+                arg = (
+                    n.args[0]
+                    if n.args
+                    else next((k.value for k in n.keywords if k.arg == "args"), None)
+                )
+                if arg is not None:
+                    cmds |= self.resolve_cli(arg, env, senv)
+            elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
+                h = self.helpers[f.id]
+                pairs = [
+                    *((a.arg, v) for a, v in zip(h.args.args, n.args)),
+                    *((k.arg, k.value) for k in n.keywords if k.arg),
+                ]
+                hp = {k: cs for k, v in pairs if (cs := self.resolve_cli(v, env, senv))}
+                cmds |= self.find_subproc_cmds(h.body, {**senv, **hp}, False)
+        return cmds
+
+    def iter_tests(self):
+        """Yield ``(func, qualname, class_decorators, class_e2e)`` for collected tests."""
+        for s in self.tree.body:
+            if isinstance(s, _FUNC_NODES) and s.name.startswith("test"):
+                yield (s, s.name, [], False)
+            elif isinstance(s, ast.ClassDef):
+                exp = None
+                for st in s.body:
+                    tgts, val = _assign_pair(st)
+                    if (
+                        "__test__" in tgts
+                        and isinstance(val, ast.Constant)
+                        and isinstance(val.value, bool)
+                    ):
+                        exp = val.value
+                if exp is False or (exp is None and not s.name.startswith("Test")):
+                    continue
+                cmarks, _ = _extract_scope_pytestmark(s.body)
+                ce2e = "e2e" in cmarks or any(
+                    _direct_pytest_marker_name(d) == "e2e" for d in s.decorator_list
+                )
+                for m in s.body:
+                    if isinstance(m, _FUNC_NODES) and m.name.startswith("test"):
+                        yield (m, f"{s.name}.{m.name}", s.decorator_list, ce2e)
+
+
+def scan_file_ast_guards(
+    rel_posix: str,
+    source: str,
+    *,
+    tree: ast.Module | None = None,
+    locked_extra_markers: Mapping[str, tuple[str, ...]] = LOCKED_PR_FILE_EXTRA_MARKERS,
+) -> AstGuardScan:
+    """Scan one test file for parametrised-simulation and subprocess ``e2e`` guards."""
+    scan = AstGuardScan()
+    if "parametrize" not in source and "subprocess" not in source:
+        return scan
+    if tree is None:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return scan
+    mod_markers, _ = _extract_scope_pytestmark(tree.body)
+    mod_e2e = "e2e" in mod_markers or "e2e" in locked_extra_markers.get(rel_posix, ())
+    sc = _FileAstScanner(tree)
+    has_sub = bool(sc.sub_mods or sc.sub_direct)
+    for fn, qual, cdecs, ce2e in sc.iter_tests():
+        is_param, count, pstrs = sc.parametrize_info([*cdecs, *fn.decorator_list])
+        nid = f"{rel_posix}::{qual}"
+        if is_param and (n_sim := sc.count_sim_calls(fn.body)) > 0:
+            scan.parametrised_simulation[nid] = n_sim
+        if has_sub and (cli := sc.find_subproc_cmds(fn.body, {**sc.fix_cmds, **pstrs})):
+            if (
+                mod_e2e
+                or ce2e
+                or any(
+                    _direct_pytest_marker_name(d) == "e2e" for d in fn.decorator_list
+                )
+            ):
+                for cmd in sorted(cli):
+                    scan.e2e_command_counts[cmd] = (
+                        scan.e2e_command_counts.get(cmd, 0) + count
+                    )
+            else:
+                scan.unmarked_e2e[nid] = sorted(cli)
+    return scan
+
+
+def _is_int_map(obj: object) -> bool:
+    """Return True if ``obj`` is a ``dict[str, int >= 1]``."""
+    return isinstance(obj, dict) and all(
+        isinstance(k, str) and isinstance(v, int) and not isinstance(v, bool) and v >= 1
+        for k, v in obj.items()
+    )
+
+
+def load_ast_guards_baseline(
+    baseline_path: Path, *, repo_root: Path, explicit: bool
+) -> tuple[dict[str, object], list[str]]:
+    """Load and validate ``test_ast_guards_baseline.json`` with symlink safety."""
+    empty: dict[str, object] = {
+        "schema_version": AST_BASELINE_SCHEMA_VERSION,
+        "parametrised_simulation": {},
+        "unmarked_e2e": {},
+        "e2e_command_caps": {},
+    }
+    lbl = baseline_path.as_posix()
+    if not baseline_path.exists() and not _is_link_or_junction(baseline_path):
+        return (empty, [f"AST baseline file not found: {lbl}"] if explicit else [])
+    try:
+        res = baseline_path.resolve(strict=True)
+        if not explicit and not res.is_relative_to(repo_root):
+            return (empty, [f"AST baseline escapes repo root: {lbl}"])
+        raw = json.loads(res.read_text(encoding="utf-8"))
+    except (OSError, RuntimeError, UnicodeError, json.JSONDecodeError) as exc:
+        return (empty, [f"unable to load AST baseline {lbl}: {exc}"])
+    if (
+        not isinstance(raw, dict)
+        or isinstance(raw.get("schema_version"), bool)
+        or raw.get("schema_version") != AST_BASELINE_SCHEMA_VERSION
+    ):
+        return (
+            empty,
+            [f"{lbl}: expected schema_version {AST_BASELINE_SCHEMA_VERSION}"],
+        )
+    if extra := sorted(set(raw) - _AST_BASELINE_KEYS):
+        return (empty, [f"{lbl}: unknown baseline keys ({', '.join(extra)})"])
+    p = raw.get("parametrised_simulation", {})
+    u = raw.get("unmarked_e2e", {})
+    c = raw.get("e2e_command_caps", {})
+    ok_u = isinstance(u, dict) and all(
+        isinstance(k, str)
+        and isinstance(v, list)
+        and v
+        and all(isinstance(x, str) and x for x in v)
+        for k, v in u.items()
+    )
+    bad = [
+        k
+        for ok, k in (
+            (_is_int_map(p), "parametrised_simulation"),
+            (ok_u, "unmarked_e2e"),
+            (_is_int_map(c), "e2e_command_caps"),
+        )
+        if not ok
+    ]
+    loaded = (
+        {
+            **empty,
+            "parametrised_simulation": dict(p),
+            "unmarked_e2e": {k: sorted(set(v)) for k, v in u.items()},
+            "e2e_command_caps": dict(c),
+        }
+        if not bad
+        else empty
+    )
+    return (loaded, [f"{lbl}: invalid {', '.join(bad)}"] if bad else [])
+
+
+def write_ast_guards_baseline(
+    baseline_path: Path, scan: AstGuardScan, *, repo_root: Path | None = None
+) -> None:
+    """Write ``scan`` as canonical ASCII-only UTF-8 JSON to ``baseline_path``."""
+    if repo_root is not None and (
+        _is_link_or_junction(baseline_path)
+        or not baseline_path.resolve().is_relative_to(repo_root)
+    ):
+        raise ValueError(
+            f"AST baseline path escapes repo root: {baseline_path.as_posix()}"
+        )
+    payload = {
+        "schema_version": AST_BASELINE_SCHEMA_VERSION,
+        "parametrised_simulation": dict(sorted(scan.parametrised_simulation.items())),
+        "unmarked_e2e": {k: sorted(v) for k, v in sorted(scan.unmarked_e2e.items())},
+        "e2e_command_caps": {
+            c: n
+            for c, n in sorted(scan.e2e_command_counts.items())
+            if n > DEFAULT_E2E_COMMAND_CAP
+        },
+    }
+    baseline_path.parent.mkdir(parents=True, exist_ok=True)
+    baseline_path.write_text(
+        json.dumps(payload, indent=2, ensure_ascii=True) + "\n", encoding="utf-8"
+    )
+
+
+def compare_ast_guards_against_baseline(
+    scan: AstGuardScan,
+    baseline: Mapping[str, object],
+    *,
+    default_e2e_cap: int = DEFAULT_E2E_COMMAND_CAP,
+) -> list[str]:
+    """Enforce monotonic AST-guard ratchet: fail on new debt AND stale entries."""
+    errs: list[str] = []
+    b_sim = baseline["parametrised_simulation"]
+    b_unm = baseline["unmarked_e2e"]
+    b_caps = baseline["e2e_command_caps"]
+    assert (
+        isinstance(b_sim, dict) and isinstance(b_unm, dict) and isinstance(b_caps, dict)
+    )
+    hint = "; run --update-ast-baseline"
+    for nid in sorted(set(scan.parametrised_simulation) | set(b_sim)):
+        obs, base = scan.parametrised_simulation.get(nid, 0), b_sim.get(nid)
+        if base is None:
+            errs.append(f"parametrised_simulation: NEW {nid} ({obs} call(s))")
+        elif obs > base:
+            errs.append(f"parametrised_simulation: INCREASED {nid} ({base} -> {obs})")
+        elif obs < base:
+            errs.append(f"parametrised_simulation: STALE {nid} ({base} -> {obs}){hint}")
+    for nid in sorted(set(scan.unmarked_e2e) | set(b_unm)):
+        obs_c, base_c = set(scan.unmarked_e2e.get(nid, ())), set(b_unm.get(nid, ()))
+        if extra := sorted(obs_c - base_c):
+            errs.append(
+                f"unmarked_e2e: NEW {nid} ({', '.join(extra)}); add @pytest.mark.e2e"
+            )
+        if stale := sorted(base_c - obs_c):
+            errs.append(f"unmarked_e2e: STALE {nid} ({', '.join(stale)}){hint}")
+    for cmd in sorted(set(scan.e2e_command_counts) | set(b_caps)):
+        obs, bcap = scan.e2e_command_counts.get(cmd, 0), b_caps.get(cmd)
+        cap = bcap if bcap is not None else default_e2e_cap
+        if obs > cap:
+            errs.append(f"e2e_command_cap: `{cmd}` has {obs} e2e items (cap {cap})")
+        elif bcap is not None and (bcap <= default_e2e_cap or obs < bcap):
+            errs.append(f"e2e_command_cap: STALE `{cmd}` ({bcap} vs {obs}){hint}")
+    return errs
+
+
 def _check_axis_markers(
     repo_root: Path,
     test_files: list[Path],
     *,
     locked_axes: Mapping[str, str] = LOCKED_PR_FILE_AXES,
-) -> tuple[int, int, int, list[str], list[str]]:
-    """Scan test files for single-axis markers after confirming in-repo containment."""
+) -> tuple[int, int, int, list[str], list[str], AstGuardScan]:
+    """Scan test files for single-axis markers and syntactic AST guards in one pass."""
     violations: list[str] = []
     read_errors: list[str] = []
-    checked = 0
-    auto_applied = 0
-    locked_count = 0
+    ast_scan = AstGuardScan()
+    checked = auto_applied = locked_count = 0
     for path in test_files:
         rel = path.relative_to(repo_root)
         rel_posix = rel.as_posix()
@@ -1365,32 +1982,58 @@ def _check_axis_markers(
             checked += 1
             if rel_posix in locked_axes:
                 locked_count += 1
+        try:
+            tree: ast.Module | None = ast.parse(source)
+        except SyntaxError:
+            tree = None
         err = check_file_axis_markers(
-            rel_posix,
-            source,
-            locked_axes=locked_axes,
-            auto_applied=is_auto,
+            rel_posix, source, locked_axes=locked_axes, auto_applied=is_auto, tree=tree
         )
         if err is not None:
             violations.append(err)
-    return (checked, auto_applied, locked_count, violations, read_errors)
+        if tree is not None:
+            part = scan_file_ast_guards(rel_posix, source, tree=tree)
+            ast_scan.parametrised_simulation.update(part.parametrised_simulation)
+            ast_scan.unmarked_e2e.update(part.unmarked_e2e)
+            for cmd, cnt in part.e2e_command_counts.items():
+                ast_scan.e2e_command_counts[cmd] = (
+                    ast_scan.e2e_command_counts.get(cmd, 0) + cnt
+                )
+    return (checked, auto_applied, locked_count, violations, read_errors, ast_scan)
+
+
+def _eval_ast_baseline(
+    ast_scan: AstGuardScan, repo_root: Path, baseline_arg: str | None, update: bool
+) -> tuple[Path, list[str]]:
+    """Resolve baseline path and evaluate ``ast_scan`` unless updating."""
+    explicit = baseline_arg is not None
+    path = Path(baseline_arg) if explicit else repo_root / DEFAULT_AST_BASELINE_REL
+    if update:
+        return (path, [])
+    baseline, errs = load_ast_guards_baseline(
+        path, repo_root=repo_root, explicit=explicit
+    )
+    return (path, errs or compare_ast_guards_against_baseline(ast_scan, baseline))
+
+
+def _parse_args(argv: list[str]) -> argparse.Namespace:
+    """Parse CLI arguments for ``check_test_markers.py``."""
+    p = argparse.ArgumentParser(
+        prog=Path(argv[0]).name if argv else "check_test_markers.py"
+    )
+    p.add_argument("repo_root", nargs="?", default=None)
+    p.add_argument("--ast-baseline", default=None)
+    p.add_argument("--update-ast-baseline", action="store_true")
+    return p.parse_args(argv[1:])
 
 
 def main(argv: list[str]) -> int:
-    """Run marker-axis and orphan-test lane-coverage checks on a repository tree.
+    """Run marker-axis, lane-coverage, and syntactic AST guard checks on a repository."""
+    args = _parse_args(argv)
 
-    Parameters
-    ----------
-    argv : list[str]
-        Command-line arguments; ``argv[1]``, if provided, sets the repository
-        root directory (defaulting to the current working directory).
-
-    Returns
-    -------
-    int
-        0 when all checks pass, 1 otherwise.
-    """
-    repo_root = Path(argv[1]).resolve() if len(argv) > 1 else Path.cwd().resolve()
+    repo_root = (
+        Path(args.repo_root).resolve() if args.repo_root else Path.cwd().resolve()
+    )
     test_root = repo_root / "test"
     if _is_link_or_junction(test_root):
         print(
@@ -1408,8 +2051,11 @@ def main(argv: list[str]) -> int:
     test_files, lane_errors, orphans = _check_lane_coverage(
         repo_root, test_root=test_root
     )
-    checked, auto_applied, locked_count, violations, read_errors = _check_axis_markers(
-        repo_root, test_files
+    checked, auto_applied, locked_count, violations, read_errors, ast_scan = (
+        _check_axis_markers(repo_root, test_files)
+    )
+    baseline_path, ast_errors = _eval_ast_baseline(
+        ast_scan, repo_root, args.ast_baseline, args.update_ast_baseline
     )
 
     failed = False
@@ -1464,15 +2110,45 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
 
+    if ast_errors:
+        failed = True
+        print(
+            "[X] gh#2349 AST guard lint: violations or baseline drift detected:",
+            file=sys.stderr,
+        )
+        for err in ast_errors:
+            print(_to_ascii(f"  - {err}"), file=sys.stderr)
+
     if failed:
         return 1
+
+    if args.update_ast_baseline:
+        try:
+            write_ast_guards_baseline(
+                baseline_path,
+                ast_scan,
+                repo_root=None if args.ast_baseline is not None else repo_root,
+            )
+        except (OSError, ValueError) as exc:
+            print(_to_ascii(f"[X] gh#2349 AST guard lint: {exc}"), file=sys.stderr)
+            return 1
+        print(
+            _to_ascii(
+                f"[OK] Updated AST guards baseline at {baseline_path.as_posix()} "
+                f"({len(ast_scan.parametrised_simulation)} parametrised_simulation, "
+                f"{len(ast_scan.unmarked_e2e)} unmarked_e2e)."
+            )
+        )
+        return 0
 
     print(
         f"[OK] {checked} test files satisfy the single-axis marker contract "
         f"({locked_count} locked open-PR compatibility files); "
         f"{auto_applied} files pick up a marker via conftest auto-apply; "
         f"all {len(test_files)} test files are covered by Makefile "
-        "TEST_DEFAULT_PATHS or peripheral surfaces."
+        "TEST_DEFAULT_PATHS or peripheral surfaces; "
+        f"AST guards OK ({len(ast_scan.parametrised_simulation)} baselined "
+        f"parametrised_simulation, {len(ast_scan.unmarked_e2e)} baselined unmarked_e2e)."
     )
     return 0
 

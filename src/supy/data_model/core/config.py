@@ -6653,7 +6653,7 @@ class SUEWSConfig(DataModelBase):
                         surf_state, "_sync_ehc_validation_state"
                     ):
                         surf_state._sync_ehc_validation_state(
-                            active=ehc_active, config=self
+                            active=ehc_active, config=self, is_facet=False
                         )
                 for facet_attr in ("roofs", "walls"):
                     facet_states = getattr(init_states, facet_attr, None)
@@ -6663,6 +6663,7 @@ class SUEWSConfig(DataModelBase):
                                 f_state._sync_ehc_validation_state(
                                     active=ehc_active and spartacus_active,
                                     config=self,
+                                    is_facet=True,
                                 )
 
     @model_validator(mode="after")

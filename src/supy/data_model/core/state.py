@@ -21,14 +21,17 @@ from .type import (
     FlexibleRefValue,
     _EHC_ACTIVE_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
+    _SPARTACUS_ACTIVE_CONTEXT,
     _SchemeActiveGuard,
     _WeakConfigRef,
     df_from_cols,
+    is_spartacus_active_for_net_radiation,
     merge_df_state_cols,
     normalise_inactive_float_list_value,
     normalise_inactive_float_value,
     reject_bool_input,
     reject_null_value,
+    resolve_net_radiation_code,
     resolve_storage_heat_code,
     SurfaceType,
 )
@@ -136,6 +139,7 @@ class SurfaceInitialState(DataModelBase):
     )  # We need to know which model is using this.
     _surface_type: Optional[SurfaceType] = PrivateAttr(default=None)
     _ehc_validation_active: bool = PrivateAttr(default=True)
+    _ehc_requires_spartacus: bool = PrivateAttr(default=False)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
     ref: Optional[Reference] = None
@@ -149,30 +153,44 @@ class SurfaceInitialState(DataModelBase):
     )
 
     def _is_ehc_validation_active(self) -> bool:
-        """Return True when 5-layer conduction temperature checks apply (standalone or EHC)."""
+        """Return True when 5-layer conduction temperature checks apply (standalone, EHC, or SPARTACUS+EHC for facets)."""
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
         if parent_cfg is not None:
             model = getattr(parent_cfg, "model", None)
             physics = getattr(model, "physics", None) if model is not None else None
             sh_code = resolve_storage_heat_code(physics)
-            return sh_code is None or sh_code == 5
+            ehc_on = sh_code is None or sh_code == 5
+            if getattr(self, "_ehc_requires_spartacus", False):
+                return ehc_on and is_spartacus_active_for_net_radiation(
+                    resolve_net_radiation_code(physics)
+                )
+            return ehc_on
         return bool(getattr(self, "_ehc_validation_active", True))
 
     def _make_ehc_guard(self) -> _SchemeActiveGuard:
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
+        scheme = (
+            "ehc_facet" if getattr(self, "_ehc_requires_spartacus", False) else "ehc"
+        )
         return _SchemeActiveGuard(
-            "ehc",
+            scheme,
             active=bool(getattr(self, "_ehc_validation_active", True)),
             config=parent_cfg,
         )
 
     def _sync_ehc_validation_state(
-        self, *, active: bool, config: Any | None = None
+        self,
+        *,
+        active: bool,
+        config: Any | None = None,
+        is_facet: bool | None = None,
     ) -> None:
         if config is not None:
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        if is_facet is not None:
+            object.__setattr__(self, "_ehc_requires_spartacus", is_facet)
         object.__setattr__(self, "_ehc_validation_active", active)
         temp_val = getattr(self, "temperature", None)
         if isinstance(temp_val, RefValue):
@@ -430,6 +448,12 @@ class SurfaceInitialState(DataModelBase):
                     f"{len(temp_values) if isinstance(temp_values, (list, tuple)) else type(temp_values).__name__} "
                     f"to fixed 5-layer df_state (temp_{str_type}[{surf_idx}]); "
                     f"df_state supports only None or 5-element temperature profiles."
+                )
+            if all(t is None for t in temp_values):
+                raise ValueError(
+                    f"Cannot export all-null initial_states temperature list to df_state "
+                    f"(temp_{str_type}[{surf_idx}]) because all-NaN encodes scalar None; "
+                    f"use temperature=None or export via to_yaml()."
                 )
             for i in range(5):
                 cols[(f"temp_{str_type}", f"({surf_idx}, {i})")] = temp_values[i]
@@ -1466,6 +1490,60 @@ class InitialStates(DataModelBase):
                     )
         return values
 
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_lumped_ehc_facet_states(
+        cls, data: Any, handler: Any
+    ) -> "InitialStates":
+        """Permit null facet temperatures under lumped EHC (``storage_heat=5, net_radiation<=1000``)."""
+        if (
+            isinstance(data, Mapping)
+            and _EHC_ACTIVE_CONTEXT.get() is True
+            and _SPARTACUS_ACTIVE_CONTEXT.get() is False
+        ):
+            payload = dict(data)
+            changed = False
+            for facet_key in ("roofs", "walls"):
+                raw_list = payload.get(facet_key)
+                if not isinstance(raw_list, list):
+                    continue
+                built_list: list[Any] = []
+                for item in raw_list:
+                    if isinstance(item, Mapping) and "temperature" in item:
+                        raw_t = item["temperature"]
+                        is_null_t = raw_t is None or (
+                            isinstance(raw_t, RefValue) and raw_t.value is None
+                        ) or (
+                            isinstance(raw_t, Mapping)
+                            and "value" in raw_t
+                            and raw_t["value"] is None
+                        )
+                        if is_null_t:
+                            tok = _EHC_ACTIVE_CONTEXT.set(False)
+                            try:
+                                built = SurfaceInitialState.model_validate(item)
+                            finally:
+                                _EHC_ACTIVE_CONTEXT.reset(tok)
+                            built._sync_ehc_validation_state(
+                                active=False, is_facet=True
+                            )
+                            built_list.append(built)
+                            changed = True
+                            continue
+                    built_list.append(item)
+                if changed:
+                    payload[facet_key] = built_list
+            inst = handler(payload if changed else data)
+        else:
+            inst = handler(data)
+        for facet_attr in ("roofs", "walls"):
+            facet_list = getattr(inst, facet_attr, None)
+            if isinstance(facet_list, list):
+                for f_state in facet_list:
+                    if isinstance(f_state, SurfaceInitialState):
+                        object.__setattr__(f_state, "_ehc_requires_spartacus", True)
+        return inst
+
     def _to_df_state_cols(self, grid_id: int) -> dict:
         cols = {
             ("gridiv", "0"): grid_id,
@@ -1588,8 +1666,21 @@ class InitialStates(DataModelBase):
             detect_exported_facet_count("wall") if n_layers == 0 else n_layers
         )
 
-        roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
-        walls = reconstruct_layers("wall", SurfaceInitialState, n_walls)
+        # Under lumped EHC (storage_heat=5, SPARTACUS off), facet temperatures may
+        # be absent (all-NaN in df_state) even though ground temperatures are active.
+        if (
+            _EHC_ACTIVE_CONTEXT.get() is True
+            and _SPARTACUS_ACTIVE_CONTEXT.get() is False
+        ):
+            facet_tok = _EHC_ACTIVE_CONTEXT.set(False)
+            try:
+                roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
+                walls = reconstruct_layers("wall", SurfaceInitialState, n_walls)
+            finally:
+                _EHC_ACTIVE_CONTEXT.reset(facet_tok)
+        else:
+            roofs = reconstruct_layers("roof", SurfaceInitialState, n_roofs)
+            walls = reconstruct_layers("wall", SurfaceInitialState, n_walls)
 
         dqndt = df.loc[grid_id, ("dqndt", "0")]
         dqnsdt = df.loc[grid_id, ("dqnsdt", "0")]

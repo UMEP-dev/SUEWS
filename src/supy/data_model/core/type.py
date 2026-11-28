@@ -1744,6 +1744,7 @@ class _SchemeActiveGuard:
             "soil_obs",
             "stebbs",
             "ehc",
+            "ehc_facet",
             "ehc_implicit",
             "ohm",
             "spartacus",
@@ -1787,6 +1788,12 @@ class _SchemeActiveGuard:
             if self._scheme == "ehc":
                 sh_code = resolve_storage_heat_code(physics)
                 return sh_code is None or sh_code == 5
+            if self._scheme == "ehc_facet":
+                sh_code = resolve_storage_heat_code(physics)
+                ehc_on = sh_code is None or sh_code == 5
+                return ehc_on and is_spartacus_active_for_net_radiation(
+                    resolve_net_radiation_code(physics)
+                )
             if self._scheme == "ehc_implicit":
                 sh_code = resolve_storage_heat_code(physics)
                 if sh_code is not None and sh_code != 5:

@@ -375,6 +375,63 @@ def test_inactive_ehc_relaxes_surface_initial_temperature(
         config_to_engine_yaml(cfg_lumped, for_file_output=False)
 
 
+def test_lumped_ehc_permits_null_facet_temperatures_across_lifecycle(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Lumped EHC (``storage_heat=5, net_radiation=3``) accepts null facet temperatures across construction, live switching, and round-trips."""
+    # Direct lumped-EHC construction with null roof/wall temperatures.
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 5
+    data["model"]["physics"]["net_radiation"] = 3
+    data["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
+    data["sites"][0]["initial_states"]["walls"][0]["temperature"] = {"value": None}
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "lumped_ehc_null_facets")
+    assert rebuilt is not None
+    assert reloaded.sites[0].initial_states.roofs[0].temperature is None
+    assert reloaded.sites[0].initial_states.walls[0].temperature.value is None
+    assert rebuilt.sites[0].initial_states.roofs[0].temperature is None
+    assert rebuilt.sites[0].initial_states.walls[0].temperature is None
+
+    # Live OHM -> lumped EHC transition with null roof temperature must pass.
+    data_ohm = copy.deepcopy(sample_dict)
+    data_ohm["model"]["physics"]["storage_heat"] = 1
+    data_ohm["model"]["physics"]["net_radiation"] = 3
+    data_ohm["sites"][0]["initial_states"]["roofs"][0]["temperature"] = None
+    cfg_ohm = SUEWSConfig.from_dict(data_ohm)
+    cfg_ohm.model.physics.storage_heat = 5
+    cfg_ohm.validate_for_engine()
+
+    # Live wrapped .value = None on a facet succeeds under lumped EHC, and activating
+    # SPARTACUS (net_radiation=1003) rejects null facet temperatures.
+    cfg_ohm.sites[0].initial_states.walls[0].temperature.value = None
+    cfg_ohm.validate_for_engine()
+    cfg_ohm.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match="temperature"):
+        cfg_ohm.validate_for_engine()
+
+
+def test_inactive_all_null_temperature_list_yaml_ok_df_state_raises(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Inactive all-null temperature list preserves list shape via YAML and raises explicitly on ``to_df_state()``."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["sites"][0]["initial_states"]["paved"]["temperature"] = [None] * 5
+
+    cfg = SUEWSConfig.from_dict(data)
+    reloaded, _ = _assert_round_trips(
+        cfg, tmp_path, "ehc_all_null_temp_list", check_df_state=False
+    )
+    reloaded_t = reloaded.sites[0].initial_states.paved.temperature
+    assert (reloaded_t.value if isinstance(reloaded_t, RefValue) else reloaded_t) == [
+        None
+    ] * 5
+    with pytest.raises(ValueError, match="all-null"):
+        cfg.to_df_state()
+
+
 def test_inactive_ehc_vegetation_mixed_null_temperature_df_state_roundtrip(
     sample_dict: dict, tmp_path: Path
 ) -> None:
@@ -870,6 +927,30 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         AnthropogenicHeat(popdensnighttime=-1.0)
     with pytest.raises((ValidationError, ValueError)):
         CO2Params(fraction_fossil_fuel_heating=2.0)
+
+
+def test_inactive_empty_hourly_profile_block_preserves_defaults(
+    sample_dict: dict,
+) -> None:
+    """Empty hourly profile block ``{}`` keeps full 24-hour defaults when inactive and stays valid upon live activation."""
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["emissions"] = 0
+    data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "ahprof_24hr"
+    ] = {}
+    data["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "popprof_24hr"
+    ] = {}
+
+    cfg = SUEWSConfig.from_dict(data)
+    heat = cfg.sites[0].properties.anthropogenic_emissions.heat
+    assert len(heat.ahprof_24hr.working_day) == 24
+    assert len(heat.ahprof_24hr.holiday) == 24
+    assert len(heat.popprof_24hr.working_day) == 24
+    assert len(heat.popprof_24hr.holiday) == 24
+
+    cfg.model.physics.emissions = 2
+    cfg.validate_for_engine()
 
 
 def test_inactive_profile_single_missing_day_roundtrip_and_live_activation(

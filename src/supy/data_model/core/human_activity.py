@@ -366,9 +366,16 @@ def _normalise_inactive_hourly_profile(
         if isinstance(ref_raw, Mapping)
         else ref_raw
     )
+    cls_target = DayNightHourlyProfile if day_night else HourlyProfile
+    default_inst: HourlyProfile | None = None
     out_days: dict[str, dict[str, float | None] | None] = {}
     for day_key in ("working_day", "holiday"):
-        raw_day = val.get(day_key)
+        if day_key not in val:
+            if default_inst is None:
+                default_inst = cls_target()
+            out_days[day_key] = getattr(default_inst, day_key)
+            continue
+        raw_day = val[day_key]
         if raw_day is None:
             out_days[day_key] = None
             continue
@@ -387,7 +394,6 @@ def _normalise_inactive_hourly_profile(
             else:
                 return (False, val)
         out_days[day_key] = coerced_day
-    cls_target = DayNightHourlyProfile if day_night else HourlyProfile
     inst = cls_target.model_construct(
         working_day=out_days["working_day"],
         holiday=out_days["holiday"],

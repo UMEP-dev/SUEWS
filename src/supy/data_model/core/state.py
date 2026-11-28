@@ -186,8 +186,9 @@ class SurfaceInitialState(DataModelBase):
         active: bool,
         config: Any | None = None,
         is_facet: bool | None = None,
+        rebind_owner: bool = False,
     ) -> None:
-        if config is not None:
+        if config is not None or rebind_owner:
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
         if is_facet is not None:
             object.__setattr__(self, "_ehc_requires_spartacus", is_facet)
@@ -1453,6 +1454,77 @@ class InitialStates(DataModelBase):
         },
         description="Heating degree days and meteorological tracking parameters (internal use only)",
     )
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _sync_owner_config_ref(self, config: Any | None) -> None:
+        object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        ground_fields = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+        facet_fields = ("roofs", "walls")
+        if name in ground_fields or name in facet_fields:
+            parent_ref = getattr(self, "_parent_config_ref", None)
+            parent_cfg = parent_ref.get() if parent_ref is not None else None
+            is_facet = name in facet_fields
+            if parent_cfg is not None:
+                physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+                sh_code = resolve_storage_heat_code(physics)
+                nrad_code = resolve_net_radiation_code(physics)
+                ehc_on = sh_code is None or sh_code == 5
+                sp_on = is_spartacus_active_for_net_radiation(nrad_code)
+                snow_use_raw = getattr(physics, "snow_use", None) if physics is not None else None
+                from .type import resolve_snow_use_code
+
+                snow_code = resolve_snow_use_code(snow_use_raw)
+                snow_on = snow_code is None or snow_code != 0
+                ehc_for_field = (ehc_on and sp_on) if is_facet else ehc_on
+                snow_tok = _SNOW_ACTIVE_CONTEXT.set(snow_on)
+                ehc_tok = _EHC_ACTIVE_CONTEXT.set(ehc_for_field)
+                sp_tok = _SPARTACUS_ACTIVE_CONTEXT.set(sp_on)
+                try:
+                    super().__setattr__(name, value)
+                finally:
+                    _SPARTACUS_ACTIVE_CONTEXT.reset(sp_tok)
+                    _EHC_ACTIVE_CONTEXT.reset(ehc_tok)
+                    _SNOW_ACTIVE_CONTEXT.reset(snow_tok)
+                assigned = getattr(self, name, None)
+                if is_facet and isinstance(assigned, list):
+                    for item in assigned:
+                        if isinstance(item, SurfaceInitialState):
+                            item._sync_ehc_validation_state(
+                                active=ehc_for_field,
+                                config=parent_cfg,
+                                is_facet=True,
+                                rebind_owner=True,
+                            )
+                elif isinstance(assigned, SurfaceInitialState):
+                    assigned._sync_ehc_validation_state(
+                        active=ehc_for_field,
+                        config=parent_cfg,
+                        is_facet=False,
+                        rebind_owner=True,
+                    )
+                return
+            super().__setattr__(name, value)
+            assigned = getattr(self, name, None)
+            if is_facet and isinstance(assigned, list):
+                for item in assigned:
+                    if isinstance(item, SurfaceInitialState):
+                        item._sync_ehc_validation_state(
+                            active=True,
+                            config=None,
+                            is_facet=True,
+                            rebind_owner=True,
+                        )
+            elif isinstance(assigned, SurfaceInitialState):
+                assigned._sync_ehc_validation_state(
+                    active=True,
+                    config=None,
+                    is_facet=False,
+                    rebind_owner=True,
+                )
+            return
+        super().__setattr__(name, value)
 
     @model_validator(mode="before")
     @classmethod

@@ -910,8 +910,9 @@ class BuildingLayer(
         spartacus_active: bool,
         ehc_active: bool,
         config: Any | None = None,
+        rebind_owner: bool = False,
     ) -> None:
-        if config is not None:
+        if config is not None or rebind_owner:
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
         object.__setattr__(self, "_spartacus_validation_active", spartacus_active)
         object.__setattr__(self, "_ehc_validation_active", ehc_active)
@@ -1513,6 +1514,7 @@ class VerticalLayers(DataModelBase):
 
     _vertical_layers_active: bool = PrivateAttr(default=True)
     _spartacus_active: bool = PrivateAttr(default=True)
+    _ehc_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
     def _is_vertical_layers_active(self) -> bool:
@@ -1558,6 +1560,7 @@ class VerticalLayers(DataModelBase):
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
         object.__setattr__(self, "_vertical_layers_active", vertical_layers_active)
         object.__setattr__(self, "_spartacus_active", spartacus_active)
+        object.__setattr__(self, "_ehc_active", ehc_active)
         vl_guard = self._make_vl_guard("vertical_layers")
         sp_guard = self._make_vl_guard("spartacus")
         for field_name in (*type(self)._VL_INT_FIELDS, *type(self)._VL_GEOMETRY_LIST_FIELDS):
@@ -1579,6 +1582,7 @@ class VerticalLayers(DataModelBase):
                             spartacus_active=spartacus_active,
                             ehc_active=ehc_active,
                             config=config,
+                            rebind_owner=(config is not None),
                         )
 
     @model_validator(mode="wrap")
@@ -1784,13 +1788,37 @@ class VerticalLayers(DataModelBase):
                     name, "value", guard=self._make_vl_guard("spartacus")
                 )
             return
-        if (
-            name in type(self)._VL_FACET_LIST_FIELDS
-            and value is None
-            and not self._is_spartacus_active()
-        ):
-            object.__setattr__(self, name, None)
-            self.model_fields_set.add(name)
+        if name in type(self)._VL_FACET_LIST_FIELDS:
+            sp_active = self._is_spartacus_active()
+            if value is None and not sp_active:
+                object.__setattr__(self, name, None)
+                self.model_fields_set.add(name)
+                return
+            parent_ref = getattr(self, "_parent_config_ref", None)
+            parent_cfg = parent_ref.get() if parent_ref is not None else None
+            if parent_cfg is not None:
+                physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+                sh_code = resolve_storage_heat_code(physics)
+                ehc_active = sh_code is None or sh_code == 5
+            else:
+                ehc_active = bool(getattr(self, "_ehc_active", True))
+            sp_tok = _SPARTACUS_ACTIVE_CONTEXT.set(sp_active)
+            ehc_tok = _EHC_ACTIVE_CONTEXT.set(ehc_active)
+            try:
+                super().__setattr__(name, value)
+            finally:
+                _EHC_ACTIVE_CONTEXT.reset(ehc_tok)
+                _SPARTACUS_ACTIVE_CONTEXT.reset(sp_tok)
+            assigned = getattr(self, name, None)
+            if isinstance(assigned, list):
+                for item in assigned:
+                    if isinstance(item, BuildingLayer):
+                        item._sync_facet_validation_state(
+                            spartacus_active=sp_active,
+                            ehc_active=ehc_active,
+                            config=parent_cfg,
+                            rebind_owner=True,
+                        )
             return
         super().__setattr__(name, value)
 
@@ -1976,6 +2004,11 @@ class VerticalLayers(DataModelBase):
                     f"{len(height_val) if isinstance(height_val, list) else type(height_val).__name__}) "
                     f"for nlayer={nlayer_val} to df_state; expected {nlayer_val + 1} items or None."
                 )
+            if all(v is None for v in height_val):
+                raise ValueError(
+                    "Cannot export all-null vertical_layers.height list to df_state "
+                    "because all-NaN encodes height=None; use height=None or export via to_yaml()."
+                )
         for i in range(nlayer_val + 1):
             cols[("height", f"({i},)")] = (
                 None if height_val is None else height_val[i]
@@ -1997,6 +2030,11 @@ class VerticalLayers(DataModelBase):
                         f"Cannot export vertical_layers.{var} (length "
                         f"{len(var_values) if isinstance(var_values, list) else type(var_values).__name__}) "
                         f"for nlayer={nlayer_val} to df_state; expected {nlayer_val} items or None."
+                    )
+                if all(v is None for v in var_values):
+                    raise ValueError(
+                        f"Cannot export all-null vertical_layers.{var} list to df_state "
+                        f"because all-NaN encodes {var}=None; use {var}=None or export via to_yaml()."
                     )
             for i in range(nlayer_val):
                 cols[(f"{var}", f"({i},)")] = (

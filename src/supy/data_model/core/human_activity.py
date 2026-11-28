@@ -416,14 +416,43 @@ def _hourly_profile_to_df_state_cols(
             f"{param_name} must be an HourlyProfile or None for df_state export, "
             f"got {type(profile).__name__}"
         )
-    for day_idx, day_key in ((0, "working_day"), (1, "holiday")):
-        day_map = getattr(profile, day_key, None)
-        if not isinstance(day_map, Mapping):
+    wd_map = getattr(profile, "working_day", None)
+    hol_map = getattr(profile, "holiday", None)
+    if wd_map is None and hol_map is None:
+        raise ValueError(
+            f"Cannot export {param_name} with both working_day=None and holiday=None "
+            f"to df_state because all-NaN encodes {param_name}=None; "
+            f"use {param_name}=None or export via to_yaml()."
+        )
+    for day_idx, day_key, day_map in (
+        (0, "working_day", wd_map),
+        (1, "holiday", hol_map),
+    ):
+        if day_map is None:
             for hour in range(24):
                 cols[(param_name, f"({hour}, {day_idx})")] = None
+        elif isinstance(day_map, Mapping):
+            missing_keys = [str(h) for h in range(1, 25) if str(h) not in day_map]
+            if missing_keys:
+                raise ValueError(
+                    f"Cannot export incomplete {param_name}.{day_key} mapping to df_state "
+                    f"(missing {len(missing_keys)} hour key(s)); use {day_key}=None or a "
+                    f"complete 24-hour mapping, or export via to_yaml()."
+                )
+            day_vals = [day_map[str(h)] for h in range(1, 25)]
+            if all(v is None for v in day_vals):
+                raise ValueError(
+                    f"Cannot export all-null {param_name}.{day_key} mapping to df_state "
+                    f"because all-NaN encodes {day_key}=None; use {day_key}=None or "
+                    f"export via to_yaml()."
+                )
+            for hour, val in enumerate(day_vals):
+                cols[(param_name, f"({hour}, {day_idx})")] = val
         else:
-            for hour in range(24):
-                cols[(param_name, f"({hour}, {day_idx})")] = day_map.get(str(hour + 1))
+            raise TypeError(
+                f"{param_name}.{day_key} must be a Mapping or None for df_state export, "
+                f"got {type(day_map).__name__}"
+            )
     return cols
 
 

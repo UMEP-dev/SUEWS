@@ -163,7 +163,7 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     relaxed_em = deepcopy(base_em)
     anthro = relaxed_em["sites"][0]["properties"]["anthropogenic_emissions"]
     anthro["heat"]["popdensnighttime"] = None
-    anthro["heat"]["ahprof_24hr"] = {"working_day": {}, "holiday": None}
+    anthro["heat"]["ahprof_24hr"] = None
     anthro["heat"]["popprof_24hr"] = {
         "working_day": {str(h): 9.9 for h in range(1, 25)},
         "holiday": None,
@@ -223,10 +223,7 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     relaxed_water = deepcopy(base_water)
     relaxed_water["sites"][0]["properties"]["pipecapacity"] = None
     relaxed_water["sites"][0]["properties"]["runofftowater"] = None
-    relaxed_water["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = {
-        "working_day": {},
-        "holiday": None,
-    }
+    relaxed_water["sites"][0]["properties"]["snow"]["snow_profile_24hr"] = None
     pdt.assert_frame_equal(
         _run_df(relaxed_water, _short_forcing_df),
         _run_df(base_water, _short_forcing_df),

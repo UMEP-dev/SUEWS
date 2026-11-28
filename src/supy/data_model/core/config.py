@@ -6639,6 +6639,8 @@ class SUEWSConfig(DataModelBase):
                     )
             init_states = getattr(site, "initial_states", None)
             if init_states is not None:
+                if hasattr(init_states, "_sync_owner_config_ref"):
+                    init_states._sync_owner_config_ref(self)
                 for surf_name in (
                     "paved",
                     "bldgs",

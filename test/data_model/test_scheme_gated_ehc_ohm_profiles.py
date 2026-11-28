@@ -796,6 +796,78 @@ def test_spartacus_without_ehc_preserves_null_facet_thermal_layers_and_live_repl
     assert cfg.sites[0].properties.vertical_layers.walls[0].thermal_layers is None
 
 
+def test_inactive_vertical_layers_all_null_lists_yaml_ok_df_state_raises(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """All-null vertical-layer lists preserve list shape via YAML and raise explicitly on ``to_df_state()``."""
+    for field_name, null_list in (
+        ("veg_frac", [None, None, None]),
+        ("height", [None] * 4),
+    ):
+        data = copy.deepcopy(sample_dict)
+        data["model"]["physics"]["storage_heat"] = 1
+        data["model"]["physics"]["net_radiation"] = 3
+        data["sites"][0]["properties"]["vertical_layers"][field_name] = null_list
+        cfg = SUEWSConfig.from_dict(data)
+        reloaded, _ = _assert_round_trips(
+            cfg, tmp_path, f"vl_all_null_{field_name}", check_df_state=False
+        )
+        raw_val = getattr(reloaded.sites[0].properties.vertical_layers, field_name)
+        assert (
+            raw_val.value if isinstance(raw_val, RefValue) else raw_val
+        ) == null_list
+        with pytest.raises(ValueError, match="all-null"):
+            cfg.to_df_state()
+
+
+def test_vertical_layers_and_initial_states_facet_list_replacement_rebinds_children(
+    sample_dict: dict, spartacus_ehc_dict: dict
+) -> None:
+    """Replacing ``roofs``/``walls`` lists rebinds standalone and transplanted children to the receiving config."""
+    data_inactive = copy.deepcopy(sample_dict)
+    data_inactive["model"]["physics"]["storage_heat"] = 1
+    data_inactive["model"]["physics"]["net_radiation"] = 3
+    cfg_inactive = SUEWSConfig.from_dict(data_inactive)
+
+    # Donor config with SPARTACUS + EHC active.
+    cfg_donor = SUEWSConfig.from_dict(copy.deepcopy(spartacus_ehc_dict))
+    transplanted_roof = copy.deepcopy(
+        cfg_donor.sites[0].properties.vertical_layers.roofs[0]
+    )
+    transplanted_roof._sync_facet_validation_state(
+        spartacus_active=True, ehc_active=True, config=cfg_donor
+    )
+
+    # Replace roofs with standalone and transplanted RoofLayer instances.
+    vl = cfg_inactive.sites[0].properties.vertical_layers
+    vl.roofs = [RoofLayer(), transplanted_roof, RoofLayer()]
+    vl.roofs[0].alb = None
+    vl.roofs[1].alb = None
+    vl.roofs[1].alb = RefValue(0.2)
+    vl.roofs[1].alb.value = None
+    assert vl.roofs[0].alb is None
+    assert vl.roofs[1].alb.value is None
+
+    # Activating SPARTACUS on the receiving config must reject the rebound roofs.
+    cfg_inactive.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match="alb"):
+        cfg_inactive.validate_for_engine()
+
+    # InitialStates.roofs list replacement also rebinds SurfaceInitialState children.
+    cfg_init = SUEWSConfig.from_dict(copy.deepcopy(data_inactive))
+    cfg_init.sites[0].initial_states.roofs = [
+        SurfaceInitialState(),
+        SurfaceInitialState(),
+        SurfaceInitialState(),
+    ]
+    cfg_init.sites[0].initial_states.roofs[0].temperature = None
+    assert cfg_init.sites[0].initial_states.roofs[0].temperature is None
+    cfg_init.model.physics.storage_heat = 5
+    cfg_init.model.physics.net_radiation = 1003
+    with pytest.raises(ValueError, match="temperature"):
+        cfg_init.validate_for_engine()
+
+
 def test_inactive_vertical_layers_relaxed_ndepth_yaml_and_df_state_contract(
     sample_dict: dict, tmp_path: Path
 ) -> None:
@@ -870,11 +942,12 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
     sample_dict: dict, tmp_path: Path
 ) -> None:
     """``emissions == 0`` relaxes ``co2``, ``popdensnighttime``, and all anthropogenic hourly profiles."""
+    # Case A: df_state-representable inactive forms (None profile + populated-day/None-day profile)
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["emissions"] = 0
     anthro = data["sites"][0]["properties"]["anthropogenic_emissions"]
     anthro["heat"]["popdensnighttime"] = None
-    anthro["heat"]["ahprof_24hr"] = {"working_day": {}, "holiday": None}
+    anthro["heat"]["ahprof_24hr"] = None
     anthro["heat"]["popprof_24hr"] = {
         "working_day": {str(h): 9.9 for h in range(1, 25)},
         "holiday": None,
@@ -894,6 +967,11 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         rebuilt.sites[0].properties.anthropogenic_emissions.heat.popdensnighttime
         is None
     )
+    assert rebuilt.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr is None
+    rebuilt_pop = rebuilt.sites[0].properties.anthropogenic_emissions.heat.popprof_24hr
+    assert rebuilt_pop is not None
+    assert rebuilt_pop.working_day["1"] == pytest.approx(9.9)
+    assert rebuilt_pop.holiday is None
     rebuilt_active = copy.deepcopy(rebuilt)
     rebuilt_active.model.physics.emissions = 2
     with pytest.raises(ValueError, match="co2"):
@@ -901,8 +979,33 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
     with pytest.raises(ValueError, match=r"co2|ahprof_24hr|popprof_24hr"):
         rebuilt_active.validate_for_engine()
 
+    # Case B: empty-day mapping {"working_day": {}, "holiday": None} preserves shape via YAML
+    # and raises explicitly on to_df_state() instead of collapsing to None.
+    data_empty = copy.deepcopy(data)
+    data_empty["sites"][0]["properties"]["anthropogenic_emissions"]["heat"][
+        "ahprof_24hr"
+    ] = {"working_day": {}, "holiday": None}
+    cfg_empty = SUEWSConfig.from_dict(data_empty)
+    reloaded_empty, _ = _assert_round_trips(
+        cfg_empty, tmp_path, "emissions_zero_empty_day", check_df_state=False
+    )
+    assert (
+        reloaded_empty.sites[
+            0
+        ].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day
+        == {}
+    )
+    assert (
+        reloaded_empty.sites[
+            0
+        ].properties.anthropogenic_emissions.heat.ahprof_24hr.holiday
+        is None
+    )
+    with pytest.raises(ValueError, match=r"incomplete ahprof_24hr\.working_day"):
+        cfg_empty.to_df_state()
+
     # Engine YAML omits incomplete/out-of-range inactive profiles so Rust #2043 stays clean.
-    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg_empty, for_file_output=False))
     heat_out = engine_doc["sites"][0]["properties"]["anthropogenic_emissions"]["heat"]
     assert "ahprof_24hr" not in heat_out
     assert "popprof_24hr" not in heat_out
@@ -912,13 +1015,6 @@ def test_inactive_emissions_relaxes_profiles_co2_and_popdens(
         "Missing CO2 emission parameters" not in cfg._validation_summary["issue_types"]
     )
     assert "Missing vegetation parameters" not in cfg._validation_summary["issue_types"]
-
-    # Activating emissions live must reject null co2 and incomplete/out-of-range profiles.
-    cfg.model.physics.emissions = 2
-    with pytest.raises(
-        ValueError, match=r"co2|ahprof_24hr|popprof_24hr|popdensnighttime"
-    ):
-        cfg.validate_for_engine()
 
     # Standalone models stay strict.
     with pytest.raises((ValidationError, ValueError)):
@@ -1102,7 +1198,7 @@ def test_inactive_irrigation_relaxes_faut_and_profiles(
     irr = data["sites"][0]["properties"]["irrigation"]
     irr["faut"] = None
     irr["wuprofa_24hr"] = None
-    irr["wuprofm_24hr"] = {"working_day": {}, "holiday": None}
+    irr["wuprofm_24hr"] = None
 
     cfg = SUEWSConfig.from_dict(data)
     reloaded, rebuilt = _assert_round_trips(cfg, tmp_path, "irrigation_inactive")
@@ -1111,6 +1207,21 @@ def test_inactive_irrigation_relaxes_faut_and_profiles(
     assert reloaded.sites[0].properties.irrigation.wuprofa_24hr is None
     assert rebuilt.sites[0].properties.irrigation.faut is None
     assert rebuilt.sites[0].properties.irrigation.wuprofa_24hr is None
+    assert rebuilt.sites[0].properties.irrigation.wuprofm_24hr is None
+
+    # Empty-day mapping preserves shape via YAML and raises explicitly on to_df_state().
+    data_empty = copy.deepcopy(data)
+    data_empty["sites"][0]["properties"]["irrigation"]["wuprofm_24hr"] = {
+        "working_day": {},
+        "holiday": None,
+    }
+    cfg_empty = SUEWSConfig.from_dict(data_empty)
+    reloaded_empty, _ = _assert_round_trips(
+        cfg_empty, tmp_path, "irrigation_inactive_empty_day", check_df_state=False
+    )
+    assert reloaded_empty.sites[0].properties.irrigation.wuprofm_24hr.working_day == {}
+    with pytest.raises(ValueError, match=r"incomplete wuprofm_24hr\.working_day"):
+        cfg_empty.to_df_state()
 
     # Activating modelled irrigation live (water_use=0 with active daywat) rejects them.
     cfg.model.physics.water_use = 0
@@ -1136,7 +1247,20 @@ def test_inactive_snow_relaxes_snow_profile_24hr(
     }
 
     cfg = SUEWSConfig.from_dict(data)
-    _assert_round_trips(cfg, tmp_path, "snow_profile_inactive")
+    reloaded, _ = _assert_round_trips(
+        cfg, tmp_path, "snow_profile_inactive", check_df_state=False
+    )
+    assert reloaded.sites[0].properties.snow.snow_profile_24hr.working_day == {}
+    assert reloaded.sites[0].properties.snow.snow_profile_24hr.holiday is None
+    with pytest.raises(ValueError, match=r"incomplete snowprof_24hr\.working_day"):
+        cfg.to_df_state()
+
+    # Assigning None round-trips cleanly through both YAML and df_state.
+    cfg_none = copy.deepcopy(cfg)
+    cfg_none.sites[0].properties.snow.snow_profile_24hr = None
+    _, rebuilt_none = _assert_round_trips(cfg_none, tmp_path, "snow_profile_none")
+    assert rebuilt_none is not None
+    assert rebuilt_none.sites[0].properties.snow.snow_profile_24hr is None
 
     # Assigning a complete mapping to snow_profile_24hr while snow is off must
     # normalise to HourlyProfile and preserve all 48 values through df_state.
@@ -1181,7 +1305,7 @@ def test_pure_water_snow_enabled_omits_inactive_snow_profile_in_engine_yaml(
         "holiday": None,
     }
     cfg = SUEWSConfig.from_dict(data)
-    _assert_round_trips(cfg, tmp_path, "pure_water_snow_on")
+    _assert_round_trips(cfg, tmp_path, "pure_water_snow_on", check_df_state=False)
     engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
     assert "snow_profile_24hr" not in engine_doc["sites"][0]["properties"]["snow"]
 

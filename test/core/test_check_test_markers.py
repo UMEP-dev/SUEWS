@@ -2502,3 +2502,71 @@ def test_mutually_exclusive_branches_preserve_sibling_state() -> None:
     assert scan_sim.parametrised_simulation == {
         "test/core/test_b2.py::test_branch_sim": 1
     }
+
+
+def test_post_branch_join_empty_prefixes_helper_python_and_deepcopy_mock() -> None:
+    """Post-branch joins, empty prefixes, helper interpreter args, and copied mocks work."""
+    src_join = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_branch_assign_then_run(flag):\n"
+        '    cmd = ["git"]\n'
+        "    if flag:\n"
+        '        cmd = ["suews", "--help"]\n'
+        "    subprocess.run(cmd)\n"
+        "def test_both_branches_clear(flag):\n"
+        '    cmd = ["suews", "--help"]\n'
+        "    if flag:\n"
+        '        cmd = ["git"]\n'
+        "    else:\n"
+        '        cmd = ["echo", "ok"]\n'
+        "    subprocess.run(cmd)\n"
+    )
+    scan_j = check_test_markers.scan_file_ast_guards("test/core/test_j.py", src_join)
+    assert scan_j.unmarked_e2e == {
+        "test/core/test_j.py::test_branch_assign_then_run": ["suews"]
+    }
+
+    src_prefix = (
+        "import subprocess, sys, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        "def _invoke_py(python):\n"
+        '    subprocess.run([python, "-m", "supy", "--help"])\n'
+        'def _invoke_default_py(python="python3"):\n'
+        '    subprocess.run([python, "-m", "suews_mcp"])\n'
+        "def test_empty_concat():\n"
+        '    subprocess.run([] + ["suews", "--help"])\n'
+        "def test_empty_star():\n"
+        '    subprocess.run([*[], "suews-validate", "--help"])\n'
+        "def test_helper_py():\n"
+        "    _invoke_py(sys.executable)\n"
+        "def test_helper_default_py():\n"
+        "    _invoke_default_py()\n"
+    )
+    scan_p = check_test_markers.scan_file_ast_guards("test/core/test_pf.py", src_prefix)
+    assert scan_p.unmarked_e2e == {}
+    assert scan_p.e2e_command_counts == {
+        "suews": 2,
+        "suews-mcp": 1,
+        "suews-validate": 1,
+    }
+
+    src_dc_mock = (
+        "from copy import deepcopy\n"
+        "from types import SimpleNamespace\n"
+        "from unittest.mock import Mock\n"
+        "import pytest\n"
+        "pytestmark = pytest.mark.unit\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_copied_stubs(x):\n"
+        "    mock_sim = Mock()\n"
+        "    sim = deepcopy(mock_sim)\n"
+        "    sim.run()\n"
+        "    ns = SimpleNamespace(run=lambda: None)\n"
+        "    sim_ns = deepcopy(ns)\n"
+        "    sim_ns.run()\n"
+    )
+    scan_m = check_test_markers.scan_file_ast_guards(
+        "test/core/test_dm.py", src_dc_mock
+    )
+    assert scan_m.parametrised_simulation == {}

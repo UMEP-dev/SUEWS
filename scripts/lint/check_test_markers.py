@@ -1453,14 +1453,18 @@ def _seq_items(node: ast.AST, env: Mapping[str, ast.AST], depth: int = 0):
         out: list[ast.AST] = []
         for e in node.elts:
             if isinstance(e, ast.Starred):
-                out.extend(_seq_items(e.value, env, depth + 1) or [e.value])
+                sub = _seq_items(e.value, env, depth + 1)
+                out.extend(sub if sub is not None else [e.value])
             else:
                 out.append(e)
         return out
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        lt = _seq_items(node.left, env, depth + 1) or [node.left]
-        rt = _seq_items(node.right, env, depth + 1) or [node.right]
-        return [*lt, *rt]
+        lt = _seq_items(node.left, env, depth + 1)
+        rt = _seq_items(node.right, env, depth + 1)
+        return [
+            *(lt if lt is not None else [node.left]),
+            *(rt if rt is not None else [node.right]),
+        ]
     return (
         _seq_items(env[node.id], env, depth + 1)
         if isinstance(node, ast.Name) and node.id in env
@@ -1585,6 +1589,63 @@ def _bind_call_args(
     return (explicit, {k: v for k, v in defaults.items() if k not in explicit})
 
 
+def _is_non_sim_expr(node: ast.AST, non_sim: set[str]) -> bool:
+    """Return True if ``node`` syntactically denotes an excluded non-sim stub."""
+    if isinstance(node, ast.Name):
+        return node.id in non_sim
+    if isinstance(node, ast.Call):
+        fnm = getattr(node.func, "id", getattr(node.func, "attr", ""))
+        if fnm in _NON_SIM_CTORS:
+            return True
+        if fnm == "deepcopy" and node.args:
+            return _is_non_sim_expr(node.args[0], non_sim)
+    return False
+
+
+def _resolve_scalar_exe(expr: ast.AST, env: Mapping[str, ast.AST]) -> ast.AST | None:
+    """Resolve ``expr`` to a scalar interpreter/string AST node if syntactic."""
+    cur = _unwrap(expr)
+    seen: set[str] = set()
+    while isinstance(cur, ast.Name) and cur.id in env and cur.id not in seen:
+        seen.add(cur.id)
+        cur = _unwrap(env[cur.id])
+    if isinstance(cur, ast.Constant) and isinstance(cur.value, str):
+        return cur
+    if (
+        getattr(cur, "attr", None) == "executable"
+        and getattr(getattr(cur, "value", None), "id", None) == "sys"
+    ):
+        return cur
+    return None
+
+
+def _merge_branch_envs(
+    env: dict[str, ast.AST],
+    senv: dict[str, set[str]],
+    orig_env: Mapping[str, ast.AST],
+    branch_envs: list[dict[str, ast.AST]],
+    branch_senvs: list[dict[str, set[str]]],
+) -> None:
+    """Merge branch ``senv`` authoritatively and invalidate superseded ``env`` bindings."""
+    merged_senv: dict[str, set[str]] = {}
+    for bs in branch_senvs:
+        for k, v in bs.items():
+            if v:
+                merged_senv.setdefault(k, set()).update(v)
+    senv.clear()
+    senv.update(merged_senv)
+    for k in set(orig_env) | {name for be in branch_envs for name in be}:
+        if not any(be.get(k) is not orig_env.get(k) for be in branch_envs):
+            continue
+        vals = [be[k] for be in branch_envs if k in be]
+        if (len(vals) == len(branch_envs) and all(v is vals[0] for v in vals)) or (
+            k not in orig_env and len(vals) == 1 and k not in merged_senv
+        ):
+            env[k] = vals[0]
+        else:
+            env.pop(k, None)
+
+
 def _helper_sim_sets(
     h: ast.FunctionDef | ast.AsyncFunctionDef,
     call: ast.Call,
@@ -1599,10 +1660,7 @@ def _helper_sim_sets(
         is_exp = pname in explicit
         if _is_sim_expr(v, sims if is_exp else set(), non_sim if is_exp else set()):
             hs.add(pname)
-        elif (is_exp and isinstance(v, ast.Name) and v.id in non_sim) or (
-            isinstance(v, ast.Call)
-            and getattr(v.func, "id", getattr(v.func, "attr", "")) in _NON_SIM_CTORS
-        ):
+        elif _is_non_sim_expr(v, non_sim if is_exp else set()):
             h_non.add(pname)
     return (frozenset(hs), frozenset(h_non))
 
@@ -1793,10 +1851,7 @@ class _FileAstScanner:
                 if _is_sim_expr(val, sims, non_sim):
                     sims.update(tgts)
                     non_sim.difference_update(tgts)
-                elif isinstance(val, ast.Call) and (
-                    getattr(val.func, "id", getattr(val.func, "attr", ""))
-                    in _NON_SIM_CTORS
-                ):
+                elif _is_non_sim_expr(val, non_sim):
                     non_sim.update(tgts)
                     sims.difference_update(tgts)
                 else:
@@ -1886,6 +1941,10 @@ class _FileAstScanner:
                         senv.pop(t, None)
             if blocks := _child_stmt_blocks(stmt):
                 orig_env, orig_senv = dict(env), {k: set(v) for k, v in senv.items()}
+                b_envs: list[dict[str, ast.AST]] = []
+                b_senvs: list[dict[str, set[str]]] = []
+                if isinstance(stmt, ast.If) and not stmt.orelse:
+                    blocks = [stmt.body, []]
                 for block in blocks:
                     b_env = dict(orig_env)
                     b_senv = {k: set(v) for k, v in orig_senv.items()}
@@ -1898,9 +1957,9 @@ class _FileAstScanner:
                         include_yield=include_yield,
                         unresolved=unresolved,
                     )
-                    for k, v in b_senv.items():
-                        senv.setdefault(k, set()).update(v)
-                    env.update(b_env)
+                    b_envs.append(b_env)
+                    b_senvs.append(b_senv)
+                _merge_branch_envs(env, senv, orig_env, b_envs, b_senvs)
         return out
 
     @staticmethod
@@ -1930,8 +1989,15 @@ class _FileAstScanner:
         explicit, defaults = _bind_call_args(h, call)
         for k, v in explicit.items():
             hsenv[k] = self.resolve_cli(v, env, senv, seen, depth)
+            if not hsenv[k] and (scalar := _resolve_scalar_exe(v, env)) is not None:
+                henv[k] = scalar
         for k, v in defaults.items():
             hsenv[k] = self.resolve_cli(v, self.mod_env, {}, seen, depth)
+            if (
+                not hsenv[k]
+                and (scalar := _resolve_scalar_exe(v, self.mod_env)) is not None
+            ):
+                henv[k] = scalar
         return (henv, hsenv)
 
     def _resolve_helper_cli(
@@ -2061,7 +2127,8 @@ class _FileAstScanner:
         orig_senv = {k: set(v) for k, v in senv.items()}
         orig_mods, orig_dir = set(sub_mods), set(sub_direct)
         cmds = set()
-        merged_senv: dict[str, set[str]] = {}
+        b_envs: list[dict[str, ast.AST]] = []
+        b_senvs: list[dict[str, set[str]]] = []
         for block in blocks:
             b_env = dict(orig_env)
             b_senv = {k: set(v) for k, v in orig_senv.items()}
@@ -2069,14 +2136,9 @@ class _FileAstScanner:
             cmds |= self._walk_subproc_stmts(block, b_env, b_senv, b_mods, b_dir, hop)
             sub_mods |= b_mods
             sub_direct |= b_dir
-            for k, v in b_senv.items():
-                if v:
-                    merged_senv.setdefault(k, set()).update(v)
-            for k, v in b_env.items():
-                if k not in orig_env:
-                    env[k] = v
-        senv.clear()
-        senv.update(merged_senv)
+            b_envs.append(b_env)
+            b_senvs.append(b_senv)
+        _merge_branch_envs(env, senv, orig_env, b_envs, b_senvs)
         return cmds
 
     def _walk_subproc_stmts(

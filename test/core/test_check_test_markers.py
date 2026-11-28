@@ -2308,3 +2308,117 @@ def test_explicit_ast_baseline_update_still_rejects_symlinks(
     assert rc == 1
     assert "symlink or junction" in err
     assert outside.read_text(encoding="utf-8") == '{"schema_version": 1}\n'
+
+    # Parent-directory symlink escape is also refused on explicit --ast-baseline writes.
+    outside_dir = tmp_path / "outside_dir"
+    outside_dir.mkdir()
+    outside_target = outside_dir / "baseline.json"
+    outside_target.write_text('{"schema_version": 1}\n', encoding="utf-8")
+    linked_dir = repo / "linked_parent"
+    _create_symlink(linked_dir, outside_dir, target_is_directory=True)
+
+    rc = check_test_markers.main([
+        "check_test_markers.py",
+        "--ast-baseline",
+        str(linked_dir / "baseline.json"),
+        "--update-ast-baseline",
+        str(repo),
+    ])
+    err = capsys.readouterr().err
+    assert rc == 1
+    assert "symlink or junction" in err
+    assert outside_target.read_text(encoding="utf-8") == '{"schema_version": 1}\n'
+
+
+def test_source_order_reassignment_preserves_earlier_violations() -> None:
+    """Later local reassignments do not erase earlier SUEWS CLI or sim calls."""
+    src_cli = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "def test_reassign_cli():\n"
+        '    cmd = ["suews-validate", "--help"]\n'
+        "    subprocess.run(cmd)\n"
+        '    cmd = ["git", "--version"]\n'
+        "    subprocess.run(cmd)\n"
+    )
+    scan_cli = check_test_markers.scan_file_ast_guards("test/core/test_r1.py", src_cli)
+    assert scan_cli.unmarked_e2e == {
+        "test/core/test_r1.py::test_reassign_cli": ["suews-validate"]
+    }
+
+    src_sim = (
+        "from unittest.mock import Mock\n"
+        "import pytest\n"
+        "pytestmark = pytest.mark.physics\n"
+        '@pytest.mark.parametrize("x", [1, 2])\n'
+        "def test_reassign_sim(sim, x):\n"
+        "    sim.run()\n"
+        "    sim = Mock()\n"
+        "    sim.run()\n"
+    )
+    scan_sim = check_test_markers.scan_file_ast_guards("test/core/test_r2.py", src_sim)
+    assert scan_sim.parametrised_simulation == {
+        "test/core/test_r2.py::test_reassign_sim": 1
+    }
+
+
+def test_parametrized_multi_column_row_union_and_command_vectors() -> None:
+    """Multi-column row union counts accurately and resolves command vectors by executable."""
+    src_union = (
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        '@pytest.mark.parametrize("a,b", [\n'
+        '    ("suews-validate", "git"),\n'
+        '    ("git", "suews-validate"),\n'
+        "])\n"
+        '@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6])\n'
+        "def test_union(a, b, n):\n"
+        '    subprocess.run([a, "--help"])\n'
+        '    subprocess.run([b, "--help"])\n'
+    )
+    scan_u = check_test_markers.scan_file_ast_guards("test/core/test_u.py", src_union)
+    assert scan_u.e2e_command_counts == {"suews-validate": 12}
+
+    src_vecs = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        '@pytest.mark.parametrize("cmd", [["git", "branch", "--list", "suews"]])\n'
+        "def test_git_with_suews_arg(cmd):\n"
+        "    subprocess.run(cmd)\n"
+        '@pytest.mark.parametrize("cmd", [["python", "-m", "supy"]])\n'
+        "def test_python_module_vec(cmd):\n"
+        "    subprocess.run(cmd)\n"
+    )
+    scan_v = check_test_markers.scan_file_ast_guards("test/core/test_v.py", src_vecs)
+    assert scan_v.unmarked_e2e == {
+        "test/core/test_v.py::test_python_module_vec": ["suews"]
+    }
+
+
+def test_e2e_decorator_aliases_and_shell_command_argument_paths() -> None:
+    """Single-assignment @E2E aliases satisfy e2e and shell args are not executables."""
+    src_alias = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "E2E = pytest.mark.e2e\n"
+        "@E2E\n"
+        "def test_fn_alias():\n"
+        '    subprocess.run(["suews-validate", "--help"])\n'
+        "@E2E\n"
+        "class TestClsAlias:\n"
+        "    def test_m(self):\n"
+        '        subprocess.run(["suews-validate", "--help"])\n'
+    )
+    scan_a = check_test_markers.scan_file_ast_guards("test/core/test_a.py", src_alias)
+    assert scan_a.unmarked_e2e == {}
+    assert scan_a.e2e_command_counts == {"suews-validate": 2}
+
+    src_shell = (
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.tooling\n"
+        "def test_echo_suews_path():\n"
+        '    subprocess.run("echo /tmp/suews", shell=True)\n'
+    )
+    scan_s = check_test_markers.scan_file_ast_guards("test/core/test_s.py", src_shell)
+    assert scan_s.unmarked_e2e == {}
+    assert scan_s.e2e_command_counts == {}

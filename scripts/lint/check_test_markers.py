@@ -1375,16 +1375,6 @@ class AstGuardScan:
         self.e2e_command_counts: dict[str, int] = {}
 
 
-def _body_nodes(stmts: list[ast.stmt]):
-    """Yield AST nodes in ``stmts`` without descending into nested defs/classes."""
-    stack: list[ast.AST] = list(reversed(stmts))
-    while stack:
-        node = stack.pop()
-        yield node
-        if not isinstance(node, (*_FUNC_NODES, ast.ClassDef)):
-            stack.extend(reversed(list(ast.iter_child_nodes(node))))
-
-
 def _assign_pair(node: ast.AST) -> tuple[list[str], ast.AST | None]:
     """Return ``(target_names, value)`` for ``Assign`` or ``AnnAssign``."""
     if isinstance(node, ast.Assign):
@@ -1392,17 +1382,6 @@ def _assign_pair(node: ast.AST) -> tuple[list[str], ast.AST | None]:
     if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
         return ([node.target.id], node.value)
     return ([], None)
-
-
-def _lit_strings(node: ast.AST) -> set[str]:
-    """Collect string literals from constants, sequences, or ``pytest.param``."""
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return {node.value}
-    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
-        return {s for e in node.elts for s in _lit_strings(e)}
-    if isinstance(node, ast.Call) and _is_pytest_param_call(node):
-        return {s for a in node.args for s in _lit_strings(a)}
-    return set()
 
 
 def _norm_base(token: str) -> str:
@@ -1498,10 +1477,11 @@ def _unwrap(node: ast.AST) -> ast.AST:
     return node
 
 
-def _cli_from_str(text: str) -> set[str]:
-    """Classify a literal CLI token or shell command string."""
-    if (base := _norm_base(text)) in SUEWS_CLI_COMMANDS:
-        return {base}
+def _cli_from_str(text: str, *, is_token: bool = False) -> set[str]:
+    """Classify a literal executable token or shell command string."""
+    if is_token:
+        base = _norm_base(text)
+        return {base} if base in SUEWS_CLI_COMMANDS else set()
     try:
         parts = shlex.split(text)
     except ValueError:
@@ -1510,6 +1490,75 @@ def _cli_from_str(text: str) -> set[str]:
     if fb in SUEWS_CLI_COMMANDS:
         return {fb}
     return _py_mod_cmd(list(parts[1:])) if _PY_EXE_RE.fullmatch(fb) else set()
+
+
+def _child_stmt_blocks(stmt: ast.stmt) -> list[list[ast.stmt]]:
+    """Return nested statement lists owned by a compound statement."""
+    blocks: list[list[ast.stmt]] = []
+    for attr in ("body", "orelse", "finalbody"):
+        if sub := getattr(stmt, attr, None):
+            blocks.append(sub)
+    for h in getattr(stmt, "handlers", ()):
+        blocks.append(h.body)
+    for c in getattr(stmt, "cases", ()):
+        blocks.append(c.body)
+    return blocks
+
+
+def _stmt_calls(stmt: ast.stmt) -> list[ast.Call]:
+    """Collect ``ast.Call`` nodes in ``stmt``'s direct expressions (source order)."""
+    calls: list[ast.Call] = []
+    stack: list[ast.AST] = list(
+        reversed([
+            ch
+            for ch in ast.iter_child_nodes(stmt)
+            if not isinstance(ch, (ast.stmt, ast.excepthandler, ast.match_case))
+        ])
+    )
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Call):
+            calls.append(node)
+        if not isinstance(node, (*_FUNC_NODES, ast.ClassDef)):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    return calls
+
+
+def _stmt_yield_values(stmt: ast.stmt) -> list[ast.AST]:
+    """Collect ``Return``/``Yield`` values directly inside ``stmt``."""
+    if isinstance(stmt, ast.Return) and stmt.value is not None:
+        return [stmt.value]
+    vals: list[ast.AST] = []
+    stack: list[ast.AST] = list(
+        reversed([
+            ch
+            for ch in ast.iter_child_nodes(stmt)
+            if not isinstance(ch, (ast.stmt, ast.excepthandler, ast.match_case))
+        ])
+    )
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Yield) and node.value is not None:
+            vals.append(node.value)
+        if not isinstance(node, (*_FUNC_NODES, ast.ClassDef)):
+            stack.extend(reversed(list(ast.iter_child_nodes(node))))
+    return vals
+
+
+def _record_import(
+    stmt: ast.stmt, sub_mods: set[str], sub_direct: set[str], async_mods: set[str]
+) -> None:
+    """Update subprocess/asyncio import alias sets from one import statement."""
+    if isinstance(stmt, ast.Import):
+        for a in stmt.names:
+            if a.name == "subprocess":
+                sub_mods.add(a.asname or "subprocess")
+            elif a.name == "asyncio":
+                async_mods.add(a.asname or "asyncio")
+    elif isinstance(stmt, ast.ImportFrom) and stmt.module == "subprocess":
+        sub_direct.update(
+            a.asname or a.name for a in stmt.names if a.name in _SUBPROC_CALLS
+        )
 
 
 def _bind_call_args(
@@ -1530,46 +1579,6 @@ def _bind_call_args(
         if k.arg in kw_names:
             explicit[k.arg] = k.value
     return (explicit, {k: v for k, v in defaults.items() if k not in explicit})
-
-
-def _collect_imports(stmts: list[ast.stmt]) -> tuple[set[str], set[str], set[str]]:
-    """Return ``(sub_mods, sub_direct, async_mods)`` from imports in ``stmts``."""
-    sub_mods, sub_direct, async_mods = set(), set(), set()
-    for n in _body_nodes(stmts):
-        if isinstance(n, ast.Import):
-            for a in n.names:
-                if a.name == "subprocess":
-                    sub_mods.add(a.asname or "subprocess")
-                elif a.name == "asyncio":
-                    async_mods.add(a.asname or "asyncio")
-        elif isinstance(n, ast.ImportFrom) and n.module == "subprocess":
-            sub_direct.update(
-                a.asname or a.name for a in n.names if a.name in _SUBPROC_CALLS
-            )
-    return (sub_mods, sub_direct, async_mods)
-
-
-def _param_col_counts(names: list[str], elts: list[ast.expr]) -> list[dict[str, int]]:
-    """Count per-column SUEWS CLI command occurrences across parametrize rows."""
-    col_counts: list[dict[str, int]] = [{} for _ in names]
-    for el in elts:
-        if isinstance(el, ast.Call) and _is_pytest_param_call(el):
-            cols = list(el.args)
-        elif len(names) == 1:
-            cols = [el]
-        elif isinstance(el, (ast.List, ast.Tuple)):
-            cols = list(el.elts)
-        else:
-            continue
-        for idx, val in enumerate(cols[: len(names)]):
-            row_cmds = {
-                b
-                for s in _lit_strings(val)
-                if (b := _norm_base(s)) in SUEWS_CLI_COMMANDS
-            }
-            for cmd in row_cmds:
-                col_counts[idx][cmd] = col_counts[idx].get(cmd, 0) + 1
-    return col_counts
 
 
 def _helper_sim_sets(
@@ -1599,12 +1608,15 @@ class _FileAstScanner:
 
     def __init__(self, tree: ast.Module) -> None:
         self.tree = tree
-        self.sub_mods, self.sub_direct, async_mods = _collect_imports(tree.body)
-        self.non_sim_mods = self.sub_mods | async_mods
+        self.mark_env = _build_single_assign_env(tree)
+        self.sub_mods: set[str] = set()
+        self.sub_direct: set[str] = set()
+        async_mods: set[str] = set()
         self.mod_env: dict[str, ast.AST] = {}
         self.helpers: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
         fixtures: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
         for s in tree.body:
+            _record_import(s, self.sub_mods, self.sub_direct, async_mods)
             if isinstance(s, (ast.Assign, ast.AnnAssign)):
                 tgts, val = _assign_pair(s)
                 if val is not None:
@@ -1619,24 +1631,17 @@ class _FileAstScanner:
                     fixtures.append(s)
                 elif not s.name.startswith("test"):
                     self.helpers[s.name] = s
+        self.non_sim_mods = self.sub_mods | async_mods
         self.fix_cmds: dict[str, set[str]] = {}
         for fx in fixtures:
-            fenv = self._scoped_env(fx.body)
-            rets = [
-                n.value
-                for n in _body_nodes(fx.body)
-                if isinstance(n, (ast.Return, ast.Yield)) and n.value is not None
-            ]
-            if cs := {c for rv in rets for c in self.resolve_cli(rv, fenv, {})}:
+            if cs := self._collect_return_cmds(
+                fx.body, dict(self.mod_env), {}, frozenset(), 0, include_yield=True
+            ):
                 self.fix_cmds[fx.name] = cs
 
-    def _scoped_env(self, body: list[ast.stmt]) -> dict[str, ast.AST]:
-        env = dict(self.mod_env)
-        for n in _body_nodes(body):
-            tgts, val = _assign_pair(n)
-            if val is not None:
-                env.update(dict.fromkeys(tgts, val))
-        return env
+    def has_e2e_decorator(self, decs: list[ast.expr]) -> bool:
+        """Return True if any decorator applies ``pytest.mark.e2e`` (including aliases)."""
+        return any("e2e" in _inspect_decorator_expr(d, self.mark_env)[0] for d in decs)
 
     @staticmethod
     def _parse_argnames(node: ast.AST | None) -> list[str]:
@@ -1652,12 +1657,31 @@ class _FileAstScanner:
             ]
         return []
 
+    def _param_col_rows(
+        self, names: list[str], elts: list[ast.expr]
+    ) -> list[dict[str, set[int]]]:
+        """Map each parameter column to ``{cli_cmd: {row_indices}}``."""
+        col_rows: list[dict[str, set[int]]] = [{} for _ in names]
+        for row_idx, el in enumerate(elts):
+            if isinstance(el, ast.Call) and _is_pytest_param_call(el):
+                cols = list(el.args)
+            elif len(names) == 1:
+                cols = [el]
+            elif isinstance(el, (ast.List, ast.Tuple)):
+                cols = list(el.elts)
+            else:
+                continue
+            for idx, val in enumerate(cols[: len(names)]):
+                for cmd in self.resolve_cli(val, self.mod_env, {}):
+                    col_rows[idx].setdefault(cmd, set()).add(row_idx)
+        return col_rows
+
     def parametrize_info(
         self, decs: list[ast.expr]
-    ) -> tuple[bool, int, dict[str, tuple[int, dict[str, int]]]]:
-        """Extract ``(is_parametrised, total_items, param_cli_dims)``."""
+    ) -> tuple[bool, int, list[tuple[int, dict[str, dict[str, set[int]]]]]]:
+        """Extract ``(is_parametrised, total_items, [(dim, {param: {cmd: rows}})])``."""
         is_param, count = False, 1
-        pdims: dict[str, tuple[int, dict[str, int]]] = {}
+        dec_dims: list[tuple[int, dict[str, dict[str, set[int]]]]] = []
         for d in decs:
             if (
                 not isinstance(d, ast.Call)
@@ -1677,10 +1701,68 @@ class _FileAstScanner:
             names = self._parse_argnames(anames)
             if not names:
                 continue
-            for name, counts in zip(names, _param_col_counts(names, list(avals.elts))):
-                if counts:
-                    pdims[name] = (dim, counts)
-        return (is_param, count, pdims)
+            col_map = {
+                name: rows
+                for name, rows in zip(
+                    names, self._param_col_rows(names, list(avals.elts))
+                )
+                if rows
+            }
+            if col_map:
+                dec_dims.append((dim, col_map))
+        return (is_param, count, dec_dims)
+
+    def _walk_sim_stmts(
+        self,
+        stmts: list[ast.stmt],
+        sims: set[str],
+        non_sim: set[str],
+        hop: bool,
+    ) -> int:
+        """Walk statements in source order counting simulation calls."""
+        total = 0
+        for stmt in stmts:
+            if isinstance(stmt, (*_FUNC_NODES, ast.ClassDef)):
+                continue
+            loc_sub: set[str] = set()
+            loc_async: set[str] = set()
+            _record_import(stmt, loc_sub, set(), loc_async)
+            non_sim.update(loc_sub | loc_async)
+            sims.difference_update(loc_sub | loc_async)
+            for c in _stmt_calls(stmt):
+                f = c.func
+                fnm = getattr(f, "id", getattr(f, "attr", ""))
+                sd = fnm == "from_sample_data" and (
+                    isinstance(f, ast.Name)
+                    or _is_sim_expr(c, sims, non_sim, ctor_only=True)
+                )
+                run = (
+                    isinstance(f, ast.Attribute)
+                    and f.attr == "run"
+                    and _is_sim_expr(f.value, sims, non_sim)
+                )
+                if sd or run:
+                    total += 1
+                elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
+                    h = self.helpers[f.id]
+                    hs, h_non = _helper_sim_sets(h, c, sims, non_sim)
+                    total += self.count_sim_calls(h.body, hs, h_non, False)
+            tgts, val = _assign_pair(stmt)
+            if val is not None and tgts:
+                if _is_sim_expr(val, sims, non_sim):
+                    sims.update(tgts)
+                    non_sim.difference_update(tgts)
+                elif isinstance(val, ast.Call) and (
+                    getattr(val.func, "id", getattr(val.func, "attr", ""))
+                    in _NON_SIM_CTORS
+                ):
+                    non_sim.update(tgts)
+                    sims.difference_update(tgts)
+                else:
+                    sims.difference_update(tgts)
+            for block in _child_stmt_blocks(stmt):
+                total += self._walk_sim_stmts(block, sims, non_sim, hop)
+        return total
 
     def count_sim_calls(
         self,
@@ -1690,51 +1772,50 @@ class _FileAstScanner:
         hop: bool = True,
     ) -> int:
         """Count syntactic ``from_sample_data`` and simulation ``.run()`` calls."""
-        imp = _collect_imports(body)
         sims = set(init)
-        non_sim = (
-            set(_NON_SIM_NAMES)
-            | self.non_sim_mods
-            | imp[0]
-            | imp[2]
-            | set(init_non_sim)
-        ) - sims
-        calls: list[ast.Call] = []
-        for n in _body_nodes(body):
-            if isinstance(n, ast.Call):
-                calls.append(n)
+        non_sim = (set(_NON_SIM_NAMES) | self.non_sim_mods | set(init_non_sim)) - sims
+        return self._walk_sim_stmts(body, sims, non_sim, hop)
+
+    def _collect_return_cmds(
+        self,
+        stmts: list[ast.stmt],
+        env: dict[str, ast.AST],
+        senv: dict[str, set[str]],
+        seen: frozenset[str],
+        depth: int,
+        *,
+        include_yield: bool = False,
+    ) -> set[str]:
+        """Walk statements in source order collecting returned/yielded CLI commands."""
+        out: set[str] = set()
+        for stmt in stmts:
+            if isinstance(stmt, (*_FUNC_NODES, ast.ClassDef)):
                 continue
-            tgts, val = _assign_pair(n)
-            if val is None or not tgts:
-                continue
-            if _is_sim_expr(val, sims, non_sim):
-                sims.update(tgts)
-                non_sim.difference_update(tgts)
-            elif isinstance(val, ast.Call) and (
-                getattr(val.func, "id", getattr(val.func, "attr", "")) in _NON_SIM_CTORS
-            ):
-                non_sim.update(tgts)
-                sims.difference_update(tgts)
-        total = 0
-        for c in calls:
-            f = c.func
-            fnm = getattr(f, "id", getattr(f, "attr", ""))
-            sd = fnm == "from_sample_data" and (
-                isinstance(f, ast.Name)
-                or _is_sim_expr(c, sims, non_sim, ctor_only=True)
+            vals = (
+                _stmt_yield_values(stmt)
+                if include_yield
+                else (
+                    [stmt.value]
+                    if isinstance(stmt, ast.Return) and stmt.value is not None
+                    else []
+                )
             )
-            run = (
-                isinstance(f, ast.Attribute)
-                and f.attr == "run"
-                and _is_sim_expr(f.value, sims, non_sim)
-            )
-            if sd or run:
-                total += 1
-            elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
-                h = self.helpers[f.id]
-                hs, h_non = _helper_sim_sets(h, c, sims, non_sim)
-                total += self.count_sim_calls(h.body, hs, h_non, False)
-        return total
+            for rv in vals:
+                out |= self.resolve_cli(rv, env, senv, seen, depth)
+            tgts, val = _assign_pair(stmt)
+            if val is not None and tgts:
+                resolved = self.resolve_cli(val, env, senv, seen, depth)
+                for t in tgts:
+                    env[t] = val
+                    if resolved:
+                        senv[t] = resolved
+                    else:
+                        senv.pop(t, None)
+            for block in _child_stmt_blocks(stmt):
+                out |= self._collect_return_cmds(
+                    block, env, senv, seen, depth, include_yield=include_yield
+                )
+        return out
 
     def _resolve_helper_cli(
         self,
@@ -1747,7 +1828,6 @@ class _FileAstScanner:
     ) -> set[str]:
         h = self.helpers[nm]
         explicit, defaults = _bind_call_args(h, call)
-        henv = self._scoped_env(h.body)
         hsenv: dict[str, set[str]] = {}
         nxt = seen | {nm}
         for k, v in explicit.items():
@@ -1756,10 +1836,9 @@ class _FileAstScanner:
         for k, v in defaults.items():
             if cs := self.resolve_cli(v, self.mod_env, {}, nxt, depth + 1):
                 hsenv[k] = cs
-        out: set[str] = set()
-        for n in _body_nodes(h.body):
-            if isinstance(n, ast.Return) and n.value is not None:
-                out |= self.resolve_cli(n.value, henv, hsenv, nxt, depth + 1)
+        out = self._collect_return_cmds(
+            h.body, dict(self.mod_env), hsenv, nxt, depth + 1
+        )
         return out or ({"suews-engine"} if "engine" in nm.lower() else set())
 
     def resolve_cli(
@@ -1769,13 +1848,15 @@ class _FileAstScanner:
         senv: Mapping[str, set[str]],
         seen: frozenset[str] = frozenset(),
         depth: int = 0,
+        *,
+        is_token: bool = False,
     ) -> set[str]:
         """Syntactically resolve SUEWS CLI command names invoked by ``expr``."""
         if depth > 6:
             return set()
         expr, out = _unwrap(expr), set()
         if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-            out = _cli_from_str(expr.value)
+            out = _cli_from_str(expr.value, is_token=is_token)
         elif seq := _seq_items(expr, env):
             f0 = _unwrap(seq[0])
             is_sys = (
@@ -1792,7 +1873,7 @@ class _FileAstScanner:
                 ]
                 out = _py_mod_cmd(rest)
             else:
-                out = self.resolve_cli(f0, env, senv, seen, depth + 1)
+                out = self.resolve_cli(f0, env, senv, seen, depth + 1, is_token=True)
         elif isinstance(expr, ast.Name) and expr.id not in seen:
             out = {
                 b
@@ -1803,7 +1884,12 @@ class _FileAstScanner:
                 out.add("suews-engine")
             if expr.id in env:
                 out |= self.resolve_cli(
-                    env[expr.id], env, senv, seen | {expr.id}, depth + 1
+                    env[expr.id],
+                    env,
+                    senv,
+                    seen | {expr.id},
+                    depth + 1,
+                    is_token=is_token,
                 )
         elif isinstance(expr, ast.Call):
             nm = getattr(expr.func, "id", getattr(expr.func, "attr", ""))
@@ -1814,7 +1900,7 @@ class _FileAstScanner:
             )
             if nm in {"resolve_suews_cli_command", "which"}:
                 out = (
-                    self.resolve_cli(a0, env, senv, seen, depth + 1)
+                    self.resolve_cli(a0, env, senv, seen, depth + 1, is_token=True)
                     if a0 is not None
                     else ({"suews"} if nm == "resolve_suews_cli_command" else set())
                 )
@@ -1824,42 +1910,75 @@ class _FileAstScanner:
                 out = {"suews-engine"}
         return out
 
+    def _walk_subproc_stmts(
+        self,
+        stmts: list[ast.stmt],
+        env: dict[str, ast.AST],
+        senv: dict[str, set[str]],
+        sub_mods: set[str],
+        sub_direct: set[str],
+        hop: bool,
+    ) -> set[str]:
+        """Walk statements in source order collecting subprocess SUEWS CLI commands."""
+        cmds: set[str] = set()
+        for stmt in stmts:
+            if isinstance(stmt, (*_FUNC_NODES, ast.ClassDef)):
+                continue
+            _record_import(stmt, sub_mods, sub_direct, set())
+            for n in _stmt_calls(stmt):
+                f = n.func
+                sub_attr = isinstance(f, ast.Attribute) and f.attr in _SUBPROC_CALLS
+                is_sub = (isinstance(f, ast.Name) and f.id in sub_direct) or (
+                    sub_attr and getattr(f.value, "id", None) in sub_mods
+                )
+                if is_sub:
+                    arg = (
+                        n.args[0]
+                        if n.args
+                        else next(
+                            (k.value for k in n.keywords if k.arg == "args"), None
+                        )
+                    )
+                    if arg is not None:
+                        cmds |= self.resolve_cli(arg, env, senv)
+                elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
+                    h = self.helpers[f.id]
+                    explicit, defaults = _bind_call_args(h, n)
+                    hp: dict[str, set[str]] = {}
+                    for k, v in explicit.items():
+                        if cs := self.resolve_cli(v, env, senv):
+                            hp[k] = cs
+                    for k, v in defaults.items():
+                        if cs := self.resolve_cli(v, self.mod_env, {}):
+                            hp[k] = cs
+                    cmds |= self.find_subproc_cmds(h.body, {**senv, **hp}, False)
+            tgts, val = _assign_pair(stmt)
+            if val is not None and tgts:
+                resolved = self.resolve_cli(val, env, senv)
+                for t in tgts:
+                    env[t] = val
+                    if resolved:
+                        senv[t] = resolved
+                    else:
+                        senv.pop(t, None)
+            for block in _child_stmt_blocks(stmt):
+                cmds |= self._walk_subproc_stmts(
+                    block, env, senv, sub_mods, sub_direct, hop
+                )
+        return cmds
+
     def find_subproc_cmds(
         self, body: list[ast.stmt], senv: Mapping[str, set[str]], hop: bool = True
     ) -> set[str]:
         """Return SUEWS CLI commands invoked via ``subprocess`` in ``body`` (1-hop)."""
-        loc_mods, loc_direct, _ = _collect_imports(body)
-        sub_mods = self.sub_mods | loc_mods
-        sub_direct = self.sub_direct | loc_direct
-        env, cmds = self._scoped_env(body), set()
-        for n in _body_nodes(body):
-            if not isinstance(n, ast.Call):
-                continue
-            f = n.func
-            sub_attr = isinstance(f, ast.Attribute) and f.attr in _SUBPROC_CALLS
-            is_sub = (isinstance(f, ast.Name) and f.id in sub_direct) or (
-                sub_attr and getattr(f.value, "id", None) in sub_mods
-            )
-            if is_sub:
-                arg = (
-                    n.args[0]
-                    if n.args
-                    else next((k.value for k in n.keywords if k.arg == "args"), None)
-                )
-                if arg is not None:
-                    cmds |= self.resolve_cli(arg, env, senv)
-            elif hop and isinstance(f, ast.Name) and f.id in self.helpers:
-                h = self.helpers[f.id]
-                explicit, defaults = _bind_call_args(h, n)
-                hp: dict[str, set[str]] = {}
-                for k, v in explicit.items():
-                    if cs := self.resolve_cli(v, env, senv):
-                        hp[k] = cs
-                for k, v in defaults.items():
-                    if cs := self.resolve_cli(v, self.mod_env, {}):
-                        hp[k] = cs
-                cmds |= self.find_subproc_cmds(h.body, {**senv, **hp}, False)
-        return cmds
+        return self._walk_subproc_stmts(
+            body,
+            dict(self.mod_env),
+            dict(senv),
+            set(self.sub_mods),
+            set(self.sub_direct),
+            hop,
+        )
 
     def iter_tests(self):
         """Yield ``(func, qualname, class_decorators, class_e2e)`` for collected tests."""
@@ -1879,12 +1998,35 @@ class _FileAstScanner:
                 if exp is False or (exp is None and not s.name.startswith("Test")):
                     continue
                 cmarks, _ = _extract_scope_pytestmark(s.body)
-                ce2e = "e2e" in cmarks or any(
-                    _direct_pytest_marker_name(d) == "e2e" for d in s.decorator_list
-                )
+                ce2e = "e2e" in cmarks or self.has_e2e_decorator(s.decorator_list)
                 for m in s.body:
                     if isinstance(m, _FUNC_NODES) and m.name.startswith("test"):
                         yield (m, f"{s.name}.{m.name}", s.decorator_list, ce2e)
+
+    def subproc_cmd_weights(
+        self,
+        body: list[ast.stmt],
+        count: int,
+        dec_dims: list[tuple[int, dict[str, dict[str, set[int]]]]],
+    ) -> dict[str, int]:
+        """Compute per-command item weights across direct and parametrised calls."""
+        direct = self.find_subproc_cmds(body, self.fix_cmds)
+        cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
+        no_cmd_prod: dict[str, int] = {}
+        for dim, col_map in dec_dims:
+            union_rows: dict[str, set[int]] = {}
+            for pname, row_map in col_map.items():
+                used = self.find_subproc_cmds(
+                    body, {**self.fix_cmds, pname: set(row_map)}
+                )
+                for cmd in used - direct:
+                    union_rows.setdefault(cmd, set()).update(row_map[cmd])
+            for cmd, rows in union_rows.items():
+                prev = no_cmd_prod.get(cmd, count)
+                no_cmd_prod[cmd] = (prev // dim) * (dim - len(rows))
+        for cmd, absent in no_cmd_prod.items():
+            cmd_weights[cmd] = count - absent
+        return cmd_weights
 
 
 def scan_file_ast_guards(
@@ -1908,28 +2050,16 @@ def scan_file_ast_guards(
     mod_e2e = "e2e" in mod_markers or "e2e" in locked_extra_markers.get(rel_posix, ())
     sc = _FileAstScanner(tree)
     for fn, qual, cdecs, ce2e in sc.iter_tests():
-        is_param, count, pdims = sc.parametrize_info([*cdecs, *fn.decorator_list])
+        is_param, count, dec_dims = sc.parametrize_info([*cdecs, *fn.decorator_list])
         nid = f"{rel_posix}::{qual}"
         if is_param and (n_sim := sc.count_sim_calls(fn.body)) > 0:
             scan.parametrised_simulation[nid] = n_sim
         if not has_sub_kw:
             continue
-        direct = sc.find_subproc_cmds(fn.body, sc.fix_cmds)
-        cmd_weights: dict[str, int] = dict.fromkeys(direct, count)
-        for pname, (dim, row_counts) in pdims.items():
-            extra = sc.find_subproc_cmds(
-                fn.body, {**sc.fix_cmds, pname: set(row_counts)}
-            )
-            for cmd in extra - direct:
-                weight = (count // dim) * row_counts.get(cmd, dim)
-                cmd_weights[cmd] = max(cmd_weights.get(cmd, 0), weight)
+        cmd_weights = sc.subproc_cmd_weights(fn.body, count, dec_dims)
         if not cmd_weights:
             continue
-        if (
-            mod_e2e
-            or ce2e
-            or any(_direct_pytest_marker_name(d) == "e2e" for d in fn.decorator_list)
-        ):
+        if mod_e2e or ce2e or sc.has_e2e_decorator(fn.decorator_list):
             for cmd, w in sorted(cmd_weights.items()):
                 scan.e2e_command_counts[cmd] = scan.e2e_command_counts.get(cmd, 0) + w
         else:
@@ -2008,11 +2138,22 @@ def load_ast_guards_baseline(
     return (loaded, [f"{lbl}: invalid {', '.join(bad)}"] if bad else [])
 
 
+def _has_link_component(path: Path) -> bool:
+    """Return True if ``path`` or any ancestor component is a symlink/junction."""
+    cur = path
+    while True:
+        if _is_link_or_junction(cur):
+            return True
+        if cur.parent == cur:
+            return False
+        cur = cur.parent
+
+
 def write_ast_guards_baseline(
     baseline_path: Path, scan: AstGuardScan, *, repo_root: Path | None = None
 ) -> None:
     """Write ``scan`` as canonical ASCII-only UTF-8 JSON to ``baseline_path``."""
-    if _is_link_or_junction(baseline_path):
+    if _has_link_component(baseline_path):
         raise ValueError(
             f"AST baseline path is a symlink or junction: {baseline_path.as_posix()}"
         )

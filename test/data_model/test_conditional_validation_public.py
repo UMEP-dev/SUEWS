@@ -567,10 +567,10 @@ def test_consistent_spartacus_configuration_loads():
 def test_spartacus_rejects_nonzero_vegetation_above_tree_canopy(field):
     """Each top-layer field is independently required to be zero (gh#1699)."""
     data = _sample_config()
-    original = _site_properties(data)["vertical_layers"][field]["value"][2]
-    assert original > 0
     _enable_spartacus(data)
-    _site_properties(data)["vertical_layers"][field]["value"][2] = original
+    # The shipped sample has no vegetation above the tree top (gh#2323), so
+    # put a non-zero value in the top layer, which lies above the trees.
+    _site_properties(data)["vertical_layers"][field]["value"][2] = 0.01
 
     _assert_public_rejection(data, f"{field}[2] should be zero")
 

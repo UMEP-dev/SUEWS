@@ -3308,19 +3308,25 @@ sites:
       height:
         value:
         - 0.0
-        - 11.0
-        - 15.0
-        - 22.0
+        - 13.1
+        - 24.0
+        - 35.0
+        ref:
+          desc: "Derived (gh#2323): ground, tree top (height_deciduous_tree), and a domain top at bldgh + 2.6 h_std (35 m) so that under 0.5% of a normal building-height distribution N(bldgh, h_std) lies above it"
       veg_frac:
         value:
-        - 0.01
         - 0.02
-        - 0.01
+        - 0.0
+        - 0.0
+        ref:
+          desc: "Derived (gh#2323): tree crowns fill the lowest layer, whose top is the tree height, so veg_frac[0] = dectr.sfr + evetr.sfr and no vegetation lies above it"
       veg_scale:
         value:
         - 10.0
-        - 10.0
-        - 10.0
+        - 0.0
+        - 0.0
+        ref:
+          desc: "Tree layer: 10 m crown scale kept from the legacy GridLayoutKc.nml (no primary source yet, gh#2323); zero above the tree top, where no vegetation lies"
       veg_ext:
         value:
         - -999.0
@@ -3328,14 +3334,18 @@ sites:
         - -999.0
       building_frac:
         value:
-        - 0.43
         - 0.38
-        - 0.2
+        - 0.27
+        - 0.04
+        ref:
+          desc: "Derived (gh#2323): layer mean of bldgs.sfr * P(H > z) for building heights H ~ N(bldgh = 22 m, h_std = 5 m), rounded to 0.01; the lowest layer equals bldgs.sfr and the profile preserves the mean height bldgh"
       building_scale:
         value:
-        - 50.0
-        - 50.0
-        - 50.0
+        - 45.0
+        - 45.0
+        - 45.0
+        ref:
+          desc: "Derived (gh#2323): footprint side sqrt(bldgs.sfr * surfacearea / n_buildings) = sqrt(0.38 * 785000 / 150) = 44.6 m"
       roofs:
       - alb:
           value: 0.5
@@ -3547,7 +3557,9 @@ sites:
     h_std:
       value: 5.0
     lambda_c:
-      value: 3.0
+      value: 1.1
+      ref:
+        desc: "Derived (gh#2323): roof plus wall area over plan area from vertical_layers, bldgs.sfr + sum(4 * building_frac_i * dz_i / building_scale_i) = 0.38 + 0.74"
   initial_states:
     snowalb:
       value: 0.0

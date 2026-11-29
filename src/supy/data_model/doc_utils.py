@@ -414,19 +414,25 @@ class ModelDocExtractor:
         """Extract field constraints."""
         constraints = {}
 
-        # Numeric constraints
-        for attr in ["gt", "ge", "lt", "le", "multiple_of"]:
-            if hasattr(field_info, attr):
-                val = getattr(field_info, attr)
+        # Pydantic v2 keeps ``Field(ge=..., max_length=...)`` bounds as
+        # ``annotated_types`` objects in ``field_info.metadata`` (``Ge(ge=0)``),
+        # not as attributes of ``FieldInfo``; read both places.
+        sources = [field_info, *getattr(field_info, "metadata", ())]
+        for attr in [
+            "gt",
+            "ge",
+            "lt",
+            "le",
+            "multiple_of",
+            "min_length",
+            "max_length",
+            "pattern",
+        ]:
+            for source in sources:
+                val = getattr(source, attr, None)
                 if val is not None:
                     constraints[attr] = val
-
-        # String constraints
-        for attr in ["min_length", "max_length", "pattern"]:
-            if hasattr(field_info, attr):
-                val = getattr(field_info, attr)
-                if val is not None:
-                    constraints[attr] = val
+                    break
 
         # Literal constraints
         origin = get_origin(field_type)

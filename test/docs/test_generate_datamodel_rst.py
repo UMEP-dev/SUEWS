@@ -6,7 +6,9 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+from typing import get_args
 
+from pydantic import BaseModel
 import pytest
 
 from supy.data_model.core.config import SUEWSConfig
@@ -631,6 +633,54 @@ def test_nested_model_still_skips_the_default_line() -> None:
 
     # ASSERT
     assert result == (None, None)
+
+
+def _pydantic_models_reachable_from(root: type[BaseModel]) -> dict[str, type[BaseModel]]:
+    """Return every Pydantic model class reachable from *root*, keyed by name."""
+    found: dict[str, type[BaseModel]] = {}
+    pending = [root]
+    while pending:
+        model = pending.pop()
+        if model.__name__ in found:
+            continue
+        found[model.__name__] = model
+        for field_info in model.model_fields.values():
+            stack = [field_info.annotation]
+            while stack:
+                annotation = stack.pop()
+                stack.extend(get_args(annotation))
+                if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                    pending.append(annotation)
+    return found
+
+
+def test_extractor_reports_pydantic_numeric_bounds() -> None:
+    """Every ``Field(gt/ge/lt/le=...)`` bound reaches the documented constraints."""
+    # ARRANGE
+    module = _load_generator_module()
+    models = _pydantic_models_reachable_from(SUEWSConfig)
+
+    # ACT
+    documented = module.ModelDocExtractor().extract_all_models()["models"]
+
+    # ASSERT
+    checked = 0
+    for model_name, model in models.items():
+        if model_name not in documented:
+            continue
+        fields = {field["name"]: field for field in documented[model_name]["fields"]}
+        for field_name, field_info in model.model_fields.items():
+            if field_name not in fields:
+                continue
+            for bound in field_info.metadata:
+                for attr in ("gt", "ge", "lt", "le"):
+                    value = getattr(bound, attr, None)
+                    if value is None:
+                        continue
+                    constraints = fields[field_name].get("constraints") or {}
+                    assert constraints.get(attr) == value, (model_name, field_name, attr)
+                    checked += 1
+    assert checked > 0
 
 
 def test_extractor_attaches_legacy_name_from_canonical_registry() -> None:

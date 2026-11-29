@@ -84,10 +84,10 @@ def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight
 
     # Inject unique extremes at closing midnight so a misassigned midnight fails loudly.
     df_forcing["Tair"] = 10.0
-    df_forcing.loc["2012-01-02 00:00", "Tair"] = 2.0   # min of Jan 1
+    df_forcing.loc["2012-01-02 00:00", "Tair"] = 2.0  # min of Jan 1
     df_forcing.loc["2012-01-01 12:00", "Tair"] = 18.0  # max of Jan 1
     df_forcing.loc["2012-01-03 00:00", "Tair"] = 25.0  # max of Jan 2
-    df_forcing.loc["2012-01-02 06:00", "Tair"] = 4.0   # min of Jan 2
+    df_forcing.loc["2012-01-02 06:00", "Tair"] = 4.0  # min of Jan 2
     df_forcing.loc["2012-01-04 00:00", "Tair"] = -1.0  # min of Jan 3
 
     # Controlled kdown (> 10 W m-2 counts towards DLHrs) including closing midnight.
@@ -101,11 +101,13 @@ def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight
     df_grid = output.df.xs(1, level="grid")
     df_ds = df_grid["DailyState"].dropna(how="all")
 
-    expected_stamps = pd.DatetimeIndex([
-        "2012-01-02 00:00",
-        "2012-01-03 00:00",
-        "2012-01-04 00:00",
-    ])
+    expected_stamps = pd.DatetimeIndex(
+        [
+            "2012-01-02 00:00",
+            "2012-01-03 00:00",
+            "2012-01-04 00:00",
+        ]
+    )
     assert df_ds.index.equals(expected_stamps)
     # 23:55 must remain NaN natively.
     assert df_grid["DailyState"].loc["2012-01-01 23:55"].isna().all()
@@ -133,15 +135,9 @@ def test_native_dailystate_accumulates_right_closed_window_and_emits_at_midnight
         expected_tmeans.append(float(window["Tair"].mean()))
 
     # Day 1's 5-day running mean must equal Day 1's mean (not blended with initial 99.0).
-    np.testing.assert_allclose(
-        df_ds.loc["2012-01-02 00:00", "HDD4_T5d"], expected_tmeans[0], rtol=1e-12
-    )
-    np.testing.assert_allclose(
-        df_ds.loc["2012-01-03 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:2]), rtol=1e-12
-    )
-    np.testing.assert_allclose(
-        df_ds.loc["2012-01-04 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:3]), rtol=1e-12
-    )
+    np.testing.assert_allclose(df_ds.loc["2012-01-02 00:00", "HDD4_T5d"], expected_tmeans[0], rtol=1e-12)
+    np.testing.assert_allclose(df_ds.loc["2012-01-03 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:2]), rtol=1e-12)
+    np.testing.assert_allclose(df_ds.loc["2012-01-04 00:00", "HDD4_T5d"], np.mean(expected_tmeans[:3]), rtol=1e-12)
 
 
 def test_closing_midnight_uses_accumulated_day_weekday_for_hdd_and_water_use():
@@ -187,40 +183,21 @@ def test_closing_midnight_uses_accumulated_day_weekday_for_hdd_and_water_use():
     output = sim.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
     df_ds = output.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
-    assert df_ds.index.equals(
-        pd.DatetimeIndex(["2012-01-07 00:00", "2012-01-08 00:00"])
-    )
+    assert df_ds.index.equals(pd.DatetimeIndex(["2012-01-07 00:00", "2012-01-08 00:00"]))
 
     # Friday (closing at Saturday 00:00): 287 steps at (20 - 15) + 1 step at (20 - 5).
     expected_friday_hdd = (287 * 5.0 + 15.0) / 288.0
-    np.testing.assert_allclose(
-        df_ds.loc["2012-01-07 00:00", "HDD1_h"], expected_friday_hdd, rtol=1e-12
-    )
+    np.testing.assert_allclose(df_ds.loc["2012-01-07 00:00", "HDD1_h"], expected_friday_hdd, rtol=1e-12)
     # Saturday (closing at Sunday 00:00): all 288 steps at T=15 > holiday base_t=10 -> 0.
-    np.testing.assert_allclose(
-        df_ds.loc["2012-01-08 00:00", "HDD1_h"], 0.0, rtol=0, atol=1e-12
-    )
+    np.testing.assert_allclose(df_ds.loc["2012-01-08 00:00", "HDD1_h"], 0.0, rtol=0, atol=1e-12)
 
     # Irrigation on Friday (closing Saturday 00:00) is active; Saturday is zero.
     assert df_ds.loc["2012-01-07 00:00", "WU_Grass1"] == pytest.approx(5.0, rel=1e-9)
     assert df_ds.loc["2012-01-08 00:00", "WU_Grass1"] == pytest.approx(0.0, abs=1e-12)
 
 
-@pytest.mark.parametrize(
-    ("start", "close_day1", "close_day2", "ie_start", "ie_end", "allowed_weekday"),
-    [
-        # Non-leap year-end: 2011-12-31 is DOY 365 (Saturday); 2012-01-01 is DOY 1 (Sunday).
-        ("2011-12-31 00:05", "2012-01-01 00:00", "2012-01-02 00:00", 365, 365, "saturday"),
-        # Leap year-end: 2012-12-31 is DOY 366 (Monday); 2013-01-01 is DOY 1 (Tuesday).
-        ("2012-12-31 00:05", "2013-01-01 00:00", "2013-01-02 00:00", 366, 366, "monday"),
-        # Leap day: 2012-02-29 is DOY 60 (Wednesday); 2012-03-01 is DOY 61 (Thursday).
-        ("2012-02-29 00:05", "2012-03-01 00:00", "2012-03-02 00:00", 60, 60, "wednesday"),
-    ],
-    ids=["non-leap-year-end-doy365", "leap-year-end-doy366", "leap-day-doy60"],
-)
-def test_year_end_and_leap_day_doy_and_weekday_at_closing_midnight(
-    start, close_day1, close_day2, ie_start, ie_end, allowed_weekday
-):
+@pytest.fixture
+def calendar_daily_output(start, close_day1, close_day2, ie_start, ie_end, allowed_weekday):
     """Year-end (DOY 365/366) and leap-day (DOY 60) closings use day D's DOY and weekday."""
     sim, df_forcing = _make_sim_and_forcing(start, TIMESTEPS_PER_DAY * 2)
     cfg = copy.deepcopy(sim.config)
@@ -261,6 +238,23 @@ def test_year_end_and_leap_day_doy_and_weekday_at_closing_midnight(
     output = sim.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
     df_ds = output.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
+    return df_ds
+
+
+@pytest.mark.parametrize(
+    ("start", "close_day1", "close_day2", "ie_start", "ie_end", "allowed_weekday"),
+    [
+        # Non-leap year-end: 2011-12-31 is DOY 365 (Saturday); 2012-01-01 is DOY 1 (Sunday).
+        ("2011-12-31 00:05", "2012-01-01 00:00", "2012-01-02 00:00", 365, 365, "saturday"),
+        # Leap year-end: 2012-12-31 is DOY 366 (Monday); 2013-01-01 is DOY 1 (Tuesday).
+        ("2012-12-31 00:05", "2013-01-01 00:00", "2013-01-02 00:00", 366, 366, "monday"),
+        # Leap day: 2012-02-29 is DOY 60 (Wednesday); 2012-03-01 is DOY 61 (Thursday).
+        ("2012-02-29 00:05", "2012-03-01 00:00", "2012-03-02 00:00", 60, 60, "wednesday"),
+    ],
+    ids=["non-leap-year-end-doy365", "leap-year-end-doy366", "leap-day-doy60"],
+)
+def test_year_end_and_leap_day_doy_and_weekday_at_closing_midnight(calendar_daily_output, close_day1, close_day2):
+    df_ds = calendar_daily_output
     assert df_ds.index.equals(pd.DatetimeIndex([close_day1, close_day2]))
     assert df_ds.loc[close_day1, "WU_Grass1"] == pytest.approx(4.0, rel=1e-9)
     assert df_ds.loc[close_day2, "WU_Grass1"] == pytest.approx(0.0, abs=1e-12)
@@ -281,9 +275,7 @@ def test_partial_day_start_at_midnight_and_midday():
     out_a = sim_a.run(start_date=df_a.index[0], end_date=df_a.index[-1])
     ds_a = out_a.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
-    assert ds_a.index.equals(
-        pd.DatetimeIndex(["2012-01-01 00:00", "2012-01-02 00:00"])
-    )
+    assert ds_a.index.equals(pd.DatetimeIndex(["2012-01-01 00:00", "2012-01-02 00:00"]))
     # 1-step partial closing day at 2012-01-01 00:00: finite, tstepcount == 1.
     row0 = ds_a.loc["2012-01-01 00:00"]
     assert np.isfinite(row0[["HDD1_h", "HDD2_c", "HDD3_Tmean", "Tmin", "Tmax", "P_day"]]).all()
@@ -309,9 +301,7 @@ def test_partial_day_start_at_midnight_and_midday():
     out_b = sim_b.run(start_date=df_b.index[0], end_date=df_b.index[-1])
     ds_b = out_b.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
-    assert ds_b.index.equals(
-        pd.DatetimeIndex(["2012-01-02 00:00", "2012-01-03 00:00"])
-    )
+    assert ds_b.index.equals(pd.DatetimeIndex(["2012-01-02 00:00", "2012-01-03 00:00"]))
     w1 = df_b.iloc[:n_partial]
     w2 = df_b.iloc[n_partial:]
     np.testing.assert_allclose(ds_b.loc["2012-01-02 00:00", "HDD3_Tmean"], w1["Tair"].mean(), rtol=1e-12)
@@ -335,11 +325,13 @@ def test_hourly_timestep_right_closed_dailystate():
     output = sim.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
     ds = output.df.xs(1, level="grid")["DailyState"].dropna(how="all")
 
-    expected_stamps = pd.DatetimeIndex([
-        "2012-01-02 00:00",
-        "2012-01-03 00:00",
-        "2012-01-04 00:00",
-    ])
+    expected_stamps = pd.DatetimeIndex(
+        [
+            "2012-01-02 00:00",
+            "2012-01-03 00:00",
+            "2012-01-04 00:00",
+        ]
+    )
     assert ds.index.equals(expected_stamps)
     np.testing.assert_allclose(ds["P_day"].to_numpy(), [2.0, 5.0, 9.0], rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc["2012-01-02 00:00", "DLHrs"], 6.0, rtol=0, atol=1e-12)
@@ -355,24 +347,14 @@ def test_hourly_timestep_right_closed_dailystate():
 @pytest.fixture(scope="module")
 def _checkpoint_reference_run():
     """Shared uninterrupted 3-day run reused across checkpoint split parametrisation."""
-    sim_full, df_forcing = _make_sim_and_forcing(
-        "2012-01-01 00:05", TIMESTEPS_PER_DAY * 3, rsl_level="basic"
-    )
+    sim_full, df_forcing = _make_sim_and_forcing("2012-01-01 00:05", TIMESTEPS_PER_DAY * 3, rsl_level="basic")
     sim_full.update_forcing(df_forcing)
-    out_full = sim_full.run(
-        start_date=df_forcing.index[0], end_date=df_forcing.index[-1]
-    )
+    out_full = sim_full.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
     return sim_full.config, df_forcing, out_full
 
 
-@pytest.mark.parametrize(
-    "split_ts",
-    ["2012-01-02 00:00", "2012-01-02 12:00"],
-    ids=["split-at-closing-midnight", "split-midday"],
-)
-def test_checkpoint_restart_across_midnight_and_midday_is_bit_identical(
-    tmp_path, _checkpoint_reference_run, split_ts
-):
+@pytest.fixture
+def checkpoint_outputs(tmp_path, _checkpoint_reference_run, split_ts):
     """Splitting a run at closing midnight or mid-day reproduces an unsplit run bit-for-bit."""
     base_config, df_forcing, out_full = _checkpoint_reference_run
 
@@ -392,6 +374,16 @@ def test_checkpoint_restart_across_midnight_and_midday_is_bit_identical(
     out_p2 = sim_p2.run(start_date=df_part2.index[0], end_date=df_part2.index[-1])
 
     combined = pd.concat([out_p1.df, out_p2.df]).sort_index()
+    return (combined, out_full)
+
+
+@pytest.mark.parametrize(
+    "split_ts",
+    ["2012-01-02 00:00", "2012-01-02 12:00"],
+    ids=["split-at-closing-midnight", "split-midday"],
+)
+def test_checkpoint_restart_across_midnight_and_midday_is_bit_identical(checkpoint_outputs, split_ts):
+    combined, out_full = checkpoint_outputs
     for group in ("SUEWS", "DailyState"):
         np.testing.assert_allclose(
             combined[group].to_numpy(dtype=float),
@@ -462,18 +454,14 @@ def test_offset_timestep_grid_resets_dailystate_each_day(_offset_grid_run):
     # Day 1 must match its 288-step window (00:02..23:57)
     np.testing.assert_allclose(ds.loc[day1[-1], "Tmin"], 25.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day1[-1], "Tmax"], 32.0, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(
-        ds.loc[day1[-1], "HDD3_Tmean"], df_forcing.loc[day1, "Tair"].mean(), rtol=1e-12
-    )
+    np.testing.assert_allclose(ds.loc[day1[-1], "HDD3_Tmean"], df_forcing.loc[day1, "Tair"].mean(), rtol=1e-12)
     np.testing.assert_allclose(ds.loc[day1[-1], "P_day"], 6.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day1[-1], "DLHrs"], 10.0 / 12.0, rtol=0, atol=1e-12)
 
     # Day 2 must reset cleanly with zero carryover from hot Day 1
     np.testing.assert_allclose(ds.loc[day2[-1], "Tmin"], 4.0, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day2[-1], "Tmax"], 8.0, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(
-        ds.loc[day2[-1], "HDD3_Tmean"], df_forcing.loc[day2, "Tair"].mean(), rtol=1e-12
-    )
+    np.testing.assert_allclose(ds.loc[day2[-1], "HDD3_Tmean"], df_forcing.loc[day2, "Tair"].mean(), rtol=1e-12)
     np.testing.assert_allclose(ds.loc[day2[-1], "P_day"], 1.5, rtol=0, atol=1e-12)
     np.testing.assert_allclose(ds.loc[day2[-1], "DLHrs"], 4.0 / 12.0, rtol=0, atol=1e-12)
 
@@ -489,9 +477,7 @@ def test_offset_timestep_grid_resets_dailystate_each_day(_offset_grid_run):
     assert cov[f"1|{day3[-1].isoformat()}"] == pytest.approx(86400.0)
 
 
-def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
-    tmp_path, _offset_grid_run
-):
+def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(tmp_path, _offset_grid_run):
     """Offset-grid DailyState.P_day and SUEWS.Rain agree on 1D, 1ME, and saved output."""
     output, _, _ = _offset_grid_run
 
@@ -499,25 +485,23 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     # (Jan 31, Feb 01, Feb 02 00:00) and keep DailyState.P_day == SUEWS.Rain.
     daily = output.resample("1D").df.xs(1, level="grid")
     daily_ds = daily["DailyState"].dropna(how="all")
-    expected_daily = pd.DatetimeIndex([
-        "2012-01-31 00:00",
-        "2012-02-01 00:00",
-        "2012-02-02 00:00",
-    ])
+    expected_daily = pd.DatetimeIndex(
+        [
+            "2012-01-31 00:00",
+            "2012-02-01 00:00",
+            "2012-02-02 00:00",
+        ]
+    )
     assert daily_ds.index.equals(expected_daily)
     assert daily["SUEWS"].index.equals(expected_daily)
-    np.testing.assert_allclose(
-        daily_ds["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-12
-    )
+    np.testing.assert_allclose(daily_ds["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-12)
     np.testing.assert_allclose(
         daily["SUEWS", "Rain"].to_numpy(),
         daily_ds["P_day"].to_numpy(),
         rtol=0,
         atol=1e-12,
     )
-    np.testing.assert_allclose(
-        daily_ds["Tmax"].to_numpy(), [32.0, 8.0, 16.0], rtol=0, atol=1e-12
-    )
+    np.testing.assert_allclose(daily_ds["Tmax"].to_numpy(), [32.0, 8.0, 16.0], rtol=0, atol=1e-12)
 
     # Monthly resampling must keep Jan 30-31 in January and Feb 01 (including
     # midnight-straddling 2012-02-01 00:02) in February across both groups.
@@ -525,9 +509,7 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     monthly_ds = monthly["DailyState"].dropna(how="all")
     expected_monthly = pd.DatetimeIndex(["2012-01-31", "2012-02-29"], freq="ME")
     assert monthly_ds.index.equals(expected_monthly)
-    np.testing.assert_allclose(
-        monthly_ds["P_day"].to_numpy(), [7.5, 3.25], rtol=0, atol=1e-12
-    )
+    np.testing.assert_allclose(monthly_ds["P_day"].to_numpy(), [7.5, 3.25], rtol=0, atol=1e-12)
     np.testing.assert_allclose(
         monthly["SUEWS", "Rain"].to_numpy(),
         monthly_ds["P_day"].to_numpy(),
@@ -536,18 +518,14 @@ def test_offset_timestep_grid_resamples_and_saves_consistently_across_groups(
     )
 
     # Daily text output must also carry the aligned Jan 31..Feb 02 00:00 rows.
-    saved = output.save(
-        tmp_path, format="txt", freq_s=3600, groups=["SUEWS", "DailyState"]
-    )
+    saved = output.save(tmp_path, format="txt", freq_s=3600, groups=["SUEWS", "DailyState"])
     ds_files = [p for p in saved if p.name.endswith("_DailyState.txt")]
     assert len(ds_files) == 1
     df_txt = pd.read_csv(ds_files[0], sep=r"\s+")
     assert list(df_txt["DOY"]) == [31, 32, 33]
     assert list(df_txt["Hour"]) == [0, 0, 0]
     assert list(df_txt["Min"]) == [0, 0, 0]
-    np.testing.assert_allclose(
-        df_txt["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-4
-    )
+    np.testing.assert_allclose(df_txt["P_day"].to_numpy(), [6.0, 1.5, 3.25], rtol=0, atol=1e-4)
 
 
 def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
@@ -577,9 +555,7 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
     sim.config.to_yaml(cfg_path)
     yaml_str = cfg_path.read_text(encoding="utf-8")
     # Direct Rust boundary call with v2 JSON must also fail with version mismatch
-    with pytest.raises(
-        RuntimeError, match=r"unsupported checkpoint schema version 2; expected version 4"
-    ):
+    with pytest.raises(RuntimeError, match=r"unsupported checkpoint schema version 2; expected version 4"):
         bridge.run_suews_with_state(
             yaml_str,
             [0.0] * 32,
@@ -599,9 +575,7 @@ def test_legacy_v2_checkpoint_rejected_at_python_and_rust_boundaries(tmp_path):
     )
     with pytest.raises(ValueError, match=r"schema version 3.*gh#2333.*version 4"):
         SUEWSSimulation.from_checkpoint(sim.config, v3_ckpt)
-    with pytest.raises(
-        RuntimeError, match=r"unsupported checkpoint schema version 3; expected version 4"
-    ):
+    with pytest.raises(RuntimeError, match=r"unsupported checkpoint schema version 3; expected version 4"):
         bridge.run_suews_with_state(
             yaml_str,
             [0.0] * 32,

@@ -40,9 +40,7 @@ from supy.data_model.core.type import Reference, RefValue
 pytestmark = [
     pytest.mark.physics,
     pytest.mark.cfg,
-    pytest.mark.contract(
-        "C-VALID", "C-STRICT", "C-ERROR", "C-BIND", "C-ROUNDTRIP", "C-ISOLATION"
-    ),
+    pytest.mark.contract("C-VALID", "C-STRICT", "C-ERROR", "C-BIND", "C-ROUNDTRIP", "C-ISOLATION"),
 ]
 
 SURFACES = ("evetr", "dectr", "grass")
@@ -89,10 +87,7 @@ def _ref(surface):
 
 def _rotation(values, offset):
     """Give each surface a different value; offsets 0-2 meet every pair once."""
-    return {
-        surface: values[(index + offset) % len(values)]
-        for index, surface in enumerate(SURFACES)
-    }
+    return {surface: values[(index + offset) % len(values)] for index, surface in enumerate(SURFACES)}
 
 
 # YAML has no numpy scalar: the previous test explicitly converted ``np.bool_``
@@ -192,9 +187,7 @@ def _mutate(cfg, surface, value, mutation, site_index=0, ref=None):
 @pytest.mark.parametrize("wrapped", [False, True], ids=["bare", "wrapped"])
 @pytest.mark.parametrize("surface", SURFACES)
 @pytest.mark.parametrize("value", NONFINITE, ids=NONFINITE_IDS)
-def test_load_rejects_nonfinite_with_field_location(
-    sample_dict, route, wrapped, surface, value, tmp_path
-):
+def test_load_rejects_nonfinite_with_field_location(sample_dict, route, wrapped, surface, value, tmp_path):
     data = copy.deepcopy(sample_dict)
     data["sites"][0]["initial_states"][surface]["sdd_id"] = _source(value, wrapped)
     with pytest.raises(ValueError) as error:
@@ -208,9 +201,7 @@ def test_load_rejects_nonfinite_with_field_location(
 @pytest.mark.parametrize("route", ["dict", "yaml"])
 @pytest.mark.parametrize("wrapped_flags", FINITE_FORM_PATTERNS)
 @pytest.mark.parametrize("offset", range(len(FINITE)), ids=lambda o: f"rotation{o}")
-def test_finite_sources_preserve_value_reference_and_form(
-    sample_dict, route, wrapped_flags, offset, tmp_path
-):
+def test_finite_sources_preserve_value_reference_and_form(sample_dict, route, wrapped_flags, offset, tmp_path):
     values = _rotation(FINITE, offset)
     expected_by_surface = {
         surface: _source(values[surface], wrapped, ref=_ref(surface))
@@ -246,11 +237,9 @@ def test_omission_keeps_zero_default(sample_dict, surface):
     assert (field["value"] if isinstance(field, dict) else field) == pytest.approx(0.0)
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize("value", NONFINITE, ids=NONFINITE_IDS)
-def test_dataframe_rejection_names_grid_surface_field(
-    sample_frame, day_forcing, surface, value
-):
+@pytest.fixture
+def nonfinite_frame_error(sample_frame, day_forcing, surface, value):
+    """Exercise one rejection scenario with private mutable state."""
     frame = sample_frame.copy()
     grid = frame.index[0]
     frame.loc[grid, _column(surface)] = value
@@ -263,16 +252,20 @@ def test_dataframe_rejection_names_grid_surface_field(
     sim.update_forcing(day_forcing.iloc[:HANDOFF_STEPS].copy())
     with pytest.raises(ValueError) as error:
         sim.run(n_jobs=1)
-    assert f"gridiv={grid}" in str(error.value)
-    assert f"initial_states.{surface}.sdd_id" in str(error.value)
+    return error.value, grid
 
 
 @pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize("mutation", MUTATIONS)
 @pytest.mark.parametrize("value", NONFINITE, ids=NONFINITE_IDS)
-def test_live_values_rejected_at_exports_and_simulation_handoffs(
-    sample_config_loaded, day_forcing, surface, mutation, value, tmp_path
-):
+def test_dataframe_rejection_names_grid_surface_field(nonfinite_frame_error, surface):
+    error, grid = nonfinite_frame_error
+    assert f"gridiv={grid}" in str(error)
+    assert f"initial_states.{surface}.sdd_id" in str(error)
+
+
+@pytest.fixture
+def live_senescence_errors(sample_config_loaded, day_forcing, surface, mutation, value, tmp_path):
+    """Run each rejection boundary on a fresh per-case configuration."""
     cfg = sample_config_loaded.model_copy(deep=True)
     sim = SUEWSSimulation()
     sim.update_config(cfg, auto_load_forcing=False)
@@ -285,19 +278,25 @@ def test_live_values_rejected_at_exports_and_simulation_handoffs(
         "engine_yaml": lambda: config_to_engine_yaml(cfg),
         "grid_json": lambda: _grid_config_jsons(cfg),
         "yaml_file": lambda: cfg.to_yaml(str(path)),
-        "update_config": lambda: SUEWSSimulation().update_config(
-            cfg, auto_load_forcing=False
-        ),
+        "update_config": lambda: SUEWSSimulation().update_config(cfg, auto_load_forcing=False),
         "run": lambda: sim.run(end_date=forcing.index[-1], n_jobs=1),
-        "single_runner": lambda: run_suews_rust(
-            cfg, forcing, grid_id=cfg.sites[0].gridiv
-        ),
+        "single_runner": lambda: run_suews_rust(cfg, forcing, grid_id=cfg.sites[0].gridiv),
         "multi_runner": lambda: run_suews_rust_multi(cfg, forcing),
     }
+    errors = {}
     for handoff, call in calls.items():
         with pytest.raises(ValueError) as error:
             call()
-        message = str(error.value)
+        errors[handoff] = str(error.value)
+    return errors, path
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize("mutation", MUTATIONS)
+@pytest.mark.parametrize("value", NONFINITE, ids=NONFINITE_IDS)
+def test_live_values_rejected_at_exports_and_simulation_handoffs(live_senescence_errors, surface):
+    errors, path = live_senescence_errors
+    for handoff, message in errors.items():
         assert "sites[0]" in message, handoff
         assert f"initial_states.{surface}.sdd_id" in message, handoff
         assert "finite" in message, handoff
@@ -305,9 +304,7 @@ def test_live_values_rejected_at_exports_and_simulation_handoffs(
 
 
 @pytest.mark.parametrize(("route", "wrapped", "surface", "value"), BOOLEAN_LOAD_CASES)
-def test_load_and_construct_reject_boolean_sdd_id(
-    sample_dict, route, wrapped, surface, value, tmp_path
-):
+def test_load_and_construct_reject_boolean_sdd_id(sample_dict, route, wrapped, surface, value, tmp_path):
     data = copy.deepcopy(sample_dict)
     data["sites"][0]["initial_states"][surface]["sdd_id"] = _source(value, wrapped)
     with pytest.raises(ValueError, match="boolean"):
@@ -316,9 +313,7 @@ def test_load_and_construct_reject_boolean_sdd_id(
 
 @pytest.mark.parametrize("surface", SURFACES)
 @pytest.mark.parametrize("bad_bool", BOOLEANS, ids=BOOLEAN_IDS)
-def test_nested_refvalue_assignment_rejects_booleans_and_accepts_finite(
-    sample_config_loaded, surface, bad_bool
-):
+def test_nested_refvalue_assignment_rejects_booleans_and_accepts_finite(sample_config_loaded, surface, bad_bool):
     """Nested ``state.sdd_id.value = True`` fails before float coercion; finite numbers work."""
     cfg = sample_config_loaded.model_copy(deep=True)
     state = getattr(cfg.sites[0].initial_states, surface)
@@ -336,9 +331,7 @@ def test_nested_refvalue_assignment_rejects_booleans_and_accepts_finite(
 
 @pytest.mark.parametrize("mutation", REPLACEMENT_MUTATIONS)
 @pytest.mark.parametrize("value", FINITE)
-def test_finite_replacements_and_dataframe_roundtrip(
-    sample_config_loaded, mutation, value
-):
+def test_finite_replacements_and_dataframe_roundtrip(sample_config_loaded, mutation, value):
     cfg = sample_config_loaded.model_copy(deep=True)
     for surface in SURFACES:
         _mutate(cfg, surface, value, mutation, ref=_ref(surface))
@@ -414,36 +407,12 @@ def test_multisite_order_and_late_invalid_site(sample_config_loaded, reverse):
         lambda: config_to_engine_yaml(cfg),
         lambda: _grid_config_jsons(cfg),
     ):
-        with pytest.raises(
-            ValueError, match=r"sites\[1\].*initial_states\.grass\.sdd_id"
-        ):
+        with pytest.raises(ValueError, match=r"sites\[1\].*initial_states\.grass\.sdd_id"):
             call()
 
 
-@pytest.mark.parametrize("surface", SURFACES)
-@pytest.mark.parametrize(
-    "route",
-    [
-        "dict_bare",
-        "dict_wrapped",
-        "yaml_bare",
-        "yaml_wrapped",
-        "frame",
-        "nested",
-        "typed",
-        "scalar",
-    ],
-)
-def test_signed_finite_state_reaches_daily_output(
-    sample_dict,
-    sample_config_loaded,
-    sample_frame,
-    day_forcing,
-    surface,
-    route,
-    tmp_path,
-    record_property,
-):
+@pytest.fixture
+def signed_daily_outputs(sample_dict, sample_config_loaded, sample_frame, day_forcing, surface, route, tmp_path):
     """The sample's first day retains negative SDD, distinct from zero.
 
     Positive SDD remains admissible; daily phenology may reset it according
@@ -454,9 +423,7 @@ def test_signed_finite_state_reaches_daily_output(
     for value in (-17.0, 0.0, 12.5):
         if route.startswith(("dict_", "yaml_")):
             data = copy.deepcopy(sample_dict)
-            data["sites"][0]["initial_states"][surface]["sdd_id"] = _source(
-                value, route.endswith("wrapped")
-            )
+            data["sites"][0]["initial_states"][surface]["sdd_id"] = _source(value, route.endswith("wrapped"))
             cfg = _load(data, route.split("_")[0], tmp_path)
         elif route == "frame":
             frame = sample_frame.copy()
@@ -473,6 +440,25 @@ def test_signed_finite_state_reaches_daily_output(
         assert not fluxes.empty
         assert np.isfinite(fluxes.to_numpy()).all()
         outputs[value] = output.df
+    return outputs
+
+
+@pytest.mark.parametrize("surface", SURFACES)
+@pytest.mark.parametrize(
+    "route",
+    [
+        "dict_bare",
+        "dict_wrapped",
+        "yaml_bare",
+        "yaml_wrapped",
+        "frame",
+        "nested",
+        "typed",
+        "scalar",
+    ],
+)
+def test_signed_finite_state_reaches_daily_output(signed_daily_outputs, surface, route, record_property):
+    outputs = signed_daily_outputs
     column = ("DailyState", DAILY_SDD[surface])
     for value, frame in outputs.items():
         record_property(
@@ -483,9 +469,7 @@ def test_signed_finite_state_reaches_daily_output(
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_multisite_simulation_matches_each_grid_alone(
-    sample_config_loaded, day_forcing, reverse
-):
+def test_multisite_simulation_matches_each_grid_alone(sample_config_loaded, day_forcing, reverse):
     """Distinct SDD values stay on their own grids through the actual engine."""
     cfg = sample_config_loaded.model_copy(deep=True)
     second = cfg.sites[0].model_copy(deep=True)
@@ -493,9 +477,7 @@ def test_multisite_simulation_matches_each_grid_alone(
     cfg.sites.append(second)
     for index, site in enumerate(cfg.sites):
         for column, surface in enumerate(SURFACES):
-            getattr(site.initial_states, surface).sdd_id.value = (
-                -17.0 - 11 * index - column
-            )
+            getattr(site.initial_states, surface).sdd_id.value = -17.0 - 11 * index - column
     if reverse:
         cfg.sites.reverse()
     forcing = day_forcing.copy()

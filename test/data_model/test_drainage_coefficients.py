@@ -30,9 +30,7 @@ from supy.util.converter.yaml_upgrade import (
 pytestmark = [
     pytest.mark.native,
     pytest.mark.cfg,
-    pytest.mark.contract(
-        "C-VALID", "C-STRICT", "C-MIGRATE", "C-SCHEMA", "C-ERROR", "C-BIND"
-    ),
+    pytest.mark.contract("C-VALID", "C-STRICT", "C-MIGRATE", "C-SCHEMA", "C-ERROR", "C-BIND"),
 ]
 
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
@@ -80,9 +78,7 @@ def _release_fixture_templates():
     """Parsed legacy release fixtures. READ-ONLY: callers deep-copy before editing."""
     fixture_dir = Path(__file__).parents[1] / "fixtures" / "release_configs"
     return {
-        release: _yaml_load(
-            (fixture_dir / f"{release}.yml").read_text(encoding="utf-8")
-        )
+        release: _yaml_load((fixture_dir / f"{release}.yml").read_text(encoding="utf-8"))
         for release in _RELEASE_FIXTURES
     }
 
@@ -93,9 +89,7 @@ def _drainage_state_by_eq(sample_config_loaded):
     states = {}
     for equation in (1, 2, 3):
         cfg = sample_config_loaded.model_copy(deep=True)
-        cfg.sites[
-            0
-        ].properties.land_cover.paved.storage_drain_params.drain_eq.value = equation
+        cfg.sites[0].properties.land_cover.paved.storage_drain_params.drain_eq.value = equation
         states[equation] = cfg.to_df_state()
     return states
 
@@ -103,18 +97,14 @@ def _drainage_state_by_eq(sample_config_loaded):
 def _sim_from_sample(sample_config_loaded, short_forcing=None):
     """Build a fresh ``SUEWSSimulation`` from the cached sample config and optional forcing."""
     sim = SUEWSSimulation()
-    sim.update_config(
-        sample_config_loaded.model_copy(deep=True), auto_load_forcing=False
-    )
+    sim.update_config(sample_config_loaded.model_copy(deep=True), auto_load_forcing=False)
     if short_forcing is not None:
         sim.update_forcing(short_forcing.copy())
     return sim
 
 
 def storage(data, surface="paved", site=0):
-    return data["sites"][site]["properties"]["land_cover"][surface][
-        "storage_drain_params"
-    ]
+    return data["sites"][site]["properties"]["land_cover"][surface]["storage_drain_params"]
 
 
 @pytest.mark.parametrize("field", ["drain_coef_1", "drain_coef_2"])
@@ -137,9 +127,7 @@ def test_load_requires_consumed_coefficient(data, field, equation, absence, entr
 
 
 @pytest.mark.parametrize(("field", "equation", "absence"), _FILE_LOAD_CASES)
-def test_file_load_requires_consumed_coefficient(
-    data, tmp_path, field, equation, absence
-):
+def test_file_load_requires_consumed_coefficient(data, tmp_path, field, equation, absence):
     """YAML file loading via ``SUEWSSimulation(path)`` rejects missing or null coefficients."""
     params = storage(data)
     params["drain_eq"] = equation
@@ -155,13 +143,9 @@ def test_file_load_requires_consumed_coefficient(
 
 
 @pytest.mark.parametrize("field", ["drain_coef_1", "drain_coef_2"])
-@pytest.mark.parametrize(
-    "surface", ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil"]
-)
+@pytest.mark.parametrize("surface", ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil"])
 @pytest.mark.parametrize("mutation", ["field", "value"])
-def test_mutable_handoff_checks_current_surface_values(
-    sample_config_loaded, field, surface, mutation
-):
+def test_mutable_handoff_checks_current_surface_values(sample_config_loaded, field, surface, mutation):
     config = sample_config_loaded.model_copy(deep=True)
     lc = config.sites[0].properties.land_cover
     land = getattr(lc, surface)
@@ -179,10 +163,9 @@ def test_mutable_handoff_checks_current_surface_values(
             handoff(config)
 
 
-@pytest.mark.parametrize("field", ["drain_coef_1", "drain_coef_2"])
-def test_mutable_public_run_rejects_omission(
-    sample_config_loaded, short_forcing, field
-):
+@pytest.fixture
+def omitted_drainage_error(sample_config_loaded, short_forcing, field):
+    """Exercise one rejection scenario with private mutable state."""
     sim = _sim_from_sample(sample_config_loaded, short_forcing)
     setattr(
         sim.config.sites[0].properties.land_cover.paved.storage_drain_params,
@@ -191,11 +174,18 @@ def test_mutable_public_run_rejects_omission(
     )
     with pytest.raises(
         ValueError,
-        match=re.escape(
-            f"sites[0].properties.land_cover.paved.storage_drain_params.{field}"
-        ),
-    ):
+        match=re.escape(f"sites[0].properties.land_cover.paved.storage_drain_params.{field}"),
+    ) as error:
         sim.run()
+    return error.value
+
+
+@pytest.mark.parametrize("field", ["drain_coef_1", "drain_coef_2"])
+def test_mutable_public_run_rejects_omission(omitted_drainage_error, field):
+    assert re.search(
+        re.escape(f"sites[0].properties.land_cover.paved.storage_drain_params.{field}"),
+        str(omitted_drainage_error),
+    )
 
 
 def test_error_identifies_second_site(data):
@@ -203,9 +193,7 @@ def test_error_identifies_second_site(data):
     storage(data, site=1).pop("drain_coef_2")
     with pytest.raises(
         ValueError,
-        match=re.escape(
-            "sites[1].properties.land_cover.paved.storage_drain_params.drain_coef_2"
-        ),
+        match=re.escape("sites[1].properties.land_cover.paved.storage_drain_params.drain_coef_2"),
     ):
         SUEWSConfig(**data)
 
@@ -243,9 +231,7 @@ def test_ignored_coefficients_may_be_absent(data, surface):
 
 
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), "bad", True])
-def test_mutated_supplied_coefficient_must_be_finite_numeric(
-    sample_config_loaded, value
-):
+def test_mutated_supplied_coefficient_must_be_finite_numeric(sample_config_loaded, value):
     cfg = sample_config_loaded.model_copy(deep=True)
     # Deliberate unchecked mutation tests defence at the execution boundary.
     object.__setattr__(
@@ -265,9 +251,7 @@ def test_migration_refuses_to_invent_coefficients(data, legacy):
         paved = data["sites"][0]["properties"]["land_cover"]["paved"]
         paved["storedrainprm"] = paved.pop("storage_drain_params")
     original = deepcopy(data)
-    with pytest.raises(
-        YamlUpgradeError, match="land_cover.paved.storage_drain_params.drain_coef_1"
-    ):
+    with pytest.raises(YamlUpgradeError, match="land_cover.paved.storage_drain_params.drain_coef_1"):
         _migrate_2026_6_dev14_to_2026_6_dev15(data)
     assert data == original
 
@@ -283,24 +267,14 @@ def test_migration_preserves_zero_references_and_ignored_absence(data):
 def test_partial_update_revalidates_coefficients(sample_config_loaded, field):
     sim = _sim_from_sample(sample_config_loaded)
     patch = {
-        "sites": {
-            0: {
-                "properties": {
-                    "land_cover": {
-                        "paved": {"storage_drain_params": {field: {"value": None}}}
-                    }
-                }
-            }
-        }
+        "sites": {0: {"properties": {"land_cover": {"paved": {"storage_drain_params": {field: {"value": None}}}}}}}
     }
     with pytest.raises(ValueError, match=re.escape(f"storage_drain_params.{field}")):
         sim.update_config(patch, auto_load_forcing=False)
 
 
 @pytest.mark.parametrize("missing", [False, True])
-def test_registered_migration_keeps_source_and_checks_coefficients(
-    data, tmp_path, missing
-):
+def test_registered_migration_keeps_source_and_checks_coefficients(data, tmp_path, missing):
     from supy.util.converter.yaml_upgrade import upgrade_yaml
 
     data["schema_version"] = "2026.6.dev11"
@@ -325,9 +299,7 @@ def test_registered_migration_keeps_source_and_checks_coefficients(
 
 
 @pytest.mark.parametrize("equation", [1.5, 2.5, 3.5, 1.0000000001])
-def test_fractional_selector_cannot_bypass_mutable_handoff(
-    sample_config_loaded, equation
-):
+def test_fractional_selector_cannot_bypass_mutable_handoff(sample_config_loaded, equation):
     cfg = sample_config_loaded.model_copy(deep=True)
     params = cfg.sites[0].properties.land_cover.paved.storage_drain_params
     object.__setattr__(params, "drain_eq", equation)
@@ -355,13 +327,9 @@ def test_missing_active_storage_block_is_diagnosed_at_execution(data, tmp_path, 
         config_to_engine_yaml(cfg)
 
 
-def test_missing_block_on_mutable_run_reports_full_path(
-    sample_config_loaded, short_forcing
-):
+def test_missing_block_on_mutable_run_reports_full_path(sample_config_loaded, short_forcing):
     sim = _sim_from_sample(sample_config_loaded, short_forcing)
-    object.__setattr__(
-        sim.config.sites[0].properties.land_cover.paved, "storage_drain_params", None
-    )
+    object.__setattr__(sim.config.sites[0].properties.land_cover.paved, "storage_drain_params", None)
     with pytest.raises(
         ValueError,
         match=re.escape("sites[0].properties.land_cover.paved.storage_drain_params"),
@@ -389,9 +357,7 @@ def test_unknown_integer_selector_policy_is_unchanged(data, equation):
 
 @pytest.mark.parametrize("source_version", ["2026.6.dev9", "2026.6.dev10"])
 @pytest.mark.parametrize("missing", ["none", "coefficient", "block"])
-def test_before_dev11_migration_applies_drainage_delta(
-    data, tmp_path, source_version, missing
-):
+def test_before_dev11_migration_applies_drainage_delta(data, tmp_path, source_version, missing):
     from supy.util.converter.yaml_upgrade import upgrade_yaml
 
     data["schema_version"] = source_version
@@ -399,9 +365,7 @@ def test_before_dev11_migration_applies_drainage_delta(
     if missing == "coefficient":
         storage(data).pop("drain_coef_2")
     elif missing == "block":
-        del data["sites"][0]["properties"]["land_cover"]["paved"][
-            "storage_drain_params"
-        ]
+        del data["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"]
     source, target = tmp_path / "source.yml", tmp_path / "upgraded.yml"
     source.write_text(_yaml_dump(data), encoding="utf-8")
     original = source.read_bytes()
@@ -412,19 +376,12 @@ def test_before_dev11_migration_applies_drainage_delta(
             assert storage(upgraded) == storage(data)
             SUEWSConfig.from_dict(upgraded)
         else:
-            assert (
-                "storage_drain_params"
-                not in upgraded["sites"][0]["properties"]["land_cover"]["paved"]
-            )
+            assert "storage_drain_params" not in upgraded["sites"][0]["properties"]["land_cover"]["paved"]
             cfg = SUEWSConfig.from_dict(upgraded)
-            with pytest.raises(
-                ValueError, match="land_cover.paved.storage_drain_params"
-            ):
+            with pytest.raises(ValueError, match="land_cover.paved.storage_drain_params"):
                 config_to_engine_yaml(cfg)
     else:
-        with pytest.raises(
-            YamlUpgradeError, match="land_cover.paved.storage_drain_params"
-        ):
+        with pytest.raises(YamlUpgradeError, match="land_cover.paved.storage_drain_params"):
             upgrade_yaml(source, target)
         assert not target.exists()
     assert source.read_bytes() == original
@@ -462,9 +419,7 @@ def test_released_legacy_migration_preserves_or_refuses_coefficients(
     assert source.read_bytes() == original
 
 
-@pytest.mark.parametrize(
-    "target", ["2026.6.dev11", "2026.6.dev12", "2026.6.dev13", "2026.6.dev14"]
-)
+@pytest.mark.parametrize("target", ["2026.6.dev11", "2026.6.dev12", "2026.6.dev13", "2026.6.dev14"])
 def test_historical_targets_do_not_apply_dev15_drainage(data, target):
     from supy.util.converter.yaml_upgrade import _HANDLERS, apply_migration_handler
 
@@ -473,10 +428,9 @@ def test_historical_targets_do_not_apply_dev15_drainage(data, target):
     assert "drain_coef_1" not in storage(upgraded)
 
 
-@pytest.mark.parametrize("entry", ["direct", "dict", "yaml", "object"])
-def test_public_sparse_configuration_can_be_updated_but_not_run(
-    data, short_forcing, tmp_path, entry
-):
+@pytest.fixture
+def sparse_configuration_error(data, short_forcing, tmp_path, entry):
+    """Exercise one rejection scenario with private mutable state."""
     """The default public API remains usable without a physical drainage setup."""
     from supy._run_rust import _grid_config_jsons
 
@@ -511,16 +465,12 @@ def test_public_sparse_configuration_can_be_updated_but_not_run(
         assert state["storedrainprm"].isna().all().all()
         restored = SUEWSConfig.from_df_state(state)
         assert all(
-            getattr(
-                restored.sites[0].properties.land_cover, surf
-            ).storage_drain_params.is_placeholder()
+            getattr(restored.sites[0].properties.land_cover, surf).storage_drain_params.is_placeholder()
             for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
         )
         for candidate in (cfg, restored):
             for export in (config_to_engine_yaml, _grid_config_jsons):
-                with pytest.raises(
-                    ValueError, match=r"sites\[0\].*paved.storage_drain_params"
-                ):
+                with pytest.raises(ValueError, match=r"sites\[0\].*paved.storage_drain_params"):
                     export(candidate)
         return
     sim.update_config({"model": {"control": {"tstep": 600}}}, auto_load_forcing=False)
@@ -535,25 +485,28 @@ def test_public_sparse_configuration_can_be_updated_but_not_run(
     restored = SUEWSConfig.from_df_state(state)
     # Neither public conversion nor reconstruction can invent coefficients.
     assert all(
-        getattr(
-            restored.sites[0].properties.land_cover, surf
-        ).storage_drain_params.is_placeholder()
+        getattr(restored.sites[0].properties.land_cover, surf).storage_drain_params.is_placeholder()
         for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
     )
     if entry == "direct":
         assert restored.to_df_state()["storedrainprm"].isna().all().all()
     for cfg in (sim.config, restored):
         for export in (config_to_engine_yaml, _grid_config_jsons):
-            with pytest.raises(
-                ValueError, match=r"sites\[0\].*paved.storage_drain_params"
-            ):
+            with pytest.raises(ValueError, match=r"sites\[0\].*paved.storage_drain_params"):
                 export(cfg)
     # Provide forcing so the refusal tests physical completeness, not the
     # separate, earlier missing-forcing diagnostic.
     sim.update_config({"model": {"control": {"tstep": 300}}}, auto_load_forcing=False)
     sim.update_forcing(short_forcing.copy())
-    with pytest.raises(ValueError, match=r"sites\[0\].*paved.storage_drain_params"):
+    with pytest.raises(ValueError, match=r"sites\[0\].*paved.storage_drain_params") as error:
         sim.run()
+    return error.value
+
+
+@pytest.mark.parametrize("entry", ["direct", "dict", "yaml", "object"])
+def test_public_sparse_configuration_can_be_updated_but_not_run(sparse_configuration_error, entry):
+    if entry != "object":
+        assert re.search(r"sites\[0\].*paved.storage_drain_params", str(sparse_configuration_error))
 
 
 def test_omitted_block_stays_missing_through_yaml_and_dataframe(data, tmp_path):
@@ -572,19 +525,14 @@ def test_omitted_block_stays_missing_through_yaml_and_dataframe(data, tmp_path):
 
 @pytest.mark.parametrize("equation", [1, 2, 3])
 @pytest.mark.parametrize("field_index", [2, 3])
-def test_dataframe_missing_coefficient_cannot_become_zero(
-    _drainage_state_by_eq, equation, field_index
-):
+def test_dataframe_missing_coefficient_cannot_become_zero(_drainage_state_by_eq, equation, field_index):
     from supy._run_rust import _grid_config_jsons
 
     state = _drainage_state_by_eq[equation].copy()
     state.loc[1, ("storedrainprm", f"({field_index}, 0)")] = float("nan")
     cfg = SUEWSConfig.from_df_state(state)
     field = f"drain_coef_{field_index - 1}"
-    assert (
-        getattr(cfg.sites[0].properties.land_cover.paved.storage_drain_params, field)
-        is None
-    )
+    assert getattr(cfg.sites[0].properties.land_cover.paved.storage_drain_params, field) is None
     for handoff in (
         config_to_engine_yaml,
         _grid_config_jsons,
@@ -605,19 +553,15 @@ def test_drainage_and_existing_errors_share_annotated_diagnostics(data, tmp_path
     message = str(error.value)
     assert "bldgh" in message
     assert "paved.storage_drain_params.drain_coef_1" in message
-    assert message.index("bldgh") < message.index(
-        "paved.storage_drain_params.drain_coef_1"
-    )
+    assert message.index("bldgh") < message.index("paved.storage_drain_params.drain_coef_1")
     annotated = source.with_name("invalid_annotated.yml").read_text(encoding="utf-8")
     assert "bldgh:" in annotated
     assert "drain_coef_1:" in annotated
 
 
-@pytest.mark.parametrize("defect", ["null", "zero_depth"])
-@pytest.mark.parametrize("handoff", ["yaml", "json", "dataframe", "update", "run"])
-def test_master_safety_checks_survive_drainage_integration(
-    sample_config_loaded, short_forcing, defect, handoff
-):
+@pytest.fixture
+def drainage_safety_error(sample_config_loaded, short_forcing, defect, handoff):
+    """Exercise one rejection scenario with private mutable state."""
     from supy._run_rust import _grid_config_jsons
     from supy.data_model.core.hydro import StorageDrainParams
 
@@ -643,7 +587,7 @@ def test_master_safety_checks_survive_drainage_integration(
         assert paved.soil_store_capacity.value > 0
         paved.soil_depth.value = 0.0
         message = "soil_depth"
-    with pytest.raises(ValueError, match=message):
+    with pytest.raises(ValueError, match=message) as error:
         if handoff == "yaml":
             config_to_engine_yaml(cfg)
         elif handoff == "json":
@@ -654,6 +598,14 @@ def test_master_safety_checks_survive_drainage_integration(
             sim.update_config(cfg, auto_load_forcing=False)
         else:
             sim.run()
+    return error.value, message
+
+
+@pytest.mark.parametrize("defect", ["null", "zero_depth"])
+@pytest.mark.parametrize("handoff", ["yaml", "json", "dataframe", "update", "run"])
+def test_master_safety_checks_survive_drainage_integration(drainage_safety_error):
+    error, message = drainage_safety_error
+    assert re.search(message, str(error))
 
 
 @pytest.mark.parametrize("unused", ["omitted", "null", "wrapped_null"])
@@ -690,9 +642,7 @@ def test_valid_water_distribution_edits_preserve_drainage_values(data, unused):
         {"drain_coef_1": {"value": None, "ref": {"desc": "survey"}}},
     ],
 )
-def test_empty_drainage_remains_partial_without_inventing_values(
-    data, provided, tmp_path
-):
+def test_empty_drainage_remains_partial_without_inventing_values(data, provided, tmp_path):
     from supy._run_rust import _grid_config_jsons
 
     paved = data["sites"][0]["properties"]["land_cover"]["paved"]
@@ -799,9 +749,7 @@ def test_water_dev12_radiation_dev13_continuation_dev14_and_drainage_dev15_are_s
     assert "drain_coef_1" not in storage(missing_dev14)
     assert "dt_since_start" not in missing_dev14["sites"][0]["initial_states"]
     for earlier in (data, missing_dev12, missing_dev13, missing_dev14):
-        with pytest.raises(
-            YamlUpgradeError, match=r"schema 2026\.6\.dev15.*drain_coef_1"
-        ):
+        with pytest.raises(YamlUpgradeError, match=r"schema 2026\.6\.dev15.*drain_coef_1"):
             migrator.migrate(earlier, to_version="2026.6.dev15")
 
     data["sites"][0]["initial_states"]["qn_surfs"] = [1.0] + [0.0] * 6
@@ -811,17 +759,13 @@ def test_water_dev12_radiation_dev13_continuation_dev14_and_drainage_dev15_are_s
 
     paved["waterdist"]["to_soilstore"] = 0.5
     for target in ("2026.6.dev12", "2026.6.dev13", "2026.6.dev14", "2026.6.dev15"):
-        with pytest.raises(
-            YamlUpgradeError, match=r"schema 2026\.6\.dev12.*waterdist\.to_soilstore"
-        ):
+        with pytest.raises(YamlUpgradeError, match=r"schema 2026\.6\.dev12.*waterdist\.to_soilstore"):
             migrator.migrate(data, to_version=target)
 
 
 @pytest.mark.parametrize("command", ["schema", "convert"])
 @pytest.mark.parametrize("missing", [False, True])
-def test_public_commands_compose_water_radiation_then_drainage(
-    data, tmp_path, command, missing
-):
+def test_public_commands_compose_water_radiation_then_drainage(data, tmp_path, command, missing):
     from click.testing import CliRunner
 
     from supy.cmd.suews_cli import cli

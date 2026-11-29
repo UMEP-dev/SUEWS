@@ -108,21 +108,15 @@ def rust_engine_context(sample_config_loaded: SUEWSConfig, sample_frames):
     rust_module = _check_rust_available()
     forcing_block = _prepare_forcing_block(
         short_forcing.copy(),
-        soil_moisture_method=int(
-            sample_config_loaded.model.physics.soil_moisture.value.value
-        ),
+        soil_moisture_method=int(sample_config_loaded.model.physics.soil_moisture.value.value),
     )
     return rust_module, forcing_block, len(short_forcing)
 
 
-def _sim_from_sample(
-    sample_config_loaded: SUEWSConfig, short_forcing
-) -> SUEWSSimulation:
+def _sim_from_sample(sample_config_loaded: SUEWSConfig, short_forcing) -> SUEWSSimulation:
     """Build a fresh ``SUEWSSimulation`` from cached sample config and two-step forcing."""
     sim = SUEWSSimulation()
-    sim.update_config(
-        sample_config_loaded.model_copy(deep=True), auto_load_forcing=False
-    )
+    sim.update_config(sample_config_loaded.model_copy(deep=True), auto_load_forcing=False)
     sim.update_forcing(short_forcing.copy())
     return sim
 
@@ -261,9 +255,7 @@ def test_legacy_laimax_key_zero_rejected_with_canonical_path(
     surface: str,
 ) -> None:
     """Legacy fused ``laimax: 0`` on an active vegetated surface fails cleanly."""
-    data = _with_veg_lai_max(
-        sample_dict, surface, {"value": 0.0}, active=True, legacy_key=True
-    )
+    data = _with_veg_lai_max(sample_dict, surface, {"value": 0.0}, active=True, legacy_key=True)
     yaml_path = _write_yaml(data, tmp_path / f"legacy_{surface}.yml")
 
     with warnings.catch_warnings():
@@ -287,9 +279,7 @@ def test_inactive_vegetated_surface_allows_zero_lai_max(
     engine_yaml = config_to_engine_yaml(cfg)
 
     veg_idx = VEG_SURFACES.index(surface)
-    assert float(df_state.iloc[0]["sfr_surf", f"({veg_idx + 2},)"]) == pytest.approx(
-        0.0
-    )
+    assert float(df_state.iloc[0]["sfr_surf", f"({veg_idx + 2},)"]) == pytest.approx(0.0)
     assert float(df_state.iloc[0]["laimax", f"({veg_idx},)"]) == pytest.approx(0.0)
     assert engine_yaml
 
@@ -311,9 +301,7 @@ def test_active_vegetated_surface_accepts_small_positive_lai_max(
     df_state = cfg.to_df_state()
 
     veg_idx = VEG_SURFACES.index(surface)
-    assert float(df_state.iloc[0]["laimax", f"({veg_idx},)"]) == pytest.approx(
-        small_val
-    )
+    assert float(df_state.iloc[0]["laimax", f"({veg_idx},)"]) == pytest.approx(small_val)
 
 
 def test_inactive_omitted_lai_max_keeps_df_default_fallback(
@@ -327,17 +315,12 @@ def test_inactive_omitted_lai_max_keeps_df_default_fallback(
 
     cfg = SUEWSConfig.from_dict(data)
     df_state = cfg.to_df_state()
-    assert float(df_state.iloc[0]["laimax", "(2,)"]) == pytest.approx(
-        float(LAIParams.LAIMAX_DF_DEFAULT)
-    )
+    assert float(df_state.iloc[0]["laimax", "(2,)"]) == pytest.approx(float(LAIParams.LAIMAX_DF_DEFAULT))
 
 
-@pytest.mark.parametrize("surface", VEG_SURFACES)
-def test_post_construction_mutation_rejected_at_all_engine_handoffs(
-    sample_dict: dict[str, Any],
-    sample_frames,
-    surface: str,
-) -> None:
+@pytest.fixture
+def mutated_lai_errors(sample_dict, sample_frames, surface):
+    """Exercise one rejection scenario with private mutable state."""
     """In-place mutation to ``lai_max <= 0`` or activating a zero-``lai_max`` surface fails."""
     sample_state, short_forcing = sample_frames
 
@@ -370,9 +353,7 @@ def test_post_construction_mutation_rejected_at_all_engine_handoffs(
     _assert_active_lai_max_error(str(exc_update.value), surface)
 
     # Case 2: inactive surface with lai_max = 0.0 activated after construction
-    inactive_data = _with_veg_lai_max(
-        sample_dict, surface, {"value": 0.0}, active=False
-    )
+    inactive_data = _with_veg_lai_max(sample_dict, surface, {"value": 0.0}, active=False)
     cfg_inactive = SUEWSConfig.from_dict(inactive_data)
     sim_mut = SUEWSSimulation()
     sim_mut.update_config(cfg_inactive, auto_load_forcing=False)
@@ -383,7 +364,6 @@ def test_post_construction_mutation_rejected_at_all_engine_handoffs(
 
     with pytest.raises(ValueError) as exc_run:
         sim_mut.run()
-    _assert_active_lai_max_error(str(exc_run.value), surface)
 
     # Case 3: legacy from_state path with laimax = 0 on an active surface
     df_state = sample_state.copy()
@@ -398,7 +378,37 @@ def test_post_construction_mutation_rejected_at_all_engine_handoffs(
 
     with pytest.raises(ValueError) as exc_state:
         sim_from_state.run()
-    _assert_active_lai_max_error(str(exc_state.value), surface)
+    return exc_run.value, exc_state.value
+
+
+@pytest.mark.parametrize("surface", VEG_SURFACES)
+def test_post_construction_mutation_rejected_at_all_engine_handoffs(mutated_lai_errors, surface):
+    for error in mutated_lai_errors:
+        _assert_active_lai_max_error(str(error), surface)
+
+
+@pytest.fixture
+def malformed_lai_error(sample_config_loaded, sample_frames, bad_live_value):
+    """Exercise one rejection scenario with private mutable state."""
+    """Live boolean or malformed ``lai_max`` assignments fail at every engine handoff."""
+    _, short_forcing = sample_frames
+    cfg = sample_config_loaded.model_copy(deep=True)
+    cfg.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
+
+    with pytest.raises(ValueError) as exc_handoff:
+        cfg.validate_for_engine()
+    _assert_active_lai_max_error(str(exc_handoff.value), "grass")
+
+    sim_upd = SUEWSSimulation()
+    with pytest.raises(ValueError) as exc_update:
+        sim_upd.update_config(cfg, auto_load_forcing=False)
+    _assert_active_lai_max_error(str(exc_update.value), "grass")
+
+    sim_run = _sim_from_sample(sample_config_loaded, short_forcing)
+    sim_run.config.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
+    with pytest.raises(ValueError) as exc_run:
+        sim_run.run()
+    return exc_run.value
 
 
 @pytest.mark.parametrize(
@@ -424,30 +434,8 @@ def test_post_construction_mutation_rejected_at_all_engine_handoffs(
         "ref-str-bad",
     ],
 )
-def test_boolean_and_malformed_live_lai_max_rejected_at_handoffs(
-    sample_config_loaded: SUEWSConfig,
-    sample_frames,
-    bad_live_value: Any,
-) -> None:
-    """Live boolean or malformed ``lai_max`` assignments fail at every engine handoff."""
-    _, short_forcing = sample_frames
-    cfg = sample_config_loaded.model_copy(deep=True)
-    cfg.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
-
-    with pytest.raises(ValueError) as exc_handoff:
-        cfg.validate_for_engine()
-    _assert_active_lai_max_error(str(exc_handoff.value), "grass")
-
-    sim_upd = SUEWSSimulation()
-    with pytest.raises(ValueError) as exc_update:
-        sim_upd.update_config(cfg, auto_load_forcing=False)
-    _assert_active_lai_max_error(str(exc_update.value), "grass")
-
-    sim_run = _sim_from_sample(sample_config_loaded, short_forcing)
-    sim_run.config.sites[0].properties.land_cover.grass.lai.lai_max = bad_live_value
-    with pytest.raises(ValueError) as exc_run:
-        sim_run.run()
-    _assert_active_lai_max_error(str(exc_run.value), "grass")
+def test_boolean_and_malformed_live_lai_max_rejected_at_handoffs(malformed_lai_error):
+    _assert_active_lai_max_error(str(malformed_lai_error), "grass")
 
 
 def test_boolean_legacy_laimax_rejected_on_load_and_dict_lai(
@@ -456,9 +444,7 @@ def test_boolean_legacy_laimax_rejected_on_load_and_dict_lai(
     tmp_path: Path,
 ) -> None:
     """Boolean values on legacy ``laimax`` fail on load and on dict-backed live ``lai``."""
-    data = _with_veg_lai_max(
-        sample_dict, "grass", {"value": False}, active=True, legacy_key=True
-    )
+    data = _with_veg_lai_max(sample_dict, "grass", {"value": False}, active=True, legacy_key=True)
     yaml_path = _write_yaml(data, tmp_path / "bool_legacy_laimax.yml")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", (DeprecationWarning, FutureWarning))
@@ -482,8 +468,7 @@ def test_cli_validate_and_phase_c_reject_active_zero_lai_max_and_accept_inactive
 
     issues = collect_phase_c_issues(str(bad_path))
     assert any(
-        "properties.land_cover.grass.lai.lai_max" in issue.message
-        and "must be positive (> 0)" in issue.message
+        "properties.land_cover.grass.lai.lai_max" in issue.message and "must be positive (> 0)" in issue.message
         for issue in issues
     ), issues
 

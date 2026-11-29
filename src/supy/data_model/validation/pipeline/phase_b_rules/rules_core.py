@@ -303,8 +303,26 @@ _MANDATORY_ACCOUNTED_CONFIG_RULES: frozenset[str] = frozenset({
 })
 
 
+def _snapshot_required_config_rules() -> tuple[frozenset[str], frozenset[str]]:
+    """Return ``(required_completed, required_accounted)`` rule IDs for ``config_runnable``."""
+    required_completed = set(_MANDATORY_COMPLETED_CONFIG_RULES)
+    required_accounted = set(_MANDATORY_ACCOUNTED_CONFIG_RULES)
+    for rid in RulesRegistry.rules:
+        meta = RulesRegistry.get_metadata(rid)
+        if meta.phase != "B" or meta.level != "config_runnable":
+            continue
+        if meta.when is None:
+            required_completed.add(rid)
+        else:
+            required_accounted.add(rid)
+    return frozenset(required_completed), frozenset(required_accounted)
+
+
 def _has_full_config_completion_evidence(
     rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
+    *,
+    required_completed: frozenset[str] | None = None,
+    required_accounted: frozenset[str] | None = None,
 ) -> bool:
     """Return True when evaluations account for all mandatory ``config_runnable`` rules.
 
@@ -330,16 +348,12 @@ def _has_full_config_completion_evidence(
     if not statuses:
         return False
 
-    required_completed = set(_MANDATORY_COMPLETED_CONFIG_RULES)
-    required_accounted = set(_MANDATORY_ACCOUNTED_CONFIG_RULES)
-    for rid in RulesRegistry.rules:
-        meta = RulesRegistry.get_metadata(rid)
-        if meta.phase != "B" or meta.level != "config_runnable":
-            continue
-        if meta.when is None:
-            required_completed.add(rid)
-        else:
-            required_accounted.add(rid)
+    if required_completed is None or required_accounted is None:
+        snap_completed, snap_accounted = _snapshot_required_config_rules()
+        if required_completed is None:
+            required_completed = snap_completed
+        if required_accounted is None:
+            required_accounted = snap_accounted
 
     for rid in required_completed:
         if "completed" not in statuses.get(rid, ()):
@@ -1418,9 +1432,27 @@ class RulesRegistry:
             rule_outputs: list[ValidationResult] = []
             rule_blocks_profile = meta.blocks(active_profile)
             try:
-                for result in rule_fn(context):
-                    if result.rule_id is None:
-                        result.rule_id = rule_id
+                for raw_result in rule_fn(context):
+                    result = ValidationResult(
+                        status=raw_result.status,
+                        category=raw_result.category,
+                        parameter=raw_result.parameter,
+                        site_index=raw_result.site_index,
+                        site_gridid=raw_result.site_gridid,
+                        message=raw_result.message,
+                        suggested_value=thaw_copy(raw_result.suggested_value),
+                        applied_fix=raw_result.applied_fix,
+                        code=raw_result.code,
+                        severity=raw_result.severity,
+                        path=raw_result.path,
+                        source=raw_result.source,
+                        verdict=raw_result.verdict,
+                        rule_id=(
+                            raw_result.rule_id
+                            if raw_result.rule_id is not None
+                            else rule_id
+                        ),
+                    )
                     # Canonical blocking policy controls actual blocking across
                     # records, issues, and reports (Decision 37): an ERROR or
                     # needs_input verdict emitted by a rule whose blocking_class

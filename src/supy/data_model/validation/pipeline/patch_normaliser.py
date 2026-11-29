@@ -1357,6 +1357,47 @@ class PatchConflictError(ValueError):
         super().__init__(f"Conflicting configuration patches detected: {details}")
 
 
+def _is_preserved_ref_descendant(
+    nullify_tokens: tuple[PathToken, ...],
+    descendant_tokens: tuple[PathToken, ...],
+    target_data: Mapping[str, Any] | None,
+) -> bool:
+    """Return True when *descendant_tokens* lies inside a ``"ref"`` metadata subtree.
+
+    :func:`nullify_tree_in_place` never mutates ``"ref"`` metadata blocks (on
+    plain mappings, ``RefValue`` wrappers, or ref-only placeholders) at any
+    depth, provided no intermediate container before ``"ref"`` is a non-null
+    scalar that nullification itself would turn into ``None``.
+    """
+    rel_tokens = descendant_tokens[len(nullify_tokens) :]
+    cur: Any = (
+        read_raw_tokens(target_data, nullify_tokens, default=_MISSING)
+        if target_data is not None
+        else _MISSING
+    )
+    for tok in rel_tokens:
+        if not _is_list_index_token(tok):
+            key = _mapping_key_from_token(tok)
+            if type(key) is str and key == "ref":
+                return target_data is None or isinstance(cur, Mapping) or cur is None
+        if target_data is None:
+            continue
+        if _is_list_index_token(tok):
+            assert isinstance(tok, int)
+            if isinstance(cur, (list, tuple)) and 0 <= tok < len(cur):
+                cur = cur[tok]
+            else:
+                return False
+        elif isinstance(cur, Mapping):
+            raw_key = _mapping_key_from_token(tok)
+            cur = cur[raw_key] if raw_key in cur else None
+        elif cur is None:
+            cur = None
+        else:
+            return False
+    return False
+
+
 def _nullify_skips_descendant(
     nullify_patch: ConfigPatch,
     nullify_tokens: tuple[PathToken, ...],
@@ -1364,19 +1405,22 @@ def _nullify_skips_descendant(
     *,
     target_data: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Return True when *nullify_patch*'s ``skip_keys`` excludes *descendant_tokens*.
+    """Return True when *nullify_patch* leaves *descendant_tokens* untouched.
 
-    Mirrors :func:`nullify_tree_in_place` RefValue handling: ``is_ref_wrapper``
-    mappings unwrap ``"value"`` before consulting ``skip_keys``, so
-    ``skip_keys`` never protects ``"value"`` on a RefValue wrapper (or on an
-    empty / ref-only mapping that a ``"value"`` write would turn into a RefValue
-    wrapper, or when *target_data* is unavailable to rule out a RefValue
-    wrapper).
+    Mirrors :func:`nullify_tree_in_place` semantics:
+    - ``"ref"`` metadata subtrees are always preserved at every depth.
+    - ``is_ref_wrapper`` mappings unwrap ``"value"`` before consulting
+      ``skip_keys``, so ``skip_keys`` never protects ``"value"`` on a RefValue
+      wrapper (or on an empty / ref-only mapping that a ``"value"`` write would
+      turn into a RefValue wrapper, or when *target_data* is unavailable to
+      rule out a RefValue wrapper).
     """
-    if not nullify_patch.skip_keys or len(descendant_tokens) <= len(nullify_tokens):
+    if len(descendant_tokens) <= len(nullify_tokens):
         return False
+    if _is_preserved_ref_descendant(nullify_tokens, descendant_tokens, target_data):
+        return True
     first_rel = descendant_tokens[len(nullify_tokens)]
-    if _is_list_index_token(first_rel):
+    if not nullify_patch.skip_keys or _is_list_index_token(first_rel):
         return False
     rel_key = _mapping_key_from_token(first_rel)
     if not any(
@@ -1390,11 +1434,11 @@ def _nullify_skips_descendant(
         return not is_value_key
 
     target_node = read_raw_tokens(target_data, nullify_tokens, default=_MISSING)
-    if not isinstance(target_node, Mapping):
-        return False
-    if is_ref_wrapper(target_node):
-        return type(rel_key) is str and rel_key == "ref"
-    return not (is_value_key and set(target_node) <= {"value", "ref"})
+    return (
+        isinstance(target_node, Mapping)
+        and not is_ref_wrapper(target_node)
+        and not (is_value_key and set(target_node) <= {"value", "ref"})
+    )
 
 
 def _pair_conflict_reason(

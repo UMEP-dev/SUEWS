@@ -200,6 +200,25 @@ class ValidationReport:
     _render_mode: str = field(default="public", repr=False, compare=False)
     _render_science_fixes: str = field(default="suggest", repr=False, compare=False)
     _run_ready_checked: bool = field(default=False, repr=False, compare=False)
+    _required_completed_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+    _required_accounted_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if (
+            self._required_completed_rules is None
+            or self._required_accounted_rules is None
+        ):
+            from .phase_b_rules.rules_core import _snapshot_required_config_rules
+
+            snap_completed, snap_accounted = _snapshot_required_config_rules()
+            if self._required_completed_rules is None:
+                self._required_completed_rules = snap_completed
+            if self._required_accounted_rules is None:
+                self._required_accounted_rules = snap_accounted
 
     @property
     def rule_evaluations(self) -> list[dict[str, Any]]:
@@ -242,7 +261,11 @@ class ValidationReport:
         rule_evals = self.rule_evaluations
         config_checked = {"A", "B", "C"}.issubset(
             phases_ran
-        ) and _has_full_config_completion_evidence(rule_evals)
+        ) and _has_full_config_completion_evidence(
+            rule_evals,
+            required_completed=self._required_completed_rules,
+            required_accounted=self._required_accounted_rules,
+        )
         return compute_config_verdict(
             parse_failed=parse_failed,
             rule_evaluations=rule_evals,

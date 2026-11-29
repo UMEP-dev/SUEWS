@@ -2677,11 +2677,16 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """When a post-fix rule blocks or crashes after fixes run, both in-memory and staged paths roll back and emit zero APPLIED_FIX entries."""
+    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        unwrap_entry,
+    )
+
+    observed_values: list[object] = []
 
     def _post_fix_blocker(ctx: ValidationContext) -> list[ValidationResult]:
         paved = ctx.yaml_data["sites"][0]["initial_states"]["paved"]
-        val = paved.get("soilstore")
-        unwrapped = val.get("value") if isinstance(val, dict) else val
+        unwrapped = unwrap_entry(paved.get("soilstore"))
+        observed_values.append(unwrapped)
         if unwrapped is not None:
             return [
                 ValidationResult(
@@ -2707,12 +2712,19 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
     cfg["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
     cfg_path = _write_yaml(tmp_path / "post_fix_rollback.yml", cfg)
 
+    observed_values.clear()
     rep_mem = validate_config(
         cfg_path, pipeline="B", mode="public", forcing="off", science_fixes="apply"
     )
+    assert observed_values[0] is None
+    assert any(
+        isinstance(v, (int, float)) and not isinstance(v, bool)
+        for v in observed_values[1:]
+    ), observed_values
     assert not rep_mem.is_valid
     assert rep_mem.applied_fixes == []
 
+    observed_values.clear()
     rep_staged = validate_config(
         cfg_path,
         pipeline="B",
@@ -2721,6 +2733,11 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
         science_fixes="apply",
         write_outputs=True,
     )
+    assert observed_values[0] is None
+    assert any(
+        isinstance(v, (int, float)) and not isinstance(v, bool)
+        for v in observed_values[1:]
+    ), observed_values
     assert not rep_staged.is_valid
     assert rep_staged.applied_fixes == []
     assert not (tmp_path / "updated_post_fix_rollback.yml").exists()
@@ -3061,3 +3078,152 @@ def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_
     assert "veg_albedo" in recheck_graph["custom_init_writer"]
     assert "vertical_layer_dimensions" in recheck_graph["custom_init_writer"]
     assert "custom_site1_reader" not in recheck_graph["custom_indexed_writer"]
+
+
+def test_run_validation_does_not_mutate_retained_rule_results_across_profiles(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Dev profile downgrade copies rule-owned ValidationResult objects so a subsequent public run still blocks."""
+    retained = ValidationResult(
+        status="ERROR",
+        category="MODEL_OPTIONS",
+        parameter="model.physics.stebbs",
+        message="retained experimental feature error",
+        verdict="needs_input",
+    )
+    exp_meta = RuleMetadata(
+        rule_id="retained_exp_rule",
+        phase="B",
+        blocking_class="experimental_feature",
+        fix="none",
+    )
+
+    def _rule(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [retained]
+
+    monkeypatch.setitem(RulesRegistry.rules, "retained_exp_rule", _rule)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "retained_exp_rule", exp_meta)
+
+    sample = _load_sample_dict()
+    dev_rep = validate_config(
+        sample, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+    )
+    assert dev_rep.is_valid
+    assert retained.status == "ERROR"
+    assert retained.severity == "ERROR"
+    assert retained.verdict == "needs_input"
+    assert retained.rule_id is None
+
+    pub_rep = validate_config(
+        sample, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not pub_rep.is_valid
+    assert pub_rep.verdict == "cannot_run"
+    pub_rec = next(
+        item
+        for item in pub_rep.rule_evaluations
+        if item["rule_id"] == "retained_exp_rule"
+    )
+    assert pub_rec["blocks"] is True
+    assert pub_rec["verdict"] == "needs_input"
+
+
+def test_completed_report_verdict_is_stable_across_subsequent_registry_changes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A completed ABC report keeps its config_runnable verdict even if another Phase B rule is registered later."""
+    rep = validate_config(
+        _load_sample_dict(),
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert rep.is_valid
+    assert rep.verdict == "config_runnable"
+    assert rep.to_dict()["verdict"] == "config_runnable"
+
+    late_meta = RuleMetadata(
+        rule_id="late_registered_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+    )
+    monkeypatch.setitem(RulesRegistry.rules, "late_registered_rule", lambda _ctx: [])
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "late_registered_rule", late_meta)
+
+    assert rep.verdict == "config_runnable"
+    assert rep.to_dict()["verdict"] == "config_runnable"
+
+
+def test_patch_conflict_allows_preserved_ref_metadata_edits_without_skip_keys() -> None:
+    """nullify_tree preserves 'ref' metadata at every depth, so ref edits without skip_keys are compatible."""
+    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        ConfigDocument,
+    )
+
+    p_null = ConfigPatch("x", "nullify_tree")
+
+    # 1. RefValue wrapper with ref metadata: nullify_tree("x") + set("x.ref.desc", "new") commutes.
+    target_ref = {"x": {"value": 1, "ref": {"desc": "old"}}}
+    p_set_ref = ConfigPatch("x.ref.desc", "set", "new", default_wrapped=False)
+    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref) == []
+    assert detect_patch_conflicts([p_null, p_set_ref]) == []
+    out_ab = (
+        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_set_ref]).data
+    )
+    out_ba = (
+        ConfigDocument.from_dict(target_ref).apply_patches([p_set_ref, p_null]).data
+    )
+    assert out_ab == out_ba == {"x": {"value": None, "ref": {"desc": "new"}}}
+
+    # 2. Nested RefValue with ref metadata: nullify_tree("x") + set("x.a.ref.desc", "new") commutes.
+    target_nested = {"x": {"a": {"value": 1, "ref": {"desc": "old"}}}}
+    p_set_nested_ref = ConfigPatch("x.a.ref.desc", "set", "new", default_wrapped=False)
+    assert (
+        detect_patch_conflicts([p_null, p_set_nested_ref], target=target_nested) == []
+    )
+    out_nab = (
+        ConfigDocument
+        .from_dict(target_nested)
+        .apply_patches([p_null, p_set_nested_ref])
+        .data
+    )
+    out_nba = (
+        ConfigDocument
+        .from_dict(target_nested)
+        .apply_patches([p_set_nested_ref, p_null])
+        .data
+    )
+    assert out_nab == out_nba == {"x": {"a": {"value": None, "ref": {"desc": "new"}}}}
+
+    # 3. Ref-only mapping: editing ref commutes, while writing 'value' still conflicts.
+    target_ref_only = {"x": {"ref": {"desc": "old"}}}
+    assert detect_patch_conflicts([p_null, p_set_ref], target=target_ref_only) == []
+    out_ro_ab = (
+        ConfigDocument
+        .from_dict(target_ref_only)
+        .apply_patches([p_null, p_set_ref])
+        .data
+    )
+    out_ro_ba = (
+        ConfigDocument
+        .from_dict(target_ref_only)
+        .apply_patches([p_set_ref, p_null])
+        .data
+    )
+    assert out_ro_ab == out_ro_ba == {"x": {"ref": {"desc": "new"}}}
+
+    # 4. Deleting 'ref' commutes with nullify_tree("x").
+    p_del_ref = ConfigPatch("x.ref", "delete")
+    assert detect_patch_conflicts([p_null, p_del_ref], target=target_ref) == []
+    out_dab = (
+        ConfigDocument.from_dict(target_ref).apply_patches([p_null, p_del_ref]).data
+    )
+    out_dba = (
+        ConfigDocument.from_dict(target_ref).apply_patches([p_del_ref, p_null]).data
+    )
+    assert out_dab == out_dba == {"x": {"value": None}}
+
+    # 5. Non-null scalar at 'x' still conflicts with set("x.ref.desc", "new").
+    assert len(detect_patch_conflicts([p_null, p_set_ref], target={"x": 5})) == 1

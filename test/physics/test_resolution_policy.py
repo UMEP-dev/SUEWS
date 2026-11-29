@@ -378,12 +378,11 @@ def test_default_tstep_and_output_freq_policy_when_omitted_from_yaml(
     assert_saved_suews_txt_cloud(suews_txt, sim.forcing.df, tstep=300, output_step=3600)
 
 
-@pytest.mark.core
-@pytest.mark.parametrize("tstep", SUPPORTED_TSTEPS_S, ids=lambda s: f"tstep-{s}s")
-def test_supported_tstep_intervals_conserve_rain_and_close_water_balance(
-    two_day_hourly_cloud_fixture, tmp_path, tstep
-):
-    """Every hourly-divisor ``tstep`` must align forcing, conserve rain, and close water."""
+@pytest.fixture(scope="module", params=SUPPORTED_TSTEPS_S, ids=lambda s: f"tstep-{s}s")
+def supported_tstep_output(two_day_hourly_cloud_fixture, tmp_path_factory, request):
+    """Run each distinct resolution configuration once; consumers only inspect it."""
+    tstep = request.param
+    tmp_path = tmp_path_factory.mktemp("supported_tstep_output")
     # ARRANGE
     raw_yaml, forcing_2d, df_raw, raw_rain_total = two_day_hourly_cloud_fixture
     cfg_path = _write_yaml_case(
@@ -398,6 +397,15 @@ def test_supported_tstep_intervals_conserve_rain_and_close_water_balance(
     sim = SUEWSSimulation(str(cfg_path))
     output = sim.run(n_jobs=1)
 
+    return tstep, sim, output, df_raw, raw_rain_total
+
+
+@pytest.mark.core
+def test_supported_tstep_intervals_conserve_rain_and_close_water_balance(
+    supported_tstep_output,
+):
+    """Every hourly-divisor ``tstep`` must align forcing, conserve rain, and close water."""
+    tstep, sim, output, df_raw, raw_rain_total = supported_tstep_output
     # ASSERT: timestep cadence and non-interpolation when tstep == forcing interval
     expected_rows = N_DAYS * (86400 // tstep)
     expected_timestamps = pd.date_range(
@@ -505,10 +513,9 @@ def _assert_aggregated_overlap_erasure_rejected(
                 )
 
 
-@pytest.mark.core
-@pytest.mark.parametrize(
-    ("tstep", "output_freq", "expected_suffix", "expected_interval"),
-    [
+@pytest.fixture(
+    scope="module",
+    params=[
         (300, 300, "_5", "5 minutes"),
         (600, 1800, "_30", "30 minutes"),
         (1800, 3600, "_60", "1 hour"),
@@ -516,15 +523,10 @@ def _assert_aggregated_overlap_erasure_rejected(
     ],
     ids=["300-to-300", "600-to-1800", "1800-to-3600", "3600-to-3600"],
 )
-def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
-    two_day_hourly_cloud_fixture,
-    tmp_path,
-    tstep,
-    output_freq,
-    expected_suffix,
-    expected_interval,
-):
-    """Explicit ``output.freq`` writes the configured file cadence and conserves rainfall."""
+def configured_cadence_output(two_day_hourly_cloud_fixture, tmp_path_factory, request):
+    """Run each distinct resolution configuration once; consumers only inspect it."""
+    tstep, output_freq, expected_suffix, expected_interval = request.param
+    tmp_path = tmp_path_factory.mktemp("configured_cadence_output")
     # ARRANGE
     raw_yaml, forcing_2d, _, raw_rain_total = two_day_hourly_cloud_fixture
     cfg_path = _write_yaml_case(
@@ -538,6 +540,33 @@ def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
     # ACT
     sim = SUEWSSimulation(str(cfg_path))
     output = sim.run(n_jobs=1)
+    return (
+        tstep,
+        output_freq,
+        expected_suffix,
+        expected_interval,
+        sim,
+        output,
+        forcing_2d,
+        raw_rain_total,
+    )
+
+
+@pytest.mark.core
+def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
+    configured_cadence_output, tmp_path
+):
+    """Explicit ``output.freq`` writes the configured file cadence and conserves rainfall."""
+    (
+        tstep,
+        output_freq,
+        expected_suffix,
+        expected_interval,
+        sim,
+        output,
+        forcing_2d,
+        raw_rain_total,
+    ) = configured_cadence_output
     native_grid = output.df.loc[1]
     aggregated_grid = output.resample(freq=f"{output_freq}s").df.loc[1]
     assert_forcing_cloud(
@@ -568,10 +597,9 @@ def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
             output_freq=output_freq,
         )
     out_dir = tmp_path / f"out_{tstep}_{output_freq}"
-    saved_paths = sim.save(out_dir)
+    suews_txt = _saved_suews_txt_path(sim.save(out_dir), expected_suffix)
 
     # ASSERT
-    suews_txt = _saved_suews_txt_path(saved_paths, expected_suffix)
 
     units_meta = json.loads(
         (out_dir / f"{suews_txt.name}.units.json").read_text(encoding="utf-8")
@@ -599,10 +627,9 @@ def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
     assert saved_rain_total == pytest.approx(raw_rain_total, rel=1e-3, abs=1e-2)
 
 
-@pytest.mark.core
-@pytest.mark.parametrize(
-    ("mode", "tstep", "output_freq", "expected_suffix"),
-    [
+@pytest.fixture(
+    scope="module",
+    params=[
         ("mixed", 300, 300, "_5"),
         ("mixed", 300, 1800, "_30"),
         ("missing", 300, 1800, "_30"),
@@ -615,10 +642,10 @@ def test_output_freq_policy_writes_configured_cadence_and_conserves_rain(
         "finite-agg-300-to-1800",
     ],
 )
-def test_saved_suews_txt_cloud_equivalence_classes_from_native_forcing_file(
-    two_day_hourly_fixture, tmp_path, mode, tstep, output_freq, expected_suffix
-):
-    """Saved ``_SUEWS_<min>.txt`` preserves Fcld directly from raw native forcing files."""
+def native_cloud_output(two_day_hourly_fixture, tmp_path_factory, request):
+    """Run each distinct resolution configuration once; consumers only inspect it."""
+    mode, tstep, output_freq, expected_suffix = request.param
+    tmp_path = tmp_path_factory.mktemp("native_cloud_output")
     raw_yaml, _, base_raw, _ = two_day_hourly_fixture
     forcing_path = _write_native_5min_forcing(
         base_raw, tmp_path / f"forcing_5m_{mode}.txt", mode
@@ -634,6 +661,17 @@ def test_saved_suews_txt_cloud_equivalence_classes_from_native_forcing_file(
 
     sim = SUEWSSimulation(str(cfg_path))
     output = sim.run(n_jobs=1)
+    return mode, tstep, output_freq, expected_suffix, sim, output, raw_forcing
+
+
+@pytest.mark.core
+def test_saved_suews_txt_cloud_equivalence_classes_from_native_forcing_file(
+    native_cloud_output, tmp_path
+):
+    """Saved ``_SUEWS_<min>.txt`` preserves Fcld directly from raw native forcing files."""
+    mode, tstep, output_freq, expected_suffix, sim, output, raw_forcing = (
+        native_cloud_output
+    )
     saved_paths = sim.save(tmp_path / f"saved_{mode}_{output_freq}")
 
     np.testing.assert_allclose(

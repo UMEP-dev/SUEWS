@@ -1140,6 +1140,20 @@ def _for_call_diagnostics(tests: list[TestCost], phase: str) -> list[TestCost]:
     ]
 
 
+def _safe_exc_message(exc: Exception, max_len: int = 200) -> str:
+    """Return a bounded printable ASCII exception message without raising."""
+    try:
+        text = str(exc)
+    except Exception:
+        text = type(exc).__name__
+    text = _sanitise_diagnostic(text)
+    if not text.strip():
+        return type(exc).__name__
+    if len(text) > max_len:
+        return text[: max_len - 3] + "..."
+    return text
+
+
 def _coerce_advisory_float(
     raw: float | str | None,
     *,
@@ -1155,9 +1169,14 @@ def _coerce_advisory_float(
             return None
         advisory_errors.append(f"invalid {name} None (expected a finite number)")
         return fallback
+    if isinstance(raw, bool):
+        advisory_errors.append(
+            f"invalid {name} {_safe_repr(raw)} (expected a finite number)"
+        )
+        return fallback
     try:
         value = float(raw)
-    except (TypeError, ValueError, OverflowError):
+    except Exception:
         advisory_errors.append(
             f"invalid {name} {_safe_repr(raw)} (expected a finite number)"
         )
@@ -1182,8 +1201,16 @@ def _prepare_call_baseline(
     if baseline_tests is None:
         return None
     raw_baseline = list(baseline_tests)
-    if not all(isinstance(item, TestCost) for item in raw_baseline):
-        raise TypeError("baseline_tests entries must be TestCost instances")
+    for item in raw_baseline:
+        if not isinstance(item, TestCost):
+            raise TypeError("baseline_tests entries must be TestCost instances")
+        if not isinstance(item.node_id, str) or not item.node_id:
+            raise ValueError("baseline_tests entry missing valid node_id")
+        if not isinstance(item.outcome, str) or item.outcome not in KNOWN_OUTCOMES:
+            raise ValueError(
+                f"baseline_tests entry {item.node_id!r} has invalid outcome "
+                f"{_safe_repr(item.outcome)}"
+            )
     if restricted_to is not None:
         raw_baseline = restrict_to_files(raw_baseline, restricted_to)
     return _for_call_diagnostics(raw_baseline, phase)
@@ -1209,16 +1236,11 @@ def _populate_budget_delta(
             baseline_tests=call_raw_baseline,
             budget_seconds=safe_budget,
         )
-    except (
-        ValueError,
-        TypeError,
-        AttributeError,
-        OverflowError,
-        OSError,
-        RuntimeError,
-    ) as exc:
+    except Exception as exc:
         report.budget_delta = None
-        report.advisory_errors.append(f"PR CPU budget delta unavailable: {exc}")
+        report.advisory_errors.append(
+            f"PR CPU budget delta unavailable: {_safe_exc_message(exc)}"
+        )
 
 
 def check_costs(
@@ -1296,8 +1318,10 @@ def check_costs(
     call_raw_tests = _for_call_diagnostics(raw_tests, phase)
     try:
         report.axis_summary = summarise_axis_cpu(call_raw_tests)
-    except (ValueError, TypeError, OverflowError) as exc:
-        report.advisory_errors.append(f"axis summary unavailable: {exc}")
+    except Exception as exc:
+        report.advisory_errors.append(
+            f"axis summary unavailable: {_safe_exc_message(exc)}"
+        )
     try:
         call_measured = [
             t for t in largest_call_per_node(call_raw_tests) if t.measured
@@ -1305,9 +1329,9 @@ def check_costs(
         report.explosion_warnings = detect_parametrize_explosions(
             call_measured, threshold_seconds=safe_explosion
         )
-    except (ValueError, TypeError, OverflowError) as exc:
+    except Exception as exc:
         report.advisory_errors.append(
-            f"parametrisation explosion check unavailable: {exc}"
+            f"parametrisation explosion check unavailable: {_safe_exc_message(exc)}"
         )
     _populate_budget_delta(
         report,
@@ -1757,17 +1781,8 @@ def _load_optional_baseline_tests(
             )
             if input_err is not None:
                 return None, input_err
-    except (
-        UnsupportedMetricsSchema,
-        KeyError,
-        TypeError,
-        ValueError,
-        AttributeError,
-        OverflowError,
-        RecursionError,
-        OSError,
-    ) as exc:
-        return None, f"baseline metrics: {exc}"
+    except Exception as exc:
+        return None, f"baseline metrics: {_safe_exc_message(exc)}"
     for path in baseline_skipped:
         print(
             f"[skip] baseline {_sanitise_diagnostic(path)}: "

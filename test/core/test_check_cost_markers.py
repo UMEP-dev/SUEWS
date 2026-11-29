@@ -1709,6 +1709,55 @@ def test_malformed_baseline_envelope_and_python_baseline_generator_stay_isolated
     assert report_none.budget_delta is None
     assert any("TestCost" in err for err in report_none.advisory_errors)
 
+    # 3) Python API: baseline generator raising KeyError, str subclass whose __float__ raises
+    #    RuntimeError, and Python baseline TestCost with unknown outcome all stay isolated.
+    def _keyerror_baseline():
+        yield checker.TestCost(
+            "test/core/test_ok.py::test_fast", ("unit",), 1.0, 1.0, "b.json", axis="unit"
+        )
+        raise KeyError("cpu_seconds")
+
+    report_keyerr = checker.check_costs(
+        current,
+        baseline_tests=_keyerror_baseline(),
+        budget_warn_seconds=10.0,
+    )
+    assert report_keyerr.ok is True
+    assert report_keyerr.budget_delta is None
+    assert any("cpu_seconds" in err for err in report_keyerr.advisory_errors)
+
+    class _ExplodingFloatStr(str):
+        def __float__(self) -> float:
+            raise RuntimeError("float conversion exploded")
+
+    report_float_exc = checker.check_costs(
+        current,
+        explosion_seconds=_ExplodingFloatStr("10"),
+        budget_warn_seconds=_ExplodingFloatStr("10"),
+    )
+    assert report_float_exc.ok is True
+    assert len(report_float_exc.advisory_errors) == 2
+
+    bad_outcome_baseline = [
+        checker.TestCost(
+            "test/core/test_ok.py::test_fast",
+            ("unit",),
+            1.5,
+            1.5,
+            "b.json",
+            outcome="mystery",
+            axis="unit",
+        )
+    ]
+    report_bad_outcome = checker.check_costs(
+        current,
+        baseline_tests=bad_outcome_baseline,
+        budget_warn_seconds=10.0,
+    )
+    assert report_bad_outcome.ok is True
+    assert report_bad_outcome.budget_delta is None
+    assert any("invalid outcome" in err for err in report_bad_outcome.advisory_errors)
+
 
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]

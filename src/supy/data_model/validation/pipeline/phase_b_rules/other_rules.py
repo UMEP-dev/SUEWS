@@ -437,19 +437,13 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                 # Evaluate both explicit values and the SurfaceInitialState default (150.0 mm)
                 # when soilstore is omitted so YAML and materialised model inputs agree.
                 if surface_type != "water":
-                    cap_raw = (
-                        get_value_safe(surface_props, "soil_store_capacity")
+                    cap_entry = (
+                        surface_props.get("soil_store_capacity")
                         if "soil_store_capacity" in surface_props
-                        else get_value_safe(surface_props, "soilstorecap")
+                        else surface_props.get("soilstorecap")
                     )
-                    if (
-                        cap_raw is not None
-                        and not isinstance(cap_raw, bool)
-                        and isinstance(cap_raw, (int, float))
-                        and math.isfinite(float(cap_raw))
-                        and 0.0 < float(cap_raw) < 10.0
-                    ):
-                        cap_val = float(cap_raw)
+                    cap_val = _as_float(cap_entry)
+                    if cap_val is not None and 0.0 < cap_val < 10.0:
                         surf_state = (
                             site.initial_states.get(surface_type)
                             if isinstance(site.initial_states, Mapping)
@@ -457,27 +451,26 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                         if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
                             state_key = "soilstore"
-                            cur_raw = get_value_safe(surf_state, state_key)
+                            cur_entry = surf_state.get(state_key)
+                            cur_raw = unwrap_entry(cur_entry)
                             omitted = False
                         elif (
                             isinstance(surf_state, Mapping)
                             and "soilstore_id" in surf_state
                         ):
                             state_key = "soilstore_id"
-                            cur_raw = get_value_safe(surf_state, state_key)
+                            cur_entry = surf_state.get(state_key)
+                            cur_raw = unwrap_entry(cur_entry)
                             omitted = False
                         else:
                             state_key = "soilstore"
+                            cur_entry = 150.0
                             cur_raw = 150.0
                             omitted = True
-                        needs_repair = (
-                            cur_raw is None
-                            or (
-                                not isinstance(cur_raw, bool)
-                                and isinstance(cur_raw, (int, float))
-                                and math.isfinite(float(cur_raw))
-                                and (float(cur_raw) < 10.0 or float(cur_raw) > cap_val)
-                            )
+                        cur_val = _as_float(cur_entry)
+                        needs_repair = cur_raw is None or (
+                            cur_val is not None
+                            and (cur_val < 10.0 or cur_val > cap_val)
                         )
                         if needs_repair:
                             provenance_note = (

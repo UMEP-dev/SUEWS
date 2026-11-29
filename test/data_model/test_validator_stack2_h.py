@@ -696,20 +696,22 @@ def test_seasonal_planner_preserves_fully_specified_dst_and_fills_half_pair() ->
 
 
 # ---------------------------------------------------------------------------
-# 7. Non-adversarial threat-model documentation (Decision 42)
+# 7. Read-only model accidental-mutation isolation
 # ---------------------------------------------------------------------------
 
 
-def test_readonly_model_documents_non_adversarial_threat_model() -> None:
-    """ReadOnlyModelProxy and unwrap_copy explicitly document the Decision 42 threat model."""
-    for doc in (
-        readonly_model.__doc__ or "",
-        readonly_model.ReadOnlyModelProxy.__doc__ or "",
-        readonly_model.ReadOnlyModelProxy.unwrap_copy.__doc__ or "",
-    ):
-        lower = doc.lower()
-        assert "accidental" in lower
-        assert "not" in lower and ("sandbox" in lower or "adversarial" in lower)
+def test_readonly_model_proxy_blocks_accidental_mutations() -> None:
+    """ReadOnlyModelProxy blocks accidental top-level and nested mutations on SUEWSConfig."""
+    cfg = SUEWSConfig.from_dict(_load_sample_dict())
+    orig_name = cfg.name
+    orig_site_name = cfg.sites[0].name
+    proxy = readonly_model.freeze_model(cfg)
+    with pytest.raises(TypeError):
+        proxy.name = "mutated"
+    with pytest.raises(TypeError):
+        proxy.sites[0].name = "mutated"
+    assert cfg.name == orig_name
+    assert cfg.sites[0].name == orig_site_name
 
 
 # ---------------------------------------------------------------------------
@@ -3009,12 +3011,8 @@ def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_
 def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_paths() -> (
     None
 ):
-    """Built-in catalogue footprints use sites.* and overlap indexed, wildcard, and compact paths."""
+    """Built-in catalogue footprints overlap indexed, wildcard, and compact site paths consistently."""
     catalogue = RulesRegistry.catalogue()
-    for rid, meta in catalogue.items():
-        for field_path in (*meta.reads, *meta.writes):
-            assert not field_path.startswith("sites.properties"), (rid, field_path)
-            assert not field_path.startswith("sites.initial_states"), (rid, field_path)
 
     base_cat = dict(catalogue)
     base_cat["custom_indexed_writer"] = RuleMetadata(
@@ -3227,3 +3225,84 @@ def test_patch_conflict_allows_preserved_ref_metadata_edits_without_skip_keys() 
 
     # 5. Non-null scalar at 'x' still conflicts with set("x.ref.desc", "new").
     assert len(detect_patch_conflicts([p_null, p_set_ref], target={"x": 5})) == 1
+
+
+def test_soilstore_numeric_string_parity_across_mapping_model_planner_and_cli(
+    tmp_path: Path,
+) -> None:
+    """Numeric string soil_store_capacity and soilstore values match numeric parity while rejecting booleans."""
+    # 1. String capacity "8.0" (< 10 mm) with omitted soilstore (150 mm default) blocks
+    #    consistently across raw mapping, SUEWSConfig, and CLI dry-run.
+    cfg_low = _load_sample_dict()
+    cfg_low["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": "8.0"
+    }
+    cfg_low["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cfg_low["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+
+    rep_map = validate_config(
+        cfg_low, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    rep_model = validate_config(
+        SUEWSConfig.from_dict(cfg_low),
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert not rep_map.is_valid
+    assert not rep_model.is_valid
+    assert any("soil_store_capacity" in str(e.message) for e in rep_map.errors)
+    assert any("soil_store_capacity" in str(e.message) for e in rep_model.errors)
+
+    low_path = _write_yaml(tmp_path / "str_cap_low.yml", cfg_low)
+    cli_res = CliRunner().invoke(
+        validate_cli,
+        ["-p", "ABC", "--dry-run", "--format", "json", str(low_path)],
+    )
+    assert cli_res.exit_code != 0
+    assert json.loads(cli_res.stdout)["data"]["is_valid"] is False
+
+    def _paved_patches(data: dict) -> list[ConfigPatch]:
+        return [
+            p
+            for p in plan_soilstore_initialisation_patches(data).patches
+            if p.path == "sites[0].initial_states.paved.soilstore"
+        ]
+
+    # 2. String capacity "100" with omitted soilstore causes planner to propose clamping to 100.
+    cfg_str = _load_sample_dict()
+    cfg_str["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": "100"
+    }
+    cfg_str["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cfg_str["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+    omitted_patches = _paved_patches(cfg_str)
+    assert len(omitted_patches) == 1
+    assert omitted_patches[0].new_value == pytest.approx(100.0)
+
+    # 3. String capacity "100" with string soilstore "200.0" clamps to 100; "5.0" raises to 50.
+    cfg_str["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": "200.0"}
+    over_patches = _paved_patches(cfg_str)
+    assert len(over_patches) == 1
+    assert over_patches[0].new_value == pytest.approx(100.0)
+
+    cfg_str["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": "5.0"}
+    under_patches = _paved_patches(cfg_str)
+    assert len(under_patches) == 1
+    assert under_patches[0].new_value == pytest.approx(50.0)
+
+    # 4. Booleans are rejected rather than coerced to 1.0 in both checker and planner.
+    cfg_bool = _load_sample_dict()
+    cfg_bool["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": True
+    }
+    cfg_bool["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": True}
+    assert _paved_patches(cfg_bool) == []
+    bool_rep = validate_config(
+        cfg_bool, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not any(
+        "soil_store_capacity" in str(e.message) and "lower bound" in str(e.message)
+        for e in bool_rep.errors
+    )

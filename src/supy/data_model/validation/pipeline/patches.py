@@ -36,6 +36,7 @@ from ..rules.hard_invariants import (
     check_land_cover_fraction_sum,
     coerce_land_cover_fraction,
 )
+from ..rules.typed_view import as_float
 from .document import (
     ConfigDocument,
     ConfigPatch,
@@ -1620,18 +1621,11 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                 had_original = False
                 cur_raw = DEFAULT_SOILSTORE_MM
             if "soil_store_capacity" in surf_props:
-                cap_raw = get_ref_or_bare(surf_props, "soil_store_capacity")
+                cap = as_float(surf_props.get("soil_store_capacity"))
             else:
-                cap_raw = get_ref_or_bare(surf_props, "soilstorecap")
-            if (
-                cap_raw is None
-                or isinstance(cap_raw, bool)
-                or not isinstance(cap_raw, (int, float))
-                or not math.isfinite(float(cap_raw))
-                or float(cap_raw) < SOILSTORE_MIN_MM
-            ):
+                cap = as_float(surf_props.get("soilstorecap"))
+            if cap is None or cap < SOILSTORE_MIN_MM:
                 continue
-            cap = float(cap_raw)
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)
             if not had_original:
                 if DEFAULT_SOILSTORE_MM > cap:
@@ -1649,12 +1643,10 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     f"Initialise null {state_key} on {surface_type} to "
                     f"{target_val:g} mm (within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
                 )
-            elif (
-                not isinstance(cur_raw, bool)
-                and isinstance(cur_raw, (int, float))
-                and math.isfinite(float(cur_raw))
-            ):
-                cur_f = float(cur_raw)
+            else:
+                cur_f = as_float(cur_raw)
+                if cur_f is None:
+                    continue
                 if cur_f < SOILSTORE_MIN_MM:
                     target_val = init_val
                     reason = (
@@ -1670,8 +1662,6 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     )
                 else:
                     continue
-            else:
-                continue
 
             plan.patches.append(
                 ConfigPatch(

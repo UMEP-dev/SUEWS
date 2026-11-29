@@ -87,31 +87,22 @@ def check_archetype_radiation_properties(archetype_data, facet):
     level="config_runnable",
 )
 def check_archetype_properties(context):
-    """
-    Checks the properties of building archetypes for each site when the Stebbs method is enabled.
+    """Validate the radiation properties of the building archetype.
 
-    This rule is registered under the name "archetype_properties" and is intended to validate
-    the presence and correctness of radiation-related properties for building archetypes
-    (specifically for "Wall" and "Roof" facets) in the provided YAML data context.
+    Applies when STEBBS is enabled in its default mode. For the wall and the
+    roof of each site's ``building_archetype``, the external reflectivity,
+    absorptivity and transmissivity must sum to 1.
 
     Parameters
     ----------
-    context : object
-        An object containing the YAML data to be validated. It is expected to have a `yaml_data`
-        attribute, which is a dictionary representing the configuration.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    list
-        A list of result objects from `check_archetype_radiation_properties` for each site and facet
-        that requires validation. Each result object may have additional attributes set, such as
-        `site_index` and `site_gridid`.
-
-    Notes
-    -----
-    - The rule only applies if the "stebbs_method" in the physics model is set to 1.
-    - For each site, the function checks the "Wall" and "Roof" facets of the building archetype properties.
-    - If a validation result is found, it is annotated with the site's index and grid ID before being added to the results list.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -145,7 +136,24 @@ def check_archetype_properties(context):
     level="config_runnable",
 )
 def check_occupants_metabolism(context):
-    """Check for inconsistency between the number of occupants and metabolism profile."""
+    """Check that occupancy and the metabolism profile agree.
+
+    Applies when STEBBS is enabled in its default mode. When a site's
+    ``building_archetype.occupants`` is 0, every entry of
+    ``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
+    must be 0 or null; nonzero entries are errors.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -195,7 +203,24 @@ def check_occupants_metabolism(context):
     level="config_runnable",
 )
 def check_daylight_control(context):
-    """Validate the 'daylight_control' flag and related lighting parameters for each site when STEBBS is active."""
+    """Validate the STEBBS daylight-control switch.
+
+    Applies when STEBBS is enabled in its default mode. When set,
+    ``daylight_control`` must be 0 (off) or 1 (on); when it is 1,
+    ``threshold_lighting_illuminance`` must be provided. An unset switch is
+    not reported by this rule.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -252,7 +277,27 @@ def check_daylight_control(context):
     level="config_runnable",
 )
 def check_internal_shading(context):
-    """Validate internal window-shading controls when STEBBS is active."""
+    """Validate the STEBBS internal window-shading controls.
+
+    Applies when STEBBS is enabled in its default mode. When set,
+    ``internal_shading`` must be 0, 1 or 2, and the shading inputs the
+    selected mode needs (``reduction_factor_shading``,
+    ``temperature_threshold_shading`` and ``radiation_threshold_shading``)
+    must be set and within bounds, checked with the same invariant the data
+    model applies.
+    An unset mode is not reported by this rule.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -296,7 +341,23 @@ def check_internal_shading(context):
     level="config_runnable",
 )
 def check_stebbs_properties(context):
-    """Validate the 'profile_flow_hot_water' values in STEBBS properties when STEBBS is active."""
+    """Validate the STEBBS hot-water flow profile.
+
+    Applies when STEBBS is enabled in its default mode. Every entry of
+    ``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
+    must be 0 or 1.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -342,29 +403,32 @@ def check_stebbs_properties(context):
     level="config_runnable",
 )
 def validate_model_option_setpoint(context) -> List[ValidationResult]:
-    """
-    Validate setpoint temperature configuration for buildings.
+    """Validate the heating and cooling setpoint configuration.
+
+    Applies when STEBBS is enabled in its default mode. The inputs checked
+    depend on the STEBBS ``setpoint`` option.
 
     Parameters
     ----------
-    context : object
-        Validation context containing the parsed YAML data.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        List of validation results for setpoint temperature configuration.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - For `setpointmethod` 0 or 1, checks that `setpoint_temperature_heating_air` and
-      `setpoint_temperature_cooling_air` are set in each site's `building_archetype`.
-    - For `setpointmethod` 2, checks that all entries in
-      `profile_setpoint_temperature_heating_air` and `profile_setpoint_temperature_cooling_air`
-      are present (not null), that heating values are less than 30.0, and cooling
-      values are greater than 15.0 for all 144 ten-minute slices in both
-      `working_day` and `holiday` profiles.
-    - All checks are only performed if stebbsmethod == 1.
+    - With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
+      ``setpoint_temperature_cooling_air`` must be set in each site's
+      ``building_archetype``.
+    - With ``setpoint`` 2, every entry of
+      ``profile_setpoint_temperature_heating_air`` and
+      ``profile_setpoint_temperature_cooling_air`` must be set for all 144
+      ten-minute slices of the ``working_day`` and ``holiday`` profiles, with
+      heating values below 30.0 and cooling values above 15.0.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data

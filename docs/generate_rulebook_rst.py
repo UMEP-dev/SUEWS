@@ -1,0 +1,363 @@
+#!/usr/bin/env python3
+"""Render the tracked validation rulebook from the unified rule catalogue.
+
+The page lists every rule in ``RulesRegistry.catalogue()``: the catalogue-only
+entries of ``STATIC_RULE_CATALOGUE`` and the Phase B rules registered with
+``RulesRegistry.add_rule``. Each entry shows the rule's declared metadata and
+the blocking behaviour and verdict derived from it with the validator's own
+policy functions, so the page cannot drift from what the validator does.
+
+Run ``python docs/generate_rulebook_rst.py`` to rewrite the page and
+``python docs/generate_rulebook_rst.py --check`` to verify that the tracked
+copy is current.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Iterable, Mapping
+import inspect
+from pathlib import Path
+import re
+import sys
+import textwrap
+
+from supy.data_model.validation.pipeline.phase_b_rules import (
+    CANONICAL_BLOCKING_TABLE,
+    DEFAULT_RULE_ORDER,
+    RuleMetadata,
+    RulesRegistry,
+    compute_rule_verdict,
+    resolve_rule_execution_order,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+REFERENCE_PATH = PROJECT_ROOT / "docs/source/inputs/yaml/rulebook.rst"
+GENERATOR = "docs/generate_rulebook_rst.py"
+
+# Only rules shipped with SuPy belong on the page; a rule registered by a test
+# or a downstream extension must not leak into the published reference.
+_RULE_MODULE_PREFIX = "supy.data_model.validation."
+
+_PROFILES = ("public", "dev")
+
+_PHASE_TITLES = {
+    "A": "Phase A: completeness, policy and forcing",
+    "C": "Phase C: model compatibility and run readiness",
+}
+_PHASE_B_CHECKS = "Phase B: scientific checks"
+_PHASE_B_FIXES = "Phase B: scientific fixes"
+
+_BLOCKING_CLASS_MEANINGS = {
+    "invariant": "Configurations that would crash or invalidate a run.",
+    "experimental_feature": "Use of an experimental scheme.",
+    "inactive_scheme": "Parameters of a scheme that is switched off.",
+    "advisory": "Scientific guidance.",
+}
+
+_VERDICT_MEANINGS = (
+    ("auto_fix", "a unique, non-physics, non-destructive fix the validator may apply"),
+    (
+        "suggest",
+        "a unique fix that changes physics or removes values, applied only with consent",
+    ),
+    ("choose", "several possible fixes; the user chooses one"),
+    (
+        "needs_input",
+        "a blocking finding with no automatic fix; the user must edit the configuration",
+    ),
+    ("notice", "a non-blocking finding with no automatic fix"),
+    ("incomplete", "the rule could not finish; always blocks"),
+)
+
+_NUMPY_SECTION = re.compile(r"^(?P<title>[A-Z][A-Za-z ]+)\n-{3,}$", re.MULTILINE)
+_SINGLE_BACKTICK = re.compile(r"(?<![`:\w])`(?!`)([^`\n]+)`(?![`_])")
+
+
+def _heading(title: str, marker: str) -> list[str]:
+    return [title, marker * len(title), ""]
+
+
+def _label(rule_id: str) -> str:
+    return f"validation-rule-{rule_id.replace('_', '-')}"
+
+
+def _literal_list(values: Iterable[str]) -> str:
+    items = [f"``{value}``" for value in values]
+    return ", ".join(items) if items else "none"
+
+
+def _yes_no(flag: bool) -> str:
+    return "yes" if flag else "no"
+
+
+def _shipped_rule_functions() -> dict[str, Callable]:
+    return {
+        rule_id: fn
+        for rule_id, fn in RulesRegistry.rules.items()
+        if getattr(fn, "__module__", "").startswith(_RULE_MODULE_PREFIX)
+    }
+
+
+def _catalogue() -> dict[str, RuleMetadata]:
+    functions = _shipped_rule_functions()
+    return {
+        rule_id: meta
+        for rule_id, meta in RulesRegistry.catalogue().items()
+        if rule_id in functions or rule_id not in RulesRegistry.rules
+    }
+
+
+def _docstring_text(fn: Callable) -> str:
+    """Return the description and Notes sections of a NumPy docstring."""
+    doc = inspect.cleandoc(fn.__doc__ or "")
+    matches = list(_NUMPY_SECTION.finditer(doc))
+    description = doc[: matches[0].start()] if matches else doc
+    parts = [description.strip()]
+    for index, match in enumerate(matches):
+        if match.group("title") != "Notes":
+            continue
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(doc)
+        parts.append(doc[match.end() : end].strip())
+    return "\n\n".join(part for part in parts if part)
+
+
+def _description(
+    rule_id: str, meta: RuleMetadata, functions: Mapping[str, Callable]
+) -> str:
+    text = textwrap.fill(" ".join(meta.description.split()), width=79)
+    if not text and rule_id in functions:
+        text = _docstring_text(functions[rule_id])
+    if not text:
+        raise ValueError(f"rule {rule_id!r} has neither a description nor a docstring")
+    # Sphinx is configured with ``default_role = "any"`` and ``nitpicky``, so a
+    # single-backtick span would become an unresolved cross-reference.
+    return _SINGLE_BACKTICK.sub(r"``\1``", text)
+
+
+def _verdict(meta: RuleMetadata, profile: str) -> str | None:
+    return compute_rule_verdict(
+        status="completed",
+        has_issue=True,
+        fix=meta.fix,
+        physics=meta.physics,
+        destructive=meta.destructive,
+        blocks=meta.blocks(profile),
+    )
+
+
+def _per_profile(values: Mapping[str, str]) -> str:
+    if len(set(values.values())) == 1:
+        return f"{next(iter(values.values()))} (all profiles)"
+    return "; ".join(f"{value} in ``{profile}``" for profile, value in values.items())
+
+
+def _render_rule(
+    rule_id: str, meta: RuleMetadata, functions: Mapping[str, Callable]
+) -> list[str]:
+    blocks = {p: _yes_no(meta.blocks(p)) for p in _PROFILES}
+    verdicts = {p: f"``{_verdict(meta, p)}``" for p in _PROFILES}
+    # A rule without a fix reports needs_input or notice depending on whether
+    # its errors block; a fix rule's verdict follows from the fix alone.
+    verdict_label = (
+        "Verdict on an error" if meta.fix == "none" else "Verdict on a finding"
+    )
+    depends = ", ".join(f":ref:`{dep} <{_label(dep)}>`" for dep in meta.depends_on)
+    lines = [f".. _{_label(rule_id)}:", ""]
+    lines.extend(_heading(f"``{rule_id}``", "~"))
+    lines.extend(_description(rule_id, meta, functions).splitlines())
+    lines.extend([
+        "",
+        f":Category: ``{meta.category}``",
+        f":Blocking class: ``{meta.blocking_class}``",
+        f":Errors block: {_per_profile(blocks)}",
+        f":Fix: ``{meta.fix}``",
+        f":{verdict_label}: {_per_profile(verdicts)}",
+    ])
+    if meta.fix != "none":
+        lines.extend([
+            f":Changes physics: {_yes_no(meta.physics)}",
+            f":Removes values: {_yes_no(meta.destructive)}",
+            f":Needs consent: {_yes_no(meta.requires_consent())}",
+        ])
+    lines.extend([
+        f":Applies when: {meta.when_description}",
+        f":Readiness level: ``{meta.level}``",
+        f":Reads: {_literal_list(meta.reads)}",
+    ])
+    if meta.writes:
+        lines.append(f":Writes: {_literal_list(meta.writes)}")
+    lines.append(f":Runs after: {depends or 'none'}")
+    if rule_id in functions:
+        fn = functions[rule_id]
+        lines.append(f":Implementation: ``{fn.__module__}.{fn.__qualname__}``")
+    lines.append("")
+    return lines
+
+
+def _grouped(catalogue: Mapping[str, RuleMetadata]) -> list[tuple[str, list[str]]]:
+    functions = _shipped_rule_functions()
+    phase_b_checks = resolve_rule_execution_order(
+        catalogue, preferred_order=DEFAULT_RULE_ORDER, rule_ids=tuple(functions)
+    )
+    phase_b_fixes = [
+        rule_id
+        for rule_id, meta in catalogue.items()
+        if meta.phase == "B" and rule_id not in functions
+    ]
+    groups = [
+        (_PHASE_TITLES["A"], [r for r, m in catalogue.items() if m.phase == "A"]),
+        (_PHASE_B_CHECKS, list(phase_b_checks)),
+        (_PHASE_B_FIXES, phase_b_fixes),
+        (_PHASE_TITLES["C"], [r for r, m in catalogue.items() if m.phase == "C"]),
+    ]
+    placed = [rule_id for _, rule_ids in groups for rule_id in rule_ids]
+    if sorted(placed) != sorted(catalogue):
+        missing = sorted(set(catalogue) - set(placed))
+        raise ValueError(f"rules not placed in any rulebook section: {missing}")
+    return groups
+
+
+def _render_policy_tables() -> list[str]:
+    lines = [
+        ".. list-table:: Blocking classes",
+        "   :header-rows: 1",
+        "   :widths: 22 48 15 15",
+        "",
+        "   * - Class",
+        "     - Covers",
+        "     - Blocks in ``public``",
+        "     - Blocks in ``dev``",
+    ]
+    for blocking_class, by_profile in CANONICAL_BLOCKING_TABLE.items():
+        lines.extend([
+            f"   * - ``{blocking_class}``",
+            f"     - {_BLOCKING_CLASS_MEANINGS[blocking_class]}",
+            f"     - {_yes_no(by_profile['public'])}",
+            f"     - {_yes_no(by_profile['dev'])}",
+        ])
+    lines.extend(["", "Verdicts:", ""])
+    lines.extend(
+        f"- ``{verdict}``: {meaning}." for verdict, meaning in _VERDICT_MEANINGS
+    )
+    lines.append("")
+    return lines
+
+
+def _render_summary(
+    groups: list[tuple[str, list[str]]], catalogue: Mapping[str, RuleMetadata]
+) -> list[str]:
+    lines = [
+        ".. list-table:: All rules",
+        "   :header-rows: 1",
+        "   :widths: 34 8 22 20 16",
+        "",
+        "   * - Rule",
+        "     - Phase",
+        "     - Category",
+        "     - Blocking class",
+        "     - Fix",
+    ]
+    for _, rule_ids in groups:
+        for rule_id in rule_ids:
+            meta = catalogue[rule_id]
+            lines.extend([
+                f"   * - :ref:`{rule_id} <{_label(rule_id)}>`",
+                f"     - {meta.phase}",
+                f"     - ``{meta.category}``",
+                f"     - ``{meta.blocking_class}``",
+                f"     - ``{meta.fix}``",
+            ])
+    lines.append("")
+    return lines
+
+
+def render_rulebook() -> str:
+    """Return the complete deterministic RST rulebook page."""
+    catalogue = _catalogue()
+    functions = _shipped_rule_functions()
+    groups = _grouped(catalogue)
+    lines = [
+        ":doc-source: generated",
+        f":doc-generator: {GENERATOR}",
+        "",
+        ".. _validation_rulebook:",
+        "",
+        "Validation rulebook",
+        "===================",
+        "",
+        f"This page lists all {len(catalogue)} rules in the validator's rule catalogue,",
+        "generated from the rule metadata and rule docstrings in SuPy. For how to run",
+        "the validator and read its report, see :ref:`validation`. A few guards built",
+        "into the validation engine itself, such as the checks on the shape of the",
+        "``sites`` list and on conflicting or non-converging fixes, report findings",
+        "without a catalogue entry and are not listed here.",
+        "",
+    ]
+    lines.extend(_heading("Reading the rulebook", "-"))
+    lines.extend([
+        "Each rule belongs to one validation phase and declares a *blocking class*.",
+        "Only findings reported as errors can block. An error blocks when the",
+        "rule's class blocks in the validation profile (``suews validate --mode",
+        "public`` or ``--mode dev``); otherwise it is reported as a warning.",
+        "Separately, any finding whose verdict is ``needs_input`` or",
+        "``incomplete`` stops the configuration from being reported as runnable.",
+        "",
+    ])
+    lines.extend(_render_policy_tables())
+    lines.extend([
+        "A rule's *fix* is ``none`` (no automatic fix), ``unique`` (one correct",
+        "fix) or ``multiple`` (several possible fixes). Together with whether the",
+        "fix changes physics or removes values, and whether the finding blocks,",
+        "it determines the verdict reported for a finding. Fixes that need",
+        "consent are applied only with ``suews validate --science-fixes apply``.",
+        "",
+        "*Readiness level* is ``config_runnable`` for rules that decide whether",
+        "the configuration itself can run, and ``run_ready`` for rules that also",
+        "need the forcing data and run-time environment. *Reads* and *Writes* are",
+        "the configuration paths a rule inspects and may change (``*`` matches any",
+        "site); *Runs after* lists the rules whose results it depends on.",
+        "",
+        "These fields state each rule's declared policy in the catalogue. Checks",
+        "in Phases A and C and the scientific fix planners set the verdict of",
+        "their own findings, which can differ for an individual finding; for",
+        "example, a renamed parameter is reported as an applied update. The",
+        "description of each rule says what it reports.",
+        "",
+    ])
+    lines.extend(_heading("Rule summary", "-"))
+    lines.extend(_render_summary(groups, catalogue))
+    for title, rule_ids in groups:
+        lines.extend(_heading(title, "-"))
+        for rule_id in rule_ids:
+            lines.extend(_render_rule(rule_id, catalogue[rule_id], functions))
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write the rulebook or verify that the tracked copy is current."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="exit 1 if the tracked rulebook differs from the catalogue",
+    )
+    args = parser.parse_args(argv)
+    rendered = render_rulebook()
+    if args.check:
+        if (
+            not REFERENCE_PATH.is_file()
+            or REFERENCE_PATH.read_text(encoding="utf-8") != rendered
+        ):
+            print(
+                f"stale validation rulebook: {REFERENCE_PATH}; run python {GENERATOR}",
+                file=sys.stderr,
+            )
+            return 1
+    else:
+        REFERENCE_PATH.write_text(rendered, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

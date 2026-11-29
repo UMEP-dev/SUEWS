@@ -38,6 +38,15 @@ The validation system performs three groups of checks:
   ``> 0`` without applicable destinations fail before engine execution (see
   :ref:`waterdist_yaml_rules`).
 
+The checks and fixes in the validator's rule catalogue are listed, with their
+blocking behaviour, fix policy and the configuration paths they read and write,
+in the :doc:`rulebook`, which is generated from the catalogue in SuPy.
+
+.. toctree::
+   :hidden:
+
+   rulebook
+
 Basic Usage
 -----------
 

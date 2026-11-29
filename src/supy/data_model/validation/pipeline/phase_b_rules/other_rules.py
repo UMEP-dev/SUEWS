@@ -261,31 +261,34 @@ def _check_surface_parameters(
     level="config_runnable",
 )
 def validate_land_cover_consistency(context) -> List[ValidationResult]:
-    """
-    Validate land cover fractions and associated parameters for each site.
+    """Validate land-cover fractions and the parameters of active surfaces.
 
-    This function checks the consistency of land cover surface fractions (`sfr`) and the presence of required parameters
-    for each active surface type in the provided YAML configuration. It ensures that the sum of all surface fractions
-    equals 1.0 within a specified tolerance, and that all necessary parameters are set for surfaces with nonzero fractions.
-    Special handling is included for biogenic CO2 parameters depending on the model's emissions method.
-    Warnings are issued for parameters defined under surfaces with zero fraction.
+    For each site, the surface fractions (``sfr``) of the seven land-cover
+    types must sum to 1.0 within tolerance, and every surface with a
+    nonzero fraction must carry the parameters SUEWS needs to model it.
+    Biogenic CO2 parameters are required only when the emissions method
+    enables biogenic CO2.
 
     Parameters
     ----------
-    context : object
-        An object containing the parsed YAML data as `context.yaml_data`.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of `ValidationResult` objects indicating errors, warnings, or pass status for each site and surface.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - If the sum of surface fractions deviates from 1.0 beyond the allowed tolerance, an error is reported.
-    - For surfaces with `sfr > 0`, all required parameters must be present; missing parameters trigger errors.
-    - Biogenic CO2 parameters are only required if the emissions method enables CO2 for the relevant surfaces.
-    - Parameters under surfaces with `sfr == 0` are not validated, but a warning is issued if such parameters exist.
+    - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
+      a non-blocking warning that ``--science-fixes apply`` can normalise;
+      a larger deviation, or all fractions zero or missing, is an error.
+    - A required parameter missing from a surface with ``sfr > 0`` is an
+      error.
+    - Parameters under a surface with ``sfr == 0`` are not validated; a
+      warning notes that they are present but unused.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -716,32 +719,32 @@ def _half_configured_dls_result(
     level="config_runnable",
 )
 def validate_geographic_parameters(context) -> List[ValidationResult]:
-    """
-    Validate geographic coordinates and related location parameters for each site.
+    """Validate site coordinates and related location parameters.
 
-    This function checks the presence, type, and valid range of latitude and longitude
-    for each site in the provided context. It also verifies the presence of timezone
-    and daylight saving parameters, issuing warnings if they are missing (as they can
-    be calculated automatically). Validation results are returned for each issue found,
-    and a PASS result is added if no errors are detected.
+    For each site, latitude ``lat`` and longitude ``lng`` must be present,
+    numeric and within range. A missing ``timezone`` is a warning, because
+    it can be derived from the coordinates. The daylight-saving days
+    ``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+    checked as a pair when given; a half-specified pair, or a location
+    whose daylight-saving schedule has more than one period in the year,
+    is reported.
 
     Parameters
     ----------
-    context : object
-        An object containing the YAML data to be validated. Must have a `yaml_data`
-        attribute with a "sites" key, where each site is a dictionary of properties.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of ValidationResult objects describing errors, warnings, or a pass
-        status for the geographic parameters of each site.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - Latitude must be a numeric value between -90 and 90.
-    - Longitude must be a numeric value between -180 and 180.
-    - Timezone and daylight saving parameters are optional; warnings are issued if missing.
+    - ``lat`` must lie between -90 and 90 degrees.
+    - ``lng`` must lie between -180 and 180 degrees.
+    - A pass result is added for a site with no geographic errors.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -1013,7 +1016,28 @@ def validate_irrigation_doy(
     level="config_runnable",
 )
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
-    """Validate irrigation DOY parameters for sites with active modelled irrigation."""
+    """Validate the irrigation window for sites with modelled irrigation.
+
+    Applies only where irrigation is modelled (``water_use`` is 0 and
+    irrigation is enabled on at least one day of the week through
+    ``daywat``). The start and end days of the irrigation season,
+    ``ie_start`` and ``ie_end``, are either both null (no irrigation
+    window) or both integer days of the year: 1 to 365 in a non-leap
+    model year, otherwise 1 to 366. Setting only one of them is an error.
+    Outside the tropics, an advisory is added when a window falls outside
+    the local warm season.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -1052,7 +1076,24 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     level="config_runnable",
 )
 def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
-    """Report when vegetated surfaces have null alb_id."""
+    """Report vegetated surfaces whose initial albedo is unset.
+
+    For each active evergreen-tree, deciduous-tree or grass surface
+    (``sfr > 0``) whose initial-state ``alb_id`` is null, an informational
+    notice states that the albedo will be derived from the leaf area index
+    state when the configuration is loaded.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )

@@ -152,10 +152,18 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         ):
             cfg.validate_for_engine()
 
-        # SUEWSSimulation: update_config refuses it at the engine boundary ...
+        # SUEWSSimulation: a SUEWSConfig update runs validate_for_engine() and
+        # refuses it; YAML and dict updates only run serialisation checks (as for
+        # every engine contract), so readiness and run() must refuse it instead.
         sim = SUEWSSimulation.from_sample_data()
         with pytest.raises(ValueError, match="lambda_c"):
             sim.update_config(SUEWSConfig.from_dict(copy.deepcopy(bad)))
+        for update in (cfg_path, copy.deepcopy(bad)):
+            deferred = SUEWSSimulation.from_sample_data()
+            deferred.update_config(update, auto_load_forcing=False)
+            assert _lambda_c_errors(deferred.check_readiness()), type(update)
+            with pytest.raises(ValueError, match="lambda_c"):
+                deferred.run()
 
         # ... and a live mutation that bypasses update_config is caught by both
         # check_readiness() and run(), with the same message.

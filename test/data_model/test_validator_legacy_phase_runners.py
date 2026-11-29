@@ -187,7 +187,12 @@ def test_phase_a_on_missing_file_prints_failure_and_writes_fallback_report(
     text = report.read_text(encoding="utf-8")
     assert "## ACTION NEEDED" in text
     assert _errors(rep) and all(f"[{i.code}]" in text for i in _errors(rep))
-    assert json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    sidecar = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
+    assert sidecar["phase"] == "A"
+    assert sidecar["status"] == "FAILED"
+    assert {i["code"] for i in sidecar["issues"] if i["severity"] == "ERROR"} == {
+        i.code for i in _errors(rep)
+    }
     assert rep.yaml_out is None
     console = capsys.readouterr().out
     assert "[X] Validation failed!" in console

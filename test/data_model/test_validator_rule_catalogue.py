@@ -30,7 +30,11 @@ import pytest
 import yaml
 
 import supy
-from supy.data_model.validation import ValidationReport, build_recheck_dependency_graph
+from supy.data_model.validation import (
+    RuleMetadata,
+    ValidationReport,
+    build_recheck_dependency_graph,
+)
 from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
 
 pytestmark = [
@@ -730,3 +734,22 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
     assert stebbs_writers
     for writer in stebbs_writers:
         assert "initial_state_temperatures" in recheck.get(writer, ()), writer
+
+    # Derived invariant for both STEBBS reads, including the physics switch that
+    # no catalogue rule writes today: a fix that writes either path must
+    # schedule a recheck of initial_state_temperatures. A probe writer stands in
+    # for that future fix, so dropping either path from the rule's ``reads``
+    # breaks the recheck graph here.
+    for written_path in ("model.physics.stebbs", "sites.*.properties.stebbs"):
+        probe = RuleMetadata(
+            rule_id="probe_stebbs_writer",
+            phase="B",
+            fix="unique",
+            writes=(written_path,),
+        )
+        recheck_with_probe = build_recheck_dependency_graph(
+            {**catalogue, probe.rule_id: probe}
+        )
+        assert "initial_state_temperatures" in recheck_with_probe.get(
+            probe.rule_id, ()
+        ), written_path

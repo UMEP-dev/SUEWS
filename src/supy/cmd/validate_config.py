@@ -1165,12 +1165,20 @@ def cli(
     pipeline_source = ctx.get_parameter_source("pipeline")
     if pipeline_source == click.core.ParameterSource.COMMANDLINE:
         from ..data_model.validation.pipeline.renderers import (
-            warn_legacy_phase_deprecation,
+            LEGACY_PHASE_DEPRECATION_MESSAGE,
         )
 
-        warn_legacy_phase_deprecation(
-            f"The `-p`/`--pipeline {pipeline}` phase selector",
-            stacklevel=2,
+        # A hard stderr line, as for the hyphenated CLI aliases
+        # (``suews_cli._emit_deprecation``): a ``DeprecationWarning`` is hidden by
+        # Python's default filters outside ``__main__``, and any warning can be
+        # silenced by filters set at import time, so a command-line user would
+        # never see it. stderr keeps ``--format json`` stdout parseable.
+        click.echo(
+            "DEPRECATED: "
+            + LEGACY_PHASE_DEPRECATION_MESSAGE.format(
+                surface=f"The `-p`/`--pipeline {pipeline}` phase selector"
+            ),
+            err=True,
         )
 
     # Dry-run handler (read-only validation)

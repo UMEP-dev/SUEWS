@@ -71,7 +71,7 @@ def test_all_seven_pipelines_succeed_and_emit_canonical_artefacts(
     )
 
     assert result.exit_code == 0, result.output
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     assert envelope["errors"] == []
     assert envelope["data"]["phases_run"] == list(pipeline)
 
@@ -197,7 +197,7 @@ def test_abc_failure_stopping_phase_and_exit_code(
     )
 
     assert result.exit_code == 1, result.output
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     assert len(envelope["errors"]) >= 1
 
@@ -252,7 +252,7 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
         ],
     )
     assert pos_result.exit_code == 0, pos_result.output
-    pos_env = json.loads(pos_result.output)
+    pos_env = json.loads(pos_result.stdout)
     pos_b_issues = pos_env["data"]["validation_report"]["phases"][1]["issues"]
     assert any(issue["severity"] == "APPLIED_FIX" for issue in pos_b_issues)
 
@@ -292,7 +292,7 @@ def test_continue_on_error_runs_downstream_phases_without_applying_fixes(
         ],
     )
     assert cont_result.exit_code == 1, cont_result.output
-    cont_env = json.loads(cont_result.output)
+    cont_env = json.loads(cont_result.stdout)
     assert cont_env["status"] == "error"
     assert cont_env["data"]["phases_run"] == ["A", "B"]
     cont_phases = cont_env["data"]["validation_report"]["phases"]
@@ -333,7 +333,7 @@ def test_continue_on_error_ac_preserves_phase_a_failure_artefact(
     )
 
     assert result.exit_code == 1, result.output
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     assert envelope["status"] == "error"
     phases = envelope["data"]["validation_report"]["phases"]
     assert [phase["phase"] for phase in phases] == ["A", "C"]

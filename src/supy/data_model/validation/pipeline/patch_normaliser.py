@@ -1394,12 +1394,22 @@ def _pair_conflict_reason(
                     f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
                     "on the same path"
                 )
+            from .document import (  # ruff: ignore[import-outside-top-level]
+                _resolve_patch_write_metadata,
+            )
+
+            eff_style_a, eff_ref_a, eff_has_ref_a = _resolve_patch_write_metadata(
+                patch_a
+            )
+            eff_style_b, eff_ref_b, eff_has_ref_b = _resolve_patch_write_metadata(
+                patch_b
+            )
             if (
                 patch_a.default_wrapped != patch_b.default_wrapped
                 or patch_a.replace_raw != patch_b.replace_raw
-                or patch_a.write_style != patch_b.write_style
-                or patch_a.write_has_ref != patch_b.write_has_ref
-                or not _strict_equal(patch_a.write_ref, patch_b.write_ref)
+                or eff_style_a != eff_style_b
+                or eff_has_ref_a != eff_has_ref_b
+                or not _strict_equal(eff_ref_a, eff_ref_b)
             ):
                 return (
                     "conflicting write metadata (wrapper/ref semantics) on the same path"

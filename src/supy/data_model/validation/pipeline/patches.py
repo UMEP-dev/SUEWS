@@ -1513,7 +1513,8 @@ def plan_setpointmethod_patches(
                                 old_value=str(old_val),
                                 new_value="null",
                                 reason="setpoint == 2, parameter not needed",
-                                physics=True,
+                                physics=False,
+                                destructive=True,
                                 rule_id="setpoint_cleanup",
                             )
                         )

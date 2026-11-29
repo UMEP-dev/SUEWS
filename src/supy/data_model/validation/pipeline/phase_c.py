@@ -533,6 +533,39 @@ def validate_phase_c(
                 RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
             ],
         )
+    except ValueError as exc:
+        # Deliberate input-validation rejections raised during _prepare_raw_input()
+        # (such as prohibited radiation-memory fields or soil-contract conflicts)
+        # are completed user-input errors, not validator execution failures.
+        issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code="C.PYDANTIC.VALUE_ERROR",
+                message=str(exc),
+                category="CONFIG_CONSISTENCY",
+                verdict="needs_input",
+                rule_id="pydantic_model",
+            )
+        )
+        return PhaseCResult(
+            config=None,
+            issues=issues,
+            raw_data=loaded,
+            had_signature=had_signature,
+            exception=exc,
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=1,
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
+        )
     except (TypeError, AttributeError) as exc:
         drift_exc = (
             SUEWSConfig._build_drift_error(exc, prepared, had_signature=had_signature)

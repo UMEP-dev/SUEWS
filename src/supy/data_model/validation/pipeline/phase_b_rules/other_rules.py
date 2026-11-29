@@ -81,17 +81,32 @@ _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
 _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 
 
-def _is_surface_thermal_layers_active(
+def _surface_thermal_layer_contract(
     sh_code: int | None, surface_type: str
-) -> bool:
-    """Mirror ``SUEWSConfig._surface_thermal_layer_contract`` for a land-cover surface."""
-    if sh_code is None or sh_code in (5, 6):
-        return True
-    if sh_code == 7:
-        return surface_type != "bldgs"
-    if sh_code == 8:
-        return surface_type == "bldgs"
-    return False
+) -> tuple[bool, bool]:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``.
+
+    Returns ``(require_all, check_supplied_k_cp)``:
+    - ``(True, True)``: ``dz``, ``k``, and ``rho_cp`` are all required (EHC=5,
+      DyOHM=6, method 7 non-bldgs, method 8 bldgs, or unresolved).
+    - ``(False, False)``: ``thermal_layers`` is unused (method 7 bldgs,
+      method 8 non-bldgs).
+    - ``(False, True)``: ``dz`` is unused and ``k``/``rho_cp`` are optional
+      when absent/null, but explicitly supplied ``k``/``rho_cp`` arrays are
+      still consumed by diagnostic ``suews_update_tsurf_dyohm`` and validated.
+    """
+    if (
+        sh_code is None
+        or sh_code in (5, 6)
+        or (sh_code == 7 and surface_type != "bldgs")
+        or (sh_code == 8 and surface_type == "bldgs")
+    ):
+        return (True, True)
+    if (sh_code == 7 and surface_type == "bldgs") or (
+        sh_code == 8 and surface_type != "bldgs"
+    ):
+        return (False, False)
+    return (False, True)
 
 
 def _inactive_surface_skip_keys(
@@ -107,7 +122,10 @@ def _inactive_surface_skip_keys(
     sh_code = resolve_storage_heat_code(physics)
     if not is_ohm_active_for_storage_heat(sh_code):
         skip.update(_OHM_SURFACE_FIELDS)
-    if not _is_surface_thermal_layers_active(sh_code, surface_type):
+    require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
+        sh_code, surface_type
+    )
+    if not require_all_thermal and not check_supplied_k_cp:
         skip.add("thermal_layers")
 
     snow_raw = get_value_safe(physics, "snow_use")
@@ -150,6 +168,12 @@ def _check_surface_parameters(
     """
     missing_params = []
     skip_keys = _inactive_surface_skip_keys(physics, surface_type)
+    require_all_thermal = True
+    check_supplied_k_cp = True
+    if isinstance(physics, Mapping) and physics:
+        require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
+            resolve_storage_heat_code(physics), surface_type
+        )
 
     def _check_recursively(props: Mapping, path: str = ""):
         for key, value in props.items():
@@ -157,6 +181,37 @@ def _check_surface_parameters(
                 continue
 
             current_path = f"{path}.{key}" if path else key
+
+            if not require_all_thermal and check_supplied_k_cp:
+                if not path and key == "thermal_layers" and (
+                    value is None
+                    or (
+                        isinstance(value, Mapping)
+                        and is_ref_wrapper(value)
+                        and unwrap_entry(value) is None
+                    )
+                ):
+                    continue
+                if path == "thermal_layers":
+                    if key == "dz":
+                        continue
+                    if key in ("k", "rho_cp"):
+                        param_val = (
+                            unwrap_entry(value)
+                            if isinstance(value, Mapping) and is_ref_wrapper(value)
+                            else value
+                        )
+                        if param_val is None:
+                            continue
+                        if param_val == "" or (
+                            isinstance(param_val, (list, tuple))
+                            and (
+                                len(param_val) == 0
+                                or any(v in (None, "") for v in param_val)
+                            )
+                        ):
+                            missing_params.append(current_path)
+                        continue
 
             if isinstance(value, Mapping):
                 if is_ref_wrapper(value):

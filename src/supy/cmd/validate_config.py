@@ -130,8 +130,8 @@ def _normalise_config_for_current_schema(config: object) -> object:
         _OHM_SURFACE_FIELDS,
         _SNOW_SURFACE_FIELDS,
         _SPARTACUS_ONLY_VL_FIELDS,
-        _is_surface_thermal_layers_active,
         _resolve_phase_a_physics_context,
+        _surface_thermal_layer_contract,
     )
     from ..data_model.validation.rules.hard_invariants import (
         coerce_land_cover_fraction,
@@ -279,10 +279,27 @@ def _normalise_config_for_current_schema(config: object) -> object:
                             if not ctx["bioco2_active"]:
                                 for key in _BIOGENIC_CO2_SURFACE_FIELDS:
                                     surface.pop(key, None)
-                            if not _is_surface_thermal_layers_active(
-                                ctx["sh_code"], surf_name
-                            ):
+                            require_all_tl, check_supplied_k_cp = (
+                                _surface_thermal_layer_contract(
+                                    ctx["sh_code"], surf_name
+                                )
+                            )
+                            if not require_all_tl and not check_supplied_k_cp:
                                 surface.pop("thermal_layers", None)
+                            elif not require_all_tl and check_supplied_k_cp:
+                                tl_raw = surface.get("thermal_layers")
+                                if tl_raw is None:
+                                    surface.pop("thermal_layers", None)
+                                elif isinstance(tl_raw, dict):
+                                    tl_raw.pop("dz", None)
+                                    for tl_key in ("k", "rho_cp"):
+                                        entry = tl_raw.get(tl_key)
+                                        if entry is None or (
+                                            isinstance(entry, dict)
+                                            and "value" in entry
+                                            and entry["value"] is None
+                                        ):
+                                            tl_raw.pop(tl_key, None)
                             if not veg_active:
                                 surface.pop("lai", None)
                             sfr_num = coerce_land_cover_fraction(

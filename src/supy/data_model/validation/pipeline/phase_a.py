@@ -963,17 +963,30 @@ _SPARTACUS_ONLY_VL_FIELDS = frozenset(
 )
 
 
+def _surface_thermal_layer_contract(
+    sh_code: int | None, surface_type: str
+) -> tuple[bool, bool]:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``."""
+    if (
+        sh_code is None
+        or sh_code in (5, 6)
+        or (sh_code == 7 and surface_type != "bldgs")
+        or (sh_code == 8 and surface_type == "bldgs")
+    ):
+        return (True, True)
+    if (sh_code == 7 and surface_type == "bldgs") or (
+        sh_code == 8 and surface_type != "bldgs"
+    ):
+        return (False, False)
+    return (False, True)
+
+
 def _is_surface_thermal_layers_active(
     sh_code: int | None, surface_type: str
 ) -> bool:
-    """Mirror ``SUEWSConfig._surface_thermal_layer_contract`` for a land-cover surface."""
-    if sh_code is None or sh_code in (5, 6):
-        return True
-    if sh_code == 7:
-        return surface_type != "bldgs"
-    if sh_code == 8:
-        return surface_type == "bldgs"
-    return False
+    """Return True when all ``thermal_layers`` fields are required for *surface_type*."""
+    require_all, _ = _surface_thermal_layer_contract(sh_code, surface_type)
+    return require_all
 
 
 def _vertical_layers_active_in_phase_a(user_data: object) -> bool:

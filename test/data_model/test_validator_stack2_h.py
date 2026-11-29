@@ -1955,3 +1955,146 @@ def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
     )
     assert f_rec_staged["status"] == "skipped"
     assert f_rec_staged["blocks"] is False
+
+
+def test_ohm_thermal_layers_validates_explicitly_supplied_k_and_rho_cp_and_skips_dz(
+    tmp_path: Path,
+) -> None:
+    """Under OHM (storage_heat=1), dz is unused and absent k/rho_cp optional, but supplied null k/rho_cp arrays fail."""
+    runner = CliRunner()
+
+    # 1. Supplied malformed k array [None, ...] under OHM must be caught by Phase B and dry-run.
+    bad_k = _load_sample_dict()
+    bad_k["model"]["physics"]["storage_heat"] = {"value": 1}
+    bad_k["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    bad_k["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["k"] = {
+        "value": [None, None, None, None, None]
+    }
+    rep_b = validate_config(
+        bad_k, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_b.is_valid
+    assert any("thermal_layers.k" in i.message for i in rep_b.errors), rep_b.errors
+
+    bad_k_cfg = _write_yaml(tmp_path / "ohm_bad_k.yml", bad_k)
+    res_dry_abc = runner.invoke(
+        validate_cli,
+        ["-p", "ABC", "--dry-run", "--format", "json", str(bad_k_cfg)],
+    )
+    assert res_dry_abc.exit_code == 1, res_dry_abc.output
+
+    # Supplied invalid type on k under OHM is NOT stripped by dry-run -p C schema normalisation.
+    bad_k_type = deepcopy(bad_k)
+    bad_k_type["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"][
+        "k"
+    ] = {"value": "invalid"}
+    bad_k_type_cfg = _write_yaml(tmp_path / "ohm_bad_k_type.yml", bad_k_type)
+    res_dry_c = runner.invoke(
+        validate_cli,
+        ["-p", "C", "--dry-run", "--format", "json", str(bad_k_type_cfg)],
+    )
+    assert res_dry_c.exit_code == 1, res_dry_c.output
+
+    # 2. Under OHM, dz=None alone with valid k/rho_cp passes Phase B and dry-run.
+    dz_null = _load_sample_dict()
+    dz_null["model"]["physics"]["storage_heat"] = {"value": 1}
+    dz_null["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    dz_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"]["dz"] = (
+        None
+    )
+    rep_dz = validate_config(
+        dz_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert rep_dz.is_valid, rep_dz.errors
+
+
+def test_patch_conflict_detects_conflicting_unnormalised_original_ref_and_style() -> (
+    None
+):
+    """Unnormalised patches (had_original=None) with conflicting original_ref/original_style conflict."""
+    p_ref_a = ConfigPatch(
+        "sites[0].properties.lat",
+        "set",
+        51.5,
+        had_original=None,
+        original_ref={"ID": "ref-a"},
+    )
+    p_ref_b = ConfigPatch(
+        "sites[0].properties.lat",
+        "set",
+        51.5,
+        had_original=None,
+        original_ref={"ID": "ref-b"},
+    )
+    conflicts = detect_patch_conflicts([p_ref_a, p_ref_b])
+    assert len(conflicts) == 1
+    assert "write metadata" in conflicts[0].reason
+
+    p_style_a = ConfigPatch(
+        "sites[0].properties.lat",
+        "set",
+        51.5,
+        had_original=None,
+        original_style="bare",
+    )
+    p_style_b = ConfigPatch(
+        "sites[0].properties.lat",
+        "set",
+        51.5,
+        had_original=None,
+        original_style="ref_wrapped",
+    )
+    style_conflicts = detect_patch_conflicts([p_style_a, p_style_b])
+    assert len(style_conflicts) == 1
+
+
+def test_phase_c_prepare_raw_input_value_error_is_completed_needs_input_not_incomplete() -> (
+    None
+):
+    """Prohibited input rejected by _prepare_raw_input() (ValueError) yields completed/cannot_run, not incomplete."""
+    data = _load_sample_dict()
+    data["sites"][0]["initial_states"]["qn_surfs"] = [0.0] * 7
+    rep = validate_config(data, pipeline="C", mode="public", forcing="off")
+    assert not rep.is_valid
+    assert rep.has_incomplete is False
+    assert rep.verdict == "cannot_run"
+    pyd_rec = next(
+        rec for rec in rep.rule_evaluations if rec["rule_id"] == "pydantic_model"
+    )
+    assert pyd_rec["status"] == "completed"
+    assert pyd_rec["verdict"] == "needs_input"
+    assert pyd_rec["blocks"] is True
+
+
+def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() -> None:
+    """Both setpoint == 2 scalar cleanup and setpoint in {0, 1} profile cleanup report physics=False, destructive=True."""
+    cat_meta = STATIC_RULE_CATALOGUE["setpoint_cleanup"]
+    assert cat_meta.physics is False
+    assert cat_meta.destructive is True
+
+    # setpoint == 2 (scalar cleanup)
+    data_s2 = _load_sample_dict()
+    data_s2["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    data_s2["model"]["physics"]["stebbs"]["setpoint"] = {"value": 2}
+    ba = data_s2["sites"][0]["properties"]["building_archetype"]
+    ba["setpoint_temperature_heating_air"] = {"value": 20.0}
+    ba["setpoint_temperature_cooling_air"] = {"value": 26.0}
+    plan_s2 = plan_setpointmethod_patches(data_s2)
+    assert plan_s2.adjustments
+    for adj in plan_s2.adjustments:
+        assert adj.rule_id == "setpoint_cleanup"
+        assert adj.physics is False
+        assert adj.destructive is True
+        assert adj.requires_consent is True
+
+    # setpoint == 0 (profile cleanup)
+    data_s0 = _load_sample_dict()
+    data_s0["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    data_s0["model"]["physics"]["stebbs"]["setpoint"] = {"value": 0}
+    plan_s0 = plan_setpointmethod_patches(data_s0)
+    assert plan_s0.adjustments
+    for adj in plan_s0.adjustments:
+        assert adj.rule_id == "setpoint_cleanup"
+        assert adj.physics is False
+        assert adj.destructive is True
+        assert adj.requires_consent is True

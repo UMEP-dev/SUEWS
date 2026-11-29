@@ -30,8 +30,15 @@ fn run_engine_on_yaml(root: &Value) -> std::process::Output {
 fn engine_cli_2202_rejects_nonpositive_lai_max_on_active_vegetation() {
     let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).expect("parse sample_resolved.yml");
     let grass = &mut root["sites"][0]["properties"]["land_cover"]["grass"];
-    grass["sfr"] = Value::from(0.15_f64);
-    grass["lai"]["laimax"] = Value::from(0.0_f64);
+    // sample_resolved.yml already has active grass (sfr > 0) with canonical lai.lai_max.
+    // Keep sfr unchanged so surface fractions still sum to 1.0, and mutate canonical lai_max
+    // directly so normalization never trips an alias conflict before the positivity guard.
+    let grass_sfr = grass["sfr"]["value"]
+        .as_f64()
+        .or_else(|| grass["sfr"].as_f64())
+        .expect("numeric grass.sfr");
+    assert!(grass_sfr > 0.0, "expected active grass surface in sample_resolved.yml");
+    grass["lai"]["lai_max"] = Value::from(0.0_f64);
 
     let output = run_engine_on_yaml(&root);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -40,8 +47,8 @@ fn engine_cli_2202_rejects_nonpositive_lai_max_on_active_vegetation() {
         "suews-engine run must reject active vegetation with lai_max <= 0"
     );
     assert!(
-        stderr.contains("lai_max") || stderr.contains("laimax"),
-        "unexpected suews-engine stderr for #2202: {stderr}"
+        stderr.contains("lai_max") && stderr.contains("must be positive (> 0)"),
+        "expected positivity diagnostic for lai_max (#2202), got stderr: {stderr}"
     );
 }
 

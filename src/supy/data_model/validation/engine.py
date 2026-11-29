@@ -810,6 +810,7 @@ def _dump_suews_config(
     *,
     dumped_copy: SUEWSConfig | None = None,
     from_readonly_proxy: bool = False,
+    preserve_resolved_defaults: bool = False,
 ) -> dict[str, Any]:
     """Serialise an in-memory ``SUEWSConfig`` to a YAML-equivalent dict.
 
@@ -818,7 +819,8 @@ def _dump_suews_config(
     avoids inapplicable null slots while restoring explicit nulls on
     non-optional fields, private bookkeeping keys are stripped, explicit
     runtime-null ``forcing.file`` is preserved, and unauthored required
-    physics defaults are removed using live ``model_fields_set``.
+    physics defaults are removed using live ``model_fields_set`` unless
+    *preserve_resolved_defaults* is True (resolved runtime readiness checks).
     """
     from ..core.type import RefValue  # noqa: PLC0415
 
@@ -846,7 +848,8 @@ def _dump_suews_config(
             .setdefault("forcing", {})
         )
         forcing_dict["file"] = None
-    _strip_unauthored_critical_physics(config, raw_data)
+    if not preserve_resolved_defaults:
+        _strip_unauthored_critical_physics(config, raw_data)
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         raw_data.pop(key, None)
     if raw_data.get("strict_initial_state_bounds") is True:
@@ -858,6 +861,7 @@ def _load_source_in_memory(
     source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
     *,
     first_phase: str,
+    preserve_resolved_defaults: bool = False,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
     """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes."""
     from ..core.config import SUEWSConfig  # noqa: PLC0415
@@ -898,6 +902,7 @@ def _load_source_in_memory(
                 source,
                 dumped_copy=validated_copy,
                 from_readonly_proxy=from_readonly_proxy,
+                preserve_resolved_defaults=preserve_resolved_defaults,
             )
         except (ValueError, TypeError, AttributeError) as exc:
             return (
@@ -1710,6 +1715,7 @@ class ValidationEngine:
         write_outputs: bool = False,
         checkpoint: Any = None,
         _internal: bool = False,
+        _preserve_resolved_defaults: bool = False,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
         if pipeline is not None and not _internal:
@@ -1735,7 +1741,9 @@ class ValidationEngine:
 
         first_phase = pipeline_norm[0]
         raw_data, source_path, load_error = _load_source_in_memory(
-            source, first_phase=first_phase
+            source,
+            first_phase=first_phase,
+            preserve_resolved_defaults=_preserve_resolved_defaults,
         )
         if load_error is not None:
             return ValidationReport(

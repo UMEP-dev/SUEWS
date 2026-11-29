@@ -57,7 +57,7 @@ from .data_model.core import SUEWSConfig
 from .data_model.core.model import OutputControl, check_stream_chunk
 
 # Import new OOP classes
-from .suews_checkpoint import SUEWSCheckpoint
+from .suews_checkpoint import SUEWSCheckpoint, validate_checkpoint_continuity
 from .suews_forcing import SUEWSForcing
 from .suews_output import (
     SUEWSOutput,
@@ -1975,47 +1975,13 @@ class SUEWSSimulation:
             # check_forcing reports a non-datetime index with its own message.
             return
 
-        checkpoint = self._checkpoint
-        if checkpoint.last_timestamp is None:
-            raise ValueError(
-                "Checkpoint has no last_timestamp metadata, so the continuation "
-                "forcing cannot be checked for continuity. Use a checkpoint "
-                "produced by SUEWSSimulation.run() or save(), or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to skip the check."
-            )
-
         tstep_val = self._config.model.control.tstep
         tstep = int(tstep_val.value if hasattr(tstep_val, "value") else tstep_val)
-        last = pd.Timestamp(checkpoint.last_timestamp)
-        first = df_forcing.index[0]
-        if (last.tzinfo is None) != (first.tzinfo is None):
-            raise ValueError(
-                f"Checkpoint last_timestamp {last} and continuation forcing "
-                f"start {first} differ in timezone awareness; supply forcing "
-                "on the same clock as the checkpointed run."
-            )
-
-        expected = last + pd.Timedelta(seconds=tstep)
-        if first == expected:
-            return
-        remedy = (
-            f"Expected the first forcing timestamp to be {expected} "
-            f"(checkpoint last_timestamp {last} + tstep {tstep} s)."
-        )
-        if first <= last:
-            raise ValueError(
-                f"Continuation forcing starts at {first}, which overlaps the "
-                f"checkpointed period ending at {last}. {remedy} Call reset() "
-                "to run from the initial state again, or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to deliberately re-run a period from the checkpointed state."
-            )
-        raise ValueError(
-            f"Continuation forcing starts at {first}, leaving a gap after the "
-            f"checkpointed period ending at {last}. {remedy} Supply forcing "
-            f"that starts at {expected}, or pass check_continuity=False to "
-            "from_checkpoint()/continue_from() to skip the check."
+        validate_checkpoint_continuity(
+            self._checkpoint,
+            df_forcing.index[0],
+            tstep,
+            check_continuity=self._check_continuity,
         )
 
     @classmethod

@@ -1065,7 +1065,7 @@ def _run_pipeline_staged(
             if _preloaded_user_data is not _PHASE_A_MISSING
             else None
         )
-        if raw_for_readiness is None and checkpoint is not None:
+        if raw_for_readiness is None and (checkpoint is not None or forcing == "on"):
             try:
                 raw_for_readiness = safe_load_yaml(
                     Path(user_yaml_file).read_text(encoding="utf-8")

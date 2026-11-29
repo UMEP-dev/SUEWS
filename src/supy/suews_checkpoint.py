@@ -333,3 +333,63 @@ class SUEWSCheckpoint:
                     "required 'dims' metadata for STEBBS buildings(:); regenerate "
                     "the checkpoint with the current version."
                 )
+
+
+def validate_checkpoint_continuity(
+    checkpoint: SUEWSCheckpoint,
+    first_timestamp: Any,
+    tstep: int,
+    *,
+    check_continuity: bool = True,
+) -> None:
+    """Require continuation forcing to start one timestep after *checkpoint*.
+
+    Forcing timestamps mark the end of each interval, so the first selected
+    forcing row of a continuation must sit exactly one model timestep after
+    ``checkpoint.last_timestamp``. Overlaps, gaps, timezone-awareness
+    mismatches, and missing ``last_timestamp`` metadata raise ``ValueError``.
+    Shared by :meth:`SUEWSSimulation._validate_continuation_forcing` and
+    file-based runtime readiness checks so both enforce the exact same rule.
+    """
+    if not check_continuity:
+        return
+
+    if checkpoint.last_timestamp is None:
+        raise ValueError(
+            "Checkpoint has no last_timestamp metadata, so the continuation "
+            "forcing cannot be checked for continuity. Use a checkpoint "
+            "produced by SUEWSSimulation.run() or save(), or pass "
+            "check_continuity=False to from_checkpoint()/continue_from() "
+            "to skip the check."
+        )
+
+    last = pd.Timestamp(checkpoint.last_timestamp)
+    first = pd.Timestamp(first_timestamp)
+    if (last.tzinfo is None) != (first.tzinfo is None):
+        raise ValueError(
+            f"Checkpoint last_timestamp {last} and continuation forcing "
+            f"start {first} differ in timezone awareness; supply forcing "
+            "on the same clock as the checkpointed run."
+        )
+
+    expected = last + pd.Timedelta(seconds=int(tstep))
+    if first == expected:
+        return
+    remedy = (
+        f"Expected the first forcing timestamp to be {expected} "
+        f"(checkpoint last_timestamp {last} + tstep {int(tstep)} s)."
+    )
+    if first <= last:
+        raise ValueError(
+            f"Continuation forcing starts at {first}, which overlaps the "
+            f"checkpointed period ending at {last}. {remedy} Call reset() "
+            "to run from the initial state again, or pass "
+            "check_continuity=False to from_checkpoint()/continue_from() "
+            "to deliberately re-run a period from the checkpointed state."
+        )
+    raise ValueError(
+        f"Continuation forcing starts at {first}, leaving a gap after the "
+        f"checkpointed period ending at {last}. {remedy} Supply forcing "
+        f"that starts at {expected}, or pass check_continuity=False to "
+        "from_checkpoint()/continue_from() to skip the check."
+    )

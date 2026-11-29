@@ -33,6 +33,7 @@ from supy.data_model.validation.pipeline.phase_b import (
     ScienceSuggestion,
     apply_science_suggestions,
 )
+from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.data_model.validation.pipeline.phase_b_rules import (
     RulesRegistry,
     ValidationResult,
@@ -419,3 +420,53 @@ def test_explicit_legacy_phase_usage_emits_deprecation_warning_and_preserves_com
     assert compat_dict["phase_error_code"] == "PHASE_B_FAILED"
     assert compat_dict["stopping_stage"] == "Scientific Validation"
     assert compat_dict["verdict"] == "cannot_run"
+
+
+def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_file(
+    tmp_path: Path,
+) -> None:
+    """Legacy checkpoint schema versions and incompatible STEBBS state fail restart readiness."""
+    cfg_path = _copy_sample_case(tmp_path / "ckpt_unit")
+
+    # 1. Legacy schema version 3 checkpoint (object and JSON file).
+    legacy_ckpt = SUEWSCheckpoint(
+        checkpoint_schema_version=3,
+        last_timestamp="2012-01-01T00:30:00",
+        grid_states={1: json.dumps({"state": {"members": {}}})},
+    )
+    legacy_file = tmp_path / "legacy_v3.json"
+    legacy_file.write_text(
+        json.dumps(legacy_ckpt.to_dict(), indent=2), encoding="utf-8"
+    )
+    for source_ckpt in (legacy_ckpt, legacy_file):
+        rep = validate_config(cfg_path, checkpoint=source_ckpt)
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(i.code == "C.RUNTIME.RESTART_INVALID" for i in rep.errors)
+
+    # 2. Current schema version 4 but incompatible STEBBS state schema version.
+    bad_stebbs_state = {
+        "checkpoint_schema_version": 4,
+        "state": {
+            "members": {
+                "stebbs_state": {"schema_version": 1},
+            }
+        },
+    }
+    stebbs_ckpt = SUEWSCheckpoint(
+        checkpoint_schema_version=4,
+        last_timestamp="2012-01-01T00:30:00",
+        grid_states={1: json.dumps(bad_stebbs_state)},
+    )
+    stebbs_file = tmp_path / "bad_stebbs.json"
+    stebbs_file.write_text(
+        json.dumps(stebbs_ckpt.to_dict(), indent=2), encoding="utf-8"
+    )
+    for source_ckpt in (stebbs_ckpt, stebbs_file):
+        rep = validate_config(cfg_path, checkpoint=source_ckpt)
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(
+            i.code == "C.RUNTIME.RESTART_INVALID" and "stebbs_state" in i.message
+            for i in rep.errors
+        )

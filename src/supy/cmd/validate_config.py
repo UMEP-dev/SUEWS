@@ -1417,6 +1417,7 @@ def _print_experimental_features_restriction(restrictions_violated):
     console.print(
         _status_text("Configuration contains experimental features restricted in public mode:", ok=False)
     )
+    console.print(_console_text("Readiness: cannot_run"))
     for restriction in restrictions_violated:
         console.print(_console_text(f"  - {restriction}"))
     console.print("\n[yellow]Options to resolve:[/yellow]")
@@ -1438,6 +1439,7 @@ def _check_experimental_features_restriction(user_yaml_file, mode):
         return True
     if read_error:
         console.print(_status_text(read_error, ok=False))
+        console.print(_console_text("Readiness: cannot_run"))
     else:
         _print_experimental_features_restriction(restrictions_violated)
     return False
@@ -1679,20 +1681,27 @@ def _emit_pipeline_startup_error(
     started_at: Optional[str],
     code: str,
     data: Optional[dict] = None,
+    verdict: str = "cannot_run",
 ) -> int:
     """Emit an early pipeline error before phase reports exist."""
+    payload_data = dict(data) if data else {}
+    payload_data.setdefault("verdict", verdict)
     if out_format == "json":
         Envelope.error(
             errors=[{"message": message, "code": code}],
             command=command,
-            data=data or {},
+            data=payload_data,
             started_at=started_at,
         ).emit()
     else:
         # Soft wrap keeps long output paths intact for copying.
         console.print(_status_text(message, ok=False), soft_wrap=True)
-        if data and data.get("evidence_dir"):
-            console.print(_console_text(f"Phase evidence: {data['evidence_dir']}"), soft_wrap=True)
+        console.print(_console_text(f"Readiness: {payload_data['verdict']}"))
+        if payload_data.get("evidence_dir"):
+            console.print(
+                _console_text(f"Phase evidence: {payload_data['evidence_dir']}"),
+                soft_wrap=True,
+            )
     return 1
 
 
@@ -1759,6 +1768,7 @@ def _execute_pipeline(
             command=command_str,
             started_at=started_at,
             code="yaml_processor_unavailable",
+            verdict="incomplete",
         )
 
     # Validate input and prepare paths
@@ -1928,6 +1938,7 @@ def _execute_pipeline(
                     for item in exc.unrestored
                 ],
             },
+            verdict="incomplete",
         )
         raise
     except ABCOutputError as exc:
@@ -1938,6 +1949,7 @@ def _execute_pipeline(
             started_at=started_at,
             code="output_write_failed",
             data={"file": user_yaml_file, "evidence_dir": str(exc.evidence_dir)},
+            verdict="incomplete",
         )
     except Exception as exc:
         # Keep rollback-failure notes a non-OSError publication failure carries.
@@ -1949,6 +1961,7 @@ def _execute_pipeline(
             started_at=started_at,
             code="pipeline_execution_failed",
             data={"file": user_yaml_file},
+            verdict="incomplete",
         )
     finally:
         logger.disabled = was_disabled

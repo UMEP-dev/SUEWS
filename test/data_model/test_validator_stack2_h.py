@@ -1336,6 +1336,7 @@ def test_run_ready_requires_explicit_four_part_readiness_evidence(
 
     # With forcing='on' and backend available, all four runtime checks complete -> run_ready.
     monkeypatch.setattr(_run_rust, "_check_rust_available", lambda: object())
+    monkeypatch.setattr(_run_rust, "_validate_output_layout", lambda *_a, **_kw: None)
     rep_ready = validate_config(
         _SAMPLE_CONFIG_PATH,
         mode="public",

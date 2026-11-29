@@ -98,11 +98,11 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
 def test_2214_retired_experimental_ehc_env_vars_ignored_when_controls_enabled(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """#2214: Retired SUEWS_EHC_* env vars are ignored even with SUEWS_EHC_EXPERIMENTAL_CONTROLS=1."""
+    """#2214: Retired SUEWS_EHC_* env vars are ignored on explicit (primary) and implicit EHC coupling."""
     for name in _RETIRED_EHC_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
 
-    def _run_ehc_short() -> pd.DataFrame:
+    def _run_ehc_short(coupling: str) -> pd.DataFrame:
         sim = SUEWSSimulation.from_sample_data()
         forcing = sim.forcing.df.iloc[:12].copy()
         sim.update_config(
@@ -111,7 +111,7 @@ def test_2214_retired_experimental_ehc_env_vars_ignored_when_controls_enabled(
                     "physics": {
                         "net_radiation": {"value": 3},
                         "storage_heat": {"value": 5},
-                        "ehc_surface_coupling": "implicit",
+                        "ehc_surface_coupling": coupling,
                     }
                 }
             },
@@ -125,15 +125,31 @@ def test_2214_retired_experimental_ehc_env_vars_ignored_when_controls_enabled(
         )
         return out.df.xs("SUEWS", level="group", axis=1)
 
-    baseline = _run_ehc_short()
+    # Explicit coupling is the primary #2214 witness: pre-#2214 Fortran enabled
+    # SUEWS_EHC_* experimental overrides specifically when (.NOT. use_implicit)
+    # .AND. ehc_experimental_controls_enabled(). Implicit coupling is retained
+    # as secondary coverage.
+    baselines = {
+        coupling: _run_ehc_short(coupling) for coupling in ("explicit", "implicit")
+    }
+    for coupling, df_base in baselines.items():
+        assert len(df_base) == 12, f"Unexpected row count for {coupling} EHC run"
+        for col in ("QN", "QF", "QS", "QE", "QH"):
+            assert np.all(np.isfinite(df_base[col].to_numpy())), (
+                f"Non-finite baseline {col} for {coupling} EHC coupling"
+            )
 
     for name, val in _RETIRED_EHC_ENV_VARS.items():
         monkeypatch.setenv(name, val)
-    with_retired_env = _run_ehc_short()
 
-    for col in ("QN", "QF", "QS", "QE", "QH"):
-        np.testing.assert_array_equal(
-            with_retired_env[col].to_numpy(),
-            baseline[col].to_numpy(),
-            err_msg=f"Retired EHC env vars altered {col} output",
-        )
+    for coupling, df_base in baselines.items():
+        with_retired_env = _run_ehc_short(coupling)
+        for col in ("QN", "QF", "QS", "QE", "QH"):
+            np.testing.assert_array_equal(
+                with_retired_env[col].to_numpy(),
+                df_base[col].to_numpy(),
+                err_msg=(
+                    f"Retired EHC env vars altered {col} output under "
+                    f"ehc_surface_coupling={coupling!r}"
+                ),
+            )

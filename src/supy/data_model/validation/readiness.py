@@ -140,33 +140,41 @@ def _extract_site_gridids(raw_data: Any) -> list[int]:
     if not isinstance(sites, Sequence) or isinstance(sites, (str, bytes)):
         return []
     gridids: list[int] = []
-    for idx, site in enumerate(sites):
+    for site in sites:
         if not isinstance(site, Mapping):
             continue
         raw_grid = site.get("gridiv")
         if isinstance(raw_grid, Mapping) and "value" in raw_grid:
             raw_grid = raw_grid.get("value")
         try:
-            gridids.append(int(raw_grid) if raw_grid is not None else idx + 1)
+            # Matches Site.gridiv default (= 1) when omitted.
+            gridids.append(int(raw_grid) if raw_grid is not None else 1)
         except (TypeError, ValueError):
             continue
     return gridids
 
 
-def _restart_error_result(
-    code: str, message: str
-) -> tuple[list[Issue], RuleEvaluationRecord]:
-    """Build a blocking restart-readiness issue and rule evaluation record."""
-    issue = Issue(
+def _make_restart_issue(
+    code: str, message: str, *, yaml_path: str = "checkpoint"
+) -> Issue:
+    """Build a blocking restart/runtime-readiness issue."""
+    return Issue(
         phase="C",
         severity=SEVERITY_ERROR,
         code=code,
         message=message,
-        yaml_path="checkpoint",
+        yaml_path=yaml_path,
         category="RUNTIME",
         verdict="needs_input",
         rule_id="restart_readiness",
     )
+
+
+def _restart_error_result(
+    code: str, message: str, *, yaml_path: str = "checkpoint"
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Build a blocking restart-readiness issue and rule evaluation record."""
+    issue = _make_restart_issue(code, message, yaml_path=yaml_path)
     rec = RuleEvaluationRecord(
         rule_id="restart_readiness",
         status="completed",
@@ -175,6 +183,78 @@ def _restart_error_result(
         issue_count=1,
     )
     return [issue], rec
+
+
+def _validate_unique_site_gridids(config_obj: Any | None, raw_data: Any = None) -> None:
+    """Enforce unique site ``gridiv`` values using the same guard as ``_run_rust``."""
+    from ..._run_rust import (  # noqa: PLC0415
+        _check_unique_grid_ids,
+        _normalise_grid_id,
+    )
+
+    sites = getattr(config_obj, "sites", None)
+    if sites is not None:
+        list_gridiv = [_normalise_grid_id(site.gridiv) for site in sites]
+    else:
+        list_gridiv = _extract_site_gridids(raw_data)
+    if list_gridiv:
+        _check_unique_grid_ids(list_gridiv)
+
+
+def _validate_streaming_output_preflight(
+    config_obj: Any | None,
+    *,
+    sim: SUEWSSimulation | None = None,
+) -> None:
+    """Enforce streaming-output preflight shared by OOP and file-based readiness."""
+    from ..._save import check_provisional_groups  # noqa: PLC0415
+    from ...suews_sim import (  # noqa: PLC0415
+        DEFAULT_OUTPUT_FREQ_SECONDS,
+        SUEWSSimulation,
+    )
+
+    if sim is not None:
+        if sim._stream_chunk() is None:
+            return
+        save_settings = sim._resolve_save_settings(None, {})
+    else:
+        if config_obj is None:
+            return
+        control = getattr(getattr(config_obj, "model", None), "control", None)
+        output_control = getattr(control, "output", None)
+        if getattr(output_control, "stream_chunk", None) is None:
+            return
+        freq = getattr(output_control, "freq", None)
+        freq_s = int(DEFAULT_OUTPUT_FREQ_SECONDS if freq is None else freq)
+        forcing_ctrl = getattr(control, "forcing", None)
+        forcing_ts_ref = getattr(
+            forcing_ctrl, "timestamp_reference", "local_standard_time"
+        )
+        save_settings = {
+            "output_config": output_control,
+            "forcing_timestamp_reference": forcing_ts_ref,
+            "freq_s": freq_s,
+        }
+
+    SUEWSSimulation._check_stream_chunk(save_settings)
+    list_keep = SUEWSSimulation._groups_saved(save_settings["output_config"])
+    check_provisional_groups(
+        list_keep, save_settings["output_config"].include_provisional
+    )
+
+
+def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
+    """Return *raw_data* if already a mapping, otherwise load *source_path* YAML."""
+    if isinstance(raw_data, Mapping):
+        return raw_data
+    if source_path is None:
+        return None
+    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+
+    try:
+        return safe_load_yaml(source_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
 
 
 def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
@@ -231,20 +311,21 @@ def _check_checkpoint_compatibility(
     forcing_index: Any = None,
     tstep: int | None = None,
     source_path: Path | None = None,
+    config_obj: Any | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
     Enforces the same continuation schema/STEBBS contract
-    (``validate_for_continuation``), site grid matching, timestep equality,
-    temporal continuity (``validate_checkpoint_continuity``), and native Rust
-    checkpoint preflight (decoder, DyOHM, EHC dimensions/finiteness, STEBBS
-    buildings/nlayer) as :meth:`SUEWSSimulation.run`.
+    (``validate_for_continuation``), unique site ``gridiv`` guard, site grid
+    matching, timestep equality, temporal continuity
+    (``validate_checkpoint_continuity``), and native Rust checkpoint preflight
+    (decoder, DyOHM, EHC dimensions/finiteness, STEBBS buildings/nlayer) as
+    :meth:`SUEWSSimulation.run`.
     """
     from ...suews_checkpoint import (  # noqa: PLC0415
         SUEWSCheckpoint,
         validate_checkpoint_continuity,
     )
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
     from .pipeline import phase_a  # noqa: PLC0415
 
     try:
@@ -264,14 +345,27 @@ def _check_checkpoint_compatibility(
             f"Checkpoint cannot be used for restart: {exc}",
         )
 
-    cfg_data = raw_data
-    if not isinstance(cfg_data, Mapping) and source_path is not None:
-        try:
-            cfg_data = safe_load_yaml(source_path.read_text(encoding="utf-8"))
-        except Exception:
-            cfg_data = None
+    cfg_data = _resolve_raw_mapping(raw_data, source_path)
+    resolved_config = (
+        config_obj
+        if config_obj is not None
+        else _resolve_config_model_from_raw(cfg_data)
+    )
+    try:
+        _validate_unique_site_gridids(resolved_config, cfg_data)
+    except Exception as exc:
+        return _restart_error_result(
+            "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+        )
 
-    expected_grids = _extract_site_gridids(cfg_data)
+    expected_grids = (
+        [
+            int(getattr(site.gridiv, "value", site.gridiv))
+            for site in resolved_config.sites
+        ]
+        if resolved_config is not None
+        else _extract_site_gridids(cfg_data)
+    )
     ckpt_grids = sorted(ckpt.grid_states.keys())
     if expected_grids and sorted(expected_grids) != ckpt_grids:
         return _restart_error_result(
@@ -297,8 +391,7 @@ def _check_checkpoint_compatibility(
             and expected_tstep is not None
         ):
             validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
-        config_obj = _resolve_config_model_from_raw(cfg_data)
-        _run_native_checkpoint_preflight(config_obj, ckpt)
+        _run_native_checkpoint_preflight(resolved_config, ckpt)
     except Exception as exc:
         return _restart_error_result("C.RUNTIME.RESTART_INVALID", str(exc))
 
@@ -456,11 +549,15 @@ def _validate_effective_config_forcing_and_period(
 def _probe_backend_readiness(
     *, blocking: bool
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
-    """Check whether the compiled Rust simulation backend is importable."""
-    from ..._run_rust import _check_rust_available  # noqa: PLC0415
+    """Check whether the compiled Rust simulation backend is importable and layout-compatible."""
+    from ..._run_rust import (  # noqa: PLC0415
+        _check_rust_available,
+        _validate_output_layout,
+    )
 
     try:
-        _check_rust_available()
+        rust_module = _check_rust_available()
+        _validate_output_layout(rust_module)
     except Exception as exc:
         if blocking:
             issue = Issue(
@@ -577,20 +674,56 @@ def evaluate_runtime_readiness_for_config(
     issues.extend(period_issues)
     records.append(period_record)
 
+    cfg_data = _resolve_raw_mapping(raw_data, source_path)
+    config_obj = _resolve_config_model_from_raw(cfg_data)
+
+    restart_issues: list[Issue] = []
     if checkpoint is not None:
-        ckpt_issues, restart_record = _check_checkpoint_compatibility(
+        ckpt_issues, _ = _check_checkpoint_compatibility(
             checkpoint,
-            raw_data,
+            cfg_data,
             forcing_index=selected_index,
             tstep=tstep,
             source_path=source_path,
+            config_obj=config_obj,
         )
-        issues.extend(ckpt_issues)
-        records.append(restart_record)
+        restart_issues.extend(ckpt_issues)
     else:
-        records.append(
-            RuleEvaluationRecord(rule_id="restart_readiness", status="completed")
+        try:
+            _validate_unique_site_gridids(config_obj, cfg_data)
+        except Exception as exc:
+            restart_issues.append(
+                _make_restart_issue(
+                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+                )
+            )
+
+    try:
+        _validate_streaming_output_preflight(config_obj)
+    except Exception as exc:
+        restart_issues.append(
+            _make_restart_issue(
+                "C.RUNTIME.RESTART_INVALID",
+                str(exc),
+                yaml_path="model.control.output",
+            )
         )
+
+    issues.extend(restart_issues)
+    records.append(
+        RuleEvaluationRecord(
+            rule_id="restart_readiness",
+            status="completed",
+            verdict=compute_rule_verdict(
+                status="completed",
+                has_issue=bool(restart_issues),
+                fix="none",
+                blocks=bool(restart_issues),
+            ),
+            blocks=bool(restart_issues),
+            issue_count=len(restart_issues),
+        )
+    )
 
     backend_issues, backend_record = _probe_backend_readiness(blocking=False)
     issues.extend(backend_issues)
@@ -761,12 +894,28 @@ def _check_sim_forcing(
 def _check_sim_restart(
     sim: SUEWSSimulation, config_obj: Any, df_forcing_slice: Any | None
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
-    """Validate initial state, checkpoint preflight/continuity, and streaming output settings."""
-    from ..._save import check_provisional_groups  # noqa: PLC0415
-
-    restart_errs: list[str] = []
+    """Validate initial state, unique site IDs, checkpoint preflight/continuity, and streaming output."""
+    restart_issues: list[Issue] = []
     if getattr(sim, "_df_state_init", None) is None:
-        restart_errs.append("No initial state loaded. Use update_config() first.")
+        restart_issues.append(
+            _make_restart_issue(
+                "C.RUNTIME.RESTART_INVALID",
+                "No initial state loaded. Use update_config() first.",
+                yaml_path="checkpoint",
+            )
+        )
+
+    gridids_valid = True
+    try:
+        _validate_unique_site_gridids(config_obj)
+    except Exception as exc:
+        gridids_valid = False
+        restart_issues.append(
+            _make_restart_issue(
+                "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="sites"
+            )
+        )
+
     checkpoint = getattr(sim, "_checkpoint", None)
     if checkpoint is not None:
         try:
@@ -784,46 +933,39 @@ def _check_sim_restart(
             _check_checkpoint_tstep_json(checkpoint, tstep_int)
             if df_forcing_slice is not None:
                 sim._validate_continuation_forcing(df_forcing_slice)
-            _run_native_checkpoint_preflight(config_obj, checkpoint)
+            if gridids_valid:
+                _run_native_checkpoint_preflight(config_obj, checkpoint)
         except Exception as exc:
-            restart_errs.append(str(exc))
-    if sim._stream_chunk() is not None:
-        try:
-            save_settings = sim._resolve_save_settings(None, {})
-            sim._check_stream_chunk(save_settings)
-            list_keep = sim._groups_saved(save_settings["output_config"])
-            check_provisional_groups(
-                list_keep, save_settings["output_config"].include_provisional
+            restart_issues.append(
+                _make_restart_issue(
+                    "C.RUNTIME.RESTART_INVALID", str(exc), yaml_path="checkpoint"
+                )
             )
-        except Exception as exc:
-            restart_errs.append(str(exc))
 
-    issues = [
-        Issue(
-            phase="C",
-            severity=SEVERITY_ERROR,
-            code="C.RUNTIME.RESTART_INVALID",
-            message=msg,
-            yaml_path="checkpoint",
-            category="RUNTIME",
-            verdict="needs_input",
-            rule_id="restart_readiness",
+    try:
+        _validate_streaming_output_preflight(config_obj, sim=sim)
+    except Exception as exc:
+        restart_issues.append(
+            _make_restart_issue(
+                "C.RUNTIME.RESTART_INVALID",
+                str(exc),
+                yaml_path="model.control.output",
+            )
         )
-        for msg in restart_errs
-    ]
+
     rec = RuleEvaluationRecord(
         rule_id="restart_readiness",
         status="completed",
         verdict=compute_rule_verdict(
             status="completed",
-            has_issue=bool(restart_errs),
+            has_issue=bool(restart_issues),
             fix="none",
-            blocks=bool(restart_errs),
+            blocks=bool(restart_issues),
         ),
-        blocks=bool(restart_errs),
-        issue_count=len(restart_errs),
+        blocks=bool(restart_issues),
+        issue_count=len(restart_issues),
     )
-    return issues, rec
+    return restart_issues, rec
 
 
 def _merge_runtime_phase_records(

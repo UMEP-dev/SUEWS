@@ -78,6 +78,10 @@ def _available_backend_stub() -> object:
     return object()
 
 
+def _noop_output_layout_check(*_args, **_kwargs) -> None:
+    return None
+
+
 # ---------------------------------------------------------------------------
 # Deliverable 1: R3 carryover fixes from #2452 (Decision 49)
 # ---------------------------------------------------------------------------
@@ -213,6 +217,7 @@ def test_two_level_readiness_dry_run_api_and_staged_promotion(
     assert env_dry_default["data"]["files"][0]["verdict"] == "config_runnable"
 
     monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
 
     api_ready = validate_config(cfg_path, forcing="on", science_fixes="off")
     assert api_ready.is_valid, api_ready.errors
@@ -265,6 +270,7 @@ def test_two_level_readiness_runtime_deferred_checkpoint_blocking_and_partial(
     """Deferred forcing stays config_runnable; bad checkpoint/config yields cannot_run; -p C yields partial."""
     run_rust = import_module("supy._run_rust")
     monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
     runner = CliRunner()
 
     # 1. Runtime-deferred forcing (forcing.file: null) stays config_runnable.
@@ -470,3 +476,197 @@ def test_checkpoint_schema_and_stebbs_incompatibility_rejected_as_object_and_fil
             i.code == "C.RUNTIME.RESTART_INVALID" and "stebbs_state" in i.message
             for i in rep.errors
         )
+
+
+def test_file_based_readiness_rejects_duplicate_gridiv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """File-based cold-start readiness rejects explicit and default-omitted duplicate gridiv."""
+    run_rust = import_module("supy._run_rust")
+    monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
+
+    dup_data = _load_sample_dict()
+    site_copy = copy.deepcopy(dup_data["sites"][0])
+    site_copy["name"] = "DuplicateSite"
+    site_copy["gridiv"] = dup_data["sites"][0]["gridiv"]
+    dup_data["sites"].append(site_copy)
+    dup_cfg = _copy_sample_case(tmp_path / "dup_explicit", dup_data)
+
+    rep_dup = validate_config(dup_cfg, forcing="on", science_fixes="off")
+    assert not rep_dup.is_valid
+    assert rep_dup.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        for i in rep_dup.errors
+    )
+
+    # Two sites omitting gridiv both default to gridiv=1 in Site, so they also collide.
+    omitted_data = copy.deepcopy(dup_data)
+    omitted_data["sites"][0].pop("gridiv", None)
+    omitted_data["sites"][1].pop("gridiv", None)
+    omitted_cfg = _copy_sample_case(tmp_path / "dup_omitted", omitted_data)
+    rep_omitted = validate_config(omitted_cfg, forcing="on", science_fixes="off")
+    assert not rep_omitted.is_valid
+    assert rep_omitted.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        for i in rep_omitted.errors
+    )
+
+    # Distinct gridiv values advance cleanly to run_ready.
+    dup_data["sites"][1]["gridiv"] = 2
+    ok_cfg = _copy_sample_case(tmp_path / "unique_grids", dup_data)
+    rep_ok = validate_config(ok_cfg, forcing="on", science_fixes="off")
+    assert rep_ok.is_valid, rep_ok.errors
+    assert rep_ok.verdict == "run_ready"
+
+
+def test_file_based_readiness_enforces_streaming_output_preflight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """File-based cold-start readiness enforces stream_chunk, _groups_saved, and provisional checks."""
+    run_rust = import_module("supy._run_rust")
+    monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
+    runner = CliRunner()
+
+    # 1. Provisional group in stream_chunk without include_provisional=true fails.
+    prov_data = _load_sample_dict()
+    prov_data["model"]["control"]["output"] = {
+        "stream_chunk": 30,
+        "groups": ["STEBBS"],
+        "include_provisional": False,
+    }
+    prov_cfg = _copy_sample_case(tmp_path / "stream_prov", prov_data)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        rep_prov = validate_config(prov_cfg, forcing="on", science_fixes="off")
+        res_dry_prov = runner.invoke(
+            validate_cli,
+            ["--dry-run", "--forcing", "on", "--format", "json", str(prov_cfg)],
+        )
+    assert not rep_prov.is_valid
+    assert rep_prov.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "provisional" in i.message.lower()
+        for i in rep_prov.errors
+    )
+    assert res_dry_prov.exit_code == 1
+    assert json.loads(res_dry_prov.stdout)["data"]["verdict"] == "cannot_run"
+
+    # 2. stream_chunk with empty groups passes Pydantic but fails _groups_saved.
+    empty_data = _load_sample_dict()
+    empty_data["model"]["control"]["output"] = {
+        "stream_chunk": 30,
+        "groups": [],
+    }
+    empty_cfg = _copy_sample_case(tmp_path / "stream_nogroups", empty_data)
+    rep_empty = validate_config(empty_cfg, forcing="on", science_fixes="off")
+    assert not rep_empty.is_valid
+    assert rep_empty.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "names no group" in i.message.lower()
+        for i in rep_empty.errors
+    )
+
+    # 3. Valid stream_chunk with standard kernel groups advances to run_ready.
+    ok_data = _load_sample_dict()
+    ok_data["model"]["control"]["output"] = {
+        "stream_chunk": 30,
+        "groups": ["SUEWS", "DailyState"],
+    }
+    ok_cfg = _copy_sample_case(tmp_path / "stream_ok", ok_data)
+    rep_ok = validate_config(ok_cfg, forcing="on", science_fixes="off")
+    assert rep_ok.is_valid, rep_ok.errors
+    assert rep_ok.verdict == "run_ready"
+
+
+def test_backend_readiness_checks_output_layout_compatibility(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An importable backend with mismatched output_group_ncolumns() cannot reach run_ready."""
+    run_rust = import_module("supy._run_rust")
+
+    class _BadLayoutRustModule:
+        @staticmethod
+        def output_group_ncolumns() -> list[tuple[str, int]]:
+            return [("SUEWS", 1)]
+
+    bad_module = _BadLayoutRustModule()
+    monkeypatch.setattr(run_rust, "_check_rust_available", lambda: bad_module)
+    run_rust._validate_output_layout.cache_clear()
+    try:
+        cfg_path = _copy_sample_case(tmp_path / "bad_layout")
+        rep = validate_config(cfg_path, forcing="on", science_fixes="off")
+        assert rep.is_valid, rep.errors
+        assert rep.verdict == "config_runnable"
+        assert rep.is_run_ready is False
+        assert "backend" in rep.readiness.missing_for_run_ready
+        backend_recs = [
+            rec
+            for rec in rep.rule_evaluations
+            if rec.get("rule_id") == "backend_readiness"
+        ]
+        assert backend_recs
+        assert backend_recs[-1].get("status") == "skipped"
+        assert "output column counts" in (backend_recs[-1].get("error") or "").lower()
+    finally:
+        run_rust._validate_output_layout.cache_clear()
+
+
+def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
+    tmp_path: Path,
+) -> None:
+    """Staged CLI early startup failures emit data.verdict (JSON) and Readiness: (text)."""
+    runner = CliRunner()
+
+    # 1. Malformed YAML in public mode.
+    bad_yaml = tmp_path / "malformed.yml"
+    bad_yaml.write_text("model: [unterminated\n", encoding="utf-8")
+
+    res_yaml_json = runner.invoke(
+        validate_cli, ["--mode", "public", "--format", "json", str(bad_yaml)]
+    )
+    assert res_yaml_json.exit_code == 1
+    env_yaml = json.loads(res_yaml_json.stdout)
+    assert env_yaml["status"] == "error"
+    assert env_yaml["errors"][0]["code"] == "yaml_read_failed"
+    assert env_yaml["data"]["verdict"] == "cannot_run"
+
+    res_yaml_text = runner.invoke(validate_cli, ["--mode", "public", str(bad_yaml)])
+    assert res_yaml_text.exit_code == 1
+    assert "Readiness: cannot_run" in res_yaml_text.output
+
+    # 2. Public-mode experimental feature restriction (STEBBS enabled).
+    exp_data = _load_sample_dict()
+    exp_data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    exp_cfg = _write_yaml(tmp_path / "experimental_pub.yml", exp_data)
+
+    res_exp_json = runner.invoke(
+        validate_cli, ["--mode", "public", "--format", "json", str(exp_cfg)]
+    )
+    assert res_exp_json.exit_code == 1
+    env_exp = json.loads(res_exp_json.stdout)
+    assert env_exp["status"] == "error"
+    assert env_exp["errors"][0]["code"] == "experimental_features_restricted"
+    assert env_exp["data"]["verdict"] == "cannot_run"
+    assert env_exp["data"]["restrictions"]
+
+    res_exp_text = runner.invoke(validate_cli, ["--mode", "public", str(exp_cfg)])
+    assert res_exp_text.exit_code == 1
+    assert "Readiness: cannot_run" in res_exp_text.output
+    assert "Options to resolve:" in res_exp_text.output
+
+    # 3. Non-YAML input file (passes Click exists=True, fails validate_input_file).
+    non_yaml = tmp_path / "not_a_yaml.txt"
+    non_yaml.write_text("model: {}\n", encoding="utf-8")
+    res_missing_json = runner.invoke(validate_cli, ["--format", "json", str(non_yaml)])
+    assert res_missing_json.exit_code == 1
+    env_missing = json.loads(res_missing_json.stdout)
+    assert env_missing["errors"][0]["code"] == "invalid_input_file"
+    assert env_missing["data"]["verdict"] == "cannot_run"
+
+    res_missing_text = runner.invoke(validate_cli, [str(non_yaml)])
+    assert res_missing_text.exit_code == 1
+    assert "Readiness: cannot_run" in res_missing_text.output

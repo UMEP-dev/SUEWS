@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from importlib import import_module
 from importlib.resources import files
 import json
 from pathlib import Path
@@ -561,3 +562,130 @@ def test_forcing_txt_filename_consistent_across_validate_and_simulation(
     assert rep_sim.verdict == "run_ready"
     out = sim.run(n_jobs=1)
     assert not out.df.empty
+
+
+def test_cold_start_duplicate_gridiv_rejected_across_readiness_and_run(
+    tmp_path: Path,
+) -> None:
+    """Cold-start duplicate site gridiv fails validate_config, check_readiness, and run."""
+    case_dir = tmp_path / "dup_gridiv_cold"
+    cfg_path = _copy_sample_case(case_dir)
+    data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    data["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
+    data["model"]["control"]["end_time"] = "2012-01-01 01:00:00"
+    site2 = yaml.safe_load(yaml.safe_dump(data["sites"][0]))
+    site2["name"] = "SiteCopy"
+    site2["gridiv"] = data["sites"][0]["gridiv"]
+    data["sites"].append(site2)
+    cfg_path.write_text(
+        yaml.safe_dump(data, default_flow_style=False, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    rep_file = supy.validate_config(cfg_path, forcing="on")
+    assert not rep_file.is_valid
+    assert rep_file.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        for i in rep_file.errors
+    )
+
+    sim = SUEWSSimulation(cfg_path)
+    rep_oop = sim.check_readiness()
+    assert not rep_oop.is_valid
+    assert rep_oop.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "Duplicate gridiv" in i.message
+        for i in rep_oop.errors
+    )
+    with pytest.raises(ValueError, match="Duplicate gridiv"):
+        sim.run(n_jobs=1)
+
+    # Distinct gridiv values pass readiness cleanly.
+    data["sites"][1]["gridiv"] = 2
+    cfg_path.write_text(
+        yaml.safe_dump(data, default_flow_style=False, sort_keys=False),
+        encoding="utf-8",
+    )
+    rep_ok_file = supy.validate_config(cfg_path, forcing="on")
+    assert rep_ok_file.is_valid, rep_ok_file.errors
+    assert rep_ok_file.verdict == "run_ready"
+    sim_ok = SUEWSSimulation(cfg_path)
+    rep_ok_oop = sim_ok.check_readiness()
+    assert rep_ok_oop.is_valid, rep_ok_oop.errors
+    assert rep_ok_oop.verdict == "run_ready"
+
+
+def test_streaming_output_preflight_parity_across_file_oop_and_run(
+    tmp_path: Path,
+) -> None:
+    """Streamed provisional-group rejection matches across validate_config, check_readiness, and run."""
+
+    def _add_provisional_stream(data: dict) -> None:
+        data["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
+        data["model"]["control"]["end_time"] = "2012-01-01 01:00:00"
+        data["model"]["control"]["output"] = {
+            "stream_chunk": 30,
+            "groups": ["STEBBS"],
+            "include_provisional": False,
+        }
+
+    cfg_path = _copy_sample_case(
+        tmp_path / "stream_prov_runtime", mutator=_add_provisional_stream
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        rep_file = supy.validate_config(cfg_path, forcing="on")
+        sim = SUEWSSimulation(cfg_path)
+        rep_oop = sim.check_readiness()
+
+    for rep in (rep_file, rep_oop):
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(
+            i.code == "C.RUNTIME.RESTART_INVALID" and "provisional" in i.message.lower()
+            for i in rep.errors
+        )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", UserWarning)
+        with pytest.raises(ValueError, match="provisional"):
+            sim.run(n_jobs=1)
+
+
+def test_oop_check_readiness_blocks_on_backend_output_layout_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OOP check_readiness() blocks with cannot_run when _validate_output_layout() fails."""
+    run_rust = import_module("supy._run_rust")
+
+    cfg_path = _copy_sample_case(
+        tmp_path / "bad_layout_oop",
+        mutator=lambda d: d["model"]["control"].update({
+            "start_time": "2012-01-01 00:05:00",
+            "end_time": "2012-01-01 01:00:00",
+        }),
+    )
+    sim = SUEWSSimulation(cfg_path)
+
+    class _BadLayoutRustModule:
+        @staticmethod
+        def output_group_ncolumns() -> list[tuple[str, int]]:
+            return [("SUEWS", 1)]
+
+    bad_module = _BadLayoutRustModule()
+    monkeypatch.setattr(run_rust, "_check_rust_available", lambda: bad_module)
+    run_rust._validate_output_layout.cache_clear()
+    try:
+        rep = sim.check_readiness()
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(
+            i.code == "C.RUNTIME.BACKEND_UNAVAILABLE"
+            and "output column counts" in i.message.lower()
+            for i in rep.errors
+        )
+        with pytest.raises(RuntimeError, match="output column counts"):
+            sim.run(n_jobs=1)
+    finally:
+        run_rust._validate_output_layout.cache_clear()

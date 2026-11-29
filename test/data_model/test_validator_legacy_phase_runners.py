@@ -173,9 +173,10 @@ def test_phase_a_on_missing_file_prints_failure_and_writes_fallback_report(
     """Phase A that cannot read its input still leaves a text and JSON report naming the fault."""
     report = tmp_path / "reportA.txt"
     updated = tmp_path / "updatedA.yml"
+    missing = tmp_path / "does_not_exist.yml"
 
     rep = run_phase_a(
-        str(tmp_path / "does_not_exist.yml"),
+        str(missing),
         None,
         str(updated),
         str(report),
@@ -184,9 +185,12 @@ def test_phase_a_on_missing_file_prints_failure_and_writes_fallback_report(
     )
 
     assert rep.has_errors
+    (error,) = _errors(rep)
+    assert error.code == "A.PIPELINE.FILE_NOT_FOUND"
+    assert missing.name in error.message
     text = report.read_text(encoding="utf-8")
     assert "## ACTION NEEDED" in text
-    assert _errors(rep) and all(f"[{i.code}]" in text for i in _errors(rep))
+    assert "[A.PIPELINE.FILE_NOT_FOUND]" in text and missing.name in text
     sidecar = json.loads(report.with_suffix(".json").read_text(encoding="utf-8"))
     assert sidecar["phase"] == "A"
     assert sidecar["status"] == "FAILED"
@@ -205,10 +209,11 @@ def test_phase_b_on_missing_phase_a_output_prints_failure_and_writes_report(
 ) -> None:
     """Phase B without its Phase A input reports the fault and publishes no YAML."""
     report = tmp_path / "reportB.txt"
+    missing_a_output = tmp_path / "no_updatedA.yml"
 
     rep = run_phase_b(
         str(tmp_path / "does_not_exist.yml"),
-        str(tmp_path / "no_updatedA.yml"),
+        str(missing_a_output),
         None,
         str(tmp_path / "updatedB.yml"),
         str(report),
@@ -217,8 +222,11 @@ def test_phase_b_on_missing_phase_a_output_prints_failure_and_writes_report(
     )
 
     assert rep.has_errors
+    (error,) = _errors(rep)
+    assert error.code == "INITIALIZATION.MODEL_CONTROL"
+    assert f"Required file not found: {missing_a_output}" in error.message
     text = report.read_text(encoding="utf-8")
-    assert _errors(rep) and all(i.message in text for i in _errors(rep))
+    assert error.message in text
     assert rep.yaml_out is None
     console = capsys.readouterr().out
     assert "[X] Validation failed!" in console

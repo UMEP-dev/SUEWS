@@ -185,11 +185,42 @@ def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
         assert readiness_messages == {str(run_err.value)}
 
 
+def _ehc(data: dict) -> None:
+    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    data["model"]["physics"]["ehc_surface_coupling"] = {"value": 1}
+
+
+def _stebbs_storage(data: dict) -> None:
+    # STEBBS storage heat (7) needs SPARTACUS and no DyOHM building surface.
+    physics = data["model"]["physics"]
+    physics["stebbs"]["enabled"] = True
+    physics["storage_heat"] = {"scheme": "stebbs", "ohm_inc_qf": "exclude"}
+    physics["net_radiation"] = {"value": 1001}
+    props = data["sites"][0]["properties"]
+    land_cover = props["land_cover"]
+    bldgs_sfr = land_cover["bldgs"]["sfr"]["value"]
+    land_cover["paved"]["sfr"]["value"] = round(
+        land_cover["paved"]["sfr"]["value"] + bldgs_sfr, 6
+    )
+    land_cover["bldgs"]["sfr"]["value"] = 0.0
+    layers = props["vertical_layers"]
+    layers["veg_scale"]["value"][2] = 0.0
+    layers["veg_frac"]["value"][2] = 0.0
+    layers["building_frac"]["value"] = [0.0, 0.0, 0.0]
+
+
 def test_zero_lambda_c_stays_valid_when_building_dyohm_is_off() -> None:
-    """``lambda_c = 0`` is the schema default and remains valid for OHM (method 1)."""
-    data = _load_sample_dict()
-    data["sites"][0]["properties"]["lambda_c"] = {"value": 0.0}
-    report = supy.validate_config(data)
-    assert report.verdict == "config_runnable"
-    assert not _lambda_c_errors(report)
-    SUEWSConfig.from_dict(data).validate_for_engine()
+    """``lambda_c = 0`` (the schema default) stays valid for OHM, EHC and STEBBS storage heat.
+
+    The Rust engine accepts ``lambda_c = 0`` for STEBBS with DyOHM-free
+    buildings too, so the guard must not reach method 7.
+    """
+    for label, select in (("ohm", None), ("ehc", _ehc), ("stebbs", _stebbs_storage)):
+        data = _load_sample_dict()
+        if select is not None:
+            select(data)
+        data["sites"][0]["properties"]["lambda_c"] = {"value": 0.0}
+        report = supy.validate_config(data, mode="dev")
+        assert report.verdict == "config_runnable", (label, report.errors)
+        assert not _lambda_c_errors(report), label
+        SUEWSConfig.from_dict(data).validate_for_engine()

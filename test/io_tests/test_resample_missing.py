@@ -348,11 +348,12 @@ def test_resample_contract_diverges_from_naive_pandas_sum_and_last():
 def test_short_tail_chunks_downsampled_match_whole_run(tail_rows):
     """A short tail chunk aggregates identically to the whole run when coarsened.
 
-    Resampling at the native 5-minute cadence returns the frame unchanged, so
-    a chunk test at that cadence never reaches the aggregation rules. Here the
-    output is coarsened to 15 minutes and split on a bin boundary, so the
-    one- or two-row tail forms a partial bin that the sum, mean and last rules
-    must aggregate exactly as they do in the uninterrupted run.
+    At the native 5-minute cadence every bin holds one row, so a chunk test
+    there cannot tell a LAST rule that backfills a missing endpoint from one
+    that does not, nor check any multi-row aggregation. Here the output is
+    coarsened to 15 minutes and split on a bin boundary, so the one- or
+    two-row tail forms a partial bin that the sum, mean and last rules must
+    aggregate exactly as they do in the uninterrupted run.
     """
     # ARRANGE: two full 15-minute bins, then a partial bin of tail_rows steps.
     # Prefix bins: all-NaN Rain, partial-NaN QH mean, NaN State endpoint, then

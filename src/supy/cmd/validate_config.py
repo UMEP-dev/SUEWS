@@ -881,41 +881,41 @@ def _append_dry_run_engine_errors(
             return engine_report.verdict
         # For science_fixes != "apply", validate_single_file already completed
         # Phase C checks while ValidationEngine completed Phases A + B.
-        if forcing == "on":
-            rt_issues, rt_records = evaluate_runtime_readiness_for_config(
-                None,
-                source_path=path,
-                forcing=forcing,
-                phases=engine_report.phases,
-            )
-            if rt_issues:
-                for issue in rt_issues:
-                    if ValidationError and ErrorCode:
-                        errors.append(
-                            ValidationError(
-                                code=ErrorCode.VALIDATION_FAILED,
-                                message=issue.message,
-                                field=issue.yaml_path or "runtime",
-                                location=str(path),
-                                details={"issue_code": issue.code, "phase": issue.phase},
-                            )
+        # Always evaluate configuration-only engine invariants (validate_for_engine)
+        # and, when forcing == "on", runtime readiness checks.
+        rt_issues, rt_records = evaluate_runtime_readiness_for_config(
+            None,
+            source_path=path,
+            forcing=forcing,
+            phases=engine_report.phases,
+        )
+        if rt_issues:
+            for issue in rt_issues:
+                if ValidationError and ErrorCode:
+                    errors.append(
+                        ValidationError(
+                            code=ErrorCode.VALIDATION_FAILED,
+                            message=issue.message,
+                            field=issue.yaml_path or "runtime",
+                            location=str(path),
+                            details={"issue_code": issue.code, "phase": issue.phase},
                         )
-                    else:
-                        errors.append(issue.message)
-                return "cannot_run"
-            from ..data_model.validation.pipeline.phase_b_rules.rules_core import (
-                compute_config_verdict,
-            )
+                    )
+                else:
+                    errors.append(issue.message)
+            return "cannot_run"
+        from ..data_model.validation.pipeline.phase_b_rules.rules_core import (
+            compute_config_verdict,
+        )
 
-            combined_evals = [
-                *engine_report.rule_evaluations,
-                *(rec.to_dict() for rec in rt_records),
-            ]
-            return compute_config_verdict(
-                rule_evaluations=combined_evals,
-                config_checked=True,
-            )
-        return "config_runnable"
+        combined_evals = [
+            *engine_report.rule_evaluations,
+            *(rec.to_dict() for rec in rt_records),
+        ]
+        return compute_config_verdict(
+            rule_evaluations=combined_evals,
+            config_checked=True,
+        )
 
     covered_missing_fields = {
         getattr(err, "field", None)

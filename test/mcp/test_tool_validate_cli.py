@@ -166,3 +166,30 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(irr_dir.rglob("*")) == before_irr
     assert irr_env["status"] in {"success", "warning"}, irr_env
     assert irr_env["data"]["is_valid"] is True
+
+
+@_require_installed_cli
+def test_real_cli_validate_config_rejects_omitted_drainage_block_under_default_forcing(
+    tmp_path: Path,
+) -> None:
+    """Default MCP validate_config (forcing='off') rejects an omitted active drainage block."""
+    from suews_mcp.tools import validate_config  # noqa: PLC0415
+
+    drain_dir = tmp_path / "omit_drain_mcp"
+    drain_dir.mkdir()
+    drain_data = _load_sample_config_dict()
+    drain_data["sites"][0]["properties"]["land_cover"]["paved"].pop(
+        "storage_drain_params", None
+    )
+    drain_cfg = _write_config(drain_dir / "omit_drain.yml", drain_data)
+    before_drain = set(drain_dir.rglob("*"))
+
+    drain_env = validate_config(str(drain_cfg), project_root=str(drain_dir))
+    assert set(drain_dir.rglob("*")) == before_drain
+    assert drain_env["status"] == "error", drain_env
+    assert drain_env["data"]["is_valid"] is False
+    assert drain_env["data"]["verdict"] == "cannot_run"
+    assert any(
+        "storage_drain_params" in str(err.get("message", ""))
+        for err in drain_env["errors"]
+    ), drain_env["errors"]

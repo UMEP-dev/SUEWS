@@ -320,8 +320,16 @@ def test_rule_and_config_verdict_trees_separated_from_applied_fix() -> None:
         )
         == "cannot_run"
     )
-    assert compute_config_verdict(run_ready_checked=False) == "config_runnable"
-    assert compute_config_verdict(run_ready_checked=True) == "run_ready"
+    assert compute_config_verdict(run_ready_checked=False) == "partial"
+    assert compute_config_verdict(run_ready_checked=True) == "partial"
+    assert (
+        compute_config_verdict(config_checked=True, run_ready_checked=False)
+        == "config_runnable"
+    )
+    assert (
+        compute_config_verdict(config_checked=True, run_ready_checked=True)
+        == "run_ready"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1323,12 +1331,25 @@ def test_run_ready_requires_explicit_four_part_readiness_evidence() -> None:
     assert rep.verdict == "config_runnable"
 
     # Partial readiness evidence stays config_runnable; all four checks yield run_ready.
+    # Without config completion evidence, runtime flags alone still yield partial.
     assert (
-        compute_config_verdict(forcing_checked=True, period_checked=True)
+        compute_config_verdict(
+            forcing_checked=True,
+            period_checked=True,
+            restart_checked=True,
+            backend_checked=True,
+        )
+        == "partial"
+    )
+    assert (
+        compute_config_verdict(
+            config_checked=True, forcing_checked=True, period_checked=True
+        )
         == "config_runnable"
     )
     assert (
         compute_config_verdict(
+            config_checked=True,
             forcing_checked=True,
             period_checked=True,
             restart_checked=True,
@@ -1338,6 +1359,7 @@ def test_run_ready_requires_explicit_four_part_readiness_evidence() -> None:
     )
     assert (
         compute_config_verdict(
+            config_checked=True,
             forcing_checked=True,
             period_checked=True,
             restart_checked=True,
@@ -1831,7 +1853,12 @@ def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
         data, pipeline="B", mode="dev", forcing="off", science_fixes="off"
     )
     assert rep_dev.is_valid, rep_dev.errors
-    assert rep_dev.verdict == "config_runnable"
+    assert rep_dev.verdict == "partial"
+    rep_dev_abc = validate_config(
+        data, pipeline="ABC", mode="dev", forcing="off", science_fixes="off"
+    )
+    assert rep_dev_abc.is_valid, rep_dev_abc.errors
+    assert rep_dev_abc.verdict == "config_runnable"
     rec_dev = next(
         rec
         for rec in rep_dev.rule_evaluations
@@ -2305,3 +2332,197 @@ def test_fix_recheck_loop_handles_mixed_mapping_key_types_and_fingerprint_errors
     assert fp_errors[0].status == "ERROR"
     assert fp_errors[0].verdict == "incomplete"
     assert "fingerprint boom" in fp_errors[0].message
+
+
+def test_partial_validation_and_empty_report_never_advertise_config_runnable() -> None:
+    """Partial pipelines (even with invalid values owned by omitted phases) and empty reports yield 'partial', never 'config_runnable'."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        ValidationReport,
+    )
+
+    assert ValidationReport().verdict == "partial"
+    assert compute_config_verdict() == "partial"
+
+    bad_lat = _load_sample_dict()
+    bad_lat["sites"][0]["properties"]["lat"] = {"value": 999.0}
+    rep_a = validate_config(
+        bad_lat, pipeline="A", mode="public", forcing="off", science_fixes="off"
+    )
+    assert rep_a.is_valid, rep_a.errors
+    assert rep_a.verdict == "partial"
+
+    rep_abc_bad = validate_config(
+        bad_lat, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_abc_bad.is_valid
+    assert rep_abc_bad.verdict == "cannot_run"
+
+    valid = _load_sample_dict()
+    for partial_pipeline in ("A", "B", "C", "AB", "BC"):
+        rep_partial = validate_config(
+            valid,
+            pipeline=partial_pipeline,
+            mode="public",
+            forcing="off",
+            science_fixes="off",
+        )
+        assert rep_partial.is_valid, (partial_pipeline, rep_partial.errors)
+        assert rep_partial.verdict == "partial", partial_pipeline
+
+    rep_full = validate_config(
+        valid, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert rep_full.is_valid, rep_full.errors
+    assert rep_full.verdict == "config_runnable"
+
+
+def test_omitted_soilstore_below_min_capacity_rejects_across_mapping_model_and_cli(
+    tmp_path: Path,
+) -> None:
+    """Omitted soilstore with 0 < capacity < 10 mm rejects identically on mapping, model, and CLI."""
+    runner = CliRunner()
+    cap8 = _load_sample_dict()
+    cap8["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 8.0
+    }
+    cap8["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cap8["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+
+    rep_map = validate_config(
+        cap8, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert not rep_map.is_valid
+    assert any(
+        "soil_store_capacity" in i.message
+        and "150 mm" in i.message
+        and i.verdict == "needs_input"
+        for i in rep_map.errors
+    ), rep_map.errors
+
+    model_8 = SUEWSConfig.model_validate(deepcopy(cap8))
+    rep_model = validate_config(
+        model_8, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert not rep_model.is_valid
+    assert any(
+        "soil_store_capacity" in i.message and i.verdict == "needs_input"
+        for i in rep_model.errors
+    ), rep_model.errors
+
+    cfg8_path = _write_yaml(tmp_path / "cap8_omitted.yml", cap8)
+    cli_8 = runner.invoke(
+        validate_cli,
+        [
+            "-p",
+            "ABC",
+            "--mode",
+            "public",
+            "--forcing",
+            "off",
+            "--science-fixes",
+            "suggest",
+            "--format",
+            "json",
+            str(cfg8_path),
+        ],
+    )
+    assert cli_8.exit_code != 0, cli_8.output
+    cli_8_errors = json.loads(cli_8.stdout)["errors"]
+    assert any(
+        "soil_store_capacity" in err["message"] and "150 mm" in err["message"]
+        for err in cli_8_errors
+    ), cli_8_errors
+
+
+def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenance(
+    tmp_path: Path,
+) -> None:
+    """Omitted soilstore with 10 <= capacity < 150 mm proposes consented repair with had_original=False across mapping, model, and CLI."""
+    from supy.data_model.validation.pipeline.patch_normaliser import (  # ruff: ignore[import-outside-top-level]
+        invert_patches,
+        normalise_patches,
+    )
+
+    cap100 = _load_sample_dict()
+    cap100["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 100.0
+    }
+    cap100["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cap100["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+
+    plan_100 = plan_soilstore_initialisation_patches(cap100)
+    paved_patches = [p for p in plan_100.patches if "paved.soilstore" in p.path]
+    assert len(paved_patches) == 1
+    assert paved_patches[0].had_original is False
+    assert paved_patches[0].old_value is None
+    assert paved_patches[0].new_value == pytest.approx(100.0)
+    paved_adjs = [a for a in plan_100.adjustments if "paved.soilstore" in a.parameter]
+    assert len(paved_adjs) == 1
+    assert "omitted" in paved_adjs[0].old_value
+    assert paved_adjs[0].requires_consent is True
+
+    # Normalise + invert restores omission cleanly.
+    applied_100 = deepcopy(cap100)
+    norm_100 = normalise_patches(paved_patches, applied_100)
+    plan_100.apply_to_dict(applied_100, in_place=True)
+    assert applied_100["sites"][0]["initial_states"]["paved"]["soilstore"][
+        "value"
+    ] == pytest.approx(100.0)
+    PatchPlan(patches=invert_patches(norm_100)).apply_to_dict(
+        applied_100, in_place=True
+    )
+    assert "soilstore" not in applied_100["sites"][0]["initial_states"]["paved"]
+
+    # Mapping vs materialised model parity for suggestions and CLI apply.
+    rep_map = validate_config(
+        cap100, pipeline="ABC", mode="public", forcing="off", science_fixes="suggest"
+    )
+    rep_model = validate_config(
+        SUEWSConfig.model_validate(deepcopy(cap100)),
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="suggest",
+    )
+    assert any("paved.soilstore" in s.yaml_path for s in rep_map.suggestions)
+    assert any("paved.soilstore" in s.yaml_path for s in rep_model.suggestions)
+
+    cfg100_path = _write_yaml(tmp_path / "cap100_omitted.yml", cap100)
+    cli_100 = CliRunner().invoke(
+        validate_cli,
+        [
+            "-p",
+            "ABC",
+            "--mode",
+            "public",
+            "--forcing",
+            "off",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(cfg100_path),
+        ],
+    )
+    assert cli_100.exit_code == 0, cli_100.output
+    updated_doc = safe_load_yaml(
+        Path(json.loads(cli_100.stdout)["data"]["updated_yaml"]).read_text(
+            encoding="utf-8"
+        )
+    )
+    val_100 = updated_doc["sites"][0]["initial_states"]["paved"]["soilstore"]
+    assert (
+        val_100["value"] if isinstance(val_100, dict) else val_100
+    ) == pytest.approx(100.0)
+
+    # Capacity >= 150 mm with omitted soilstore needs no repair.
+    cap150 = _load_sample_dict()
+    cap150["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 150.0
+    }
+    cap150["sites"][0]["initial_states"]["paved"].pop("soilstore", None)
+    cap150["sites"][0]["initial_states"]["paved"].pop("soilstore_id", None)
+    assert not any(
+        "paved.soilstore" in p.path
+        for p in plan_soilstore_initialisation_patches(cap150).patches
+    )

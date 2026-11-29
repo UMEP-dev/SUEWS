@@ -60,6 +60,7 @@ RuleVerdict = Literal[
 ConfigVerdict = Literal[
     "cannot_run",
     "incomplete",
+    "partial",
     "config_runnable",
     "run_ready",
 ]
@@ -88,6 +89,7 @@ VALID_RULE_VERDICTS: frozenset[str] = frozenset({
 VALID_CONFIG_VERDICTS: frozenset[str] = frozenset({
     "cannot_run",
     "incomplete",
+    "partial",
     "config_runnable",
     "run_ready",
 })
@@ -289,11 +291,42 @@ def compute_rule_verdict(
     raise ValueError(f"Unknown fix kind {fix!r}; expected one of {sorted(VALID_FIX_KINDS)}")
 
 
+def _has_full_config_completion_evidence(
+    rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
+) -> bool:
+    """Return True when completed evaluations cover Phases A, B, and C."""
+    completed_ids: set[str] = set()
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            status = record.status
+            rid = record.rule_id
+        else:
+            status = record.get("status")
+            rid = record.get("rule_id")
+        if status == "completed" and isinstance(rid, str):
+            completed_ids.add(rid)
+    if not completed_ids:
+        return False
+    if "schema_completeness" not in completed_ids:
+        return False
+    if "pydantic_model" not in completed_ids:
+        return False
+    phase_b_rule_ids = {
+        rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.phase == "B"
+    } | {
+        rid
+        for rid, meta in RulesRegistry.rule_metadata.items()
+        if meta.phase == "B"
+    }
+    return bool(completed_ids & phase_b_rule_ids)
+
+
 def compute_config_verdict(
     *,
     parse_failed: bool = False,
     rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]] = (),
     issues: Sequence[Any] = (),
+    config_checked: bool | None = None,
     run_ready_checked: bool = False,
     forcing_checked: bool = False,
     period_checked: bool = False,
@@ -306,7 +339,10 @@ def compute_config_verdict(
     1. Parsing fails -> ``"cannot_run"``.
     2. Any rule failed to run to completion -> ``"incomplete"``.
     3. Any blocking issue remains -> ``"cannot_run"``.
-    4. Otherwise -> ``"run_ready"`` only when explicit completion evidence is
+    4. Required configuration phases (A, B, C) did not all run to completion
+       (when ``config_checked=False``, or ``config_checked=None`` without
+       completed evaluation evidence covering Phases A, B, and C) -> ``"partial"``.
+    5. Otherwise -> ``"run_ready"`` only when explicit completion evidence is
        present for all four runtime-readiness checks (forcing, period, restart,
        and backend) or ``run_ready_checked=True`` is explicitly attested by the
        execution runtime; otherwise ``"config_runnable"``.
@@ -347,6 +383,14 @@ def compute_config_verdict(
         severity = str(getattr(issue, "severity", getattr(issue, "status", "")) or "").upper()
         if severity == "ERROR":
             return "cannot_run"
+
+    config_complete = (
+        _has_full_config_completion_evidence(rule_evaluations)
+        if config_checked is None
+        else bool(config_checked)
+    )
+    if not config_complete:
+        return "partial"
 
     all_readiness_checked = run_ready_checked or (
         forcing_checked and period_checked and restart_checked and backend_checked

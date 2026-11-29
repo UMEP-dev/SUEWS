@@ -425,60 +425,79 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
 
-                # Check soilstore lower-bound (10.0 mm) compatibility with positive soil_store_capacity
-                if surface_type != "water" and isinstance(site.initial_states, Mapping):
-                    surf_state = site.initial_states.get(surface_type)
-                    if isinstance(surf_state, Mapping):
-                        state_key = (
-                            "soilstore"
-                            if "soilstore" in surf_state
-                            else ("soilstore_id" if "soilstore_id" in surf_state else None)
+                # Check soilstore lower-bound (10.0 mm) compatibility with positive soil_store_capacity.
+                # Evaluate both explicit values and the SurfaceInitialState default (150.0 mm)
+                # when soilstore is omitted so YAML and materialised model inputs agree.
+                if surface_type != "water":
+                    cap_raw = (
+                        get_value_safe(surface_props, "soil_store_capacity")
+                        if "soil_store_capacity" in surface_props
+                        else get_value_safe(surface_props, "soilstorecap")
+                    )
+                    if (
+                        cap_raw is not None
+                        and not isinstance(cap_raw, bool)
+                        and isinstance(cap_raw, (int, float))
+                        and math.isfinite(float(cap_raw))
+                        and 0.0 < float(cap_raw) < 10.0
+                    ):
+                        cap_val = float(cap_raw)
+                        surf_state = (
+                            site.initial_states.get(surface_type)
+                            if isinstance(site.initial_states, Mapping)
+                            else None
                         )
-                        if state_key is not None:
-                            cap_raw = (
-                                get_value_safe(surface_props, "soil_store_capacity")
-                                if "soil_store_capacity" in surface_props
-                                else get_value_safe(surface_props, "soilstorecap")
+                        if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
+                            state_key = "soilstore"
+                            cur_raw = get_value_safe(surf_state, state_key)
+                            omitted = False
+                        elif (
+                            isinstance(surf_state, Mapping)
+                            and "soilstore_id" in surf_state
+                        ):
+                            state_key = "soilstore_id"
+                            cur_raw = get_value_safe(surf_state, state_key)
+                            omitted = False
+                        else:
+                            state_key = "soilstore"
+                            cur_raw = 150.0
+                            omitted = True
+                        needs_repair = (
+                            cur_raw is None
+                            or (
+                                not isinstance(cur_raw, bool)
+                                and isinstance(cur_raw, (int, float))
+                                and math.isfinite(float(cur_raw))
+                                and (float(cur_raw) < 10.0 or float(cur_raw) > cap_val)
                             )
-                            if (
-                                cap_raw is not None
-                                and not isinstance(cap_raw, bool)
-                                and isinstance(cap_raw, (int, float))
-                                and math.isfinite(float(cap_raw))
-                                and 0.0 < float(cap_raw) < 10.0
-                            ):
-                                cap_val = float(cap_raw)
-                                cur_raw = get_value_safe(surf_state, state_key)
-                                needs_repair = (
-                                    cur_raw is None
-                                    or (
-                                        not isinstance(cur_raw, bool)
-                                        and isinstance(cur_raw, (int, float))
-                                        and math.isfinite(float(cur_raw))
-                                        and (float(cur_raw) < 10.0 or float(cur_raw) > cap_val)
-                                    )
+                        )
+                        if needs_repair:
+                            provenance_note = (
+                                f" (omitted {state_key} defaults to 150 mm)"
+                                if omitted
+                                else ""
+                            )
+                            results.append(
+                                ValidationResult(
+                                    status="ERROR",
+                                    category="INITIAL_STATES",
+                                    parameter=f"initial_states.{surface_type}.{state_key}",
+                                    site_index=site_idx,
+                                    site_gridid=site_gridid,
+                                    message=(
+                                        f"Surface '{surface_type}' has soil_store_capacity="
+                                        f"{cap_val:g} mm below the minimum valid soilstore "
+                                        f"lower bound (10.0 mm){provenance_note}; cannot "
+                                        f"automatically initialise or clamp {state_key} "
+                                        "without user input."
+                                    ),
+                                    suggested_value=(
+                                        "Set soil_store_capacity >= 10.0 mm (or 0.0 mm if no "
+                                        "soil store is modelled) and a compatible soilstore."
+                                    ),
+                                    verdict="needs_input",
                                 )
-                                if needs_repair:
-                                    results.append(
-                                        ValidationResult(
-                                            status="ERROR",
-                                            category="INITIAL_STATES",
-                                            parameter=f"initial_states.{surface_type}.{state_key}",
-                                            site_index=site_idx,
-                                            site_gridid=site_gridid,
-                                            message=(
-                                                f"Surface '{surface_type}' has soil_store_capacity="
-                                                f"{cap_val:g} mm below the minimum valid soilstore "
-                                                "lower bound (10.0 mm); cannot automatically initialise "
-                                                f"or clamp {state_key} without user input."
-                                            ),
-                                            suggested_value=(
-                                                "Set soil_store_capacity >= 10.0 mm (or 0.0 mm if no "
-                                                "soil store is modelled) and a compatible soilstore."
-                                            ),
-                                            verdict="needs_input",
-                                        )
-                                    )
+                            )
 
         zero_sfr_surfaces = [surf for surf, sfr in surface_types if sfr == 0]
         if zero_sfr_surfaces:

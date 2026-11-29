@@ -1577,16 +1577,18 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
         ``max(10.0, 0.5 * capacity)``.
       - If ``soilstore > capacity``, proposes clamping to ``capacity``.
     """
+    DEFAULT_SOILSTORE_MM = 150.0
     plan = PatchPlan()
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
         if not isinstance(site, Mapping):
             continue
         props = site.get("properties") or {}
         land_cover = props.get("land_cover") if isinstance(props, Mapping) else None
+        if not isinstance(land_cover, Mapping):
+            continue
+        has_initial_states = "initial_states" in site
         initial_states = site.get("initial_states")
-        if not isinstance(land_cover, Mapping) or not isinstance(
-            initial_states, Mapping
-        ):
+        if has_initial_states and not isinstance(initial_states, Mapping):
             continue
         gid = site_gridid(site)
 
@@ -1594,20 +1596,29 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             if surface_type == "water":
                 continue
             surf_props = land_cover.get(surface_type)
-            surf_state = initial_states.get(surface_type)
-            if not isinstance(surf_props, Mapping) or not isinstance(
-                surf_state, Mapping
-            ):
+            if not isinstance(surf_props, Mapping):
                 continue
             sfr = coerce_land_cover_fraction(get_ref_or_bare(surf_props, "sfr", 0))
             if sfr is None or sfr <= 0:
                 continue
-            if "soilstore" in surf_state:
-                state_key = "soilstore"
-            elif "soilstore_id" in surf_state:
-                state_key = "soilstore_id"
+            if isinstance(initial_states, Mapping) and surface_type in initial_states:
+                surf_state = initial_states.get(surface_type)
+                if not isinstance(surf_state, Mapping):
+                    continue
             else:
-                continue
+                surf_state = None
+            if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
+                state_key = "soilstore"
+                had_original = True
+                cur_raw = get_ref_or_bare(surf_state, state_key)
+            elif isinstance(surf_state, Mapping) and "soilstore_id" in surf_state:
+                state_key = "soilstore_id"
+                had_original = True
+                cur_raw = get_ref_or_bare(surf_state, state_key)
+            else:
+                state_key = "soilstore"
+                had_original = False
+                cur_raw = DEFAULT_SOILSTORE_MM
             if "soil_store_capacity" in surf_props:
                 cap_raw = get_ref_or_bare(surf_props, "soil_store_capacity")
             else:
@@ -1621,9 +1632,18 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
             ):
                 continue
             cap = float(cap_raw)
-            cur_raw = get_ref_or_bare(surf_state, state_key)
             init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)
-            if cur_raw is None:
+            if not had_original:
+                if DEFAULT_SOILSTORE_MM > cap:
+                    target_val = cap
+                    reason = (
+                        f"Clamp omitted {state_key} (effective default "
+                        f"{DEFAULT_SOILSTORE_MM:g} mm) on {surface_type} to "
+                        f"soil_store_capacity ({cap:g} mm)"
+                    )
+                else:
+                    continue
+            elif cur_raw is None:
                 target_val = init_val
                 reason = (
                     f"Initialise null {state_key} on {surface_type} to "
@@ -1658,8 +1678,8 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     path=f"sites[{site_idx}].initial_states.{surface_type}.{state_key}",
                     action="set",
                     new_value=target_val,
-                    old_value=cur_raw,
-                    had_original=True,
+                    old_value=cur_raw if had_original else None,
+                    had_original=had_original,
                     source="soilstore_initialisation",
                 )
             )
@@ -1668,7 +1688,11 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                     parameter=f"initial_states.{surface_type}.{state_key}",
                     site_index=site_idx,
                     site_gridid=gid,
-                    old_value=str(cur_raw),
+                    old_value=(
+                        str(cur_raw)
+                        if had_original
+                        else f"omitted (default {DEFAULT_SOILSTORE_MM:g})"
+                    ),
                     new_value=str(target_val),
                     reason=reason,
                     physics=True,

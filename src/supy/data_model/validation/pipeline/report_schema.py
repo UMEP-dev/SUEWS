@@ -227,18 +227,27 @@ class ValidationReport:
 
     @property
     def verdict(self) -> str:
-        """Whole-configuration Tree-2 verdict (``cannot_run | incomplete | config_runnable | run_ready``)."""
-        from .phase_b_rules.rules_core import compute_config_verdict
+        """Whole-configuration Tree-2 verdict (``cannot_run | incomplete | partial | config_runnable | run_ready``)."""
+        from .phase_b_rules.rules_core import (
+            _has_full_config_completion_evidence,
+            compute_config_verdict,
+        )
 
         parse_failed = any(
             i.code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
             for i in self.issues
             if i.severity == SEVERITY_ERROR
         )
+        phases_ran = {p.phase for p in self.phases}
+        rule_evals = self.rule_evaluations
+        config_checked = {"A", "B", "C"}.issubset(
+            phases_ran
+        ) and _has_full_config_completion_evidence(rule_evals)
         return compute_config_verdict(
             parse_failed=parse_failed,
-            rule_evaluations=self.rule_evaluations,
+            rule_evaluations=rule_evals,
             issues=self.issues,
+            config_checked=config_checked,
             run_ready_checked=self._run_ready_checked,
         )
 

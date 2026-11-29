@@ -114,19 +114,34 @@ def homogeneous_baseline_df(spartacus_midday_window):
     return _run_3layer_case(base_dict, window_forcing)
 
 
+@pytest.fixture(scope="module")
+def layer_perturbation_results(spartacus_midday_window):
+    """Read-only outputs for each optical property and perturbed layer."""
+    base_dict, window_forcing = spartacus_midday_window
+    return {
+        (property_name, layer_idx): _run_3layer_case(
+            base_dict,
+            window_forcing,
+            **{property_name: _with_layer_value(base, layer_idx, value)},
+        )
+        for property_name, base, value in (
+            ("roof_alb", BASE_ROOF_ALB, 0.70),
+            ("wall_alb", BASE_WALL_ALB, 0.70),
+            ("roof_emis", BASE_ROOF_EMIS, 0.60),
+            ("wall_emis", BASE_WALL_EMIS, 0.60),
+        )
+        for layer_idx in (0, 1, 2)
+    }
+
+
 @pytest.mark.parametrize("layer_idx", [0, 1, 2])
 def test_roof_albedo_perturbation_per_layer(
-    spartacus_midday_window,
+    layer_perturbation_results,
     homogeneous_baseline_df,
     layer_idx,
 ):
     """Raising roofs[i].alb increases Kup and reduces KNet_Roof_(i+1) for every layer."""
-    base_dict, window_forcing = spartacus_midday_window
-    df_pert = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        roof_alb=_with_layer_value(BASE_ROOF_ALB, layer_idx, 0.70),
-    )
+    df_pert = layer_perturbation_results["roof_alb", layer_idx]
 
     delta_kup = df_pert["SUEWS", "Kup"] - homogeneous_baseline_df["SUEWS", "Kup"]
     delta_qn = df_pert["SUEWS", "QN"] - homogeneous_baseline_df["SUEWS", "QN"]
@@ -151,17 +166,12 @@ def test_roof_albedo_perturbation_per_layer(
 
 @pytest.mark.parametrize("layer_idx", [0, 1, 2])
 def test_wall_albedo_perturbation_per_layer(
-    spartacus_midday_window,
+    layer_perturbation_results,
     homogeneous_baseline_df,
     layer_idx,
 ):
     """Raising walls[i].alb increases Kup and reduces KNet_Wall_(i+1) for every layer."""
-    base_dict, window_forcing = spartacus_midday_window
-    df_pert = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        wall_alb=_with_layer_value(BASE_WALL_ALB, layer_idx, 0.70),
-    )
+    df_pert = layer_perturbation_results["wall_alb", layer_idx]
 
     delta_kup = df_pert["SUEWS", "Kup"] - homogeneous_baseline_df["SUEWS", "Kup"]
     delta_qn = df_pert["SUEWS", "QN"] - homogeneous_baseline_df["SUEWS", "QN"]
@@ -186,17 +196,12 @@ def test_wall_albedo_perturbation_per_layer(
 
 @pytest.mark.parametrize("layer_idx", [0, 1, 2])
 def test_roof_emissivity_perturbation_per_layer(
-    spartacus_midday_window,
+    layer_perturbation_results,
     homogeneous_baseline_df,
     layer_idx,
 ):
     """Lowering roofs[i].emis shifts Lup, QN, and LNet_Roof_(i+1) for every layer."""
-    base_dict, window_forcing = spartacus_midday_window
-    df_pert = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        roof_emis=_with_layer_value(BASE_ROOF_EMIS, layer_idx, 0.60),
-    )
+    df_pert = layer_perturbation_results["roof_emis", layer_idx]
 
     delta_lup = (
         df_pert["SUEWS", "Lup"] - homogeneous_baseline_df["SUEWS", "Lup"]
@@ -223,17 +228,12 @@ def test_roof_emissivity_perturbation_per_layer(
 
 @pytest.mark.parametrize("layer_idx", [0, 1, 2])
 def test_wall_emissivity_perturbation_per_layer(
-    spartacus_midday_window,
+    layer_perturbation_results,
     homogeneous_baseline_df,
     layer_idx,
 ):
     """Lowering walls[i].emis shifts Lup, QN, and LNet_Wall_(i+1) for every layer."""
-    base_dict, window_forcing = spartacus_midday_window
-    df_pert = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        wall_emis=_with_layer_value(BASE_WALL_EMIS, layer_idx, 0.60),
-    )
+    df_pert = layer_perturbation_results["wall_emis", layer_idx]
 
     delta_lup = (
         df_pert["SUEWS", "Lup"] - homogeneous_baseline_df["SUEWS", "Lup"]
@@ -260,15 +260,12 @@ def test_wall_emissivity_perturbation_per_layer(
 
 def test_layer1_perturbation_is_not_broadcast_to_upper_layers(
     spartacus_midday_window,
+    layer_perturbation_results,
     homogeneous_baseline_df,
 ):
     """Perturbing layer 1 alone must produce a strictly smaller shift than perturbing all 3 layers."""
     base_dict, window_forcing = spartacus_midday_window
-    df_layer1_alb = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        roof_alb=(0.70, 0.30, 0.30),
-    )
+    df_layer1_alb = layer_perturbation_results["roof_alb", 0]
     df_all_alb = _run_3layer_case(
         base_dict,
         window_forcing,
@@ -289,11 +286,7 @@ def test_layer1_perturbation_is_not_broadcast_to_upper_layers(
         f"uniform 3-layer shift ({kup_all:.3f})"
     )
 
-    df_layer1_emis = _run_3layer_case(
-        base_dict,
-        window_forcing,
-        roof_emis=(0.60, 0.90, 0.90),
-    )
+    df_layer1_emis = layer_perturbation_results["roof_emis", 0]
     df_all_emis = _run_3layer_case(
         base_dict,
         window_forcing,

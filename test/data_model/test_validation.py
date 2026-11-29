@@ -3424,8 +3424,8 @@ def test_nlayer_veg_frac_array_dimension_error():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
-    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
-    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Enable SPARTACUS (net_radiation=1001) so veg_frac is active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer=5 but truncate veg_frac to 3 elements
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 5
@@ -3467,8 +3467,8 @@ def test_nlayer_multiple_arrays_dimension_errors():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
-    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
-    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Enable SPARTACUS (net_radiation=1001) so veg_frac and height are active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer=4 but truncate multiple arrays
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 4
@@ -3534,8 +3534,8 @@ def test_nlayer_roofs_walls_dimension_error_with_templates():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
-    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
-    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    # Enable SPARTACUS (net_radiation=1001) so roofs/walls facets are active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer to 2 but keep only 1 roof and 1 wall element
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 2

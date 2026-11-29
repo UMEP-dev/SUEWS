@@ -329,6 +329,20 @@ def compute_config_verdict(
         if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
             return "incomplete"
 
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            rec_status = record.status
+            rec_blocks = record.blocks
+            rec_verdict = record.verdict
+        else:
+            rec_status = record.get("status")
+            rec_blocks = bool(record.get("blocks", False))
+            rec_verdict = record.get("verdict")
+        if rec_status == "completed" and (
+            rec_blocks or rec_verdict == "needs_input"
+        ):
+            return "cannot_run"
+
     for issue in issues:
         severity = str(getattr(issue, "severity", getattr(issue, "status", "")) or "").upper()
         if severity == "ERROR":

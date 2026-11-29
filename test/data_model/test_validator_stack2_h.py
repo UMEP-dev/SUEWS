@@ -472,9 +472,9 @@ def test_physics_and_destructive_fixes_require_consent_and_respect_science_fixes
     assert adj.requires_consent is True
     assert float(adj.new_value) == pytest.approx(75.0)
 
-    # Zero (bone-dry) and water soilstore are never overwritten.
+    # In-range dry soilstore (10.0 mm lower bound) and water soilstore are never overwritten.
     data_dry = deepcopy(data)
-    data_dry["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 0.0}
+    data_dry["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": 10.0}
     data_dry["sites"][0]["initial_states"]["water"]["soilstore"] = {"value": None}
     assert plan_soilstore_initialisation_patches(data_dry).adjustments == []
 
@@ -1485,3 +1485,232 @@ def test_serialised_report_verdict_parity_across_api_cli_json_and_sidecar(
     assert env_bad["data"]["validation_report"]["verdict"] == "cannot_run"
     sidecar_bad = json.loads((bad_dir / "report_bad.json").read_text(encoding="utf-8"))
     assert sidecar_bad["verdict"] == "cannot_run"
+
+
+def test_ehc_only_skips_spartacus_veg_and_facet_arrays_in_phase_a() -> None:
+    """EHC alone checks geometry arrays and skips SPARTACUS-only veg/roofs/walls arrays."""
+    # 1. EHC-only (storage_heat=5, net_radiation=3): empty veg_frac and short roofs/walls are ignored.
+    ehc_only = _load_sample_dict()
+    ehc_only["model"]["physics"]["storage_heat"] = {"value": 5}
+    ehc_only["model"]["physics"]["net_radiation"] = {"value": 3}
+    vl = ehc_only["sites"][0]["properties"]["vertical_layers"]
+    vl["nlayer"] = {"value": 3}
+    vl["veg_frac"] = {"value": []}
+    vl["roofs"] = [vl["roofs"][0]]
+    vl["walls"] = []
+
+    rep_ehc = validate_config(
+        ehc_only, pipeline="A", mode="public", forcing="off", science_fixes="off"
+    )
+    assert rep_ehc.is_valid, rep_ehc.errors
+    assert not any(i.code == "A.DIMENSION_MISMATCH" for i in rep_ehc.issues)
+
+    # 2. EHC-only still enforces geometry arrays (height / building_frac).
+    ehc_bad_geom = deepcopy(ehc_only)
+    ehc_bad_geom["sites"][0]["properties"]["vertical_layers"]["height"] = {
+        "value": [0.0, 10.0]
+    }
+    rep_geom = validate_config(
+        ehc_bad_geom, pipeline="A", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_geom.is_valid
+    assert any(
+        i.code == "A.DIMENSION_MISMATCH" and "height" in (i.yaml_path or "")
+        for i in rep_geom.errors
+    )
+
+    # 3. SPARTACUS active (net_radiation=1001) flags veg_frac and roofs/walls mismatches.
+    spartacus_cfg = deepcopy(ehc_only)
+    spartacus_cfg["model"]["physics"]["net_radiation"] = {"value": 1001}
+    rep_sp = validate_config(
+        spartacus_cfg, pipeline="A", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_sp.is_valid
+    mismatch_paths = {
+        i.yaml_path for i in rep_sp.errors if i.code == "A.DIMENSION_MISMATCH"
+    }
+    assert any("veg_frac" in (p or "") for p in mismatch_paths)
+    assert any("roofs" in (p or "") for p in mismatch_paths)
+
+
+def test_surface_specific_thermal_layers_gating_for_storage_heat_7_and_8() -> None:
+    """Method 7 excludes bldgs thermal_layers; method 8 excludes non-bldgs thermal_layers."""
+    # Method 7: bldgs thermal_layers inactive (skipped), paved thermal_layers active (enforced).
+    m7_bldgs_null = _load_sample_dict()
+    m7_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
+        "dz": {"value": None},
+        "k": {"value": None},
+        "rho_cp": {"value": None},
+    }
+    rep_m7_b = validate_config(
+        m7_bldgs_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not any(
+        "bldgs.thermal_layers" in (i.yaml_path or "")
+        or "bldgs.thermal_layers" in i.message
+        for i in rep_m7_b.errors
+    ), rep_m7_b.errors
+
+    m7_paved_null = _load_sample_dict()
+    m7_paved_null["model"]["physics"]["storage_heat"] = {"value": 7}
+    m7_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
+        "dz": {"value": None},
+        "k": {"value": None},
+        "rho_cp": {"value": None},
+    }
+    rep_m7_p = validate_config(
+        m7_paved_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert any(
+        "thermal_layers" in (i.yaml_path or "") or "thermal_layers" in i.message
+        for i in rep_m7_p.errors
+    ), rep_m7_p.errors
+
+    # Method 8: paved thermal_layers inactive (skipped), bldgs thermal_layers active (enforced).
+    m8_paved_null = _load_sample_dict()
+    m8_paved_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_paved_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
+    m8_paved_null["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"] = {
+        "dz": {"value": None},
+        "k": {"value": None},
+        "rho_cp": {"value": None},
+    }
+    rep_m8_p = validate_config(
+        m8_paved_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not any(
+        "paved.thermal_layers" in (i.yaml_path or "")
+        or "paved.thermal_layers" in i.message
+        for i in rep_m8_p.errors
+    ), rep_m8_p.errors
+
+    m8_bldgs_null = _load_sample_dict()
+    m8_bldgs_null["model"]["physics"]["storage_heat"] = {"value": 8}
+    m8_bldgs_null["sites"][0]["properties"]["lambda_c"] = {"value": 0.5}
+    m8_bldgs_null["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"] = {
+        "dz": {"value": None},
+        "k": {"value": None},
+        "rho_cp": {"value": None},
+    }
+    rep_m8_b = validate_config(
+        m8_bldgs_null, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert any(
+        "thermal_layers" in (i.yaml_path or "") or "thermal_layers" in i.message
+        for i in rep_m8_b.errors
+    ), rep_m8_b.errors
+
+
+def test_dry_run_accepts_inactive_bare_null_and_rejects_active_null(
+    tmp_path: Path,
+) -> None:
+    """Dry-run (-p C and -p ABC) accepts inactive bare ohm_inc_qf: null and rejects active null."""
+    runner = CliRunner()
+
+    # Inactive ohm_inc_qf: null under storage_heat=5 passes both -p C and -p ABC dry-run.
+    inactive_data = _load_sample_dict()
+    inactive_data["model"]["physics"]["storage_heat"] = {"value": 5}
+    inactive_data["model"]["physics"]["ohm_inc_qf"] = None
+    inactive_cfg = _write_yaml(tmp_path / "inactive_ohm_null.yml", inactive_data)
+
+    for pipeline in ("C", "ABC"):
+        res = runner.invoke(
+            validate_cli,
+            ["-p", pipeline, "--dry-run", "--format", "json", str(inactive_cfg)],
+        )
+        assert res.exit_code == 0, (pipeline, res.output)
+        env = json.loads(res.stdout)
+        assert env["data"]["is_valid"] is True
+
+    # Active ohm_inc_qf: null under storage_heat=1 (OHM) is still rejected in dry-run.
+    active_data = _load_sample_dict()
+    active_data["model"]["physics"]["storage_heat"] = {"value": 1}
+    active_data["model"]["physics"]["ohm_inc_qf"] = None
+    active_cfg = _write_yaml(tmp_path / "active_ohm_null.yml", active_data)
+
+    for pipeline in ("C", "ABC"):
+        res_act = runner.invoke(
+            validate_cli,
+            ["-p", pipeline, "--dry-run", "--format", "json", str(active_cfg)],
+        )
+        assert res_act.exit_code == 1, (pipeline, res_act.output)
+        env_act = json.loads(res_act.stdout)
+        assert env_act["data"]["is_valid"] is False
+
+
+def test_soilstore_initialisation_respects_lower_bound_and_reports_incompatible_capacity() -> (
+    None
+):
+    """Soilstore planner clamps to >= 10 mm and refuses invalid repairs when capacity < 10 mm."""
+    # 1. Capacity = 10 mm with null soilstore -> repairs to 10.0 mm (not 5.0 mm) and passes ABC apply.
+    cap10 = _load_sample_dict()
+    cap10["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 10.0
+    }
+    cap10["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    plan10 = plan_soilstore_initialisation_patches(cap10)
+    paved_adjs = [a for a in plan10.adjustments if "paved.soilstore" in a.parameter]
+    assert len(paved_adjs) == 1
+    assert float(paved_adjs[0].new_value) == pytest.approx(10.0)
+
+    rep_apply = validate_config(
+        cap10, pipeline="ABC", mode="public", forcing="off", science_fixes="apply"
+    )
+    assert rep_apply.is_valid, rep_apply.errors
+
+    # 2. Capacity = 8 mm (< 10 mm lower bound): planner emits no invalid patch and Phase B needs_input.
+    cap8 = _load_sample_dict()
+    cap8["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 8.0
+    }
+    cap8["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    plan8 = plan_soilstore_initialisation_patches(cap8)
+    assert not any("paved.soilstore" in a.parameter for a in plan8.adjustments)
+
+    rep_cap8 = validate_config(
+        cap8, pipeline="B", mode="public", forcing="off", science_fixes="suggest"
+    )
+    assert not rep_cap8.is_valid
+    assert any(
+        "soil_store_capacity" in i.message and i.verdict == "needs_input"
+        for i in rep_cap8.errors
+    ), rep_cap8.errors
+
+
+def test_compute_config_verdict_honours_completed_blocking_evaluation_records() -> None:
+    """Completed blocking RuleEvaluationRecords yield cannot_run even with issues=()."""
+    blocking_rec = RuleEvaluationRecord(
+        rule_id="land_cover",
+        status="completed",
+        verdict="needs_input",
+        blocks=True,
+        issue_count=1,
+    )
+    assert (
+        compute_config_verdict(rule_evaluations=[blocking_rec], issues=())
+        == "cannot_run"
+    )
+    assert (
+        compute_config_verdict(
+            rule_evaluations=[blocking_rec], issues=(), run_ready_checked=True
+        )
+        == "cannot_run"
+    )
+    assert (
+        compute_config_verdict(
+            rule_evaluations=[blocking_rec.to_dict()], issues=(), run_ready_checked=True
+        )
+        == "cannot_run"
+    )
+
+    # Incomplete still takes priority over completed blocking records.
+    incomplete_rec = RuleEvaluationRecord(
+        rule_id="other", status="incomplete", error="boom"
+    )
+    assert (
+        compute_config_verdict(
+            rule_evaluations=[blocking_rec, incomplete_rec], issues=()
+        )
+        == "incomplete"
+    )

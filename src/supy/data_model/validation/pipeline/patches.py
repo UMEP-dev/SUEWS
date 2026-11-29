@@ -1560,15 +1560,21 @@ def plan_setpointmethod_patches(
     return plan
 
 
+SOILSTORE_MIN_MM = 10.0
+
+
 def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
     """Plan physics-changing SoilstoreState initialisation patches (consent-gated).
 
-    For active non-water surfaces (``sfr > 0``) whose soil-store capacity
-    (canonical ``soil_store_capacity`` or legacy ``soilstorecap``) is a
-    positive finite number:
-    - If ``initial_states.<surface>.soilstore`` (or legacy ``soilstore_id``) is
-      explicitly ``None`` or negative, proposes ``0.5 * capacity``.
-    - If ``soilstore > capacity``, proposes clamping to ``capacity``.
+    Respects both ``SurfaceInitialState.soilstore``'s lower bound
+    (``>= 10.0 mm``) and ``soil_store_capacity`` (or legacy ``soilstorecap``):
+    - If ``0 < capacity < 10.0``, no invalid patch is emitted (Phase B reports
+      ``needs_input``).
+    - For active non-water surfaces (``sfr > 0``) with ``capacity >= 10.0``:
+      - If ``initial_states.<surface>.soilstore`` (or legacy ``soilstore_id``)
+        is explicitly ``None`` or ``< 10.0``, proposes
+        ``max(10.0, 0.5 * capacity)``.
+      - If ``soilstore > capacity``, proposes clamping to ``capacity``.
     """
     plan = PatchPlan()
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
@@ -1610,16 +1616,17 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                 or isinstance(cap_raw, bool)
                 or not isinstance(cap_raw, (int, float))
                 or not math.isfinite(float(cap_raw))
-                or float(cap_raw) <= 0.0
+                or float(cap_raw) < SOILSTORE_MIN_MM
             ):
                 continue
             cap = float(cap_raw)
             cur_raw = get_ref_or_bare(surf_state, state_key)
+            init_val = round(max(SOILSTORE_MIN_MM, 0.5 * cap), 6)
             if cur_raw is None:
-                target_val = round(0.5 * cap, 6)
+                target_val = init_val
                 reason = (
                     f"Initialise null {state_key} on {surface_type} to "
-                    f"50% of soil_store_capacity ({cap:g} mm)"
+                    f"{target_val:g} mm (within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
                 )
             elif (
                 not isinstance(cur_raw, bool)
@@ -1627,11 +1634,12 @@ def plan_soilstore_initialisation_patches(yaml_data: Mapping[str, Any]) -> Patch
                 and math.isfinite(float(cur_raw))
             ):
                 cur_f = float(cur_raw)
-                if cur_f < 0.0:
-                    target_val = round(0.5 * cap, 6)
+                if cur_f < SOILSTORE_MIN_MM:
+                    target_val = init_val
                     reason = (
-                        f"Replace negative {state_key} ({cur_f:g}) on {surface_type} "
-                        f"with 50% of soil_store_capacity ({cap:g} mm)"
+                        f"Raise below-minimum {state_key} ({cur_f:g} mm) on "
+                        f"{surface_type} to {target_val:g} mm "
+                        f"(within [{SOILSTORE_MIN_MM:g}, {cap:g}] mm)"
                     )
                 elif cur_f > cap:
                     target_val = cap

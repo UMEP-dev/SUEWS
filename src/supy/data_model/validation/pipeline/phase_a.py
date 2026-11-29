@@ -958,6 +958,24 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
     }
 
 
+_SPARTACUS_ONLY_VL_FIELDS = frozenset(
+    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
+)
+
+
+def _is_surface_thermal_layers_active(
+    sh_code: int | None, surface_type: str
+) -> bool:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract`` for a land-cover surface."""
+    if sh_code is None or sh_code in (5, 6):
+        return True
+    if sh_code == 7:
+        return surface_type != "bldgs"
+    if sh_code == 8:
+        return surface_type == "bldgs"
+    return False
+
+
 def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
     """Return True when ``vertical_layers`` dimension/limit checks apply in Phase A.
 
@@ -973,6 +991,24 @@ def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
     if not isinstance(physics, dict) or not physics:
         return True
     return _resolve_phase_a_physics_context(user_data)["vl_active"]
+
+
+def _spartacus_active_in_phase_a(user_data: object) -> bool:
+    """Return True when SPARTACUS-only ``vertical_layers`` arrays apply in Phase A.
+
+    Partial site-only mappings without ``model.physics`` default to active for
+    standalone unit calls; full configs follow ``is_spartacus_active_for_net_radiation``
+    so EHC-only configs (``storage_heat == 5`` with non-SPARTACUS radiation) gate
+    only geometry arrays (``height``, ``building_frac``, ``building_scale``) and
+    skip unused vegetation/facet arrays (gh#2363).
+    """
+    if not isinstance(user_data, dict):
+        return True
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict) or not physics:
+        return True
+    return _resolve_phase_a_physics_context(user_data)["spartacus_active"]
 
 
 def _site_land_cover_for_path(full_path: str, ctx: dict) -> dict | None:
@@ -1015,8 +1051,14 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
             return True
         if field_name == "vertical_layers" and not ctx["vl_active"]:
             return True
+        if (
+            ".properties.vertical_layers." in full_path
+            and field_name in _SPARTACUS_ONLY_VL_FIELDS
+            and not ctx["spartacus_active"]
+        ):
+            return True
         if ".initial_states." in full_path and field_name in ("roofs", "walls"):
-            return not ctx["vl_active"]
+            return not ctx["spartacus_active"]
         if field_name == "snow" and ctx["snow_code"] == 0:
             return True
         if field_name == "snow_profile_24hr":
@@ -1062,11 +1104,10 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
             if field_name in _BIOGENIC_CO2_SURFACE_FIELDS and not ctx["bioco2_active"]:
                 return True
             if field_name == "thermal_layers":
-                sh_code = ctx["sh_code"]
-                if (
-                    sh_code is not None
-                    and sh_code not in (5, 6, 7, 8)
-                    and not ctx["spartacus_active"]
+                lc_tail = full_path.split(".land_cover.", 1)[1]
+                surface_type = lc_tail.split(".", 1)[0]
+                if not _is_surface_thermal_layers_active(
+                    ctx["sh_code"], surface_type
                 ):
                     return True
             if field_name == "lai" and not site_any_veg_active(
@@ -1869,25 +1910,25 @@ def validate_nlayer_dimensions(
     """
     dimension_errors = []
 
-    # Arrays that should have nlayer elements
-    nlayer_arrays = [
-        "veg_frac",
-        "veg_scale",
-        "veg_ext",
-        "building_frac",
-        "building_scale",
-    ]
-    # Array that should have nlayer + 1 elements
-    nlayer_plus_one_arrays = ["height"]
-    # Nested arrays (roofs/walls) that should have nlayer elements each
-    nested_nlayer_arrays = ["roofs", "walls"]
-
     if not user_data or "sites" not in user_data:
         return user_data, dimension_errors
 
     # gh#2363: skip inactive vertical_layers dimensions when neither EHC nor SPARTACUS is active.
     if not _vertical_layers_active_in_phase_a(user_data):
         return user_data, dimension_errors
+
+    spartacus_active = _spartacus_active_in_phase_a(user_data)
+
+    # Geometry arrays (active under both EHC and SPARTACUS) vs vegetation arrays
+    # (SPARTACUS-only, mirroring VerticalLayers._VL_GEOMETRY_LIST_FIELDS vs
+    # _VL_VEG_LIST_FIELDS).
+    nlayer_arrays = ["building_frac", "building_scale"]
+    if spartacus_active:
+        nlayer_arrays = ["veg_frac", "veg_scale", "veg_ext", *nlayer_arrays]
+    # Array that should have nlayer + 1 elements (geometry)
+    nlayer_plus_one_arrays = ["height"]
+    # Nested arrays (roofs/walls) are only consumed by SPARTACUS (net_radiation > 1000)
+    nested_nlayer_arrays = ["roofs", "walls"] if spartacus_active else []
 
     sites = user_data.get("sites", [])
     if not isinstance(sites, list):

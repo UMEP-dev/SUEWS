@@ -81,6 +81,19 @@ _BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
 _BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 
 
+def _is_surface_thermal_layers_active(
+    sh_code: int | None, surface_type: str
+) -> bool:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract`` for a land-cover surface."""
+    if sh_code is None or sh_code in (5, 6):
+        return True
+    if sh_code == 7:
+        return surface_type != "bldgs"
+    if sh_code == 8:
+        return surface_type == "bldgs"
+    return False
+
+
 def _inactive_surface_skip_keys(
     physics: Mapping | None, surface_type: str
 ) -> frozenset[str]:
@@ -92,14 +105,9 @@ def _inactive_surface_skip_keys(
         return frozenset(skip)
 
     sh_code = resolve_storage_heat_code(physics)
-    nrad_code = resolve_net_radiation_code(physics)
     if not is_ohm_active_for_storage_heat(sh_code):
         skip.update(_OHM_SURFACE_FIELDS)
-    if (
-        sh_code is not None
-        and sh_code not in _THERMAL_STORAGE_METHODS
-        and not is_spartacus_active_for_net_radiation(nrad_code)
-    ):
+    if not _is_surface_thermal_layers_active(sh_code, surface_type):
         skip.add("thermal_layers")
 
     snow_raw = get_value_safe(physics, "snow_use")
@@ -361,6 +369,61 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                             suggested_value=actionable_suggestion,
                         )
                     )
+
+                # Check soilstore lower-bound (10.0 mm) compatibility with positive soil_store_capacity
+                if surface_type != "water" and isinstance(site.initial_states, Mapping):
+                    surf_state = site.initial_states.get(surface_type)
+                    if isinstance(surf_state, Mapping):
+                        state_key = (
+                            "soilstore"
+                            if "soilstore" in surf_state
+                            else ("soilstore_id" if "soilstore_id" in surf_state else None)
+                        )
+                        if state_key is not None:
+                            cap_raw = (
+                                get_value_safe(surface_props, "soil_store_capacity")
+                                if "soil_store_capacity" in surface_props
+                                else get_value_safe(surface_props, "soilstorecap")
+                            )
+                            if (
+                                cap_raw is not None
+                                and not isinstance(cap_raw, bool)
+                                and isinstance(cap_raw, (int, float))
+                                and math.isfinite(float(cap_raw))
+                                and 0.0 < float(cap_raw) < 10.0
+                            ):
+                                cap_val = float(cap_raw)
+                                cur_raw = get_value_safe(surf_state, state_key)
+                                needs_repair = (
+                                    cur_raw is None
+                                    or (
+                                        not isinstance(cur_raw, bool)
+                                        and isinstance(cur_raw, (int, float))
+                                        and math.isfinite(float(cur_raw))
+                                        and (float(cur_raw) < 10.0 or float(cur_raw) > cap_val)
+                                    )
+                                )
+                                if needs_repair:
+                                    results.append(
+                                        ValidationResult(
+                                            status="ERROR",
+                                            category="INITIAL_STATES",
+                                            parameter=f"initial_states.{surface_type}.{state_key}",
+                                            site_index=site_idx,
+                                            site_gridid=site_gridid,
+                                            message=(
+                                                f"Surface '{surface_type}' has soil_store_capacity="
+                                                f"{cap_val:g} mm below the minimum valid soilstore "
+                                                "lower bound (10.0 mm); cannot automatically initialise "
+                                                f"or clamp {state_key} without user input."
+                                            ),
+                                            suggested_value=(
+                                                "Set soil_store_capacity >= 10.0 mm (or 0.0 mm if no "
+                                                "soil store is modelled) and a compatible soilstore."
+                                            ),
+                                            verdict="needs_input",
+                                        )
+                                    )
 
         zero_sfr_surfaces = [surf for surf, sfr in surface_types if sfr == 0]
         if zero_sfr_surfaces:

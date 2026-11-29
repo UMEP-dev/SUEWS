@@ -118,6 +118,21 @@ def _normalise_config_for_current_schema(config: object) -> object:
         fold_stebbs_physics,
         normalise_yaml_renames,
     )
+    from ..data_model.core.type import (
+        site_any_veg_active,
+        site_non_water_active,
+        site_rsl_may_run,
+        site_runoff_to_water_active,
+    )
+    from ..data_model.validation.pipeline.phase_a import (
+        _BIOGENIC_CO2_SURFACE_FIELDS,
+        _EHC_IMPLICIT_PHYSICS_FIELDS,
+        _OHM_SURFACE_FIELDS,
+        _SNOW_SURFACE_FIELDS,
+        _SPARTACUS_ONLY_VL_FIELDS,
+        _is_surface_thermal_layers_active,
+        _resolve_phase_a_physics_context,
+    )
     from ..data_model.validation.rules.hard_invariants import (
         coerce_land_cover_fraction,
         is_modelled_irrigation_active,
@@ -131,10 +146,28 @@ def _normalise_config_for_current_schema(config: object) -> object:
             model["physics"], "model.physics", warn=False
         )
         flatten_physics_in_config(schema_cfg)
-    # Strip inactive irrigation DOY placeholders on the schema copy so current
-    # JSON Schema matches the conditional IrrigationParams contract enforced by
-    # SUEWSConfig (active modelled irrigation keeps ie_start/ie_end validated).
+    # Strip inactive scheme-gated fields on the schema copy so current JSON
+    # Schema matches the conditional SUEWSConfig contract (gh#2363) without
+    # modifying schema.json; active fields remain strictly validated by both
+    # Draft7Validator and SUEWSConfig.from_yaml().
     physics = model.get("physics") if isinstance(model, dict) else None
+    has_physics = isinstance(physics, dict) and bool(physics)
+    ctx = _resolve_phase_a_physics_context(schema_cfg) if has_physics else None
+    if has_physics and ctx is not None:
+        if not ctx["ohm_active"]:
+            physics.pop("ohm_inc_qf", None)
+        if ctx["stebbs_code"] == 0 and isinstance(physics.get("stebbs"), dict):
+            stebbs_phys = physics["stebbs"]
+            for key in list(stebbs_phys.keys()):
+                if key not in ("enabled", "parameters"):
+                    stebbs_phys.pop(key, None)
+        if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+            physics.pop("ehc_surface_coupling", None)
+        if (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
+            ctx["ehc_coupling_code"] == 0
+        ):
+            for key in _EHC_IMPLICIT_PHYSICS_FIELDS:
+                physics.pop(key, None)
     water_use_raw = (
         physics["water_use"]
         if isinstance(physics, dict) and "water_use" in physics
@@ -146,29 +179,114 @@ def _normalise_config_for_current_schema(config: object) -> object:
             if not isinstance(site, dict):
                 continue
             props = site.get("properties")
-            if not isinstance(props, dict):
-                continue
-            irr = props.get("irrigation")
-            if isinstance(irr, dict) and not is_modelled_irrigation_active(
-                water_use_raw, irr
-            ):
-                irr.pop("ie_start", None)
-                irr.pop("ie_end", None)
-            land_cover = props.get("land_cover")
-            if not isinstance(land_cover, dict):
-                continue
-            for surface in land_cover.values():
-                if not isinstance(surface, dict) or "sfr" not in surface:
-                    continue
-                raw_sfr = surface["sfr"]
-                if isinstance(raw_sfr, str):
-                    parsed = coerce_land_cover_fraction(raw_sfr)
-                    if parsed is not None:
-                        surface["sfr"] = parsed
-                elif isinstance(raw_sfr, dict) and isinstance(raw_sfr.get("value"), str):
-                    parsed = coerce_land_cover_fraction(raw_sfr["value"])
-                    if parsed is not None:
-                        raw_sfr["value"] = parsed
+            if isinstance(props, dict):
+                irr = props.get("irrigation")
+                if isinstance(irr, dict) and not is_modelled_irrigation_active(
+                    water_use_raw, irr
+                ):
+                    irr.pop("ie_start", None)
+                    irr.pop("ie_end", None)
+                land_cover = props.get("land_cover")
+                if ctx is not None:
+                    if not ctx["spartacus_active"]:
+                        props.pop("spartacus", None)
+                    if not ctx["vl_active"]:
+                        props.pop("vertical_layers", None)
+                    elif not ctx["spartacus_active"] and isinstance(
+                        props.get("vertical_layers"), dict
+                    ):
+                        for key in _SPARTACUS_ONLY_VL_FIELDS:
+                            props["vertical_layers"].pop(key, None)
+                    if ctx["snow_code"] == 0:
+                        props.pop("snow", None)
+                    elif (
+                        isinstance(props.get("snow"), dict)
+                        and isinstance(land_cover, dict)
+                        and not site_non_water_active(land_cover)
+                    ):
+                        props["snow"].pop("snow_profile_24hr", None)
+                    if ctx["stebbs_code"] == 0:
+                        props.pop("building_archetype", None)
+                        if not ctx["shared_stebbs_temps"]:
+                            props.pop("stebbs", None)
+                        elif isinstance(props.get("stebbs"), dict):
+                            for key in list(props["stebbs"].keys()):
+                                if key not in ctx["shared_stebbs_temps"]:
+                                    props["stebbs"].pop(key, None)
+                    if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                        props.pop("soil_observation", None)
+                    if ctx["em_code"] == 0 and isinstance(
+                        props.get("anthropogenic_emissions"), dict
+                    ):
+                        props["anthropogenic_emissions"].pop("co2", None)
+                        props["anthropogenic_emissions"].pop("heat", None)
+                    if not ctx["roughness_in_active"]:
+                        props.pop("z0m_in", None)
+                        props.pop("zdm_in", None)
+                    if not ctx["narp_active"]:
+                        props.pop("narp_trans_site", None)
+                    if not ctx["lambda_c_active"]:
+                        props.pop("lambda_c", None)
+                    if isinstance(land_cover, dict):
+                        if not site_non_water_active(land_cover):
+                            props.pop("pipe_capacity", None)
+                            props.pop("pipecapacity", None)
+                        if not site_runoff_to_water_active(land_cover):
+                            props.pop("runofftowater", None)
+                        if not site_rsl_may_run(ctx["rsl_code"], land_cover):
+                            props.pop("n_buildings", None)
+                            props.pop("h_std", None)
+                if isinstance(land_cover, dict):
+                    veg_active = site_any_veg_active(land_cover)
+                    for surf_name, surface in land_cover.items():
+                        if not isinstance(surface, dict):
+                            continue
+                        if "sfr" in surface:
+                            raw_sfr = surface["sfr"]
+                            if isinstance(raw_sfr, str):
+                                parsed = coerce_land_cover_fraction(raw_sfr)
+                                if parsed is not None:
+                                    surface["sfr"] = parsed
+                            elif isinstance(raw_sfr, dict) and isinstance(
+                                raw_sfr.get("value"), str
+                            ):
+                                parsed = coerce_land_cover_fraction(raw_sfr["value"])
+                                if parsed is not None:
+                                    raw_sfr["value"] = parsed
+                        if ctx is not None:
+                            if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                                surface.pop("soil_field_capacity", None)
+                            if ctx["snow_code"] == 0:
+                                for key in _SNOW_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            if not ctx["ohm_active"]:
+                                for key in _OHM_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            if not ctx["bioco2_active"]:
+                                for key in _BIOGENIC_CO2_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            if not _is_surface_thermal_layers_active(
+                                ctx["sh_code"], surf_name
+                            ):
+                                surface.pop("thermal_layers", None)
+                            if not veg_active:
+                                surface.pop("lai", None)
+                            sfr_num = coerce_land_cover_fraction(
+                                surface["sfr"].get("value")
+                                if isinstance(surface.get("sfr"), dict)
+                                else surface.get("sfr")
+                            )
+                            if surf_name != "water" and sfr_num == 0.0:
+                                surface.pop("waterdist", None)
+            initial_states = site.get("initial_states")
+            if ctx is not None and isinstance(initial_states, dict):
+                if not ctx["spartacus_active"]:
+                    initial_states.pop("roofs", None)
+                    initial_states.pop("walls", None)
+                if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+                    for state_val in initial_states.values():
+                        if isinstance(state_val, dict):
+                            state_val.pop("temperature", None)
     return schema_cfg
 
 

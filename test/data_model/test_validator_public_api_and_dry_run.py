@@ -1213,10 +1213,11 @@ def test_validate_config_rejects_explicit_null_tstep_and_malformed_roofs_list() 
     assert cfg.model.control is ctrl_null
     assert cfg.model.control.tstep is None
 
-    # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 under active EHC never raises
+    # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 under active SPARTACUS never raises
     #    AttributeError and allows continue_on_error=True to reach downstream phases cleanly.
     bad_roofs = _load_sample_dict()
     bad_roofs["model"]["physics"]["storage_heat"] = {"value": 5}
+    bad_roofs["model"]["physics"]["net_radiation"] = {"value": 1001}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 3}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["roofs"] = [None]
     rep_stop = supy.validate_config(

@@ -1724,17 +1724,33 @@ def _parse_strict_baseline_record(
     )
 
 
-_PYTEST_ENVELOPE_KEYS: frozenset[str] = frozenset({
-    "schema_version",
-    "inventory",
-    "workers",
-    "pytest_metrics",
+_KNOWN_SIDECAR_KINDS: frozenset[str] = frozenset({
+    "wheel-job-ci-metrics",
+    "test-inventory",
 })
+_PYTEST_ENVELOPE_KEYS: frozenset[str] = frozenset({
+    "inventory",
+    "execution",
+    "resources",
+    "warnings",
+})
+
+
+def _is_known_ci_sidecar(payload: dict[str, Any]) -> bool:
+    """Return True for recognised non-pytest CI sidecar JSON artefacts."""
+    if payload.get("kind") in _KNOWN_SIDECAR_KINDS:
+        return True
+    if payload.get("mode") == "metrics-off-control" and "tests" not in payload:
+        return True
+    return (
+        set(payload) <= {"schema_version", "phases"}
+        and isinstance(payload.get("phases"), dict)
+    )
 
 
 def _validate_baseline_envelope(payload: Any, file_path: Path) -> str | None:
     """Reject malformed pytest metrics envelopes while skipping genuine sidecars."""
-    if not isinstance(payload, dict) or payload.get("kind") == "wheel-job-ci-metrics":
+    if not isinstance(payload, dict) or _is_known_ci_sidecar(payload):
         return None
     if "tests" in payload:
         if not isinstance(payload["tests"], list):

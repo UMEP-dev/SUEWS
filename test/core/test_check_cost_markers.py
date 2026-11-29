@@ -1859,6 +1859,76 @@ def test_missing_tests_envelope_exploding_bit_length_and_empty_python_baseline(
     assert report_new_file.budget_delta.delta_cpu_seconds == pytest.approx(2.0)
 
 
+def test_genuine_ci_sidecars_in_baseline_directory_are_skipped_cleanly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Real CI sidecars (phase-state, test-inventory, wheel-job, metrics-off) do not fail baseline."""
+    curr_unit = tmp_path / "curr" / "unit"
+    curr_unit.mkdir(parents=True)
+    _artefact(
+        curr_unit / "unit-cp312-linux-x86_64.json",
+        [_record("test/core/test_unit.py::test_ok", call=2.0, markers=("unit",))],
+    )
+    sidecar_base_dir = tmp_path / "base_with_ci_sidecars"
+    (sidecar_base_dir / "unit").mkdir(parents=True)
+    _artefact(
+        sidecar_base_dir / "unit" / "unit-cp312-linux-x86_64.json",
+        [_record("test/core/test_unit.py::test_ok", call=1.5, markers=("unit",))],
+    )
+    (sidecar_base_dir / "unit" / "unit-phases.json").write_text(
+        json.dumps({"schema_version": 1, "phases": {"build": {"status": "measured"}}}),
+        encoding="utf-8",
+    )
+    (sidecar_base_dir / "unit" / "unit-inventory.json").write_text(
+        json.dumps({
+            "kind": "test-inventory",
+            "schema_version": 1,
+            "node_count": 1,
+            "nodes": [{"node_id": "test/core/test_unit.py::test_ok", "markers": ["unit"]}],
+            "collection_skips": [],
+        }),
+        encoding="utf-8",
+    )
+    (sidecar_base_dir / "unit" / "unit-wheel-job.json").write_text(
+        json.dumps({
+            "kind": "wheel-job-ci-metrics",
+            "schema_version": 1,
+            "phases": {},
+            "pytest_metrics": {"schema_version": 2, "tests": []},
+        }),
+        encoding="utf-8",
+    )
+    (sidecar_base_dir / "unit" / "unit-control.json").write_text(
+        json.dumps({
+            "schema_version": 1,
+            "mode": "metrics-off-control",
+            "result": {"exit_code": 0},
+            "phases": {"tests": {"duration_seconds": 1.0}},
+            "inventory": {"total": 1},
+        }),
+        encoding="utf-8",
+    )
+    out_ci_sidecars = tmp_path / "out_ci_sidecars.json"
+    assert (
+        checker.main([
+            str(curr_unit),
+            "--baseline-metrics",
+            str(sidecar_base_dir),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_ci_sidecars),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    parsed_sidecars = json.loads(out_ci_sidecars.read_text(encoding="utf-8"))
+    assert parsed_sidecars["ok"] is True
+    assert parsed_sidecars["advisory_errors"] == []
+    assert parsed_sidecars["budget_delta"] is not None
+    assert parsed_sidecars["budget_delta"]["delta_cpu_seconds"] == pytest.approx(0.5)
+
+
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

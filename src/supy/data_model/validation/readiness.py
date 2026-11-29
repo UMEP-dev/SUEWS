@@ -1,0 +1,691 @@
+"""Unified two-level readiness kernel (``config_runnable`` vs ``run_ready``).
+
+Provides the single shared readiness definition consumed by ``ValidationEngine``,
+``suews validate``, MCP ``validate_config``, and ``SUEWSSimulation`` (#2348,
+#2362, Decision 34):
+
+- ``config_runnable``: YAML parses, all mandatory config-level rules completed
+  (none ``incomplete``), and no blocking config-level issue remains. Default
+  target for ``suews validate --dry-run``, ``supy.validate_config``, and MCP
+  ``validate_config`` (``forcing="off"``).
+- ``run_ready``: ``config_runnable`` PLUS all four runtime readiness checks
+  (``forcing_data``, ``run_period``, ``restart_readiness``, and
+  ``backend_readiness``) completed without blocking errors.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from .pipeline.phase_b_rules.rules_core import (
+    ConfigVerdict,
+    RuleEvaluationRecord,
+    compute_rule_verdict,
+)
+from .pipeline.report_schema import (
+    SEVERITY_ERROR,
+    Issue,
+    PhaseReport,
+    ValidationReport,
+)
+
+if TYPE_CHECKING:
+    from ...suews_sim import SUEWSSimulation
+
+RUN_READY_RULE_IDS: tuple[str, ...] = (
+    "forcing_data",
+    "run_period",
+    "restart_readiness",
+    "backend_readiness",
+)
+
+_VERDICT_SEVERITY_RANK: Mapping[str, int] = {
+    "incomplete": 4,
+    "cannot_run": 3,
+    "partial": 2,
+    "config_runnable": 1,
+    "run_ready": 0,
+}
+
+
+@dataclass(frozen=True, slots=True)
+class ReadinessSummary:
+    """Structured two-level readiness summary derived from a ``ValidationReport``."""
+
+    verdict: ConfigVerdict
+    config_runnable: bool
+    run_ready: bool
+    forcing_checked: bool
+    period_checked: bool
+    restart_checked: bool
+    backend_checked: bool
+    missing_for_run_ready: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable dictionary representation."""
+        return {
+            "verdict": self.verdict,
+            "config_runnable": self.config_runnable,
+            "run_ready": self.run_ready,
+            "checks": {
+                "forcing": self.forcing_checked,
+                "period": self.period_checked,
+                "restart": self.restart_checked,
+                "backend": self.backend_checked,
+            },
+            "missing_for_run_ready": list(self.missing_for_run_ready),
+        }
+
+
+def combine_verdicts(verdicts: Sequence[ConfigVerdict]) -> ConfigVerdict:
+    """Combine multiple file-level Tree-2 verdicts using worst-case precedence."""
+    if not verdicts:
+        return "partial"
+    return max(verdicts, key=lambda v: _VERDICT_SEVERITY_RANK.get(v, 2))
+
+
+def summarise_readiness(report: ValidationReport) -> ReadinessSummary:
+    """Derive a :class:`ReadinessSummary` from a :class:`ValidationReport`."""
+    completed_clean: set[str] = set()
+    for rec in report.rule_evaluations:
+        rid = rec.get("rule_id")
+        if (
+            isinstance(rid, str)
+            and rid in RUN_READY_RULE_IDS
+            and rec.get("status") == "completed"
+            and not bool(rec.get("blocks", False))
+            and rec.get("verdict") != "needs_input"
+        ):
+            completed_clean.add(rid)
+
+    attested = bool(report._run_ready_checked)
+    forcing_ok = attested or ("forcing_data" in completed_clean)
+    period_ok = attested or ("run_period" in completed_clean)
+    restart_ok = attested or ("restart_readiness" in completed_clean)
+    backend_ok = attested or ("backend_readiness" in completed_clean)
+
+    verdict = report.verdict
+    missing: list[str] = []
+    if verdict in {"config_runnable", "partial"}:
+        if not forcing_ok:
+            missing.append("forcing")
+        if not period_ok:
+            missing.append("period")
+        if not restart_ok:
+            missing.append("restart")
+        if not backend_ok:
+            missing.append("backend")
+
+    return ReadinessSummary(
+        verdict=verdict,
+        config_runnable=verdict in {"config_runnable", "run_ready"},
+        run_ready=verdict == "run_ready",
+        forcing_checked=forcing_ok,
+        period_checked=period_ok,
+        restart_checked=restart_ok,
+        backend_checked=backend_ok,
+        missing_for_run_ready=tuple(missing),
+    )
+
+
+def _extract_site_gridids(raw_data: Any) -> list[int]:
+    """Return site ``gridiv`` integers from a raw YAML mapping when present."""
+    if not isinstance(raw_data, Mapping):
+        return []
+    sites = raw_data.get("sites")
+    if not isinstance(sites, Sequence) or isinstance(sites, (str, bytes)):
+        return []
+    gridids: list[int] = []
+    for idx, site in enumerate(sites):
+        if not isinstance(site, Mapping):
+            continue
+        raw_grid = site.get("gridiv")
+        if isinstance(raw_grid, Mapping) and "value" in raw_grid:
+            raw_grid = raw_grid.get("value")
+        try:
+            gridids.append(int(raw_grid) if raw_grid is not None else idx + 1)
+        except (TypeError, ValueError):
+            continue
+    return gridids
+
+
+def _check_checkpoint_compatibility(
+    checkpoint: Any, raw_data: Any
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*."""
+    from ...suews_checkpoint import SUEWSCheckpoint  # noqa: PLC0415
+
+    try:
+        if isinstance(checkpoint, SUEWSCheckpoint):
+            ckpt = checkpoint
+        elif isinstance(checkpoint, (str, Path)):
+            ckpt = SUEWSCheckpoint.from_file(checkpoint)
+        else:
+            raise TypeError(
+                "checkpoint must be a SUEWSCheckpoint, str, or Path, "
+                f"got {type(checkpoint).__name__}"
+            )
+    except Exception as exc:
+        issue = Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code="C.RUNTIME.RESTART_INVALID",
+            message=f"Checkpoint cannot be loaded for restart: {exc}",
+            yaml_path="checkpoint",
+            category="RUNTIME",
+            verdict="needs_input",
+            rule_id="restart_readiness",
+        )
+        rec = RuleEvaluationRecord(
+            rule_id="restart_readiness",
+            status="completed",
+            verdict="needs_input",
+            blocks=True,
+            issue_count=1,
+        )
+        return [issue], rec
+
+    expected_grids = _extract_site_gridids(raw_data)
+    ckpt_grids = sorted(ckpt.grid_states.keys())
+    if expected_grids and sorted(expected_grids) != ckpt_grids:
+        issue = Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code="C.RUNTIME.RESTART_GRID_MISMATCH",
+            message=(
+                f"Checkpoint grids {ckpt_grids} do not match configuration "
+                f"site grids {sorted(expected_grids)}."
+            ),
+            yaml_path="checkpoint",
+            category="RUNTIME",
+            verdict="needs_input",
+            rule_id="restart_readiness",
+        )
+        rec = RuleEvaluationRecord(
+            rule_id="restart_readiness",
+            status="completed",
+            verdict="needs_input",
+            blocks=True,
+            issue_count=1,
+        )
+        return [issue], rec
+
+    return (
+        [],
+        RuleEvaluationRecord(
+            rule_id="restart_readiness",
+            status="completed",
+            verdict=None,
+            blocks=False,
+            issue_count=0,
+        ),
+    )
+
+
+def _probe_backend_readiness(
+    *, blocking: bool
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Check whether the compiled Rust simulation backend is importable."""
+    from ..._run_rust import _check_rust_available  # noqa: PLC0415
+
+    try:
+        _check_rust_available()
+    except Exception as exc:
+        if blocking:
+            issue = Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code="C.RUNTIME.BACKEND_UNAVAILABLE",
+                message=f"Simulation backend is unavailable: {exc}",
+                yaml_path="model.physics",
+                category="RUNTIME",
+                verdict="needs_input",
+                rule_id="backend_readiness",
+            )
+            return (
+                [issue],
+                RuleEvaluationRecord(
+                    rule_id="backend_readiness",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=1,
+                    error=str(exc),
+                ),
+            )
+        return (
+            [],
+            RuleEvaluationRecord(
+                rule_id="backend_readiness",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+                error=str(exc),
+            ),
+        )
+
+    return (
+        [],
+        RuleEvaluationRecord(
+            rule_id="backend_readiness",
+            status="completed",
+            verdict=None,
+            blocks=False,
+            issue_count=0,
+        ),
+    )
+
+
+def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
+    """Return True when Phase A recorded a clean, non-deferred ``forcing_data`` pass."""
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for rec in phase_rep.rule_evaluations:
+            if (
+                rec.get("rule_id") == "forcing_data"
+                and rec.get("status") == "completed"
+                and not bool(rec.get("blocks", False))
+            ):
+                return True
+    return False
+
+
+def evaluate_runtime_readiness_for_config(
+    raw_data: Any,
+    *,
+    source_path: Path | None,
+    forcing: str,
+    phases: Sequence[PhaseReport],
+    checkpoint: Any = None,
+) -> tuple[list[Issue], list[RuleEvaluationRecord]]:
+    """Evaluate runtime readiness checks (period, restart, backend) for a validated config.
+
+    When ``forcing == "on"`` and Phase A's ``forcing_data`` check completed cleanly
+    against a concrete forcing file (not runtime-deferred ``forcing.file: null``),
+    this records completion evidence for ``run_period``, ``restart_readiness``,
+    and ``backend_readiness`` so :attr:`ValidationReport.verdict` advances from
+    ``config_runnable`` to ``run_ready`` whenever the compiled execution backend
+    is present.
+
+    If the compiled backend is unavailable in a pure-Python source environment,
+    ``backend_readiness`` is recorded as ``skipped`` (non-blocking) so config
+    validity remains intact while the verdict honestly stays ``config_runnable``.
+    An explicit invalid ``checkpoint`` always emits a blocking error.
+    """
+    issues: list[Issue] = []
+    records: list[RuleEvaluationRecord] = []
+
+    restart_record: RuleEvaluationRecord | None = None
+    if checkpoint is not None:
+        ckpt_issues, restart_record = _check_checkpoint_compatibility(
+            checkpoint, raw_data
+        )
+        issues.extend(ckpt_issues)
+
+    forcing_clean = (
+        forcing == "on"
+        and source_path is not None
+        and _phase_a_forcing_completed_clean(phases)
+    )
+    if not forcing_clean:
+        records.append(RuleEvaluationRecord(rule_id="run_period", status="skipped"))
+        records.append(
+            restart_record
+            if restart_record is not None
+            else RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
+        )
+        records.append(
+            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped")
+        )
+        return issues, records
+
+    records.append(RuleEvaluationRecord(rule_id="run_period", status="completed"))
+    records.append(
+        restart_record
+        if restart_record is not None
+        else RuleEvaluationRecord(rule_id="restart_readiness", status="completed")
+    )
+    backend_issues, backend_record = _probe_backend_readiness(blocking=False)
+    issues.extend(backend_issues)
+    records.append(backend_record)
+    return issues, records
+
+
+def _resolve_sim_config(
+    sim: SUEWSSimulation, mode: str
+) -> tuple[Any | None, ValidationReport | None]:
+    """Return ``(config_obj, error_report)`` for *sim*."""
+    from ..core.config import SUEWSConfig  # noqa: PLC0415
+
+    config_obj = getattr(sim, "_config", None)
+    df_state_init = getattr(sim, "_df_state_init", None)
+    if config_obj is None and df_state_init is not None:
+        try:
+            config_obj = SUEWSConfig.from_df_state(df_state_init)
+        except Exception as exc:
+            err_report = ValidationReport(
+                phases=[
+                    PhaseReport(
+                        phase="C",
+                        issues=[
+                            Issue(
+                                phase="C",
+                                severity=SEVERITY_ERROR,
+                                code="C.CONFIG_CONSISTENCY.NO_CONFIG",
+                                message=f"Could not reconstruct configuration from state: {exc}",
+                                category="CONFIG_CONSISTENCY",
+                                verdict="needs_input",
+                                rule_id="pydantic_model",
+                            )
+                        ],
+                    )
+                ],
+                _render_mode=mode,
+            )
+            return None, err_report
+    if config_obj is None:
+        err_report = ValidationReport(
+            phases=[
+                PhaseReport(
+                    phase="A",
+                    issues=[
+                        Issue(
+                            phase="A",
+                            severity=SEVERITY_ERROR,
+                            code="A.PIPELINE.NO_CONFIG",
+                            message="No configuration loaded. Use update_config() first.",
+                            category="PIPELINE",
+                            verdict="needs_input",
+                            rule_id="schema_completeness",
+                        )
+                    ],
+                )
+            ],
+            _render_mode=mode,
+        )
+        return None, err_report
+    return config_obj, None
+
+
+def _check_sim_run_period(
+    config_obj: Any,
+    df_forcing: Any,
+    *,
+    start_date: Any,
+    end_date: Any,
+    clip_to_forcing: bool,
+) -> tuple[Any | None, list[Issue], RuleEvaluationRecord]:
+    """Validate and slice forcing against the requested run period."""
+    from ..._run_period import (  # noqa: PLC0415
+        resolve_run_period,
+        slice_forcing_to_period,
+    )
+
+    control = getattr(getattr(config_obj, "model", None), "control", None)
+    eff_start = (
+        getattr(control, "start_time", None) if start_date is None else start_date
+    )
+    eff_end = getattr(control, "end_time", None) if end_date is None else end_date
+    try:
+        period = resolve_run_period(eff_start, eff_end, df_forcing.index)
+        tstep_cfg = config_obj.model.control.tstep
+        tstep_val = int(getattr(tstep_cfg, "value", tstep_cfg))
+        df_slice, _ = slice_forcing_to_period(
+            df_forcing,
+            period,
+            clip_to_forcing=clip_to_forcing,
+            tstep=tstep_val,
+        )
+    except Exception as exc:
+        issue = Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code="A.FORCING.RUN_PERIOD",
+            message=str(exc),
+            yaml_path="model.control.start_time",
+            category="FORCING",
+            verdict="needs_input",
+            rule_id="run_period",
+        )
+        rec = RuleEvaluationRecord(
+            rule_id="run_period",
+            status="completed",
+            verdict="needs_input",
+            blocks=True,
+            issue_count=1,
+        )
+        return None, [issue], rec
+
+    return (
+        df_slice,
+        [],
+        RuleEvaluationRecord(rule_id="run_period", status="completed"),
+    )
+
+
+def _check_sim_forcing(
+    config_obj: Any, forcing_frame: Any
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Validate forcing columns and contents against active physics."""
+    from ..._check import check_forcing  # noqa: PLC0415
+    from ..core.forcing_validation import (  # noqa: PLC0415
+        validate_forcing_columns_against_physics,
+    )
+
+    forcing_errs: list[str] = []
+    try:
+        physics = getattr(getattr(config_obj, "model", None), "physics", None)
+        physics_dict = (
+            physics.model_dump(mode="python")
+            if physics is not None and hasattr(physics, "model_dump")
+            else None
+        )
+        if physics is not None:
+            validate_forcing_columns_against_physics(forcing_frame, physics)
+        list_issues = check_forcing(forcing_frame, physics=physics_dict)
+        if isinstance(list_issues, list) and list_issues:
+            forcing_errs.extend(str(item) for item in list_issues)
+    except Exception as exc:
+        forcing_errs.append(str(exc))
+
+    issues = [
+        Issue(
+            phase="A",
+            severity=SEVERITY_ERROR,
+            code="A.FORCING",
+            message=msg,
+            yaml_path="model.control.forcing",
+            category="FORCING",
+            verdict="needs_input",
+            rule_id="forcing_data",
+        )
+        for msg in forcing_errs
+    ]
+    rec = RuleEvaluationRecord(
+        rule_id="forcing_data",
+        status="completed",
+        verdict=compute_rule_verdict(
+            status="completed",
+            has_issue=bool(forcing_errs),
+            fix="none",
+            blocks=bool(forcing_errs),
+        ),
+        blocks=bool(forcing_errs),
+        issue_count=len(forcing_errs),
+    )
+    return issues, rec
+
+
+def _check_sim_restart(
+    sim: SUEWSSimulation, df_forcing_slice: Any | None
+) -> tuple[list[Issue], RuleEvaluationRecord]:
+    """Validate initial state, checkpoint continuity, and streaming output settings."""
+    from ..._save import check_provisional_groups  # noqa: PLC0415
+
+    restart_errs: list[str] = []
+    if getattr(sim, "_df_state_init", None) is None:
+        restart_errs.append("No initial state loaded. Use update_config() first.")
+    if getattr(sim, "_checkpoint", None) is not None and df_forcing_slice is not None:
+        try:
+            sim._validate_continuation_forcing(df_forcing_slice)
+        except Exception as exc:
+            restart_errs.append(str(exc))
+    if sim._stream_chunk() is not None:
+        try:
+            save_settings = sim._resolve_save_settings(None, {})
+            sim._check_stream_chunk(save_settings)
+            list_keep = sim._groups_saved(save_settings["output_config"])
+            check_provisional_groups(
+                list_keep, save_settings["output_config"].include_provisional
+            )
+        except Exception as exc:
+            restart_errs.append(str(exc))
+
+    issues = [
+        Issue(
+            phase="C",
+            severity=SEVERITY_ERROR,
+            code="C.RUNTIME.RESTART_INVALID",
+            message=msg,
+            yaml_path="checkpoint",
+            category="RUNTIME",
+            verdict="needs_input",
+            rule_id="restart_readiness",
+        )
+        for msg in restart_errs
+    ]
+    rec = RuleEvaluationRecord(
+        rule_id="restart_readiness",
+        status="completed",
+        verdict=compute_rule_verdict(
+            status="completed",
+            has_issue=bool(restart_errs),
+            fix="none",
+            blocks=bool(restart_errs),
+        ),
+        blocks=bool(restart_errs),
+        issue_count=len(restart_errs),
+    )
+    return issues, rec
+
+
+def _merge_runtime_phase_records(
+    phases: list[PhaseReport],
+    runtime_issues: list[Issue],
+    runtime_records: list[RuleEvaluationRecord],
+) -> list[PhaseReport]:
+    """Attach runtime evaluation records and issues to Phase C."""
+    if any(rec.rule_id == "forcing_data" for rec in runtime_records):
+        for phase_rep in phases:
+            if phase_rep.phase != "A":
+                continue
+            evals = phase_rep.extra.get("rule_evaluations", [])
+            if isinstance(evals, list):
+                phase_rep.extra["rule_evaluations"] = [
+                    rec for rec in evals if rec.get("rule_id") != "forcing_data"
+                ]
+
+    target_phase = next((p for p in phases if p.phase == "C"), None)
+    if target_phase is None:
+        target_phase = PhaseReport(phase="C")
+        phases.append(target_phase)
+    target_phase.issues.extend(runtime_issues)
+    existing = target_phase.extra.get("rule_evaluations", [])
+    target_phase.extra["rule_evaluations"] = [
+        *(list(existing) if isinstance(existing, list) else []),
+        *(rec.to_dict() for rec in runtime_records),
+    ]
+    return phases
+
+
+def assess_simulation_readiness(
+    sim: SUEWSSimulation,
+    *,
+    start_date: Any = None,
+    end_date: Any = None,
+    clip_to_forcing: bool = False,
+    mode: str = "dev",
+) -> ValidationReport:
+    """Assess two-level readiness (``config_runnable`` vs ``run_ready``) for a ``SUEWSSimulation``.
+
+    Runs the same unified config validation engine as ``supy.validate_config``
+    plus live ``validate_for_engine()``, forcing validation, run-period coverage,
+    checkpoint/restart continuity, and Rust backend checks.
+    """
+    from .engine import ValidationEngine  # noqa: PLC0415
+
+    config_obj, cfg_error = _resolve_sim_config(sim, mode)
+    if cfg_error is not None:
+        return cfg_error
+
+    report = ValidationEngine().validate(
+        config_obj,
+        pipeline="ABC",
+        mode=mode,
+        forcing="off",
+        science_fixes="off",
+        continue_on_error=True,
+        _internal=True,
+    )
+    runtime_issues: list[Issue] = []
+    runtime_records: list[RuleEvaluationRecord] = []
+
+    try:
+        config_obj.validate_for_engine()
+    except Exception as exc:
+        runtime_issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                message=str(exc),
+                category="CONFIG_CONSISTENCY",
+                verdict="needs_input",
+                rule_id="pydantic_model",
+            )
+        )
+
+    df_forcing = getattr(sim, "_df_forcing", None)
+    if df_forcing is None:
+        runtime_records.extend(
+            RuleEvaluationRecord(rule_id=rid, status="skipped")
+            for rid in ("run_period", "restart_readiness", "backend_readiness")
+        )
+    else:
+        df_slice, issues, rec = _check_sim_run_period(
+            config_obj,
+            df_forcing,
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+        )
+        runtime_issues.extend(issues)
+        runtime_records.append(rec)
+
+        issues, rec = _check_sim_forcing(
+            config_obj, df_slice if df_slice is not None else df_forcing
+        )
+        runtime_issues.extend(issues)
+        runtime_records.append(rec)
+
+        issues, rec = _check_sim_restart(sim, df_slice)
+        runtime_issues.extend(issues)
+        runtime_records.append(rec)
+
+        issues, rec = _probe_backend_readiness(blocking=True)
+        runtime_issues.extend(issues)
+        runtime_records.append(rec)
+
+    phases = _merge_runtime_phase_records(
+        list(report.phases), runtime_issues, runtime_records
+    )
+    return ValidationReport(
+        phases=phases,
+        _render_mode=mode,
+        _render_science_fixes="off",
+    )

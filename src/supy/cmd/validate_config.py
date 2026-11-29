@@ -661,6 +661,19 @@ def _emit_validation_envelope(
                     "hint": str(err),
                 })
 
+    from ..data_model.validation.readiness import combine_verdicts
+
+    file_verdicts = [
+        record["verdict"]
+        for record in results
+        if record.get("verdict") is not None
+    ]
+    overall_verdict = (
+        combine_verdicts(file_verdicts)
+        if file_verdicts
+        else ("config_runnable" if all_valid else "cannot_run")
+    )
+
     data = {
         "schema_version": schema_version,
         "files": [
@@ -668,10 +681,16 @@ def _emit_validation_envelope(
                 "file": record["file"],
                 "valid": record["valid"],
                 "error_count": record.get("error_count", 0),
+                **(
+                    {"verdict": record["verdict"]}
+                    if record.get("verdict") is not None
+                    else {}
+                ),
             }
             for record in results
         ],
         "is_valid": all_valid,
+        "verdict": overall_verdict,
     }
 
     command_str = " ".join(sys.argv) if sys.argv else "suews validate"
@@ -726,16 +745,19 @@ def _append_dry_run_engine_errors(
     science_fixes: str = "suggest",
     continue_on_error: bool = False,
     warnings: Optional[List] = None,
-) -> None:
-    """Augment dry-run errors with unified public-mode and in-memory A/B/C checks."""
+) -> str:
+    """Augment dry-run errors with unified public-mode and in-memory A/B/C checks.
+
+    Returns the canonical Tree-2 readiness verdict for *path*.
+    """
     if not target_is_current:
-        return
+        return "cannot_run" if errors else "partial"
 
     # Skip downstream checks when YAML itself failed to load or does not exist.
     if ErrorCode is not None:
         fatal_codes = {ErrorCode.INVALID_YAML, ErrorCode.FILE_NOT_FOUND}
         if any(getattr(err, "code", None) in fatal_codes for err in errors):
-            return
+            return "cannot_run"
 
     from ..data_model.validation.engine import (
         ValidationEngine,
@@ -744,6 +766,9 @@ def _append_dry_run_engine_errors(
     from ..data_model.validation.pipeline.report_schema import (
         SEVERITY_ERROR,
         SEVERITY_WARNING,
+    )
+    from ..data_model.validation.readiness import (
+        evaluate_runtime_readiness_for_config,
     )
 
     if pipeline != "ABC":
@@ -761,7 +786,7 @@ def _append_dry_run_engine_errors(
                 )
             else:
                 errors.append(f"Could not read YAML for extended validation: {exc}")
-            return
+            return "cannot_run"
 
         for policy_issue in build_experimental_feature_issues(
             raw_data, mode=mode, phase=pipeline
@@ -795,7 +820,7 @@ def _append_dry_run_engine_errors(
                     "issue_code": policy_issue.code,
                     "phase": pipeline,
                 })
-        return
+        return "cannot_run" if errors else "partial"
 
     engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
     try:
@@ -806,6 +831,7 @@ def _append_dry_run_engine_errors(
             forcing=forcing,
             science_fixes=science_fixes,
             continue_on_error=continue_on_error,
+            _internal=True,
         )
     except Exception as exc:
         if ValidationError and ErrorCode:
@@ -820,7 +846,7 @@ def _append_dry_run_engine_errors(
             )
         else:
             errors.append(f"Extended A/B/C dry-run validation failed: {exc}")
-        return
+        return "incomplete"
 
     if warnings is not None:
         seen_warn_keys: set[tuple[int | None, str]] = {
@@ -849,7 +875,47 @@ def _append_dry_run_engine_errors(
             warnings.append(warn_entry)
 
     if not engine_report.has_errors:
-        return
+        if errors:
+            return "cannot_run"
+        if engine_pipeline == "ABC":
+            return engine_report.verdict
+        # For science_fixes != "apply", validate_single_file already completed
+        # Phase C checks while ValidationEngine completed Phases A + B.
+        if forcing == "on":
+            rt_issues, rt_records = evaluate_runtime_readiness_for_config(
+                None,
+                source_path=path,
+                forcing=forcing,
+                phases=engine_report.phases,
+            )
+            if rt_issues:
+                for issue in rt_issues:
+                    if ValidationError and ErrorCode:
+                        errors.append(
+                            ValidationError(
+                                code=ErrorCode.VALIDATION_FAILED,
+                                message=issue.message,
+                                field=issue.yaml_path or "runtime",
+                                location=str(path),
+                                details={"issue_code": issue.code, "phase": issue.phase},
+                            )
+                        )
+                    else:
+                        errors.append(issue.message)
+                return "cannot_run"
+            from ..data_model.validation.pipeline.phase_b_rules.rules_core import (
+                compute_config_verdict,
+            )
+
+            combined_evals = [
+                *engine_report.rule_evaluations,
+                *(rec.to_dict() for rec in rt_records),
+            ]
+            return compute_config_verdict(
+                rule_evaluations=combined_evals,
+                config_checked=True,
+            )
+        return "config_runnable"
 
     covered_missing_fields = {
         getattr(err, "field", None)
@@ -1018,6 +1084,7 @@ def _append_dry_run_engine_errors(
             )
         else:
             errors.append(fallback_msg)
+    return "incomplete" if engine_report.has_incomplete else "cannot_run"
 
 
 @click.command(name="validate")
@@ -1095,6 +1162,17 @@ def cli(
     ``-p C --dry-run FILES...`` for read-only schema checks on one or more files;
     use ``suews schema`` for schema lifecycle operations.
     """
+    pipeline_source = ctx.get_parameter_source("pipeline")
+    if pipeline_source == click.core.ParameterSource.COMMANDLINE:
+        from ..data_model.validation.pipeline.renderers import (
+            warn_legacy_phase_deprecation,
+        )
+
+        warn_legacy_phase_deprecation(
+            f"The `-p`/`--pipeline {pipeline}` phase selector",
+            stacklevel=2,
+        )
+
     # Dry-run handler (read-only validation)
     if dry_run:
         # Only support C and ABC for now
@@ -1138,7 +1216,7 @@ def cli(
                         schema_version=target_version,
                         warnings=file_warnings,
                     )
-                    _append_dry_run_engine_errors(
+                    file_verdict = _append_dry_run_engine_errors(
                         path,
                         pipeline="C",
                         mode=mode,
@@ -1162,6 +1240,7 @@ def cli(
                 results.append({
                     "file": str(path),
                     "valid": is_valid,
+                    "verdict": file_verdict,
                     "errors": error_list if not is_valid else [],
                     "warnings": file_warnings,
                     "error_count": len(errors) if not is_valid else 0,
@@ -1173,6 +1252,8 @@ def cli(
                     results, target_version, started_at
                 )
             else:
+                from ..data_model.validation.readiness import combine_verdicts
+
                 table = Table(title="Validation Results", box=box.ASCII)
                 table.add_column("File", style="cyan")
                 table.add_column("Status", justify="center")
@@ -1184,8 +1265,9 @@ def cli(
                     )
                     table.add_row(_console_text(Path(r["file"]).name), status, issues)
                 console.print(table)
+                overall_verdict = combine_verdicts([r["verdict"] for r in results])
                 console.print(
-                    f"\n[bold]Summary:[/bold] {sum(1 for r in results if r['valid'])}/{len(results)} files valid"
+                    f"\n[bold]Summary:[/bold] {sum(1 for r in results if r['valid'])}/{len(results)} files valid (readiness: {overall_verdict})"
                 )
 
             ctx.exit(0 if all_valid else 1)
@@ -1209,7 +1291,7 @@ def cli(
                 run_pydantic=not apply_transformed_abc,
                 warnings=abc_warnings,
             )
-            _append_dry_run_engine_errors(
+            abc_verdict = _append_dry_run_engine_errors(
                 path,
                 pipeline="ABC",
                 mode=mode,
@@ -1234,6 +1316,7 @@ def cli(
             {
                 "file": str(path),
                 "valid": is_valid,
+                "verdict": abc_verdict,
                 "errors": error_list if not is_valid else [],
                 "warnings": abc_warnings,
                 "error_count": len(errors) if not is_valid else 0,
@@ -1254,7 +1337,7 @@ def cli(
             table.add_row(_console_text(path.name), status, issues)
             console.print(table)
             console.print(
-                f"\n[bold]Summary:[/bold] {1 if is_valid else 0}/1 files valid"
+                f"\n[bold]Summary:[/bold] {1 if is_valid else 0}/1 files valid (readiness: {abc_verdict})"
             )
         ctx.exit(0 if is_valid else 1)
 
@@ -1364,6 +1447,11 @@ def _format_phase_output(
     phase, success, input_file, output_file=None, report_file=None, errors=None
 ):
     """Format phase execution output based on format preference."""
+    from ..data_model.validation.pipeline.renderers import (
+        warn_legacy_phase_deprecation,
+    )
+
+    warn_legacy_phase_deprecation("_format_phase_output()", stacklevel=2)
     if JSONOutput:
         json_formatter = JSONOutput(command="suews-validate")
         output = json_formatter.phase_result(
@@ -1373,6 +1461,7 @@ def _format_phase_output(
             output_file=str(output_file) if output_file else None,
             report_file=str(report_file) if report_file else None,
             errors=errors if errors else None,
+            _internal=True,
         )
         return output
     return None
@@ -1509,10 +1598,12 @@ def _render_pipeline_result(
     from ..data_model.validation.pipeline.report_schema import ValidationReport
 
     ok = not any(phase.has_errors for phase in phases)
+    validation_report = ValidationReport(phases=list(phases))
+    verdict = validation_report.verdict
     if out_format == "json":
-        validation_report = ValidationReport(phases=list(phases))
         data = {
             "validation_report": validation_report.to_dict(),
+            "verdict": verdict,
             "report_file": str(report_path),
             "updated_yaml": str(yaml_path) if yaml_path else None,
             "phases_run": [p.phase for p in phases],
@@ -1566,6 +1657,7 @@ def _render_pipeline_result(
         return 0 if ok else 1
 
     console.print(_status_text("Validation completed" if ok else "Validation failed", ok))
+    console.print(_console_text(f"Readiness: {verdict}"))
     if cleanup_warning:
         console.print(_console_text(
             f"Warning: Outputs published; temporary cleanup failed: {cleanup_warning}"

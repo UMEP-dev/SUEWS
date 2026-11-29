@@ -808,6 +808,47 @@ class SUEWSSimulation:
                 str(forcing_path), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
             )
 
+    def check_readiness(
+        self,
+        *,
+        start_date=None,
+        end_date=None,
+        clip_to_forcing: bool = False,
+        mode: str = "dev",
+    ):
+        """Assess unified two-level readiness (``config_runnable`` vs ``run_ready``).
+
+        Runs the shared configuration validator together with live engine
+        contracts, forcing validation, run-period coverage, restart/checkpoint
+        continuity, and Rust backend checks.
+
+        Parameters
+        ----------
+        start_date, end_date : str, date, or Timestamp, optional
+            Run period overrides matching :meth:`run`.
+        clip_to_forcing : bool, default False
+            Match :meth:`run`'s forcing-period clipping behaviour.
+        mode : str, default "dev"
+            Validation policy profile (``"dev"`` or ``"public"``).
+
+        Returns
+        -------
+        ValidationReport
+            Structured report whose ``verdict`` is ``"run_ready"`` when config
+            and all four runtime checks pass, ``"config_runnable"`` when the
+            config is valid without forcing attached, or ``"cannot_run"`` /
+            ``"incomplete"`` when a blocking issue is found.
+        """
+        from .data_model.validation.readiness import assess_simulation_readiness
+
+        return assess_simulation_readiness(
+            self,
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+            mode=mode,
+        )
+
     def run(
         self,
         start_date=None,

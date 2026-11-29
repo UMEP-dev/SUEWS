@@ -250,7 +250,12 @@ def _check_surface_parameters(
     fix="none",
     physics=False,
     destructive=False,
-    reads=("model.physics", "sites.*.properties.land_cover", "sites.*.properties.vertical_layers"),
+    reads=(
+        "model.physics",
+        "sites.*.properties.land_cover",
+        "sites.*.properties.vertical_layers",
+        "sites.*.initial_states",
+    ),
     depends_on=("physics_params",),
     when_description="always",
     level="config_runnable",

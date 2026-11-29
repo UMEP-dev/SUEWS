@@ -1318,19 +1318,46 @@ def test_phase_a_skips_inactive_vertical_layers_nlayer_and_dimensions(
     assert any(i.code == "A.NLAYER_LIMIT" for i in rep_active.errors)
 
 
-def test_run_ready_requires_explicit_four_part_readiness_evidence() -> None:
-    """ValidationEngine retains config_runnable; run_ready requires all four runtime checks."""
-    # Even full ABC with forcing='on' on sample_config stays config_runnable because
-    # ValidationEngine does not run restart or backend readiness checks.
-    rep = validate_config(
+def test_run_ready_requires_explicit_four_part_readiness_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two-level verdict separates config_runnable from four-part run_ready."""
+    from supy import _run_rust
+
+    # Default forcing='off' targets config_runnable.
+    rep_cfg = validate_config(
         _SAMPLE_CONFIG_PATH,
-        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert rep_cfg.is_valid, rep_cfg.errors
+    assert rep_cfg.verdict == "config_runnable"
+
+    # With forcing='on' and backend available, all four runtime checks complete -> run_ready.
+    monkeypatch.setattr(_run_rust, "_check_rust_available", lambda: object())
+    rep_ready = validate_config(
+        _SAMPLE_CONFIG_PATH,
         mode="public",
         forcing="on",
         science_fixes="off",
     )
-    assert rep.is_valid, rep.errors
-    assert rep.verdict == "config_runnable"
+    assert rep_ready.is_valid, rep_ready.errors
+    assert rep_ready.verdict == "run_ready"
+
+    # When the compiled backend is unavailable, forcing='on' honestly stays config_runnable.
+    def _no_backend():
+        raise ImportError("compiled Rust bridge unavailable")
+
+    monkeypatch.setattr(_run_rust, "_check_rust_available", _no_backend)
+    rep_no_backend = validate_config(
+        _SAMPLE_CONFIG_PATH,
+        mode="public",
+        forcing="on",
+        science_fixes="off",
+    )
+    assert rep_no_backend.is_valid, rep_no_backend.errors
+    assert rep_no_backend.verdict == "config_runnable"
 
     # Partial readiness evidence stays config_runnable; all four checks yield run_ready.
     # Without config completion evidence, runtime flags alone still yield partial.

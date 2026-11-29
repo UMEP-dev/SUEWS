@@ -64,6 +64,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(valid_dir.rglob("*")) == before_valid
     assert valid_env["status"] == "success", valid_env
     assert valid_env["data"]["is_valid"] is True
+    assert valid_env["data"]["verdict"] == "config_runnable"
     assert valid_env["errors"] == []
     assert valid_env["meta"]["schema_version"]
     assert "--dry-run" in valid_env["meta"]["command"]
@@ -81,6 +82,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(struct_dir.rglob("*")) == before_struct
     assert struct_env["status"] == "error", struct_env
     assert struct_env["data"]["is_valid"] is False
+    assert struct_env["data"]["verdict"] == "cannot_run"
     assert struct_env["errors"]
     assert any(
         "nlayer" in str(err.get("message", "")).lower()
@@ -102,6 +104,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(science_dir.rglob("*")) == before_science
     assert science_env["status"] == "error", science_env
     assert science_env["data"]["is_valid"] is False
+    assert science_env["data"]["verdict"] == "cannot_run"
     assert science_env["errors"]
     assert any(
         "fraction" in str(err.get("message", "")).lower()
@@ -122,6 +125,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(public_dir.rglob("*")) == before_public
     assert public_env["status"] == "error", public_env
     assert public_env["data"]["is_valid"] is False
+    assert public_env["data"]["verdict"] == "cannot_run"
     assert public_env["errors"]
     assert any(
         "stebbs" in str(err.get("message", "")).lower() for err in public_env["errors"]

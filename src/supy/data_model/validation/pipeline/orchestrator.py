@@ -784,6 +784,7 @@ def run_pipeline(
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
+    checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
 
@@ -823,6 +824,7 @@ def run_pipeline(
                 cb,
                 _preloaded_user_data=_preloaded_user_data,
                 prepend_rule_evaluations=prepend_rule_evaluations,
+                checkpoint=checkpoint,
             )
         return _run_pipeline_staged(
             user_yaml_file,
@@ -839,6 +841,7 @@ def run_pipeline(
             publish_rejected_yaml=publish_rejected_yaml,
             prepend_issues=prepend_issues,
             prepend_rule_evaluations=prepend_rule_evaluations,
+            checkpoint=checkpoint,
         )
     except OSError as exc:
         raise ABCOutputError(exc, workspace) from exc
@@ -854,6 +857,7 @@ def run_abc_pipeline(
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
     _preloaded_user_data=_PHASE_A_MISSING,
+    checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Run ABC once in private staging, then publish the complete output set.
 
@@ -871,6 +875,7 @@ def run_abc_pipeline(
         prepend_issues=prepend_issues,
         prepend_rule_evaluations=prepend_rule_evaluations,
         _preloaded_user_data=_preloaded_user_data,
+        checkpoint=checkpoint,
     )
 
 
@@ -885,6 +890,7 @@ def _run_abc_staged(
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
     prepend_rule_evaluations: Sequence[dict] | None = None,
+    checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Execute the ABC workflow within one private staging directory."""
     return _run_pipeline_staged(
@@ -898,6 +904,7 @@ def _run_abc_staged(
         progress=progress,
         _preloaded_user_data=_preloaded_user_data,
         prepend_rule_evaluations=prepend_rule_evaluations,
+        checkpoint=checkpoint,
     )
 
 
@@ -917,8 +924,10 @@ def _run_pipeline_staged(
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
     prepend_rule_evaluations: Sequence[dict] | None = None,
+    checkpoint: object | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
+    from ..readiness import evaluate_runtime_readiness_for_config
     from .renderers import render_text_report
     from .report_schema import JSON_REPORT_WRITER, SEVERITY_ERROR, ValidationReport
     from .report_writer import format_report_stopping_phase
@@ -957,6 +966,7 @@ def _run_pipeline_staged(
             silent=True,
             forcing=forcing,
             _preloaded_user_data=_preloaded_user_data,
+            _internal=True,
         )
         reports.append(phase_a_report)
         source_yaml = uptodate_file
@@ -988,6 +998,7 @@ def _run_pipeline_staged(
             phase=pipeline,
             silent=True,
             science_fixes=effective_science_fixes,
+            _internal=True,
         )
         reports.append(phase_b_report)
         if phase_b_report.has_errors:
@@ -1014,6 +1025,7 @@ def _run_pipeline_staged(
             phases_run=["C"],
             silent=True,
             check_missing_critical_physics="A" not in phases_requested,
+            _internal=True,
         )
         reports.append(phase_c_report)
 
@@ -1042,6 +1054,39 @@ def _run_pipeline_staged(
             *list(prepend_rule_evaluations),
             *(list(existing_evals) if isinstance(existing_evals, list) else []),
         ]
+
+    if (
+        pipeline == "ABC"
+        and reports
+        and (not any(report.has_errors for report in reports) or checkpoint is not None)
+    ):
+        raw_for_readiness = (
+            _preloaded_user_data
+            if _preloaded_user_data is not _PHASE_A_MISSING
+            else None
+        )
+        if raw_for_readiness is None and checkpoint is not None:
+            try:
+                raw_for_readiness = safe_load_yaml(
+                    Path(user_yaml_file).read_text(encoding="utf-8")
+                )
+            except Exception:
+                raw_for_readiness = None
+        rt_issues, rt_records = evaluate_runtime_readiness_for_config(
+            raw_for_readiness,
+            source_path=user_path,
+            forcing=forcing,
+            phases=reports,
+            checkpoint=checkpoint,
+        )
+        if rt_issues:
+            reports[-1].issues.extend(rt_issues)
+        if rt_records:
+            existing_tail = reports[-1].extra.get("rule_evaluations", [])
+            reports[-1].extra["rule_evaluations"] = [
+                *(list(existing_tail) if isinstance(existing_tail, list) else []),
+                *(rec.to_dict() for rec in rt_records),
+            ]
 
     failed = any(report.has_errors for report in reports)
 
@@ -1196,18 +1241,23 @@ def run_phase_a(
     forcing: str = "on",
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
+    _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase A: Configuration structure checks and parameter updates.
 
     Returns the structured ``PhaseReport`` from this phase. Use
     ``phase_report.has_errors`` to gate downstream work.
     """
+    from .renderers import warn_legacy_phase_deprecation
     from .report_schema import (
         Issue,
         JSON_REPORT_WRITER,
         PhaseReport,
         SEVERITY_ERROR,
     )
+
+    if not _internal:
+        warn_legacy_phase_deprecation("run_phase_a()", stacklevel=2)
 
     if not silent:
         print("Configuration structure check...")
@@ -1301,18 +1351,24 @@ def run_phase_b(
     phase: str = "B",
     silent: bool = False,
     science_fixes: str = "suggest",
+    *,
+    _internal: bool = False,
 ) -> "PhaseReport":
     """Execute Phase B: physics validation and optional scientific fixes.
 
     Returns the structured ``PhaseReport`` from this phase. Use
     ``phase_report.has_errors`` to gate downstream work.
     """
+    from .renderers import warn_legacy_phase_deprecation
     from .report_schema import (
         Issue,
         JSON_REPORT_WRITER,
         PhaseReport,
         SEVERITY_ERROR,
     )
+
+    if not _internal:
+        warn_legacy_phase_deprecation("run_phase_b()", stacklevel=2)
 
     try:
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
@@ -1391,6 +1447,8 @@ def run_phase_c(
     no_action_messages: list[str] | None = None,
     silent: bool = False,
     check_missing_critical_physics: bool = False,
+    *,
+    _internal: bool = False,
 ) -> PhaseReport:
     """Execute single-pass Phase C validation and return the structured ``PhaseReport``.
 
@@ -1402,8 +1460,11 @@ def run_phase_c(
     directly from structured issues, and writes the JSON sidecar.
     """
     from .phase_c import validate_phase_c
-    from .renderers import render_text_report
+    from .renderers import render_text_report, warn_legacy_phase_deprecation
     from .report_schema import JSON_REPORT_WRITER, PhaseReport
+
+    if not _internal:
+        warn_legacy_phase_deprecation("run_phase_c()", stacklevel=2)
 
     result = validate_phase_c(
         input_yaml_file,

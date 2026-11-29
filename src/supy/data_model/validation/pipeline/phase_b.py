@@ -1585,10 +1585,6 @@ def apply_science_suggestions(
         patches: List[ConfigPatch] = [
             patch for item in suggestions for patch in item.patches
         ]
-        conflicts = detect_patch_conflicts(patches, target=yaml_data)
-        if conflicts:
-            _record_or_raise_patch_conflicts(conflicts, errors)
-            return thaw_copy(yaml_data), []
         applied_adjustments = [
             ScientificAdjustment(
                 parameter=item.parameter,
@@ -1606,6 +1602,10 @@ def apply_science_suggestions(
             for item in suggestions
         ]
         try:
+            conflicts = detect_patch_conflicts(patches, target=yaml_data)
+            if conflicts:
+                _record_or_raise_patch_conflicts(conflicts, errors)
+                return thaw_copy(yaml_data), []
             copied = thaw_copy(yaml_data)
             apply_patches_in_place(copied, patches)
             return copied, applied_adjustments
@@ -1634,11 +1634,11 @@ def apply_science_suggestions(
     if not matched:
         return thaw_copy(yaml_data), []
     matched_patches = [patch for adj in matched for patch in adj.patches]
-    conflicts = detect_patch_conflicts(matched_patches, target=yaml_data)
-    if conflicts:
-        _record_or_raise_patch_conflicts(conflicts, errors)
-        return thaw_copy(yaml_data), []
     try:
+        conflicts = detect_patch_conflicts(matched_patches, target=yaml_data)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
         copied = thaw_copy(yaml_data)
         apply_patches_in_place(copied, matched_patches)
         return copied, matched

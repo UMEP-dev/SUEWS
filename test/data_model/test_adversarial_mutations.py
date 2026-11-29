@@ -1434,6 +1434,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "sites[0].properties.land_cover.evetr.lai.base_temperature",
             ("wrapped_null",),
         ),
+        # Land-cover initial tsfc consumed outside EHC (#2309)
+        ("sites[0].initial_states.paved.tsfc", ("bare_null",)),
     ),
     "co2_methods": (
         # Conforming active CO2 control (#2007 point source)
@@ -1471,6 +1473,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("bare_null",),
         ),
         ("model.control.output.groups[0]", ("omit",)),
+        # STEBBS annual-mean air temperature consumed with STEBBS off (#2309)
+        ("sites[0].properties.stebbs.temperature_air_annual_mean", ("wrapped_null",)),
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_co2_point_source",
             ("omit",),
@@ -1508,6 +1512,11 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         ("sites[0].properties.land_cover.bldgs.thermal_layers.dz[0]", ("omit",)),
         ("sites[0].properties.land_cover.dectr.lai.sdd_full", ("omit",)),
+        # Non-building first thermal layer consumed by DyOHM (#2309)
+        (
+            "sites[0].properties.land_cover.grass.thermal_layers.k[0]",
+            ("bare_null",),
+        ),
     ),
     "irrigation_and_dls": (
         # Conforming active DLS & irrigation-pair controls and wrapped veg_scale null rejection
@@ -1528,6 +1537,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         ("sites[0].properties.land_cover.grass.lai.lai_power.growth_gdd", ("omit",)),
         ("model.control.output.dir", ("omit",)),
+        # First-layer thermal properties consumed by the OHM Ts_*_dyohm diagnostic (#2309)
+        ("sites[0].properties.land_cover.paved.thermal_layers.k[0]", ("omit",)),
     ),
 }
 

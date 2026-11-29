@@ -200,9 +200,9 @@ mappings:
   - selector:
       ledger: "M"
       category: "inactive_optional"
-      owner_issue: "#1982"
+      owner_issue: "#2363"
     contract: "C-VALID"
-    issue: 1982
+    issue: 2363
     classification: "accepted_exception"
   - selector:
       ledger: "M"

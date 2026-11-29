@@ -1057,6 +1057,38 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
             and not ctx["spartacus_active"]
         ):
             return True
+        if (
+            (
+                ".properties.vertical_layers.roofs" in full_path
+                or ".properties.vertical_layers.walls" in full_path
+            )
+            and field_name == "thermal_layers"
+            and ctx["sh_code"] is not None
+            and ctx["sh_code"] != 5
+        ):
+            return True
+        if ".properties.irrigation." in full_path and field_name in (
+            "ie_start",
+            "ie_end",
+            "faut",
+            "wuprofa_24hr",
+            "wuprofm_24hr",
+        ):
+            match = _SITE_INDEX_RE.match(full_path)
+            if match:
+                idx = int(match.group(1))
+                sites = ctx["sites"]
+                if 0 <= idx < len(sites) and isinstance(sites[idx], dict):
+                    s_props = sites[idx].get("properties")
+                    irr = s_props.get("irrigation") if isinstance(s_props, dict) else None
+                    if isinstance(irr, dict):
+                        from ..rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
+                            is_modelled_irrigation_active,
+                        )
+
+                        wu_raw = ctx["physics"].get("water_use", 0)
+                        if not is_modelled_irrigation_active(wu_raw, irr):
+                            return True
         if ".initial_states." in full_path and field_name in ("roofs", "walls"):
             return not ctx["spartacus_active"]
         if field_name == "snow" and ctx["snow_code"] == 0:
@@ -3392,11 +3424,13 @@ def annotate_missing_parameters(
         migration_errors=migration_errors,
     )
     vl_active = _vertical_layers_active_in_phase_a(user_data)
+    forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
     rule_evals = _build_phase_a_rule_evaluations(
         vl_active=vl_active,
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=(forcing == "on"),
+        forcing_deferred=forcing_deferred,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
         schema_ran=True,
@@ -3421,6 +3455,7 @@ def _build_phase_a_rule_evaluations(
     dimension_errors=None,
     dimension_error_exc: BaseException | None = None,
     forcing_ran: bool = False,
+    forcing_deferred: bool = False,
     forcing_errors=None,
     forcing_warnings=None,
     schema_ran: bool = False,
@@ -3511,19 +3546,19 @@ def _build_phase_a_rule_evaluations(
         )
 
     # 3. forcing_data
-    if not forcing_ran:
+    f_errs = list(forcing_errors or ())
+    f_warns = list(forcing_warnings or ())
+    if not forcing_ran or (forcing_deferred and not f_errs):
         records.append(
             RuleEvaluationRecord(
                 rule_id="forcing_data",
                 status="skipped",
                 verdict=None,
                 blocks=False,
-                issue_count=0,
+                issue_count=len(f_warns) if forcing_deferred else 0,
             )
         )
     else:
-        f_errs = list(forcing_errors or ())
-        f_warns = list(forcing_warnings or ())
         f_count = len(f_errs) + len(f_warns)
         f_blocks = bool(f_errs)
         records.append(

@@ -1714,3 +1714,244 @@ def test_compute_config_verdict_honours_completed_blocking_evaluation_records() 
         )
         == "incomplete"
     )
+
+
+def test_dry_run_api_staged_parity_for_inactive_irrigation(tmp_path: Path) -> None:
+    """Dry-run, API, and staged paths accept inactive irrigation faut/profile nulls."""
+    runner = CliRunner()
+    irr_data = _load_sample_dict()
+    irr_data["model"]["physics"]["water_use"] = {"value": 1}
+    irr = irr_data["sites"][0]["properties"]["irrigation"]
+    irr["faut"] = None
+    irr["wuprofa_24hr"] = None
+    irr["wuprofm_24hr"] = None
+    irr_cfg = _write_yaml(tmp_path / "irr.yml", irr_data)
+
+    api_irr = validate_config(
+        irr_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert api_irr.is_valid, api_irr.errors
+    staged_irr = validate_config(
+        irr_cfg,
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert staged_irr.is_valid, staged_irr.errors
+    for pipeline in ("C", "ABC"):
+        res_irr = runner.invoke(
+            validate_cli,
+            ["-p", pipeline, "--dry-run", "--format", "json", str(irr_cfg)],
+        )
+        assert res_irr.exit_code == 0, (pipeline, res_irr.output)
+        assert json.loads(res_irr.stdout)["data"]["is_valid"] is True
+
+
+def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
+    tmp_path: Path,
+) -> None:
+    """Dry-run, API, and staged paths accept SPARTACUS facet thermal_layers=None when EHC is off."""
+    runner = CliRunner()
+    sp_data = _load_sample_dict()
+    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
+    bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
+    sp_lc["paved"]["sfr"]["value"] = round(
+        sp_lc["paved"]["sfr"]["value"] + bldgs_sfr, 6
+    )
+    sp_lc["bldgs"]["sfr"]["value"] = 0.0
+    vl = sp_data["sites"][0]["properties"]["vertical_layers"]
+    vl["veg_scale"]["value"][2] = 0.0
+    vl["veg_frac"]["value"][2] = 0.0
+    vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
+    for facet_key in ("roofs", "walls"):
+        for facet in vl[facet_key]:
+            facet["thermal_layers"] = None
+    sp_cfg = _write_yaml(tmp_path / "sp_no_ehc.yml", sp_data)
+
+    api_sp = validate_config(
+        sp_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert api_sp.is_valid, api_sp.errors
+    staged_sp = validate_config(
+        sp_cfg,
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert staged_sp.is_valid, staged_sp.errors
+    for pipeline in ("C", "ABC"):
+        res_sp = runner.invoke(
+            validate_cli,
+            ["-p", pipeline, "--dry-run", "--format", "json", str(sp_cfg)],
+        )
+        assert res_sp.exit_code == 0, (pipeline, res_sp.output)
+        assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
+
+
+def test_profile_downgrading_reconciles_explicit_needs_input_verdict_in_dev(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Experimental rule emitting explicit needs_input downgrades to notice in dev mode."""
+
+    def _exp_explicit(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [
+            ValidationResult(
+                status="ERROR",
+                category="EXPERIMENTAL",
+                parameter="model.physics.custom_exp",
+                message="experimental check with explicit verdict",
+                verdict="needs_input",
+            )
+        ]
+
+    meta = RuleMetadata(
+        rule_id="custom_exp_explicit",
+        phase="B",
+        blocking_class="experimental_feature",
+        fix="none",
+    )
+    monkeypatch.setitem(RulesRegistry.rules, "custom_exp_explicit", _exp_explicit)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "custom_exp_explicit", meta)
+
+    data = _load_sample_dict()
+    rep_pub = validate_config(
+        data, pipeline="B", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not rep_pub.is_valid
+    assert rep_pub.verdict == "cannot_run"
+
+    rep_dev = validate_config(
+        data, pipeline="B", mode="dev", forcing="off", science_fixes="off"
+    )
+    assert rep_dev.is_valid, rep_dev.errors
+    assert rep_dev.verdict == "config_runnable"
+    rec_dev = next(
+        rec
+        for rec in rep_dev.rule_evaluations
+        if rec["rule_id"] == "custom_exp_explicit"
+    )
+    assert rec_dev["blocks"] is False
+    assert rec_dev["verdict"] == "notice"
+
+
+def test_phase_and_validation_report_validity_honour_completed_blocking_records() -> (
+    None
+):
+    """PhaseReport/ValidationReport treat completed blocking evaluation records as FAILED even without issues."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        PhaseReport,
+        ValidationReport,
+    )
+
+    blocking_rec = RuleEvaluationRecord(
+        rule_id="land_cover",
+        status="completed",
+        verdict="needs_input",
+        blocks=True,
+        issue_count=1,
+    )
+    phase_rep = PhaseReport(
+        phase="B",
+        issues=[],
+        extra={"rule_evaluations": [blocking_rec.to_dict()]},
+    )
+    assert phase_rep.has_errors is True
+    assert phase_rep.status == "FAILED"
+
+    val_rep = ValidationReport(phases=[phase_rep])
+    assert val_rep.has_errors is True
+    assert val_rep.is_valid is False
+    assert val_rep.overall_status == "FAILED"
+    assert val_rep.verdict == "cannot_run"
+    assert val_rep.to_dict()["overall_status"] == "FAILED"
+    assert val_rep.to_dict()["verdict"] == "cannot_run"
+
+
+def test_registry_dependency_cycle_surfaces_as_blocking_incomplete_evaluation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mutually dependent rules in RulesRegistry are marked incomplete rather than run out of order."""
+    called: list[str] = []
+
+    def _rule_a(_ctx: ValidationContext) -> list[ValidationResult]:
+        called.append("cyc_a")
+        return []
+
+    def _rule_b(_ctx: ValidationContext) -> list[ValidationResult]:
+        called.append("cyc_b")
+        return []
+
+    monkeypatch.setitem(RulesRegistry.rules, "cyc_a", _rule_a)
+    monkeypatch.setitem(RulesRegistry.rules, "cyc_b", _rule_b)
+    monkeypatch.setitem(
+        RulesRegistry.rule_metadata,
+        "cyc_a",
+        RuleMetadata(rule_id="cyc_a", phase="B", depends_on=("cyc_b",)),
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rule_metadata,
+        "cyc_b",
+        RuleMetadata(rule_id="cyc_b", phase="B", depends_on=("cyc_a",)),
+    )
+
+    rep = validate_config(
+        _load_sample_dict(),
+        pipeline="B",
+        mode="dev",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert called == []
+    assert rep.has_incomplete is True
+    assert rep.is_valid is False
+    assert rep.verdict == "incomplete"
+    assert "cyc_a" in rep.incomplete_rules
+    assert "cyc_b" in rep.incomplete_rules
+    for rid in ("cyc_a", "cyc_b"):
+        rec = next(r for r in rep.rule_evaluations if r["rule_id"] == rid)
+        assert rec["status"] == "incomplete"
+        assert rec["verdict"] == "incomplete"
+        assert rec["blocks"] is True
+
+
+def test_deferred_runtime_forcing_records_forcing_data_as_skipped(
+    tmp_path: Path,
+) -> None:
+    """File-backed config with forcing.file: null records forcing_data as skipped across engine and staged."""
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"] = None
+    cfg_path = _write_yaml(tmp_path / "runtime_deferred.yml", data)
+
+    rep_mem = validate_config(
+        cfg_path, pipeline="A", mode="public", forcing="on", science_fixes="off"
+    )
+    assert rep_mem.is_valid, rep_mem.errors
+    assert any(i.code == "A.FORCING.RUNTIME" for i in rep_mem.warnings)
+    f_rec_mem = next(
+        r for r in rep_mem.rule_evaluations if r["rule_id"] == "forcing_data"
+    )
+    assert f_rec_mem["status"] == "skipped"
+    assert f_rec_mem["blocks"] is False
+
+    rep_staged = validate_config(
+        cfg_path,
+        pipeline="A",
+        mode="public",
+        forcing="on",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert rep_staged.is_valid, rep_staged.errors
+    assert any(i.code == "A.FORCING.RUNTIME" for i in rep_staged.warnings)
+    f_rec_staged = next(
+        r for r in rep_staged.rule_evaluations if r["rule_id"] == "forcing_data"
+    )
+    assert f_rec_staged["status"] == "skipped"
+    assert f_rec_staged["blocks"] is False

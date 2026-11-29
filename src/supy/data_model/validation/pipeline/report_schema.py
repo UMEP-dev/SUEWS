@@ -148,9 +148,23 @@ class PhaseReport:
         return bool(self.incomplete_rules)
 
     @property
+    def has_blocking_evaluations(self) -> bool:
+        """Whether any completed evaluation record in this phase blocks."""
+        for rec in self.rule_evaluations:
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("status") == "completed" and (
+                bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input"
+            ):
+                return True
+        return False
+
+    @property
     def has_errors(self) -> bool:
-        return self.has_incomplete or any(
-            i.severity == SEVERITY_ERROR for i in self.issues
+        return (
+            self.has_incomplete
+            or self.has_blocking_evaluations
+            or any(i.severity == SEVERITY_ERROR for i in self.issues)
         )
 
     @property

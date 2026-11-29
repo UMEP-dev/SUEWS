@@ -1106,6 +1106,7 @@ def _run_phase_a_in_memory(
             )
 
     forcing_ran = forcing == "on" and source_path is not None
+    forcing_deferred = False
     forcing_errors: list[str] = []
     forcing_warnings: list[str] = []
     if forcing_ran:
@@ -1120,6 +1121,7 @@ def _run_phase_a_in_memory(
             _preloaded_user_data=forcing_snapshot,
         )
         if phase_a.forcing_file_is_runtime(working):
+            forcing_deferred = True
             forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
 
     working_no_ref = phase_a._strip_ref_blocks(working)
@@ -1167,6 +1169,7 @@ def _run_phase_a_in_memory(
         nlayer_limit_errors=nlayer_limit_errors,
         dimension_errors=dimension_errors,
         forcing_ran=forcing_ran,
+        forcing_deferred=forcing_deferred,
         forcing_errors=forcing_errors,
         forcing_warnings=forcing_warnings,
         schema_ran=True,

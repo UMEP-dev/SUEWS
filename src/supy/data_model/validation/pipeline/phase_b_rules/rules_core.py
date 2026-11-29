@@ -1011,15 +1011,9 @@ class RulesRegistry:
         selected_meta = {
             rid: self.get_metadata(rid) for rid in self.rules
         }
-        try:
-            topo_order = resolve_rule_execution_order(
-                selected_meta, preferred_order=rule_order
-            )
-        except ValueError:
-            # Fall back to explicit order only if a caller injected cyclic custom rules.
-            topo_order = tuple(
-                dict.fromkeys([*(r for r in rule_order if r in self.rules), *self.rules])
-            )
+        topo_order = resolve_rule_execution_order(
+            selected_meta, preferred_order=rule_order
+        )
 
         for rule_id in topo_order:
             rule_fn = self.rules.get(rule_id)
@@ -1111,7 +1105,46 @@ class RulesRegistry:
                 )
             )
 
-        for rule_id, rule_fn in self.ordered_rule_items():
+        rule_order = self.rule_order
+        if rule_order is None:
+            from . import DEFAULT_RULE_ORDER
+
+            rule_order = DEFAULT_RULE_ORDER
+        selected_meta = {rid: self.get_metadata(rid) for rid in self.rules}
+        cyclic_rule_ids: list[str] = []
+        cycle_exc: ValueError | None = None
+        try:
+            ordered_items = list(self.ordered_rule_items())
+        except ValueError as exc:
+            # Surface any dependency-graph cycle as blocking incomplete evaluations
+            # for the unresolved rules rather than silently running them out of order.
+            cycle_exc = exc
+            graph = build_rule_dependency_graph(selected_meta)
+            in_deg = {rid: len(deps) for rid, deps in graph.items()}
+            dependents: dict[str, list[str]] = {rid: [] for rid in graph}
+            for rid, deps in graph.items():
+                for dep in deps:
+                    dependents[dep].append(rid)
+            pref_rank = {rid: idx for idx, rid in enumerate(rule_order)}
+            rank = lambda rid: (pref_rank.get(rid, len(pref_rank)), rid)
+            ready = sorted((rid for rid, deg in in_deg.items() if deg == 0), key=rank)
+            acyclic_ids: list[str] = []
+            while ready:
+                cur = ready.pop(0)
+                acyclic_ids.append(cur)
+                for nxt in dependents[cur]:
+                    in_deg[nxt] -= 1
+                    if in_deg[nxt] == 0:
+                        ready.append(nxt)
+                        ready.sort(key=rank)
+            cyclic_rule_ids = sorted(
+                (rid for rid in graph if rid not in set(acyclic_ids)), key=rank
+            )
+            ordered_items = [
+                (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
+            ]
+
+        for rule_id, rule_fn in ordered_items:
             meta = self.get_metadata(rule_id)
             try:
                 should_run = meta.applies(view)
@@ -1150,13 +1183,16 @@ class RulesRegistry:
                     if result.rule_id is None:
                         result.rule_id = rule_id
                     # Canonical blocking policy controls actual blocking across
-                    # records, issues, and reports (Decision 37): an ERROR
-                    # emitted by a rule whose blocking_class does not block in
-                    # active_profile (e.g. experimental_feature in dev) is
-                    # downgraded to WARNING so PhaseReport/ValidationReport agree.
+                    # records, issues, and reports (Decision 37): an ERROR or
+                    # needs_input verdict emitted by a rule whose blocking_class
+                    # does not block in active_profile (e.g. experimental_feature
+                    # in dev) is downgraded to WARNING / notice, while incomplete
+                    # stays unconditionally blocking.
                     if result.status == "ERROR" and not rule_blocks_profile:
                         result.status = "WARNING"
                         result.severity = "WARNING"
+                    if not rule_blocks_profile and result.verdict == "needs_input":
+                        result.verdict = "notice"
                     if result.verdict is None and result.status not in {"PASS"}:
                         issue_blocks = result.status == "ERROR" and rule_blocks_profile
                         result.verdict = compute_rule_verdict(
@@ -1225,6 +1261,21 @@ class RulesRegistry:
                     issue_count=len(non_pass),
                 )
             )
+
+        if cycle_exc is not None:
+            for rid in cyclic_rule_ids:
+                crash = rule_crash_result(f"rule '{rid}'", rid, cycle_exc)
+                validation_results.append(crash)
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rid,
+                        status="incomplete",
+                        verdict="incomplete",
+                        blocks=True,
+                        issue_count=1,
+                        error=f"{type(cycle_exc).__name__}: {cycle_exc}",
+                    )
+                )
 
         self.last_evaluations = evaluation_records
         return validation_results, evaluation_records

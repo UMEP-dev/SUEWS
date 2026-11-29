@@ -184,19 +184,33 @@ def _normalise_config_for_current_schema(config: object) -> object:
                 if isinstance(irr, dict) and not is_modelled_irrigation_active(
                     water_use_raw, irr
                 ):
-                    irr.pop("ie_start", None)
-                    irr.pop("ie_end", None)
+                    for key in (
+                        "ie_start",
+                        "ie_end",
+                        "faut",
+                        "wuprofa_24hr",
+                        "wuprofm_24hr",
+                    ):
+                        irr.pop(key, None)
                 land_cover = props.get("land_cover")
                 if ctx is not None:
                     if not ctx["spartacus_active"]:
                         props.pop("spartacus", None)
                     if not ctx["vl_active"]:
                         props.pop("vertical_layers", None)
-                    elif not ctx["spartacus_active"] and isinstance(
-                        props.get("vertical_layers"), dict
-                    ):
-                        for key in _SPARTACUS_ONLY_VL_FIELDS:
-                            props["vertical_layers"].pop(key, None)
+                    elif isinstance(props.get("vertical_layers"), dict):
+                        vl_dict = props["vertical_layers"]
+                        if not ctx["spartacus_active"]:
+                            for key in _SPARTACUS_ONLY_VL_FIELDS:
+                                vl_dict.pop(key, None)
+                        elif ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+                            # Facet thermal_layers is only active when both EHC and SPARTACUS are active.
+                            for facet_key in ("roofs", "walls"):
+                                facet_list = vl_dict.get(facet_key)
+                                if isinstance(facet_list, list):
+                                    for facet in facet_list:
+                                        if isinstance(facet, dict):
+                                            facet.pop("thermal_layers", None)
                     if ctx["snow_code"] == 0:
                         props.pop("snow", None)
                     elif (

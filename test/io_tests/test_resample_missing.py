@@ -461,9 +461,9 @@ def _calendar_frame():
       missing after valid ones; Mar all-NaN.
     """
     dates = pd.date_range("2024-01-01 01:00", "2024-04-01 00:00", freq="1h")
-    month = (dates - pd.Timedelta("1h")).month.to_numpy()
+    month = np.asarray((dates - pd.Timedelta("1h")).month)
     masks = {name: month == m for name, m in (("Jan", 1), ("Feb", 2), ("Mar", 3))}
-    is_record = (dates.hour == 0).to_numpy()
+    is_record = np.asarray(dates.hour == 0)
     series = {
         **_calendar_suews_series(masks),
         **_calendar_dailystate_series(masks, is_record),

@@ -1097,18 +1097,24 @@ def classify(
     return Finding("slow-without-reason", test, wanted or "no cost marker")
 
 
+def _safe_type_label(value: object, fallback: str = "object") -> str:
+    """Return a printable ASCII type name without raising."""
+    try:
+        return _sanitise_diagnostic(type(value).__name__)
+    except Exception:
+        return fallback
+
+
 def _safe_repr(value: object, max_len: int = 80) -> str:
     """Return a bounded printable ASCII representation without raising."""
-    if (
-        isinstance(value, int)
-        and not isinstance(value, bool)
-        and value.bit_length() > 256
-    ):
-        return f"<int (~{value.bit_length()} bits)>"
     try:
+        if isinstance(value, int) and not isinstance(value, bool):
+            bits = int.bit_length(value)
+            if bits > 256:
+                return f"<int (~{bits} bits)>"
         text = repr(value)
     except Exception:
-        text = f"<{type(value).__name__}>"
+        text = f"<{_safe_type_label(value)}>"
     text = _sanitise_diagnostic(text)
     if len(text) > max_len:
         return text[: max_len - 3] + "..."
@@ -1145,10 +1151,10 @@ def _safe_exc_message(exc: Exception, max_len: int = 200) -> str:
     try:
         text = str(exc)
     except Exception:
-        text = type(exc).__name__
+        text = _safe_type_label(exc, "Exception")
     text = _sanitise_diagnostic(text)
     if not text.strip():
-        return type(exc).__name__
+        return _safe_type_label(exc, "Exception")
     if len(text) > max_len:
         return text[: max_len - 3] + "..."
     return text
@@ -1201,6 +1207,8 @@ def _prepare_call_baseline(
     if baseline_tests is None:
         return None
     raw_baseline = list(baseline_tests)
+    if not raw_baseline:
+        raise ValueError("baseline_tests is empty")
     for item in raw_baseline:
         if not isinstance(item, TestCost):
             raise TypeError("baseline_tests entries must be TestCost instances")
@@ -1716,6 +1724,37 @@ def _parse_strict_baseline_record(
     )
 
 
+_PYTEST_ENVELOPE_KEYS: frozenset[str] = frozenset({
+    "schema_version",
+    "inventory",
+    "workers",
+    "pytest_metrics",
+})
+
+
+def _validate_baseline_envelope(payload: Any, file_path: Path) -> str | None:
+    """Reject malformed pytest metrics envelopes while skipping genuine sidecars."""
+    if not isinstance(payload, dict) or payload.get("kind") == "wheel-job-ci-metrics":
+        return None
+    if "tests" in payload:
+        if not isinstance(payload["tests"], list):
+            return (
+                f"malformed baseline metrics JSON {file_path.name}: "
+                "'tests' must be a list"
+            )
+        return None
+    result = payload.get("result")
+    is_pytest_envelope = bool(_PYTEST_ENVELOPE_KEYS.intersection(payload)) or (
+        isinstance(result, dict) and "outcomes" in result
+    )
+    if is_pytest_envelope:
+        return (
+            f"malformed baseline metrics JSON {file_path.name}: "
+            "missing 'tests' list"
+        )
+    return None
+
+
 def _load_single_baseline_path(
     raw_path: Path,
     *,
@@ -1732,16 +1771,9 @@ def _load_single_baseline_path(
             payload = json.loads(file_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError, RecursionError) as exc:
             return f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}"
-        if (
-            isinstance(payload, dict)
-            and payload.get("kind") != "wheel-job-ci-metrics"
-            and "tests" in payload
-            and not isinstance(payload["tests"], list)
-        ):
-            return (
-                f"malformed baseline metrics JSON {file_path.name}: "
-                "'tests' must be a list"
-            )
+        envelope_err = _validate_baseline_envelope(payload, file_path)
+        if envelope_err is not None:
+            return envelope_err
         metrics = _pytest_payload(payload, file_path)
         if metrics is None:
             baseline_skipped.append(file_path.as_posix())

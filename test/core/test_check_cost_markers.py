@@ -1759,6 +1759,106 @@ def test_malformed_baseline_envelope_and_python_baseline_generator_stay_isolated
     assert any("invalid outcome" in err for err in report_bad_outcome.advisory_errors)
 
 
+def test_missing_tests_envelope_exploding_bit_length_and_empty_python_baseline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Missing-tests envelopes, raising int.bit_length(), and empty Python baselines stay isolated."""
+    curr_dir = tmp_path / "curr"
+    for axis in ("unit", "physics"):
+        d = curr_dir / axis
+        d.mkdir(parents=True)
+        _artefact(
+            d / f"{axis}-cp312-linux-x86_64.json",
+            [_record(f"test/core/test_{axis}.py::test_ok", call=2.0, markers=(axis,))],
+        )
+    missing_tests_dir = tmp_path / "base_missing_tests"
+    (missing_tests_dir / "unit").mkdir(parents=True)
+    (missing_tests_dir / "physics").mkdir(parents=True)
+    _artefact(
+        missing_tests_dir / "unit" / "unit-cp312-linux-x86_64.json",
+        [_record("test/core/test_unit.py::test_ok", call=2.0, markers=("unit",))],
+    )
+    (missing_tests_dir / "physics" / "physics-cp312-linux-x86_64.json").write_text(
+        json.dumps({
+            "schema_version": 2,
+            "result": {"exit_code": 0, "outcomes": {"passed": 1}},
+            "inventory": {"total": 1},
+        }),
+        encoding="utf-8",
+    )
+    out_missing_tests = tmp_path / "out_missing_tests.json"
+    assert (
+        checker.main([
+            str(curr_dir),
+            "--baseline-metrics",
+            str(missing_tests_dir),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_missing_tests),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    parsed_missing = json.loads(out_missing_tests.read_text(encoding="utf-8"))
+    assert parsed_missing["ok"] is True
+    assert parsed_missing["budget_delta"] is None
+    assert any("missing 'tests' list" in err for err in parsed_missing["advisory_errors"])
+
+    current = [
+        checker.TestCost("test/core/test_ok.py::test_fast", ("unit",), 1.5, 1.5, "u.json", axis="unit")
+    ]
+
+    class _ExplodingBitLengthInt(int):
+        def bit_length(self) -> int:
+            raise RuntimeError(f"bit_length exploded for {int(self)}")
+
+    report_bitlen = checker.check_costs(
+        current,
+        explosion_seconds=_ExplodingBitLengthInt(-5),
+        budget_warn_seconds=_ExplodingBitLengthInt(-5),
+    )
+    assert report_bitlen.ok is True
+    assert len(report_bitlen.advisory_errors) == 2
+
+    report_empty_base = checker.check_costs(
+        current, baseline_tests=[], budget_warn_seconds=30.0
+    )
+    assert report_empty_base.ok is True
+    assert report_empty_base.budget_delta is None
+    assert any("empty" in err for err in report_empty_base.advisory_errors)
+
+    # Non-empty baseline that has no records for a newly added file still computes delta cleanly.
+    report_new_file = checker.check_costs(
+        [
+            checker.TestCost(
+                "test/core/test_new_file.py::test_new",
+                ("unit",),
+                2.0,
+                2.0,
+                "u.json",
+                axis="unit",
+            )
+        ],
+        baseline_tests=[
+            checker.TestCost(
+                "test/core/test_existing.py::test_old",
+                ("unit",),
+                1.0,
+                1.0,
+                "b.json",
+                axis="unit",
+            )
+        ],
+        test_files=["test/core/test_new_file.py"],
+        budget_warn_seconds=30.0,
+    )
+    assert report_new_file.ok is True
+    assert report_new_file.budget_delta is not None
+    assert report_new_file.budget_delta.baseline_cpu_seconds == pytest.approx(0.0)
+    assert report_new_file.budget_delta.delta_cpu_seconds == pytest.approx(2.0)
+
+
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

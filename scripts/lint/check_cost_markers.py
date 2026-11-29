@@ -1172,6 +1172,55 @@ def _coerce_advisory_float(
     return value
 
 
+def _prepare_call_baseline(
+    baseline_tests: Iterable[TestCost] | None,
+    *,
+    restricted_to: tuple[str, ...] | None,
+    phase: str,
+) -> list[TestCost] | None:
+    """Materialise, validate, filter, and phase-prepare optional baseline tests."""
+    if baseline_tests is None:
+        return None
+    raw_baseline = list(baseline_tests)
+    if not all(isinstance(item, TestCost) for item in raw_baseline):
+        raise TypeError("baseline_tests entries must be TestCost instances")
+    if restricted_to is not None:
+        raw_baseline = restrict_to_files(raw_baseline, restricted_to)
+    return _for_call_diagnostics(raw_baseline, phase)
+
+
+def _populate_budget_delta(
+    report: Report,
+    *,
+    call_raw_tests: list[TestCost],
+    baseline_tests: Iterable[TestCost] | None,
+    phase: str,
+    safe_budget: float | None,
+) -> None:
+    """Materialise, validate, and compute optional PR budget delta inside an advisory boundary."""
+    if baseline_tests is None and safe_budget is None:
+        return
+    try:
+        call_raw_baseline = _prepare_call_baseline(
+            baseline_tests, restricted_to=report.restricted_to, phase=phase
+        )
+        report.budget_delta = compute_budget_delta(
+            call_raw_tests,
+            baseline_tests=call_raw_baseline,
+            budget_seconds=safe_budget,
+        )
+    except (
+        ValueError,
+        TypeError,
+        AttributeError,
+        OverflowError,
+        OSError,
+        RuntimeError,
+    ) as exc:
+        report.budget_delta = None
+        report.advisory_errors.append(f"PR CPU budget delta unavailable: {exc}")
+
+
 def check_costs(
     tests: Iterable[TestCost],
     *,
@@ -1231,12 +1280,9 @@ def check_costs(
         advisory_errors=advisory_errors,
     )
     raw_tests = list(tests)
-    raw_baseline = None if baseline_tests is None else list(baseline_tests)
     if test_files is not None:
         report.restricted_to = tuple(sorted({_posix_path(path) for path in test_files}))
         raw_tests = restrict_to_files(raw_tests, report.restricted_to)
-        if raw_baseline is not None:
-            raw_baseline = restrict_to_files(raw_baseline, report.restricted_to)
     all_tests = largest_per_node(raw_tests)
     report.tests = [test for test in all_tests if test.measured]
     report.unmeasured = len(all_tests) - len(report.tests)
@@ -1248,9 +1294,6 @@ def check_costs(
             report.findings.append(finding)
 
     call_raw_tests = _for_call_diagnostics(raw_tests, phase)
-    call_raw_baseline = (
-        None if raw_baseline is None else _for_call_diagnostics(raw_baseline, phase)
-    )
     try:
         report.axis_summary = summarise_axis_cpu(call_raw_tests)
     except (ValueError, TypeError, OverflowError) as exc:
@@ -1266,15 +1309,13 @@ def check_costs(
         report.advisory_errors.append(
             f"parametrisation explosion check unavailable: {exc}"
         )
-    if call_raw_baseline is not None or safe_budget is not None:
-        try:
-            report.budget_delta = compute_budget_delta(
-                call_raw_tests,
-                baseline_tests=call_raw_baseline,
-                budget_seconds=safe_budget,
-            )
-        except (ValueError, TypeError, OverflowError) as exc:
-            report.advisory_errors.append(f"PR CPU budget delta unavailable: {exc}")
+    _populate_budget_delta(
+        report,
+        call_raw_tests=call_raw_tests,
+        baseline_tests=baseline_tests,
+        phase=phase,
+        safe_budget=safe_budget,
+    )
     return report
 
 
@@ -1667,6 +1708,16 @@ def _load_single_baseline_path(
             payload = json.loads(file_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError, RecursionError) as exc:
             return f"unreadable or malformed baseline metrics JSON {file_path.name}: {exc}"
+        if (
+            isinstance(payload, dict)
+            and payload.get("kind") != "wheel-job-ci-metrics"
+            and "tests" in payload
+            and not isinstance(payload["tests"], list)
+        ):
+            return (
+                f"malformed baseline metrics JSON {file_path.name}: "
+                "'tests' must be a list"
+            )
         metrics = _pytest_payload(payload, file_path)
         if metrics is None:
             baseline_skipped.append(file_path.as_posix())

@@ -1635,6 +1635,81 @@ def test_legacy_short_abbreviations_and_single_pass_baseline_validation(
     assert json.loads(out_once.read_text(encoding="utf-8"))["budget_delta"] is not None
 
 
+def test_malformed_baseline_envelope_and_python_baseline_generator_stay_isolated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Malformed baseline envelopes and failing Python baseline iterables stay warn-only."""
+    # 1) Mixed baseline directory with valid unit.json + malformed physics.json (tests: null)
+    #    must suppress the entire delta rather than treating physics.json as a sidecar.
+    curr_dir = tmp_path / "curr"
+    for axis in ("unit", "physics"):
+        d = curr_dir / axis
+        d.mkdir(parents=True)
+        _artefact(
+            d / f"{axis}-cp312-linux-x86_64.json",
+            [_record(f"test/core/test_{axis}.py::test_ok", call=2.0, markers=(axis,))],
+        )
+    base_dir = tmp_path / "base_mixed_malformed"
+    (base_dir / "unit").mkdir(parents=True)
+    (base_dir / "physics").mkdir(parents=True)
+    _artefact(
+        base_dir / "unit" / "unit-cp312-linux-x86_64.json",
+        [_record("test/core/test_unit.py::test_ok", call=2.0, markers=("unit",))],
+    )
+    (base_dir / "physics" / "physics-cp312-linux-x86_64.json").write_text(
+        json.dumps({"schema_version": 2, "tests": None}), encoding="utf-8"
+    )
+    out_mixed = tmp_path / "out_mixed_malformed.json"
+    assert (
+        checker.main([
+            str(curr_dir),
+            "--baseline-metrics",
+            str(base_dir),
+            "--budget-warn",
+            "10",
+            "--json",
+            str(out_mixed),
+        ])
+        == 0
+    )
+    capsys.readouterr()
+    parsed = json.loads(out_mixed.read_text(encoding="utf-8"))
+    assert parsed["ok"] is True
+    assert parsed["budget_delta"] is None
+    assert any("'tests' must be a list" in err for err in parsed["advisory_errors"])
+
+    # 2) Python API: failing baseline generator and non-TestCost baseline entry ([None])
+    #    must preserve marker classification and suppress budget_delta (no absolute fallback).
+    current = [
+        checker.TestCost("test/core/test_ok.py::test_fast", ("unit",), 1.5, 1.5, "u.json", axis="unit")
+    ]
+
+    def _failing_baseline():
+        yield checker.TestCost(
+            "test/core/test_ok.py::test_fast", ("unit",), 1.0, 1.0, "b.json", axis="unit"
+        )
+        raise ValueError("corrupt baseline stream")
+
+    report_gen = checker.check_costs(
+        current,
+        baseline_tests=_failing_baseline(),
+        budget_warn_seconds=10.0,
+    )
+    assert report_gen.ok is True
+    assert report_gen.budget_delta is None
+    assert any("corrupt baseline stream" in err for err in report_gen.advisory_errors)
+
+    report_none = checker.check_costs(
+        current,
+        baseline_tests=[None],  # type: ignore[list-item]
+        test_files=["test/core/test_ok.py"],
+        budget_warn_seconds=10.0,
+    )
+    assert report_none.ok is True
+    assert report_none.budget_delta is None
+    assert any("TestCost" in err for err in report_none.advisory_errors)
+
+
 def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresholds(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

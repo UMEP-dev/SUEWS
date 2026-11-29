@@ -5832,8 +5832,10 @@ class SUEWSConfig(DataModelBase):
             ``lai_max`` on active vegetated surfaces, invalid per-surface
             ``WaterDistribution`` invariants, incomplete or invalid 24-hour
             profile keys, non-integer or out-of-range (``1..366``) day-of-year
-            fields, missing required active runtime parameters, or violated
-            cross-field bounds.
+            fields, a non-positive ``lambda_c`` under building DyOHM
+            (``storage_heat`` 6 or 8; engine boundaries only, i.e. when
+            ``require_land_cover`` is True), missing required active runtime
+            parameters, or violated cross-field bounds.
         """
         if not isinstance(getattr(self, "model", None), Model):
             raise ValueError(
@@ -5857,10 +5859,49 @@ class SUEWSConfig(DataModelBase):
         self.validate_ten_minute_profile_keys()
         self._validate_senescence_states()
         self.validate_doy_parameters()
+        if require_land_cover:
+            # Engine export and execution only: serialisation round-trips
+            # (``validate_for_serialisation`` / ``to_df_state``) keep the
+            # schema's ``lambda_c >= 0`` contract.
+            self._validate_building_dyohm_lambda_c()
         self._validate_engine_contracts(
             require_land_cover=require_land_cover,
             require_drainage=require_drainage,
         )
+
+    def _validate_building_dyohm_lambda_c(self) -> None:
+        """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.
+
+        The schema only bounds ``lambda_c >= 0`` (its default is 0 and it is
+        unused by the other storage-heat methods), but building DyOHM divides
+        by the building surface-to-plan-area ratio and the Rust engine rejects
+        ``lambda_c <= 0`` (``sim.rs``). Checking here makes cold-start
+        readiness, ``validate_config`` and ``run()`` agree before the engine is
+        reached.
+
+        Raises
+        ------
+        ValueError
+            If a building-DyOHM method is selected and any site's ``lambda_c``
+            is a finite number that is not strictly positive. Missing and
+            non-finite values are reported by the existing scheme-gated checks.
+        """
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        if resolve_storage_heat_code(physics) not in DYOHM_BUILDING_METHODS:
+            return
+        errors: list[str] = []
+        for idx, site in enumerate(getattr(self, "sites", None) or []):
+            props = getattr(site, "properties", None)
+            lam = _unwrap_value(getattr(props, "lambda_c", None))
+            if is_finite_real_number(lam) and float(lam) <= 0.0:
+                errors.append(
+                    f"{self._format_site_label(site, idx)}: properties.lambda_c "
+                    f"({lam!r}) must be greater than 0 when DyOHM storage heat "
+                    f"(storage_heat {resolve_storage_heat_code(physics)}) computes "
+                    "building coefficients"
+                )
+        if errors:
+            raise ValueError("; ".join(errors))
 
     def validate_for_serialisation(self) -> None:
         """Check live values while retaining support for partial configurations.

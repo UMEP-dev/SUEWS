@@ -6,9 +6,10 @@ Provides a user-friendly wrapper around the existing SuPy infrastructure.
 """
 
 import copy
+from datetime import date
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
 import warnings
 
 import pandas as pd
@@ -67,6 +68,9 @@ from .suews_output import (
     streamed_output_error,
 )
 from .util._io import prepare_dataframe_forcing, read_forcing
+
+if TYPE_CHECKING:  # pragma: no cover - annotation-only import (lazy at runtime)
+    from .data_model.validation.pipeline.report_schema import ValidationReport
 
 # Constants
 DEFAULT_OUTPUT_FREQ_SECONDS = SEC_PER_HOUR  # Default hourly output frequency
@@ -819,11 +823,11 @@ class SUEWSSimulation:
     def check_readiness(
         self,
         *,
-        start_date=None,
-        end_date=None,
+        start_date: str | date | pd.Timestamp | None = None,
+        end_date: str | date | pd.Timestamp | None = None,
         clip_to_forcing: bool = False,
         mode: str = "dev",
-    ):
+    ) -> "ValidationReport":
         """Assess unified two-level readiness (``config_runnable`` vs ``run_ready``).
 
         Runs the shared configuration validator together with live engine

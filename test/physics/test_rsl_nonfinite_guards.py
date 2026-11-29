@@ -651,6 +651,7 @@ def _run_suews_engine(run_dir: Path, mutate_config=None, mutate_resolved=None):
     )
 
 
+@pytest.mark.e2e
 def test_suews_engine_cli_forced_rsl_zero_pai_fails_with_code_114(tmp_path):
     """Standalone ``suews-engine run`` exits non-zero with code 114 and no output."""
 

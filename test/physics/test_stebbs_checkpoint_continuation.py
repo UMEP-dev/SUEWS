@@ -534,6 +534,7 @@ def test_stebbs_incomplete_v3_checkpoints_rejected(
 
 @pytest.mark.core
 @pytest.mark.medium
+@pytest.mark.e2e
 def test_stebbs_standalone_engine_cli_parity(
     stebbs_continuous_baselines,
     tmp_path: Path,

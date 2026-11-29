@@ -72,16 +72,9 @@
     "test/physics/test_stebbs_hot_water_vessel.py::test_vessel_temperature_change_scales_inversely_with_volume": 1,
     "test/physics/test_water_flowchange.py::test_water_flow_integrates_hourly_rate": 2
   },
-  "unmarked_e2e": {
-    "test/physics/test_rsl_nonfinite_guards.py::test_suews_engine_cli_forced_rsl_zero_pai_fails_with_code_114": [
-      "suews-engine"
-    ],
-    "test/physics/test_stebbs_checkpoint_continuation.py::test_stebbs_standalone_engine_cli_parity": [
-      "suews-engine"
-    ]
-  },
+  "unmarked_e2e": {},
   "e2e_command_caps": {
     "suews": 22,
-    "suews-engine": 234
+    "suews-engine": 236
   }
 }

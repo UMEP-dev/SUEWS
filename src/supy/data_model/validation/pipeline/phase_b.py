@@ -146,8 +146,8 @@ class ScientificAdjustment:
 
     @property
     def requires_consent(self) -> bool:
-        """Whether this adjustment changes physics or deletes/nullifies config data."""
-        return self.physics or self.destructive
+        """Whether applying this adjustment requires explicit user consent."""
+        return self.physics or self.destructive or self.fix_kind == "multiple"
 
 
 @dataclass
@@ -196,7 +196,7 @@ class ScienceSuggestion:
     @property
     def requires_consent(self) -> bool:
         """Whether applying this suggestion requires explicit user consent."""
-        return self.physics or self.destructive
+        return self.physics or self.destructive or self.fix_kind == "multiple"
 
     def to_dict(self) -> dict:
         return {
@@ -915,9 +915,122 @@ _DEFAULT_ADJUST_FUNCS = {
 }
 
 
+def _canonicalise_for_fingerprint(
+    value: Any,
+    *,
+    _active_ids: Optional[set[int]] = None,
+) -> Any:
+    """Convert arbitrary nested Python values into a type-preserving canonical form.
+
+    Avoids ``json.dumps(..., sort_keys=True)`` crashes on mixed mapping key types
+    (e.g. ``int`` and ``str`` profile keys in the same dictionary) and distinguishes
+    distinct key/value types such as ``1``, ``"1"``, ``True``, and ``1.0``.
+    """
+    if value is None:
+        return ["none"]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if isinstance(value, int):
+        return ["int", value]
+    if isinstance(value, float):
+        return ["float", repr(value)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, bytes):
+        return ["bytes", value.hex()]
+
+    if _active_ids is None:
+        _active_ids = set()
+
+    if isinstance(value, (list, tuple, Mapping, set, frozenset)):
+        obj_id = id(value)
+        if obj_id in _active_ids:
+            return ["cycle", type(value).__qualname__]
+        _active_ids.add(obj_id)
+        try:
+            if isinstance(value, list):
+                return [
+                    "list",
+                    [
+                        _canonicalise_for_fingerprint(item, _active_ids=_active_ids)
+                        for item in value
+                    ],
+                ]
+            if isinstance(value, tuple):
+                return [
+                    "tuple",
+                    [
+                        _canonicalise_for_fingerprint(item, _active_ids=_active_ids)
+                        for item in value
+                    ],
+                ]
+            if isinstance(value, Mapping):
+                encoded_items: list[tuple[str, Any, Any]] = []
+                for k, v in value.items():
+                    canon_k = _canonicalise_for_fingerprint(
+                        k, _active_ids=_active_ids
+                    )
+                    canon_v = _canonicalise_for_fingerprint(
+                        v, _active_ids=_active_ids
+                    )
+                    sort_key = json.dumps(canon_k, separators=(",", ":"))
+                    encoded_items.append((sort_key, canon_k, canon_v))
+                encoded_items.sort(key=lambda item: item[0])
+                return ["map", [[k, v] for _, k, v in encoded_items]]
+            tag = "frozenset" if isinstance(value, frozenset) else "set"
+            encoded_elems: list[tuple[str, Any]] = []
+            for elem in value:
+                canon_e = _canonicalise_for_fingerprint(
+                    elem, _active_ids=_active_ids
+                )
+                encoded_elems.append(
+                    (json.dumps(canon_e, separators=(",", ":")), canon_e)
+                )
+            encoded_elems.sort(key=lambda item: item[0])
+            return [tag, [e for _, e in encoded_elems]]
+        finally:
+            _active_ids.discard(obj_id)
+
+    if hasattr(value, "tolist") and hasattr(value, "dtype") and hasattr(value, "shape"):
+        try:
+            return [
+                "ndarray",
+                str(value.dtype),
+                list(value.shape),
+                _canonicalise_for_fingerprint(
+                    value.tolist(), _active_ids=_active_ids
+                ),
+            ]
+        except Exception:
+            pass
+
+    try:
+        rendered = repr(value)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        rendered = f"<unreprable {type(value).__qualname__}: {type(exc).__name__}>"
+    return ["other", type(value).__module__, type(value).__qualname__, rendered]
+
+
 def _canonical_state_fingerprint(data: Any) -> str:
-    """Return a deterministic string fingerprint for cycle/oscillation detection."""
-    return json.dumps(data, sort_keys=True, default=repr)
+    """Return a deterministic type-preserving fingerprint for cycle/oscillation detection."""
+    return json.dumps(_canonicalise_for_fingerprint(data), separators=(",", ":"))
+
+
+def _fingerprint_or_record_error(
+    data: Any,
+    errors: Optional[List[ValidationResult]],
+) -> Optional[str]:
+    """Compute a state fingerprint, routing unexpected failures to structured errors."""
+    try:
+        return _canonical_state_fingerprint(data)
+    except Exception as exc:
+        if errors is None:
+            raise
+        logger_supy.debug("Phase B fix-loop fingerprinting failed", exc_info=True)
+        errors.append(
+            rule_crash_result("fix-loop fingerprinting", "fix_loop_fingerprint", exc)
+        )
+        return None
 
 
 def _record_or_raise_patch_conflicts(
@@ -992,7 +1105,9 @@ def run_fix_recheck_loop(
         raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
 
     working = thaw_copy(yaml_data)
-    current_fp = _canonical_state_fingerprint(working)
+    current_fp = _fingerprint_or_record_error(working, errors)
+    if current_fp is None:
+        return thaw_copy(yaml_data), []
     seen_fingerprints: set[str] = {current_fp}
     applied_adjustments: List[ScientificAdjustment] = []
 
@@ -1020,7 +1135,9 @@ def run_fix_recheck_loop(
             return thaw_copy(yaml_data), []
 
         next_working = plan.apply_to_dict(working, in_place=False)
-        next_fp = _canonical_state_fingerprint(next_working)
+        next_fp = _fingerprint_or_record_error(next_working, errors)
+        if next_fp is None:
+            return thaw_copy(yaml_data), []
         if next_fp == current_fp:
             # No effective state change; treat as converged.
             return working, applied_adjustments
@@ -1049,7 +1166,10 @@ def run_fix_recheck_loop(
             _record_or_raise_patch_conflicts(residual_conflicts, errors)
             return thaw_copy(yaml_data), []
         probe = residual.apply_to_dict(working, in_place=False)
-        if _canonical_state_fingerprint(probe) != current_fp:
+        probe_fp = _fingerprint_or_record_error(probe, errors)
+        if probe_fp is None:
+            return thaw_copy(yaml_data), []
+        if probe_fp != current_fp:
             _record_or_raise_oscillation(
                 "validation.fix_loop",
                 (

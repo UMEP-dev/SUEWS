@@ -318,6 +318,15 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     for state_val in initial_states.values():
                         if isinstance(state_val, dict):
                             state_val.pop("temperature", None)
+                            wrapped_list = state_val.get("value")
+                            if isinstance(wrapped_list, list):
+                                for facet_state in wrapped_list:
+                                    if isinstance(facet_state, dict):
+                                        facet_state.pop("temperature", None)
+                        elif isinstance(state_val, list):
+                            for facet_state in state_val:
+                                if isinstance(facet_state, dict):
+                                    facet_state.pop("temperature", None)
     return schema_cfg
 
 

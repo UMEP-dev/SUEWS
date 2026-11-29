@@ -2098,3 +2098,210 @@ def test_setpoint_cleanup_scalar_and_profile_branches_match_catalogue_flags() ->
         assert adj.physics is False
         assert adj.destructive is True
         assert adj.requires_consent is True
+
+
+def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
+    tmp_path: Path,
+) -> None:
+    """Dry-run (-p C and -p ABC), API, and staged paths accept null facet temperatures when SPARTACUS is active and EHC is off."""
+    runner = CliRunner()
+    sp_data = _load_sample_dict()
+    sp_data["model"]["physics"]["storage_heat"] = {"value": 1}
+    sp_data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    sp_data["model"]["physics"]["net_radiation"] = {"value": 1001}
+    sp_lc = sp_data["sites"][0]["properties"]["land_cover"]
+    bldgs_sfr = sp_lc["bldgs"]["sfr"]["value"]
+    sp_lc["paved"]["sfr"]["value"] = round(
+        sp_lc["paved"]["sfr"]["value"] + bldgs_sfr, 6
+    )
+    sp_lc["bldgs"]["sfr"]["value"] = 0.0
+    vl = sp_data["sites"][0]["properties"]["vertical_layers"]
+    vl["veg_scale"]["value"][2] = 0.0
+    vl["veg_frac"]["value"][2] = 0.0
+    vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
+    init = sp_data["sites"][0]["initial_states"]
+    for facet_key in ("roofs", "walls"):
+        for facet in init[facet_key]:
+            facet["temperature"] = None
+    sp_cfg = _write_yaml(tmp_path / "sp_null_facet_temp.yml", sp_data)
+
+    api_sp = validate_config(
+        sp_cfg, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert api_sp.is_valid, api_sp.errors
+    staged_sp = validate_config(
+        sp_cfg,
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+        write_outputs=True,
+    )
+    assert staged_sp.is_valid, staged_sp.errors
+    for pipeline in ("C", "ABC"):
+        res_sp = runner.invoke(
+            validate_cli,
+            ["-p", pipeline, "--dry-run", "--format", "json", str(sp_cfg)],
+        )
+        assert res_sp.exit_code == 0, (pipeline, res_sp.output)
+        assert json.loads(res_sp.stdout)["data"]["is_valid"] is True
+
+
+def test_patch_conflict_preserves_key_types_for_nullify_skip_keys() -> None:
+    """nullify_tree skip_keys=('1',) does not exclude integer MappingKey(1), while matching string '1'."""
+    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        MappingKey,
+    )
+
+    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("1",))
+    p_set_int = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey(1)))
+    target_int = {"x": {1: 5}}
+    conflicts = detect_patch_conflicts([p_null, p_set_int], target=target_int)
+    assert len(conflicts) == 1
+
+    # String key "1" IS genuinely skipped by skip_keys=("1",), so no conflict.
+    p_set_str = ConfigPatch("x.1", "set", 9, path_tokens=("x", MappingKey("1")))
+    target_str = {"x": {"1": 5}}
+    assert detect_patch_conflicts([p_null, p_set_str], target=target_str) == []
+
+
+def test_self_dependency_is_detected_as_cycle_and_blocks_as_incomplete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Explicit self-dependency depends_on=('r',) triggers cycle detection and blocking incomplete status."""
+    self_meta = RuleMetadata(
+        rule_id="self_cycle_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+        depends_on=("self_cycle_rule",),
+    )
+    cat = {"self_cycle_rule": self_meta}
+    graph = build_rule_dependency_graph(cat)
+    assert graph["self_cycle_rule"] == ("self_cycle_rule",)
+    with pytest.raises(ValueError, match="self_cycle_rule"):
+        resolve_rule_execution_order(cat)
+
+    executed: list[str] = []
+
+    def _never_run(_ctx: ValidationContext) -> list[ValidationResult]:
+        executed.append("ran")
+        return []
+
+    monkeypatch.setitem(RulesRegistry.rules, "self_cycle_rule", _never_run)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "self_cycle_rule", self_meta)
+
+    rep = validate_config(
+        _load_sample_dict(),
+        pipeline="B",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert executed == []
+    assert not rep.is_valid
+    assert rep.has_incomplete is True
+    assert rep.verdict == "incomplete"
+    rec = next(
+        item for item in rep.rule_evaluations if item["rule_id"] == "self_cycle_rule"
+    )
+    assert rec["status"] == "incomplete"
+    assert rec["blocks"] is True
+
+
+def test_multiple_choice_fixes_require_consent_across_all_representations() -> None:
+    """fix_kind='multiple' requires consent consistently across RuleMetadata, PlannedAdjustment, ScientificAdjustment, and ScienceSuggestion."""
+    from supy.data_model.validation.pipeline.phase_b import (  # ruff: ignore[import-outside-top-level]
+        ScientificAdjustment,
+    )
+
+    meta = RuleMetadata(
+        rule_id="multi_choice_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="multiple",
+        physics=False,
+        destructive=False,
+    )
+    assert meta.requires_consent() is True
+
+    patch = ConfigPatch("sites[0].properties.lat", "set", 51.5)
+    planned = PlannedAdjustment(
+        parameter="sites[0].properties.lat",
+        old_value=50.0,
+        new_value=51.5,
+        reason="Choose candidate latitude",
+        patches=(patch,),
+        physics=False,
+        destructive=False,
+        rule_id="multi_choice_rule",
+        fix_kind="multiple",
+    )
+    assert planned.requires_consent is True
+
+    (adj,) = phase_b_mod._to_scientific_adjustments([planned])
+    assert isinstance(adj, ScientificAdjustment)
+    assert adj.fix_kind == "multiple"
+    assert adj.requires_consent is True
+
+    sugg = phase_b_mod._adjustment_to_suggestion(adj)
+    assert isinstance(sugg, ScienceSuggestion)
+    assert sugg.fix_kind == "multiple"
+    assert sugg.verdict == "choose"
+    assert sugg.requires_consent is True
+
+    direct_sugg = ScienceSuggestion("x", fix_kind="multiple")
+    assert direct_sugg.verdict == "choose"
+    assert direct_sugg.requires_consent is True
+
+    updated, applied = apply_science_suggestions(
+        {"sites": [{"properties": {"lat": 50.0}}]},
+        [sugg],
+        start_date=None,
+        model_year=None,
+    )
+    assert updated["sites"][0]["properties"]["lat"] == pytest.approx(51.5)
+    assert len(applied) == 1
+    assert applied[0].fix_kind == "multiple"
+    assert applied[0].requires_consent is True
+
+
+def test_fix_recheck_loop_handles_mixed_mapping_key_types_and_fingerprint_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """State fingerprinting handles mixed int/str mapping keys and routes unexpected failures to structured errors."""
+    mixed = {"x": {1: 0, "2": 0}}
+    fp_a = phase_b_mod._canonical_state_fingerprint(mixed)
+    fp_b = phase_b_mod._canonical_state_fingerprint({"x": {"2": 0, 1: 0}})
+    assert fp_a == fp_b
+    # Type-preserving: integer key 1 vs string key "1" must not collide.
+    assert phase_b_mod._canonical_state_fingerprint({
+        1: 0
+    }) != phase_b_mod._canonical_state_fingerprint({"1": 0})
+    assert phase_b_mod._canonical_state_fingerprint({
+        True: 0
+    }) != phase_b_mod._canonical_state_fingerprint({1: 0})
+
+    errors: list[ValidationResult] = []
+    updated, applied = run_fix_recheck_loop(
+        mixed, lambda _data: PatchPlan(), errors=errors
+    )
+    assert updated == mixed
+    assert applied == []
+    assert errors == []
+
+    # Forced fingerprinting failure stays inside structured error handling when errors list is supplied.
+    def _boom(_data: object) -> str:
+        raise RuntimeError("fingerprint boom")
+
+    monkeypatch.setattr(phase_b_mod, "_canonical_state_fingerprint", _boom)
+    fp_errors: list[ValidationResult] = []
+    out, adj = run_fix_recheck_loop(
+        {"x": 1}, lambda _data: PatchPlan(), errors=fp_errors
+    )
+    assert out == {"x": 1}
+    assert adj == []
+    assert len(fp_errors) == 1
+    assert fp_errors[0].status == "ERROR"
+    assert fp_errors[0].verdict == "incomplete"
+    assert "fingerprint boom" in fp_errors[0].message

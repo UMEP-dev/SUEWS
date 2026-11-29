@@ -1368,7 +1368,11 @@ def _nullify_skips_descendant(
     first_rel = descendant_tokens[len(nullify_tokens)]
     if _is_list_index_token(first_rel):
         return False
-    return str(_mapping_key_from_token(first_rel)) in set(nullify_patch.skip_keys)
+    rel_key = _mapping_key_from_token(first_rel)
+    return any(
+        type(rel_key) is type(skip_key) and rel_key == skip_key
+        for skip_key in nullify_patch.skip_keys
+    )
 
 
 def _pair_conflict_reason(

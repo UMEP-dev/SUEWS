@@ -419,7 +419,7 @@ def build_rule_dependency_graph(
         deps: list[str] = []
         seen: set[str] = set()
         for dep in meta.depends_on:
-            if dep in selected_set and dep != rid and dep not in seen:
+            if dep in selected_set and dep not in seen:
                 deps.append(dep)
                 seen.add(dep)
         if meta.reads:

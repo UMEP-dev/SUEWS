@@ -2526,3 +2526,201 @@ def test_omitted_soilstore_over_capacity_proposes_repair_with_omission_provenanc
         "paved.soilstore" in p.path
         for p in plan_soilstore_initialisation_patches(cap150).patches
     )
+
+
+def test_dry_run_rejects_blocking_evaluation_record_without_error_severity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ABC dry-run fails and preserves diagnostics when a rule blocks via evaluation record without ERROR severity."""
+
+    def _warn_blocking_rule(_ctx: ValidationContext) -> list[ValidationResult]:
+        return [
+            ValidationResult(
+                status="WARNING",
+                category="PHYSICS",
+                parameter="model.physics.storage_heat",
+                message="blocking evaluation record carried on WARNING severity",
+                verdict="needs_input",
+            )
+        ]
+
+    meta = RuleMetadata(
+        rule_id="warn_needs_input_invariant",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+    )
+    monkeypatch.setitem(
+        RulesRegistry.rules, "warn_needs_input_invariant", _warn_blocking_rule
+    )
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "warn_needs_input_invariant", meta)
+
+    cfg_path = _write_yaml(tmp_path / "warn_blocking.yml", _load_sample_dict())
+    api_rep = validate_config(
+        cfg_path, pipeline="ABC", mode="public", forcing="off", science_fixes="off"
+    )
+    assert not api_rep.is_valid
+    assert api_rep.verdict == "cannot_run"
+
+    cli_res = CliRunner().invoke(
+        validate_cli,
+        ["-p", "ABC", "--dry-run", "--format", "json", str(cfg_path)],
+    )
+    assert cli_res.exit_code != 0, cli_res.output
+    payload = json.loads(cli_res.stdout)
+    assert payload["data"]["is_valid"] is False
+    assert any(
+        "blocking evaluation record carried on WARNING severity" in err["message"]
+        for err in payload["errors"]
+    ), payload["errors"]
+
+
+def test_overflowing_numeric_physics_selector_returns_structured_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Overflowing numeric selectors (e.g. 10**400) and activity-resolution crashes never escape as unhandled exceptions."""
+    import supy.data_model.validation.pipeline.phase_a as phase_a_mod  # ruff: ignore[import-outside-top-level]
+
+    overflow_cfg = _load_sample_dict()
+    overflow_cfg["model"]["physics"]["snow_use"] = {"value": 10**400}
+    for pipeline in ("A", "ABC"):
+        rep = validate_config(
+            overflow_cfg,
+            pipeline=pipeline,
+            mode="dev",
+            forcing="off",
+            science_fixes="off",
+        )
+        assert rep.phases, pipeline
+        if pipeline == "ABC":
+            assert not rep.is_valid
+
+    # Unexpected activity-resolution exception becomes a structured incomplete report.
+    def _boom(_data: object) -> bool:
+        raise RuntimeError("activity boom")
+
+    monkeypatch.setattr(phase_a_mod, "_vertical_layers_active_in_phase_a", _boom)
+    rep_err = validate_config(
+        _load_sample_dict(),
+        pipeline="A",
+        mode="dev",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert not rep_err.is_valid
+    assert rep_err.has_incomplete is True
+    assert rep_err.verdict == "incomplete"
+    assert any("activity boom" in i.message for i in rep_err.errors)
+
+
+def test_apply_science_suggestions_scopes_wwr_contradiction_guard_to_selected_site_and_wall_fields() -> (
+    None
+):
+    """Selecting site 0 window cleanup succeeds even when site 1 has WWR=1 + same_albedo_wall=1."""
+    from supy.data_model.validation.pipeline.phase_b import (  # ruff: ignore[import-outside-top-level]
+        collect_science_suggestions,
+    )
+
+    two_site = _load_sample_dict()
+    two_site["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
+    two_site["model"]["physics"]["stebbs"]["same_albedo_wall"] = {"value": 1}
+    site0 = deepcopy(two_site["sites"][0])
+    site1 = deepcopy(two_site["sites"][0])
+    site0["gridiv"] = 1
+    site1["gridiv"] = 2
+    site0["properties"]["building_archetype"]["ratio_window_to_wall"] = {"value": 0.0}
+    site1["properties"]["building_archetype"]["ratio_window_to_wall"] = {"value": 1.0}
+    two_site["sites"] = [site0, site1]
+
+    all_suggs = collect_science_suggestions(two_site, start_date=None, model_year=None)
+    site0_window = [
+        s
+        for s in all_suggs
+        if s.rule_id == "wwr_wall_window_cleanup" and s.site_index == 0
+    ]
+    site1_wall_refl = [
+        s
+        for s in all_suggs
+        if s.site_index == 1
+        and s.parameter == "building_archetype.reflectivity_wall_external"
+    ]
+    assert site0_window
+    assert site1_wall_refl
+
+    errs_ok: list[ValidationResult] = []
+    updated_ok, applied_ok = apply_science_suggestions(
+        two_site, [site0_window[0]], start_date=None, model_year=None, errors=errs_ok
+    )
+    assert errs_ok == []
+    assert len(applied_ok) == 1
+    assert applied_ok[0].site_index == 0
+    assert (
+        updated_ok["sites"][1]["properties"]["building_archetype"][
+            "reflectivity_wall_external"
+        ]
+        == site1["properties"]["building_archetype"]["reflectivity_wall_external"]
+    )
+
+    errs_blocked: list[ValidationResult] = []
+    _updated_blk, applied_blk = apply_science_suggestions(
+        two_site,
+        [site1_wall_refl[0]],
+        start_date=None,
+        model_year=None,
+        errors=errs_blocked,
+    )
+    assert applied_blk == []
+    assert any(e.category == "OSCILLATION" for e in errs_blocked)
+
+
+def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When a post-fix rule blocks or crashes after fixes run, both in-memory and staged paths roll back and emit zero APPLIED_FIX entries."""
+
+    def _post_fix_blocker(ctx: ValidationContext) -> list[ValidationResult]:
+        paved = ctx.yaml_data["sites"][0]["initial_states"]["paved"]
+        val = paved.get("soilstore")
+        unwrapped = val.get("value") if isinstance(val, dict) else val
+        if unwrapped is not None:
+            return [
+                ValidationResult(
+                    status="WARNING",
+                    category="INITIAL_STATES",
+                    parameter="initial_states.paved.soilstore",
+                    message="post-fix evaluation-only blocker triggered",
+                    verdict="needs_input",
+                )
+            ]
+        return []
+
+    meta = RuleMetadata(
+        rule_id="post_fix_eval_blocker",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+    )
+    monkeypatch.setitem(RulesRegistry.rules, "post_fix_eval_blocker", _post_fix_blocker)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "post_fix_eval_blocker", meta)
+
+    cfg = _load_sample_dict()
+    cfg["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    cfg_path = _write_yaml(tmp_path / "post_fix_rollback.yml", cfg)
+
+    rep_mem = validate_config(
+        cfg_path, pipeline="B", mode="public", forcing="off", science_fixes="apply"
+    )
+    assert not rep_mem.is_valid
+    assert rep_mem.applied_fixes == []
+
+    rep_staged = validate_config(
+        cfg_path,
+        pipeline="B",
+        mode="public",
+        forcing="off",
+        science_fixes="apply",
+        write_outputs=True,
+    )
+    assert not rep_staged.is_valid
+    assert rep_staged.applied_fixes == []
+    assert not (tmp_path / "updated_post_fix_rollback.yml").exists()

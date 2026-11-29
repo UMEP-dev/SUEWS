@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, List, Optional, Tuple
 import yaml
@@ -1521,23 +1522,55 @@ def apply_science_suggestions(
     if not suggestions:
         return thaw_copy(yaml_data), []
 
-    # Enforce WWR=1 vs same_*_wall=1 contradiction guard on selected application
-    # (both attached-patch and hand-constructed fallback paths).
-    from .patches import WALL_PARAMS_ARCHETYPE, WALL_PARAMS_STEBBS
-
-    _wwr_wall_params = {
-        *(f"building_archetype.{p}" for p in WALL_PARAMS_ARCHETYPE),
-        *(f"stebbs.{p}" for p in WALL_PARAMS_STEBBS),
+    # Enforce WWR=1 vs same_*_wall=1 contradiction guard ONLY for the sites and
+    # wall fields actually targeted by the selected suggestions (both attached-patch
+    # and hand-constructed fallback paths).
+    _wall_conflict_fields = {
+        "reflectivity_wall_external",
+        "emissivity_wall_external",
     }
-    touches_wwr_wall = any(
-        item.rule_id == "wwr_wall_window_cleanup"
-        or item.parameter in _wwr_wall_params
-        for item in suggestions
+    _wall_path_re = re.compile(
+        r"^sites\[(\d+)\]\.properties\.(?:building_archetype|stebbs)\.(\w+)(?:$|\.)"
     )
-    if touches_wwr_wall:
+    targeted_wall_fields: set[tuple[Optional[int], str]] = set()
+    for item in suggestions:
+        item_patches = getattr(item, "patches", ())
+        if item_patches:
+            for patch in item_patches:
+                match = _wall_path_re.match(patch.path)
+                if match and match.group(2) in _wall_conflict_fields:
+                    targeted_wall_fields.add((int(match.group(1)), match.group(2)))
+        else:
+            param_field = (
+                item.parameter.split(".", 1)[1]
+                if "." in item.parameter
+                else item.parameter
+            )
+            if param_field in _wall_conflict_fields:
+                targeted_wall_fields.add((item.site_index, param_field))
+
+    if targeted_wall_fields:
         contradictions = detect_wwr_same_surface_contradictions(yaml_data)
-        if contradictions:
-            for site_idx, gid, msg in contradictions:
+        matching_contradictions = [
+            (site_idx, gid, msg)
+            for site_idx, gid, msg in contradictions
+            if (
+                "same_albedo_wall=1" in msg
+                and (
+                    (site_idx, "reflectivity_wall_external") in targeted_wall_fields
+                    or (None, "reflectivity_wall_external") in targeted_wall_fields
+                )
+            )
+            or (
+                "same_emissivity_wall=1" in msg
+                and (
+                    (site_idx, "emissivity_wall_external") in targeted_wall_fields
+                    or (None, "emissivity_wall_external") in targeted_wall_fields
+                )
+            )
+        ]
+        if matching_contradictions:
+            for site_idx, gid, msg in matching_contradictions:
                 _record_or_raise_oscillation(
                     "building_archetype.ratio_window_to_wall",
                     msg,
@@ -2232,7 +2265,18 @@ def run_science_check(
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
         critical_errors = [*critical_errors, *adjustment_errors]
-        # Nothing is written once an error is present, so roll back any partial
+    has_blocking_eval = any(
+        rec.status == "incomplete"
+        or (
+            rec.status == "completed"
+            and (rec.blocks or rec.verdict == "needs_input")
+        )
+        for rec in eval_records
+    )
+    phase_b_blocked = bool(critical_errors or has_blocking_eval)
+    if phase_b_blocked:
+        # Nothing is written once Phase B blocks (including post-fix failures,
+        # rule crashes, or blocking evaluation records), so roll back any
         # mutation and do not report steps as applied.
         science_checked_data = deepcopy(uptodate_data)
         adjustments = []
@@ -2274,7 +2318,7 @@ def run_science_check(
         ),
     )
 
-    if critical_errors:
+    if phase_b_blocked:
         print_critical_halt_message(critical_errors)
         return science_checked_data, phase_report
 
@@ -2282,7 +2326,7 @@ def run_science_check(
         validation_results, adjustments, suggestions, science_fixes
     )
 
-    if science_yaml_file and not critical_errors:
+    if science_yaml_file and not phase_b_blocked:
         header = create_science_yaml_header(phase_a_performed)
         out_dir = os.path.dirname(os.path.abspath(science_yaml_file)) or "."
         fd, tmp_path = tempfile.mkstemp(prefix=".suews_phase_b_", suffix=".yml", dir=out_dir)

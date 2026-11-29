@@ -109,6 +109,14 @@ def _surface_thermal_layer_contract(
     return (False, True)
 
 
+def _safe_resolve_selector(resolver, value, *, default=None):
+    """Invoke a physics selector resolver safely, treating malformed/overflowing scalars as unknown."""
+    try:
+        return resolver(value)
+    except (OverflowError, TypeError, ValueError):
+        return default
+
+
 def _inactive_surface_skip_keys(
     physics: Mapping | None, surface_type: str
 ) -> frozenset[str]:
@@ -119,7 +127,7 @@ def _inactive_surface_skip_keys(
     if not isinstance(physics, Mapping) or not physics:
         return frozenset(skip)
 
-    sh_code = resolve_storage_heat_code(physics)
+    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
     if not is_ohm_active_for_storage_heat(sh_code):
         skip.update(_OHM_SURFACE_FIELDS)
     require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
@@ -130,7 +138,7 @@ def _inactive_surface_skip_keys(
 
     snow_raw = get_value_safe(physics, "snow_use")
     if snow_raw is not None:
-        snow_code = resolve_snow_use_code(snow_raw)
+        snow_code = _safe_resolve_selector(resolve_snow_use_code, snow_raw)
         if snow_code == 0:
             skip.update(_SNOW_SURFACE_FIELDS)
     elif "snow_use" not in physics and "snowuse" not in physics:
@@ -139,13 +147,13 @@ def _inactive_surface_skip_keys(
 
     smd_raw = get_value_safe(physics, "soil_moisture")
     if smd_raw is not None:
-        smd_code = resolve_soil_moisture_code(smd_raw)
+        smd_code = _safe_resolve_selector(resolve_soil_moisture_code, smd_raw)
         if smd_code is not None and smd_code != 1:
             skip.update(_SOIL_OBS_SURFACE_FIELDS)
     elif "soil_moisture" not in physics and "smdmethod" not in physics:
         skip.update(_SOIL_OBS_SURFACE_FIELDS)
 
-    em_code = resolve_emissions_code(physics)
+    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
     if surface_type in _BIOGENIC_SURFACE_TYPES and not is_biogenic_co2_active(em_code):
         skip.update(_BIOGENIC_CO2_LEAF_FIELDS)
 
@@ -172,7 +180,7 @@ def _check_surface_parameters(
     check_supplied_k_cp = True
     if isinstance(physics, Mapping) and physics:
         require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
-            resolve_storage_heat_code(physics), surface_type
+            _safe_resolve_selector(resolve_storage_heat_code, physics), surface_type
         )
 
     def _check_recursively(props: Mapping, path: str = ""):

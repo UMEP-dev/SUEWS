@@ -1070,8 +1070,48 @@ def _run_phase_a_in_memory(
             ),
         )
 
-    vl_active = phase_a._vertical_layers_active_in_phase_a(working)
-    nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
+    try:
+        vl_active = phase_a._vertical_layers_active_in_phase_a(working)
+        nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
+    except Exception as exc:
+        from .pipeline.phase_b_rules.rules_core import (  # noqa: PLC0415
+            RuleEvaluationRecord,
+        )
+
+        return (
+            working,
+            PhaseReport(
+                phase="A",
+                issues=[
+                    Issue(
+                        phase="A",
+                        severity=SEVERITY_ERROR,
+                        code="VALIDATOR.RULE_FAILED.VERTICAL_LAYER_DIMENSIONS",
+                        message=f"Phase A activity resolution failed: {exc}",
+                        yaml_path="model.physics",
+                        category="INTERNAL_ERROR",
+                        verdict="incomplete",
+                        rule_id="vertical_layer_dimensions",
+                    )
+                ],
+                yaml_in=str(source_path) if source_path is not None else None,
+                extra={
+                    "rule_evaluations": [
+                        RuleEvaluationRecord(
+                            rule_id="schema_completeness", status="skipped"
+                        ).to_dict(),
+                        RuleEvaluationRecord(
+                            rule_id="vertical_layer_dimensions",
+                            status="incomplete",
+                            error=f"{type(exc).__name__}: {exc}",
+                        ).to_dict(),
+                        RuleEvaluationRecord(
+                            rule_id="forcing_data", status="skipped"
+                        ).to_dict(),
+                    ]
+                },
+            ),
+        )
     dimension_errors = []
     if nlayer is not None:
         try:
@@ -1358,6 +1398,16 @@ def _run_phase_b_in_memory(
         eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
+    has_blocking_result = any(r.status == "ERROR" for r in validation_results)
+    has_blocking_eval = any(
+        rec.status == "incomplete"
+        or (
+            rec.status == "completed"
+            and (rec.blocks or rec.verdict == "needs_input")
+        )
+        for rec in eval_records
+    )
+    if adjustment_errors or has_blocking_result or has_blocking_eval:
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 

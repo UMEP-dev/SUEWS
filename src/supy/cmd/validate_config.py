@@ -934,6 +934,91 @@ def _append_dry_run_engine_errors(
             prefix = f"{issue.yaml_path}: " if issue.yaml_path else ""
             errors.append(f"{prefix}{issue.message}")
 
+    # Preserve blocking evaluation records that had no SEVERITY_ERROR issue
+    # (for example, an incomplete rule or a completed blocking record whose
+    # issue carried WARNING severity with verdict="needs_input").
+    covered_error_rule_ids = {
+        issue.rule_id for issue in engine_report.errors if issue.rule_id
+    }
+    issues_by_rule: dict[str, list] = {}
+    for any_issue in engine_report.issues:
+        if any_issue.rule_id:
+            issues_by_rule.setdefault(any_issue.rule_id, []).append(any_issue)
+
+    for rec in engine_report.rule_evaluations:
+        rec_status = rec.get("status")
+        is_blocking_rec = rec_status == "incomplete" or (
+            rec_status == "completed"
+            and (bool(rec.get("blocks")) or rec.get("verdict") == "needs_input")
+        )
+        if not is_blocking_rec:
+            continue
+        rec_rule_id = rec.get("rule_id") or "validation_rule"
+        if rec_rule_id in covered_error_rule_ids:
+            continue
+        covered_error_rule_ids.add(rec_rule_id)
+        linked = issues_by_rule.get(rec_rule_id, [])
+        if linked:
+            first_issue = linked[0]
+            msg = first_issue.message
+            field_key = first_issue.yaml_path or f"rule.{rec_rule_id}"
+            issue_details = {
+                "phase": first_issue.phase,
+                "issue_code": first_issue.code,
+                "rule_id": rec_rule_id,
+                "evaluation_status": rec_status,
+                "verdict": rec.get("verdict"),
+            }
+            if first_issue.site_index is not None:
+                issue_details["site_index"] = first_issue.site_index
+            if first_issue.site_gridid is not None:
+                issue_details["site_gridid"] = first_issue.site_gridid
+        else:
+            err_detail = rec.get("error")
+            msg = (
+                f"Validation rule '{rec_rule_id}' did not complete: {err_detail}"
+                if rec_status == "incomplete" and err_detail
+                else (
+                    f"Validation rule '{rec_rule_id}' blocked validation "
+                    f"(status={rec_status}, verdict={rec.get('verdict')})"
+                )
+            )
+            field_key = f"rule.{rec_rule_id}"
+            issue_details = {
+                "rule_id": rec_rule_id,
+                "evaluation_status": rec_status,
+                "verdict": rec.get("verdict"),
+            }
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=msg,
+                    field=field_key,
+                    location=str(path),
+                    details=issue_details,
+                )
+            )
+        else:
+            errors.append(f"{field_key}: {msg}")
+
+    if not errors:
+        fallback_msg = (
+            f"Validation report blocked dry-run with verdict '{engine_report.verdict}'"
+        )
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=fallback_msg,
+                    field="validation_report",
+                    location=str(path),
+                    details={"verdict": engine_report.verdict},
+                )
+            )
+        else:
+            errors.append(fallback_msg)
+
 
 @click.command(name="validate")
 @click.argument("files", nargs=-1, type=click.Path(exists=True))

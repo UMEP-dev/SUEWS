@@ -915,6 +915,14 @@ _SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
 _SITE_INDEX_RE = re.compile(r"^sites\[(\d+)\](?:\.|$)")
 
 
+def _safe_resolve_selector(resolver, value, *, default=None):
+    """Invoke a physics selector resolver safely, mapping malformed/overflowing scalars to *default*."""
+    try:
+        return resolver(value)
+    except (OverflowError, TypeError, ValueError):
+        return default
+
+
 def _resolve_phase_a_physics_context(user_data: object) -> dict:
     """Resolve scheme-activity flags from ``model.physics`` for Phase A gating."""
     physics = (
@@ -924,16 +932,20 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
     )
     if not isinstance(physics, dict):
         physics = {}
-    sh_code = resolve_storage_heat_code(physics)
-    ehc_coupling_code = resolve_ehc_coupling_code(physics)
-    nrad_code = resolve_net_radiation_code(physics)
-    em_code = resolve_emissions_code(physics)
-    mom_code = resolve_roughness_mom_code(physics)
-    rsl_code = resolve_rsl_code(physics)
-    snow_code = resolve_snow_use_code(physics.get("snow_use"))
-    smd_code = resolve_soil_moisture_code(physics.get("soil_moisture"))
-    stebbs_code = resolve_stebbs_method_code(physics)
-    shared_stebbs_temps = resolve_stebbs_shared_temp_fields(physics)
+    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
+    ehc_coupling_code = _safe_resolve_selector(resolve_ehc_coupling_code, physics)
+    nrad_code = _safe_resolve_selector(resolve_net_radiation_code, physics)
+    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
+    mom_code = _safe_resolve_selector(resolve_roughness_mom_code, physics)
+    rsl_code = _safe_resolve_selector(resolve_rsl_code, physics)
+    snow_code = _safe_resolve_selector(resolve_snow_use_code, physics.get("snow_use"))
+    smd_code = _safe_resolve_selector(
+        resolve_soil_moisture_code, physics.get("soil_moisture")
+    )
+    stebbs_code = _safe_resolve_selector(resolve_stebbs_method_code, physics)
+    shared_stebbs_temps = _safe_resolve_selector(
+        resolve_stebbs_shared_temp_fields, physics, default=frozenset()
+    )
     sites = user_data.get("sites") if isinstance(user_data, dict) else None
     return {
         "physics": physics,

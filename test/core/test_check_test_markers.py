@@ -119,6 +119,7 @@ def _run(repo_root: Path) -> int:
     return check_test_markers.main(["check_test_markers.py", str(repo_root)])
 
 
+@pytest.mark.medium
 def test_live_repository_passes(capsys) -> None:
     """Live repository tree satisfies marker-axis and lane-coverage checks."""
     rc = _run(REPO_ROOT)
@@ -129,6 +130,7 @@ def test_live_repository_passes(capsys) -> None:
     assert captured.out.isascii()
 
 
+@pytest.mark.medium
 def test_live_repository_cli_subprocess_passes() -> None:
     """Running the script directly as a subprocess exits 0 on the live repo."""
     proc = subprocess.run(

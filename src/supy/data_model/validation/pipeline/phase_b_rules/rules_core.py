@@ -167,6 +167,12 @@ class RuleMetadata:
     :data:`CANONICAL_BLOCKING_TABLE`), fix cardinality, physics-changing and
     destructive flags, field dependency footprint (``reads`` / ``writes`` /
     ``depends_on``), applicability predicate (``when``), and readiness level.
+
+    ``description`` is the user-facing explanation rendered in the generated
+    validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
+    through ``RulesRegistry.add_rule`` may leave it empty, in which case
+    the rulebook uses the rule function's docstring instead; catalogue-only
+    entries without a rule function must set it.
     """
 
     rule_id: str
@@ -182,6 +188,7 @@ class RuleMetadata:
     when: Callable[[TypedConfigView], bool] | None = None
     when_description: str = "always"
     level: RuleLevel = "config_runnable"
+    description: str = ""
 
     def __post_init__(self) -> None:
         if self.blocking_class not in VALID_BLOCKING_CLASSES:
@@ -840,6 +847,12 @@ def _when_spartacus_active(view: TypedConfigView) -> bool:
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     "experimental_features": RuleMetadata(
         rule_id="experimental_features",
+        description=(
+            "Checks whether ``model.physics`` enables an experimental scheme "
+            "(STEBBS, or snow with ``snow_use`` not 0) or holds an unreadable "
+            "STEBBS selector. Each one is a blocking error in the ``public`` "
+            "profile and a non-blocking warning in the ``dev`` profile."
+        ),
         phase="A",
         category="POLICY",
         blocking_class="experimental_feature",
@@ -850,6 +863,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "schema_completeness": RuleMetadata(
         rule_id="schema_completeness",
+        description=(
+            "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
+            "parameters of inactive schemes. Missing physics options are blocking "
+            "errors; other missing fields without a default, and keys that are not "
+            "in the schema, are warnings. Legacy parameter names are renamed to "
+            "their current names and reported as applied updates. Observed soil "
+            "moisture set the legacy way is a blocking error until the "
+            "configuration is converted."
+        ),
         phase="A",
         category="STRUCTURE",
         blocking_class="invariant",
@@ -860,6 +882,16 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "vertical_layer_dimensions": RuleMetadata(
         rule_id="vertical_layer_dimensions",
+        description=(
+            "Applies when vertical layers are in use (EHC storage heat or SPARTACUS "
+            "radiation). Each site's ``vertical_layers.nlayer`` must be an integer "
+            "from 1 to 15; ``building_frac`` and ``building_scale`` must have "
+            "``nlayer`` entries and ``height`` ``nlayer`` + 1. With SPARTACUS, "
+            "``veg_frac``, ``veg_scale``, ``veg_ext``, ``roofs``, ``walls`` and the "
+            "initial-state ``roofs`` and ``walls`` are checked too. Every length "
+            "mismatch is a blocking error; arrays that are too short are padded "
+            "with nulls for the user to fill in."
+        ),
         phase="A",
         category="STRUCTURE",
         blocking_class="invariant",
@@ -870,6 +902,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "forcing_data": RuleMetadata(
         rule_id="forcing_data",
+        description=(
+            "When forcing checks are enabled, each forcing file named in "
+            "``model.control.forcing`` must exist, load, and pass the forcing "
+            "checks for the selected physics, and the forcing must cover the run "
+            "from ``model.control.start_time`` to ``model.control.end_time``. "
+            "Failures are blocking errors. A null file entry means forcing is "
+            "supplied at run time; it is reported as a warning and the check is "
+            "skipped."
+        ),
         phase="A",
         category="FORCING",
         blocking_class="invariant",
@@ -880,6 +921,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "run_period": RuleMetadata(
         rule_id="run_period",
+        description=(
+            "Loads the forcing as a run would (resampled to "
+            "``model.control.tstep``, with several files merged), cuts it to the "
+            "run period between ``model.control.start_time`` and "
+            "``model.control.end_time``, and repeats the forcing checks on that "
+            "period. Any failure is a blocking error. Runs only when forcing checks "
+            "are enabled and ``forcing_data`` passed."
+        ),
         phase="A",
         category="FORCING",
         blocking_class="invariant",
@@ -895,6 +944,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "restart_readiness": RuleMetadata(
         rule_id="restart_readiness",
+        description=(
+            "Checks that site ``gridiv`` values are unique and that the "
+            "streaming-output settings under ``model.control.output`` are valid. "
+            "When a checkpoint is supplied, it must match the sites' grids, use the "
+            "timestep ``model.control.tstep``, continue from the start of the "
+            "forcing, and pass the simulation backend's preflight check. Each "
+            "failure is a blocking error."
+        ),
         phase="C",
         category="RUNTIME",
         blocking_class="invariant",
@@ -905,6 +962,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "backend_readiness": RuleMetadata(
         rule_id="backend_readiness",
+        description=(
+            "Checks that the compiled simulation backend can be imported and that "
+            "its output layout is compatible. When validating a YAML file, a "
+            "missing backend marks the check as skipped; when assessing a loaded "
+            "simulation, it is a blocking error."
+        ),
         phase="C",
         category="RUNTIME",
         blocking_class="invariant",
@@ -915,6 +978,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "pydantic_model": RuleMetadata(
         rule_id="pydantic_model",
+        description=(
+            "Builds a ``SUEWSConfig`` from the configuration and reports each "
+            "data-model validation error as a blocking error. An unknown key that "
+            "is a renamed legacy field is reported with its new name. Input "
+            "rejected while preparing the model, and failures of the final "
+            "engine-contract check, are blocking errors too."
+        ),
         phase="C",
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
@@ -925,6 +995,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "critical_physics_nulls": RuleMetadata(
         rule_id="critical_physics_nulls",
+        description=(
+            "Checks the required physics options in ``model.physics`` and, when "
+            "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
+            "(``ohm_inc_qf`` is skipped when OHM is not used). An option set "
+            "explicitly to null is a blocking error. Options missing altogether are "
+            "reported here only when the pipeline does not include Phase A, which "
+            "reports them otherwise."
+        ),
         phase="C",
         category="CONFIG_CONSISTENCY",
         blocking_class="invariant",
@@ -935,6 +1013,13 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "land_cover_sum_kernel": RuleMetadata(
         rule_id="land_cover_sum_kernel",
+        description=(
+            "For each site, sums the surface fractions (``sfr``) under "
+            "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
+            "within 1e-4 is a non-blocking warning, and a larger difference is a "
+            "blocking error. All-zero, non-finite or out-of-range fractions are "
+            "also blocking errors."
+        ),
         phase="C",
         category="LAND_COVER",
         blocking_class="invariant",
@@ -946,6 +1031,12 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     # Scientific fix planners (consent-gated when physics=True or destructive=True)
     "land_cover_fraction_fix": RuleMetadata(
         rule_id="land_cover_fraction_fix",
+        description=(
+            "When a site's surface fractions sum to within 1e-4 of 1.0 but not "
+            "within 1e-6, proposes adding the remainder to the ``sfr`` of the "
+            "surface with the largest fraction, so that the fractions sum to "
+            "exactly 1.0."
+        ),
         phase="B",
         category="LAND_COVER",
         blocking_class="advisory",
@@ -960,6 +1051,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "initial_state_temperatures": RuleMetadata(
         rule_id="initial_state_temperatures",
+        description=(
+            "Using the CRU monthly mean air temperature for the site's ``lat`` and "
+            "``lng`` in the month of the start date, proposes initial surface "
+            "``temperature`` (all layers), ``tsfc`` and ``tin``, including those of "
+            "the initial-state ``roofs`` and ``walls``. With STEBBS enabled, also "
+            "proposes the initial indoor and outdoor air temperatures and the "
+            "monthly and annual air-temperature metrics. Only fields that are "
+            "present and differ from the target are changed."
+        ),
         phase="B",
         category="SEASONAL",
         blocking_class="advisory",
@@ -981,6 +1081,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "seasonal_lai_albedo": RuleMetadata(
         rule_id="seasonal_lai_albedo",
+        description=(
+            "Works out the season at the start date from the site latitude. For "
+            "active deciduous trees, proposes an initial leaf area index ``lai_id`` "
+            "(``lai_min`` in winter, ``lai_max`` in summer, their mean in spring "
+            "and autumn). For vegetated surfaces with ``alb_id`` set, proposes an "
+            "albedo between ``alb_min`` and ``alb_max`` for the season. In summer "
+            "and in the tropics, proposes removing the initial snow albedo "
+            "``snowalb``."
+        ),
         phase="B",
         category="SEASONAL",
         blocking_class="advisory",
@@ -995,6 +1104,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "soilstore_initialisation": RuleMetadata(
         rule_id="soilstore_initialisation",
+        description=(
+            "For each active non-water surface with a soil-store capacity of at "
+            "least 10 mm, inspects the initial ``soilstore``. A null value or one "
+            "below 10 mm gets a proposed value of half the capacity (at least 10 "
+            "mm); a value above capacity is reduced to the capacity. An omitted "
+            "value is reduced to the capacity only when the 150 mm default would "
+            "exceed it."
+        ),
         phase="B",
         category="INITIAL_STATES",
         blocking_class="advisory",
@@ -1004,11 +1121,16 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
         writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
-        when_description="active non-water surfaces with missing or over-capacity soilstore",
+        when_description="active non-water surfaces with a null, low (< 10 mm) or over-capacity soilstore",
         level="config_runnable",
     ),
     "hot_cold_run_switch": RuleMetadata(
         rule_id="hot_cold_run_switch",
+        description=(
+            "Reserved catalogue entry for aligning initial states with a warm or "
+            "cold start. No check or fix implements it yet, so it is always "
+            "recorded as skipped and changes nothing."
+        ),
         phase="B",
         category="INITIAL_STATES",
         blocking_class="advisory",
@@ -1023,6 +1145,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "dls_timezone_fix": RuleMetadata(
         rule_id="dls_timezone_fix",
+        description=(
+            "From the site's ``lat`` and ``lng`` and the model year, computes the "
+            "UTC offset and daylight-saving schedule. Proposes setting ``timezone`` "
+            "when it differs from the computed offset. When exactly one of "
+            "``startdls`` and ``enddls`` is set under ``anthropogenic_emissions``, "
+            "proposes the missing day; a complete pair is never overwritten. Needs "
+            "a start date."
+        ),
         phase="B",
         category="GEOGRAPHY",
         blocking_class="advisory",
@@ -1032,11 +1162,17 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("sites.*.properties.lat", "sites.*.properties.lng", "sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
         writes=("sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
         depends_on=("geographic",),
-        when_description="missing timezone or half-specified DST (never overwrites full DST pair)",
+        when_description="start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)",
         level="config_runnable",
     ),
     "rcmethod_capacity_fix": RuleMetadata(
         rule_id="rcmethod_capacity_fix",
+        description=(
+            "When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, "
+            "proposes setting the archetype's external heat-capacity fractions of "
+            "roof and wall, ``fraction_heat_capacity_roof_external`` and "
+            "``fraction_heat_capacity_wall_external``, to 0.5."
+        ),
         phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
@@ -1052,6 +1188,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "disabled_scheme_nullification": RuleMetadata(
         rule_id="disabled_scheme_nullification",
+        description=(
+            "When STEBBS is switched off, proposes nulling each site's ``stebbs`` "
+            "and ``building_archetype`` blocks, keeping the fields other active "
+            "schemes still read. When CO2 emissions are disabled, proposes nulling "
+            "``anthropogenic_emissions.co2`` (keeping fields the anthropogenic-heat "
+            "calculation reads) and the biogenic CO2 parameters of the vegetated "
+            "surfaces."
+        ),
         phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
@@ -1066,6 +1210,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "setpoint_cleanup": RuleMetadata(
         rule_id="setpoint_cleanup",
+        description=(
+            "When STEBBS is active, removes the setpoint inputs the selected "
+            "``model.physics.stebbs.setpoint`` option does not use: with "
+            "``setpoint`` 2 it proposes nulling the scalar "
+            "``setpoint_temperature_heating_air`` and "
+            "``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling "
+            "the corresponding ``profile_setpoint_temperature_*`` profiles."
+        ),
         phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",
@@ -1081,6 +1233,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
     ),
     "wwr_wall_window_cleanup": RuleMetadata(
         rule_id="wwr_wall_window_cleanup",
+        description=(
+            "When STEBBS is in its default mode, reads each site's "
+            "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
+            "the window properties; at 1 it proposes nulling the external-wall "
+            "properties. A ratio of 1 together with ``same_albedo_wall`` or "
+            "``same_emissivity_wall`` set to 1 is a blocking contradiction, and no "
+            "fixes are applied."
+        ),
         phase="B",
         category="MODEL_OPTIONS",
         blocking_class="advisory",

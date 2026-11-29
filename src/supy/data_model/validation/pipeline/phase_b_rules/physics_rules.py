@@ -80,32 +80,28 @@ def validate_spartacus_dependencies(
     level="config_runnable",
 )
 def validate_physics_parameters(context) -> List[ValidationResult]:
-    """
-    Validate the presence and values of required physics parameters in the model configuration.
+    """Validate that the required physics options are present and set.
 
-    This function checks the `model.physics` section of the provided YAML data for the presence
-    and non-null values of all required physics parameters. It returns a list of `ValidationResult`
-    objects indicating whether each required parameter is present and properly set, or if any are
-    missing or empty.
+    Checks the ``model.physics`` section for every required physics option
+    and reports each one that is missing or null.
 
     Parameters
     ----------
     context : ValidationContext
-        The validation context containing the parsed YAML configuration data and any additional context needed for validation.
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of `ValidationResult` objects, each representing the outcome of the validation for
-        a specific parameter or the overall section. The status can be "PASS", "ERROR", or "WARNING"
-        depending on the validation result.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - If the `model.physics` section is missing or empty, a warning is returned and further validation is skipped.
-    - If any required parameter is missing or has a null/empty value, an error is returned for each such parameter.
-    - If all required parameters are present and non-empty, a pass result is returned.
-    - For parameter descriptions and typical values, consult the SUEWS documentation: https://docs.suews.io/latest/
+    - A missing or empty ``model.physics`` section is reported as a warning
+      and the remaining checks are skipped.
+    - Each required option that is missing or null is an error.
+    - A pass result is returned when every required option is set.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
@@ -561,29 +557,33 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
     level="config_runnable",
 )
 def validate_model_option_dependencies(context) -> List[ValidationResult]:
-    """
-    Validate dependencies and consistency between model physics options.
+    """Validate the consistency of interdependent physics options.
 
-    This function checks for consistency and required dependencies among various physics-related
-    model options defined in the YAML configuration file. It performs the following validations:
-        - Ensures that the selected RSL method is compatible with the chosen stability method.
-        - Checks compatibility between the storage heat method and the OhmIncQf option.
-        - Validates that the SMD method is consistent with the presence of required soil observation data.
-        - Validates that SPARTACUS is not combined with observed storage heat
-          and, where buildings are present, uses a facet-resolved storage
-          heat method (EHC or STEBBS).
+    Checks combinations of physics options that cannot be used together, or
+    that need supporting inputs.
 
     Parameters
     ----------
     context : ValidationContext
-        The validation context containing the parsed YAML configuration data and any additional context needed for validation.
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of `ValidationResult` objects, each representing the outcome of the validation for
-        a specific parameter or the overall section. The status can be "PASS", "ERROR", or "WARNING"
-        depending on the validation result.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    - The roughness-sublayer method must be compatible with the stability
+      method.
+    - The storage-heat method must be compatible with the option that adds
+      anthropogenic heat to the OHM calculation.
+    - The soil-moisture method must be consistent with the soil
+      observation inputs it needs.
+    - SPARTACUS radiation cannot be combined with observed storage heat
+      and, where buildings are present, needs a facet-resolved storage-heat
+      method (EHC or STEBBS).
     """
 
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -712,7 +712,26 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
     level="config_runnable",
 )
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
-    """Validate dependencies and consistency for the capacitance (rcmethod) option."""
+    """Validate building-material inputs for the STEBBS capacitance option.
+
+    Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+    heat-capacity fraction of the roof and of the wall must be provided and
+    lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+    layer thickness, conductivity, density and specific heat capacity of the
+    roof and wall must be provided and non-null, and the values that will be
+    used are listed for review.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -804,7 +823,24 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     level="config_runnable",
 )
 def validate_model_option_same_albedo(context) -> List[ValidationResult]:
-    """Emit advisory warnings when ``same_albedo_wall`` or ``same_albedo_roof`` is 0."""
+    """Advise when facet albedos are not checked against the archetype.
+
+    Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
+    ``same_albedo_roof``) is 0, each site receives an advisory listing the
+    vertical-layer wall (or roof) albedos and the archetype's external
+    reflectivity, because their consistency is then not checked.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -844,7 +880,24 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     level="config_runnable",
 )
 def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
-    """Emit advisory warnings when ``same_emissivity_wall`` or ``same_emissivity_roof`` is 0."""
+    """Advise when facet emissivities are not checked against the archetype.
+
+    Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
+    ``same_emissivity_roof``) is 0, each site receives an advisory listing
+    the vertical-layer wall (or roof) emissivities and the archetype's
+    external emissivity, because their consistency is then not checked.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+    """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
@@ -906,10 +959,34 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     level="config_runnable",
 )
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
-    """Validate that forcing height (z) lies within an acceptable range relative to urban morphology.
+    """Validate the forcing height against the building height.
 
-    Sites without buildings (``bldgs.sfr <= 0``) are skipped because they have
-    no building height to scale ``z`` against.
+    For each site with buildings, the forcing height ``z`` must be a finite
+    number. It must lie between a lower and an upper multiple of the mean
+    building height ``bldgh``: the lower multiple is 2 when the building
+    fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
+    is 5. A value outside this range is an error. The same bounds applied to
+    the maximum building height (the largest of ``bldgh``, the STEBBS
+    ``archetype_height`` and the SPARTACUS top-layer height, where those
+    schemes are active) give warnings.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    - Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
+      is no building height to scale ``z`` against.
+    - Sites with no ``z`` are skipped; a missing ``bldgh`` or building
+      ``sfr`` is reported as a warning.
     """
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data

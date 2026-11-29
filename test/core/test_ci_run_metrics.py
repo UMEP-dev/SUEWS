@@ -213,11 +213,17 @@ def test_api_lane_runs_measured_xdist_workers_with_a_serial_escape_hatch() -> No
     assert "pytest==9.1.1 pytest-xdist==3.8.0" in workflow
     main_invocation = re.search(
         r"^[ \t]*python -m pytest -p scripts\.suews\.pytest_ci_metrics test \\\n"
-        r'[ \t]+-m "\$MARKER_EXPR" -v --tb=short --durations=25 \$XDIST_ARGS "\$\{SHARD_ARGS\[@\]\}"[ \t]*$',
+        r'[ \t]+-m "\$MARKER_EXPR" -v --tb=short --durations=25 \$XDIST_ARGS '
+        r'\$\{SHARD_ARGS\[@\]\+"\$\{SHARD_ARGS\[@\]\}"\}[ \t]*$',
         workflow,
         flags=re.MULTILINE,
     )
     assert main_invocation is not None
+    # macOS runners run this step with Bash 3.2, where a bare "${ARR[@]}" of an
+    # empty array under `set -u` aborts the step ("unbound variable"); every
+    # array expansion must use the guarded ${ARR[@]+"${ARR[@]}"} form.
+    bare_array_expansions = re.findall(r'(?<!\+)"\$\{\w+\[@\]\}"', workflow)
+    assert bare_array_expansions == []
 
     # Measured in #1786: the worker counts are per platform, never -n auto.
     workers = dict(

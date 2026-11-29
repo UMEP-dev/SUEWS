@@ -1028,6 +1028,11 @@ def test_pytest_main_source_to_normal_transition_and_failed_collection_cleanup(
         "assert os.environ.get('PYTHONPATH') == 'sentinel_pp'\n"
         "assert 'SUEWS_SOURCE_LANE_ROOT' not in os.environ\n"
     )
+    # Keep coverage.py's subprocess measurement (``patch = ["subprocess"]``)
+    # out of the driver: when started, it resolves ``source_pkgs`` lazily with
+    # ``importlib.util.find_spec("supy")`` on the first traced file, which can
+    # reach the spy finder above before the bootstrap has installed its own
+    # finders and would read as an editable-finder hit (nightly coverage job).
     clean_env = {
         key: value
         for key, value in os.environ.items()
@@ -1036,6 +1041,8 @@ def test_pytest_main_source_to_normal_transition_and_failed_collection_cleanup(
             "PYTHONPATH",
             slb.SOURCE_LANE_ENV_VAR,
             slb.SOURCE_LANE_ROOT_ENV_VAR,
+            "COVERAGE_PROCESS_CONFIG",
+            "COVERAGE_PROCESS_START",
         }
     }
     proc = subprocess.run(

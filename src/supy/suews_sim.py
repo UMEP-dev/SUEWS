@@ -1025,19 +1025,7 @@ class SUEWSSimulation:
         if self._config is None:
             # Backward-compatible path: allow runs initialised from df_state
             # (legacy functional workflows and continuation tests).
-            try:
-                self._config = SUEWSConfig.from_df_state(self._df_state_init)
-            except Exception:
-                # Some legacy state CSVs carry an extra unnamed index level
-                # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
-                df_state_for_cfg = self._df_state_init.copy()
-                if isinstance(df_state_for_cfg.index, pd.MultiIndex):
-                    if "grid" in df_state_for_cfg.index.names:
-                        grid_vals = df_state_for_cfg.index.get_level_values("grid")
-                    else:
-                        grid_vals = df_state_for_cfg.index.get_level_values(0)
-                    df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
-                self._config = SUEWSConfig.from_df_state(df_state_for_cfg)
+            self._config = self._reconstruct_config_from_state(self._df_state_init)
 
         self._config.validate_for_engine()
 
@@ -1519,6 +1507,24 @@ class SUEWSSimulation:
             dict_state_json, last_timestamp=last_timestamp
         )
         return checkpoint.to_file(path)
+
+    @staticmethod
+    def _reconstruct_config_from_state(df_state: pd.DataFrame) -> SUEWSConfig:
+        """Reconstruct ``SUEWSConfig`` from ``df_state``, normalising legacy MultiIndex."""
+        try:
+            return SUEWSConfig.from_df_state(df_state)
+        except Exception:
+            if not isinstance(df_state.index, pd.MultiIndex):
+                raise
+            # Some legacy state CSVs carry an extra unnamed index level
+            # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
+            df_state_for_cfg = df_state.copy()
+            if "grid" in df_state_for_cfg.index.names:
+                grid_vals = df_state_for_cfg.index.get_level_values("grid")
+            else:
+                grid_vals = df_state_for_cfg.index.get_level_values(0)
+            df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
+            return SUEWSConfig.from_df_state(df_state_for_cfg)
 
     def _stream_chunk(self) -> int | None:
         """Return ``model.control.output.stream_chunk``, or ``None`` when unset."""

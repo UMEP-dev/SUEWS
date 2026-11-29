@@ -689,3 +689,68 @@ def test_oop_check_readiness_blocks_on_backend_output_layout_mismatch(
             sim.run(n_jobs=1)
     finally:
         run_rust._validate_output_layout.cache_clear()
+
+
+def test_file_and_oop_readiness_reject_omitted_storage_drain_params_block(
+    tmp_path: Path,
+) -> None:
+    """Omitting the entire paved.storage_drain_params block fails validate_config, check_readiness, and run."""
+
+    def _drop_paved_drainage(data: dict) -> None:
+        data["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
+        data["model"]["control"]["end_time"] = "2012-01-01 01:00:00"
+        data["sites"][0]["properties"]["land_cover"]["paved"].pop(
+            "storage_drain_params", None
+        )
+
+    cfg_path = _copy_sample_case(
+        tmp_path / "omit_drain_runtime", mutator=_drop_paved_drainage
+    )
+
+    rep_file = supy.validate_config(cfg_path, forcing="on")
+    assert not rep_file.is_valid
+    assert rep_file.verdict == "cannot_run"
+    assert any(
+        i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+        and "storage_drain_params" in i.message
+        for i in rep_file.errors
+    )
+
+    sim = SUEWSSimulation(cfg_path)
+    rep_oop = sim.check_readiness()
+    assert not rep_oop.is_valid
+    assert rep_oop.verdict == "cannot_run"
+    assert any(
+        i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+        and "storage_drain_params" in i.message
+        for i in rep_oop.errors
+    )
+
+    with pytest.raises(ValueError, match="storage_drain_params"):
+        sim.run(n_jobs=1)
+
+
+def test_from_state_legacy_multiindex_readiness_matches_run() -> None:
+    """SUEWSSimulation.from_state with legacy (grid, None) MultiIndex matches across check_readiness and run."""
+    base_sim = SUEWSSimulation.from_sample_data()
+    short_forcing = base_sim.forcing.df.iloc[:12].copy()
+    df_state = base_sim.state_init.copy()
+    df_state.index = pd.MultiIndex.from_tuples(
+        [(grid, None) for grid in df_state.index], names=["grid", None]
+    )
+
+    sim_legacy = SUEWSSimulation.from_state(df_state)
+    sim_legacy.update_forcing(short_forcing)
+    rep = sim_legacy.check_readiness(
+        start_date=short_forcing.index[0],
+        end_date=short_forcing.index[-1],
+    )
+    assert rep.is_valid, rep.errors
+    assert rep.verdict == "run_ready"
+
+    out = sim_legacy.run(
+        start_date=short_forcing.index[0],
+        end_date=short_forcing.index[-1],
+        n_jobs=1,
+    )
+    assert not out.df.empty

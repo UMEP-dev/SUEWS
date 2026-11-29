@@ -292,16 +292,22 @@ def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
     validate_checkpoint_preflight(config_obj, ckpt)
 
 
-def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
-    """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
+def _resolve_config_model_with_error(raw_data: Any) -> tuple[Any | None, str | None]:
+    """Build a ``SUEWSConfig`` from *raw_data*, returning ``(config, error)``."""
     if not isinstance(raw_data, Mapping):
-        return None
+        return None, "configuration mapping is unavailable"
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     try:
-        return SUEWSConfig.from_dict(dict(raw_data))
-    except Exception:
-        return None
+        return SUEWSConfig.from_dict(dict(raw_data)), None
+    except Exception as exc:
+        return None, str(exc)
+
+
+def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
+    """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
+    config_obj, _ = _resolve_config_model_with_error(raw_data)
+    return config_obj
 
 
 def _check_checkpoint_compatibility(
@@ -675,9 +681,40 @@ def evaluate_runtime_readiness_for_config(
     records.append(period_record)
 
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj = _resolve_config_model_from_raw(cfg_data)
+    config_obj, config_err = _resolve_config_model_with_error(cfg_data)
 
     restart_issues: list[Issue] = []
+    if config_obj is None:
+        restart_issues.append(
+            Issue(
+                phase="C",
+                severity=SEVERITY_ERROR,
+                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                message=(
+                    "Could not reconstruct configuration for runtime readiness: "
+                    f"{config_err}"
+                ),
+                category="CONFIG_CONSISTENCY",
+                verdict="needs_input",
+                rule_id="restart_readiness",
+            )
+        )
+    else:
+        try:
+            config_obj.validate_for_engine()
+        except Exception as exc:
+            issues.append(
+                Issue(
+                    phase="C",
+                    severity=SEVERITY_ERROR,
+                    code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+                    message=str(exc),
+                    category="CONFIG_CONSISTENCY",
+                    verdict="needs_input",
+                    rule_id="pydantic_model",
+                )
+            )
+
     if checkpoint is not None:
         ckpt_issues, _ = _check_checkpoint_compatibility(
             checkpoint,
@@ -698,16 +735,17 @@ def evaluate_runtime_readiness_for_config(
                 )
             )
 
-    try:
-        _validate_streaming_output_preflight(config_obj)
-    except Exception as exc:
-        restart_issues.append(
-            _make_restart_issue(
-                "C.RUNTIME.RESTART_INVALID",
-                str(exc),
-                yaml_path="model.control.output",
+    if config_obj is not None:
+        try:
+            _validate_streaming_output_preflight(config_obj)
+        except Exception as exc:
+            restart_issues.append(
+                _make_restart_issue(
+                    "C.RUNTIME.RESTART_INVALID",
+                    str(exc),
+                    yaml_path="model.control.output",
+                )
             )
-        )
 
     issues.extend(restart_issues)
     records.append(
@@ -735,13 +773,13 @@ def _resolve_sim_config(
     sim: SUEWSSimulation, mode: str
 ) -> tuple[Any | None, ValidationReport | None]:
     """Return ``(config_obj, error_report)`` for *sim*."""
-    from ..core.config import SUEWSConfig  # noqa: PLC0415
+    from ...suews_sim import SUEWSSimulation as _SimCls  # noqa: PLC0415
 
     config_obj = getattr(sim, "_config", None)
     df_state_init = getattr(sim, "_df_state_init", None)
     if config_obj is None and df_state_init is not None:
         try:
-            config_obj = SUEWSConfig.from_df_state(df_state_init)
+            config_obj = _SimCls._reconstruct_config_from_state(df_state_init)
         except Exception as exc:
             err_report = ValidationReport(
                 phases=[

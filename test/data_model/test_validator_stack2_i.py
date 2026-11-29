@@ -670,3 +670,122 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     res_missing_text = runner.invoke(validate_cli, [str(non_yaml)])
     assert res_missing_text.exit_code == 1
     assert "Readiness: cannot_run" in res_missing_text.output
+
+
+def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_block(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """File-based readiness enforces validate_for_engine() when a whole drainage block is omitted."""
+    run_rust = import_module("supy._run_rust")
+    monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
+    runner = CliRunner()
+
+    data = _load_sample_dict()
+    data["sites"][0]["properties"]["land_cover"]["paved"].pop(
+        "storage_drain_params", None
+    )
+
+    api_cfg = _copy_sample_case(tmp_path / "omit_drain_api", data)
+    rep_api = validate_config(api_cfg, forcing="on", science_fixes="off")
+    assert not rep_api.is_valid
+    assert rep_api.verdict == "cannot_run"
+    assert any(
+        i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+        and "storage_drain_params" in i.message
+        for i in rep_api.errors
+    )
+
+    res_dry = runner.invoke(
+        validate_cli,
+        ["--dry-run", "--forcing", "on", "--format", "json", str(api_cfg)],
+    )
+    assert res_dry.exit_code == 1
+    env_dry = json.loads(res_dry.stdout)
+    assert env_dry["data"]["verdict"] == "cannot_run"
+    assert "storage_drain_params" in json.dumps(env_dry["errors"])
+
+    staged_cfg = _copy_sample_case(tmp_path / "omit_drain_staged", data)
+    res_staged = runner.invoke(
+        validate_cli,
+        [
+            "--forcing",
+            "on",
+            "--science-fixes",
+            "off",
+            "--format",
+            "json",
+            str(staged_cfg),
+        ],
+    )
+    assert res_staged.exit_code == 1
+    env_staged = json.loads(res_staged.stdout)
+    assert env_staged["data"]["verdict"] == "cannot_run"
+    assert any(
+        err.get("code") == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+        and "storage_drain_params" in err.get("message", "")
+        for err in env_staged["errors"]
+    )
+
+
+def test_staged_cli_readiness_evaluates_repaired_config_not_raw_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Staged --science-fixes apply assesses the repaired YAML for streaming readiness."""
+    run_rust = import_module("supy._run_rust")
+    monkeypatch.setattr(run_rust, "_check_rust_available", _available_backend_stub)
+    monkeypatch.setattr(run_rust, "_validate_output_layout", _noop_output_layout_check)
+    runner = CliRunner()
+
+    # Combine repairable soilstore=null (capacity 150) with runtime-invalid stream_chunk groups=[].
+    bad_data = _load_sample_dict()
+    bad_data["sites"][0]["properties"]["land_cover"]["paved"]["soil_store_capacity"] = {
+        "value": 150.0
+    }
+    bad_data["sites"][0]["initial_states"]["paved"]["soilstore"] = {"value": None}
+    bad_data["model"]["control"]["output"] = {
+        "stream_chunk": 30,
+        "groups": [],
+    }
+    bad_cfg = _copy_sample_case(tmp_path / "repaired_bad_stream", bad_data)
+
+    res_bad = runner.invoke(
+        validate_cli,
+        [
+            "--forcing",
+            "on",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(bad_cfg),
+        ],
+    )
+    assert res_bad.exit_code == 1, res_bad.output
+    env_bad = json.loads(res_bad.stdout)
+    assert env_bad["data"]["verdict"] == "cannot_run"
+    assert any(
+        err.get("code") == "C.RUNTIME.RESTART_INVALID"
+        and "names no group" in err.get("message", "").lower()
+        for err in env_bad["errors"]
+    )
+
+    # Sanity check: same repairable soilstore=null with valid stream groups reaches run_ready.
+    ok_data = copy.deepcopy(bad_data)
+    ok_data["model"]["control"]["output"]["groups"] = ["SUEWS", "DailyState"]
+    ok_cfg = _copy_sample_case(tmp_path / "repaired_ok_stream", ok_data)
+    res_ok = runner.invoke(
+        validate_cli,
+        [
+            "--forcing",
+            "on",
+            "--science-fixes",
+            "apply",
+            "--format",
+            "json",
+            str(ok_cfg),
+        ],
+    )
+    assert res_ok.exit_code == 0, res_ok.output
+    env_ok = json.loads(res_ok.stdout)
+    assert env_ok["data"]["verdict"] == "run_ready"

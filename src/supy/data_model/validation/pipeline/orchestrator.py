@@ -1060,18 +1060,33 @@ def _run_pipeline_staged(
         and reports
         and (not any(report.has_errors for report in reports) or checkpoint is not None)
     ):
-        raw_for_readiness = (
-            _preloaded_user_data
-            if _preloaded_user_data is not _PHASE_A_MISSING
-            else None
-        )
-        if raw_for_readiness is None and (checkpoint is not None or forcing == "on"):
-            try:
-                raw_for_readiness = safe_load_yaml(
-                    Path(user_yaml_file).read_text(encoding="utf-8")
-                )
-            except Exception:
-                raw_for_readiness = None
+        raw_for_readiness = None
+        if checkpoint is not None or forcing == "on":
+            # Evaluate the actual staged configuration (including Phase A/B
+            # repairs) while keeping source_path=user_path so relative forcing
+            # paths still resolve against the user's original directory.
+            staged_cfg_candidate = (
+                source_yaml
+                if source_yaml and Path(source_yaml).is_file()
+                else (current_input if Path(current_input).is_file() else None)
+            )
+            if staged_cfg_candidate is not None:
+                try:
+                    raw_for_readiness = safe_load_yaml(
+                        Path(staged_cfg_candidate).read_text(encoding="utf-8")
+                    )
+                except Exception:
+                    raw_for_readiness = None
+            if raw_for_readiness is None:
+                if _preloaded_user_data is not _PHASE_A_MISSING:
+                    raw_for_readiness = _preloaded_user_data
+                else:
+                    try:
+                        raw_for_readiness = safe_load_yaml(
+                            Path(user_yaml_file).read_text(encoding="utf-8")
+                        )
+                    except Exception:
+                        raw_for_readiness = None
         rt_issues, rt_records = evaluate_runtime_readiness_for_config(
             raw_for_readiness,
             source_path=user_path,

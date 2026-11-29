@@ -6,9 +6,9 @@ import importlib.util
 import json
 from pathlib import Path
 import re
-from typing import get_args
+from typing import Annotated, get_args
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import pytest
 
 from supy.data_model.core.config import SUEWSConfig
@@ -225,9 +225,7 @@ CHOICE_RESOLVERS = {
     "emissions.co2.biogenic": _resolve_emissions_biogenic,
     "storage_heat": _resolve_storage_heat_family,
     "storage_heat.ohm.include_qf": _resolve_storage_heat_include_qf,
-    "soil_moisture": lambda choice: resolve_scalar_name(
-        "soil_moisture", choice
-    ),
+    "soil_moisture": lambda choice: resolve_scalar_name("soil_moisture", choice),
     "water_use": lambda choice: resolve_scalar_name("water_use", choice),
     "leaf_area_index": lambda choice: resolve_scalar_name("laimethod", choice),
     "frontal_area_index": lambda choice: resolve_scalar_name(
@@ -414,9 +412,11 @@ def test_nested_model_has_no_status() -> None:
     module = _load_generator_module()
 
     # ACT
-    status = module.RSTGenerator._format_status(
-        {"name": "lai", "default": None, "nested_model": "LAIParams"}
-    )
+    status = module.RSTGenerator._format_status({
+        "name": "lai",
+        "default": None,
+        "nested_model": "LAIParams",
+    })
 
     # ASSERT
     assert status is None
@@ -635,7 +635,29 @@ def test_nested_model_still_skips_the_default_line() -> None:
     assert result == (None, None)
 
 
-def _pydantic_models_reachable_from(root: type[BaseModel]) -> dict[str, type[BaseModel]]:
+def test_extractor_uses_the_last_repeated_bound() -> None:
+    """A repeated bound is documented with the value Pydantic enforces."""
+    # ARRANGE
+    module = _load_generator_module()
+
+    class _Repeated(BaseModel):
+        value: Annotated[int, Field(ge=0), Field(ge=10)] = 10
+
+    field_info = _Repeated.model_fields["value"]
+    enforced = _Repeated.model_json_schema()["properties"]["value"]["minimum"]
+
+    # ACT
+    constraints = module.ModelDocExtractor()._extract_constraints(
+        field_info, field_info.annotation
+    )
+
+    # ASSERT
+    assert constraints["ge"] == enforced == 10
+
+
+def _pydantic_models_reachable_from(
+    root: type[BaseModel],
+) -> dict[str, type[BaseModel]]:
     """Return every Pydantic model class reachable from *root*, keyed by name."""
     found: dict[str, type[BaseModel]] = {}
     pending = [root]
@@ -672,14 +694,16 @@ def test_extractor_reports_pydantic_numeric_bounds() -> None:
         for field_name, field_info in model.model_fields.items():
             if field_name not in fields:
                 continue
-            for bound in field_info.metadata:
+            effective = {}
+            for bound in field_info.metadata:  # later items override earlier ones
                 for attr in ("gt", "ge", "lt", "le"):
                     value = getattr(bound, attr, None)
-                    if value is None:
-                        continue
-                    constraints = fields[field_name].get("constraints") or {}
-                    assert constraints.get(attr) == value, (model_name, field_name, attr)
-                    checked += 1
+                    if value is not None:
+                        effective[attr] = value
+            constraints = fields[field_name].get("constraints") or {}
+            for attr, value in effective.items():
+                assert constraints.get(attr) == value, (model_name, field_name, attr)
+                checked += 1
     assert checked > 0
 
 

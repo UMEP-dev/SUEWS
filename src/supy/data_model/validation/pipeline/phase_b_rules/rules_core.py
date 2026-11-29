@@ -1083,12 +1083,15 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         rule_id="seasonal_lai_albedo",
         description=(
             "Works out the season at the start date from the site latitude. For "
-            "active deciduous trees, proposes an initial leaf area index ``lai_id`` "
-            "(``lai_min`` in winter, ``lai_max`` in summer, their mean in spring "
-            "and autumn). For vegetated surfaces with ``alb_id`` set, proposes an "
-            "albedo between ``alb_min`` and ``alb_max`` for the season. In summer "
-            "and in the tropics, proposes removing the initial snow albedo "
-            "``snowalb``."
+            "active deciduous trees, proposes an initial leaf area index "
+            "``lai_id`` (``lai_min`` in winter, ``lai_max`` in summer, their mean "
+            "in spring and autumn). For active grass and tree surfaces, proposes "
+            "an initial albedo ``alb_id`` from ``alb_min`` and ``alb_max``: the "
+            "summer value (``alb_min`` for grass, ``alb_max`` for trees) in summer "
+            "and in the tropics, the opposite in winter, and their midpoint in "
+            "spring and autumn, where only an ``alb_id`` that is already set is "
+            "changed. In summer and in the tropics, proposes removing the initial "
+            "snow albedo ``snowalb``."
         ),
         phase="B",
         category="SEASONAL",

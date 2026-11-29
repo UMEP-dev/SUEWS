@@ -416,8 +416,10 @@ class ModelDocExtractor:
 
         # Pydantic v2 keeps ``Field(ge=..., max_length=...)`` bounds as
         # ``annotated_types`` objects in ``field_info.metadata`` (``Ge(ge=0)``),
-        # not as attributes of ``FieldInfo``; read both places.
-        sources = [field_info, *getattr(field_info, "metadata", ())]
+        # not as attributes of ``FieldInfo``; read both places. A later metadata
+        # item overrides an earlier one, as in Pydantic's own schema, so the
+        # metadata is read last-first.
+        sources = [*reversed(getattr(field_info, "metadata", ())), field_info]
         for attr in [
             "gt",
             "ge",

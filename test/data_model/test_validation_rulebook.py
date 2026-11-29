@@ -53,6 +53,7 @@ def test_rulebook_is_catalogue_derived_and_current() -> None:
     )
 
 
+@pytest.mark.e2e
 def test_check_mode_reports_current_rulebook() -> None:
     """The ``--check`` entry point agrees with the tracked page in a fresh process."""
     result = subprocess.run(

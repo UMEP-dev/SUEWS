@@ -2724,3 +2724,115 @@ def test_failed_post_fix_validation_rolls_back_and_clears_applied_fixes(
     assert not rep_staged.is_valid
     assert rep_staged.applied_fixes == []
     assert not (tmp_path / "updated_post_fix_rollback.yml").exists()
+
+
+def test_sparse_evaluation_records_yield_partial_not_config_runnable() -> None:
+    """Sparse records (e.g. schema_completeness + pydantic_model + planner only) yield 'partial', never 'config_runnable'."""
+    from supy.data_model.validation.pipeline.report_schema import (  # ruff: ignore[import-outside-top-level]
+        PhaseReport,
+        ValidationReport,
+    )
+
+    sparse = [
+        RuleEvaluationRecord(rule_id="schema_completeness", status="completed"),
+        RuleEvaluationRecord(rule_id="land_cover_fraction_fix", status="completed"),
+        RuleEvaluationRecord(rule_id="pydantic_model", status="completed"),
+    ]
+    assert compute_config_verdict(rule_evaluations=sparse) == "partial"
+
+    sparse_report = ValidationReport(
+        phases=[
+            PhaseReport(
+                phase="A",
+                extra={"rule_evaluations": [sparse[0].to_dict()]},
+            ),
+            PhaseReport(
+                phase="B",
+                extra={"rule_evaluations": [sparse[1].to_dict()]},
+            ),
+            PhaseReport(
+                phase="C",
+                extra={"rule_evaluations": [sparse[2].to_dict()]},
+            ),
+        ]
+    )
+    assert sparse_report.verdict == "partial"
+
+    # Full mandatory set (with conditional rules legitimately skipped) yields config_runnable.
+    full_records = [
+        RuleEvaluationRecord(rule_id="experimental_features", status="completed"),
+        RuleEvaluationRecord(rule_id="schema_completeness", status="completed"),
+        RuleEvaluationRecord(rule_id="vertical_layer_dimensions", status="skipped"),
+        RuleEvaluationRecord(rule_id="pydantic_model", status="completed"),
+        RuleEvaluationRecord(rule_id="critical_physics_nulls", status="completed"),
+        RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="completed"),
+    ]
+    for rid in RulesRegistry.rules:
+        meta = RulesRegistry.get_metadata(rid)
+        if meta.phase == "B" and meta.level == "config_runnable":
+            full_records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="completed" if meta.when is None else "skipped",
+                )
+            )
+    assert compute_config_verdict(rule_evaluations=full_records) == "config_runnable"
+
+    # Dropping one mandatory Phase C check (critical_physics_nulls) drops back to partial.
+    missing_crit = [r for r in full_records if r.rule_id != "critical_physics_nulls"]
+    assert compute_config_verdict(rule_evaluations=missing_crit) == "partial"
+
+    # Dropping a conditional rule completely (neither completed nor skipped) drops back to partial.
+    missing_cond = [r for r in full_records if r.rule_id != "vertical_layer_dimensions"]
+    assert compute_config_verdict(rule_evaluations=missing_cond) == "partial"
+
+
+def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths() -> (
+    None
+):
+    """Wildcard and concrete field patterns overlap accurately in execution and recheck dependency graphs."""
+    cat = {
+        "writer_all_sfr": RuleMetadata(
+            rule_id="writer_all_sfr",
+            phase="B",
+            blocking_class="advisory",
+            fix="unique",
+            writes=("sites.*.properties.land_cover.*.sfr",),
+        ),
+        "reader_paved_sfr": RuleMetadata(
+            rule_id="reader_paved_sfr",
+            phase="B",
+            blocking_class="invariant",
+            fix="none",
+            reads=("sites.*.properties.land_cover.paved.sfr",),
+        ),
+        "reader_site0_paved_sfr": RuleMetadata(
+            rule_id="reader_site0_paved_sfr",
+            phase="B",
+            blocking_class="invariant",
+            fix="none",
+            reads=("sites[0].properties.land_cover.paved.sfr",),
+        ),
+        "reader_paved_alb": RuleMetadata(
+            rule_id="reader_paved_alb",
+            phase="B",
+            blocking_class="invariant",
+            fix="none",
+            reads=("sites.*.properties.land_cover.paved.alb",),
+        ),
+    }
+
+    exec_graph = build_rule_dependency_graph(cat)
+    assert "writer_all_sfr" in exec_graph["reader_paved_sfr"]
+    assert "writer_all_sfr" in exec_graph["reader_site0_paved_sfr"]
+    assert "writer_all_sfr" not in exec_graph["reader_paved_alb"]
+
+    order = resolve_rule_execution_order(cat)
+    assert order.index("writer_all_sfr") < order.index("reader_paved_sfr")
+    assert order.index("writer_all_sfr") < order.index("reader_site0_paved_sfr")
+
+    recheck_graph = build_recheck_dependency_graph(cat)
+    assert set(recheck_graph["writer_all_sfr"]) == {
+        "reader_paved_sfr",
+        "reader_site0_paved_sfr",
+    }

@@ -291,11 +291,33 @@ def compute_rule_verdict(
     raise ValueError(f"Unknown fix kind {fix!r}; expected one of {sorted(VALID_FIX_KINDS)}")
 
 
+_MANDATORY_COMPLETED_CONFIG_RULES: frozenset[str] = frozenset({
+    "experimental_features",
+    "schema_completeness",
+    "pydantic_model",
+    "critical_physics_nulls",
+    "land_cover_sum_kernel",
+})
+_MANDATORY_ACCOUNTED_CONFIG_RULES: frozenset[str] = frozenset({
+    "vertical_layer_dimensions",
+})
+
+
 def _has_full_config_completion_evidence(
     rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
 ) -> bool:
-    """Return True when completed evaluations cover Phases A, B, and C."""
-    completed_ids: set[str] = set()
+    """Return True when evaluations account for all mandatory ``config_runnable`` rules.
+
+    Unconditional checks (Phase A ``experimental_features`` and
+    ``schema_completeness``, Phase C ``pydantic_model``,
+    ``critical_physics_nulls``, and ``land_cover_sum_kernel``, plus all
+    unconditional Phase B validation rules registered on ``RulesRegistry``)
+    must have ``status == "completed"``. Conditional checks
+    (``vertical_layer_dimensions`` and predicate-gated Phase B validation rules
+    with ``when is not None``) must be explicitly accounted for with ``status``
+    in ``{"completed", "skipped"}``.
+    """
+    statuses: dict[str, set[str]] = {}
     for record in rule_evaluations:
         if isinstance(record, RuleEvaluationRecord):
             status = record.status
@@ -303,22 +325,29 @@ def _has_full_config_completion_evidence(
         else:
             status = record.get("status")
             rid = record.get("rule_id")
-        if status == "completed" and isinstance(rid, str):
-            completed_ids.add(rid)
-    if not completed_ids:
+        if isinstance(rid, str) and isinstance(status, str):
+            statuses.setdefault(rid, set()).add(status)
+    if not statuses:
         return False
-    if "schema_completeness" not in completed_ids:
-        return False
-    if "pydantic_model" not in completed_ids:
-        return False
-    phase_b_rule_ids = {
-        rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.phase == "B"
-    } | {
-        rid
-        for rid, meta in RulesRegistry.rule_metadata.items()
-        if meta.phase == "B"
-    }
-    return bool(completed_ids & phase_b_rule_ids)
+
+    required_completed = set(_MANDATORY_COMPLETED_CONFIG_RULES)
+    required_accounted = set(_MANDATORY_ACCOUNTED_CONFIG_RULES)
+    for rid in RulesRegistry.rules:
+        meta = RulesRegistry.get_metadata(rid)
+        if meta.phase != "B" or meta.level != "config_runnable":
+            continue
+        if meta.when is None:
+            required_completed.add(rid)
+        else:
+            required_accounted.add(rid)
+
+    for rid in required_completed:
+        if "completed" not in statuses.get(rid, ()):
+            return False
+    for rid in required_accounted:
+        if not (statuses.get(rid, set()) & {"completed", "skipped"}):
+            return False
+    return True
 
 
 def compute_config_verdict(
@@ -398,13 +427,72 @@ def compute_config_verdict(
     return "run_ready" if all_readiness_checked else "config_runnable"
 
 
+def _split_field_path_segments(path: str) -> tuple[str, ...]:
+    """Split a dotted/bracketed schema field pattern into non-empty segments."""
+    cleaned = path.strip().strip(".")
+    if not cleaned:
+        return ()
+    segments: list[str] = []
+    for raw_part in cleaned.split("."):
+        if not raw_part:
+            continue
+        idx = 0
+        while idx < len(raw_part):
+            open_pos = raw_part.find("[", idx)
+            if open_pos == -1:
+                tail = raw_part[idx:]
+                if tail:
+                    segments.append(tail)
+                break
+            head = raw_part[idx:open_pos]
+            if head:
+                segments.append(head)
+            close_pos = raw_part.find("]", open_pos + 1)
+            if close_pos == -1:
+                segments.append(raw_part[open_pos:])
+                break
+            inner = raw_part[open_pos + 1 : close_pos]
+            if inner:
+                segments.append(inner)
+            idx = close_pos + 1
+    return tuple(segments)
+
+
 def _field_paths_overlap(path_a: str, path_b: str) -> bool:
-    """Return True when two dotted schema field patterns overlap."""
-    a = path_a.rstrip(".")
-    b = path_b.rstrip(".")
-    if not a or not b:
+    """Return True when two dotted schema field patterns overlap (segment- and wildcard-aware).
+
+    Supports exact segments, single-segment ``*`` wildcards (including ``[*]``
+    bracket wildcards), multi-segment ``**`` wildcards, and ancestor/descendant
+    prefix containment.
+    """
+    segs_a = _split_field_path_segments(path_a)
+    segs_b = _split_field_path_segments(path_b)
+    if not segs_a or not segs_b:
         return False
-    return a == b or a.startswith(f"{b}.") or b.startswith(f"{a}.")
+
+    memo: dict[tuple[int, int], bool] = {}
+
+    def _match(i: int, j: int) -> bool:
+        key = (i, j)
+        if key in memo:
+            return memo[key]
+        if i == len(segs_a) or j == len(segs_b):
+            memo[key] = True
+            return True
+        sa = segs_a[i]
+        sb = segs_b[j]
+        if sa == "**":
+            res = _match(i + 1, j) or _match(i, j + 1)
+        elif sb == "**":
+            res = _match(i, j + 1) or _match(i + 1, j)
+        elif sa == "*" or sb == "*" or sa == sb:
+            res = _match(i + 1, j + 1)
+        else:
+            res = False
+        memo[key] = res
+        return res
+
+    return _match(0, 0)
 
 
 def build_rule_dependency_graph(

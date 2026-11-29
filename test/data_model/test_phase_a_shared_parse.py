@@ -314,8 +314,9 @@ def test_cli_phase_a_handles_text_renames_and_compatibility_folds(
 def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
     sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Shared-parse nlayer detection pads short vertical-layer arrays."""
+    """Shared-parse nlayer detection pads short vertical-layer arrays when EHC/SPARTACUS is active."""
     payload = copy.deepcopy(sample_yaml_dict)
+    payload["model"]["physics"]["storage_heat"] = {"value": 5}
     vl = payload["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 4}
     assert len(vl["veg_frac"]["value"]) == 3

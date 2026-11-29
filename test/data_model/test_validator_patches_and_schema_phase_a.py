@@ -637,6 +637,7 @@ def test_phase_a_rejects_out_of_range_nlayer_as_error(
     cmd = _installed_suews_validate_cmd()
     config_path = _copy_sample_case(tmp_path)
     payload = safe_load_yaml(config_path.read_text(encoding="utf-8"))
+    payload["model"]["physics"]["storage_heat"] = {"value": 5}
     payload["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {
         "value": bad_nlayer
     }

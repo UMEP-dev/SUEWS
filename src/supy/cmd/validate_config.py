@@ -1446,6 +1446,7 @@ def _execute_pipeline(
         preloaded_user_data,
     ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
     policy_issues = []
+    policy_rule_evaluations: list[dict] = []
     has_blocking_policy_issues = False
     if not ok_experimental:
         if read_error:
@@ -1460,11 +1461,15 @@ def _execute_pipeline(
         if continue_on_error:
             from ..data_model.validation.engine import (
                 build_experimental_feature_issues,
+                build_experimental_feature_record,
             )
 
             policy_issues = build_experimental_feature_issues(
                 preloaded_user_data, mode=mode, phase=pipeline[0]
             )
+            policy_rule_evaluations = [
+                build_experimental_feature_record(policy_issues, mode=mode).to_dict()
+            ]
             has_blocking_policy_issues = True
         else:
             if out_format == "json":
@@ -1494,12 +1499,22 @@ def _execute_pipeline(
         if dev_parsed is not _PRELOADED_YAML_UNSET:
             from ..data_model.validation.engine import (
                 build_experimental_feature_issues,
+                build_experimental_feature_record,
             )
 
             preloaded_user_data = dev_parsed
             policy_issues = build_experimental_feature_issues(
                 dev_parsed, mode=mode, phase=pipeline[0]
             )
+            policy_rule_evaluations = [
+                build_experimental_feature_record(policy_issues, mode=mode).to_dict()
+            ]
+    else:
+        from ..data_model.validation.engine import build_experimental_feature_record
+
+        policy_rule_evaluations = [
+            build_experimental_feature_record([], mode=mode).to_dict()
+        ]
 
     phase_a_preload_kwargs = (
         {"_preloaded_user_data": preloaded_user_data}
@@ -1540,6 +1555,7 @@ def _execute_pipeline(
                     forcing=forcing,
                     science_fixes=science_fixes,
                     prepend_issues=policy_issues or None,
+                    prepend_rule_evaluations=policy_rule_evaluations or None,
                     **phase_a_preload_kwargs,
                 )
             else:
@@ -1552,6 +1568,7 @@ def _execute_pipeline(
                     final_yaml_name=final_yaml_name,
                     continue_on_error=continue_on_error,
                     prepend_issues=policy_issues or None,
+                    prepend_rule_evaluations=policy_rule_evaluations or None,
                     **phase_a_preload_kwargs,
                 )
     except ABCPublicationInterrupted as exc:

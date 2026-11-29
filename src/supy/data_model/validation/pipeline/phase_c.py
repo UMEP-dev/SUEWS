@@ -34,6 +34,10 @@ from .document import (
     site_gridid_map,
     unwrap_entry,
 )
+from .phase_b_rules.rules_core import (
+    RuleEvaluationRecord,
+    compute_rule_verdict,
+)
 from .report_schema import SEVERITY_ERROR, SEVERITY_INFO, SEVERITY_WARNING, Issue
 from .report_writer import REPORT_WRITER
 
@@ -61,6 +65,7 @@ class PhaseCResult:
     raw_data: dict[str, Any] | None = None
     had_signature: bool = True
     exception: Exception | None = None
+    rule_evaluations: list[RuleEvaluationRecord] = field(default_factory=list)
 
     @property
     def has_errors(self) -> bool:
@@ -355,9 +360,18 @@ def _collect_land_cover_sum_issues(
                 site_index=site_idx,
                 site_gridid=site_gridid,
                 suggested_value=sum_check.violation.suggested_value,
+                verdict="needs_input" if severity == SEVERITY_ERROR else "notice",
+                rule_id="land_cover_sum_kernel",
             )
         )
     return issues
+
+
+def _phase_c_skipped_records() -> list[RuleEvaluationRecord]:
+    return [
+        RuleEvaluationRecord(rule_id=rid, status="skipped")
+        for rid in ("pydantic_model", "critical_physics_nulls", "land_cover_sum_kernel")
+    ]
 
 
 def validate_phase_c(
@@ -387,9 +401,23 @@ def validate_phase_c(
                 code="C.PIPELINE.IMPORT_ERROR",
                 message=f"Cannot import SUEWSConfig: {exc}",
                 category="PIPELINE",
+                verdict="incomplete",
+                rule_id="pydantic_model",
             )
         )
-        return PhaseCResult(issues=issues, exception=exc)
+        return PhaseCResult(
+            issues=issues,
+            exception=exc,
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="incomplete",
+                    error=f"{type(exc).__name__}: {exc}",
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
+        )
 
     if raw_data is None:
         try:
@@ -403,9 +431,14 @@ def validate_phase_c(
                     code="C.PIPELINE.YAML_PARSE_ERROR",
                     message=str(exc),
                     category="PIPELINE",
+                    verdict="needs_input",
                 )
             )
-            return PhaseCResult(issues=issues, exception=exc)
+            return PhaseCResult(
+                issues=issues,
+                exception=exc,
+                rule_evaluations=_phase_c_skipped_records(),
+            )
     else:
         loaded = raw_data
 
@@ -417,11 +450,13 @@ def validate_phase_c(
                 code="C.PIPELINE.YAML_NOT_MAPPING",
                 message="YAML root is not a mapping",
                 category="PIPELINE",
+                verdict="needs_input",
             )
         )
         return PhaseCResult(
             issues=issues,
             exception=ValueError("YAML root is not a mapping"),
+            rule_evaluations=_phase_c_skipped_records(),
         )
 
     gridid_map = site_gridid_map(loaded)
@@ -438,6 +473,7 @@ def validate_phase_c(
         config = SUEWSConfig._validate_raw_mapping(prepared)
     except ValidationError as exc:
         has_extra_forbidden = False
+        pydantic_err_count = 0
         for err in exc.errors():
             loc_tuple = err.get("loc", ())
             gridid_path = format_pydantic_loc(loc_tuple, gridid_map)
@@ -450,6 +486,7 @@ def validate_phase_c(
                     suggestion = _legacy_yaml_key_suggestion(loc_tuple[-1])
                     if suggestion is not None:
                         message += f"; legacy field was renamed to '{suggestion}'"
+            pydantic_err_count += 1
             issues.append(
                 Issue(
                     phase="C",
@@ -458,6 +495,8 @@ def validate_phase_c(
                     message=message,
                     yaml_path=gridid_path,
                     category="CONFIG_CONSISTENCY",
+                    verdict="needs_input",
+                    rule_id="pydantic_model",
                 )
             )
         if has_extra_forbidden and prepared is not None:
@@ -472,6 +511,8 @@ def validate_phase_c(
                     message=drift_hint,
                     yaml_path="schema_version",
                     category="CONFIG_CONSISTENCY",
+                    verdict="notice",
+                    rule_id="pydantic_model",
                 )
             )
         return PhaseCResult(
@@ -480,6 +521,17 @@ def validate_phase_c(
             raw_data=loaded,
             had_signature=had_signature,
             exception=exc,
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="completed",
+                    verdict="needs_input",
+                    blocks=True,
+                    issue_count=pydantic_err_count,
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
         )
     except (TypeError, AttributeError) as exc:
         drift_exc = (
@@ -494,6 +546,8 @@ def validate_phase_c(
                 code="C.PIPELINE.EXCEPTION",
                 message=str(drift_exc),
                 category="PIPELINE",
+                verdict="incomplete",
+                rule_id="pydantic_model",
             )
         )
         return PhaseCResult(
@@ -502,6 +556,15 @@ def validate_phase_c(
             raw_data=loaded,
             had_signature=had_signature,
             exception=drift_exc,
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="incomplete",
+                    error=f"{type(drift_exc).__name__}: {drift_exc}",
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
         )
     except Exception as exc:
         issues.append(
@@ -511,6 +574,8 @@ def validate_phase_c(
                 code="C.PIPELINE.EXCEPTION",
                 message=str(exc),
                 category="PIPELINE",
+                verdict="incomplete",
+                rule_id="pydantic_model",
             )
         )
         return PhaseCResult(
@@ -519,6 +584,15 @@ def validate_phase_c(
             raw_data=loaded,
             had_signature=had_signature,
             exception=exc,
+            rule_evaluations=[
+                RuleEvaluationRecord(
+                    rule_id="pydantic_model",
+                    status="incomplete",
+                    error=f"{type(exc).__name__}: {exc}",
+                ),
+                RuleEvaluationRecord(rule_id="critical_physics_nulls", status="skipped"),
+                RuleEvaluationRecord(rule_id="land_cover_sum_kernel", status="skipped"),
+            ],
         )
     finally:
         supy_logger.setLevel(original_level)
@@ -529,6 +603,41 @@ def validate_phase_c(
     issues.extend(critical_physics_issues)
     land_cover_sum_issues = _collect_land_cover_sum_issues(config, gridid_map)
     issues.extend(land_cover_sum_issues)
+
+    lc_has_error = any(i.severity == SEVERITY_ERROR for i in land_cover_sum_issues)
+    phase_c_evals = [
+        RuleEvaluationRecord(
+            rule_id="pydantic_model",
+            status="completed",
+            verdict=None,
+            blocks=False,
+            issue_count=0,
+        ),
+        RuleEvaluationRecord(
+            rule_id="critical_physics_nulls",
+            status="completed",
+            verdict=compute_rule_verdict(
+                status="completed",
+                has_issue=bool(critical_physics_issues),
+                fix="none",
+                blocks=bool(critical_physics_issues),
+            ),
+            blocks=bool(critical_physics_issues),
+            issue_count=len(critical_physics_issues),
+        ),
+        RuleEvaluationRecord(
+            rule_id="land_cover_sum_kernel",
+            status="completed",
+            verdict=compute_rule_verdict(
+                status="completed",
+                has_issue=bool(land_cover_sum_issues),
+                fix="none",
+                blocks=lc_has_error,
+            ),
+            blocks=lc_has_error,
+            issue_count=len(land_cover_sum_issues),
+        ),
+    ]
 
     if not any(issue.severity == SEVERITY_ERROR for issue in issues):
         if hasattr(config, "_validation_summary"):
@@ -562,6 +671,7 @@ def validate_phase_c(
         raw_data=loaded,
         had_signature=had_signature,
         exception=None,
+        rule_evaluations=phase_c_evals,
     )
 
 

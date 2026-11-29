@@ -3381,6 +3381,8 @@ def test_nlayer_height_array_dimension_error():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
+    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
     # Set nlayer=3 but truncate height array to 2 elements
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 3
@@ -3422,6 +3424,8 @@ def test_nlayer_veg_frac_array_dimension_error():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
+    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
     # Set nlayer=5 but truncate veg_frac to 3 elements
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 5
@@ -3463,6 +3467,8 @@ def test_nlayer_multiple_arrays_dimension_errors():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
+    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
     # Set nlayer=4 but truncate multiple arrays
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 4
@@ -3528,6 +3534,8 @@ def test_nlayer_roofs_walls_dimension_error_with_templates():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
+    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
     # Set nlayer to 2 but keep only 1 roof and 1 wall element
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 2

@@ -783,6 +783,7 @@ def run_pipeline(
     continue_on_error: bool = False,
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
+    prepend_rule_evaluations: Sequence[dict] | None = None,
 ) -> ABCPipelineResult:
     """Run any phase combination in private staging, then publish atomically.
 
@@ -821,6 +822,7 @@ def run_pipeline(
                 science_fixes,
                 cb,
                 _preloaded_user_data=_preloaded_user_data,
+                prepend_rule_evaluations=prepend_rule_evaluations,
             )
         return _run_pipeline_staged(
             user_yaml_file,
@@ -836,6 +838,7 @@ def run_pipeline(
             continue_on_error=continue_on_error,
             publish_rejected_yaml=publish_rejected_yaml,
             prepend_issues=prepend_issues,
+            prepend_rule_evaluations=prepend_rule_evaluations,
         )
     except OSError as exc:
         raise ABCOutputError(exc, workspace) from exc
@@ -849,6 +852,7 @@ def run_abc_pipeline(
     science_fixes: str = "suggest",
     progress: Callable[[str], None] | None = None,
     prepend_issues: Sequence[Issue] | None = None,
+    prepend_rule_evaluations: Sequence[dict] | None = None,
     _preloaded_user_data=_PHASE_A_MISSING,
 ) -> ABCPipelineResult:
     """Run ABC once in private staging, then publish the complete output set.
@@ -865,6 +869,7 @@ def run_abc_pipeline(
         science_fixes=science_fixes,
         progress=progress,
         prepend_issues=prepend_issues,
+        prepend_rule_evaluations=prepend_rule_evaluations,
         _preloaded_user_data=_preloaded_user_data,
     )
 
@@ -879,6 +884,7 @@ def _run_abc_staged(
     progress: Callable[[str], None],
     *,
     _preloaded_user_data=_PHASE_A_MISSING,
+    prepend_rule_evaluations: Sequence[dict] | None = None,
 ) -> ABCPipelineResult:
     """Execute the ABC workflow within one private staging directory."""
     return _run_pipeline_staged(
@@ -891,6 +897,7 @@ def _run_abc_staged(
         science_fixes=science_fixes,
         progress=progress,
         _preloaded_user_data=_preloaded_user_data,
+        prepend_rule_evaluations=prepend_rule_evaluations,
     )
 
 
@@ -909,6 +916,7 @@ def _run_pipeline_staged(
     continue_on_error: bool = False,
     publish_rejected_yaml: bool = True,
     prepend_issues: Sequence[Issue] | None = None,
+    prepend_rule_evaluations: Sequence[dict] | None = None,
 ) -> ABCPipelineResult:
     """Execute any phase combination within one invocation staging directory."""
     from .renderers import render_text_report
@@ -1028,6 +1036,12 @@ def _run_pipeline_staged(
                     yaml_in=user_yaml_file,
                 )
             )
+    if prepend_rule_evaluations and reports:
+        existing_evals = reports[0].extra.get("rule_evaluations", [])
+        reports[0].extra["rule_evaluations"] = [
+            *list(prepend_rule_evaluations),
+            *(list(existing_evals) if isinstance(existing_evals, list) else []),
+        ]
 
     failed = any(report.has_errors for report in reports)
 
@@ -1401,6 +1415,11 @@ def run_phase_c(
         yaml_in=input_yaml_file,
         yaml_out=pydantic_yaml_file,
         text_report_path=pydantic_report_file,
+        extra=(
+            {"rule_evaluations": [rec.to_dict() for rec in result.rule_evaluations]}
+            if result.rule_evaluations
+            else {}
+        ),
     )
 
     if pydantic_yaml_file and Path(input_yaml_file).is_file():

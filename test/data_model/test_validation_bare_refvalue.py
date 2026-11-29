@@ -782,7 +782,7 @@ def test_adjustment_pipeline_isolates_a_crashing_step(monkeypatch):
     )
 
     assert [e.code for e in errors] == [
-        "VALIDATOR.RULE_FAILED.ADJUST_LAND_COVER_FRACTIONS"
+        "VALIDATOR.RULE_FAILED.LAND_COVER_FRACTION_FIX"
     ]
     assert updated["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(1.0)
     assert {a.parameter for a in adjustments} >= {

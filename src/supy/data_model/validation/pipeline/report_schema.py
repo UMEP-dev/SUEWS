@@ -301,6 +301,7 @@ class ValidationReport:
     def to_dict(self) -> dict:
         return {
             "overall_status": self.overall_status,
+            "verdict": self.verdict,
             "phases": [p.to_dict() for p in self.phases],
         }
 

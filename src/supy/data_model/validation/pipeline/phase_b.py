@@ -88,9 +88,26 @@ from .phase_b_rules.other_rules import (
     validate_irrigation_doy,
     validate_irrigation_parameters as _rules_validate_irrigation_parameters,
 )
-from .phase_b_rules.rules_core import _DEFAULT_RUN_VALIDATION, rule_crash_result
+from .phase_b_rules.rules_core import (
+    STATIC_RULE_CATALOGUE,
+    _DEFAULT_RUN_VALIDATION,
+    rule_crash_result,
+)
 from .report_schema import PhaseReport
 from .report_writer import REPORT_WRITER
+from ..rules.typed_view import TypedConfigView
+
+PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
+    rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.phase == "B"
+)
+
+
+def _skipped_planner_records() -> List[RuleEvaluationRecord]:
+    """Return ``skipped`` evaluation records for every Phase B planner catalogue rule."""
+    return [
+        RuleEvaluationRecord(rule_id=rid, status="skipped")
+        for rid in PHASE_B_PLANNER_RULE_IDS
+    ]
 
 DEFAULT_MAX_FIX_RECHECK_ROUNDS = 5
 
@@ -1053,6 +1070,7 @@ def _plan_all_scientific_patches(
     model_year: Optional[int],
     *,
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
     apply_changes: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
     """Run all Phase B planners cleanly with optional bounded conflict-checked application.
@@ -1072,6 +1090,7 @@ def _plan_all_scientific_patches(
     steps = [
         (
             "adjust_surface_temperatures",
+            ("initial_state_temperatures",),
             lambda data: plan_surface_temperature_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
@@ -1084,18 +1103,21 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_land_cover_fractions",
+            ("land_cover_fraction_fix",),
             plan_land_cover_fraction_patches,
             (),
             False,
         ),
         (
             "adjust_model_dependent_nullification",
+            ("disabled_scheme_nullification",),
             plan_model_dependent_nullification_patches,
             (),
             False,
         ),
         (
             "adjust_seasonal_parameters",
+            ("seasonal_lai_albedo", "dls_timezone_fix"),
             lambda data: plan_seasonal_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
@@ -1107,12 +1129,14 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_model_option_rcmethod",
+            ("rcmethod_capacity_fix",),
             plan_rcmethod_patches,
             (),
             False,
         ),
         (
             "adjust_model_option_setpointmethod",
+            ("setpoint_cleanup",),
             lambda data: plan_setpointmethod_patches(
                 data, skip_when_stebbs_off=True
             ),
@@ -1121,55 +1145,147 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_model_option_stebbsmethod",
+            ("wwr_wall_window_cleanup",),
             plan_stebbsmethod_wwr_patches,
             (),
             False,
         ),
         (
             "adjust_soilstore_initialisation",
+            ("soilstore_initialisation",),
             plan_soilstore_initialisation_patches,
             (),
             False,
         ),
     ]
 
+    step_records: dict[str, RuleEvaluationRecord] = {}
+    issue_counts: dict[str, int] = {}
+
+    def _record_completed_step(
+        step_rule_ids: Tuple[str, ...],
+        step_adjustments: List[Any],
+    ) -> None:
+        single = len(step_rule_ids) == 1
+        for rid in step_rule_ids:
+            if rid in step_records and step_records[rid].status == "incomplete":
+                continue
+            added = sum(
+                1
+                for adj in step_adjustments
+                if getattr(adj, "rule_id", None) == rid
+                or (single and not getattr(adj, "rule_id", None))
+            )
+            total = issue_counts.get(rid, 0) + added
+            issue_counts[rid] = total
+            meta = STATIC_RULE_CATALOGUE.get(rid)
+            verdict = (
+                compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(total),
+                    fix=meta.fix,
+                    physics=meta.physics,
+                    destructive=meta.destructive,
+                    blocks=False,
+                )
+                if meta is not None
+                else None
+            )
+            step_records[rid] = RuleEvaluationRecord(
+                rule_id=rid,
+                status="completed",
+                verdict=verdict,
+                blocks=False,
+                issue_count=total,
+            )
+
+    def _finalise_records() -> None:
+        if records is None:
+            return
+        for rid in PHASE_B_PLANNER_RULE_IDS:
+            records.append(
+                step_records.get(
+                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                )
+            )
+
     # Fast pure path when no adjust_* helper was monkeypatched.
     any_override = any(
         globals()[name] is not _DEFAULT_ADJUST_FUNCS[name]
-        for name, _, _, _ in steps
+        for name, _, _, _, _ in steps
     )
 
     if not any_override:
         def _build_plan_once(target_data: dict) -> PatchPlan:
             combined = PatchPlan()
-            for step_name, planner, _extra_args, needs_start in steps:
+            view = (
+                TypedConfigView.from_mapping(target_data)
+                if isinstance(target_data, Mapping)
+                else None
+            )
+            for step_name, step_rule_ids, planner, _extra_args, needs_start in steps:
+                primary_rid = step_rule_ids[0]
                 if needs_start and not has_start:
+                    for rid in step_rule_ids:
+                        step_records.setdefault(
+                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                        )
+                    continue
+                if view is not None and all(
+                    (meta := STATIC_RULE_CATALOGUE.get(rid)) is not None
+                    and meta.when is not None
+                    and not meta.applies(view)
+                    for rid in step_rule_ids
+                ):
+                    for rid in step_rule_ids:
+                        step_records.setdefault(
+                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                        )
                     continue
                 if errors is None:
-                    combined.extend(planner(target_data))
+                    step_plan = planner(target_data)
+                    combined.extend(step_plan)
+                    _record_completed_step(step_rule_ids, step_plan.adjustments)
                     continue
                 try:
-                    combined.extend(planner(target_data))
+                    step_plan = planner(target_data)
                 except Exception as exc:
                     logger_supy.debug(
-                        "Phase B adjustment %s failed", step_name, exc_info=True
+                        "Phase B adjustment %s (%s) failed",
+                        step_name,
+                        primary_rid,
+                        exc_info=True,
                     )
                     errors.append(
-                        rule_crash_result(f"adjustment '{step_name}'", step_name, exc)
+                        rule_crash_result(
+                            f"adjustment '{primary_rid}'", primary_rid, exc
+                        )
                     )
+                    for rid in step_rule_ids:
+                        step_records[rid] = RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="incomplete",
+                            error=f"{type(exc).__name__}: {exc}",
+                        )
+                    continue
+                combined.extend(step_plan)
+                _record_completed_step(step_rule_ids, step_plan.adjustments)
             return combined
 
         if not apply_changes:
             combined = _build_plan_once(yaml_data)
+            _finalise_records()
             return None, _to_scientific_adjustments(combined.adjustments)
 
         try:
-            return run_fix_recheck_loop(
+            updated, applied = run_fix_recheck_loop(
                 yaml_data,
                 _build_plan_once,
                 max_rounds=DEFAULT_MAX_FIX_RECHECK_ROUNDS,
                 errors=errors,
             )
+            _finalise_records()
+            return updated, applied
         except Exception as exc:
             if errors is None:
                 raise
@@ -1177,34 +1293,50 @@ def _plan_all_scientific_patches(
             errors.append(
                 rule_crash_result("patch application", "apply_patches", exc)
             )
+            _finalise_records()
             return thaw_copy(yaml_data), []
 
     # Fallback path preserving test monkeypatches on phase_b.adjust_* with rollback.
     updated_data = thaw_copy(yaml_data)
     adjustments: List[ScientificAdjustment] = []
-    for step_name, _planner, extra_args, needs_start in steps:
+    for step_name, step_rule_ids, _planner, extra_args, needs_start in steps:
+        primary_rid = step_rule_ids[0]
         if needs_start and not has_start:
+            for rid in step_rule_ids:
+                step_records.setdefault(
+                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                )
             continue
         adjust_func = globals()[step_name]
         if errors is None:
             updated_data, adj = adjust_func(updated_data, *extra_args)
             adjustments.extend(adj)
+            _record_completed_step(step_rule_ids, adj)
             continue
         snapshot = deepcopy(updated_data)
         try:
             updated_data, adj = adjust_func(updated_data, *extra_args)
         except Exception as exc:
             logger_supy.debug(
-                "Phase B adjustment %s failed", step_name, exc_info=True
+                "Phase B adjustment %s (%s) failed",
+                step_name,
+                primary_rid,
+                exc_info=True,
             )
             updated_data = snapshot
             errors.append(
-                rule_crash_result(
-                    f"adjustment '{adjust_func.__name__}'", adjust_func.__name__, exc
-                )
+                rule_crash_result(f"adjustment '{primary_rid}'", primary_rid, exc)
             )
+            for rid in step_rule_ids:
+                step_records[rid] = RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="incomplete",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
             continue
         adjustments.extend(adj)
+        _record_completed_step(step_rule_ids, adj)
+    _finalise_records()
     return (updated_data if apply_changes else None), adjustments
 
 
@@ -1213,6 +1345,7 @@ def run_scientific_adjustment_pipeline(
     start_date: Optional[str],
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
     updated_data, adjustments = _plan_all_scientific_patches(
@@ -1220,6 +1353,7 @@ def run_scientific_adjustment_pipeline(
         start_date,
         model_year,
         errors=errors,
+        records=records,
         apply_changes=True,
     )
     assert updated_data is not None
@@ -1231,6 +1365,7 @@ def collect_science_suggestions(
     start_date: Optional[str],
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
     _, adjustments = _plan_all_scientific_patches(
@@ -1238,6 +1373,7 @@ def collect_science_suggestions(
         start_date,
         model_year,
         errors=errors,
+        records=records,
         apply_changes=False,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
@@ -1916,6 +2052,7 @@ def run_science_check(
     # A crashing adjustment step is reported once (the apply path re-runs the
     # same steps, so only its own run collects errors).
     adjustment_errors: List[ValidationResult] = []
+    planner_records: List[RuleEvaluationRecord] = []
     if not critical_errors:
         if science_fixes == "apply":
             science_checked_data, adjustments = run_scientific_adjustment_pipeline(
@@ -1923,6 +2060,7 @@ def run_science_check(
                 start_date,
                 model_year,
                 errors=adjustment_errors,
+                records=planner_records,
             )
             if (
                 adjustments
@@ -1956,13 +2094,21 @@ def run_science_check(
                 critical_errors = [r for r in validation_results if r.status == "ERROR"]
         elif science_fixes == "suggest":
             suggestions = collect_science_suggestions(
-                uptodate_data, start_date, model_year, errors=adjustment_errors
+                uptodate_data,
+                start_date,
+                model_year,
+                errors=adjustment_errors,
+                records=planner_records,
             )
             science_checked_data = deepcopy(uptodate_data)
         else:
+            planner_records = _skipped_planner_records()
             science_checked_data = deepcopy(uptodate_data)
     else:
+        planner_records = _skipped_planner_records()
         science_checked_data = deepcopy(uptodate_data)
+    if planner_records:
+        eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
         critical_errors = [*critical_errors, *adjustment_errors]

@@ -958,6 +958,23 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
     }
 
 
+def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
+    """Return True when ``vertical_layers`` dimension/limit checks apply in Phase A.
+
+    Partial site-only mappings that omit ``model.physics`` altogether default to
+    active so standalone unit calls to :func:`validate_nlayer_dimensions` and
+    :func:`validate_nlayer_limit` keep checking their sites; full configs with
+    ``model.physics`` honour ``is_vertical_layers_active`` (gh#2363).
+    """
+    if not isinstance(user_data, dict):
+        return True
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict) or not physics:
+        return True
+    return _resolve_phase_a_physics_context(user_data)["vl_active"]
+
+
 def _site_land_cover_for_path(full_path: str, ctx: dict) -> dict | None:
     """Return the site's ``properties.land_cover`` dict for a ``sites[i]...`` path."""
     match = _SITE_INDEX_RE.match(full_path)
@@ -1868,6 +1885,10 @@ def validate_nlayer_dimensions(
     if not user_data or "sites" not in user_data:
         return user_data, dimension_errors
 
+    # gh#2363: skip inactive vertical_layers dimensions when neither EHC nor SPARTACUS is active.
+    if not _vertical_layers_active_in_phase_a(user_data):
+        return user_data, dimension_errors
+
     sites = user_data.get("sites", [])
     if not isinstance(sites, list):
         return user_data, dimension_errors
@@ -2096,6 +2117,10 @@ def validate_nlayer_limit(user_data: dict) -> list:
     """
     errors = []
     if not user_data or "sites" not in user_data:
+        return errors
+
+    # gh#2363: skip inactive vertical_layers nlayer limit checks when neither EHC nor SPARTACUS is active.
+    if not _vertical_layers_active_in_phase_a(user_data):
         return errors
 
     sites = user_data.get("sites", [])
@@ -3325,13 +3350,157 @@ def annotate_missing_parameters(
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
     )
+    vl_active = _vertical_layers_active_in_phase_a(user_data)
+    rule_evals = _build_phase_a_rule_evaluations(
+        vl_active=vl_active,
+        nlayer_limit_errors=nlayer_limit_errors,
+        dimension_errors=dimension_errors,
+        forcing_ran=(forcing == "on"),
+        forcing_errors=forcing_errors,
+        forcing_warnings=forcing_warnings,
+        schema_ran=True,
+        missing_params=missing_params,
+        extra_params=extra_params,
+        migration_errors=migration_errors,
+    )
     return PhaseReport(
         phase="A",
         issues=issues,
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
+        extra={"rule_evaluations": rule_evals},
     )
+
+
+def _build_phase_a_rule_evaluations(
+    *,
+    vl_active: bool = False,
+    nlayer_limit_errors=None,
+    dimension_errors=None,
+    dimension_error_exc: BaseException | None = None,
+    forcing_ran: bool = False,
+    forcing_errors=None,
+    forcing_warnings=None,
+    schema_ran: bool = False,
+    missing_params=None,
+    extra_params=None,
+    migration_errors=None,
+) -> list[dict]:
+    """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
+    from .phase_b_rules.rules_core import (  # ruff: ignore[import-outside-top-level]
+        RuleEvaluationRecord,
+        compute_rule_verdict,
+    )
+
+    records: list[RuleEvaluationRecord] = []
+
+    # 1. schema_completeness
+    if not schema_ran:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="schema_completeness",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        missing_list = list(missing_params or ())
+        extra_list = list(extra_params or ())
+        mig_list = list(migration_errors or ())
+        total_schema = len(missing_list) + len(extra_list) + len(mig_list)
+        has_blocking_schema = any(is_phys for _, _, is_phys in missing_list) or bool(
+            mig_list
+        )
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="schema_completeness",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(total_schema),
+                    fix="none",
+                    blocks=has_blocking_schema,
+                ),
+                blocks=has_blocking_schema,
+                issue_count=total_schema,
+            )
+        )
+
+    # 2. vertical_layer_dimensions
+    if dimension_error_exc is not None:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="incomplete",
+                verdict="incomplete",
+                blocks=True,
+                issue_count=1,
+                error=f"{type(dimension_error_exc).__name__}: {dimension_error_exc}",
+            )
+        )
+    elif not vl_active:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        vl_count = len(nlayer_limit_errors or ()) + len(dimension_errors or ())
+        vl_blocks = bool(vl_count)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=vl_blocks,
+                    fix="none",
+                    blocks=vl_blocks,
+                ),
+                blocks=vl_blocks,
+                issue_count=vl_count,
+            )
+        )
+
+    # 3. forcing_data
+    if not forcing_ran:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        f_errs = list(forcing_errors or ())
+        f_warns = list(forcing_warnings or ())
+        f_count = len(f_errs) + len(f_warns)
+        f_blocks = bool(f_errs)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(f_count),
+                    fix="none",
+                    blocks=f_blocks,
+                ),
+                blocks=f_blocks,
+                issue_count=f_count,
+            )
+        )
+
+    return [rec.to_dict() for rec in records]
 
 
 def _phase_a_failure_report(
@@ -3353,10 +3522,12 @@ def _phase_a_failure_report(
             code=code,
             message=message,
             category="PIPELINE",
+            verdict="needs_input",
         )],
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
+        extra={"rule_evaluations": _build_phase_a_rule_evaluations()},
     )
 
 
@@ -3404,6 +3575,8 @@ def _issues_from_phase_a_state(
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
+            verdict="needs_input" if is_physics else "notice",
+            rule_id="schema_completeness",
         ))
 
     for old_key, new_key in renamed_replacements or []:
@@ -3415,6 +3588,8 @@ def _issues_from_phase_a_state(
             yaml_path=str(new_key),
             category="STRUCTURE",
             applied_fix=True,
+            verdict="auto_fix",
+            rule_id="schema_completeness",
         ))
 
     for full_path in extra_params or []:
@@ -3425,6 +3600,8 @@ def _issues_from_phase_a_state(
             message=f"Parameter not in standard schema: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
+            verdict="notice",
+            rule_id="schema_completeness",
         ))
 
     for entry in dimension_errors or []:
@@ -3441,6 +3618,8 @@ def _issues_from_phase_a_state(
             message=message,
             yaml_path=str(path),
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="vertical_layer_dimensions",
         ))
 
     for entry in nlayer_limit_errors or []:
@@ -3452,6 +3631,8 @@ def _issues_from_phase_a_state(
             message=err_message,
             yaml_path=str(path),
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="vertical_layer_dimensions",
         ))
 
     for err_message in forcing_errors or []:
@@ -3461,6 +3642,8 @@ def _issues_from_phase_a_state(
             code="A.FORCING",
             message=str(err_message),
             category="FORCING",
+            verdict="needs_input",
+            rule_id="forcing_data",
         ))
 
     for err_message in migration_errors or []:
@@ -3471,6 +3654,8 @@ def _issues_from_phase_a_state(
             message=str(err_message),
             yaml_path="model.physics",
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="schema_completeness",
         ))
 
     for warning_message in forcing_warnings or []:
@@ -3481,6 +3666,8 @@ def _issues_from_phase_a_state(
             message=str(warning_message),
             yaml_path="model.control.forcing.file",
             category="FORCING",
+            verdict="notice",
+            rule_id="forcing_data",
         ))
 
     return issues

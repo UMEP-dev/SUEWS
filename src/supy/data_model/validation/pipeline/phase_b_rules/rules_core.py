@@ -295,6 +295,10 @@ def compute_config_verdict(
     rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]] = (),
     issues: Sequence[Any] = (),
     run_ready_checked: bool = False,
+    forcing_checked: bool = False,
+    period_checked: bool = False,
+    restart_checked: bool = False,
+    backend_checked: bool = False,
 ) -> ConfigVerdict:
     """Compute the whole-configuration Tree-2 verdict (#2348 Tree 2).
 
@@ -302,8 +306,10 @@ def compute_config_verdict(
     1. Parsing fails -> ``"cannot_run"``.
     2. Any rule failed to run to completion -> ``"incomplete"``.
     3. Any blocking issue remains -> ``"cannot_run"``.
-    4. Otherwise -> ``"run_ready"`` when forcing/period/restart/backend checks
-       also passed, else ``"config_runnable"``.
+    4. Otherwise -> ``"run_ready"`` only when explicit completion evidence is
+       present for all four runtime-readiness checks (forcing, period, restart,
+       and backend) or ``run_ready_checked=True`` is explicitly attested by the
+       execution runtime; otherwise ``"config_runnable"``.
     """
     if parse_failed:
         return "cannot_run"
@@ -328,7 +334,10 @@ def compute_config_verdict(
         if severity == "ERROR":
             return "cannot_run"
 
-    return "run_ready" if run_ready_checked else "config_runnable"
+    all_readiness_checked = run_ready_checked or (
+        forcing_checked and period_checked and restart_checked and backend_checked
+    )
+    return "run_ready" if all_readiness_checked else "config_runnable"
 
 
 def _field_paths_overlap(path_a: str, path_b: str) -> bool:

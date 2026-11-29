@@ -2836,3 +2836,228 @@ def test_dependency_and_recheck_graphs_match_wildcard_and_concrete_field_paths()
         "reader_paved_sfr",
         "reader_site0_paved_sfr",
     }
+
+
+def test_patch_conflict_detects_refvalue_wrapper_with_skip_keys_value() -> None:
+    """nullify_tree skip_keys=('value',) conflicts with set('x.value', ...) on RefValue wrappers."""
+    from supy.data_model.validation.pipeline.document import (  # ruff: ignore[import-outside-top-level]
+        ConfigDocument,
+    )
+
+    p_null = ConfigPatch("x", "nullify_tree", skip_keys=("value",))
+    p_set = ConfigPatch("x.value", "set", 9, default_wrapped=False)
+
+    # 1. RefValue wrapper {"value": 1}: nullify_tree_in_place unwraps before skip_keys -> conflict.
+    ref_target = {"x": {"value": 1}}
+    assert len(detect_patch_conflicts([p_null, p_set], target=ref_target)) == 1
+    out_ref_ab = (
+        ConfigDocument.from_dict(ref_target).apply_patches([p_null, p_set]).data
+    )
+    out_ref_ba = (
+        ConfigDocument.from_dict(ref_target).apply_patches([p_set, p_null]).data
+    )
+    assert out_ref_ab["x"]["value"] == 9
+    assert out_ref_ba["x"]["value"] is None
+
+    # 2. RefValue wrapper with ref metadata: value conflicts, while ref metadata does not.
+    target_with_ref = {"x": {"value": 1, "ref": {"desc": "orig"}}}
+    assert len(detect_patch_conflicts([p_null, p_set], target=target_with_ref)) == 1
+    p_null_skip_ref = ConfigPatch("x", "nullify_tree", skip_keys=("ref",))
+    p_set_ref = ConfigPatch("x.ref.desc", "set", "updated", default_wrapped=False)
+    assert (
+        detect_patch_conflicts([p_null_skip_ref, p_set_ref], target=target_with_ref)
+        == []
+    )
+
+    # 3. Nested mapping inside RefValue wrapper: nullify_tree unwraps before skip_keys -> conflict.
+    p_set_nested = ConfigPatch("x.value.a", "set", 9, default_wrapped=False)
+    assert (
+        len(
+            detect_patch_conflicts(
+                [p_null, p_set_nested], target={"x": {"value": {"a": 1}}}
+            )
+        )
+        == 1
+    )
+
+    # 4. Empty or ref-only mapping becomes a RefValue wrapper if 'value' is written -> conflict.
+    assert len(detect_patch_conflicts([p_null, p_set], target={"x": {}})) == 1
+    assert (
+        len(
+            detect_patch_conflicts(
+                [p_null, p_set], target={"x": {"ref": {"desc": "orig"}}}
+            )
+        )
+        == 1
+    )
+
+    # 5. Without target, conservatively flag skip_keys=('value',) vs set('x.value', ...).
+    assert len(detect_patch_conflicts([p_null, p_set])) == 1
+
+    # 6. Plain non-RefValue mapping (extra key 'other'): skip_keys=('value',) genuinely skips 'value'.
+    plain_target = {"x": {"value": 1, "other": 2}}
+    assert detect_patch_conflicts([p_null, p_set], target=plain_target) == []
+    out_ab = ConfigDocument.from_dict(plain_target).apply_patches([p_null, p_set]).data
+    out_ba = ConfigDocument.from_dict(plain_target).apply_patches([p_set, p_null]).data
+    assert out_ab == out_ba == {"x": {"value": 9, "other": None}}
+
+
+def test_dependency_graph_rejects_unknown_prerequisites_and_allows_valid_subset_parents(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Unknown/misspelt depends_on fails loudly while valid prerequisites outside a subset pass."""
+    bad_meta = RuleMetadata(
+        rule_id="bad_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+        depends_on=("missing_rule",),
+    )
+    with pytest.raises(ValueError, match=r"bad_rule.*missing_rule"):
+        build_rule_dependency_graph({"bad_rule": bad_meta})
+    with pytest.raises(ValueError, match=r"bad_rule.*missing_rule"):
+        resolve_rule_execution_order({"bad_rule": bad_meta})
+
+    # Transitive unknown prerequisite is caught even when filtering to the dependent rule.
+    dep_of_bad = RuleMetadata(
+        rule_id="downstream_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+        depends_on=("bad_rule",),
+    )
+    with pytest.raises(ValueError, match="missing_rule"):
+        build_rule_dependency_graph(
+            {"bad_rule": bad_meta, "downstream_rule": dep_of_bad},
+            rule_ids=["downstream_rule"],
+        )
+
+    # Valid prerequisite outside a filtered subset is accepted without emitting a dangling edge.
+    parent_meta = RuleMetadata(
+        rule_id="parent_rule",
+        phase="A",
+        blocking_class="invariant",
+        fix="none",
+    )
+    child_meta = RuleMetadata(
+        rule_id="child_rule",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+        depends_on=("parent_rule",),
+    )
+    sub_graph = build_rule_dependency_graph(
+        {"parent_rule": parent_meta, "child_rule": child_meta},
+        rule_ids=["child_rule"],
+    )
+    assert sub_graph == {"child_rule": ()}
+    assert resolve_rule_execution_order(
+        {"parent_rule": parent_meta, "child_rule": child_meta},
+        rule_ids=["child_rule"],
+    ) == ("child_rule",)
+
+    # Through the public validator entry point, a registered rule with an unknown prerequisite
+    # surfaces as blocking incomplete while valid built-in rules still execute.
+    executed: list[str] = []
+
+    def _never_run(_ctx: ValidationContext) -> list[ValidationResult]:
+        executed.append("ran")
+        return []
+
+    monkeypatch.setitem(RulesRegistry.rules, "bad_rule", _never_run)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "bad_rule", bad_meta)
+    monkeypatch.setitem(RulesRegistry.rules, "downstream_rule", _never_run)
+    monkeypatch.setitem(RulesRegistry.rule_metadata, "downstream_rule", dep_of_bad)
+
+    rep = validate_config(
+        _load_sample_dict(),
+        pipeline="B",
+        mode="public",
+        forcing="off",
+        science_fixes="off",
+    )
+    assert executed == []
+    assert not rep.is_valid
+    assert rep.has_incomplete is True
+    assert rep.verdict == "incomplete"
+    by_id = {item["rule_id"]: item for item in rep.rule_evaluations}
+    assert by_id["bad_rule"]["status"] == "incomplete"
+    assert by_id["bad_rule"]["blocks"] is True
+    assert "missing_rule" in (by_id["bad_rule"]["error"] or "")
+    assert by_id["downstream_rule"]["status"] == "incomplete"
+    assert by_id["downstream_rule"]["blocks"] is True
+    assert by_id["land_cover"]["status"] == "completed"
+
+
+def test_builtin_catalogue_footprints_overlap_indexed_wildcard_and_compact_site_paths() -> (
+    None
+):
+    """Built-in catalogue footprints use sites.* and overlap indexed, wildcard, and compact paths."""
+    catalogue = RulesRegistry.catalogue()
+    for rid, meta in catalogue.items():
+        for field_path in (*meta.reads, *meta.writes):
+            assert not field_path.startswith("sites.properties"), (rid, field_path)
+            assert not field_path.startswith("sites.initial_states"), (rid, field_path)
+
+    base_cat = dict(catalogue)
+    base_cat["custom_indexed_writer"] = RuleMetadata(
+        rule_id="custom_indexed_writer",
+        phase="B",
+        blocking_class="advisory",
+        fix="unique",
+        writes=("sites[0].properties.land_cover.paved.sfr",),
+    )
+    base_cat["custom_wildcard_writer"] = RuleMetadata(
+        rule_id="custom_wildcard_writer",
+        phase="B",
+        blocking_class="advisory",
+        fix="unique",
+        writes=("sites.*.properties.land_cover.paved.sfr",),
+    )
+    base_cat["custom_compact_writer"] = RuleMetadata(
+        rule_id="custom_compact_writer",
+        phase="B",
+        blocking_class="advisory",
+        fix="unique",
+        writes=("sites.properties.land_cover.paved.sfr",),
+    )
+    base_cat["custom_init_writer"] = RuleMetadata(
+        rule_id="custom_init_writer",
+        phase="B",
+        blocking_class="advisory",
+        fix="unique",
+        writes=("sites[0].initial_states.paved.state",),
+    )
+    base_cat["custom_site1_reader"] = RuleMetadata(
+        rule_id="custom_site1_reader",
+        phase="B",
+        blocking_class="invariant",
+        fix="none",
+        reads=("sites[1].properties.land_cover.paved.sfr",),
+    )
+
+    exec_graph = build_rule_dependency_graph(base_cat)
+    for writer_id in (
+        "custom_indexed_writer",
+        "custom_wildcard_writer",
+        "custom_compact_writer",
+    ):
+        assert writer_id in exec_graph["land_cover"]
+        assert writer_id in exec_graph["land_cover_sum_kernel"]
+    assert "custom_init_writer" in exec_graph["veg_albedo"]
+    # Distinct concrete site indices do not spuriously overlap.
+    assert "custom_indexed_writer" not in exec_graph["custom_site1_reader"]
+    assert "custom_wildcard_writer" in exec_graph["custom_site1_reader"]
+    assert "custom_compact_writer" in exec_graph["custom_site1_reader"]
+
+    recheck_graph = build_recheck_dependency_graph(base_cat)
+    for writer_id in (
+        "custom_indexed_writer",
+        "custom_wildcard_writer",
+        "custom_compact_writer",
+    ):
+        assert "land_cover" in recheck_graph[writer_id]
+        assert "land_cover_sum_kernel" in recheck_graph[writer_id]
+    assert "veg_albedo" in recheck_graph["custom_init_writer"]
+    assert "vertical_layer_dimensions" in recheck_graph["custom_init_writer"]
+    assert "custom_site1_reader" not in recheck_graph["custom_indexed_writer"]

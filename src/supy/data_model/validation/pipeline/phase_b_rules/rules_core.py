@@ -427,8 +427,24 @@ def compute_config_verdict(
     return "run_ready" if all_readiness_checked else "config_runnable"
 
 
+_COMPACT_SITE_ENTRY_FIELDS: frozenset[str] = frozenset({
+    "properties",
+    "initial_states",
+    "name",
+    "gridiv",
+})
+
+
 def _split_field_path_segments(path: str) -> tuple[str, ...]:
-    """Split a dotted/bracketed schema field pattern into non-empty segments."""
+    """Split a dotted/bracketed schema field pattern into non-empty segments.
+
+    Compact site-entry paths that omit the site-index wildcard (for example
+    ``sites.properties.land_cover`` or ``sites.initial_states``) are normalised
+    to include the ``*`` site wildcard (``sites.*.properties.land_cover``) so
+    they align consistently with indexed (``sites[0].properties.*``) and
+    explicit-wildcard (``sites.*.properties.*`` / ``sites[*].properties.*``)
+    footprints.
+    """
     cleaned = path.strip().strip(".")
     if not cleaned:
         return ()
@@ -455,6 +471,12 @@ def _split_field_path_segments(path: str) -> tuple[str, ...]:
             if inner:
                 segments.append(inner)
             idx = close_pos + 1
+    if (
+        len(segments) >= 2
+        and segments[0] == "sites"
+        and segments[1] in _COMPACT_SITE_ENTRY_FIELDS
+    ):
+        segments.insert(1, "*")
     return tuple(segments)
 
 
@@ -462,8 +484,9 @@ def _field_paths_overlap(path_a: str, path_b: str) -> bool:
     """Return True when two dotted schema field patterns overlap (segment- and wildcard-aware).
 
     Supports exact segments, single-segment ``*`` wildcards (including ``[*]``
-    bracket wildcards), multi-segment ``**`` wildcards, and ancestor/descendant
-    prefix containment.
+    bracket wildcards), multi-segment ``**`` wildcards, compact ``sites.*``
+    aliases (e.g. ``sites.properties.*``), and ancestor/descendant prefix
+    containment.
     """
     segs_a = _split_field_path_segments(path_a)
     segs_b = _split_field_path_segments(path_b)
@@ -495,6 +518,36 @@ def _field_paths_overlap(path_a: str, path_b: str) -> bool:
     return _match(0, 0)
 
 
+def _find_unknown_prerequisite_error(
+    catalogue: Mapping[str, RuleMetadata],
+    root_rid: str,
+) -> ValueError | None:
+    """Return a ``ValueError`` if *root_rid* (or any reachable prerequisite) references an unknown rule."""
+    visited: set[str] = set()
+    stack: list[str] = [root_rid]
+    while stack:
+        rid = stack.pop()
+        if rid in visited or rid not in catalogue:
+            continue
+        visited.add(rid)
+        unknown = [dep for dep in catalogue[rid].depends_on if dep not in catalogue]
+        if unknown:
+            unknown_str = ", ".join(repr(dep) for dep in unknown)
+            if rid == root_rid:
+                return ValueError(
+                    f"Rule {rid!r} declares unknown prerequisite(s) not in "
+                    f"catalogue: {unknown_str}"
+                )
+            return ValueError(
+                f"Rule {root_rid!r} depends on {rid!r}, which declares unknown "
+                f"prerequisite(s) not in catalogue: {unknown_str}"
+            )
+        for dep in catalogue[rid].depends_on:
+            if dep not in visited:
+                stack.append(dep)
+    return None
+
+
 def build_rule_dependency_graph(
     catalogue: Mapping[str, RuleMetadata],
     rule_ids: Sequence[str] | None = None,
@@ -507,6 +560,12 @@ def build_rule_dependency_graph(
       an explicit prerequisite (direct or transitive ``depends_on`` ancestor) of
       ``A`` (those reverse edges belong to post-fix rechecking, see
       :func:`build_recheck_dependency_graph`).
+
+    Raises
+    ------
+    ValueError
+        If any selected rule (or any of its transitive ``depends_on``
+        prerequisites) references a rule ID absent from *catalogue*.
     """
     selected = (
         [rid for rid in rule_ids if rid in catalogue]
@@ -515,8 +574,15 @@ def build_rule_dependency_graph(
     )
     selected_set = set(selected)
 
-    # Precompute transitive explicit depends_on ancestors so post-fix recheck
-    # feedback edges never form cycles with execution dependencies.
+    for rid in selected:
+        err = _find_unknown_prerequisite_error(catalogue, rid)
+        if err is not None:
+            raise err
+
+    # Precompute transitive explicit depends_on ancestors across the full
+    # catalogue so post-fix recheck feedback edges never form cycles with
+    # execution dependencies (even when an intermediate rule is outside
+    # selected_set).
     explicit_ancestors: dict[str, set[str]] = {}
 
     def _ancestors_of(rid: str) -> set[str]:
@@ -526,7 +592,7 @@ def build_rule_dependency_graph(
         stack = [
             dep
             for dep in catalogue[rid].depends_on
-            if dep in selected_set and dep != rid
+            if dep in catalogue and dep != rid
         ]
         while stack:
             cur = stack.pop()
@@ -536,7 +602,7 @@ def build_rule_dependency_graph(
             stack.extend(
                 dep
                 for dep in catalogue[cur].depends_on
-                if dep in selected_set and dep != cur and dep not in visited
+                if dep in catalogue and dep != cur and dep not in visited
             )
         explicit_ancestors[rid] = visited
         return visited
@@ -634,22 +700,41 @@ def build_recheck_dependency_graph(
 def resolve_rule_execution_order(
     catalogue: Mapping[str, RuleMetadata],
     preferred_order: Sequence[str] | None = None,
+    *,
+    rule_ids: Sequence[str] | None = None,
 ) -> tuple[str, ...]:
     """Topologically sort rules respecting dependency edges and *preferred_order* tie-breaks.
+
+    Parameters
+    ----------
+    catalogue : Mapping[str, RuleMetadata]
+        Full rule catalogue used to validate ``depends_on`` references and
+        derive execution edges.
+    preferred_order : Sequence[str], optional
+        Tie-breaking order for independent rules.
+    rule_ids : Sequence[str], optional
+        Optional subset of rule IDs from *catalogue* to order while validating
+        prerequisites against the full *catalogue*.
 
     Raises
     ------
     ValueError
-        If the dependency graph contains a cycle.
+        If any rule declares an unknown prerequisite or the dependency graph
+        contains a cycle.
     """
+    allowed = (
+        {rid for rid in rule_ids if rid in catalogue}
+        if rule_ids is not None
+        else set(catalogue)
+    )
     ordered_ids: list[str] = []
     seen: set[str] = set()
     for rid in preferred_order or ():
-        if rid in catalogue and rid not in seen:
+        if rid in allowed and rid not in seen:
             ordered_ids.append(rid)
             seen.add(rid)
-    for rid in catalogue:
-        if rid not in seen:
+    for rid in (rule_ids if rule_ids is not None else catalogue):
+        if rid in allowed and rid not in seen:
             ordered_ids.append(rid)
             seen.add(rid)
 
@@ -730,7 +815,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="STRUCTURE",
         blocking_class="invariant",
         fix="none",
-        reads=("model.physics", "sites.properties.vertical_layers", "sites.initial_states"),
+        reads=("model.physics", "sites.*.properties.vertical_layers", "sites.*.initial_states"),
         when_description="vertical_layers active (EHC or SPARTACUS)",
         level="config_runnable",
     ),
@@ -770,7 +855,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         category="LAND_COVER",
         blocking_class="invariant",
         fix="none",
-        reads=("sites.properties.land_cover",),
+        reads=("sites.*.properties.land_cover",),
         when_description="always",
         level="config_runnable",
     ),
@@ -783,8 +868,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=False,
-        reads=("sites.properties.land_cover",),
-        writes=("sites.properties.land_cover",),
+        reads=("sites.*.properties.land_cover",),
+        writes=("sites.*.properties.land_cover",),
         depends_on=("land_cover",),
         when_description="land-cover sum drift within 1e-4",
         level="config_runnable",
@@ -797,8 +882,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("model.control.start_time", "sites.properties.lat", "sites.properties.lng", "sites.initial_states"),
-        writes=("sites.initial_states", "sites.properties.stebbs"),
+        reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.lng", "sites.*.initial_states"),
+        writes=("sites.*.initial_states", "sites.*.properties.stebbs"),
         depends_on=("geographic",),
         when_description="start_date and site coordinates available",
         level="config_runnable",
@@ -811,8 +896,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("model.control.start_time", "sites.properties.lat", "sites.properties.land_cover", "sites.initial_states"),
-        writes=("sites.initial_states",),
+        reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.land_cover", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
         depends_on=("geographic", "land_cover"),
         when_description="start_date and site latitude available",
         level="config_runnable",
@@ -825,8 +910,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("sites.properties.land_cover", "sites.initial_states"),
-        writes=("sites.initial_states",),
+        reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
         depends_on=("land_cover",),
         when_description="active non-water surfaces with missing or over-capacity soilstore",
         level="config_runnable",
@@ -839,8 +924,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="multiple",
         physics=True,
         destructive=False,
-        reads=("model.control.start_time", "sites.initial_states"),
-        writes=("sites.initial_states",),
+        reads=("model.control.start_time", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
         depends_on=("geographic",),
         when_description="warm/cold start initial-state alignment",
         level="config_runnable",
@@ -853,8 +938,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("sites.properties.lat", "sites.properties.lng", "sites.properties.timezone", "sites.properties.anthropogenic_emissions"),
-        writes=("sites.properties.timezone", "sites.properties.anthropogenic_emissions"),
+        reads=("sites.*.properties.lat", "sites.*.properties.lng", "sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
+        writes=("sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
         depends_on=("geographic",),
         when_description="missing timezone or half-specified DST (never overwrites full DST pair)",
         level="config_runnable",
@@ -867,8 +952,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("model.physics.stebbs", "sites.properties.building_archetype"),
-        writes=("sites.properties.building_archetype",),
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        writes=("sites.*.properties.building_archetype",),
         depends_on=("rcmethod",),
         when=_when_stebbs_active,
         when_description="STEBBS active and capacitance == 0",
@@ -882,8 +967,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics", "sites.properties"),
-        writes=("sites.properties.stebbs", "sites.properties.building_archetype", "sites.properties.anthropogenic_emissions.co2", "sites.properties.land_cover"),
+        reads=("model.physics", "sites.*.properties"),
+        writes=("sites.*.properties.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.anthropogenic_emissions.co2", "sites.*.properties.land_cover"),
         depends_on=("option_dependencies",),
         when_description="disabled STEBBS or CO2 options with populated unused blocks",
         level="config_runnable",
@@ -896,8 +981,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics.stebbs", "sites.properties.building_archetype"),
-        writes=("sites.properties.building_archetype",),
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        writes=("sites.*.properties.building_archetype",),
         depends_on=("setpoint",),
         when=_when_stebbs_active,
         when_description="STEBBS active with unused setpoint scalars or profiles",
@@ -911,8 +996,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=False,
         destructive=True,
-        reads=("model.physics.stebbs", "sites.properties.building_archetype", "sites.properties.stebbs"),
-        writes=("sites.properties.building_archetype", "sites.properties.stebbs"),
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
+        writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
         depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
         when=_when_stebbs_default,
         when_description="STEBBS default mode with WWR == 0 or WWR == 1",
@@ -1140,11 +1225,11 @@ class RulesRegistry:
 
             rule_order = DEFAULT_RULE_ORDER
 
-        selected_meta = {
-            rid: self.get_metadata(rid) for rid in self.rules
-        }
+        full_catalogue = self.catalogue()
         topo_order = resolve_rule_execution_order(
-            selected_meta, preferred_order=rule_order
+            full_catalogue,
+            preferred_order=rule_order,
+            rule_ids=tuple(self.rules),
         )
 
         for rule_id in topo_order:
@@ -1242,24 +1327,35 @@ class RulesRegistry:
             from . import DEFAULT_RULE_ORDER
 
             rule_order = DEFAULT_RULE_ORDER
-        selected_meta = {rid: self.get_metadata(rid) for rid in self.rules}
-        cyclic_rule_ids: list[str] = []
-        cycle_exc: ValueError | None = None
+        full_catalogue = self.catalogue()
+        unresolved_rule_errors: list[tuple[str, ValueError]] = []
         try:
             ordered_items = list(self.ordered_rule_items())
         except ValueError as exc:
-            # Surface any dependency-graph cycle as blocking incomplete evaluations
-            # for the unresolved rules rather than silently running them out of order.
-            cycle_exc = exc
-            graph = build_rule_dependency_graph(selected_meta)
+            # Surface any unknown prerequisite or dependency-graph cycle as
+            # blocking incomplete evaluations for the affected rules rather
+            # than silently running them out of order or crashing unrelated rules.
+            pref_rank = {rid: idx for idx, rid in enumerate(rule_order)}
+
+            def _rank(rid: str) -> tuple[int, str]:
+                return (pref_rank.get(rid, len(pref_rank)), rid)
+
+            unknown_errors: dict[str, ValueError] = {}
+            valid_rule_ids: list[str] = []
+            for rid in self.rules:
+                err = _find_unknown_prerequisite_error(full_catalogue, rid)
+                if err is not None:
+                    unknown_errors[rid] = err
+                else:
+                    valid_rule_ids.append(rid)
+
+            graph = build_rule_dependency_graph(full_catalogue, valid_rule_ids)
             in_deg = {rid: len(deps) for rid, deps in graph.items()}
             dependents: dict[str, list[str]] = {rid: [] for rid in graph}
             for rid, deps in graph.items():
                 for dep in deps:
                     dependents[dep].append(rid)
-            pref_rank = {rid: idx for idx, rid in enumerate(rule_order)}
-            rank = lambda rid: (pref_rank.get(rid, len(pref_rank)), rid)
-            ready = sorted((rid for rid, deg in in_deg.items() if deg == 0), key=rank)
+            ready = sorted((rid for rid, deg in in_deg.items() if deg == 0), key=_rank)
             acyclic_ids: list[str] = []
             while ready:
                 cur = ready.pop(0)
@@ -1268,10 +1364,21 @@ class RulesRegistry:
                     in_deg[nxt] -= 1
                     if in_deg[nxt] == 0:
                         ready.append(nxt)
-                        ready.sort(key=rank)
+                        ready.sort(key=_rank)
             cyclic_rule_ids = sorted(
-                (rid for rid in graph if rid not in set(acyclic_ids)), key=rank
+                (rid for rid in graph if rid not in set(acyclic_ids)), key=_rank
             )
+            if cyclic_rule_ids:
+                cycle_exc = ValueError(
+                    "Rule dependency graph contains a cycle involving: "
+                    + ", ".join(sorted(cyclic_rule_ids))
+                )
+            else:
+                cycle_exc = exc
+            for rid in sorted(unknown_errors, key=_rank):
+                unresolved_rule_errors.append((rid, unknown_errors[rid]))
+            for rid in cyclic_rule_ids:
+                unresolved_rule_errors.append((rid, cycle_exc))
             ordered_items = [
                 (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
             ]
@@ -1394,20 +1501,19 @@ class RulesRegistry:
                 )
             )
 
-        if cycle_exc is not None:
-            for rid in cyclic_rule_ids:
-                crash = rule_crash_result(f"rule '{rid}'", rid, cycle_exc)
-                validation_results.append(crash)
-                evaluation_records.append(
-                    RuleEvaluationRecord(
-                        rule_id=rid,
-                        status="incomplete",
-                        verdict="incomplete",
-                        blocks=True,
-                        issue_count=1,
-                        error=f"{type(cycle_exc).__name__}: {cycle_exc}",
-                    )
+        for rid, graph_exc in unresolved_rule_errors:
+            crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)
+            validation_results.append(crash)
+            evaluation_records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="incomplete",
+                    verdict="incomplete",
+                    blocks=True,
+                    issue_count=1,
+                    error=f"{type(graph_exc).__name__}: {graph_exc}",
                 )
+            )
 
         self.last_evaluations = evaluation_records
         return validation_results, evaluation_records

@@ -64,6 +64,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(valid_dir.rglob("*")) == before_valid
     assert valid_env["status"] == "success", valid_env
     assert valid_env["data"]["is_valid"] is True
+    assert valid_env["data"]["verdict"] == "config_runnable"
     assert valid_env["errors"] == []
     assert valid_env["meta"]["schema_version"]
     assert "--dry-run" in valid_env["meta"]["command"]
@@ -81,6 +82,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(struct_dir.rglob("*")) == before_struct
     assert struct_env["status"] == "error", struct_env
     assert struct_env["data"]["is_valid"] is False
+    assert struct_env["data"]["verdict"] == "cannot_run"
     assert struct_env["errors"]
     assert any(
         "nlayer" in str(err.get("message", "")).lower()
@@ -102,6 +104,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(science_dir.rglob("*")) == before_science
     assert science_env["status"] == "error", science_env
     assert science_env["data"]["is_valid"] is False
+    assert science_env["data"]["verdict"] == "cannot_run"
     assert science_env["errors"]
     assert any(
         "fraction" in str(err.get("message", "")).lower()
@@ -122,6 +125,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(public_dir.rglob("*")) == before_public
     assert public_env["status"] == "error", public_env
     assert public_env["data"]["is_valid"] is False
+    assert public_env["data"]["verdict"] == "cannot_run"
     assert public_env["errors"]
     assert any(
         "stebbs" in str(err.get("message", "")).lower() for err in public_env["errors"]
@@ -162,3 +166,30 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert set(irr_dir.rglob("*")) == before_irr
     assert irr_env["status"] in {"success", "warning"}, irr_env
     assert irr_env["data"]["is_valid"] is True
+
+
+@_require_installed_cli
+def test_real_cli_validate_config_rejects_omitted_drainage_block_under_default_forcing(
+    tmp_path: Path,
+) -> None:
+    """Default MCP validate_config (forcing='off') rejects an omitted active drainage block."""
+    from suews_mcp.tools import validate_config  # noqa: PLC0415
+
+    drain_dir = tmp_path / "omit_drain_mcp"
+    drain_dir.mkdir()
+    drain_data = _load_sample_config_dict()
+    drain_data["sites"][0]["properties"]["land_cover"]["paved"].pop(
+        "storage_drain_params", None
+    )
+    drain_cfg = _write_config(drain_dir / "omit_drain.yml", drain_data)
+    before_drain = set(drain_dir.rglob("*"))
+
+    drain_env = validate_config(str(drain_cfg), project_root=str(drain_dir))
+    assert set(drain_dir.rglob("*")) == before_drain
+    assert drain_env["status"] == "error", drain_env
+    assert drain_env["data"]["is_valid"] is False
+    assert drain_env["data"]["verdict"] == "cannot_run"
+    assert any(
+        "storage_drain_params" in str(err.get("message", ""))
+        for err in drain_env["errors"]
+    ), drain_env["errors"]

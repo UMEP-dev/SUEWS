@@ -188,10 +188,10 @@ pub use sim::{
 pub use sim::{
     run_from_config_str_and_forcing, run_from_config_str_and_forcing_into,
     run_from_config_str_and_forcing_with_state, run_from_config_str_and_forcing_with_state_into,
-    run_simulation, run_simulation_into, KernelWarning, KernelWarnings, OutputBuffers,
-    OutputMatrix, SimulationInput, SimulationOutput, SimulationResult, SiteScalars,
-    KERNEL_WARNING_MAX, KERNEL_WARNING_TEXT_LEN, OUTPUT_ALL_COLS, OUTPUT_DATA_COLS,
-    OUTPUT_DATETIME_COLS, OUTPUT_GROUP_LAYOUT, OUTPUT_SUEWS_COLS,
+    run_simulation, run_simulation_into, validate_checkpoint_for_config, KernelWarning,
+    KernelWarnings, OutputBuffers, OutputMatrix, SimulationInput, SimulationOutput,
+    SimulationResult, SiteScalars, KERNEL_WARNING_MAX, KERNEL_WARNING_TEXT_LEN, OUTPUT_ALL_COLS,
+    OUTPUT_DATA_COLS, OUTPUT_DATETIME_COLS, OUTPUT_GROUP_LAYOUT, OUTPUT_SUEWS_COLS,
 };
 pub use snow::*;
 pub use snow_prm::*;
@@ -4325,6 +4325,14 @@ mod python_bindings {
         ))
     }
 
+    /// Validate a checkpoint JSON envelope against a single-grid configuration
+    /// without stepping the kernel (decoder, timestep, DyOHM, EHC, and STEBBS checks).
+    #[cfg(feature = "physics")]
+    #[pyfunction(name = "validate_checkpoint_preflight")]
+    fn validate_checkpoint_preflight_py(config_yaml: &str, state_json: &str) -> PyResult<()> {
+        validate_checkpoint_for_config(config_yaml, state_json).map_err(map_bridge_error)
+    }
+
     /// Continue a single-grid simulation from a schema-version-4 checkpoint
     /// JSON envelope, returning `(output_bytes, checkpoint_json, actual_len, warnings)`.
     #[cfg(feature = "physics")]
@@ -6041,6 +6049,8 @@ mod python_bindings {
         m.add_function(wrap_pyfunction!(run_suews_py, m)?)?;
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(run_suews_with_state_py, m)?)?;
+        #[cfg(feature = "physics")]
+        m.add_function(wrap_pyfunction!(validate_checkpoint_preflight_py, m)?)?;
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(run_suews_multi_py, m)?)?;
         #[cfg(feature = "physics")]

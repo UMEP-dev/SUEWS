@@ -301,6 +301,39 @@ _MANDATORY_COMPLETED_CONFIG_RULES: frozenset[str] = frozenset({
 _MANDATORY_ACCOUNTED_CONFIG_RULES: frozenset[str] = frozenset({
     "vertical_layer_dimensions",
 })
+_REQUIRED_RUN_READY_RULES: frozenset[str] = frozenset({
+    "forcing_data",
+    "run_period",
+    "restart_readiness",
+    "backend_readiness",
+})
+
+
+def _has_full_run_ready_evidence(
+    rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
+) -> bool:
+    """Return True when all four ``run_ready`` checks completed without blocking."""
+    completed_clean: set[str] = set()
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            rid = record.rule_id
+            status = record.status
+            blocks = record.blocks
+            verdict = record.verdict
+        else:
+            rid = record.get("rule_id")
+            status = record.get("status")
+            blocks = bool(record.get("blocks", False))
+            verdict = record.get("verdict")
+        if (
+            isinstance(rid, str)
+            and rid in _REQUIRED_RUN_READY_RULES
+            and status == "completed"
+            and not blocks
+            and verdict != "needs_input"
+        ):
+            completed_clean.add(rid)
+    return _REQUIRED_RUN_READY_RULES.issubset(completed_clean)
 
 
 def _snapshot_required_config_rules() -> tuple[frozenset[str], frozenset[str]]:
@@ -435,8 +468,10 @@ def compute_config_verdict(
     if not config_complete:
         return "partial"
 
-    all_readiness_checked = run_ready_checked or (
-        forcing_checked and period_checked and restart_checked and backend_checked
+    all_readiness_checked = (
+        run_ready_checked
+        or (forcing_checked and period_checked and restart_checked and backend_checked)
+        or _has_full_run_ready_evidence(rule_evaluations)
     )
     return "run_ready" if all_readiness_checked else "config_runnable"
 
@@ -843,6 +878,41 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         when_description="forcing validation enabled",
         level="run_ready",
     ),
+    "run_period": RuleMetadata(
+        rule_id="run_period",
+        phase="A",
+        category="FORCING",
+        blocking_class="invariant",
+        fix="none",
+        reads=(
+            "model.control.forcing",
+            "model.control.start_time",
+            "model.control.end_time",
+            "model.control.tstep",
+        ),
+        when_description="forcing validation enabled",
+        level="run_ready",
+    ),
+    "restart_readiness": RuleMetadata(
+        rule_id="restart_readiness",
+        phase="C",
+        category="RUNTIME",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.control.output", "sites.*.initial_states"),
+        when_description="run-ready evaluation enabled",
+        level="run_ready",
+    ),
+    "backend_readiness": RuleMetadata(
+        rule_id="backend_readiness",
+        phase="C",
+        category="RUNTIME",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.physics",),
+        when_description="run-ready evaluation enabled",
+        level="run_ready",
+    ),
     "pydantic_model": RuleMetadata(
         rule_id="pydantic_model",
         phase="C",
@@ -896,7 +966,14 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         fix="unique",
         physics=True,
         destructive=False,
-        reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.lng", "sites.*.initial_states"),
+        reads=(
+            "model.control.start_time",
+            "model.physics.stebbs",
+            "sites.*.properties.lat",
+            "sites.*.properties.lng",
+            "sites.*.properties.stebbs",
+            "sites.*.initial_states",
+        ),
         writes=("sites.*.initial_states", "sites.*.properties.stebbs"),
         depends_on=("geographic",),
         when_description="start_date and site coordinates available",

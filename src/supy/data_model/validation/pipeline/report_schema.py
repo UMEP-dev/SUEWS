@@ -275,6 +275,23 @@ class ValidationReport:
         )
 
     @property
+    def is_config_runnable(self) -> bool:
+        """Return True when the configuration reached ``config_runnable`` or ``run_ready``."""
+        return self.verdict in {"config_runnable", "run_ready"}
+
+    @property
+    def is_run_ready(self) -> bool:
+        """Return True when config and all four runtime readiness checks passed."""
+        return self.verdict == "run_ready"
+
+    @property
+    def readiness(self):
+        """Structured two-level readiness summary (:class:`~supy.data_model.validation.readiness.ReadinessSummary`)."""
+        from ..readiness import summarise_readiness  # noqa: PLC0415
+
+        return summarise_readiness(self)
+
+    @property
     def overall_status(self) -> str:
         if any(p.has_errors for p in self.phases):
             return "FAILED"
@@ -337,7 +354,7 @@ class ValidationReport:
         from .renderers import render_text_report
 
         return render_text_report(
-            self.phases,
+            self,
             mode=self._render_mode if mode is None else mode,
             science_fixes=(
                 self._render_science_fixes if science_fixes is None else science_fixes

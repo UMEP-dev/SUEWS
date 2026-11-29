@@ -57,7 +57,7 @@ from .data_model.core import SUEWSConfig
 from .data_model.core.model import OutputControl, check_stream_chunk
 
 # Import new OOP classes
-from .suews_checkpoint import SUEWSCheckpoint
+from .suews_checkpoint import SUEWSCheckpoint, validate_checkpoint_continuity
 from .suews_forcing import SUEWSForcing
 from .suews_output import (
     SUEWSOutput,
@@ -650,13 +650,21 @@ class SUEWSSimulation:
                     else:
                         forcing_value = forcing_file_obj
 
-                    # Skip default placeholder value
-                    if forcing_value and forcing_value != "forcing.txt":
+                    if forcing_value:
                         # Resolve paths relative to config file if needed
-                        if self._config_path:
-                            forcing_value = self._resolve_forcing_paths(forcing_value)
-
-                        self.update_forcing(forcing_value, units=units)
+                        resolved_forcing = (
+                            self._resolve_forcing_paths(forcing_value)
+                            if self._config_path
+                            else forcing_value
+                        )
+                        # Skip default placeholder "forcing.txt" only when no such file exists on disk
+                        is_missing_default = (
+                            forcing_value == "forcing.txt"
+                            and isinstance(resolved_forcing, str)
+                            and not Path(resolved_forcing).exists()
+                        )
+                        if not is_missing_default:
+                            self.update_forcing(resolved_forcing, units=units)
 
         except Exception as e:
             if units is not None:
@@ -807,6 +815,47 @@ class SUEWSSimulation:
             return read_forcing(
                 str(forcing_path), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
             )
+
+    def check_readiness(
+        self,
+        *,
+        start_date=None,
+        end_date=None,
+        clip_to_forcing: bool = False,
+        mode: str = "dev",
+    ):
+        """Assess unified two-level readiness (``config_runnable`` vs ``run_ready``).
+
+        Runs the shared configuration validator together with live engine
+        contracts, forcing validation, run-period coverage, restart/checkpoint
+        continuity, and Rust backend checks.
+
+        Parameters
+        ----------
+        start_date, end_date : str, date, or Timestamp, optional
+            Run period overrides matching :meth:`run`.
+        clip_to_forcing : bool, default False
+            Match :meth:`run`'s forcing-period clipping behaviour.
+        mode : str, default "dev"
+            Validation policy profile (``"dev"`` or ``"public"``).
+
+        Returns
+        -------
+        ValidationReport
+            Structured report whose ``verdict`` is ``"run_ready"`` when config
+            and all four runtime checks pass, ``"config_runnable"`` when the
+            config is valid without forcing attached, or ``"cannot_run"`` /
+            ``"incomplete"`` when a blocking issue is found.
+        """
+        from .data_model.validation.readiness import assess_simulation_readiness
+
+        return assess_simulation_readiness(
+            self,
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+            mode=mode,
+        )
 
     def run(
         self,
@@ -976,19 +1025,7 @@ class SUEWSSimulation:
         if self._config is None:
             # Backward-compatible path: allow runs initialised from df_state
             # (legacy functional workflows and continuation tests).
-            try:
-                self._config = SUEWSConfig.from_df_state(self._df_state_init)
-            except Exception:
-                # Some legacy state CSVs carry an extra unnamed index level
-                # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
-                df_state_for_cfg = self._df_state_init.copy()
-                if isinstance(df_state_for_cfg.index, pd.MultiIndex):
-                    if "grid" in df_state_for_cfg.index.names:
-                        grid_vals = df_state_for_cfg.index.get_level_values("grid")
-                    else:
-                        grid_vals = df_state_for_cfg.index.get_level_values(0)
-                    df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
-                self._config = SUEWSConfig.from_df_state(df_state_for_cfg)
+            self._config = self._reconstruct_config_from_state(self._df_state_init)
 
         self._config.validate_for_engine()
 
@@ -1471,6 +1508,24 @@ class SUEWSSimulation:
         )
         return checkpoint.to_file(path)
 
+    @staticmethod
+    def _reconstruct_config_from_state(df_state: pd.DataFrame) -> SUEWSConfig:
+        """Reconstruct ``SUEWSConfig`` from ``df_state``, normalising legacy MultiIndex."""
+        try:
+            return SUEWSConfig.from_df_state(df_state)
+        except Exception:
+            if not isinstance(df_state.index, pd.MultiIndex):
+                raise
+            # Some legacy state CSVs carry an extra unnamed index level
+            # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
+            df_state_for_cfg = df_state.copy()
+            if "grid" in df_state_for_cfg.index.names:
+                grid_vals = df_state_for_cfg.index.get_level_values("grid")
+            else:
+                grid_vals = df_state_for_cfg.index.get_level_values(0)
+            df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
+            return SUEWSConfig.from_df_state(df_state_for_cfg)
+
     def _stream_chunk(self) -> int | None:
         """Return ``model.control.output.stream_chunk``, or ``None`` when unset."""
         output_control = getattr(
@@ -1934,47 +1989,13 @@ class SUEWSSimulation:
             # check_forcing reports a non-datetime index with its own message.
             return
 
-        checkpoint = self._checkpoint
-        if checkpoint.last_timestamp is None:
-            raise ValueError(
-                "Checkpoint has no last_timestamp metadata, so the continuation "
-                "forcing cannot be checked for continuity. Use a checkpoint "
-                "produced by SUEWSSimulation.run() or save(), or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to skip the check."
-            )
-
         tstep_val = self._config.model.control.tstep
         tstep = int(tstep_val.value if hasattr(tstep_val, "value") else tstep_val)
-        last = pd.Timestamp(checkpoint.last_timestamp)
-        first = df_forcing.index[0]
-        if (last.tzinfo is None) != (first.tzinfo is None):
-            raise ValueError(
-                f"Checkpoint last_timestamp {last} and continuation forcing "
-                f"start {first} differ in timezone awareness; supply forcing "
-                "on the same clock as the checkpointed run."
-            )
-
-        expected = last + pd.Timedelta(seconds=tstep)
-        if first == expected:
-            return
-        remedy = (
-            f"Expected the first forcing timestamp to be {expected} "
-            f"(checkpoint last_timestamp {last} + tstep {tstep} s)."
-        )
-        if first <= last:
-            raise ValueError(
-                f"Continuation forcing starts at {first}, which overlaps the "
-                f"checkpointed period ending at {last}. {remedy} Call reset() "
-                "to run from the initial state again, or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to deliberately re-run a period from the checkpointed state."
-            )
-        raise ValueError(
-            f"Continuation forcing starts at {first}, leaving a gap after the "
-            f"checkpointed period ending at {last}. {remedy} Supply forcing "
-            f"that starts at {expected}, or pass check_continuity=False to "
-            "from_checkpoint()/continue_from() to skip the check."
+        validate_checkpoint_continuity(
+            self._checkpoint,
+            df_forcing.index[0],
+            tstep,
+            check_continuity=self._check_continuity,
         )
 
     @classmethod

@@ -36,6 +36,8 @@ from .core.yaml_helpers import get_stebbsmethod_value
 from .pipeline import phase_a, phase_b, phase_c
 from .pipeline.document import thaw_copy
 from .pipeline.orchestrator import VALID_PIPELINES, run_pipeline
+from .pipeline.renderers import warn_legacy_phase_deprecation
+from .readiness import evaluate_runtime_readiness_for_config
 from .pipeline.phase_b_rules import (
     _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
@@ -808,6 +810,7 @@ def _dump_suews_config(
     *,
     dumped_copy: SUEWSConfig | None = None,
     from_readonly_proxy: bool = False,
+    preserve_resolved_defaults: bool = False,
 ) -> dict[str, Any]:
     """Serialise an in-memory ``SUEWSConfig`` to a YAML-equivalent dict.
 
@@ -816,7 +819,8 @@ def _dump_suews_config(
     avoids inapplicable null slots while restoring explicit nulls on
     non-optional fields, private bookkeeping keys are stripped, explicit
     runtime-null ``forcing.file`` is preserved, and unauthored required
-    physics defaults are removed using live ``model_fields_set``.
+    physics defaults are removed using live ``model_fields_set`` unless
+    *preserve_resolved_defaults* is True (resolved runtime readiness checks).
     """
     from ..core.type import RefValue  # noqa: PLC0415
 
@@ -844,7 +848,8 @@ def _dump_suews_config(
             .setdefault("forcing", {})
         )
         forcing_dict["file"] = None
-    _strip_unauthored_critical_physics(config, raw_data)
+    if not preserve_resolved_defaults:
+        _strip_unauthored_critical_physics(config, raw_data)
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         raw_data.pop(key, None)
     if raw_data.get("strict_initial_state_bounds") is True:
@@ -856,6 +861,7 @@ def _load_source_in_memory(
     source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
     *,
     first_phase: str,
+    preserve_resolved_defaults: bool = False,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
     """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes."""
     from ..core.config import SUEWSConfig  # noqa: PLC0415
@@ -896,6 +902,7 @@ def _load_source_in_memory(
                 source,
                 dumped_copy=validated_copy,
                 from_readonly_proxy=from_readonly_proxy,
+                preserve_resolved_defaults=preserve_resolved_defaults,
             )
         except (ValueError, TypeError, AttributeError) as exc:
             return (
@@ -1611,6 +1618,7 @@ class ValidationEngine:
         forcing_norm: str,
         fixes_norm: str,
         continue_on_error: bool,
+        checkpoint: Any = None,
     ) -> ValidationReport:
         if not isinstance(source, (str, Path)):
             raise ValueError(
@@ -1663,6 +1671,7 @@ class ValidationEngine:
             continue_on_error=continue_on_error,
             prepend_issues=policy_issues or None,
             prepend_rule_evaluations=[policy_record.to_dict()],
+            checkpoint=checkpoint,
         )
         staged_phases = list(staged.phases)
         if staged.cleanup_warning:
@@ -1692,28 +1701,29 @@ class ValidationEngine:
             phases=staged_phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
-            _run_ready_checked=_is_run_ready_completed(
-                pipeline_norm=pipeline_norm,
-                forcing_norm=forcing_norm,
-                source_path=Path(path_str),
-                phases=staged_phases,
-                working_data=raw_for_policy,
-            ),
         )
 
     def validate(
         self,
         source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
         *,
-        pipeline: str = "ABC",
+        pipeline: str | None = None,
         mode: str = "public",
-        forcing: str = "on",
+        forcing: str = "off",
         science_fixes: str = "suggest",
         continue_on_error: bool = False,
         write_outputs: bool = False,
+        checkpoint: Any = None,
+        _internal: bool = False,
+        _preserve_resolved_defaults: bool = False,
     ) -> ValidationReport:
         """Validate *source* and return a structured :class:`ValidationReport`."""
-        pipeline_norm = _normalise_pipeline_arg(pipeline)
+        if pipeline is not None and not _internal:
+            warn_legacy_phase_deprecation(
+                f"The `pipeline={pipeline!r}` phase selector",
+                stacklevel=2,
+            )
+        pipeline_norm = _normalise_pipeline_arg("ABC" if pipeline is None else pipeline)
         mode_norm = _normalise_mode_arg(mode)
         forcing_norm = _normalise_forcing_arg(forcing)
         fixes_norm = _normalise_science_fixes_arg(science_fixes)
@@ -1726,11 +1736,14 @@ class ValidationEngine:
                 forcing_norm=forcing_norm,
                 fixes_norm=fixes_norm,
                 continue_on_error=continue_on_error,
+                checkpoint=checkpoint,
             )
 
         first_phase = pipeline_norm[0]
         raw_data, source_path, load_error = _load_source_in_memory(
-            source, first_phase=first_phase
+            source,
+            first_phase=first_phase,
+            preserve_resolved_defaults=_preserve_resolved_defaults,
         )
         if load_error is not None:
             return ValidationReport(
@@ -1833,35 +1846,55 @@ class ValidationEngine:
             )
         _prepend_rule_evaluations(phases, [policy_record.to_dict()])
 
+        if (
+            pipeline_norm == "ABC"
+            and phases
+            and (not any(p.has_errors for p in phases) or checkpoint is not None)
+        ):
+            rt_issues, rt_records = evaluate_runtime_readiness_for_config(
+                working_data,
+                source_path=source_path,
+                forcing=forcing_norm,
+                phases=phases,
+                checkpoint=checkpoint,
+            )
+            if rt_issues:
+                phases[-1].issues.extend(rt_issues)
+            if rt_records:
+                existing_evals = phases[-1].extra.get("rule_evaluations", [])
+                phases[-1].extra["rule_evaluations"] = [
+                    *(list(existing_evals) if isinstance(existing_evals, list) else []),
+                    *(rec.to_dict() for rec in rt_records),
+                ]
+
         return ValidationReport(
             phases=phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
-            _run_ready_checked=_is_run_ready_completed(
-                pipeline_norm=pipeline_norm,
-                forcing_norm=forcing_norm,
-                source_path=source_path,
-                phases=phases,
-                working_data=working_data,
-            ),
         )
 
 
 def validate_config(
     source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
     *,
-    pipeline: str = "ABC",
+    pipeline: str | None = None,
     mode: str = "public",
-    forcing: str = "on",
+    forcing: str = "off",
     science_fixes: str = "suggest",
     continue_on_error: bool = False,
     write_outputs: bool = False,
+    checkpoint: Any = None,
+    _internal: bool = False,
 ) -> ValidationReport:
     """Validate a SUEWS YAML configuration file, dict, or ``SUEWSConfig`` object.
 
-    Runs completely in memory with zero file writes by default. Set
-    ``write_outputs=True`` (with a file path) to publish ``updated_<name>.yml``,
-    ``report_<stem>.txt``, and ``report_<stem>.json`` next to the config.
+    Runs completely in memory with zero file writes by default and targets the
+    ``config_runnable`` readiness level (``forcing="off"``). Pass
+    ``forcing="on"`` with a YAML file path (and optional ``checkpoint``) to
+    evaluate full ``run_ready`` readiness (forcing, period, restart, and
+    backend). Set ``write_outputs=True`` (with a file path) to publish
+    ``updated_<name>.yml``, ``report_<stem>.txt``, and ``report_<stem>.json``
+    next to the config.
 
     Parameters
     ----------
@@ -1869,15 +1902,16 @@ def validate_config(
         Path to a SUEWS YAML configuration, an in-memory config mapping, an
         already-loaded :class:`~supy.data_model.SUEWSConfig`, or a
         :class:`~supy.data_model.validation.rules.readonly_model.ReadOnlyModelProxy`.
-    pipeline : str, default "ABC"
-        Phase combination to run: one of ``"A"``, ``"B"``, ``"C"``, ``"AB"``,
-        ``"AC"``, ``"BC"``, or ``"ABC"``.
+    pipeline : str, optional
+        Deprecated phase selector (``"A"``, ``"B"``, ``"C"``, ``"AB"``, ``"AC"``,
+        ``"BC"``, or ``"ABC"``). Omit to run the unified validator without a
+        deprecation warning.
     mode : str, default "public"
         Validation mode: ``"public"`` (rejects experimental features such as
         STEBBS and snow) or ``"dev"``.
-    forcing : str, default "on"
-        Forcing validation switch (``"on"`` or ``"off"``). Only applies when
-        *source* is a file path and phase A runs.
+    forcing : str, default "off"
+        Forcing and runtime-readiness switch (``"off"`` for ``config_runnable``
+        or ``"on"`` for ``run_ready`` checks on a YAML file path).
     science_fixes : str, default "suggest"
         Phase B scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
@@ -1886,14 +1920,23 @@ def validate_config(
         earlier phase reports blocking errors.
     write_outputs : bool, default False
         When ``True``, run the staged disk publisher (requires a file path).
+    checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional
+        Optional checkpoint to validate for restart readiness.
 
     Returns
     -------
     ValidationReport
-        Structured multi-phase validation report with ``is_valid``, ``errors``,
-        ``warnings``, ``suggestions``, ``applied_fixes``, ``to_dict()``, and
-        ``to_text()``.
+        Structured validation report with ``verdict`` (``cannot_run``,
+        ``incomplete``, ``partial``, ``config_runnable``, or ``run_ready``),
+        ``is_valid``, ``is_config_runnable``, ``is_run_ready``, ``readiness``,
+        ``errors``, ``warnings``, ``suggestions``, ``applied_fixes``,
+        ``to_dict()``, and ``to_text()``.
     """
+    if pipeline is not None and not _internal:
+        warn_legacy_phase_deprecation(
+            f"The `pipeline={pipeline!r}` phase selector",
+            stacklevel=2,
+        )
     return ValidationEngine().validate(
         source,
         pipeline=pipeline,
@@ -1902,4 +1945,6 @@ def validate_config(
         science_fixes=science_fixes,
         continue_on_error=continue_on_error,
         write_outputs=write_outputs,
+        checkpoint=checkpoint,
+        _internal=True,
     )

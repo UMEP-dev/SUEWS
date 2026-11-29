@@ -334,7 +334,7 @@ jobs:
                 SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")
               fi
               echo "physics tier ${TIER}: -m "${EXPR}" ${SHARD:+shard ${SHARD}}"
-              /tmp/venv/bin/python scripts/suews/run_ci_tests.py /project                 -v --tb=short --durations=10 -n auto --maxprocesses=4 --dist worksteal                 -m "$EXPR" "${SHARD_ARGS[@]}"
+              /tmp/venv/bin/python scripts/suews/run_ci_tests.py /project                 -v --tb=short --durations=10 -n auto --maxprocesses=4 --dist worksteal                 -m "$EXPR" ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
             '
 
       - name: Upload the physics shard metrics

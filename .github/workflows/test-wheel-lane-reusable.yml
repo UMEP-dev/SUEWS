@@ -158,7 +158,7 @@ jobs:
           fi
           uv pip install --python "$(python -c 'import sys; print(sys.executable)')" \
             pytest==9.1.1 pytest-xdist==3.8.0 pytest-timeout==2.4.0 hypothesis==6.168.0 \
-            wheelhouse/*.whl "${EXTRA_WHEELS[@]}"
+            wheelhouse/*.whl ${EXTRA_WHEELS[@]+"${EXTRA_WHEELS[@]}"}
 
           if [[ "$INSTALL_MCP" == "true" && ( "$LANE" == "native" || "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" ) ]]; then
             export SUEWS_REQUIRE_INSTALLED_CLI=1
@@ -210,13 +210,16 @@ jobs:
             fi
           fi
 
+          # macOS runners execute this step with Bash 3.2, where expanding an
+          # empty array under `set -u` aborts with "unbound variable"; the
+          # ${ARR[@]+"${ARR[@]}"} form expands to nothing when the array is empty.
           SHARD_ARGS=()
           if [[ -n "$SHARD" ]]; then
             SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")
           fi
           # shellcheck disable=SC2086
           python -m pytest -p scripts.suews.pytest_ci_metrics test \
-            -m "$MARKER_EXPR" -v --tb=short --durations=25 $XDIST_ARGS "${SHARD_ARGS[@]}"
+            -m "$MARKER_EXPR" -v --tb=short --durations=25 $XDIST_ARGS ${SHARD_ARGS[@]+"${SHARD_ARGS[@]}"}
 
           if [[ "$INSTALL_MCP" == "true" && ( "$LANE" == "native" || "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" ) ]]; then
             python - <<'PY'

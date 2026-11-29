@@ -33,11 +33,11 @@ from supy.data_model.validation.pipeline.phase_b import (
     ScienceSuggestion,
     apply_science_suggestions,
 )
-from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.data_model.validation.pipeline.phase_b_rules import (
     RulesRegistry,
     ValidationResult,
 )
+from supy.suews_checkpoint import SUEWSCheckpoint
 
 pytestmark = [
     pytest.mark.unit,

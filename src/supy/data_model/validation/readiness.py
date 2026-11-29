@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -176,24 +177,75 @@ def _restart_error_result(
     return [issue], rec
 
 
+def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
+    """Reject a checkpoint whose embedded ``timer.tstep`` differs from *expected_tstep*."""
+    if expected_tstep is None:
+        return
+    for grid_id, state_json in sorted(ckpt.grid_states.items()):
+        payload = json.loads(state_json) if isinstance(state_json, str) else state_json
+        if not isinstance(payload, Mapping):
+            continue
+        timer = payload.get("timer")
+        if not isinstance(timer, Mapping):
+            continue
+        ckpt_tstep = timer.get("tstep")
+        if ckpt_tstep is not None and int(ckpt_tstep) != int(expected_tstep):
+            raise ValueError(
+                f"Checkpoint grid {grid_id} timestep {int(ckpt_tstep)} s does not match "
+                f"configuration timestep {int(expected_tstep)} s."
+            )
+
+
+def _run_native_checkpoint_preflight(config_obj: Any, ckpt: Any) -> None:
+    """Invoke the shared Rust checkpoint preflight when the compiled backend is available."""
+    if config_obj is None:
+        return
+    from ..._run_rust import (  # noqa: PLC0415
+        _check_rust_available,
+        validate_checkpoint_preflight,
+    )
+
+    try:
+        _check_rust_available()
+    except Exception:
+        return
+    validate_checkpoint_preflight(config_obj, ckpt)
+
+
+def _resolve_config_model_from_raw(raw_data: Any) -> Any | None:
+    """Build a ``SUEWSConfig`` from *raw_data* when valid; return ``None`` otherwise."""
+    if not isinstance(raw_data, Mapping):
+        return None
+    from ..core.config import SUEWSConfig  # noqa: PLC0415
+
+    try:
+        return SUEWSConfig.from_dict(dict(raw_data))
+    except Exception:
+        return None
+
+
 def _check_checkpoint_compatibility(
     checkpoint: Any,
     raw_data: Any,
     *,
     forcing_index: Any = None,
     tstep: int | None = None,
+    source_path: Path | None = None,
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate an explicit checkpoint file or ``SUEWSCheckpoint`` against *raw_data*.
 
     Enforces the same continuation schema/STEBBS contract
-    (``validate_for_continuation``), site grid matching, and temporal continuity
-    (``validate_checkpoint_continuity`` when effective forcing is available) as
-    :meth:`SUEWSSimulation.run`.
+    (``validate_for_continuation``), site grid matching, timestep equality,
+    temporal continuity (``validate_checkpoint_continuity``), and native Rust
+    checkpoint preflight (decoder, DyOHM, EHC dimensions/finiteness, STEBBS
+    buildings/nlayer) as :meth:`SUEWSSimulation.run`.
     """
     from ...suews_checkpoint import (  # noqa: PLC0415
         SUEWSCheckpoint,
         validate_checkpoint_continuity,
     )
+    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from .pipeline import phase_a  # noqa: PLC0415
 
     try:
         if isinstance(checkpoint, SUEWSCheckpoint):
@@ -212,7 +264,14 @@ def _check_checkpoint_compatibility(
             f"Checkpoint cannot be used for restart: {exc}",
         )
 
-    expected_grids = _extract_site_gridids(raw_data)
+    cfg_data = raw_data
+    if not isinstance(cfg_data, Mapping) and source_path is not None:
+        try:
+            cfg_data = safe_load_yaml(source_path.read_text(encoding="utf-8"))
+        except Exception:
+            cfg_data = None
+
+    expected_grids = _extract_site_gridids(cfg_data)
     ckpt_grids = sorted(ckpt.grid_states.keys())
     if expected_grids and sorted(expected_grids) != ckpt_grids:
         return _restart_error_result(
@@ -221,11 +280,27 @@ def _check_checkpoint_compatibility(
             f"site grids {sorted(expected_grids)}.",
         )
 
-    if forcing_index is not None and len(forcing_index) > 0 and tstep is not None:
-        try:
-            validate_checkpoint_continuity(ckpt, forcing_index[0], tstep)
-        except Exception as exc:
-            return _restart_error_result("C.RUNTIME.RESTART_INVALID", str(exc))
+    expected_tstep = tstep
+    if expected_tstep is None and isinstance(cfg_data, Mapping):
+        model_map = cfg_data.get("model")
+        control_map = (
+            model_map.get("control") if isinstance(model_map, Mapping) else None
+        )
+        if isinstance(control_map, Mapping):
+            expected_tstep = phase_a._control_tstep(control_map)
+
+    try:
+        _check_checkpoint_tstep_json(ckpt, expected_tstep)
+        if (
+            forcing_index is not None
+            and len(forcing_index) > 0
+            and expected_tstep is not None
+        ):
+            validate_checkpoint_continuity(ckpt, forcing_index[0], expected_tstep)
+        config_obj = _resolve_config_model_from_raw(cfg_data)
+        _run_native_checkpoint_preflight(config_obj, ckpt)
+    except Exception as exc:
+        return _restart_error_result("C.RUNTIME.RESTART_INVALID", str(exc))
 
     return (
         [],
@@ -239,9 +314,33 @@ def _check_checkpoint_compatibility(
     )
 
 
+def _validate_forcing_frame_against_physics(
+    forcing_frame: Any,
+    *,
+    physics_obj: Any | None,
+    physics_dict: Mapping[str, Any] | None,
+) -> list[str]:
+    """Run the runtime physics-aware forcing checks shared with ``SUEWSSimulation.run``."""
+    from ..._check import check_forcing  # noqa: PLC0415
+    from ..core.forcing_validation import (  # noqa: PLC0415
+        validate_forcing_columns_against_physics,
+    )
+
+    errs: list[str] = []
+    if physics_obj is not None:
+        validate_forcing_columns_against_physics(forcing_frame, physics_obj)
+    list_issues = check_forcing(
+        forcing_frame,
+        physics=dict(physics_dict) if isinstance(physics_dict, Mapping) else None,
+    )
+    if isinstance(list_issues, list) and list_issues:
+        errs.extend(str(item) for item in list_issues)
+    return errs
+
+
 def _load_effective_config_forcing(
     raw_data: Any, source_path: Path
-) -> tuple[Any, int, bool, Mapping[str, Any]]:
+) -> tuple[Any, int, Mapping[str, Any]]:
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
     from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
@@ -273,25 +372,24 @@ def _load_effective_config_forcing(
         df_forcing = SUEWSSimulation._load_forcing_from_list(
             [_resolve(item) for item in forcing_file_path], tstep_mod=tstep
         )
-        return df_forcing, tstep, len(forcing_file_path) > 1, cfg_data
+        return df_forcing, tstep, cfg_data
 
     df_forcing = SUEWSSimulation._load_forcing_file(
         _resolve(forcing_file_path), tstep_mod=tstep
     )
-    return df_forcing, tstep, False, cfg_data
+    return df_forcing, tstep, cfg_data
 
 
 def _validate_effective_config_forcing_and_period(
     raw_data: Any, source_path: Path
 ) -> tuple[Any | None, int | None, list[Issue], RuleEvaluationRecord]:
-    """Validate merged forcing, period coverage, and selected slice for *raw_data*.
+    """Validate effective resampled forcing, period coverage, and slice for *raw_data*.
 
-    Loads and merges listed forcing files (using ``on_conflict="error"``) even
-    when both ``start_time`` and ``end_time`` are unset, so multi-file overlap
-    conflicts and inter-file gaps are caught before recording ``run_period``
-    completion.
+    Loads and resamples single-file, one-element-list, and multi-file forcing
+    (using ``on_conflict="error"``) even when ``start_time`` and ``end_time``
+    are both unset, then runs the same physics-aware forcing checks as
+    :meth:`SUEWSSimulation.run` on the selected model-timestep frame.
     """
-    from ..._check import check_forcing  # noqa: PLC0415
     from ..._run_period import (  # noqa: PLC0415
         resolve_run_period,
         slice_forcing_to_period,
@@ -300,7 +398,7 @@ def _validate_effective_config_forcing_and_period(
 
     tstep: int | None = None
     try:
-        df_forcing, tstep, is_multi_file, cfg_data = _load_effective_config_forcing(
+        df_forcing, tstep, cfg_data = _load_effective_config_forcing(
             raw_data, source_path
         )
         model = cfg_data.get("model", {})
@@ -311,13 +409,22 @@ def _validate_effective_config_forcing_and_period(
         df_slice, _ = slice_forcing_to_period(
             df_forcing, period, clip_to_forcing=False, tstep=tstep
         )
-        if is_multi_file:
-            physics = model.get("physics") if isinstance(model, Mapping) else None
-            merged_issues = check_forcing(
-                df_slice, physics=physics if isinstance(physics, Mapping) else None
-            )
-            if isinstance(merged_issues, list) and merged_issues:
-                raise ValueError("; ".join(str(item) for item in merged_issues))
+        config_obj = _resolve_config_model_from_raw(cfg_data)
+        physics_obj = (
+            getattr(getattr(config_obj, "model", None), "physics", None)
+            if config_obj is not None
+            else None
+        )
+        if physics_obj is not None and hasattr(physics_obj, "model_dump"):
+            physics_dict = physics_obj.model_dump(mode="python")
+        else:
+            raw_phys = model.get("physics") if isinstance(model, Mapping) else None
+            physics_dict = raw_phys if isinstance(raw_phys, Mapping) else None
+        forcing_issues = _validate_forcing_frame_against_physics(
+            df_slice, physics_obj=physics_obj, physics_dict=physics_dict
+        )
+        if forcing_issues:
+            raise ValueError("; ".join(forcing_issues))
     except Exception as exc:
         issue = Issue(
             phase="A",
@@ -450,7 +557,7 @@ def evaluate_runtime_readiness_for_config(
         restart_record: RuleEvaluationRecord | None = None
         if checkpoint is not None:
             ckpt_issues, restart_record = _check_checkpoint_compatibility(
-                checkpoint, raw_data
+                checkpoint, raw_data, source_path=source_path
             )
             issues.extend(ckpt_issues)
         records.append(RuleEvaluationRecord(rule_id="run_period", status="skipped"))
@@ -476,6 +583,7 @@ def evaluate_runtime_readiness_for_config(
             raw_data,
             forcing_index=selected_index,
             tstep=tstep,
+            source_path=source_path,
         )
         issues.extend(ckpt_issues)
         records.append(restart_record)
@@ -606,11 +714,6 @@ def _check_sim_forcing(
     config_obj: Any, forcing_frame: Any
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
     """Validate forcing columns and contents against active physics."""
-    from ..._check import check_forcing  # noqa: PLC0415
-    from ..core.forcing_validation import (  # noqa: PLC0415
-        validate_forcing_columns_against_physics,
-    )
-
     forcing_errs: list[str] = []
     try:
         physics = getattr(getattr(config_obj, "model", None), "physics", None)
@@ -619,11 +722,11 @@ def _check_sim_forcing(
             if physics is not None and hasattr(physics, "model_dump")
             else None
         )
-        if physics is not None:
-            validate_forcing_columns_against_physics(forcing_frame, physics)
-        list_issues = check_forcing(forcing_frame, physics=physics_dict)
-        if isinstance(list_issues, list) and list_issues:
-            forcing_errs.extend(str(item) for item in list_issues)
+        forcing_errs.extend(
+            _validate_forcing_frame_against_physics(
+                forcing_frame, physics_obj=physics, physics_dict=physics_dict
+            )
+        )
     except Exception as exc:
         forcing_errs.append(str(exc))
 
@@ -656,19 +759,32 @@ def _check_sim_forcing(
 
 
 def _check_sim_restart(
-    sim: SUEWSSimulation, df_forcing_slice: Any | None
+    sim: SUEWSSimulation, config_obj: Any, df_forcing_slice: Any | None
 ) -> tuple[list[Issue], RuleEvaluationRecord]:
-    """Validate initial state, checkpoint continuity, and streaming output settings."""
+    """Validate initial state, checkpoint preflight/continuity, and streaming output settings."""
     from ..._save import check_provisional_groups  # noqa: PLC0415
 
     restart_errs: list[str] = []
     if getattr(sim, "_df_state_init", None) is None:
         restart_errs.append("No initial state loaded. Use update_config() first.")
-    if getattr(sim, "_checkpoint", None) is not None:
+    checkpoint = getattr(sim, "_checkpoint", None)
+    if checkpoint is not None:
         try:
-            sim._checkpoint.validate_for_continuation()
+            checkpoint.validate_for_continuation()
+            tstep_val = getattr(
+                getattr(getattr(config_obj, "model", None), "control", None),
+                "tstep",
+                None,
+            )
+            tstep_int = (
+                int(getattr(tstep_val, "value", tstep_val))
+                if tstep_val is not None
+                else None
+            )
+            _check_checkpoint_tstep_json(checkpoint, tstep_int)
             if df_forcing_slice is not None:
                 sim._validate_continuation_forcing(df_forcing_slice)
+            _run_native_checkpoint_preflight(config_obj, checkpoint)
         except Exception as exc:
             restart_errs.append(str(exc))
     if sim._stream_chunk() is not None:
@@ -789,9 +905,19 @@ def assess_simulation_readiness(
 
     df_forcing = getattr(sim, "_df_forcing", None)
     if df_forcing is None:
-        runtime_records.extend(
-            RuleEvaluationRecord(rule_id=rid, status="skipped")
-            for rid in ("run_period", "restart_readiness", "backend_readiness")
+        runtime_records.append(
+            RuleEvaluationRecord(rule_id="run_period", status="skipped")
+        )
+        if getattr(sim, "_checkpoint", None) is not None:
+            issues, rec = _check_sim_restart(sim, config_obj, None)
+            runtime_issues.extend(issues)
+            runtime_records.append(rec)
+        else:
+            runtime_records.append(
+                RuleEvaluationRecord(rule_id="restart_readiness", status="skipped")
+            )
+        runtime_records.append(
+            RuleEvaluationRecord(rule_id="backend_readiness", status="skipped")
         )
     else:
         df_slice, issues, rec = _check_sim_run_period(
@@ -810,7 +936,7 @@ def assess_simulation_readiness(
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 
-        issues, rec = _check_sim_restart(sim, df_slice)
+        issues, rec = _check_sim_restart(sim, config_obj, df_slice)
         runtime_issues.extend(issues)
         runtime_records.append(rec)
 

@@ -1401,6 +1401,25 @@ def _check_chunk_grid_ids(
         _check_state_grid_ids(initial_state_json_by_grid, list_gridiv, "Checkpoint")
 
 
+def validate_checkpoint_preflight(config: SUEWSConfig, checkpoint: Any) -> None:
+    """Run the native Rust checkpoint preflight against *config* without stepping.
+
+    Shares the exact Rust decoder, timestep, DyOHM, EHC dimension/finiteness,
+    and STEBBS building-state checks executed by ``prepare_checkpoint_input``
+    during a continuation run.
+    """
+    rust_module = _check_rust_available()
+    _check_chunk_grid_ids(config, checkpoint.grid_states)
+    list_gridiv, list_config_jsons = _grid_config_jsons(config)
+    preflight_fn = getattr(rust_module, "validate_checkpoint_preflight", None)
+    if preflight_fn is None:
+        raise RuntimeError(
+            "Compiled Rust bridge is missing validate_checkpoint_preflight; rebuild supy."
+        )
+    for grid_id, config_json in zip(list_gridiv, list_config_jsons):
+        preflight_fn(config_json, checkpoint.grid_states[grid_id])
+
+
 def _iter_suews_rust_chunks(
     config: SUEWSConfig,
     grp_forcing_chunk: Any,

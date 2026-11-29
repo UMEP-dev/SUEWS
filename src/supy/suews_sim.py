@@ -650,13 +650,21 @@ class SUEWSSimulation:
                     else:
                         forcing_value = forcing_file_obj
 
-                    # Skip default placeholder value
-                    if forcing_value and forcing_value != "forcing.txt":
+                    if forcing_value:
                         # Resolve paths relative to config file if needed
-                        if self._config_path:
-                            forcing_value = self._resolve_forcing_paths(forcing_value)
-
-                        self.update_forcing(forcing_value, units=units)
+                        resolved_forcing = (
+                            self._resolve_forcing_paths(forcing_value)
+                            if self._config_path
+                            else forcing_value
+                        )
+                        # Skip default placeholder "forcing.txt" only when no such file exists on disk
+                        is_missing_default = (
+                            forcing_value == "forcing.txt"
+                            and isinstance(resolved_forcing, str)
+                            and not Path(resolved_forcing).exists()
+                        )
+                        if not is_missing_default:
+                            self.update_forcing(resolved_forcing, units=units)
 
         except Exception as e:
             if units is not None:

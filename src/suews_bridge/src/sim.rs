@@ -1105,6 +1105,50 @@ pub fn run_from_config_str_and_forcing_with_state_into(
     )
 }
 
+/// Decode a checkpoint JSON envelope onto *run_cfg* and validate runtime compatibility.
+///
+/// Enforces the exact preflight checks required before stepping the kernel:
+/// checkpoint JSON decoding, timestep equality, DyOHM material inputs, EHC
+/// temperature dimensions/finiteness, and STEBBS building-state compatibility.
+/// Shared by `prepare_checkpoint_input` and `validate_checkpoint_for_config`.
+fn apply_and_validate_checkpoint(
+    run_cfg: &mut RunConfig,
+    state_json: &str,
+) -> Result<i32, BridgeError> {
+    let checkpoint = suews_checkpoint_from_json(state_json)?;
+    if checkpoint.timer.tstep != run_cfg.timer.tstep {
+        return Err(simulation_error(format!(
+            "checkpoint timestep {} s does not match configuration timestep {} s",
+            checkpoint.timer.tstep, run_cfg.timer.tstep
+        )));
+    }
+    run_cfg.state = checkpoint.state;
+    // A saved state owns its envelope profile, even if its elapsed timer was
+    // reset externally. The configuration-start option must never replace it.
+    run_cfg.config.control_ehc_initial_profile = false;
+    // `iter_safe` describes the OHM state type, not the model state: OHM, AnOHM
+    // and DyOHM histories must be reset on every inner surface-temperature
+    // pass. Checkpoints written before that was fixed carry `iter_safe = true`,
+    // which would silently switch the reset off on resume, so the stored flag
+    // is ignored here.
+    run_cfg.state.ohm_state.iter_safe = false;
+
+    validate_dyohm_material_inputs(run_cfg)?;
+    validate_checkpoint_ehc_temperatures(run_cfg)?;
+    validate_checkpoint_stebbs_state(run_cfg)?;
+    Ok(checkpoint.timer.dt_since_start)
+}
+
+/// Validate a checkpoint JSON envelope against a single-grid configuration without stepping.
+pub fn validate_checkpoint_for_config(
+    config_yaml: &str,
+    state_json: &str,
+) -> Result<(), BridgeError> {
+    let mut run_cfg = load_run_config_from_str(config_yaml).map_err(simulation_error)?;
+    apply_and_validate_checkpoint(&mut run_cfg, state_json)?;
+    Ok(())
+}
+
 /// Build the simulation input for a run continuing from a checkpoint.
 fn prepare_checkpoint_input(
     config_yaml: &str,
@@ -1131,24 +1175,9 @@ fn prepare_checkpoint_input(
         )));
     }
 
-    // Decode state and elapsed timer from the previous chunk's checkpoint.
-    let checkpoint = suews_checkpoint_from_json(state_json)?;
-    if checkpoint.timer.tstep != run_cfg.timer.tstep {
-        return Err(simulation_error(format!(
-            "checkpoint timestep {} s does not match configuration timestep {} s",
-            checkpoint.timer.tstep, run_cfg.timer.tstep
-        )));
-    }
-    run_cfg.state = checkpoint.state;
-    // A saved state owns its envelope profile, even if its elapsed timer was
-    // reset externally. The configuration-start option must never replace it.
-    run_cfg.config.control_ehc_initial_profile = false;
-    // `iter_safe` describes the OHM state type, not the model state: OHM, AnOHM
-    // and DyOHM histories must be reset on every inner surface-temperature
-    // pass. Checkpoints written before that was fixed carry `iter_safe = true`,
-    // which would silently switch the reset off on resume, so the stored flag
-    // is ignored here.
-    run_cfg.state.ohm_state.iter_safe = false;
+    // Decode state and elapsed timer from the previous chunk's checkpoint and
+    // run the shared native compatibility checks (timestep, DyOHM, EHC, STEBBS).
+    let dt_since_start = apply_and_validate_checkpoint(&mut run_cfg, state_json)?;
 
     // Set timer fields from the first forcing row.
     let first_row = &forcing_block[..MET_FORCING_COLS];
@@ -1161,11 +1190,7 @@ fn prepare_checkpoint_input(
     // The elapsed timer carries on, so a resumed step is never treated as the
     // first step of the run, while genuine day boundaries still fire normally
     // (gh#2333).
-    run_cfg.timer.dt_since_start = checkpoint.timer.dt_since_start;
-
-    validate_dyohm_material_inputs(&run_cfg)?;
-    validate_checkpoint_ehc_temperatures(&run_cfg)?;
-    validate_checkpoint_stebbs_state(&run_cfg)?;
+    run_cfg.timer.dt_since_start = dt_since_start;
 
     // The kernel derives the calendar (weekday, month, season, decimal time)
     // from the timer itself (gh#2333); only the day of year is checked here.

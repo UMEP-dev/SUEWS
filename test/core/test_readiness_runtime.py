@@ -154,8 +154,8 @@ def test_simulation_checkpoint_readiness(tmp_path: Path) -> None:
     assert rep_cont_ok.verdict == "run_ready"
 
 
-def test_validator_file_based_checkpoint_continuity_and_schema(tmp_path: Path) -> None:
-    """File-based validate_config enforces overlap, continuity, gap, timestamp, schema, and grid."""
+def test_validator_file_based_checkpoint_continuity(tmp_path: Path) -> None:
+    """File-based validate_config enforces overlap, contiguous, gap, and missing-timestamp rules."""
     _, ckpt, part2_contiguous, part2_gapped = _build_short_checkpoint(tmp_path)
 
     # Overlapping full-year forcing must fail.
@@ -208,7 +208,20 @@ def test_validator_file_based_checkpoint_continuity_and_schema(tmp_path: Path) -
         for i in rep_no_ts.errors
     )
 
-    # Incompatible legacy schema version (v3) fails as both object and file.
+
+def test_validator_file_based_checkpoint_schema_and_grid_mismatch(
+    tmp_path: Path,
+) -> None:
+    """File-based validate_config rejects legacy checkpoint schema versions and grid mismatches."""
+    _, ckpt, part2_contiguous, _ = _build_short_checkpoint(tmp_path)
+    cfg_contig = _copy_sample_case(
+        tmp_path / "ckpt_contig",
+        mutator=lambda d: d["model"]["control"].update({
+            "start_time": str(part2_contiguous.index[0]),
+            "end_time": str(part2_contiguous.index[-1]),
+        }),
+    )
+
     legacy_states = {
         gid: json.dumps({**json.loads(raw), "checkpoint_schema_version": 3})
         for gid, raw in ckpt.grid_states.items()
@@ -224,7 +237,6 @@ def test_validator_file_based_checkpoint_continuity_and_schema(tmp_path: Path) -
         assert rep_legacy.verdict == "cannot_run"
         assert any(i.code == "C.RUNTIME.RESTART_INVALID" for i in rep_legacy.errors)
 
-    # Grid mismatch fails with C.RUNTIME.RESTART_GRID_MISMATCH.
     mismatched_cfg = _copy_sample_case(
         tmp_path / "ckpt_mismatch",
         mutator=lambda d: d["sites"][0].__setitem__("gridiv", 999),
@@ -233,6 +245,120 @@ def test_validator_file_based_checkpoint_continuity_and_schema(tmp_path: Path) -
     assert not rep_mismatch.is_valid
     assert rep_mismatch.verdict == "cannot_run"
     assert any(i.code == "C.RUNTIME.RESTART_GRID_MISMATCH" for i in rep_mismatch.errors)
+
+
+def test_checkpoint_timestep_mismatch_rejected_across_readiness_and_run(
+    tmp_path: Path,
+) -> None:
+    """A 300s checkpoint resumed on a 600s config fails validate_config, check_readiness, and run."""
+    _, ckpt_300, _, _ = _build_short_checkpoint(tmp_path)
+    last_ts = pd.Timestamp(ckpt_300.last_timestamp)
+    first_600 = last_ts + pd.Timedelta(seconds=600)
+    end_600 = first_600 + pd.Timedelta(seconds=1200)
+
+    cfg_600 = _copy_sample_case(
+        tmp_path / "ckpt_tstep_600",
+        mutator=lambda d: d["model"]["control"].update({
+            "tstep": 600,
+            "start_time": str(first_600),
+            "end_time": str(end_600),
+        }),
+    )
+    ckpt_file = ckpt_300.to_file(tmp_path / "ckpt_300.json")
+    for ckpt_arg in (ckpt_300, ckpt_file):
+        rep = supy.validate_config(cfg_600, forcing="on", checkpoint=ckpt_arg)
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(
+            i.code == "C.RUNTIME.RESTART_INVALID" and "timestep" in i.message.lower()
+            for i in rep.errors
+        )
+
+    sim_600 = SUEWSSimulation.from_checkpoint(cfg_600, ckpt_300)
+    # Even before forcing is loaded, check_readiness catches the timestep mismatch.
+    rep_sim_noforcing = sim_600.check_readiness()
+    assert not rep_sim_noforcing.is_valid
+    assert rep_sim_noforcing.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "timestep" in i.message.lower()
+        for i in rep_sim_noforcing.errors
+    )
+
+    sim_600.update_forcing(cfg_600.parent / "Kc_2012_data_60.txt")
+    rep_sim = sim_600.check_readiness(start_date=first_600, end_date=end_600)
+    assert not rep_sim.is_valid
+    assert rep_sim.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "timestep" in i.message.lower()
+        for i in rep_sim.errors
+    )
+    with pytest.raises(RuntimeError, match="timestep"):
+        sim_600.run(start_date=first_600, end_date=end_600, n_jobs=1)
+
+
+def _shrink_ehc_layers_to_two(data: dict) -> None:
+    """Configure valid EHC (storage_heat=5) with nlayer=2 instead of sample's 3."""
+    data["model"]["physics"]["storage_heat"] = {"value": 5}
+    site = data["sites"][0]
+    vl = site["properties"]["vertical_layers"]
+    vl["nlayer"] = {"value": 2}
+    vl["height"]["value"] = vl["height"]["value"][:3]
+    for key in ("veg_frac", "veg_scale", "veg_ext", "building_frac", "building_scale"):
+        if key in vl and isinstance(vl[key], dict) and "value" in vl[key]:
+            vl[key]["value"] = vl[key]["value"][:2]
+    vl["roofs"] = vl["roofs"][:2]
+    vl["walls"] = vl["walls"][:2]
+    init = site["initial_states"]
+    if "roofs" in init:
+        init["roofs"] = init["roofs"][:2]
+    if "walls" in init:
+        init["walls"] = init["walls"][:2]
+
+
+def test_checkpoint_ehc_dimension_mismatch_rejected_across_readiness_and_run(
+    tmp_path: Path,
+) -> None:
+    """Native EHC heat_state dimension mismatch fails validate_config, check_readiness, and run."""
+    _, ckpt_3layer, part2_contiguous, _ = _build_short_checkpoint(tmp_path)
+
+    def _mutate_ehc_2layer(data: dict) -> None:
+        _shrink_ehc_layers_to_two(data)
+        data["model"]["control"].update({
+            "start_time": str(part2_contiguous.index[0]),
+            "end_time": str(part2_contiguous.index[-1]),
+        })
+
+    cfg_ehc_2layer = _copy_sample_case(
+        tmp_path / "ckpt_ehc_dim", mutator=_mutate_ehc_2layer
+    )
+    ckpt_file = ckpt_3layer.to_file(tmp_path / "ckpt_3layer.json")
+
+    for ckpt_arg in (ckpt_3layer, ckpt_file):
+        rep = supy.validate_config(cfg_ehc_2layer, forcing="on", checkpoint=ckpt_arg)
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(
+            i.code == "C.RUNTIME.RESTART_INVALID" and "nlayer" in i.message
+            for i in rep.errors
+        )
+
+    sim_ehc = SUEWSSimulation.from_checkpoint(cfg_ehc_2layer, ckpt_3layer)
+    sim_ehc.update_forcing(part2_contiguous)
+    rep_sim = sim_ehc.check_readiness(
+        start_date=part2_contiguous.index[0], end_date=part2_contiguous.index[-1]
+    )
+    assert not rep_sim.is_valid
+    assert rep_sim.verdict == "cannot_run"
+    assert any(
+        i.code == "C.RUNTIME.RESTART_INVALID" and "nlayer" in i.message
+        for i in rep_sim.errors
+    )
+    with pytest.raises(RuntimeError, match="nlayer"):
+        sim_ehc.run(
+            start_date=part2_contiguous.index[0],
+            end_date=part2_contiguous.index[-1],
+            n_jobs=1,
+        )
 
 
 def test_check_readiness_matches_run_for_omitted_storage_heat_default(
@@ -336,3 +462,102 @@ def test_validate_config_forcing_rejects_conflicting_multifile_with_unset_bounds
     rep_ok = supy.validate_config(cfg_path, forcing="on")
     assert rep_ok.is_valid, rep_ok.errors
     assert rep_ok.verdict == "run_ready"
+
+
+def test_single_file_and_singleton_list_resampled_forcing_validated(
+    tmp_path: Path,
+) -> None:
+    """Hourly observed soil-moisture forcing missing early resampled steps fails readiness."""
+    case_dir = tmp_path / "single_resampled"
+    cfg_path = _copy_sample_case(case_dir)
+    sample_data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    forcing_name = sample_data["model"]["control"]["forcing"]["file"]
+    if isinstance(forcing_name, dict):
+        forcing_name = forcing_name["value"]
+    lines = (case_dir / forcing_name).read_text(encoding="utf-8").splitlines()
+
+    # Populate valid hourly volumetric soil moisture (col 19: sm) so raw hourly file passes Phase A,
+    # while resampling to tstep=300 leaves leading 00:05..00:55 steps without extrapolated sm.
+    hourly_sm_lines = [lines[0]]
+    for raw_line in lines[1:13]:
+        tokens = raw_line.split()
+        tokens[19] = "0.25"
+        hourly_sm_lines.append(" ".join(tokens))
+    sm_file = case_dir / "forcing_hourly_sm.txt"
+    sm_file.write_text("\n".join(hourly_sm_lines) + "\n", encoding="utf-8")
+
+    sample_data["model"]["physics"]["soil_moisture"] = {"value": 1}
+    sample_data["sites"][0]["properties"]["soil_observation"] = {
+        "layer_depth": {"value": 0.35}
+    }
+    lc = sample_data["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil"):
+        lc[surf]["soil_depth"] = {"value": 350.0}
+        lc[surf]["soil_field_capacity"] = {"value": 0.5}
+    sample_data["model"]["control"]["tstep"] = 300
+    sample_data["model"]["control"]["start_time"] = None
+    sample_data["model"]["control"]["end_time"] = None
+
+    for forcing_entry in (sm_file.name, [sm_file.name]):
+        sample_data["model"]["control"]["forcing"]["file"] = forcing_entry
+        cfg_path.write_text(
+            yaml.safe_dump(sample_data, default_flow_style=False, sort_keys=False),
+            encoding="utf-8",
+        )
+        rep = supy.validate_config(cfg_path, forcing="on")
+        assert not rep.is_valid
+        assert rep.verdict == "cannot_run"
+        assert any(i.code == "A.FORCING.RUN_PERIOD" for i in rep.errors)
+
+    sim = SUEWSSimulation(cfg_path)
+    rep_sim = sim.check_readiness()
+    assert not rep_sim.is_valid
+    assert rep_sim.verdict == "cannot_run"
+    with pytest.raises(ValueError):
+        sim.run(n_jobs=1)
+
+    # Sanity check: starting at 01:00 (where observed sm is populated) reaches run_ready.
+    sample_data["model"]["control"]["start_time"] = "2012-01-01 01:00:00"
+    sample_data["model"]["control"]["end_time"] = "2012-01-01 02:00:00"
+    cfg_path.write_text(
+        yaml.safe_dump(sample_data, default_flow_style=False, sort_keys=False),
+        encoding="utf-8",
+    )
+    rep_ok = supy.validate_config(cfg_path, forcing="on")
+    assert rep_ok.is_valid, rep_ok.errors
+    assert rep_ok.verdict == "run_ready"
+
+
+def test_forcing_txt_filename_consistent_across_validate_and_simulation(
+    tmp_path: Path,
+) -> None:
+    """A real sibling ``forcing.txt`` loads in SUEWSSimulation and agrees with validate_config."""
+    case_dir = tmp_path / "sibling_forcing_txt"
+    cfg_path = _copy_sample_case(case_dir)
+    sample_data = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    orig_forcing = sample_data["model"]["control"]["forcing"]["file"]
+    if isinstance(orig_forcing, dict):
+        orig_forcing = orig_forcing["value"]
+    lines = (case_dir / orig_forcing).read_text(encoding="utf-8").splitlines()
+    (case_dir / "forcing.txt").write_text(
+        "\n".join(lines[:13]) + "\n", encoding="utf-8"
+    )
+    sample_data["model"]["control"]["forcing"]["file"] = "forcing.txt"
+    sample_data["model"]["control"]["start_time"] = "2012-01-01 00:05:00"
+    sample_data["model"]["control"]["end_time"] = "2012-01-01 01:00:00"
+    cfg_path.write_text(
+        yaml.safe_dump(sample_data, default_flow_style=False, sort_keys=False),
+        encoding="utf-8",
+    )
+
+    rep_val = supy.validate_config(cfg_path, forcing="on")
+    assert rep_val.is_valid, rep_val.errors
+    assert rep_val.verdict == "run_ready"
+
+    sim = SUEWSSimulation(cfg_path)
+    assert sim.forcing is not None
+    rep_sim = sim.check_readiness()
+    assert rep_sim.is_valid, rep_sim.errors
+    assert rep_sim.verdict == "run_ready"
+    out = sim.run(n_jobs=1)
+    assert not out.df.empty

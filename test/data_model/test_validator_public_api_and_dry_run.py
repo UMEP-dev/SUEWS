@@ -92,7 +92,8 @@ def test_supy_validate_config_accepts_path_dict_and_model_without_writes(
         assert report.errors == []
         assert [p.phase for p in report.phases] == ["A", "B", "C"]
         payload = report.to_dict()
-        assert set(payload.keys()) == {"overall_status", "phases"}
+        assert set(payload.keys()) == {"overall_status", "verdict", "phases"}
+        assert payload["verdict"] == "config_runnable"
         rendered = report.to_text()
         assert "# SUEWS Validation Report" in rendered
 
@@ -125,6 +126,7 @@ def test_validate_config_catches_phase_b_scientific_error_and_public_mode(
 
     # 3. continue_on_error runs downstream read-only phases after Phase A failure.
     bad_nlayer = _load_sample_dict()
+    bad_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
     bad_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     stop_report = validate_config(
         bad_nlayer, pipeline="ABC", forcing="off", continue_on_error=False
@@ -158,8 +160,9 @@ def test_dry_run_abc_catches_phase_b_scientific_error_without_writing_files(
     """``suews validate --dry-run`` runs in-memory Phase A+B+C checks with zero writes."""
     # Invalid land-cover fraction sum (1.5) is a Phase B scientific error that
     # schema-only checks missed unless Pydantic or Phase B caught it; also test
-    # vertical_layers nlayer mismatch (Phase A dimension error).
+    # vertical_layers nlayer mismatch (Phase A dimension error when EHC is active).
     data = _load_sample_dict()
+    data["model"]["physics"]["storage_heat"] = {"value": 5}
     data["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     cfg_path = _write_yaml(tmp_path / "bad_nlayer.yml", data)
     before_entries = set(tmp_path.rglob("*"))
@@ -419,8 +422,9 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
     assert rep_no_phys.has_errors
     assert any(i.code == "A.MISSING_PARAM.CRITICAL" for i in rep_no_phys.errors)
 
-    # 4. Oversized nlayer (e.g. 10**30) returns structured Phase A limit warning + Phase C error, never OverflowError.
+    # 4. Oversized nlayer (e.g. 10**30) under active vertical_layers (EHC) returns structured Phase A limit error, never OverflowError.
     huge_nlayer = _load_sample_dict()
+    huge_nlayer["model"]["physics"]["storage_heat"] = {"value": 5}
     huge_nlayer["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 10**30}
     rep_huge_a = supy.validate_config(
         huge_nlayer, pipeline="A", mode="public", forcing="off", science_fixes="off"
@@ -571,7 +575,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     assert rep_dev.is_valid
     assert "# Mode: Dev" in rep_dev.to_text()
     assert "# Mode: Public" in rep_dev.to_text(mode="public")
-    assert set(rep_dev.to_dict().keys()) == {"overall_status", "phases"}
+    assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "phases"}
 
 
 def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
@@ -784,13 +788,17 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
 ) -> None:
     """Omitted required physics switches fail consistently across mapping, SUEWSConfig, pipeline C, and CLI dry-run."""
     data = _load_sample_dict()
+    mode = "public"
     if omit_kind == "top_level":
         del data["model"]["physics"]["stability"]
     else:
+        # Under #2363, STEBBS switches are required when STEBBS is enabled.
+        data["model"]["physics"]["stebbs"]["enabled"] = {"value": True}
         del data["model"]["physics"]["stebbs"]["capacitance"]
+        mode = "dev"
 
     # 1. Pipeline C Python API rejects missing switch on raw mapping.
-    c_map_report = validate_config(data, pipeline="C", forcing="off")
+    c_map_report = validate_config(data, pipeline="C", mode=mode, forcing="off")
     assert not c_map_report.is_valid
     assert any(
         expected_path in (issue.yaml_path or "") for issue in c_map_report.errors
@@ -798,8 +806,8 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
 
     # 2. Equivalent SUEWSConfig preserves omission provenance across ABC and C.
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
-    abc_cfg_report = validate_config(cfg, pipeline="ABC", forcing="off")
-    c_cfg_report = validate_config(cfg, pipeline="C", forcing="off")
+    abc_cfg_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
+    c_cfg_report = validate_config(cfg, pipeline="C", mode=mode, forcing="off")
     assert not abc_cfg_report.is_valid
     assert any(
         expected_path in (issue.yaml_path or "") for issue in abc_cfg_report.errors
@@ -817,14 +825,14 @@ def test_phase_c_and_suews_config_reject_omitted_required_physics(
         cfg.model.physics.stability = 3
     else:
         cfg.model.physics.stebbs.capacitance = RefValue(RCMethod.DEFAULT)
-    repaired_report = validate_config(cfg, pipeline="ABC", forcing="off")
+    repaired_report = validate_config(cfg, pipeline="ABC", mode=mode, forcing="off")
     assert repaired_report.is_valid, repaired_report.errors
 
     # 4. CLI -p C --dry-run agrees on the same omitted switch.
     yaml_path = _write_yaml(tmp_path / f"omit_{omit_kind}.yml", data)
     cli_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "C", "--dry-run", "--format", "json", str(yaml_path)],
+        ["-p", "C", "--mode", mode, "--dry-run", "--format", "json", str(yaml_path)],
     )
     assert cli_res.exit_code == 1, cli_res.output
     cli_env = json.loads(cli_res.stdout)
@@ -902,18 +910,23 @@ def test_dry_run_accepts_legacy_flat_stebbs_across_all_science_fix_modes(
 
 
 def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
-    """Assigning required leaves on a default-created stebbs child makes SUEWSConfig valid."""
+    """Assigning required leaves on an enabled stebbs child makes SUEWSConfig valid."""
     sample = _load_sample_dict()
     orig = SUEWSConfig.from_dict(copy.deepcopy(sample))
 
+    # With STEBBS disabled (omitted), STEBBS leaves are inactive and accepted (#2363).
+    data_off = copy.deepcopy(sample)
+    del data_off["model"]["physics"]["stebbs"]
+    cfg_off = SUEWSConfig.from_dict(copy.deepcopy(data_off))
+    assert validate_config(cfg_off, pipeline="C", forcing="off").is_valid
+
+    # With STEBBS enabled, omitted required leaves are rejected until explicitly assigned.
     data = copy.deepcopy(sample)
-    del data["model"]["physics"]["stebbs"]
+    data["model"]["physics"]["stebbs"] = {"enabled": {"value": True}}
     cfg = SUEWSConfig.from_dict(copy.deepcopy(data))
+    assert not validate_config(cfg, pipeline="C", mode="dev", forcing="off").is_valid
 
-    # Omitted stebbs block is initially rejected by both ABC and C.
-    assert not validate_config(cfg, pipeline="C", forcing="off").is_valid
-
-    # Explicitly setting all six required switches on the default child repairs it.
+    # Explicitly setting all six required switches on the enabled child repairs it.
     for leaf in (
         "capacitance",
         "setpoint",
@@ -928,8 +941,8 @@ def test_suews_config_child_edits_repair_omitted_stebbs_block() -> None:
             copy.deepcopy(getattr(orig.model.physics.stebbs, leaf)),
         )
 
-    repaired_c = validate_config(cfg, pipeline="C", forcing="off")
-    repaired_abc = validate_config(cfg, pipeline="ABC", forcing="off")
+    repaired_c = validate_config(cfg, pipeline="C", mode="dev", forcing="off")
+    repaired_abc = validate_config(cfg, pipeline="ABC", mode="dev", forcing="off")
     assert repaired_c.is_valid, repaired_c.errors
     assert repaired_abc.is_valid, repaired_abc.errors
 
@@ -1200,9 +1213,11 @@ def test_validate_config_rejects_explicit_null_tstep_and_malformed_roofs_list() 
     assert cfg.model.control is ctrl_null
     assert cfg.model.control.tstep is None
 
-    # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 never raises AttributeError
-    #    and allows continue_on_error=True to reach downstream phases cleanly.
+    # 2. Malformed vertical_layers.roofs: [None] with nlayer=3 under active SPARTACUS never raises
+    #    AttributeError and allows continue_on_error=True to reach downstream phases cleanly.
     bad_roofs = _load_sample_dict()
+    bad_roofs["model"]["physics"]["storage_heat"] = {"value": 5}
+    bad_roofs["model"]["physics"]["net_radiation"] = {"value": 1001}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 3}
     bad_roofs["sites"][0]["properties"]["vertical_layers"]["roofs"] = [None]
     rep_stop = supy.validate_config(

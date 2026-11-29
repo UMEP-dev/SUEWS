@@ -118,6 +118,21 @@ def _normalise_config_for_current_schema(config: object) -> object:
         fold_stebbs_physics,
         normalise_yaml_renames,
     )
+    from ..data_model.core.type import (
+        site_any_veg_active,
+        site_non_water_active,
+        site_rsl_may_run,
+        site_runoff_to_water_active,
+    )
+    from ..data_model.validation.pipeline.phase_a import (
+        _BIOGENIC_CO2_SURFACE_FIELDS,
+        _EHC_IMPLICIT_PHYSICS_FIELDS,
+        _OHM_SURFACE_FIELDS,
+        _SNOW_SURFACE_FIELDS,
+        _SPARTACUS_ONLY_VL_FIELDS,
+        _resolve_phase_a_physics_context,
+        _surface_thermal_layer_contract,
+    )
     from ..data_model.validation.rules.hard_invariants import (
         coerce_land_cover_fraction,
         is_modelled_irrigation_active,
@@ -131,10 +146,28 @@ def _normalise_config_for_current_schema(config: object) -> object:
             model["physics"], "model.physics", warn=False
         )
         flatten_physics_in_config(schema_cfg)
-    # Strip inactive irrigation DOY placeholders on the schema copy so current
-    # JSON Schema matches the conditional IrrigationParams contract enforced by
-    # SUEWSConfig (active modelled irrigation keeps ie_start/ie_end validated).
+    # Strip inactive scheme-gated fields on the schema copy so current JSON
+    # Schema matches the conditional SUEWSConfig contract (gh#2363) without
+    # modifying schema.json; active fields remain strictly validated by both
+    # Draft7Validator and SUEWSConfig.from_yaml().
     physics = model.get("physics") if isinstance(model, dict) else None
+    has_physics = isinstance(physics, dict) and bool(physics)
+    ctx = _resolve_phase_a_physics_context(schema_cfg) if has_physics else None
+    if has_physics and ctx is not None:
+        if not ctx["ohm_active"]:
+            physics.pop("ohm_inc_qf", None)
+        if ctx["stebbs_code"] == 0 and isinstance(physics.get("stebbs"), dict):
+            stebbs_phys = physics["stebbs"]
+            for key in list(stebbs_phys.keys()):
+                if key not in ("enabled", "parameters"):
+                    stebbs_phys.pop(key, None)
+        if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+            physics.pop("ehc_surface_coupling", None)
+        if (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
+            ctx["ehc_coupling_code"] == 0
+        ):
+            for key in _EHC_IMPLICIT_PHYSICS_FIELDS:
+                physics.pop(key, None)
     water_use_raw = (
         physics["water_use"]
         if isinstance(physics, dict) and "water_use" in physics
@@ -146,29 +179,154 @@ def _normalise_config_for_current_schema(config: object) -> object:
             if not isinstance(site, dict):
                 continue
             props = site.get("properties")
-            if not isinstance(props, dict):
-                continue
-            irr = props.get("irrigation")
-            if isinstance(irr, dict) and not is_modelled_irrigation_active(
-                water_use_raw, irr
-            ):
-                irr.pop("ie_start", None)
-                irr.pop("ie_end", None)
-            land_cover = props.get("land_cover")
-            if not isinstance(land_cover, dict):
-                continue
-            for surface in land_cover.values():
-                if not isinstance(surface, dict) or "sfr" not in surface:
-                    continue
-                raw_sfr = surface["sfr"]
-                if isinstance(raw_sfr, str):
-                    parsed = coerce_land_cover_fraction(raw_sfr)
-                    if parsed is not None:
-                        surface["sfr"] = parsed
-                elif isinstance(raw_sfr, dict) and isinstance(raw_sfr.get("value"), str):
-                    parsed = coerce_land_cover_fraction(raw_sfr["value"])
-                    if parsed is not None:
-                        raw_sfr["value"] = parsed
+            if isinstance(props, dict):
+                irr = props.get("irrigation")
+                if isinstance(irr, dict) and not is_modelled_irrigation_active(
+                    water_use_raw, irr
+                ):
+                    for key in (
+                        "ie_start",
+                        "ie_end",
+                        "faut",
+                        "wuprofa_24hr",
+                        "wuprofm_24hr",
+                    ):
+                        irr.pop(key, None)
+                land_cover = props.get("land_cover")
+                if ctx is not None:
+                    if not ctx["spartacus_active"]:
+                        props.pop("spartacus", None)
+                    if not ctx["vl_active"]:
+                        props.pop("vertical_layers", None)
+                    elif isinstance(props.get("vertical_layers"), dict):
+                        vl_dict = props["vertical_layers"]
+                        if not ctx["spartacus_active"]:
+                            for key in _SPARTACUS_ONLY_VL_FIELDS:
+                                vl_dict.pop(key, None)
+                        elif ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+                            # Facet thermal_layers is only active when both EHC and SPARTACUS are active.
+                            for facet_key in ("roofs", "walls"):
+                                facet_list = vl_dict.get(facet_key)
+                                if isinstance(facet_list, list):
+                                    for facet in facet_list:
+                                        if isinstance(facet, dict):
+                                            facet.pop("thermal_layers", None)
+                    if ctx["snow_code"] == 0:
+                        props.pop("snow", None)
+                    elif (
+                        isinstance(props.get("snow"), dict)
+                        and isinstance(land_cover, dict)
+                        and not site_non_water_active(land_cover)
+                    ):
+                        props["snow"].pop("snow_profile_24hr", None)
+                    if ctx["stebbs_code"] == 0:
+                        props.pop("building_archetype", None)
+                        if not ctx["shared_stebbs_temps"]:
+                            props.pop("stebbs", None)
+                        elif isinstance(props.get("stebbs"), dict):
+                            for key in list(props["stebbs"].keys()):
+                                if key not in ctx["shared_stebbs_temps"]:
+                                    props["stebbs"].pop(key, None)
+                    if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                        props.pop("soil_observation", None)
+                    if ctx["em_code"] == 0 and isinstance(
+                        props.get("anthropogenic_emissions"), dict
+                    ):
+                        props["anthropogenic_emissions"].pop("co2", None)
+                        props["anthropogenic_emissions"].pop("heat", None)
+                    if not ctx["roughness_in_active"]:
+                        props.pop("z0m_in", None)
+                        props.pop("zdm_in", None)
+                    if not ctx["narp_active"]:
+                        props.pop("narp_trans_site", None)
+                    if not ctx["lambda_c_active"]:
+                        props.pop("lambda_c", None)
+                    if isinstance(land_cover, dict):
+                        if not site_non_water_active(land_cover):
+                            props.pop("pipe_capacity", None)
+                            props.pop("pipecapacity", None)
+                        if not site_runoff_to_water_active(land_cover):
+                            props.pop("runofftowater", None)
+                        if not site_rsl_may_run(ctx["rsl_code"], land_cover):
+                            props.pop("n_buildings", None)
+                            props.pop("h_std", None)
+                if isinstance(land_cover, dict):
+                    veg_active = site_any_veg_active(land_cover)
+                    for surf_name, surface in land_cover.items():
+                        if not isinstance(surface, dict):
+                            continue
+                        if "sfr" in surface:
+                            raw_sfr = surface["sfr"]
+                            if isinstance(raw_sfr, str):
+                                parsed = coerce_land_cover_fraction(raw_sfr)
+                                if parsed is not None:
+                                    surface["sfr"] = parsed
+                            elif isinstance(raw_sfr, dict) and isinstance(
+                                raw_sfr.get("value"), str
+                            ):
+                                parsed = coerce_land_cover_fraction(raw_sfr["value"])
+                                if parsed is not None:
+                                    raw_sfr["value"] = parsed
+                        if ctx is not None:
+                            if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                                surface.pop("soil_field_capacity", None)
+                            if ctx["snow_code"] == 0:
+                                for key in _SNOW_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            if not ctx["ohm_active"]:
+                                for key in _OHM_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            if not ctx["bioco2_active"]:
+                                for key in _BIOGENIC_CO2_SURFACE_FIELDS:
+                                    surface.pop(key, None)
+                            require_all_tl, check_supplied_k_cp = (
+                                _surface_thermal_layer_contract(
+                                    ctx["sh_code"], surf_name
+                                )
+                            )
+                            if not require_all_tl and not check_supplied_k_cp:
+                                surface.pop("thermal_layers", None)
+                            elif not require_all_tl and check_supplied_k_cp:
+                                tl_raw = surface.get("thermal_layers")
+                                if tl_raw is None:
+                                    surface.pop("thermal_layers", None)
+                                elif isinstance(tl_raw, dict):
+                                    tl_raw.pop("dz", None)
+                                    for tl_key in ("k", "rho_cp"):
+                                        entry = tl_raw.get(tl_key)
+                                        if entry is None or (
+                                            isinstance(entry, dict)
+                                            and "value" in entry
+                                            and entry["value"] is None
+                                        ):
+                                            tl_raw.pop(tl_key, None)
+                            if not veg_active:
+                                surface.pop("lai", None)
+                            sfr_num = coerce_land_cover_fraction(
+                                surface["sfr"].get("value")
+                                if isinstance(surface.get("sfr"), dict)
+                                else surface.get("sfr")
+                            )
+                            if surf_name != "water" and sfr_num == 0.0:
+                                surface.pop("waterdist", None)
+            initial_states = site.get("initial_states")
+            if ctx is not None and isinstance(initial_states, dict):
+                if not ctx["spartacus_active"]:
+                    initial_states.pop("roofs", None)
+                    initial_states.pop("walls", None)
+                if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
+                    for state_val in initial_states.values():
+                        if isinstance(state_val, dict):
+                            state_val.pop("temperature", None)
+                            wrapped_list = state_val.get("value")
+                            if isinstance(wrapped_list, list):
+                                for facet_state in wrapped_list:
+                                    if isinstance(facet_state, dict):
+                                        facet_state.pop("temperature", None)
+                        elif isinstance(state_val, list):
+                            for facet_state in state_val:
+                                if isinstance(facet_state, dict):
+                                    facet_state.pop("temperature", None)
     return schema_cfg
 
 
@@ -581,7 +739,11 @@ def _append_dry_run_engine_errors(
 
     from ..data_model.validation.engine import (
         ValidationEngine,
-        check_public_mode_restrictions,
+        build_experimental_feature_issues,
+    )
+    from ..data_model.validation.pipeline.report_schema import (
+        SEVERITY_ERROR,
+        SEVERITY_WARNING,
     )
 
     if pipeline != "ABC":
@@ -601,10 +763,12 @@ def _append_dry_run_engine_errors(
                 errors.append(f"Could not read YAML for extended validation: {exc}")
             return
 
-        if mode == "public":
-            for restriction in check_public_mode_restrictions(raw_data):
+        for policy_issue in build_experimental_feature_issues(
+            raw_data, mode=mode, phase=pipeline
+        ):
+            if policy_issue.severity == SEVERITY_ERROR:
                 msg = (
-                    f"{restriction} (restricted in public mode; "
+                    f"{policy_issue.message} (restricted in public mode; "
                     "use --mode dev or disable this feature)"
                 )
                 if ValidationError and ErrorCode:
@@ -612,17 +776,25 @@ def _append_dry_run_engine_errors(
                         ValidationError(
                             code=ErrorCode.VALIDATION_FAILED,
                             message=msg,
-                            field="model.physics",
+                            field=policy_issue.yaml_path or "model.physics",
                             location=str(path),
                             details={
                                 "code": "experimental_features_restricted",
-                                "issue_code": "MODE.PUBLIC.RESTRICTED_FEATURE",
+                                "issue_code": policy_issue.code,
                                 "phase": pipeline,
                             },
                         )
                     )
                 else:
                     errors.append(msg)
+            elif policy_issue.severity == SEVERITY_WARNING and warnings is not None:
+                warnings.append({
+                    "file": str(path),
+                    "message": policy_issue.message,
+                    "schema_path": policy_issue.yaml_path or "model.physics",
+                    "issue_code": policy_issue.code,
+                    "phase": pipeline,
+                })
         return
 
     engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
@@ -761,6 +933,91 @@ def _append_dry_run_engine_errors(
         else:
             prefix = f"{issue.yaml_path}: " if issue.yaml_path else ""
             errors.append(f"{prefix}{issue.message}")
+
+    # Preserve blocking evaluation records that had no SEVERITY_ERROR issue
+    # (for example, an incomplete rule or a completed blocking record whose
+    # issue carried WARNING severity with verdict="needs_input").
+    covered_error_rule_ids = {
+        issue.rule_id for issue in engine_report.errors if issue.rule_id
+    }
+    issues_by_rule: dict[str, list] = {}
+    for any_issue in engine_report.issues:
+        if any_issue.rule_id:
+            issues_by_rule.setdefault(any_issue.rule_id, []).append(any_issue)
+
+    for rec in engine_report.rule_evaluations:
+        rec_status = rec.get("status")
+        is_blocking_rec = rec_status == "incomplete" or (
+            rec_status == "completed"
+            and (bool(rec.get("blocks")) or rec.get("verdict") == "needs_input")
+        )
+        if not is_blocking_rec:
+            continue
+        rec_rule_id = rec.get("rule_id") or "validation_rule"
+        if rec_rule_id in covered_error_rule_ids:
+            continue
+        covered_error_rule_ids.add(rec_rule_id)
+        linked = issues_by_rule.get(rec_rule_id, [])
+        if linked:
+            first_issue = linked[0]
+            msg = first_issue.message
+            field_key = first_issue.yaml_path or f"rule.{rec_rule_id}"
+            issue_details = {
+                "phase": first_issue.phase,
+                "issue_code": first_issue.code,
+                "rule_id": rec_rule_id,
+                "evaluation_status": rec_status,
+                "verdict": rec.get("verdict"),
+            }
+            if first_issue.site_index is not None:
+                issue_details["site_index"] = first_issue.site_index
+            if first_issue.site_gridid is not None:
+                issue_details["site_gridid"] = first_issue.site_gridid
+        else:
+            err_detail = rec.get("error")
+            msg = (
+                f"Validation rule '{rec_rule_id}' did not complete: {err_detail}"
+                if rec_status == "incomplete" and err_detail
+                else (
+                    f"Validation rule '{rec_rule_id}' blocked validation "
+                    f"(status={rec_status}, verdict={rec.get('verdict')})"
+                )
+            )
+            field_key = f"rule.{rec_rule_id}"
+            issue_details = {
+                "rule_id": rec_rule_id,
+                "evaluation_status": rec_status,
+                "verdict": rec.get("verdict"),
+            }
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=msg,
+                    field=field_key,
+                    location=str(path),
+                    details=issue_details,
+                )
+            )
+        else:
+            errors.append(f"{field_key}: {msg}")
+
+    if not errors:
+        fallback_msg = (
+            f"Validation report blocked dry-run with verdict '{engine_report.verdict}'"
+        )
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=fallback_msg,
+                    field="validation_report",
+                    location=str(path),
+                    details={"verdict": engine_report.verdict},
+                )
+            )
+        else:
+            errors.append(fallback_msg)
 
 
 @click.command(name="validate")
@@ -1025,24 +1282,32 @@ _PRELOADED_YAML_UNSET = object()
 def _experimental_features_restriction_with_data(user_yaml_file, mode):
     """Return public-mode experimental-feature violations and parsed YAML data.
 
+    Consults ``CANONICAL_BLOCKING_TABLE`` via ``blocking_for_profile`` so
+    staged CLI execution enforces the exact same blocking profile gate as
+    ``ValidationEngine`` and ``--dry-run`` (Decision 35 / Decision 37).
+
     Returns
     -------
     tuple
         ``(ok, restrictions, read_error, parsed_data)`` where ``parsed_data`` is
-        the unmutated parsed YAML document in public mode (so a single CLI
+        the unmutated parsed YAML document when checked (so a single CLI
         invocation can hand it to Phase A without re-parsing the same file), or
-        ``_PRELOADED_YAML_UNSET`` when the file was not parsed.
+        ``_PRELOADED_YAML_UNSET`` when experimental features do not block in
+        *mode*.
     """
-    if mode != "public":
-        return True, [], None, _PRELOADED_YAML_UNSET  # Dev mode allows all features
+    from ..data_model.validation.engine import (
+        blocking_for_profile,
+        check_public_mode_restrictions,
+    )
+
+    if not blocking_for_profile("experimental_feature", mode):
+        return True, [], None, _PRELOADED_YAML_UNSET
 
     try:
         with open(user_yaml_file, "r", encoding="utf-8") as f:
             user_yaml_data = safe_load_yaml(f)
     except Exception as e:
         return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
-
-    from ..data_model.validation.engine import check_public_mode_restrictions
 
     restrictions_violated = check_public_mode_restrictions(user_yaml_data)
     if restrictions_violated:
@@ -1424,6 +1689,8 @@ def _execute_pipeline(
         preloaded_user_data,
     ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
     policy_issues = []
+    policy_rule_evaluations: list[dict] = []
+    has_blocking_policy_issues = False
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1435,22 +1702,18 @@ def _execute_pipeline(
                 data={"file": str(user_yaml_file)},
             )
         if continue_on_error:
-            from ..data_model.validation.pipeline.report_schema import (
-                SEVERITY_ERROR,
-                Issue,
+            from ..data_model.validation.engine import (
+                build_experimental_feature_issues,
+                build_experimental_feature_record,
             )
 
-            policy_issues = [
-                Issue(
-                    phase=pipeline[0],
-                    severity=SEVERITY_ERROR,
-                    code="MODE.PUBLIC.RESTRICTED_FEATURE",
-                    message=msg,
-                    yaml_path="model.physics",
-                    category="POLICY",
-                )
-                for msg in restrictions_violated
+            policy_issues = build_experimental_feature_issues(
+                preloaded_user_data, mode=mode, phase=pipeline[0]
+            )
+            policy_rule_evaluations = [
+                build_experimental_feature_record(policy_issues, mode=mode).to_dict()
             ]
+            has_blocking_policy_issues = True
         else:
             if out_format == "json":
                 return _emit_pipeline_startup_error(
@@ -1467,6 +1730,34 @@ def _execute_pipeline(
                 )
             _print_experimental_features_restriction(restrictions_violated)
             return 1
+    elif preloaded_user_data is _PRELOADED_YAML_UNSET:
+        # Non-blocking profile (e.g. --mode dev): parse once to emit canonical
+        # dev-mode experimental-feature warnings and share the parsed mapping
+        # with Phase A. Malformed YAML falls through to Phase A untouched.
+        try:
+            with open(user_yaml_file, "r", encoding="utf-8") as f:
+                dev_parsed = safe_load_yaml(f)
+        except Exception:
+            dev_parsed = _PRELOADED_YAML_UNSET
+        if dev_parsed is not _PRELOADED_YAML_UNSET:
+            from ..data_model.validation.engine import (
+                build_experimental_feature_issues,
+                build_experimental_feature_record,
+            )
+
+            preloaded_user_data = dev_parsed
+            policy_issues = build_experimental_feature_issues(
+                dev_parsed, mode=mode, phase=pipeline[0]
+            )
+            policy_rule_evaluations = [
+                build_experimental_feature_record(policy_issues, mode=mode).to_dict()
+            ]
+    else:
+        from ..data_model.validation.engine import build_experimental_feature_record
+
+        policy_rule_evaluations = [
+            build_experimental_feature_record([], mode=mode).to_dict()
+        ]
 
     phase_a_preload_kwargs = (
         {"_preloaded_user_data": preloaded_user_data}
@@ -1496,12 +1787,18 @@ def _execute_pipeline(
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
         with redirect_stdout(io.StringIO()), silent_supy_logger():
-            if pipeline == "ABC" and not continue_on_error and not policy_issues:
+            if (
+                pipeline == "ABC"
+                and not continue_on_error
+                and not has_blocking_policy_issues
+            ):
                 result = run_abc_pipeline(
                     user_yaml_file,
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    prepend_issues=policy_issues or None,
+                    prepend_rule_evaluations=policy_rule_evaluations or None,
                     **phase_a_preload_kwargs,
                 )
             else:
@@ -1514,6 +1811,7 @@ def _execute_pipeline(
                     final_yaml_name=final_yaml_name,
                     continue_on_error=continue_on_error,
                     prepend_issues=policy_issues or None,
+                    prepend_rule_evaluations=policy_rule_evaluations or None,
                     **phase_a_preload_kwargs,
                 )
     except ABCPublicationInterrupted as exc:

@@ -16,11 +16,13 @@ Phase B assumes Phase A has completed successfully and builds upon clean YAML ou
 without duplicating parameter detection or YAML structure validation.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
+import json
 import os
 from pathlib import Path
+import re
 import tempfile
 from typing import Any, List, Optional, Tuple
 import yaml
@@ -51,9 +53,15 @@ from .document import (
     site_gridid as _doc_site_gridid,
     thaw_copy,
 )
+from .patch_normaliser import (
+    PatchConflict,
+    PatchConflictError,
+    detect_patch_conflicts,
+)
 from .patches import (
     PatchPlan,
     PlannedAdjustment,
+    detect_wwr_same_surface_contradictions,
     get_season,
     get_season_from_doy,
     plan_land_cover_fraction_patches,
@@ -61,15 +69,18 @@ from .patches import (
     plan_rcmethod_patches,
     plan_seasonal_patches,
     plan_setpointmethod_patches,
+    plan_soilstore_initialisation_patches,
     plan_stebbsmethod_wwr_patches,
     plan_surface_temperature_patches,
 )
 from .phase_a import forcing_date_bounds
 from .phase_b_rules import (
     SFR_FRACTION_TOL,
+    RuleEvaluationRecord,
     RulesRegistry,
     ValidationContext,
     ValidationResult,
+    compute_rule_verdict,
 )
 from .phase_b_rules.other_rules import (
     _check_surface_parameters as _rules_check_surface_parameters,
@@ -78,9 +89,28 @@ from .phase_b_rules.other_rules import (
     validate_irrigation_doy,
     validate_irrigation_parameters as _rules_validate_irrigation_parameters,
 )
-from .phase_b_rules.rules_core import rule_crash_result
+from .phase_b_rules.rules_core import (
+    STATIC_RULE_CATALOGUE,
+    _DEFAULT_RUN_VALIDATION,
+    rule_crash_result,
+)
 from .report_schema import PhaseReport
 from .report_writer import REPORT_WRITER
+from ..rules.typed_view import TypedConfigView
+
+PHASE_B_PLANNER_RULE_IDS: Tuple[str, ...] = tuple(
+    rid for rid, meta in STATIC_RULE_CATALOGUE.items() if meta.phase == "B"
+)
+
+
+def _skipped_planner_records() -> List[RuleEvaluationRecord]:
+    """Return ``skipped`` evaluation records for every Phase B planner catalogue rule."""
+    return [
+        RuleEvaluationRecord(rule_id=rid, status="skipped")
+        for rid in PHASE_B_PLANNER_RULE_IDS
+    ]
+
+DEFAULT_MAX_FIX_RECHECK_ROUNDS = 5
 
 @dataclass
 class ScientificAdjustment:
@@ -110,6 +140,15 @@ class ScientificAdjustment:
     new_value: Any = None
     reason: str = ""
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
+    physics: bool = False
+    destructive: bool = False
+    rule_id: Optional[str] = None
+    fix_kind: str = "unique"
+
+    @property
+    def requires_consent(self) -> bool:
+        """Whether applying this adjustment requires explicit user consent."""
+        return self.physics or self.destructive or self.fix_kind == "multiple"
 
 
 @dataclass
@@ -133,6 +172,11 @@ class ScienceSuggestion:
     severity: str = "SUGGESTION"
     path: Optional[str] = None
     patches: Tuple[ConfigPatch, ...] = field(default=(), repr=False, compare=False)
+    physics: bool = False
+    destructive: bool = False
+    rule_id: Optional[str] = None
+    fix_kind: str = "unique"
+    verdict: Optional[str] = None
 
     def __post_init__(self):
         self.severity = self.severity.upper()
@@ -141,6 +185,19 @@ class ScienceSuggestion:
             self.code = f"SCIENCE.{normalised_parameter}".upper()
         if self.path is None:
             self.path = self.parameter
+        if self.verdict is None:
+            self.verdict = compute_rule_verdict(
+                status="completed",
+                has_issue=True,
+                fix=self.fix_kind,
+                physics=self.physics,
+                destructive=self.destructive,
+            )
+
+    @property
+    def requires_consent(self) -> bool:
+        """Whether applying this suggestion requires explicit user consent."""
+        return self.physics or self.destructive or self.fix_kind == "multiple"
 
     def to_dict(self) -> dict:
         return {
@@ -151,6 +208,10 @@ class ScienceSuggestion:
             "message": self.message,
             "suggested_value": self.suggested_value,
             "source": self.source,
+            "verdict": self.verdict,
+            "physics": self.physics,
+            "destructive": self.destructive,
+            "rule_id": self.rule_id,
         }
 
     def to_issue(self):
@@ -171,6 +232,8 @@ class ScienceSuggestion:
             category="SCIENCE_SUGGESTION",
             suggested_value=self.suggested_value,
             applied_fix=False,
+            verdict=self.verdict,
+            rule_id=self.rule_id,
         )
 
 
@@ -189,6 +252,13 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         )
     else:
         message = f"Adjusted {parameter}: {change_summary}"
+    rule_verdict = compute_rule_verdict(
+        status="completed",
+        has_issue=True,
+        fix=adj.fix_kind,
+        physics=adj.physics,
+        destructive=adj.destructive,
+    )
     return Issue(
         phase="B",
         severity=SEVERITY_APPLIED_FIX,
@@ -200,6 +270,8 @@ def _adjustment_to_issue(adj: "ScientificAdjustment"):
         category="APPLIED_FIX",
         suggested_value=adj.new_value,
         applied_fix=True,
+        verdict=rule_verdict,
+        rule_id=adj.rule_id,
     )
 
 
@@ -287,6 +359,10 @@ def _adjustment_to_suggestion(adjustment: ScientificAdjustment) -> ScienceSugges
         message=f"{adjustment.reason}. Current value: {adjustment.old_value}; suggested value: {adjustment.new_value}.",
         source=source,
         patches=adjustment.patches,
+        physics=adjustment.physics,
+        destructive=adjustment.destructive,
+        rule_id=adjustment.rule_id,
+        fix_kind=adjustment.fix_kind,
     )
 
 
@@ -710,6 +786,10 @@ def _to_scientific_adjustments(
             new_value=item.new_value,
             reason=item.reason,
             patches=item.patches,
+            physics=item.physics,
+            destructive=item.destructive,
+            rule_id=item.rule_id,
+            fix_kind=item.fix_kind,
         )
         for item in planned
     ]
@@ -795,9 +875,13 @@ def adjust_model_option_rcmethod(
 
 def adjust_model_option_setpointmethod(
     yaml_data: dict,
+    *,
+    skip_when_stebbs_off: bool = True,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Nullify unused setpoint scalars or profiles based on ``stebbs.setpoint``."""
-    plan = plan_setpointmethod_patches(yaml_data, skip_when_stebbs_off=False)
+    plan = plan_setpointmethod_patches(
+        yaml_data, skip_when_stebbs_off=skip_when_stebbs_off
+    )
     plan.apply_to_dict(yaml_data, in_place=True)
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
@@ -811,6 +895,15 @@ def adjust_model_option_stebbsmethod(
     return yaml_data, _to_scientific_adjustments(plan.adjustments)
 
 
+def adjust_soilstore_initialisation(
+    yaml_data: dict,
+) -> Tuple[dict, List[ScientificAdjustment]]:
+    """Initialise missing or zero non-water ``soilstore_id`` from ``soilstorecap``."""
+    plan = plan_soilstore_initialisation_patches(yaml_data)
+    plan.apply_to_dict(yaml_data, in_place=True)
+    return yaml_data, _to_scientific_adjustments(plan.adjustments)
+
+
 _DEFAULT_ADJUST_FUNCS = {
     "adjust_surface_temperatures": adjust_surface_temperatures,
     "adjust_land_cover_fractions": adjust_land_cover_fractions,
@@ -819,7 +912,277 @@ _DEFAULT_ADJUST_FUNCS = {
     "adjust_model_option_rcmethod": adjust_model_option_rcmethod,
     "adjust_model_option_setpointmethod": adjust_model_option_setpointmethod,
     "adjust_model_option_stebbsmethod": adjust_model_option_stebbsmethod,
+    "adjust_soilstore_initialisation": adjust_soilstore_initialisation,
 }
+
+
+def _canonicalise_for_fingerprint(
+    value: Any,
+    *,
+    _active_ids: Optional[set[int]] = None,
+) -> Any:
+    """Convert arbitrary nested Python values into a type-preserving canonical form.
+
+    Avoids ``json.dumps(..., sort_keys=True)`` crashes on mixed mapping key types
+    (e.g. ``int`` and ``str`` profile keys in the same dictionary) and distinguishes
+    distinct key/value types such as ``1``, ``"1"``, ``True``, and ``1.0``.
+    """
+    if value is None:
+        return ["none"]
+    if isinstance(value, bool):
+        return ["bool", value]
+    if isinstance(value, int):
+        return ["int", value]
+    if isinstance(value, float):
+        return ["float", repr(value)]
+    if isinstance(value, str):
+        return ["str", value]
+    if isinstance(value, bytes):
+        return ["bytes", value.hex()]
+
+    if _active_ids is None:
+        _active_ids = set()
+
+    if isinstance(value, (list, tuple, Mapping, set, frozenset)):
+        obj_id = id(value)
+        if obj_id in _active_ids:
+            return ["cycle", type(value).__qualname__]
+        _active_ids.add(obj_id)
+        try:
+            if isinstance(value, list):
+                return [
+                    "list",
+                    [
+                        _canonicalise_for_fingerprint(item, _active_ids=_active_ids)
+                        for item in value
+                    ],
+                ]
+            if isinstance(value, tuple):
+                return [
+                    "tuple",
+                    [
+                        _canonicalise_for_fingerprint(item, _active_ids=_active_ids)
+                        for item in value
+                    ],
+                ]
+            if isinstance(value, Mapping):
+                encoded_items: list[tuple[str, Any, Any]] = []
+                for k, v in value.items():
+                    canon_k = _canonicalise_for_fingerprint(
+                        k, _active_ids=_active_ids
+                    )
+                    canon_v = _canonicalise_for_fingerprint(
+                        v, _active_ids=_active_ids
+                    )
+                    sort_key = json.dumps(canon_k, separators=(",", ":"))
+                    encoded_items.append((sort_key, canon_k, canon_v))
+                encoded_items.sort(key=lambda item: item[0])
+                return ["map", [[k, v] for _, k, v in encoded_items]]
+            tag = "frozenset" if isinstance(value, frozenset) else "set"
+            encoded_elems: list[tuple[str, Any]] = []
+            for elem in value:
+                canon_e = _canonicalise_for_fingerprint(
+                    elem, _active_ids=_active_ids
+                )
+                encoded_elems.append(
+                    (json.dumps(canon_e, separators=(",", ":")), canon_e)
+                )
+            encoded_elems.sort(key=lambda item: item[0])
+            return [tag, [e for _, e in encoded_elems]]
+        finally:
+            _active_ids.discard(obj_id)
+
+    if hasattr(value, "tolist") and hasattr(value, "dtype") and hasattr(value, "shape"):
+        try:
+            return [
+                "ndarray",
+                str(value.dtype),
+                list(value.shape),
+                _canonicalise_for_fingerprint(
+                    value.tolist(), _active_ids=_active_ids
+                ),
+            ]
+        except Exception:
+            pass
+
+    try:
+        rendered = repr(value)
+    except Exception as exc:  # pragma: no cover - defensive fallback
+        rendered = f"<unreprable {type(value).__qualname__}: {type(exc).__name__}>"
+    return ["other", type(value).__module__, type(value).__qualname__, rendered]
+
+
+def _canonical_state_fingerprint(data: Any) -> str:
+    """Return a deterministic type-preserving fingerprint for cycle/oscillation detection."""
+    return json.dumps(_canonicalise_for_fingerprint(data), separators=(",", ":"))
+
+
+def _fingerprint_or_record_error(
+    data: Any,
+    errors: Optional[List[ValidationResult]],
+) -> Optional[str]:
+    """Compute a state fingerprint, routing unexpected failures to structured errors."""
+    try:
+        return _canonical_state_fingerprint(data)
+    except Exception as exc:
+        if errors is None:
+            raise
+        logger_supy.debug("Phase B fix-loop fingerprinting failed", exc_info=True)
+        errors.append(
+            rule_crash_result("fix-loop fingerprinting", "fix_loop_fingerprint", exc)
+        )
+        return None
+
+
+def _record_or_raise_patch_conflicts(
+    conflicts: list[PatchConflict],
+    errors: Optional[List[ValidationResult]],
+) -> None:
+    if errors is None:
+        raise PatchConflictError(conflicts)
+    for conflict in conflicts:
+        path_desc = (
+            conflict.path_a
+            if conflict.path_a == conflict.path_b
+            else f"{conflict.path_a} vs {conflict.path_b}"
+        )
+        errors.append(
+            ValidationResult(
+                status="ERROR",
+                category="PATCH_CONFLICT",
+                parameter=conflict.path_a,
+                message=(
+                    f"Conflicting patches target overlapping path '{path_desc}': "
+                    f"{conflict.reason}"
+                ),
+                verdict="needs_input",
+                rule_id="patch_conflict",
+            )
+        )
+
+
+def _record_or_raise_oscillation(
+    parameter: str,
+    message: str,
+    rule_id: str,
+    errors: Optional[List[ValidationResult]],
+    *,
+    site_index: Optional[int] = None,
+    site_gridid: Optional[int] = None,
+) -> None:
+    if errors is None:
+        raise ValueError(message)
+    errors.append(
+        ValidationResult(
+            status="ERROR",
+            category="OSCILLATION",
+            parameter=parameter,
+            site_index=site_index,
+            site_gridid=site_gridid,
+            message=message,
+            verdict="needs_input",
+            rule_id=rule_id,
+        )
+    )
+
+
+def run_fix_recheck_loop(
+    yaml_data: dict,
+    planner_fn: Callable[[dict], PatchPlan],
+    *,
+    max_rounds: int = DEFAULT_MAX_FIX_RECHECK_ROUNDS,
+    errors: Optional[List[ValidationResult]] = None,
+) -> Tuple[dict, List[ScientificAdjustment]]:
+    """Apply planned patches in a bounded fix-recheck loop with conflict and oscillation guards.
+
+    Stops deterministically when:
+    - no more patches are proposed (converged);
+    - a WWR=1 vs ``same_*_wall=1`` contradiction is detected;
+    - conflicting patches target overlapping YAML paths;
+    - a post-patch state repeats a previously seen state (oscillation); or
+    - ``max_rounds`` iterations are exhausted without convergence.
+    """
+    if max_rounds < 1:
+        raise ValueError(f"max_rounds must be >= 1, got {max_rounds}")
+
+    working = thaw_copy(yaml_data)
+    current_fp = _fingerprint_or_record_error(working, errors)
+    if current_fp is None:
+        return thaw_copy(yaml_data), []
+    seen_fingerprints: set[str] = {current_fp}
+    applied_adjustments: List[ScientificAdjustment] = []
+
+    for round_idx in range(1, max_rounds + 1):
+        contradictions = detect_wwr_same_surface_contradictions(working)
+        if contradictions:
+            for site_idx, gid, msg in contradictions:
+                _record_or_raise_oscillation(
+                    "building_archetype.ratio_window_to_wall",
+                    msg,
+                    "wwr_wall_window_cleanup",
+                    errors,
+                    site_index=site_idx,
+                    site_gridid=gid,
+                )
+            return thaw_copy(yaml_data), []
+
+        plan = planner_fn(working)
+        if not plan.patches:
+            return working, applied_adjustments
+
+        conflicts = detect_patch_conflicts(plan.patches, target=working)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
+
+        next_working = plan.apply_to_dict(working, in_place=False)
+        next_fp = _fingerprint_or_record_error(next_working, errors)
+        if next_fp is None:
+            return thaw_copy(yaml_data), []
+        if next_fp == current_fp:
+            # No effective state change; treat as converged.
+            return working, applied_adjustments
+        if next_fp in seen_fingerprints:
+            _record_or_raise_oscillation(
+                "validation.fix_loop",
+                (
+                    f"Fix-recheck loop oscillated back to a previously visited "
+                    f"configuration state at round {round_idx}; aborting fix application."
+                ),
+                "fix_oscillation",
+                errors,
+            )
+            return thaw_copy(yaml_data), []
+
+        seen_fingerprints.add(next_fp)
+        current_fp = next_fp
+        working = next_working
+        applied_adjustments.extend(_to_scientific_adjustments(plan.adjustments))
+
+    # Verify whether one more round would still emit state-changing patches.
+    residual = planner_fn(working)
+    if residual.patches:
+        residual_conflicts = detect_patch_conflicts(residual.patches, target=working)
+        if residual_conflicts:
+            _record_or_raise_patch_conflicts(residual_conflicts, errors)
+            return thaw_copy(yaml_data), []
+        probe = residual.apply_to_dict(working, in_place=False)
+        probe_fp = _fingerprint_or_record_error(probe, errors)
+        if probe_fp is None:
+            return thaw_copy(yaml_data), []
+        if probe_fp != current_fp:
+            _record_or_raise_oscillation(
+                "validation.fix_loop",
+                (
+                    f"Fix-recheck loop reached the maximum cap of {max_rounds} "
+                    "round(s) without converging; aborting fix application."
+                ),
+                "fix_round_cap",
+                errors,
+            )
+            return thaw_copy(yaml_data), []
+
+    return working, applied_adjustments
 
 
 def _plan_all_scientific_patches(
@@ -828,9 +1191,10 @@ def _plan_all_scientific_patches(
     model_year: Optional[int],
     *,
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
     apply_changes: bool = False,
 ) -> Tuple[Optional[dict], List[ScientificAdjustment]]:
-    """Run all seven Phase B planners cleanly with optional single-pass application.
+    """Run all Phase B planners cleanly with optional bounded conflict-checked application.
 
     Uses pure read-only planners (zero ``deepcopy`` in suggest mode, single copy
     in apply mode) unless a test has monkeypatched one of the ``adjust_*``
@@ -847,6 +1211,7 @@ def _plan_all_scientific_patches(
     steps = [
         (
             "adjust_surface_temperatures",
+            ("initial_state_temperatures",),
             lambda data: plan_surface_temperature_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
@@ -859,18 +1224,21 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_land_cover_fractions",
+            ("land_cover_fraction_fix",),
             plan_land_cover_fraction_patches,
             (),
             False,
         ),
         (
             "adjust_model_dependent_nullification",
+            ("disabled_scheme_nullification",),
             plan_model_dependent_nullification_patches,
             (),
             False,
         ),
         (
             "adjust_seasonal_parameters",
+            ("seasonal_lai_albedo", "dls_timezone_fix"),
             lambda data: plan_seasonal_patches(
                 data,
                 start_date,  # type: ignore[arg-type]
@@ -882,12 +1250,14 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_model_option_rcmethod",
+            ("rcmethod_capacity_fix",),
             plan_rcmethod_patches,
             (),
             False,
         ),
         (
             "adjust_model_option_setpointmethod",
+            ("setpoint_cleanup",),
             lambda data: plan_setpointmethod_patches(
                 data, skip_when_stebbs_off=True
             ),
@@ -896,75 +1266,198 @@ def _plan_all_scientific_patches(
         ),
         (
             "adjust_model_option_stebbsmethod",
+            ("wwr_wall_window_cleanup",),
             plan_stebbsmethod_wwr_patches,
+            (),
+            False,
+        ),
+        (
+            "adjust_soilstore_initialisation",
+            ("soilstore_initialisation",),
+            plan_soilstore_initialisation_patches,
             (),
             False,
         ),
     ]
 
+    step_records: dict[str, RuleEvaluationRecord] = {}
+    issue_counts: dict[str, int] = {}
+
+    def _record_completed_step(
+        step_rule_ids: Tuple[str, ...],
+        step_adjustments: List[Any],
+    ) -> None:
+        single = len(step_rule_ids) == 1
+        for rid in step_rule_ids:
+            if rid in step_records and step_records[rid].status == "incomplete":
+                continue
+            added = sum(
+                1
+                for adj in step_adjustments
+                if getattr(adj, "rule_id", None) == rid
+                or (single and not getattr(adj, "rule_id", None))
+            )
+            total = issue_counts.get(rid, 0) + added
+            issue_counts[rid] = total
+            meta = STATIC_RULE_CATALOGUE.get(rid)
+            verdict = (
+                compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(total),
+                    fix=meta.fix,
+                    physics=meta.physics,
+                    destructive=meta.destructive,
+                    blocks=False,
+                )
+                if meta is not None
+                else None
+            )
+            step_records[rid] = RuleEvaluationRecord(
+                rule_id=rid,
+                status="completed",
+                verdict=verdict,
+                blocks=False,
+                issue_count=total,
+            )
+
+    def _finalise_records() -> None:
+        if records is None:
+            return
+        for rid in PHASE_B_PLANNER_RULE_IDS:
+            records.append(
+                step_records.get(
+                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                )
+            )
+
     # Fast pure path when no adjust_* helper was monkeypatched.
     any_override = any(
         globals()[name] is not _DEFAULT_ADJUST_FUNCS[name]
-        for name, _, _, _ in steps
+        for name, _, _, _, _ in steps
     )
 
     if not any_override:
-        combined = PatchPlan()
-        for step_name, planner, _extra_args, needs_start in steps:
-            if needs_start and not has_start:
-                continue
-            if errors is None:
-                combined.extend(planner(yaml_data))
-                continue
-            try:
-                combined.extend(planner(yaml_data))
-            except Exception as exc:
-                logger_supy.debug(
-                    "Phase B adjustment %s failed", step_name, exc_info=True
-                )
-                errors.append(
-                    rule_crash_result(f"adjustment '{step_name}'", step_name, exc)
-                )
-        adjustments = _to_scientific_adjustments(combined.adjustments)
+        def _build_plan_once(target_data: dict) -> PatchPlan:
+            combined = PatchPlan()
+            view = (
+                TypedConfigView.from_mapping(target_data)
+                if isinstance(target_data, Mapping)
+                else None
+            )
+            for step_name, step_rule_ids, planner, _extra_args, needs_start in steps:
+                primary_rid = step_rule_ids[0]
+                if needs_start and not has_start:
+                    for rid in step_rule_ids:
+                        step_records.setdefault(
+                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                        )
+                    continue
+                if view is not None and all(
+                    (meta := STATIC_RULE_CATALOGUE.get(rid)) is not None
+                    and meta.when is not None
+                    and not meta.applies(view)
+                    for rid in step_rule_ids
+                ):
+                    for rid in step_rule_ids:
+                        step_records.setdefault(
+                            rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                        )
+                    continue
+                if errors is None:
+                    step_plan = planner(target_data)
+                    combined.extend(step_plan)
+                    _record_completed_step(step_rule_ids, step_plan.adjustments)
+                    continue
+                try:
+                    step_plan = planner(target_data)
+                except Exception as exc:
+                    logger_supy.debug(
+                        "Phase B adjustment %s (%s) failed",
+                        step_name,
+                        primary_rid,
+                        exc_info=True,
+                    )
+                    errors.append(
+                        rule_crash_result(
+                            f"adjustment '{primary_rid}'", primary_rid, exc
+                        )
+                    )
+                    for rid in step_rule_ids:
+                        step_records[rid] = RuleEvaluationRecord(
+                            rule_id=rid,
+                            status="incomplete",
+                            error=f"{type(exc).__name__}: {exc}",
+                        )
+                    continue
+                combined.extend(step_plan)
+                _record_completed_step(step_rule_ids, step_plan.adjustments)
+            return combined
+
         if not apply_changes:
-            return None, adjustments
-        if errors is None:
-            return combined.apply_to_dict(yaml_data, in_place=False), adjustments
+            combined = _build_plan_once(yaml_data)
+            _finalise_records()
+            return None, _to_scientific_adjustments(combined.adjustments)
+
         try:
-            return combined.apply_to_dict(yaml_data, in_place=False), adjustments
+            updated, applied = run_fix_recheck_loop(
+                yaml_data,
+                _build_plan_once,
+                max_rounds=DEFAULT_MAX_FIX_RECHECK_ROUNDS,
+                errors=errors,
+            )
+            _finalise_records()
+            return updated, applied
         except Exception as exc:
+            if errors is None:
+                raise
             logger_supy.debug("Phase B patch application failed", exc_info=True)
             errors.append(
                 rule_crash_result("patch application", "apply_patches", exc)
             )
+            _finalise_records()
             return thaw_copy(yaml_data), []
 
     # Fallback path preserving test monkeypatches on phase_b.adjust_* with rollback.
     updated_data = thaw_copy(yaml_data)
     adjustments: List[ScientificAdjustment] = []
-    for step_name, _planner, extra_args, needs_start in steps:
+    for step_name, step_rule_ids, _planner, extra_args, needs_start in steps:
+        primary_rid = step_rule_ids[0]
         if needs_start and not has_start:
+            for rid in step_rule_ids:
+                step_records.setdefault(
+                    rid, RuleEvaluationRecord(rule_id=rid, status="skipped")
+                )
             continue
         adjust_func = globals()[step_name]
         if errors is None:
             updated_data, adj = adjust_func(updated_data, *extra_args)
             adjustments.extend(adj)
+            _record_completed_step(step_rule_ids, adj)
             continue
         snapshot = deepcopy(updated_data)
         try:
             updated_data, adj = adjust_func(updated_data, *extra_args)
         except Exception as exc:
             logger_supy.debug(
-                "Phase B adjustment %s failed", step_name, exc_info=True
+                "Phase B adjustment %s (%s) failed",
+                step_name,
+                primary_rid,
+                exc_info=True,
             )
             updated_data = snapshot
             errors.append(
-                rule_crash_result(
-                    f"adjustment '{adjust_func.__name__}'", adjust_func.__name__, exc
-                )
+                rule_crash_result(f"adjustment '{primary_rid}'", primary_rid, exc)
             )
+            for rid in step_rule_ids:
+                step_records[rid] = RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="incomplete",
+                    error=f"{type(exc).__name__}: {exc}",
+                )
             continue
         adjustments.extend(adj)
+        _record_completed_step(step_rule_ids, adj)
+    _finalise_records()
     return (updated_data if apply_changes else None), adjustments
 
 
@@ -973,6 +1466,7 @@ def run_scientific_adjustment_pipeline(
     start_date: Optional[str],
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
 ) -> Tuple[dict, List[ScientificAdjustment]]:
     """Apply automatic scientific corrections in a single patch pass."""
     updated_data, adjustments = _plan_all_scientific_patches(
@@ -980,6 +1474,7 @@ def run_scientific_adjustment_pipeline(
         start_date,
         model_year,
         errors=errors,
+        records=records,
         apply_changes=True,
     )
     assert updated_data is not None
@@ -991,6 +1486,7 @@ def collect_science_suggestions(
     start_date: Optional[str],
     model_year: Optional[int],
     errors: Optional[List[ValidationResult]] = None,
+    records: Optional[List[RuleEvaluationRecord]] = None,
 ) -> List[ScienceSuggestion]:
     """Collect scientific initialisation suggestions without copying or mutating *yaml_data*."""
     _, adjustments = _plan_all_scientific_patches(
@@ -998,6 +1494,7 @@ def collect_science_suggestions(
         start_date,
         model_year,
         errors=errors,
+        records=records,
         apply_changes=False,
     )
     return [_adjustment_to_suggestion(adjustment) for adjustment in adjustments]
@@ -1025,10 +1522,73 @@ def apply_science_suggestions(
     if not suggestions:
         return thaw_copy(yaml_data), []
 
+    # Enforce WWR=1 vs same_*_wall=1 contradiction guard ONLY for the sites and
+    # wall fields actually targeted by the selected suggestions (both attached-patch
+    # and hand-constructed fallback paths).
+    _wall_conflict_fields = {
+        "reflectivity_wall_external",
+        "emissivity_wall_external",
+    }
+    _wall_path_re = re.compile(
+        r"^sites\[(\d+)\]\.properties\.(?:building_archetype|stebbs)\.(\w+)(?:$|\.)"
+    )
+    targeted_wall_fields: set[tuple[Optional[int], str]] = set()
+    for item in suggestions:
+        item_patches = getattr(item, "patches", ())
+        if item_patches:
+            for patch in item_patches:
+                match = _wall_path_re.match(patch.path)
+                if match and match.group(2) in _wall_conflict_fields:
+                    targeted_wall_fields.add((int(match.group(1)), match.group(2)))
+        else:
+            param_field = (
+                item.parameter.split(".", 1)[1]
+                if "." in item.parameter
+                else item.parameter
+            )
+            if param_field in _wall_conflict_fields:
+                targeted_wall_fields.add((item.site_index, param_field))
+
+    if targeted_wall_fields:
+        contradictions = detect_wwr_same_surface_contradictions(yaml_data)
+        matching_contradictions = [
+            (site_idx, gid, msg)
+            for site_idx, gid, msg in contradictions
+            if (
+                "same_albedo_wall=1" in msg
+                and (
+                    (site_idx, "reflectivity_wall_external") in targeted_wall_fields
+                    or (None, "reflectivity_wall_external") in targeted_wall_fields
+                )
+            )
+            or (
+                "same_emissivity_wall=1" in msg
+                and (
+                    (site_idx, "emissivity_wall_external") in targeted_wall_fields
+                    or (None, "emissivity_wall_external") in targeted_wall_fields
+                )
+            )
+        ]
+        if matching_contradictions:
+            for site_idx, gid, msg in matching_contradictions:
+                _record_or_raise_oscillation(
+                    "building_archetype.ratio_window_to_wall",
+                    msg,
+                    "wwr_wall_window_cleanup",
+                    errors,
+                    site_index=site_idx,
+                    site_gridid=gid,
+                )
+            return thaw_copy(yaml_data), []
+
     if all(getattr(item, "patches", ()) for item in suggestions):
         patches: List[ConfigPatch] = [
             patch for item in suggestions for patch in item.patches
         ]
+        conflicts = detect_patch_conflicts(patches, target=yaml_data)
+        if conflicts:
+            _record_or_raise_patch_conflicts(conflicts, errors)
+            return thaw_copy(yaml_data), []
         applied_adjustments = [
             ScientificAdjustment(
                 parameter=item.parameter,
@@ -1038,6 +1598,10 @@ def apply_science_suggestions(
                 new_value=item.suggested_value,
                 reason=item.message,
                 patches=item.patches,
+                physics=item.physics,
+                destructive=item.destructive,
+                rule_id=item.rule_id,
+                fix_kind=item.fix_kind,
             )
             for item in suggestions
         ]
@@ -1070,6 +1634,10 @@ def apply_science_suggestions(
     if not matched:
         return thaw_copy(yaml_data), []
     matched_patches = [patch for adj in matched for patch in adj.patches]
+    conflicts = detect_patch_conflicts(matched_patches, target=yaml_data)
+    if conflicts:
+        _record_or_raise_patch_conflicts(conflicts, errors)
+        return thaw_copy(yaml_data), []
     try:
         copied = thaw_copy(yaml_data)
         apply_patches_in_place(copied, matched_patches)
@@ -1540,6 +2108,7 @@ def run_science_check(
       the function no longer raises ``ValueError`` for that case.
     """
     science_fixes = _normalise_science_fixes(science_fixes)
+    eval_records: List[RuleEvaluationRecord] = []
     try:
         uptodate_data = _load_phase_b_input(uptodate_yaml_file)
 
@@ -1555,11 +2124,18 @@ def run_science_check(
             start_date=start_date,
             model_year=model_year,
             effective_fixes=science_fixes,
+            profile=mode,
         )
 
-        validation_results = bound_notes + RulesRegistry(
-            context=validation_context
-        ).run_validation()
+        registry = RulesRegistry(context=validation_context)
+        if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
+            rule_results = registry.run_validation()
+            eval_records = []
+        else:
+            rule_results, eval_records = registry.run_validation_with_records(
+                profile=mode
+            )
+        validation_results = bound_notes + rule_results
 
     except (ValueError, FileNotFoundError, KeyError) as e:
         # Handle initialization failures and create error report
@@ -1629,6 +2205,7 @@ def run_science_check(
     # A crashing adjustment step is reported once (the apply path re-runs the
     # same steps, so only its own run collects errors).
     adjustment_errors: List[ValidationResult] = []
+    planner_records: List[RuleEvaluationRecord] = []
     if not critical_errors:
         if science_fixes == "apply":
             science_checked_data, adjustments = run_scientific_adjustment_pipeline(
@@ -1636,20 +2213,70 @@ def run_science_check(
                 start_date,
                 model_year,
                 errors=adjustment_errors,
+                records=planner_records,
             )
+            if (
+                adjustments
+                and not adjustment_errors
+                and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
+            ):
+                post_ctx = ValidationContext(
+                    yaml_data=science_checked_data,
+                    start_date=start_date,
+                    model_year=model_year,
+                    effective_fixes=science_fixes,
+                    profile=mode,
+                )
+                post_results, eval_records = RulesRegistry(
+                    context=post_ctx
+                ).run_validation_with_records(profile=mode)
+                pre_fix_infos = [
+                    r for r in rule_results if r.status == "INFO"
+                ]
+                post_info_keys = {
+                    (r.parameter, r.site_index, r.message)
+                    for r in post_results
+                    if r.status == "INFO"
+                }
+                preserved_infos = [
+                    r
+                    for r in pre_fix_infos
+                    if (r.parameter, r.site_index, r.message) not in post_info_keys
+                ]
+                validation_results = bound_notes + preserved_infos + post_results
+                critical_errors = [r for r in validation_results if r.status == "ERROR"]
         elif science_fixes == "suggest":
             suggestions = collect_science_suggestions(
-                uptodate_data, start_date, model_year, errors=adjustment_errors
+                uptodate_data,
+                start_date,
+                model_year,
+                errors=adjustment_errors,
+                records=planner_records,
             )
             science_checked_data = deepcopy(uptodate_data)
         else:
+            planner_records = _skipped_planner_records()
             science_checked_data = deepcopy(uptodate_data)
     else:
+        planner_records = _skipped_planner_records()
         science_checked_data = deepcopy(uptodate_data)
+    if planner_records:
+        eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
         critical_errors = [*critical_errors, *adjustment_errors]
-        # Nothing is written once an error is present, so roll back any partial
+    has_blocking_eval = any(
+        rec.status == "incomplete"
+        or (
+            rec.status == "completed"
+            and (rec.blocks or rec.verdict == "needs_input")
+        )
+        for rec in eval_records
+    )
+    phase_b_blocked = bool(critical_errors or has_blocking_eval)
+    if phase_b_blocked:
+        # Nothing is written once Phase B blocks (including post-fix failures,
+        # rule crashes, or blocking evaluation records), so roll back any
         # mutation and do not report steps as applied.
         science_checked_data = deepcopy(uptodate_data)
         adjustments = []
@@ -1684,9 +2311,14 @@ def run_science_check(
         yaml_in=uptodate_yaml_file,
         yaml_out=science_yaml_file,
         text_report_path=science_report_file,
+        extra=(
+            {"rule_evaluations": [rec.to_dict() for rec in eval_records]}
+            if eval_records
+            else {}
+        ),
     )
 
-    if critical_errors:
+    if phase_b_blocked:
         print_critical_halt_message(critical_errors)
         return science_checked_data, phase_report
 
@@ -1694,7 +2326,7 @@ def run_science_check(
         validation_results, adjustments, suggestions, science_fixes
     )
 
-    if science_yaml_file and not critical_errors:
+    if science_yaml_file and not phase_b_blocked:
         header = create_science_yaml_header(phase_a_performed)
         out_dir = os.path.dirname(os.path.abspath(science_yaml_file)) or "."
         fd, tmp_path = tempfile.mkstemp(prefix=".suews_phase_b_", suffix=".yml", dir=out_dir)

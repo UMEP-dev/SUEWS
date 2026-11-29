@@ -633,7 +633,9 @@ def test_module_abc_reports_repeat_exactly_across_hash_seeds(
     snapshots = []
     for outputs, leftovers in runs:
         snapshots.append(outputs)
-        assert b"nullified 14 related parameters" in outputs["report_sample_config.txt"]
+        # Under #2363, emissions=2 preserves QF-consumed CO2 metabolism/activity
+        # fields, nullifying the remaining 12 CO2-only parameters deterministically.
+        assert b"nullified 12 related parameters" in outputs["report_sample_config.txt"]
         assert not leftovers
     assert snapshots[0] == snapshots[1] == snapshots[2]
 

@@ -43,8 +43,11 @@ def check_irrigation_season_advisory(
     site_name: str,
     *,
     model_year: int | None = None,
+    irrigation_active: bool = True,
 ) -> list[AdvisoryFinding]:
     """Emit warm-season and hemisphere year-wrap advisories for active irrigation."""
+    if not irrigation_active:
+        return []
     if abs(lat) < 23.5:
         return []
 
@@ -141,8 +144,11 @@ def check_spartacus_lowest_layer_advisories(
     site: SiteView,
     *,
     sfr_tol: float,
+    spartacus_active: bool = True,
 ) -> list[AdvisoryFinding]:
     """Emit advisories when SPARTACUS lowest-layer morphology differs from land cover."""
+    if not spartacus_active or not site.vertical_layers:
+        return []
     findings: list[AdvisoryFinding] = []
     site_gridid = site.gridid
 

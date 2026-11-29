@@ -75,6 +75,8 @@ class Issue:
     category: Optional[str] = None
     suggested_value: Any = None
     applied_fix: bool = False
+    verdict: Optional[str] = None
+    rule_id: Optional[str] = None
 
     def __post_init__(self) -> None:
         if self.phase not in VALID_PHASES:
@@ -86,6 +88,19 @@ class Issue:
             raise ValueError(
                 f"Invalid severity {self.severity!r}; expected one of {sorted(VALID_SEVERITIES)}"
             )
+        if self.verdict is not None:
+            valid_verdicts = {
+                "auto_fix",
+                "suggest",
+                "choose",
+                "needs_input",
+                "notice",
+                "incomplete",
+            }
+            if self.verdict not in valid_verdicts:
+                raise ValueError(
+                    f"Invalid verdict {self.verdict!r}; expected one of {sorted(valid_verdicts)}"
+                )
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -104,8 +119,53 @@ class PhaseReport:
     extra: dict = field(default_factory=dict)
 
     @property
+    def rule_evaluations(self) -> list[dict[str, Any]]:
+        """Per-rule evaluation status records stored on this phase."""
+        raw = self.extra.get("rule_evaluations", [])
+        return list(raw) if isinstance(raw, list) else []
+
+    @property
+    def incomplete_rules(self) -> list[str]:
+        """Rule IDs that failed to run to completion in this phase."""
+        found: list[str] = []
+        for rec in self.rule_evaluations:
+            if isinstance(rec, dict) and rec.get("status") == "incomplete":
+                rid = rec.get("rule_id")
+                if rid and rid not in found:
+                    found.append(str(rid))
+        for issue in self.issues:
+            if issue.verdict == "incomplete" or issue.code.startswith(
+                "VALIDATOR.RULE_FAILED."
+            ):
+                rid = issue.rule_id or issue.yaml_path or issue.code
+                if rid and rid not in found:
+                    found.append(str(rid))
+        return found
+
+    @property
+    def has_incomplete(self) -> bool:
+        """Whether any rule in this phase failed to run to completion."""
+        return bool(self.incomplete_rules)
+
+    @property
+    def has_blocking_evaluations(self) -> bool:
+        """Whether any completed evaluation record in this phase blocks."""
+        for rec in self.rule_evaluations:
+            if not isinstance(rec, dict):
+                continue
+            if rec.get("status") == "completed" and (
+                bool(rec.get("blocks", False)) or rec.get("verdict") == "needs_input"
+            ):
+                return True
+        return False
+
+    @property
     def has_errors(self) -> bool:
-        return any(i.severity == SEVERITY_ERROR for i in self.issues)
+        return (
+            self.has_incomplete
+            or self.has_blocking_evaluations
+            or any(i.severity == SEVERITY_ERROR for i in self.issues)
+        )
 
     @property
     def has_warnings(self) -> bool:
@@ -139,6 +199,80 @@ class ValidationReport:
     phases: List[PhaseReport] = field(default_factory=list)
     _render_mode: str = field(default="public", repr=False, compare=False)
     _render_science_fixes: str = field(default="suggest", repr=False, compare=False)
+    _run_ready_checked: bool = field(default=False, repr=False, compare=False)
+    _required_completed_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+    _required_accounted_rules: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
+
+    def __post_init__(self) -> None:
+        if (
+            self._required_completed_rules is None
+            or self._required_accounted_rules is None
+        ):
+            from .phase_b_rules.rules_core import _snapshot_required_config_rules
+
+            snap_completed, snap_accounted = _snapshot_required_config_rules()
+            if self._required_completed_rules is None:
+                self._required_completed_rules = snap_completed
+            if self._required_accounted_rules is None:
+                self._required_accounted_rules = snap_accounted
+
+    @property
+    def rule_evaluations(self) -> list[dict[str, Any]]:
+        """Flat list of per-rule evaluation records across all phases."""
+        return [
+            rec
+            for phase in self.phases
+            for rec in phase.rule_evaluations
+        ]
+
+    @property
+    def incomplete_rules(self) -> list[str]:
+        """Rule IDs that failed to run to completion across all phases."""
+        seen: list[str] = []
+        for phase in self.phases:
+            for rid in phase.incomplete_rules:
+                if rid not in seen:
+                    seen.append(rid)
+        return seen
+
+    @property
+    def has_incomplete(self) -> bool:
+        """Return True when any rule failed to run to completion."""
+        return bool(self.incomplete_rules)
+
+    @property
+    def verdict(self) -> str:
+        """Whole-configuration Tree-2 verdict (``cannot_run | incomplete | partial | config_runnable | run_ready``)."""
+        from .phase_b_rules.rules_core import (
+            _has_full_config_completion_evidence,
+            compute_config_verdict,
+        )
+
+        parse_failed = any(
+            i.code.endswith((".YAML_PARSE_ERROR", ".YAML_NOT_MAPPING", ".FILE_NOT_FOUND"))
+            for i in self.issues
+            if i.severity == SEVERITY_ERROR
+        )
+        phases_ran = {p.phase for p in self.phases}
+        rule_evals = self.rule_evaluations
+        config_checked = {"A", "B", "C"}.issubset(
+            phases_ran
+        ) and _has_full_config_completion_evidence(
+            rule_evals,
+            required_completed=self._required_completed_rules,
+            required_accounted=self._required_accounted_rules,
+        )
+        return compute_config_verdict(
+            parse_failed=parse_failed,
+            rule_evaluations=rule_evals,
+            issues=self.issues,
+            config_checked=config_checked,
+            run_ready_checked=self._run_ready_checked,
+        )
 
     @property
     def overall_status(self) -> str:
@@ -213,6 +347,7 @@ class ValidationReport:
     def to_dict(self) -> dict:
         return {
             "overall_status": self.overall_status,
+            "verdict": self.verdict,
             "phases": [p.to_dict() for p in self.phases],
         }
 

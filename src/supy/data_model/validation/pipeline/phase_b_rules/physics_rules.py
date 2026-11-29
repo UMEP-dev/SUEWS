@@ -1,9 +1,15 @@
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
+    _when_stebbs_active,
 )
 from ..document import read_scalar, unwrap_entry
 from ....core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ....core.type import (
+    is_ohm_active_for_storage_heat,
+    resolve_stebbs_method_code,
+    resolve_storage_heat_code,
+)
 from ...core.yaml_helpers import get_value_safe
 from ...required_fields import BUILDING_PRESENT_SFR_TOL
 from ...rules.advisory import check_same_surface_unchecked_advisory
@@ -64,7 +70,15 @@ def validate_spartacus_dependencies(
     ]
 
 
-@RulesRegistry.add_rule("physics_params")
+@RulesRegistry.add_rule(
+    "physics_params",
+    category="PHYSICS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics",),
+    when_description="always",
+    level="config_runnable",
+)
 def validate_physics_parameters(context) -> List[ValidationResult]:
     """
     Validate the presence and values of required physics parameters in the model configuration.
@@ -111,17 +125,24 @@ def validate_physics_parameters(context) -> List[ValidationResult]:
         return results
 
     stebbs_block = view.physics.stebbs_block
+    sh_code = resolve_storage_heat_code(physics)
+    ohm_active = is_ohm_active_for_storage_heat(sh_code)
+    stebbs_code = resolve_stebbs_method_code(physics)
+    stebbs_active = stebbs_code is None or stebbs_code != 0
 
-    # (display path, container, key) for every required physics switch.
-    # The family switches are read from the flat model.physics dict; the
-    # relocated STEBBS switches (gh#1456) from the nested model.physics.stebbs
-    # sub-object; `enabled`/`parameters` carry safe defaults and stay optional.
+    # (display path, container, key) for every active required physics switch
+    # (#2363: skip ohm_inc_qf when storage_heat in {0, 5} and skip STEBBS
+    # subordinate switches when STEBBS is disabled).
     required_checks = [
-        (f"model.physics.{param}", physics, param) for param in REQUIRED_PHYSICS_OPTIONS
-    ] + [
-        (f"model.physics.stebbs.{param}", stebbs_block, param)
-        for param in REQUIRED_STEBBS_SWITCHES
+        (f"model.physics.{param}", physics, param)
+        for param in REQUIRED_PHYSICS_OPTIONS
+        if param != "ohm_inc_qf" or ohm_active
     ]
+    if stebbs_active:
+        required_checks.extend(
+            (f"model.physics.stebbs.{param}", stebbs_block, param)
+            for param in REQUIRED_STEBBS_SWITCHES
+        )
 
     # Resolve each required key rename-aware. In Phase-B-standalone / BC mode the
     # input YAML is not Phase-A-normalised, so a still-compatible config may use a
@@ -282,7 +303,21 @@ def validate_storageheatmethod_dependencies(
 
     results: List[ValidationResult] = []
 
-    if storageheatmethod == 1 and ohmincqf != 0:
+    if not is_ohm_active_for_storage_heat(storageheatmethod):
+        # #2363: StorageHeatMethod in {0 (Observed), 5 (EHC)} does not consume
+        # ohm_inc_qf; skip OHM compatibility checks when OHM is inactive.
+        results.append(
+            ValidationResult(
+                status="PASS",
+                category="MODEL_OPTIONS",
+                parameter="storageheatmethod-ohmincqf",
+                message=(
+                    f"StorageHeatMethod={storageheatmethod} does not use OHM; "
+                    "OhmIncQf check skipped"
+                ),
+            )
+        )
+    elif storageheatmethod == 1 and ohmincqf != 0:
         results.append(
             ValidationResult(
                 status="ERROR",
@@ -411,11 +446,15 @@ def validate_storageheatmethod_dependencies(
 
 
 def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
-    """Validate that non-default RC/capacitance choices are used with STEBBS."""
+    """Validate that non-default RC/capacitance choices are used with STEBBS.
+
+    Per #2363, subordinate STEBBS switches (including ``capacitance``) are
+    ignored when STEBBS is disabled (``stebbsmethod == 0``).
+    """
     rcmethod = _method_code(rcmethod, "capacitance")
     stebbsmethod = _method_code(stebbsmethod, "stebbs")
 
-    if rcmethod in (None, 0):
+    if rcmethod in (None, 0) or stebbsmethod == 0:
         return []
     if stebbsmethod not in {1, 2}:
         return [
@@ -507,7 +546,20 @@ def validate_smdmethod_dependency(smdmethod, yaml_data):
 
 
 
-@RulesRegistry.add_rule("option_dependencies")
+@RulesRegistry.add_rule(
+    "option_dependencies",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics",
+        "sites.*.properties.land_cover",
+        "sites.*.properties.soil_observation",
+    ),
+    depends_on=("physics_params",),
+    when_description="always",
+    level="config_runnable",
+)
 def validate_model_option_dependencies(context) -> List[ValidationResult]:
     """
     Validate dependencies and consistency between model physics options.
@@ -648,12 +700,24 @@ def check_outercapfrac_facet(building_archetype, facet, site_idx, site_gridid):
         return result
 
 
-@RulesRegistry.add_rule("rcmethod")
+@RulesRegistry.add_rule(
+    "rcmethod",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_active,
+    when_description="STEBBS enabled",
+    level="config_runnable",
+)
 def validate_model_option_rcmethod(context) -> List[ValidationResult]:
     """Validate dependencies and consistency for the capacitance (rcmethod) option."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if view.physics.stebbs_method == 0:
+        return []
     results = []
     rcmethod_value = view.physics.stebbs_value("capacitance")
 
@@ -724,12 +788,28 @@ def validate_model_option_same_albedo_facet(site_data, facet, *, site_view=None)
     return ValidationResult.from_advisory(finding)
 
 
-@RulesRegistry.add_rule("same_albedo")
+@RulesRegistry.add_rule(
+    "same_albedo",
+    category="MODEL_OPTIONS",
+    blocking_class="advisory",
+    fix="none",
+    reads=(
+        "model.physics.stebbs",
+        "sites.*.properties.vertical_layers",
+        "sites.*.properties.building_archetype",
+    ),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_active,
+    when_description="STEBBS enabled",
+    level="config_runnable",
+)
 def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     """Emit advisory warnings when ``same_albedo_wall`` or ``same_albedo_roof`` is 0."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if view.physics.stebbs_method == 0:
+        return []
     results = []
     same_albedo_roof = view.physics.stebbs_value("same_albedo_roof")
     same_albedo_wall = view.physics.stebbs_value("same_albedo_wall")
@@ -748,12 +828,28 @@ def validate_model_option_same_albedo(context) -> List[ValidationResult]:
     return results
 
 
-@RulesRegistry.add_rule("same_emissivity")
+@RulesRegistry.add_rule(
+    "same_emissivity",
+    category="MODEL_OPTIONS",
+    blocking_class="advisory",
+    fix="none",
+    reads=(
+        "model.physics.stebbs",
+        "sites.*.properties.vertical_layers",
+        "sites.*.properties.building_archetype",
+    ),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_active,
+    when_description="STEBBS enabled",
+    level="config_runnable",
+)
 def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     """Emit advisory warnings when ``same_emissivity_wall`` or ``same_emissivity_roof`` is 0."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
         context.yaml_data
     )
+    if view.physics.stebbs_method == 0:
+        return []
     results = []
     same_emissivity_roof = view.physics.stebbs_value("same_emissivity_roof")
     same_emissivity_wall = view.physics.stebbs_value("same_emissivity_wall")
@@ -793,7 +889,22 @@ def validate_model_option_same_emissivity(context) -> List[ValidationResult]:
     return results
 
 
-@RulesRegistry.add_rule("forcing_height")
+@RulesRegistry.add_rule(
+    "forcing_height",
+    category="FORCING",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics",
+        "sites.*.properties.z",
+        "sites.*.properties.land_cover",
+        "sites.*.properties.building_archetype",
+        "sites.*.properties.vertical_layers",
+    ),
+    depends_on=("land_cover",),
+    when_description="sites with buildings (bldgs.sfr > 0)",
+    level="config_runnable",
+)
 def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
     """Validate that forcing height (z) lies within an acceptable range relative to urban morphology.
 
@@ -843,7 +954,7 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
             continue
 
         stebbs_height = None
-        if stebbsmethod_val == 1:
+        if stebbsmethod_val in (1, 2):
             stebbs_height = _as_float(site.building_archetype.get("archetype_height"))
 
         spartacus_top = None

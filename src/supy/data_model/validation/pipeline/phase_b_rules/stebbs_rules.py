@@ -1,6 +1,7 @@
 from .rules_core import (
     RulesRegistry,
     ValidationResult,
+    _when_stebbs_default,
 )
 from collections.abc import Mapping
 from ...core.yaml_helpers import (
@@ -74,7 +75,17 @@ def check_archetype_radiation_properties(archetype_data, facet):
 
     return result
 
-@RulesRegistry.add_rule("archetype_properties")
+@RulesRegistry.add_rule(
+    "archetype_properties",
+    category="Archetype",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def check_archetype_properties(context):
     """
     Checks the properties of building archetypes for each site when the Stebbs method is enabled.
@@ -122,7 +133,17 @@ def check_archetype_properties(context):
     return results
 
 
-@RulesRegistry.add_rule("occupants_metabolism")
+@RulesRegistry.add_rule(
+    "occupants_metabolism",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def check_occupants_metabolism(context):
     """Check for inconsistency between the number of occupants and metabolism profile."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -162,7 +183,17 @@ def check_occupants_metabolism(context):
     return results
 
 
-@RulesRegistry.add_rule("daylight_control")
+@RulesRegistry.add_rule(
+    "daylight_control",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def check_daylight_control(context):
     """Validate the 'daylight_control' flag and related lighting parameters for each site when STEBBS is active."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -209,7 +240,17 @@ def check_daylight_control(context):
     return results
 
 
-@RulesRegistry.add_rule("internal_shading")
+@RulesRegistry.add_rule(
+    "internal_shading",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def check_internal_shading(context):
     """Validate internal window-shading controls when STEBBS is active."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -243,7 +284,17 @@ def check_internal_shading(context):
     return results
 
 
-@RulesRegistry.add_rule("stebbs_props")
+@RulesRegistry.add_rule(
+    "stebbs_props",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.stebbs"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def check_stebbs_properties(context):
     """Validate the 'profile_flow_hot_water' values in STEBBS properties when STEBBS is active."""
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -279,7 +330,17 @@ def check_stebbs_properties(context):
 
     return results
 
-@RulesRegistry.add_rule("setpoint")
+@RulesRegistry.add_rule(
+    "setpoint",
+    category="MODEL_OPTIONS",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+    depends_on=("option_dependencies",),
+    when=_when_stebbs_default,
+    when_description="STEBBS enabled (stebbs_method == 1)",
+    level="config_runnable",
+)
 def validate_model_option_setpoint(context) -> List[ValidationResult]:
     """
     Validate setpoint temperature configuration for buildings.

@@ -68,10 +68,11 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     assert valid_env["meta"]["schema_version"]
     assert "--dry-run" in valid_env["meta"]["command"]
 
-    # 2. Structurally invalid configuration (nlayer dimension mismatch) returns an error envelope.
+    # 2. Structurally invalid configuration (nlayer dimension mismatch with EHC active) returns an error envelope.
     struct_dir = tmp_path / "struct"
     struct_dir.mkdir()
     struct_data = _load_sample_config_dict()
+    struct_data["model"]["physics"]["storage_heat"] = {"value": 5}
     struct_data["sites"][0]["properties"]["vertical_layers"]["nlayer"] = {"value": 4}
     struct_cfg = _write_config(struct_dir / "bad_nlayer.yml", struct_data)
     before_struct = set(struct_dir.rglob("*"))

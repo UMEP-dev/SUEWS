@@ -36,7 +36,16 @@ from .core.yaml_helpers import get_stebbsmethod_value
 from .pipeline import phase_a, phase_b, phase_c
 from .pipeline.document import thaw_copy
 from .pipeline.orchestrator import VALID_PIPELINES, run_pipeline
-from .pipeline.phase_b_rules import RulesRegistry, ValidationContext, ValidationResult
+from .pipeline.phase_b_rules import (
+    _DEFAULT_RUN_VALIDATION,
+    CANONICAL_BLOCKING_TABLE,
+    RuleEvaluationRecord,
+    RulesRegistry,
+    ValidationContext,
+    ValidationResult,
+    blocking_for_profile,
+    compute_rule_verdict,
+)
 from .pipeline.report_schema import (
     SEVERITY_ERROR,
     SEVERITY_WARNING,
@@ -246,6 +255,202 @@ def _expected_model_or_list_kind(
     return None, None
 
 
+def _is_live_model_field_inactive(model_obj: BaseModel, field_name: str) -> bool:
+    """Return True when *field_name* on live *model_obj* belongs to an inactive scheme.
+
+    Mirrors the scheme-gating predicates on ``SUEWSConfig`` and its sub-models
+    (gh#2363) so ``_validate_live_model_shapes`` accepts ``None`` on inactive
+    scheme-gated fields while still rejecting explicit ``None`` on active or
+    unconditional non-optional fields (such as ``sites=None`` or ``lat=None``).
+    """
+    cls_name = type(model_obj).__name__
+
+    # ModelPhysics: OHM / EHC / EHC-implicit fields
+    is_phys_active = getattr(model_obj, "_is_physics_field_active", None)
+    gated_phys = getattr(type(model_obj), "_SCHEME_GATED_PHYSICS_FIELDS", ())
+    if callable(is_phys_active) and field_name in gated_phys:
+        return not is_phys_active(field_name)
+
+    # StebbsPhysics (model.physics.stebbs): switches gated by enabled toggle
+    if cls_name == "StebbsPhysics" and field_name not in ("enabled", "parameters"):
+        is_stebbs = getattr(model_obj, "_is_stebbs_validation_active", None)
+        if callable(is_stebbs) and not is_stebbs():
+            return True
+
+    # SiteProperties: inactive scheme blocks and gated site scalars
+    if cls_name == "SiteProperties":
+        if field_name == "snow":
+            fn = getattr(model_obj, "_is_snow_validation_active", None)
+            return callable(fn) and not fn()
+        if field_name == "soil_observation":
+            fn = getattr(model_obj, "_is_soil_observation_active", None)
+            return callable(fn) and not fn()
+        if field_name == "building_archetype":
+            fn = getattr(model_obj, "_is_stebbs_validation_active", None)
+            return callable(fn) and not fn()
+        if field_name == "stebbs":
+            fn = getattr(model_obj, "_is_stebbs_validation_active", None)
+            if callable(fn) and not fn():
+                parent_ref = getattr(model_obj, "_parent_config_ref", None)
+                parent_cfg = parent_ref.get() if parent_ref is not None else None
+                if parent_cfg is not None:
+                    from ..core.type import (  # ruff: ignore[import-outside-top-level]
+                        resolve_stebbs_shared_temp_fields,
+                    )
+
+                    phys = getattr(getattr(parent_cfg, "model", None), "physics", None)
+                    return not bool(resolve_stebbs_shared_temp_fields(phys))
+                stebbs_val = getattr(model_obj, "stebbs", None)
+                shared_fn = getattr(stebbs_val, "_active_shared_temp_fields", None)
+                if callable(shared_fn):
+                    return not bool(shared_fn())
+                return True
+            return False
+        if field_name == "spartacus":
+            fn = getattr(model_obj, "_is_spartacus_validation_active", None)
+            return callable(fn) and not fn()
+        if field_name == "vertical_layers":
+            fn = getattr(model_obj, "_is_vertical_layers_validation_active", None)
+            return callable(fn) and not fn()
+        gated_site = (
+            getattr(type(model_obj), "_GATED_SITE_FLOAT_SCALARS", ())
+            or ()
+        )
+        gated_site_int = (
+            getattr(type(model_obj), "_GATED_SITE_INT_SCALARS", ())
+            or ()
+        )
+        if field_name in gated_site or field_name in gated_site_int:
+            fn = getattr(model_obj, "_is_site_scalar_active", None)
+            return callable(fn) and not fn(field_name)
+
+    # SnowParams
+    if cls_name == "SnowParams":
+        fn_snow = getattr(model_obj, "_is_snow_validation_active", None)
+        if callable(fn_snow) and not fn_snow():
+            return True
+        if field_name == "snow_profile_24hr":
+            fn_prof = getattr(model_obj, "_is_snow_profile_active", None)
+            return callable(fn_prof) and not fn_prof()
+
+    # ArchetypeProperties / StebbsProperties
+    if cls_name == "ArchetypeProperties":
+        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
+        if callable(fn) and not fn():
+            return True
+    if cls_name == "StebbsProperties":
+        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
+        if callable(fn) and not fn():
+            shared_fn = getattr(model_obj, "_active_shared_temp_fields", None)
+            shared = shared_fn() if callable(shared_fn) else frozenset()
+            return field_name not in shared
+
+    # SPARTACUSParams / SoilObservationConfig
+    if cls_name == "SPARTACUSParams":
+        fn = getattr(model_obj, "_is_spartacus_validation_active", None)
+        return callable(fn) and not fn()
+    if cls_name == "SoilObservationConfig":
+        fn = getattr(model_obj, "_is_soil_observation_active", None)
+        return callable(fn) and not fn()
+
+    # VerticalLayers & roof/wall facet layers
+    if cls_name == "VerticalLayers":
+        fn_vl = getattr(model_obj, "_is_vertical_layers_active", None)
+        if callable(fn_vl) and not fn_vl():
+            return True
+        fn_sp = getattr(model_obj, "_is_spartacus_active", None)
+        if callable(fn_sp) and not fn_sp():
+            vl_int = getattr(type(model_obj), "_VL_INT_FIELDS", ())
+            vl_geom = getattr(type(model_obj), "_VL_GEOMETRY_LIST_FIELDS", ())
+            if field_name not in vl_int and field_name not in vl_geom:
+                return True
+    if cls_name in ("RoofLayer", "WallLayer"):
+        fn_sp = getattr(model_obj, "_is_spartacus_validation_active", None)
+        fn_th = getattr(model_obj, "_is_facet_thermal_active", None)
+        if field_name == "thermal_layers":
+            return callable(fn_th) and not fn_th()
+        return callable(fn_sp) and not fn_sp()
+
+    # SurfaceInitialState (and all surface/facet subclasses): temperature gated by EHC
+    if field_name == "temperature":
+        fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
+        if callable(fn_ehc) and not fn_ehc():
+            return True
+
+    # InitialStates: roofs/walls gated by EHC/vertical layers
+    if cls_name == "InitialStates" and field_name in ("roofs", "walls"):
+        fn_ehc = getattr(model_obj, "_is_ehc_validation_active", None)
+        if callable(fn_ehc) and not fn_ehc():
+            return True
+        # Fall back to checking any facet item or parent config if InitialStates
+        # itself does not carry _is_ehc_validation_active directly.
+        parent_ref = getattr(model_obj, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            from ..core.type import (  # ruff: ignore[import-outside-top-level]
+                is_vertical_layers_active,
+                resolve_net_radiation_code,
+                resolve_storage_heat_code,
+            )
+
+            phys = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            if not is_vertical_layers_active(
+                resolve_storage_heat_code(phys), resolve_net_radiation_code(phys)
+            ):
+                return True
+
+    # IrrigationParams: faut / profiles gated by modelled irrigation
+    if cls_name == "IrrigationParams" and field_name in (
+        "faut",
+        "wuprofa_24hr",
+        "wuprofm_24hr",
+        "ie_start",
+        "ie_end",
+    ):
+        fn_irr = getattr(model_obj, "_is_doy_validation_active", None)
+        return callable(fn_irr) and not fn_irr()
+
+    # AnthropogenicEmissions / AnthropogenicHeat / CO2Params
+    if cls_name in ("AnthropogenicEmissions", "AnthropogenicHeat", "CO2Params"):
+        fn_em = getattr(model_obj, "_is_emissions_validation_active", None)
+        if callable(fn_em) and not fn_em():
+            if cls_name == "AnthropogenicEmissions":
+                return field_name in ("co2", "heat")
+            return True
+
+    # SurfaceProperties: waterdist on inactive (sfr == 0) surface
+    if field_name == "waterdist":
+        fn_surf = getattr(model_obj, "_is_active_surface", None)
+        if callable(fn_surf) and not fn_surf():
+            return True
+
+    return False
+
+
+def _is_live_model_entirely_inactive(model_obj: BaseModel) -> bool:
+    """Return True when an entire nested sub-model belongs to an inactive scheme."""
+    cls_name = type(model_obj).__name__
+    if cls_name in ("SnowParams",):
+        fn = getattr(model_obj, "_is_snow_validation_active", None)
+        return callable(fn) and not fn()
+    if cls_name in ("ArchetypeProperties",):
+        fn = getattr(model_obj, "_is_stebbs_validation_active", None)
+        return callable(fn) and not fn()
+    if cls_name in ("SPARTACUSParams",):
+        fn = getattr(model_obj, "_is_spartacus_validation_active", None)
+        return callable(fn) and not fn()
+    if cls_name in ("SoilObservationConfig",):
+        fn = getattr(model_obj, "_is_soil_observation_active", None)
+        return callable(fn) and not fn()
+    if cls_name in ("VerticalLayers",):
+        fn = getattr(model_obj, "_is_vertical_layers_active", None)
+        return callable(fn) and not fn()
+    if cls_name in ("AnthropogenicHeat", "CO2Params"):
+        fn = getattr(model_obj, "_is_emissions_validation_active", None)
+        return callable(fn) and not fn()
+    return False
+
+
 def _validate_live_model_shapes(
     model_obj: BaseModel, *, ref_value_cls: type[Any], path: str = ""
 ) -> list[str]:
@@ -257,14 +462,19 @@ def _validate_live_model_shapes(
     (such as ``initial_states.evetr = 7``). Checking these before running
     pre-dump validators or ``model_dump(exclude_none=True)`` ensures explicit
     nulls are never erased into defaults and malformed shapes never escape as
-    ``AttributeError`` / ``TypeError``.
+    ``AttributeError`` / ``TypeError``. Inactive physical-scheme sub-models and
+    fields are skipped in alignment with ``SUEWSConfig`` (gh#2363).
     """
     if isinstance(model_obj, ref_value_cls):
+        return []
+    if _is_live_model_entirely_inactive(model_obj):
         return []
 
     errors: list[str] = []
     for field_name, field_info in type(model_obj).model_fields.items():
         if field_name.startswith("_"):
+            continue
+        if _is_live_model_field_inactive(model_obj, field_name):
             continue
         val = getattr(model_obj, field_name, None)
         field_path = f"{path}.{field_name}" if path else field_name
@@ -809,6 +1019,7 @@ def _run_phase_a_in_memory(
                     )
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
+                extra={"rule_evaluations": phase_a._build_phase_a_rule_evaluations()},
             ),
         )
 
@@ -851,13 +1062,56 @@ def _run_phase_a_in_memory(
                         message=str(exc),
                         yaml_path="model.physics",
                         category="STRUCTURE",
+                        verdict="needs_input",
                     )
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
+                extra={"rule_evaluations": phase_a._build_phase_a_rule_evaluations()},
             ),
         )
 
-    nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
+    try:
+        vl_active = phase_a._vertical_layers_active_in_phase_a(working)
+        nlayer_limit_errors = phase_a.validate_nlayer_limit(working)
+    except Exception as exc:
+        from .pipeline.phase_b_rules.rules_core import (  # noqa: PLC0415
+            RuleEvaluationRecord,
+        )
+
+        return (
+            working,
+            PhaseReport(
+                phase="A",
+                issues=[
+                    Issue(
+                        phase="A",
+                        severity=SEVERITY_ERROR,
+                        code="VALIDATOR.RULE_FAILED.VERTICAL_LAYER_DIMENSIONS",
+                        message=f"Phase A activity resolution failed: {exc}",
+                        yaml_path="model.physics",
+                        category="INTERNAL_ERROR",
+                        verdict="incomplete",
+                        rule_id="vertical_layer_dimensions",
+                    )
+                ],
+                yaml_in=str(source_path) if source_path is not None else None,
+                extra={
+                    "rule_evaluations": [
+                        RuleEvaluationRecord(
+                            rule_id="schema_completeness", status="skipped"
+                        ).to_dict(),
+                        RuleEvaluationRecord(
+                            rule_id="vertical_layer_dimensions",
+                            status="incomplete",
+                            error=f"{type(exc).__name__}: {exc}",
+                        ).to_dict(),
+                        RuleEvaluationRecord(
+                            rule_id="forcing_data", status="skipped"
+                        ).to_dict(),
+                    ]
+                },
+            ),
+        )
     dimension_errors = []
     if nlayer is not None:
         try:
@@ -877,15 +1131,25 @@ def _run_phase_a_in_memory(
                             message=f"Invalid vertical layer structure: {exc}",
                             yaml_path="sites",
                             category="STRUCTURE",
+                            verdict="incomplete",
+                            rule_id="vertical_layer_dimensions",
                         )
                     ],
                     yaml_in=str(source_path) if source_path is not None else None,
+                    extra={
+                        "rule_evaluations": phase_a._build_phase_a_rule_evaluations(
+                            vl_active=vl_active,
+                            dimension_error_exc=exc,
+                        )
+                    },
                 ),
             )
 
+    forcing_ran = forcing == "on" and source_path is not None
+    forcing_deferred = False
     forcing_errors: list[str] = []
     forcing_warnings: list[str] = []
-    if forcing == "on" and source_path is not None:
+    if forcing_ran:
         physics_config = (
             working.get("model", {}).get("physics")
             if isinstance(working, dict) and isinstance(working.get("model"), dict)
@@ -897,6 +1161,7 @@ def _run_phase_a_in_memory(
             _preloaded_user_data=forcing_snapshot,
         )
         if phase_a.forcing_file_is_runtime(working):
+            forcing_deferred = True
             forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
 
     working_no_ref = phase_a._strip_ref_blocks(working)
@@ -939,12 +1204,26 @@ def _run_phase_a_in_memory(
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
     )
+    phase_a_evals = phase_a._build_phase_a_rule_evaluations(
+        vl_active=vl_active,
+        nlayer_limit_errors=nlayer_limit_errors,
+        dimension_errors=dimension_errors,
+        forcing_ran=forcing_ran,
+        forcing_deferred=forcing_deferred,
+        forcing_errors=forcing_errors,
+        forcing_warnings=forcing_warnings,
+        schema_ran=True,
+        missing_params=missing_params,
+        extra_params=extra_params,
+        migration_errors=migration_errors,
+    )
     return (
         working,
         PhaseReport(
             phase="A",
             issues=issues,
             yaml_in=str(source_path) if source_path is not None else None,
+            extra={"rule_evaluations": phase_a_evals},
         ),
     )
 
@@ -969,6 +1248,7 @@ def _run_phase_b_in_memory(
     source_path: Path | None,
     science_fixes: str,
     upstream_has_errors: bool,
+    mode: str = "public",
     base_dir: Path | None = None,
     typed_model: BaseModel | ReadOnlyModelProxy | None = None,
 ) -> tuple[Any, PhaseReport]:
@@ -999,6 +1279,7 @@ def _run_phase_b_in_memory(
         "off" if upstream_has_errors and science_fixes == "apply" else science_fixes
     )
 
+    eval_records = []
     try:
         data = normalise_yaml_renames(data)
         data, _ = normalise_hourly_profile_keys_in_raw_config(data)
@@ -1022,10 +1303,17 @@ def _run_phase_b_in_memory(
             model_year=model_year,
             effective_fixes=effective_fixes,
             typed_model=frozen_typed_model,
+            profile=mode,
         )
-        validation_results = (
-            bound_notes + RulesRegistry(context=validation_context).run_validation()
-        )
+        registry = RulesRegistry(context=validation_context)
+        if RulesRegistry.run_validation is not _DEFAULT_RUN_VALIDATION:
+            rule_results = registry.run_validation()
+            eval_records = []
+        else:
+            rule_results, eval_records = registry.run_validation_with_records(
+                profile=mode
+            )
+        validation_results = bound_notes + rule_results
     except (ValueError, KeyError, FileNotFoundError, TypeError) as exc:
         error_message = str(exc)
         parts = error_message.split("; ") if ";" in error_message else [error_message]
@@ -1054,6 +1342,7 @@ def _run_phase_b_in_memory(
     adjustments = []
     suggestions = []
     adjustment_errors: list[ValidationResult] = []
+    planner_records: list[RuleEvaluationRecord] = []
     if not critical_errors:
         if effective_fixes == "apply":
             data, adjustments = phase_b.run_scientific_adjustment_pipeline(
@@ -1061,16 +1350,64 @@ def _run_phase_b_in_memory(
                 start_date,
                 model_year,
                 errors=adjustment_errors,
+                records=planner_records,
             )
+            if (
+                adjustments
+                and not adjustment_errors
+                and RulesRegistry.run_validation is _DEFAULT_RUN_VALIDATION
+            ):
+                post_ctx = ValidationContext(
+                    yaml_data=data,
+                    start_date=start_date,
+                    model_year=model_year,
+                    effective_fixes=effective_fixes,
+                    typed_model=None,
+                    profile=mode,
+                )
+                post_results, eval_records = RulesRegistry(
+                    context=post_ctx
+                ).run_validation_with_records(profile=mode)
+                pre_fix_infos = [
+                    r for r in rule_results if r.status == "INFO"
+                ]
+                post_info_keys = {
+                    (r.parameter, r.site_index, r.message)
+                    for r in post_results
+                    if r.status == "INFO"
+                }
+                preserved_infos = [
+                    r
+                    for r in pre_fix_infos
+                    if (r.parameter, r.site_index, r.message) not in post_info_keys
+                ]
+                validation_results = bound_notes + preserved_infos + post_results
         elif effective_fixes == "suggest":
             suggestions = phase_b.collect_science_suggestions(
                 data,
                 start_date,
                 model_year,
                 errors=adjustment_errors,
+                records=planner_records,
             )
+        else:
+            planner_records = phase_b._skipped_planner_records()
+    else:
+        planner_records = phase_b._skipped_planner_records()
+    if planner_records:
+        eval_records = [*eval_records, *planner_records]
     if adjustment_errors:
         validation_results = [*validation_results, *adjustment_errors]
+    has_blocking_result = any(r.status == "ERROR" for r in validation_results)
+    has_blocking_eval = any(
+        rec.status == "incomplete"
+        or (
+            rec.status == "completed"
+            and (rec.blocks or rec.verdict == "needs_input")
+        )
+        for rec in eval_records
+    )
+    if adjustment_errors or has_blocking_result or has_blocking_eval:
         adjustments = []
         data = thaw_copy(working_data) if isinstance(working_data, Mapping) else {}
 
@@ -1078,12 +1415,18 @@ def _run_phase_b_in_memory(
     issues.extend(phase_b._adjustment_to_issue(a) for a in adjustments)
     if effective_fixes == "suggest":
         issues.extend(s.to_issue() for s in suggestions)
+    extra = (
+        {"rule_evaluations": [rec.to_dict() for rec in eval_records]}
+        if eval_records
+        else {}
+    )
     return (
         data,
         PhaseReport(
             phase="B",
             issues=issues,
             yaml_in=str(source_path) if source_path is not None else None,
+            extra=extra,
         ),
     )
 
@@ -1106,25 +1449,81 @@ def _run_phase_c_in_memory(
         phase="C",
         issues=result.issues,
         yaml_in=str(source_path) if source_path is not None else None,
+        extra=(
+            {"rule_evaluations": [rec.to_dict() for rec in result.rule_evaluations]}
+            if result.rule_evaluations
+            else {}
+        ),
+    )
+
+
+def build_experimental_feature_issues(
+    raw_data: Any, *, mode: str, phase: str
+) -> list[Issue]:
+    """Return experimental-feature policy issues governed by ``CANONICAL_BLOCKING_TABLE``.
+
+    In ``public`` mode, experimental features (STEBBS, snow) block with
+    ``SEVERITY_ERROR`` (``MODE.PUBLIC.RESTRICTED_FEATURE``). In ``dev`` mode,
+    they emit non-blocking ``SEVERITY_WARNING`` notices
+    (``MODE.DEV.EXPERIMENTAL_FEATURE``).
+    """
+    restrictions = check_public_mode_restrictions(raw_data)
+    if not restrictions:
+        return []
+    if blocking_for_profile("experimental_feature", mode):
+        return [
+            Issue(
+                phase=phase,
+                severity=SEVERITY_ERROR,
+                code="MODE.PUBLIC.RESTRICTED_FEATURE",
+                message=msg,
+                yaml_path="model.physics",
+                category="POLICY",
+                verdict="needs_input",
+                rule_id="experimental_features",
+            )
+            for msg in restrictions
+        ]
+    return [
+        Issue(
+            phase=phase,
+            severity=SEVERITY_WARNING,
+            code="MODE.DEV.EXPERIMENTAL_FEATURE",
+            message=f"{msg} (experimental feature enabled in dev mode)",
+            yaml_path="model.physics",
+            category="POLICY",
+            verdict="notice",
+            rule_id="experimental_features",
+        )
+        for msg in restrictions
+    ]
+
+
+def build_experimental_feature_record(
+    issues: list[Issue], *, mode: str
+) -> RuleEvaluationRecord:
+    """Build the ``RuleEvaluationRecord`` for the ``experimental_features`` rule."""
+    blocks = bool(issues) and blocking_for_profile("experimental_feature", mode)
+    return RuleEvaluationRecord(
+        rule_id="experimental_features",
+        status="completed",
+        verdict=compute_rule_verdict(
+            status="completed",
+            has_issue=bool(issues),
+            fix="none",
+            blocks=blocks,
+        ),
+        blocks=blocks,
+        issue_count=len(issues),
     )
 
 
 def _build_policy_issues(
     raw_data: Any, *, mode_norm: str, first_phase: str
 ) -> list[Issue]:
-    if mode_norm != "public":
-        return []
-    return [
-        Issue(
-            phase=first_phase,
-            severity=SEVERITY_ERROR,
-            code="MODE.PUBLIC.RESTRICTED_FEATURE",
-            message=msg,
-            yaml_path="model.physics",
-            category="POLICY",
-        )
-        for msg in check_public_mode_restrictions(raw_data)
-    ]
+    return build_experimental_feature_issues(
+        raw_data, mode=mode_norm, phase=first_phase
+    )
 
 
 def _prepend_phase_issues(
@@ -1137,6 +1536,60 @@ def _prepend_phase_issues(
         phases[0].issues = [*issues, *phases[0].issues]
     else:
         phases.append(PhaseReport(phase=phase_name, issues=issues, yaml_in=yaml_in))
+
+
+def _prepend_rule_evaluations(
+    phases: list[PhaseReport],
+    records: list[dict[str, Any]],
+) -> None:
+    if not records or not phases:
+        return
+    existing = phases[0].extra.get("rule_evaluations", [])
+    phases[0].extra["rule_evaluations"] = [
+        *records,
+        *(list(existing) if isinstance(existing, list) else []),
+    ]
+
+
+def _is_run_ready_completed(
+    *,
+    pipeline_norm: str,
+    forcing_norm: str,
+    source_path: Path | None,
+    phases: list[PhaseReport],
+    working_data: Any = None,
+    restart_checked: bool = False,
+    backend_checked: bool = False,
+) -> bool:
+    """Return True only when all four runtime-readiness checks have completed.
+
+    ``run_ready`` requires explicit completion evidence for forcing, period,
+    restart, and backend checks (#2348 Tree 2). Because ``ValidationEngine``
+    validates configuration and forcing without executing restart or backend
+    readiness checks (which belong to the simulation runtime), pure config
+    validation retains ``config_runnable`` until runtime readiness checks pass.
+    """
+    if not (restart_checked and backend_checked):
+        return False
+    if pipeline_norm != "ABC" or forcing_norm != "on" or source_path is None:
+        return False
+    phases_ran = {p.phase for p in phases}
+    if not {"A", "B", "C"}.issubset(phases_ran):
+        return False
+    for phase_rep in phases:
+        if phase_rep.phase != "A":
+            continue
+        for issue in phase_rep.issues:
+            if (
+                phase_a.RUNTIME_FORCING_WARNING in issue.message
+                or "RUNTIME" in issue.code.upper()
+            ):
+                return False
+    if isinstance(working_data, Mapping) and phase_a.forcing_file_is_runtime(
+        working_data
+    ):
+        return False
+    return True
 
 
 class ValidationEngine:
@@ -1172,23 +1625,32 @@ class ValidationEngine:
                 phases=[load_err],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                _run_ready_checked=False,
             )
         policy_issues = _build_policy_issues(
             raw_for_policy,
             mode_norm=mode_norm,
             first_phase=pipeline_norm[0],
         )
-        if policy_issues and not continue_on_error:
+        policy_record = build_experimental_feature_record(
+            policy_issues, mode=mode_norm
+        )
+        has_policy_errors = any(
+            issue.severity == SEVERITY_ERROR for issue in policy_issues
+        )
+        if has_policy_errors and not continue_on_error:
             return ValidationReport(
                 phases=[
                     PhaseReport(
                         phase=pipeline_norm[0],
                         issues=policy_issues,
                         yaml_in=path_str,
+                        extra={"rule_evaluations": [policy_record.to_dict()]},
                     )
                 ],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                _run_ready_checked=False,
             )
         staged = run_pipeline(
             path_str,
@@ -1196,10 +1658,11 @@ class ValidationEngine:
             mode=mode_norm,
             forcing=forcing_norm,
             science_fixes=(
-                "off" if policy_issues and fixes_norm == "apply" else fixes_norm
+                "off" if has_policy_errors and fixes_norm == "apply" else fixes_norm
             ),
             continue_on_error=continue_on_error,
             prepend_issues=policy_issues or None,
+            prepend_rule_evaluations=[policy_record.to_dict()],
         )
         staged_phases = list(staged.phases)
         if staged.cleanup_warning:
@@ -1229,6 +1692,13 @@ class ValidationEngine:
             phases=staged_phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
+            _run_ready_checked=_is_run_ready_completed(
+                pipeline_norm=pipeline_norm,
+                forcing_norm=forcing_norm,
+                source_path=Path(path_str),
+                phases=staged_phases,
+                working_data=raw_for_policy,
+            ),
         )
 
     def validate(
@@ -1267,6 +1737,7 @@ class ValidationEngine:
                 phases=[load_error],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                _run_ready_checked=False,
             )
         unwrapped_source: Any = (
             _unwrap_model_for_validation(source)
@@ -1277,22 +1748,30 @@ class ValidationEngine:
         policy_issues = _build_policy_issues(
             raw_data, mode_norm=mode_norm, first_phase=first_phase
         )
-        if policy_issues and not continue_on_error:
+        policy_record = build_experimental_feature_record(
+            policy_issues, mode=mode_norm
+        )
+        has_policy_errors = any(
+            issue.severity == SEVERITY_ERROR for issue in policy_issues
+        )
+        if has_policy_errors and not continue_on_error:
             return ValidationReport(
                 phases=[
                     PhaseReport(
                         phase=first_phase,
                         issues=policy_issues,
                         yaml_in=str(source_path) if source_path else None,
+                        extra={"rule_evaluations": [policy_record.to_dict()]},
                     )
                 ],
                 _render_mode=mode_norm,
                 _render_science_fixes=fixes_norm,
+                _run_ready_checked=False,
             )
 
         phases: list[PhaseReport] = []
         working_data = raw_data
-        has_errors = bool(policy_issues)
+        has_errors = has_policy_errors
 
         if "A" in pipeline_norm:
             phase_a_out, phase_a_report = _run_phase_a_in_memory(
@@ -1328,6 +1807,7 @@ class ValidationEngine:
                 source_path=source_path,
                 science_fixes=fixes_norm,
                 upstream_has_errors=has_errors,
+                mode=mode_norm,
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
             )
@@ -1351,11 +1831,19 @@ class ValidationEngine:
                 first_phase,
                 str(source_path) if source_path else None,
             )
+        _prepend_rule_evaluations(phases, [policy_record.to_dict()])
 
         return ValidationReport(
             phases=phases,
             _render_mode=mode_norm,
             _render_science_fixes=fixes_norm,
+            _run_ready_checked=_is_run_ready_completed(
+                pipeline_norm=pipeline_norm,
+                forcing_norm=forcing_norm,
+                source_path=source_path,
+                phases=phases,
+                working_data=working_data,
+            ),
         )
 
 

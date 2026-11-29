@@ -567,7 +567,7 @@ def test_rules_kernel_hardening_nan_gridid_shading_and_typed_view() -> None:
     # Same-surface advisory preserves real site_index and scalar site_gridid.
     ctx_adv = ValidationContext(
         yaml_data={
-            "model": {"physics": {"stebbs": {"same_albedo_wall": 0}}},
+            "model": {"physics": {"stebbs": {"enabled": True, "same_albedo_wall": 0}}},
             "sites": [
                 {
                     "name": "Urban",
@@ -940,8 +940,12 @@ def test_boolean_physics_selectors_preserve_phase_b_compatibility_semantics() ->
         assert res[0].status == "PASS"
 
     for ohm_true in (True, {"value": True}):
-        res = validate_storageheatmethod_dependencies(5, ohm_true)
-        assert res[0].status == "ERROR"
+        # Under #2363, storage_heat=5 (EHC) does not consume ohm_inc_qf, so
+        # ohm_inc_qf=1 is skipped; storage_heat=1 (OHM without QF) rejects it.
+        res_ehc = validate_storageheatmethod_dependencies(5, ohm_true)
+        assert res_ehc[0].status == "PASS"
+        res_ohm = validate_storageheatmethod_dependencies(1, ohm_true)
+        assert res_ohm[0].status == "ERROR"
 
     for storage_false in (False, {"value": False}):
         res = validate_spartacus_dependencies(True, 1003, storage_false)

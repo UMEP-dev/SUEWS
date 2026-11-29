@@ -324,8 +324,9 @@ def test_adjust_seasonal_parameters_bare_and_ref_preserved(monkeypatch):
     init_b = updated_bare["sites"][0]["initial_states"]
     assert props_b["timezone"] == 0
     assert isinstance(props_b["timezone"], int)
-    assert props_b["anthropogenic_emissions"]["startdls"] == 88
-    assert props_b["anthropogenic_emissions"]["enddls"] == 300
+    # Fully specified (startdls, enddls) pair is preserved (Stack 2 h).
+    assert props_b["anthropogenic_emissions"]["startdls"] == 80
+    assert props_b["anthropogenic_emissions"]["enddls"] == 290
     assert init_b["dectr"]["lai_id"] == 5.0
     assert init_b["dectr"]["alb_id"] == 0.18
     assert init_b["grass"]["alb_id"] == 0.18
@@ -365,11 +366,11 @@ def test_adjust_seasonal_parameters_bare_and_ref_preserved(monkeypatch):
     init_r = updated_ref["sites"][0]["initial_states"]
     assert props_r["timezone"] == {"value": 0, "ref": {"desc": "tz"}}
     assert props_r["anthropogenic_emissions"]["startdls"] == {
-        "value": 88,
+        "value": 80,
         "ref": {"desc": "s"},
     }
     assert props_r["anthropogenic_emissions"]["enddls"] == {
-        "value": 300,
+        "value": 290,
         "ref": {"desc": "e"},
     }
     assert init_r["dectr"]["lai_id"] == {"value": 5.0, "ref": {"desc": "lai"}}
@@ -407,7 +408,7 @@ def test_stebbs_and_building_archetype_option_adjustments_bare_and_ref():
     assert len(rc_adj) == 2
 
     sp_yaml = {
-        "model": {"physics": {"stebbs": {"setpoint": 2}}},
+        "model": {"physics": {"stebbs": {"enabled": True, "setpoint": 2}}},
         "sites": [
             {
                 "gridiv": 1,
@@ -625,7 +626,11 @@ def test_same_emissivity_rule_accepts_single_frozen_wall_mapping():
     data = {
         "model": {
             "physics": {
-                "stebbs": {"same_emissivity_wall": 0, "same_emissivity_roof": 0}
+                "stebbs": {
+                    "enabled": True,
+                    "same_emissivity_wall": 0,
+                    "same_emissivity_roof": 0,
+                }
             }
         },
         "sites": [
@@ -777,7 +782,7 @@ def test_adjustment_pipeline_isolates_a_crashing_step(monkeypatch):
     )
 
     assert [e.code for e in errors] == [
-        "VALIDATOR.RULE_FAILED.ADJUST_LAND_COVER_FRACTIONS"
+        "VALIDATOR.RULE_FAILED.LAND_COVER_FRACTION_FIX"
     ]
     assert updated["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] == pytest.approx(1.0)
     assert {a.parameter for a in adjustments} >= {

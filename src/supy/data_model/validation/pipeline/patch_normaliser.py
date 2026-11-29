@@ -23,6 +23,7 @@ target :class:`ConfigDocument` or raw mapping without mutating the target:
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 import datetime
 from decimal import Decimal
 from enum import Enum
@@ -1334,6 +1335,255 @@ def invert_patches(patches: Sequence[ConfigPatch]) -> list[ConfigPatch]:
     return inverse
 
 
+@dataclass(frozen=True, slots=True)
+class PatchConflict:
+    """Two patches whose target YAML paths overlap with incompatible mutations."""
+
+    path_a: str
+    path_b: str
+    patch_a: ConfigPatch
+    patch_b: ConfigPatch
+    reason: str
+
+
+class PatchConflictError(ValueError):
+    """Raised when a batch of patches contains conflicting overlapping mutations."""
+
+    def __init__(self, conflicts: Sequence[PatchConflict]) -> None:
+        self.conflicts: tuple[PatchConflict, ...] = tuple(conflicts)
+        details = "; ".join(
+            f"{c.path_a} vs {c.path_b} ({c.reason})" for c in self.conflicts
+        )
+        super().__init__(f"Conflicting configuration patches detected: {details}")
+
+
+def _is_preserved_ref_descendant(
+    nullify_tokens: tuple[PathToken, ...],
+    descendant_tokens: tuple[PathToken, ...],
+    target_data: Mapping[str, Any] | None,
+) -> bool:
+    """Return True when *descendant_tokens* lies inside a ``"ref"`` metadata subtree.
+
+    :func:`nullify_tree_in_place` never mutates ``"ref"`` metadata blocks (on
+    plain mappings, ``RefValue`` wrappers, or ref-only placeholders) at any
+    depth, provided no intermediate container before ``"ref"`` is a non-null
+    scalar that nullification itself would turn into ``None``.
+    """
+    rel_tokens = descendant_tokens[len(nullify_tokens) :]
+    cur: Any = (
+        read_raw_tokens(target_data, nullify_tokens, default=_MISSING)
+        if target_data is not None
+        else _MISSING
+    )
+    for tok in rel_tokens:
+        if not _is_list_index_token(tok):
+            key = _mapping_key_from_token(tok)
+            if type(key) is str and key == "ref":
+                return target_data is None or isinstance(cur, Mapping) or cur is None
+        if target_data is None:
+            continue
+        if _is_list_index_token(tok):
+            assert isinstance(tok, int)
+            if isinstance(cur, (list, tuple)) and 0 <= tok < len(cur):
+                cur = cur[tok]
+            else:
+                return False
+        elif isinstance(cur, Mapping):
+            raw_key = _mapping_key_from_token(tok)
+            cur = cur[raw_key] if raw_key in cur else None
+        elif cur is None:
+            cur = None
+        else:
+            return False
+    return False
+
+
+def _nullify_skips_descendant(
+    nullify_patch: ConfigPatch,
+    nullify_tokens: tuple[PathToken, ...],
+    descendant_tokens: tuple[PathToken, ...],
+    *,
+    target_data: Mapping[str, Any] | None = None,
+) -> bool:
+    """Return True when *nullify_patch* leaves *descendant_tokens* untouched.
+
+    Mirrors :func:`nullify_tree_in_place` semantics:
+    - ``"ref"`` metadata subtrees are always preserved at every depth.
+    - ``is_ref_wrapper`` mappings unwrap ``"value"`` before consulting
+      ``skip_keys``, so ``skip_keys`` never protects ``"value"`` on a RefValue
+      wrapper (or on an empty / ref-only mapping that a ``"value"`` write would
+      turn into a RefValue wrapper, or when *target_data* is unavailable to
+      rule out a RefValue wrapper).
+    """
+    if len(descendant_tokens) <= len(nullify_tokens):
+        return False
+    if _is_preserved_ref_descendant(nullify_tokens, descendant_tokens, target_data):
+        return True
+    first_rel = descendant_tokens[len(nullify_tokens)]
+    if not nullify_patch.skip_keys or _is_list_index_token(first_rel):
+        return False
+    rel_key = _mapping_key_from_token(first_rel)
+    if not any(
+        type(rel_key) is type(skip_key) and rel_key == skip_key
+        for skip_key in nullify_patch.skip_keys
+    ):
+        return False
+
+    is_value_key = type(rel_key) is str and rel_key == "value"
+    if target_data is None:
+        return not is_value_key
+
+    target_node = read_raw_tokens(target_data, nullify_tokens, default=_MISSING)
+    return (
+        isinstance(target_node, Mapping)
+        and not is_ref_wrapper(target_node)
+        and not (is_value_key and set(target_node) <= {"value", "ref"})
+    )
+
+
+def _pair_conflict_reason(
+    patch_a: ConfigPatch,
+    tokens_a: tuple[PathToken, ...],
+    patch_b: ConfigPatch,
+    tokens_b: tuple[PathToken, ...],
+    *,
+    target_data: Mapping[str, Any] | None = None,
+) -> str | None:
+    """Return a human-readable conflict reason if *patch_a* and *patch_b* conflict."""
+    if not _tokens_overlap(tokens_a, tokens_b):
+        return None
+
+    same_path = len(tokens_a) == len(tokens_b)
+    if same_path:
+        if patch_a.action != patch_b.action:
+            return (
+                f"incompatible actions {patch_a.action!r} and {patch_b.action!r} "
+                "on the same path"
+            )
+        if patch_a.action == "set":
+            if not _strict_equal(patch_a.new_value, patch_b.new_value):
+                return (
+                    f"conflicting values {patch_a.new_value!r} vs {patch_b.new_value!r} "
+                    "on the same path"
+                )
+            from .document import (  # ruff: ignore[import-outside-top-level]
+                _resolve_patch_write_metadata,
+            )
+
+            eff_style_a, eff_ref_a, eff_has_ref_a = _resolve_patch_write_metadata(
+                patch_a
+            )
+            eff_style_b, eff_ref_b, eff_has_ref_b = _resolve_patch_write_metadata(
+                patch_b
+            )
+            if (
+                patch_a.default_wrapped != patch_b.default_wrapped
+                or patch_a.replace_raw != patch_b.replace_raw
+                or eff_style_a != eff_style_b
+                or eff_has_ref_a != eff_has_ref_b
+                or not _strict_equal(eff_ref_a, eff_ref_b)
+            ):
+                return "conflicting write metadata (wrapper/ref semantics) on the same path"
+            return None
+        if patch_a.action == "delete":
+            return None
+        if patch_a.action == "nullify_tree":
+            if set(patch_a.skip_keys) == set(patch_b.skip_keys):
+                return None
+            return "conflicting nullify_tree skip_keys on the same path"
+        return "conflicting actions on the same path"
+
+    # Ancestor / descendant overlap.
+    if len(tokens_a) < len(tokens_b):
+        anc_patch, anc_tokens, desc_patch, desc_tokens = (
+            patch_a,
+            tokens_a,
+            patch_b,
+            tokens_b,
+        )
+    else:
+        anc_patch, anc_tokens, desc_patch, desc_tokens = (
+            patch_b,
+            tokens_b,
+            patch_a,
+            tokens_a,
+        )
+
+    if anc_patch.action == "nullify_tree":
+        if _nullify_skips_descendant(
+            anc_patch,
+            anc_tokens,
+            desc_tokens,
+            target_data=target_data,
+        ):
+            return None
+        if desc_patch.action == "set" and desc_patch.new_value is None:
+            return None
+        return (
+            f"ancestor nullify_tree overlaps descendant {desc_patch.action!r} "
+            f"with value {desc_patch.new_value!r}"
+        )
+
+    return f"ancestor {anc_patch.action!r} overlaps descendant {desc_patch.action!r}"
+
+
+def detect_patch_conflicts(
+    patches: Sequence[ConfigPatch],
+    *,
+    target: ConfigDocument | Mapping[str, Any] | None = None,
+) -> list[PatchConflict]:
+    """Detect conflicting patches targeting overlapping YAML paths before applying.
+
+    Parameters
+    ----------
+    patches : Sequence[ConfigPatch]
+        Candidate patches to check for conflicts.
+    target : ConfigDocument or Mapping, optional
+        When provided, existing container key types are resolved before
+        comparing path tokens so aliased keys (e.g. ``1`` vs ``"1"``) are
+        matched accurately.
+
+    Returns
+    -------
+    list[PatchConflict]
+        All detected conflicts in deterministic order (empty when compatible).
+    """
+    if len(patches) < 2:
+        return []
+
+    target_data = target.data if isinstance(target, ConfigDocument) else target
+    resolved: list[tuple[ConfigPatch, tuple[PathToken, ...], str]] = []
+    for patch in patches:
+        tokens = _resolve_patch_tokens(patch)
+        if target_data is not None:
+            tokens = _resolve_existing_tokens(target_data, tokens)
+        resolved.append((patch, tokens, format_path_tokens(tokens)))
+
+    conflicts: list[PatchConflict] = []
+    for idx_a in range(len(resolved)):
+        patch_a, tokens_a, path_a = resolved[idx_a]
+        for idx_b in range(idx_a + 1, len(resolved)):
+            patch_b, tokens_b, path_b = resolved[idx_b]
+            reason = _pair_conflict_reason(
+                patch_a,
+                tokens_a,
+                patch_b,
+                tokens_b,
+                target_data=target_data,
+            )
+            if reason is not None:
+                conflicts.append(
+                    PatchConflict(
+                        path_a=path_a,
+                        path_b=path_b,
+                        patch_a=patch_a,
+                        patch_b=patch_b,
+                        reason=reason,
+                    )
+                )
+    return conflicts
+
+
 def read_original_unwrapped(
     target: ConfigDocument | Mapping[str, Any], path: str
 ) -> tuple[bool, Any]:
@@ -1347,8 +1597,11 @@ def read_original_unwrapped(
 
 __all__ = [
     "MappingKey",
+    "PatchConflict",
+    "PatchConflictError",
     "collect_nullifiable_entries",
     "collect_nullifiable_values",
+    "detect_patch_conflicts",
     "invert_patches",
     "normalise_owned_patches",
     "normalise_patches",

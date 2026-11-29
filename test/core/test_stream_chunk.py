@@ -34,6 +34,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 
 from click.testing import CliRunner
 from conftest import build_year_crossing_sim
@@ -466,17 +467,25 @@ def test_explicit_clock_files_match_run_then_save(
     _compare_dirs(tmp_path, dir_whole)
 
 
-@pytest.mark.parametrize("clock", [CLOCK_FOLLOW, CLOCK_UTC], ids=["follow", "utc"])
-def test_year_end_stub_of_one_row_matches_run_then_save(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, clock
-):
-    """A run ending one hour into the new year saves that hour once, as save() does."""
+@pytest.fixture(scope="module")
+def year_end_stub_files(stream_chunk_reference_dir, clock):
+    """Read-only whole and streamed outputs ending one hour into the new year."""
     end = "2012-01-01 01:00"
     dir_whole = stream_chunk_reference_dir(
         3600, None, GROUPS, clock, end=end, start=WINDOW_START
     )
-    sim = _year_crossing_sim(short_sample_sim, tmp_path, 3600, 7, clock=clock, end=end)
-    sim.run()
+    tmp_path = stream_chunk_reference_dir(
+        3600, None, GROUPS, clock, end=end, start=WINDOW_START, stream_chunk=7
+    )
+    return tmp_path, dir_whole
+
+
+@pytest.mark.parametrize(
+    "clock", [CLOCK_FOLLOW, CLOCK_UTC], ids=["follow", "utc"], scope="module"
+)
+def test_year_end_stub_of_one_row_matches_run_then_save(year_end_stub_files):
+    """A run ending one hour into the new year saves that hour once, as save() does."""
+    tmp_path, dir_whole = year_end_stub_files
 
     _compare_dirs(tmp_path, dir_whole)
 
@@ -617,19 +626,9 @@ def test_each_chunk_keeps_only_the_saved_groups(
     assert seen == [["SUEWS", "debug"]] * 2
 
 
-@pytest.mark.parametrize("with_state", [False, True], ids=["fresh", "from-state"])
-@pytest.mark.parametrize("list_gridiv", [None, [2, 1]], ids=["1grid", "2grids"])
-def test_kept_groups_equal_the_full_chunk_frames(
-    short_sample_sim, list_gridiv, with_state
-):
-    """Each chunk's kept frame equals the full frame restricted to the kept groups.
-
-    Covers grids listed out of ID order, at different latitudes, and runs
-    starting from saved states, so each grid's rows land in its own block of
-    the kept store. One-day chunks across two days per year keep four chunks;
-    starting from saved state begins a day earlier so the remaining 23 hours
-    fold into 30 December and still split each year in two.
-    """
+@pytest.fixture(scope="module")
+def kept_chunk_frames(short_sample_sim, list_gridiv, with_state):
+    """Compute full and retained chunks for each grid/state combination."""
     sim = short_sample_sim()
     start = "2011-12-29 00:05" if with_state else "2011-12-30 00:05"
     forcing = _year_crossing_forcing(sim, start=start, end="2012-01-03 00:00")
@@ -651,6 +650,25 @@ def test_kept_groups_equal_the_full_chunk_frames(
             config, forcing, TSTEP_S, 1, keep_groups=list_keep, **kw
         )
     )
+    return list_full, list_kept, list_keep
+
+
+@pytest.mark.parametrize(
+    "with_state", [False, True], ids=["fresh", "from-state"], scope="module"
+)
+@pytest.mark.parametrize(
+    "list_gridiv", [None, [2, 1]], ids=["1grid", "2grids"], scope="module"
+)
+def test_kept_groups_equal_the_full_chunk_frames(kept_chunk_frames, list_gridiv):
+    """Each chunk's kept frame equals the full frame restricted to the kept groups.
+
+    Covers grids listed out of ID order, at different latitudes, and runs
+    starting from saved states, so each grid's rows land in its own block of
+    the kept store. One-day chunks across two days per year keep four chunks;
+    starting from saved state begins a day earlier so the remaining 23 hours
+    fold into 30 December and still split each year in two.
+    """
+    list_full, list_kept, list_keep = kept_chunk_frames
 
     assert [(c.year, c.chunk, c.n_chunk) for c in list_full] == [
         (2011, 1, 2),
@@ -1099,26 +1117,48 @@ def test_default_run_does_not_stream(short_sample_sim, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("stream_chunk", list(CHUNKS.values()), ids=list(CHUNKS))
-def test_daily_output_across_new_year_matches_run_then_save(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, stream_chunk
-):
+@pytest.fixture(scope="module")
+def daily_year_crossing_files(stream_chunk_reference_dir, stream_chunk):
+    """Read-only daily outputs, cached separately by chunk length."""
+    dir_whole = stream_chunk_reference_dir(86400, None, GROUPS, CLOCK_FOLLOW, **WINDOW)
+    tmp_path = stream_chunk_reference_dir(
+        86400, None, GROUPS, CLOCK_FOLLOW, **WINDOW, stream_chunk=stream_chunk
+    )
+    return tmp_path, dir_whole
+
+
+@pytest.mark.parametrize(
+    "stream_chunk", list(CHUNKS.values()), ids=list(CHUNKS), scope="module"
+)
+def test_daily_output_across_new_year_matches_run_then_save(daily_year_crossing_files):
     """Daily output: 31 December's row stays in the old year's file.
 
     With one- and two-day chunks the last chunk of 2011 holds that single
     row, labelled 1 January 00:00; the file it goes to is the year the save
     selected it for, not the year of its label.
     """
-    dir_whole = stream_chunk_reference_dir(86400, None, GROUPS, CLOCK_FOLLOW, **WINDOW)
-    sim = _year_crossing_sim(short_sample_sim, tmp_path, 86400, stream_chunk)
-    sim.run()
+    tmp_path, dir_whole = daily_year_crossing_files
 
     _compare_dirs(tmp_path, dir_whole)
     path_2011 = next(dir_whole.glob("*_2011_SUEWS_1440.txt"))
     assert _data_lines(path_2011)[-1].split("\t")[:4] == ["2012", "  1", "   0", "  0"]
 
 
-@pytest.mark.parametrize("clock", [CLOCK_FOLLOW, CLOCK_UTC], ids=["follow", "utc"])
+@pytest.fixture(scope="module")
+def midnight_start_files(stream_chunk_reference_dir, start, end, clock):
+    """Read-only outputs for each exact midnight window and clock."""
+    dir_whole = stream_chunk_reference_dir(
+        3600, None, GROUPS, clock, end=end, start=start
+    )
+    tmp_path = stream_chunk_reference_dir(
+        3600, None, GROUPS, clock, start=start, end=end, stream_chunk=1
+    )
+    return tmp_path, dir_whole
+
+
+@pytest.mark.parametrize(
+    "clock", [CLOCK_FOLLOW, CLOCK_UTC], ids=["follow", "utc"], scope="module"
+)
 @pytest.mark.parametrize(
     ("start", "end"),
     [
@@ -1126,18 +1166,13 @@ def test_daily_output_across_new_year_matches_run_then_save(
         ("2011-12-30 00:00", "2012-01-02 00:00"),
     ],
     ids=["new-year", "mid-year"],
+    scope="module",
 )
 def test_run_starting_at_midnight_matches_run_then_save(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, start, end, clock
+    midnight_start_files, start, clock
 ):
     """A run whose first row closes the previous day saves like run() + save()."""
-    dir_whole = stream_chunk_reference_dir(
-        3600, None, GROUPS, clock, end=end, start=start
-    )
-    sim = _year_crossing_sim(
-        short_sample_sim, tmp_path, 3600, 1, clock=clock, start=start, end=end
-    )
-    sim.run()
+    tmp_path, dir_whole = midnight_start_files
 
     _compare_dirs(tmp_path, dir_whole)
     if start.startswith("2012-01-01") and clock == CLOCK_FOLLOW:
@@ -1208,15 +1243,29 @@ def test_fresh_run_removes_a_previous_runs_sidecars(
     assert not (tmp_path / "provenance.json").exists()
 
 
-@pytest.mark.parametrize("damage", ["empty", "partial-header"])
-def test_resume_rewrites_a_file_without_a_whole_header(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, monkeypatch, damage
-):
-    """A file left with no header, or half of one, is written anew on resume."""
-    dir_full = stream_chunk_reference_dir(3600, None, GROUPS, CLOCK_FOLLOW, **WINDOW)
-    dir_out = tmp_path / "out"
+@pytest.fixture(scope="module")
+def interrupted_header_files(short_sample_sim, tmp_path_factory):
+    """Run the common prefix once; consumers copy its files before damage."""
+    dir_out = tmp_path_factory.mktemp("interrupted_header_files")
     sim = _year_crossing_sim(short_sample_sim, dir_out, 3600, 1)
-    _run_failing_after(sim, N_WRITTEN_MID_YEAR, monkeypatch)
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        _run_failing_after(sim, N_WRITTEN_MID_YEAR, monkeypatch)
+    return dir_out
+
+
+@pytest.fixture(scope="module")
+def resumed_header_files(
+    short_sample_sim,
+    stream_chunk_reference_dir,
+    tmp_path_factory,
+    interrupted_header_files,
+    damage,
+):
+    """Resume a private copy for each header-damage case."""
+    tmp_path = tmp_path_factory.mktemp("resumed_header_files")
+    dir_full = stream_chunk_reference_dir(3600, None, GROUPS, CLOCK_FOLLOW, **WINDOW)
+    dir_out = shutil.copytree(interrupted_header_files, tmp_path / "out")
+    sim = _year_crossing_sim(short_sample_sim, dir_out, 3600, 1)
     path = next(dir_out.glob("*_2012_SUEWS_60.txt"))
     text = path.read_text(encoding="utf-8")
     path.write_text(
@@ -1224,6 +1273,13 @@ def test_resume_rewrites_a_file_without_a_whole_header(
     )
 
     _resume(sim, dir_out)
+    return dir_out, dir_full
+
+
+@pytest.mark.parametrize("damage", ["empty", "partial-header"], scope="module")
+def test_resume_rewrites_a_file_without_a_whole_header(resumed_header_files):
+    """A file left with no header, or half of one, is written anew on resume."""
+    dir_out, dir_full = resumed_header_files
 
     _compare_dirs(dir_out, dir_full)
 
@@ -1460,20 +1516,26 @@ def test_parquet_matches_run_then_save(
     assert provenance["output"]["format"] == "parquet"
 
 
-@pytest.mark.parametrize("freq_s", [TSTEP_S, 3600, 86400])
-def test_parquet_daily_state_only_matches_run_then_save(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, freq_s
-):
-    """With DailyState alone, the folder holds one row per grid and day."""
+@pytest.fixture(scope="module")
+def daily_state_parquet_files(stream_chunk_reference_dir, freq_s):
+    """Read-only two-grid DailyState output at each requested frequency."""
     groups = ["DailyState"]
     # Whole-run Parquet always writes every group, so reuse the cached reference.
     dir_whole = stream_chunk_reference_dir(
         freq_s, [2, 1], GROUPS_PARQUET, CLOCK_FOLLOW, **WINDOW, fmt="parquet"
     )
-    sim = _parquet_sim(
-        short_sample_sim, tmp_path, freq_s, 2, list_gridiv=[2, 1], groups=groups
+    tmp_path = stream_chunk_reference_dir(
+        freq_s, [2, 1], groups, CLOCK_FOLLOW, **WINDOW, fmt="parquet", stream_chunk=2
     )
-    sim.run()
+    return tmp_path, dir_whole, groups
+
+
+@pytest.mark.parametrize("freq_s", [TSTEP_S, 3600, 86400], scope="module")
+def test_parquet_daily_state_only_matches_run_then_save(
+    daily_state_parquet_files, freq_s
+):
+    """With DailyState alone, the folder holds one row per grid and day."""
+    tmp_path, dir_whole, groups = daily_state_parquet_files
 
     _compare_with_whole(tmp_path, dir_whole, groups, freq_s)
     assert len(_read_streamed(tmp_path)) == 2 * 6  # two grids, six days
@@ -1687,34 +1749,44 @@ def test_parquet_output_names_the_folder_and_save_returns_it(
         sim.save(format="txt")
 
 
-@pytest.mark.parametrize("previous", ["streamed", "whole"])
-def test_fresh_parquet_run_removes_a_previous_runs_files(
-    short_sample_sim, tmp_path, monkeypatch, previous
-):
-    """A fresh run first removes the parts and sidecars a previous run left."""
-    dir_out = tmp_path / "out"
-    sim = _parquet_sim(
-        short_sample_sim, dir_out, 3600, 30 if previous == "streamed" else None
+@pytest.fixture(scope="module")
+def fresh_parquet_files(short_sample_sim, stream_chunk_reference_dir, previous):
+    """Mutate a private copy of the cached previous run, then start afresh."""
+    dir_out = stream_chunk_reference_dir(
+        3600,
+        None,
+        GROUPS_PARQUET,
+        CLOCK_FOLLOW,
+        **WINDOW,
+        fmt="parquet",
+        stream_chunk=30 if previous == "streamed" else None,
+        copy_dir=True,
     )
-    sim.run()
-    if previous == "whole":
-        sim.save()
-        assert _output_path(dir_out).is_file()
-    path_output = _output_path(dir_out)
-    [path_meta] = dir_out.glob("*SUEWS_metadata*.parquet")
-    if previous == "streamed":
-        (path_output / "part-2099-001.parquet").write_bytes(b"stale")
-        (path_output / ".part-2099-002.parquet.tmp").write_bytes(b"stale")
-        # Not the run's files: left alone.
-        (path_output / "notes.txt").write_bytes(b"mine")
-        (path_output / ".part-analysis.tmp").write_bytes(b"mine")
-    (dir_out / "other.parquet").write_bytes(b"mine")
-    assert path_meta.exists()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        if previous == "whole":
+            assert _output_path(dir_out).is_file()
+        path_output = _output_path(dir_out)
+        [path_meta] = dir_out.glob("*SUEWS_metadata*.parquet")
+        if previous == "streamed":
+            (path_output / "part-2099-001.parquet").write_bytes(b"stale")
+            (path_output / ".part-2099-002.parquet.tmp").write_bytes(b"stale")
+            # Not the run's files: left alone.
+            (path_output / "notes.txt").write_bytes(b"mine")
+            (path_output / ".part-analysis.tmp").write_bytes(b"mine")
+        (dir_out / "other.parquet").write_bytes(b"mine")
+        assert path_meta.exists()
 
-    # Stopped after its first chunk, the new run has already cleared the folder.
-    _run_failing_after(
-        _parquet_sim(short_sample_sim, dir_out, 3600, 30), 1, monkeypatch
-    )
+        # Stopped after its first chunk, the new run has already cleared the folder.
+        _run_failing_after(
+            _parquet_sim(short_sample_sim, dir_out, 3600, 30), 1, monkeypatch
+        )
+    return dir_out, path_output, path_meta
+
+
+@pytest.mark.parametrize("previous", ["streamed", "whole"], scope="module")
+def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, previous):
+    """A fresh run first removes the parts and sidecars a previous run left."""
+    dir_out, path_output, path_meta = fresh_parquet_files
 
     assert path_output.is_dir()
     list_left = ["part-2011-001.parquet"]
@@ -1864,38 +1936,57 @@ def test_parquet_resume_refuses_a_checkpoint_inside_a_year_with_parts(
     assert len(_part_names(tmp_path / "done")) == n_part
 
 
-@pytest.mark.parametrize("freq_s", [3600, 86400])
-def test_parquet_group_without_values_keeps_every_interval(
-    short_sample_sim, stream_chunk_reference_dir, tmp_path, freq_s
-):
-    """A group the run leaves empty still has a row per output interval."""
+@pytest.fixture(scope="module")
+def empty_group_parquet_files(stream_chunk_reference_dir, freq_s):
+    """Read-only empty-group output and its whole-run reference."""
     groups = ["EHC"]
     # Whole-run Parquet always writes every group, so reuse the cached reference.
     dir_whole = stream_chunk_reference_dir(
         freq_s, None, GROUPS_PARQUET, CLOCK_FOLLOW, **WINDOW, fmt="parquet"
     )
-    sim = _parquet_sim(short_sample_sim, tmp_path, freq_s, 7, groups=groups)
-    sim.run()
+    tmp_path = stream_chunk_reference_dir(
+        freq_s, None, groups, CLOCK_FOLLOW, **WINDOW, fmt="parquet", stream_chunk=7
+    )
+    return tmp_path, dir_whole, groups
+
+
+@pytest.mark.parametrize("freq_s", [3600, 86400], scope="module")
+def test_parquet_group_without_values_keeps_every_interval(
+    empty_group_parquet_files, freq_s
+):
+    """A group the run leaves empty still has a row per output interval."""
+    tmp_path, dir_whole, groups = empty_group_parquet_files
 
     df_streamed = _read_streamed(tmp_path)
     assert df_streamed.isna().all().all()
     _compare_with_whole(tmp_path, dir_whole, groups, freq_s)
 
 
-@pytest.mark.parametrize("fmt", ["txt", "parquet"])
-def test_streamed_provisional_group_needs_opt_in(short_sample_sim, tmp_path, fmt):
-    """A streamed run refuses provisional groups before computing anything."""
+@pytest.fixture(scope="module")
+def rejected_provisional_files(short_sample_sim, tmp_path_factory, fmt):
+    """Capture rejection before any provisional-group output is written."""
+    tmp_path = tmp_path_factory.mktemp("rejected_provisional_files")
     sim = _year_crossing_sim(
         short_sample_sim, tmp_path, 3600, 30, groups=["EHC"], fmt=fmt
     )
     sim.config.model.control.output.include_provisional = False
     with pytest.raises(ValueError, match="EHC are provisional"):
         sim.run()
+    return tmp_path
+
+
+@pytest.mark.parametrize("fmt", ["txt", "parquet"], scope="module")
+def test_streamed_provisional_group_needs_opt_in(rejected_provisional_files):
+    """A streamed run refuses provisional groups before computing anything."""
+    tmp_path = rejected_provisional_files
+
     assert not list(tmp_path.glob("*SUEWS_output*"))
 
 
-@pytest.mark.parametrize("fmt", ["txt", "parquet"])
-def test_streamed_provisional_warning_points_to_caller(short_sample_sim, tmp_path, fmt):
+@pytest.fixture(scope="module")
+def provisional_warning_run(short_sample_sim, tmp_path_factory, fmt):
+    """Capture warnings at this module and retain the completed simulation."""
+    tmp_path = tmp_path_factory.mktemp("provisional_warning_run")
     sim = _year_crossing_sim(
         short_sample_sim,
         tmp_path,
@@ -1908,6 +1999,13 @@ def test_streamed_provisional_warning_points_to_caller(short_sample_sim, tmp_pat
     )
     with pytest.warns(UserWarning, match="provisional output group") as caught:
         sim.run()
+    return sim, caught
+
+
+@pytest.mark.parametrize("fmt", ["txt", "parquet"], scope="module")
+def test_streamed_provisional_warning_points_to_caller(provisional_warning_run, fmt):
+    sim, caught = provisional_warning_run
+
     provisional = [w for w in caught if "provisional output group" in str(w.message)]
     assert all(Path(w.filename) == Path(__file__) for w in provisional)
     paths = sim.save()
@@ -2039,6 +2137,21 @@ def test_unsupported_settings_fail_before_running(short_sample_sim, tmp_path):
     )
 
 
+@pytest.fixture(scope="module")
+def rejected_assigned_settings(
+    short_sample_sim, tmp_path_factory, stream_chunk, field, value, match
+):
+    """Capture validation of each directly assigned invalid output setting."""
+    tmp_path = tmp_path_factory.mktemp("rejected_assigned_settings")
+    sim = _year_crossing_sim(short_sample_sim, tmp_path / "out", 3600, stream_chunk)
+    output = sim.config.model.control.output
+    setattr(output, field, value)
+
+    with pytest.raises(ValueError, match=match):
+        sim.run()
+    return tmp_path
+
+
 @pytest.mark.parametrize(
     ("stream_chunk", "field", "value", "match"),
     [
@@ -2049,17 +2162,14 @@ def test_unsupported_settings_fail_before_running(short_sample_sim, tmp_path):
         (30, "stream_chunk", 0, "from 1 to 366; got 0"),
         (30, "stream_chunk", 367, "from 1 to 366; got 367"),
     ],
+    scope="module",
 )
 def test_settings_assigned_on_the_config_fail_before_running(
-    short_sample_sim, tmp_path, stream_chunk, field, value, match
+    rejected_assigned_settings,
 ):
     """A config changed by attribute assignment is checked again by run()."""
-    sim = _year_crossing_sim(short_sample_sim, tmp_path / "out", 3600, stream_chunk)
-    output = sim.config.model.control.output
-    setattr(output, field, value)
+    tmp_path = rejected_assigned_settings
 
-    with pytest.raises(ValueError, match=match):
-        sim.run()
     assert not (tmp_path / "out").exists()
 
 

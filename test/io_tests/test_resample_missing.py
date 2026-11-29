@@ -361,8 +361,9 @@ def test_short_tail_chunks_downsampled_match_whole_run(tail_rows):
     prefix_rain = [np.nan, np.nan, np.nan, 0.0, np.nan, 0.0]
     prefix_qh = [10.0, np.nan, 40.0, -5.0, 25.0, np.nan]
     prefix_state = [3.0, 6.0, np.nan, np.nan, 2.0, 8.0]
-    # Tail: the last row is missing for every rule; a valid value precedes it
-    # when there are two rows, so a backfilling LAST or a NaN-as-zero sum fails.
+    # Tail: the last row is missing for every rule. With one row the tail bin
+    # is all-missing, so a NaN-as-zero sum or mean fails; with two rows a valid
+    # value precedes the missing endpoint, so a backfilling LAST fails.
     tail_rain = [1.5, np.nan] if tail_rows == 2 else [np.nan]
     tail_qh = [30.0, np.nan] if tail_rows == 2 else [np.nan]
     tail_state = [7.0, np.nan] if tail_rows == 2 else [np.nan]

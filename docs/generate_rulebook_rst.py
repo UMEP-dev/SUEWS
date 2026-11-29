@@ -300,7 +300,8 @@ def render_rulebook() -> str:
         "Only findings reported as errors can block. An error blocks when the",
         "rule's class blocks in the validation profile (``suews validate --mode",
         "public`` or ``--mode dev``); otherwise it is reported as a warning.",
-        "Warnings and notices never block.",
+        "Separately, any finding whose verdict is ``needs_input`` or",
+        "``incomplete`` stops the configuration from being reported as runnable.",
         "",
     ])
     lines.extend(_render_policy_tables())

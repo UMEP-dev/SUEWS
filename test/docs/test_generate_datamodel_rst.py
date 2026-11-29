@@ -677,29 +677,43 @@ def _pydantic_models_reachable_from(
 
 
 def test_extractor_reports_pydantic_numeric_bounds() -> None:
-    """Every ``Field(gt/ge/lt/le=...)`` bound reaches the documented constraints."""
+    """Every ``Field(gt/ge/lt/le=...)`` bound reaches the documented constraints.
+
+    A bounded field may be absent from the documentation only when the
+    extractor deliberately hides it as internal.
+    """
     # ARRANGE
     module = _load_generator_module()
+    extractor = module.ModelDocExtractor()
     models = _pydantic_models_reachable_from(SUEWSConfig)
 
     # ACT
-    documented = module.ModelDocExtractor().extract_all_models()["models"]
+    documented = extractor.extract_all_models()["models"]
 
     # ASSERT
     checked = 0
     for model_name, model in models.items():
-        if model_name not in documented:
-            continue
-        fields = {field["name"]: field for field in documented[model_name]["fields"]}
         for field_name, field_info in model.model_fields.items():
-            if field_name not in fields:
-                continue
             effective = {}
             for bound in field_info.metadata:  # later items override earlier ones
                 for attr in ("gt", "ge", "lt", "le"):
                     value = getattr(bound, attr, None)
                     if value is not None:
                         effective[attr] = value
+            if not effective:
+                continue
+            if model_name not in documented:
+                assert model_name in extractor.internal_classes, model_name
+                continue
+            fields = {
+                field["name"]: field for field in documented[model_name]["fields"]
+            }
+            if field_name not in fields:
+                assert extractor._should_skip_field(field_info, False), (
+                    model_name,
+                    field_name,
+                )
+                continue
             constraints = fields[field_name].get("constraints") or {}
             for attr, value in effective.items():
                 assert constraints.get(attr) == value, (model_name, field_name, attr)

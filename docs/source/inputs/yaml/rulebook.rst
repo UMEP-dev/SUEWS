@@ -20,7 +20,8 @@ Each rule belongs to one validation phase and declares a *blocking class*.
 Only findings reported as errors can block. An error blocks when the
 rule's class blocks in the validation profile (``suews validate --mode
 public`` or ``--mode dev``); otherwise it is reported as a warning.
-Warnings and notices never block.
+Separately, any finding whose verdict is ``needs_input`` or
+``incomplete`` stops the configuration from being reported as runnable.
 
 .. list-table:: Blocking classes
    :header-rows: 1
@@ -510,9 +511,10 @@ Validate the irrigation window for sites with modelled irrigation.
 Applies only where irrigation is modelled (``water_use`` is 0 and
 irrigation is enabled on at least one day of the week through
 ``daywat``). The start and end days of the irrigation season,
-``ie_start`` and ``ie_end``, must be given as a pair of valid days of
-the year: 1 to 365, or 1 to 366 when the model year is a leap year.
-Outside the tropics, an advisory is added when the window falls outside
+``ie_start`` and ``ie_end``, are either both null (no irrigation
+window) or both integer days of the year: 1 to 365 in a non-leap
+model year, otherwise 1 to 366. Setting only one of them is an error.
+Outside the tropics, an advisory is added when a window falls outside
 the local warm season.
 
 :Category: ``IRRIGATION``
@@ -578,9 +580,10 @@ must be 0 or null; nonzero entries are errors.
 
 Validate the STEBBS daylight-control switch.
 
-Applies when STEBBS is enabled in its default mode. ``daylight_control``
-must be 0 (off) or 1 (on); when it is 1,
-``threshold_lighting_illuminance`` must be provided.
+Applies when STEBBS is enabled in its default mode. When set,
+``daylight_control`` must be 0 (off) or 1 (on); when it is 1,
+``threshold_lighting_illuminance`` must be provided. An unset switch is
+not reported by this rule.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
@@ -600,11 +603,13 @@ must be 0 (off) or 1 (on); when it is 1,
 
 Validate the STEBBS internal window-shading controls.
 
-Applies when STEBBS is enabled in its default mode. ``internal_shading``
-must be 0, 1 or 2, and the shading inputs the selected mode needs
-(``reduction_factor_shading``, ``temperature_threshold_shading`` and
-``radiation_threshold_shading``) are checked for presence and bounds with
-the same invariant the data model applies.
+Applies when STEBBS is enabled in its default mode. When set,
+``internal_shading`` must be 0, 1 or 2, and the shading inputs the
+selected mode needs (``reduction_factor_shading``,
+``temperature_threshold_shading`` and ``radiation_threshold_shading``)
+must be set and within bounds, checked with the same invariant the data
+model applies.
+An unset mode is not reported by this rule.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``

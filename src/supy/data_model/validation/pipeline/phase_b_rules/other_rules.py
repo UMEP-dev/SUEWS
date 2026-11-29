@@ -1021,9 +1021,10 @@ def validate_irrigation_parameters(context) -> List[ValidationResult]:
     Applies only where irrigation is modelled (``water_use`` is 0 and
     irrigation is enabled on at least one day of the week through
     ``daywat``). The start and end days of the irrigation season,
-    ``ie_start`` and ``ie_end``, must be given as a pair of valid days of
-    the year: 1 to 365, or 1 to 366 when the model year is a leap year.
-    Outside the tropics, an advisory is added when the window falls outside
+    ``ie_start`` and ``ie_end``, are either both null (no irrigation
+    window) or both integer days of the year: 1 to 365 in a non-leap
+    model year, otherwise 1 to 366. Setting only one of them is an error.
+    Outside the tropics, an advisory is added when a window falls outside
     the local warm season.
 
     Parameters

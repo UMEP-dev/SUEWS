@@ -205,9 +205,10 @@ def check_occupants_metabolism(context):
 def check_daylight_control(context):
     """Validate the STEBBS daylight-control switch.
 
-    Applies when STEBBS is enabled in its default mode. ``daylight_control``
-    must be 0 (off) or 1 (on); when it is 1,
-    ``threshold_lighting_illuminance`` must be provided.
+    Applies when STEBBS is enabled in its default mode. When set,
+    ``daylight_control`` must be 0 (off) or 1 (on); when it is 1,
+    ``threshold_lighting_illuminance`` must be provided. An unset switch is
+    not reported by this rule.
 
     Parameters
     ----------
@@ -278,11 +279,13 @@ def check_daylight_control(context):
 def check_internal_shading(context):
     """Validate the STEBBS internal window-shading controls.
 
-    Applies when STEBBS is enabled in its default mode. ``internal_shading``
-    must be 0, 1 or 2, and the shading inputs the selected mode needs
-    (``reduction_factor_shading``, ``temperature_threshold_shading`` and
-    ``radiation_threshold_shading``) are checked for presence and bounds with
-    the same invariant the data model applies.
+    Applies when STEBBS is enabled in its default mode. When set,
+    ``internal_shading`` must be 0, 1 or 2, and the shading inputs the
+    selected mode needs (``reduction_factor_shading``,
+    ``temperature_threshold_shading`` and ``radiation_threshold_shading``)
+    must be set and within bounds, checked with the same invariant the data
+    model applies.
+    An unset mode is not reported by this rule.
 
     Parameters
     ----------

@@ -155,9 +155,9 @@ def test_land_cover_and_initial_state_temperatures_reads_metadata_and_acyclic_gr
     land_cover_meta = catalogue["land_cover"]
     assert "sites.*.initial_states" in land_cover_meta.reads
 
-    temp_meta = catalogue["initial_state_temperatures"]
-    assert "model.physics.stebbs" in temp_meta.reads
-    assert "sites.*.properties.stebbs" in temp_meta.reads
+    # The STEBBS reads of initial_state_temperatures are witnessed by public
+    # behaviour in test_validator_rule_catalogue.py
+    # (test_stebbs_reads_drive_initial_state_temperature_suggestions).
 
     recheck_graph = build_recheck_dependency_graph(catalogue)
     assert "land_cover" in recheck_graph.get("soilstore_initialisation", ())
@@ -368,13 +368,20 @@ def test_explicit_legacy_phase_usage_emits_deprecation_warning_and_preserves_com
         rep_ab = ValidationEngine().validate(cfg_path, pipeline="AB")
     assert rep_ab.is_valid
 
-    with pytest.warns(DeprecationWarning, match="-p.*--pipeline"):
+    # The CLI selector prints a hard stderr notice instead of a Python warning
+    # (invisible to command-line users under default filters); the Python API
+    # surfaces below keep DeprecationWarning.
+    with warnings.catch_warnings(record=True) as cli_caught:
+        warnings.simplefilter("always")
         res_cli = runner.invoke(
             validate_cli,
             ["-p", "C", "--dry-run", "--format", "json", str(cfg_path)],
         )
     assert res_cli.exit_code == 0, res_cli.output
     assert json.loads(res_cli.stdout)["status"] == "success"
+    assert res_cli.stderr.startswith("DEPRECATED: The `-p`/`--pipeline C`")
+    assert "next formal release" in res_cli.stderr
+    assert not [w for w in cli_caught if "--pipeline" in str(w.message)]
 
     with pytest.warns(DeprecationWarning, match="run_phase_a"):
         run_phase_a(

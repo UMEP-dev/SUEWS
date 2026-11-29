@@ -834,10 +834,12 @@ def _run_installed_validate_subprocess(route, args, cwd):
     command = resolve_suews_cli_command(route) + (
         ["validate"] if route == "suews" else []
     )
+    # PYTHONWARNINGS is dropped so the child runs under Python's default
+    # warning filters, as an end user's shell does.
     env = {
         k: v
         for k, v in os.environ.items()
-        if k not in {"FORCE_COLOR", "CLICOLOR_FORCE"}
+        if k not in {"FORCE_COLOR", "CLICOLOR_FORCE", "PYTHONWARNINGS"}
     }
     env.update({"COLUMNS": "240", "NO_COLOR": "1"})
     return subprocess.run(
@@ -877,6 +879,13 @@ def test_installed_validate_cli_subprocess_smoke(
     valid = case == "valid"
     assert result.returncode == (0 if valid else 1), result.stdout + result.stderr
     assert "Traceback" not in result.stdout + result.stderr
+    # The explicit -p selector is deprecated; the notice must reach a user
+    # under default warning filters, on stderr so JSON stdout stays parseable.
+    assert (
+        "DEPRECATED: The `-p`/`--pipeline C` phase selector is deprecated"
+        in result.stderr
+    )
+    assert "phase selector is deprecated" not in result.stdout
     assert _source_file_snapshot(tmp_path) == before
     if out_format == "json":
         envelope = json.loads(result.stdout)
@@ -2507,7 +2516,7 @@ def test_abc_all_bare_scalar_multi_site_config_passes(tmp_path: Path) -> None:
         validate_cli, [str(path), "-p", "ABC", "--format", "json"]
     )
 
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     report = envelope["data"]["validation_report"]
     codes = [
         issue["code"] for phase in report["phases"] for issue in phase["issues"]
@@ -2539,7 +2548,7 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     )
 
     assert result.exit_code != 0, result.output
-    envelope = json.loads(result.output)
+    envelope = json.loads(result.stdout)
     phase_b = next(
         phase
         for phase in envelope["data"]["validation_report"]["phases"]

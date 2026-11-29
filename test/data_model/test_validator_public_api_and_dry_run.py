@@ -273,7 +273,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
         ["-p", "ABC", "--dry-run", "--format", "json", str(empty_yml)],
     )
     assert cli_empty.exit_code == 1
-    payload_empty = json.loads(cli_empty.output)
+    payload_empty = json.loads(cli_empty.stdout)
     assert payload_empty["status"] == "error"
 
     # 3. Invalid UTF-8 bytes produce structured READ_ERROR instead of uncaught UnicodeDecodeError.
@@ -296,7 +296,7 @@ def test_public_api_and_cli_dry_run_handle_malformed_and_incomplete_inputs(
         ["-p", "ABC", "--dry-run", "--mode", "public", "--format", "json", str(bad_snow)],
     )
     assert cli_snow.exit_code == 1
-    payload_snow = json.loads(cli_snow.output)
+    payload_snow = json.loads(cli_snow.stdout)
     assert payload_snow["status"] == "error"
 
     # 5. Phase B blocking errors suppress scientific suggestions/apply in memory.
@@ -458,7 +458,7 @@ def test_round3_parity_norm_errors_missing_physics_nlayer_and_cli_continue(
         ],
     )
     assert cli_cont.exit_code == 1
-    cont_payload = json.loads(cli_cont.output)
+    cont_payload = json.loads(cli_cont.stdout)
     phases_run = [p["phase"] for p in cont_payload["data"]["validation_report"]["phases"]]
     assert phases_run == ["A", "B", "C"]
     all_codes = [

@@ -34,7 +34,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
-from typing import Any, List, Optional, Union
+from typing import TYPE_CHECKING, Any, List, Optional, Union
+
+if TYPE_CHECKING:  # pragma: no cover - import only for annotations (cycle at runtime)
+    from ..readiness import ReadinessSummary
 
 PathLike = Union[str, Path]
 
@@ -285,7 +288,7 @@ class ValidationReport:
         return self.verdict == "run_ready"
 
     @property
-    def readiness(self):
+    def readiness(self) -> ReadinessSummary:
         """Structured two-level readiness summary (:class:`~supy.data_model.validation.readiness.ReadinessSummary`)."""
         from ..readiness import summarise_readiness  # noqa: PLC0415
 

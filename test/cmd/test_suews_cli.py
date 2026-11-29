@@ -922,7 +922,7 @@ def test_schema_envelope_cli_displays_waterdistribution_rules() -> None:
     envelope_res = runner.invoke(suews_cli_root, ["schema", "--format", "json"])
 
     assert envelope_res.exit_code == 0, envelope_res.output
-    envelope = json.loads(envelope_res.output)
+    envelope = json.loads(envelope_res.stdout)
     assert envelope["status"] == "success"
     _assert_waterdist_schema_rules(envelope["data"])
 
@@ -937,13 +937,13 @@ def test_inspect_cli_waterdist_rules(tmp_path: Path) -> None:
             suews_cli_root, ["inspect", "--format", "json", str(ok_path)]
         )
         assert inspect_ok.exit_code == 0, inspect_ok.output
-        assert json.loads(inspect_ok.output)["status"] == "success"
+        assert json.loads(inspect_ok.stdout)["status"] == "success"
 
     inspect_bad = runner.invoke(
         suews_cli_root, ["inspect", "--format", "json", str(path_nonzero)]
     )
     assert inspect_bad.exit_code != 0, inspect_bad.output
-    bad_env = json.loads(inspect_bad.output)
+    bad_env = json.loads(inspect_bad.stdout)
     assert bad_env["status"] == "error"
     assert any("to_soilstore" in str(err) for err in bad_env["errors"]), bad_env
 
@@ -968,7 +968,7 @@ def test_validate_cli_waterdist_rules(tmp_path: Path) -> None:
         ],
     )
     assert val_res.exit_code == 1, val_res.output
-    val_env = json.loads(val_res.output)
+    val_env = json.loads(val_res.stdout)
     assert val_env["status"] == "error"
     files_by_name = {
         Path(entry["file"]).name: entry for entry in val_env["data"]["files"]

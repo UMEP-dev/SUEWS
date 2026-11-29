@@ -24,9 +24,30 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID")]
 
 # Fractions in the sample are written to two decimal places.
 FRACTION_TOL = 0.005
-# Derived geometric quantities are rounded when written to the sample.
-DERIVED_REL_TOL = 0.05
+# Lengths derived for the sample are written to whole metres.
+LENGTH_TOL = 0.5
+# lambda_c is written to one decimal place.
+LAMBDA_C_TOL = 0.05
+# Share of the building-height distribution allowed above the domain top.
+HEIGHT_TAIL_MAX = 0.005
+# Steps per layer when integrating the building-height survival function.
+INTEGRATION_STEPS = 2000
 SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+
+
+def _height_survival(z: float, mean: float, std: float) -> float:
+    """P(H > z) for building heights H ~ N(mean, std)."""
+    return 0.5 * math.erfc((z - mean) / (std * math.sqrt(2.0)))
+
+
+def _layer_mean_survival(lower: float, upper: float, mean: float, std: float) -> float:
+    """Mean of P(H > z) over a layer, by the midpoint rule."""
+    step = (upper - lower) / INTEGRATION_STEPS
+    total = sum(
+        _height_survival(lower + (i + 0.5) * step, mean, std)
+        for i in range(INTEGRATION_STEPS)
+    )
+    return total / INTEGRATION_STEPS
 
 
 def _value(node):
@@ -111,9 +132,26 @@ def test_building_fraction_does_not_increase_with_height(morphology):
 
 
 def test_domain_top_contains_the_building_height_distribution(morphology):
-    """The top bound lies above nearly all buildings (mean + 2 h_std)."""
+    """Under 0.5% of the building-height distribution lies above the top."""
     top = morphology["height"][-1]
-    assert top >= morphology["bldgh"] + 2.0 * morphology["h_std"]
+    tail = _height_survival(top, morphology["bldgh"], morphology["h_std"])
+    assert tail < HEIGHT_TAIL_MAX
+
+
+def test_building_profile_follows_height_distribution(morphology):
+    """Each layer holds bldgs.sfr times the layer mean of P(H > z).
+
+    Building heights are taken as H ~ N(bldgh, h_std), the same
+    distribution the sample's bldgh and h_std describe.
+    """
+    height = morphology["height"]
+    for idx, (lower, upper) in enumerate(pairwise(height)):
+        expected = morphology["sfr"]["bldgs"] * _layer_mean_survival(
+            lower, upper, morphology["bldgh"], morphology["h_std"]
+        )
+        assert math.isclose(
+            morphology["building_frac"][idx], expected, abs_tol=FRACTION_TOL
+        ), idx
 
 
 def test_building_profile_preserves_mean_building_height(morphology):
@@ -123,8 +161,11 @@ def test_building_profile_preserves_mean_building_height(morphology):
         frac * (upper - lower)
         for frac, lower, upper in zip(morphology["building_frac"], height, height[1:])
     )
-    mean_height = volume / morphology["building_frac"][0]
-    assert math.isclose(mean_height, morphology["bldgh"], rel_tol=DERIVED_REL_TOL)
+    mean_height = volume / morphology["sfr"]["bldgs"]
+    # Each fraction carries a rounding error of up to FRACTION_TOL, so the
+    # mean height can differ by up to FRACTION_TOL * top / bldgs.sfr.
+    tol = FRACTION_TOL * height[-1] / morphology["sfr"]["bldgs"]
+    assert math.isclose(mean_height, morphology["bldgh"], abs_tol=tol)
 
 
 def test_building_scale_matches_footprint_size(morphology):
@@ -135,13 +176,21 @@ def test_building_scale_matches_footprint_size(morphology):
         / morphology["n_buildings"]
     )
     for scale in morphology["building_scale"]:
-        assert math.isclose(scale, footprint_side, rel_tol=DERIVED_REL_TOL)
+        assert math.isclose(scale, footprint_side, abs_tol=LENGTH_TOL)
 
 
 def test_lowest_vegetation_layer_equals_tree_land_cover(morphology):
     """At the ground, the vegetation plan fraction is the tree cover."""
     tree_cover = morphology["sfr"]["dectr"] + morphology["sfr"]["evetr"]
     assert math.isclose(morphology["veg_frac"][0], tree_cover, abs_tol=FRACTION_TOL)
+
+
+def test_tree_top_is_a_layer_bound(morphology):
+    """The vegetated layer ends at the tree top, not above it."""
+    assert any(
+        math.isclose(bound, morphology["height_tree"], abs_tol=1e-9)
+        for bound in morphology["height"]
+    )
 
 
 def test_no_vegetation_above_tree_height(morphology):
@@ -171,4 +220,4 @@ def test_lambda_c_matches_vertical_geometry(morphology):
         )
     )
     expected = morphology["building_frac"][0] + wall_area
-    assert math.isclose(morphology["lambda_c"], expected, rel_tol=DERIVED_REL_TOL)
+    assert math.isclose(morphology["lambda_c"], expected, abs_tol=LAMBDA_C_TOL)

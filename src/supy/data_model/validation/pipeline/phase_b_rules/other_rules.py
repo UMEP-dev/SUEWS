@@ -722,9 +722,12 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
     """Validate site coordinates and related location parameters.
 
     For each site, latitude ``lat`` and longitude ``lng`` must be present,
-    numeric and within range. Missing timezone and daylight-saving
-    parameters are reported as warnings because they can be derived from
-    the coordinates.
+    numeric and within range. A missing ``timezone`` is a warning, because
+    it can be derived from the coordinates. The daylight-saving days
+    ``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+    checked as a pair when given; a half-specified pair, or a location
+    whose daylight-saving schedule has more than one period in the year,
+    is reported.
 
     Parameters
     ----------

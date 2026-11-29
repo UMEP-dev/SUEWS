@@ -157,6 +157,11 @@ def _render_rule(
 ) -> list[str]:
     blocks = {p: _yes_no(meta.blocks(p)) for p in _PROFILES}
     verdicts = {p: f"``{_verdict(meta, p)}``" for p in _PROFILES}
+    # A rule without a fix reports needs_input or notice depending on whether
+    # its errors block; a fix rule's verdict follows from the fix alone.
+    verdict_label = (
+        "Verdict on an error" if meta.fix == "none" else "Verdict on a finding"
+    )
     depends = ", ".join(f":ref:`{dep} <{_label(dep)}>`" for dep in meta.depends_on)
     lines = [f".. _{_label(rule_id)}:", ""]
     lines.extend(_heading(f"``{rule_id}``", "~"))
@@ -165,9 +170,9 @@ def _render_rule(
         "",
         f":Category: ``{meta.category}``",
         f":Blocking class: ``{meta.blocking_class}``",
-        f":Blocks: {_per_profile(blocks)}",
+        f":Errors block: {_per_profile(blocks)}",
         f":Fix: ``{meta.fix}``",
-        f":Verdict on a finding: {_per_profile(verdicts)}",
+        f":{verdict_label}: {_per_profile(verdicts)}",
     ])
     if meta.fix != "none":
         lines.extend([
@@ -292,8 +297,10 @@ def render_rulebook() -> str:
     lines.extend(_heading("Reading the rulebook", "-"))
     lines.extend([
         "Each rule belongs to one validation phase and declares a *blocking class*.",
-        "Whether a finding blocks depends on that class and on the validation",
-        "profile (``suews validate --mode public`` or ``--mode dev``):",
+        "Only findings reported as errors can block. An error blocks when the",
+        "rule's class blocks in the validation profile (``suews validate --mode",
+        "public`` or ``--mode dev``); otherwise it is reported as a warning.",
+        "Warnings and notices never block.",
         "",
     ])
     lines.extend(_render_policy_tables())
@@ -309,6 +316,12 @@ def render_rulebook() -> str:
         "need the forcing data and run-time environment. *Reads* and *Writes* are",
         "the configuration paths a rule inspects and may change (``*`` matches any",
         "site); *Runs after* lists the rules whose results it depends on.",
+        "",
+        "These fields state each rule's declared policy in the catalogue. Checks",
+        "in Phases A and C and the scientific fix planners set the verdict of",
+        "their own findings, which can differ for an individual finding; for",
+        "example, a renamed parameter is reported as an applied update. The",
+        "description of each rule says what it reports.",
         "",
     ])
     lines.extend(_heading("Rule summary", "-"))

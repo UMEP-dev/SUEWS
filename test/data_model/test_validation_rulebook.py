@@ -110,7 +110,7 @@ def test_rulebook_derives_policy_from_validator() -> None:
     rendered = docs.render_rulebook()
     section = rendered.split(".. _validation-rule-experimental-features:", 1)[1]
     section = section.split(".. _validation-rule-", 1)[0]
-    assert ":Blocks: yes in ``public``; no in ``dev``" in section
+    assert ":Errors block: yes in ``public``; no in ``dev``" in section
     assert "``needs_input`` in ``public``; ``notice`` in ``dev``" in section
     fix_section = rendered.split(
         ".. _validation-rule-disabled-scheme-nullification:", 1

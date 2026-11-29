@@ -17,8 +17,10 @@ Reading the rulebook
 --------------------
 
 Each rule belongs to one validation phase and declares a *blocking class*.
-Whether a finding blocks depends on that class and on the validation
-profile (``suews validate --mode public`` or ``--mode dev``):
+Only findings reported as errors can block. An error blocks when the
+rule's class blocks in the validation profile (``suews validate --mode
+public`` or ``--mode dev``); otherwise it is reported as a warning.
+Warnings and notices never block.
 
 .. list-table:: Blocking classes
    :header-rows: 1
@@ -65,6 +67,12 @@ the configuration itself can run, and ``run_ready`` for rules that also
 need the forcing data and run-time environment. *Reads* and *Writes* are
 the configuration paths a rule inspects and may change (``*`` matches any
 site); *Runs after* lists the rules whose results it depends on.
+
+These fields state each rule's declared policy in the catalogue. Checks
+in Phases A and C and the scientific fix planners set the verdict of
+their own findings, which can differ for an individual finding; for
+example, a renamed parameter is reported as an applied update. The
+description of each rule says what it reports.
 
 Rule summary
 ------------
@@ -274,9 +282,9 @@ is a blocking error in the ``public`` profile and a non-blocking warning in the
 
 :Category: ``POLICY``
 :Blocking class: ``experimental_feature``
-:Blocks: yes in ``public``; no in ``dev``
+:Errors block: yes in ``public``; no in ``dev``
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``model.physics.snow_use``
@@ -296,9 +304,9 @@ until the configuration is converted.
 
 :Category: ``STRUCTURE``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
@@ -319,9 +327,9 @@ short are padded with nulls for the user to fill in.
 
 :Category: ``STRUCTURE``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: vertical_layers active (EHC or SPARTACUS)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
@@ -341,9 +349,9 @@ reported as a warning and the check is skipped.
 
 :Category: ``FORCING``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: forcing validation enabled
 :Readiness level: ``run_ready``
 :Reads: ``model.control.forcing``, ``model.control.start_time``, ``model.control.end_time``
@@ -362,9 +370,9 @@ forcing checks are enabled and ``forcing_data`` passed.
 
 :Category: ``FORCING``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: forcing validation enabled
 :Readiness level: ``run_ready``
 :Reads: ``model.control.forcing``, ``model.control.start_time``, ``model.control.end_time``, ``model.control.tstep``
@@ -390,9 +398,9 @@ and reports each one that is missing or null.
 
 :Category: ``PHYSICS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``
@@ -421,9 +429,9 @@ that need supporting inputs.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.soil_observation``
@@ -453,9 +461,9 @@ enables biogenic CO2.
 
 :Category: ``LAND_COVER``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
@@ -470,9 +478,12 @@ enables biogenic CO2.
 Validate site coordinates and related location parameters.
 
 For each site, latitude ``lat`` and longitude ``lng`` must be present,
-numeric and within range. Missing timezone and daylight-saving
-parameters are reported as warnings because they can be derived from
-the coordinates.
+numeric and within range. A missing ``timezone`` is a warning, because
+it can be derived from the coordinates. The daylight-saving days
+``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+checked as a pair when given; a half-specified pair, or a location
+whose daylight-saving schedule has more than one period in the year,
+is reported.
 
 - ``lat`` must lie between -90 and 90 degrees.
 - ``lng`` must lie between -180 and 180 degrees.
@@ -480,9 +491,9 @@ the coordinates.
 
 :Category: ``GEOGRAPHY``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.control.start_time``, ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions``
@@ -506,9 +517,9 @@ the local warm season.
 
 :Category: ``IRRIGATION``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: active modelled irrigation (water_use == 0 and any daywat == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.water_use``, ``sites.*.properties.irrigation``, ``sites.*.properties.lat``
@@ -528,9 +539,9 @@ absorptivity and transmissivity must sum to 1.
 
 :Category: ``Archetype``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
@@ -551,9 +562,9 @@ must be 0 or null; nonzero entries are errors.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
@@ -573,9 +584,9 @@ must be 0 (off) or 1 (on); when it is 1,
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
@@ -597,9 +608,9 @@ the same invariant the data model applies.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
@@ -619,9 +630,9 @@ must be 0 or 1.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
@@ -649,9 +660,9 @@ depend on the STEBBS ``setpoint`` option.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled (stebbs_method == 1)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
@@ -674,9 +685,9 @@ used are listed for review.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: STEBBS enabled
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
@@ -697,9 +708,9 @@ reflectivity, because their consistency is then not checked.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``notice`` (all profiles)
+:Verdict on an error: ``notice`` (all profiles)
 :Applies when: STEBBS enabled
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.vertical_layers``, ``sites.*.properties.building_archetype``
@@ -720,9 +731,9 @@ external emissivity, because their consistency is then not checked.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``notice`` (all profiles)
+:Verdict on an error: ``notice`` (all profiles)
 :Applies when: STEBBS enabled
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics.stebbs``, ``sites.*.properties.vertical_layers``, ``sites.*.properties.building_archetype``
@@ -752,9 +763,9 @@ schemes are active) give warnings.
 
 :Category: ``FORCING``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: sites with buildings (bldgs.sfr > 0)
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``, ``sites.*.properties.z``, ``sites.*.properties.land_cover``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
@@ -775,9 +786,9 @@ state when the configuration is loaded.
 
 :Category: ``SEASONAL``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``notice`` (all profiles)
+:Verdict on an error: ``notice`` (all profiles)
 :Applies when: active vegetated surfaces (sfr > 0)
 :Readiness level: ``config_runnable``
 :Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
@@ -798,7 +809,7 @@ fraction, so that the fractions sum to exactly 1.0.
 
 :Category: ``LAND_COVER``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``auto_fix`` (all profiles)
 :Changes physics: no
@@ -824,7 +835,7 @@ Only fields that are present and differ from the target are changed.
 
 :Category: ``SEASONAL``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
@@ -850,7 +861,7 @@ initial snow albedo ``snowalb``.
 
 :Category: ``SEASONAL``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
@@ -875,7 +886,7 @@ the 150 mm default would exceed it.
 
 :Category: ``INITIAL_STATES``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
@@ -898,7 +909,7 @@ changes nothing.
 
 :Category: ``INITIAL_STATES``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``multiple``
 :Verdict on a finding: ``choose`` (all profiles)
 :Changes physics: yes
@@ -923,7 +934,7 @@ pair is never overwritten. Needs a start date.
 
 :Category: ``GEOGRAPHY``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
@@ -947,7 +958,7 @@ setting the archetype's external heat-capacity fractions of roof and wall,
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
@@ -972,7 +983,7 @@ calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: no
@@ -997,7 +1008,7 @@ corresponding ``profile_setpoint_temperature_*`` profiles.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: no
@@ -1022,7 +1033,7 @@ to 1 is a blocking contradiction, and no fixes are applied.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``advisory``
-:Blocks: no (all profiles)
+:Errors block: no (all profiles)
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: no
@@ -1050,9 +1061,9 @@ simulation backend's preflight check. Each failure is a blocking error.
 
 :Category: ``RUNTIME``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: run-ready evaluation enabled
 :Readiness level: ``run_ready``
 :Reads: ``model.control.output``, ``sites.*.initial_states``
@@ -1069,9 +1080,9 @@ check as skipped; when assessing a loaded simulation, it is a blocking error.
 
 :Category: ``RUNTIME``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: run-ready evaluation enabled
 :Readiness level: ``run_ready``
 :Reads: ``model.physics``
@@ -1089,9 +1100,9 @@ and failures of the final engine-contract check, are blocking errors too.
 
 :Category: ``CONFIG_CONSISTENCY``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
@@ -1110,9 +1121,9 @@ not include Phase A, which reports them otherwise.
 
 :Category: ``CONFIG_CONSISTENCY``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model.physics``
@@ -1130,9 +1141,9 @@ All-zero, non-finite or out-of-range fractions are also blocking errors.
 
 :Category: ``LAND_COVER``
 :Blocking class: ``invariant``
-:Blocks: yes (all profiles)
+:Errors block: yes (all profiles)
 :Fix: ``none``
-:Verdict on a finding: ``needs_input`` (all profiles)
+:Verdict on an error: ``needs_input`` (all profiles)
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``sites.*.properties.land_cover``

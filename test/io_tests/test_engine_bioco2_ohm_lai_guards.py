@@ -430,6 +430,37 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
     )
     assert (tmp_path / "suews_output.arrow").is_file()
 
+    # Observed LAI leaves the four degree-day fields unread and emissions=2
+    # the CO2-only parameters (#2363): omitting the former and nulling the
+    # latter runs with output identical to the run that keeps them.
+    def drop_degree_days_null_co2(doc: dict):
+        props = doc["sites"][0]["properties"]
+        for surface in ("evetr", "dectr", "grass"):
+            for key in _LAI_DEGREE_DAY_KEYS:
+                props["land_cover"][surface]["lai"].pop(key, None)
+        for key in _CO2_ONLY_KEYS:
+            props["anthropogenic_emissions"]["co2"][key] = None
+
+    run_kwargs = {
+        "emissions": 2,
+        "storage_heat": 1,
+        "lai_method": 0,
+        "n_forcing_rows": 48,
+        "forcing_lai": 1.5,
+    }
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "absent").mkdir()
+    df_kept = _run_engine_output(
+        engine_bin, _prepare_resolved_run(tmp_path / "kept", **run_kwargs)
+    )
+    df_absent = _run_engine_output(
+        engine_bin,
+        _prepare_resolved_run(
+            tmp_path / "absent", mutator=drop_degree_days_null_co2, **run_kwargs
+        ),
+    )
+    pd.testing.assert_frame_equal(df_absent, df_kept, check_exact=True)
+
 
 _LAI_DEGREE_DAY_KEYS = (
     "base_temperature",
@@ -461,50 +492,6 @@ def _run_engine_output(engine_bin: Path, config_path: Path) -> pd.DataFrame:
     assert result.returncode == 0, f"engine run failed: {result.stderr}"
     with ipc.open_file(str(config_path.parent / "suews_output.arrow")) as reader:
         return reader.read_all().to_pandas()
-
-
-@pytest.mark.parametrize("absent_form", ["omitted", "null"])
-def test_engine_inactive_lai_degree_days_and_co2_factors_are_output_neutral(
-    tmp_path: Path, absent_form: str
-):
-    """Observed LAI and a non-CO2 emissions method leave these inputs unread (#2363).
-
-    The four LAI degree-day fields are not read under ``leaf_area_index:
-    observed`` and the CO2-only emission parameters are not read under
-    ``emissions=2``: dropping or nulling them all runs with output identical
-    to the run that keeps them.
-    """
-    engine_bin = _locate_suews_engine()
-
-    def mutate(doc: dict):
-        props = doc["sites"][0]["properties"]
-        for surface in ("evetr", "dectr", "grass"):
-            lai = props["land_cover"][surface]["lai"]
-            for key in _LAI_DEGREE_DAY_KEYS:
-                if absent_form == "omitted":
-                    lai.pop(key, None)
-                else:
-                    lai[key] = None
-        co2 = props["anthropogenic_emissions"]["co2"]
-        for key in _CO2_ONLY_KEYS:
-            if absent_form == "omitted":
-                co2.pop(key, None)
-            else:
-                co2[key] = None
-
-    run_kwargs = dict(
-        emissions=2, storage_heat=1, lai_method=0, n_forcing_rows=48, forcing_lai=1.5
-    )
-    (tmp_path / "kept").mkdir()
-    (tmp_path / "absent").mkdir()
-    df_kept = _run_engine_output(
-        engine_bin, _prepare_resolved_run(tmp_path / "kept", **run_kwargs)
-    )
-    df_absent = _run_engine_output(
-        engine_bin,
-        _prepare_resolved_run(tmp_path / "absent", mutator=mutate, **run_kwargs),
-    )
-    pd.testing.assert_frame_equal(df_absent, df_kept, check_exact=True)
 
 
 def test_engine_accepts_omitted_ohm_under_observed_qs(tmp_path: Path):

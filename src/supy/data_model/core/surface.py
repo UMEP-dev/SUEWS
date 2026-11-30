@@ -68,6 +68,7 @@ def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
         return frozenset({"k", "rho_cp"})
     return frozenset()
 
+
 from .type import SurfaceType
 
 from .hydro import WaterDistribution, StorageDrainParams
@@ -299,10 +300,14 @@ class ThermalLayers(DataModelBase):
         # A null slot is one the export left empty because the scheme does not
         # read that layer (see _layer_values_for_df_state); keep it null.
         def _null_if_missing(values: list) -> list:
-            return [None if pd.api.types.is_scalar(v) and pd.isna(v) else v for v in values]
+            return [
+                None if pd.api.types.is_scalar(v) and pd.isna(v) else v for v in values
+            ]
 
         return cls(
-            dz=_null_if_missing(dz), k=_null_if_missing(k), rho_cp=_null_if_missing(rho_cp)
+            dz=_null_if_missing(dz),
+            k=_null_if_missing(k),
+            rho_cp=_null_if_missing(rho_cp),
         )
 
 

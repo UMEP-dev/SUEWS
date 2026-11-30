@@ -2701,7 +2701,11 @@ fn modelled_irrigation_active(site_root: &Value, config: &SuewsConfig) -> bool {
         ]
         .iter()
         .any(|day| {
-            read_numeric(site_root, &["properties", "irrigation", "daywat", day]) == Some(1.0)
+            matches!(
+                get_path(site_root, &["properties", "irrigation", "daywat", day])
+                    .and_then(given_value),
+                Some(Value::Number(n)) if n.as_f64() == Some(1.0)
+            )
         })
 }
 
@@ -10255,7 +10259,9 @@ mod tests {
         //     (modelled, every daywat 0.0) accepts it omitted or null on every
         //     surface, and turning one day on makes it required.
         {
-            let surfaces = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"];
+            let surfaces = [
+                "paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water",
+            ];
             let mut omitted = base_root.clone();
             let mut nulled = base_root.clone();
             for surface in surfaces {
@@ -11605,7 +11611,10 @@ mod tests {
                     assert_eq!(value, 0.0, "em={code} {label}: {name} keeps the default");
                 }
                 if code == 2 {
-                    assert_eq!(e.enef_v_jkm, 0.0, "em=2 {label}: enef_v_jkm keeps the default");
+                    assert_eq!(
+                        e.enef_v_jkm, 0.0,
+                        "em=2 {label}: enef_v_jkm keeps the default"
+                    );
                 }
             }
 
@@ -12197,9 +12206,8 @@ mod tests {
                     &["properties", "land_cover", "grass", "lai", degree_day_key],
                 )
                 .unwrap() = serde_yaml::from_str("{value: .inf}").unwrap();
-                let err = load_run_config_from_value(&mut non_finite).expect_err(
-                    "a non-finite degree-day field must still fail under laimethod=0",
-                );
+                let err = load_run_config_from_value(&mut non_finite)
+                    .expect_err("a non-finite degree-day field must still fail under laimethod=0");
                 assert!(
                     err.contains(&format!(
                         "`sites[gridiv=1].properties.land_cover.grass.lai.{degree_day_key}`"
@@ -12218,9 +12226,8 @@ mod tests {
                 *get_path_mut(evetr, &["sfr"]).unwrap() =
                     serde_yaml::from_str("{value: 0.0}").unwrap();
                 remove_key(get_path_mut(evetr, &["lai"]).unwrap(), required_key);
-                let err = load_run_config_from_value(&mut missing).expect_err(
-                    "laimethod=0 must still require the LAI envelope even when sfr=0",
-                );
+                let err = load_run_config_from_value(&mut missing)
+                    .expect_err("laimethod=0 must still require the LAI envelope even when sfr=0");
                 assert!(
                     err.contains(&format!(
                         "`sites[gridiv=1].properties.land_cover.evetr.lai.{required_key}`"

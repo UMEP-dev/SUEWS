@@ -913,18 +913,15 @@ def surface_thermal_layer_contract(
     schemes). Both are False where the scheme reads no material layer for
     *surface_type* (STEBBS on ``bldgs``, DyOHM-building outside ``bldgs``).
     """
-    if (
-        sh_code is None
-        or sh_code in (5, 6)
-        or (sh_code == 7 and surface_type != "bldgs")
-        or (sh_code == 8 and surface_type == "bldgs")
-    ):
+    if sh_code is None or sh_code in {5, 6}:
         return (True, True)
-    if (sh_code == 7 and surface_type == "bldgs") or (
-        sh_code == 8 and surface_type != "bldgs"
-    ):
-        return (False, False)
-    return (False, True)
+    # STEBBS (7) reads every layer outside bldgs and none on bldgs;
+    # DyOHM-building (8) the reverse.
+    is_bldgs = surface_type == "bldgs"
+    reads_layers = {7: not is_bldgs, 8: is_bldgs}.get(sh_code)
+    if reads_layers is None:
+        return (False, True)
+    return (True, True) if reads_layers else (False, False)
 
 
 def is_lambda_c_active(sh_code: int | None) -> bool:

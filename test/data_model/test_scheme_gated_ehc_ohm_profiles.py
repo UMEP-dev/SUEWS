@@ -32,7 +32,12 @@ from supy.data_model.core.human_activity import (
 from supy.data_model.core.model import EHCSurfaceCoupling, ModelPhysics
 from supy.data_model.core.site import SiteProperties, SPARTACUSParams
 from supy.data_model.core.state import SurfaceInitialState
-from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
+from supy.data_model.core.surface import (
+    RoofLayer,
+    ThermalLayers,
+    VerticalLayers,
+    WallLayer,
+)
 from supy.data_model.core.type import RefValue
 
 pytestmark = [
@@ -742,8 +747,6 @@ def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
         SUEWSConfig.from_dict(data).to_df_state()
 
     # Standalone export knows no scheme and stays strict.
-    from supy.data_model.core.surface import ThermalLayers
-
     layers = ThermalLayers(dz=[0.1, 0.1, 0.1, 0.1], k=[1.0] * 5, rho_cp=[1.0e6] * 5)
     with pytest.raises(ValueError, match=r"thermal_layers\.dz \(length 4\)"):
         layers.to_df_state(1, 0, "paved")

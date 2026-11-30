@@ -475,8 +475,8 @@ def test_explicit_null_irrigation_fraction_rejected_when_irrigating_and_allowed_
         exclude_none=True, mode="json"
     )
     daywat = dumped_modelled["sites"][0]["properties"]["irrigation"]["daywat"]
-    assert all(
-        (flag.get("value") if isinstance(flag, dict) else flag) != 1.0
+    assert not any(
+        (flag.get("value") if isinstance(flag, dict) else flag) in {1.0}
         for flag in daywat.values()
     )
 

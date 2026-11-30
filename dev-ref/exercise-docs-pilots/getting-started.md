@@ -74,7 +74,7 @@ These describe the published release against the current master page, on one com
 
 - **GS-CUR-2, software (published release packaging), observed.** `pip install supy` on Linux, Python 3.12, resolved `pandas 3.1.2` with `scipy 1.14.1`; the sample run fails with `ImportError: Pandas requires version '1.16.1' or newer of 'scipy'`. The forcing loader turns the same error into a warning, and the starter-case run then fails with `No forcing data loaded`. `pyproject.toml` at `31edb2e` already pins `pandas<3` for this combination, so the gap is in the 2026.6.5 metadata.
 - **GS-CUR-3 and GS-CUR-4, version skew, observed.** `suews validate` in 2026.6.5 rejects `--dry-run`, `--forcing on` and `--science-fixes apply|off` (exit 2, the option is read as a path); all pass on the page-revision build. Whether release readers are shown these options (on `/stable/`) was not checked.
-- **GS-CUR-5, unresolved.** A check that the 2026.6.5 starter configuration sets `start_time` and `end_time` to 2012 (line 353) failed; the file content was not preserved, so the cause is open.
+- **GS-CUR-5, version skew, observed (settled after the freeze).** A check that the starter configuration sets `start_time` and `end_time` to 2012 (line 353) failed on the release. The diagnostician marked it unresolved because its copy of the evidence lacked the file; the starter file is in fact preserved in the run record (`cur-opus-J2-ril`, S3 changed files) and sets `start_time: "2011-01-01"` and `end_time: "2013-12-31"` in 2026.6.5. The same check passed on the page-revision build.
 
 ### Compile errors (false alarms) and setup issues
 
@@ -118,7 +118,7 @@ A coordinator script, separate from every compiled journey, ran the page's own s
 | old | 1.4e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 352.9 / 574.2 / -106.1 |
 | cur | 1.3e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 376.6 / 567.2 / -122.8 |
 
-No non-finite or `-999` values occurred in the inputs to either residual.
+Every input to both residuals was checked: the six SUEWS columns (`Rain`, `Irr`, `Evap`, `RO`, `TotCh`, `State`), the seven `debug` soil-store columns and the seven surface fractions contained no non-finite or `-999` value, no residual was NaN, and the index was unique, increasing and uniformly 300 s. (A first version of the script checked only the SUEWS columns; it was extended after review and rerun on both arms with identical residuals.)
 The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's.
 
 ## Cost and wall time
@@ -181,8 +181,11 @@ res["n_steps"] = int(len(idx))
 cols = ["Rain", "Irr", "Evap", "RO", "TotCh", "State"]
 vals = s[cols].to_numpy(dtype=float)
 res["nonfinite_or_missing"] = int((~np.isfinite(vals) | (vals == -999)).sum())
+res["index_unique_monotonic"] = bool(idx.is_unique and idx.is_monotonic_increasing)
+res["step_seconds"] = sorted({int(x) for x in np.diff(idx.asi8) // 10**9})
 net = s.Rain + s.Irr - s.Evap - s.RO
 r1 = net - s.TotCh
+res["R1_nan_residuals"] = int(r1.isna().sum())
 res["R1_budget_identity"] = {"max_abs_per_step_mm": float(r1.abs().max()), "cumulative_mm": float(r1.sum()),
                              "inputs_total_mm": {c: float(s[c].sum()) for c in ["Rain", "Irr", "Evap", "RO", "TotCh"]}}
 surfs = ["Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water"]
@@ -201,9 +204,13 @@ if "debug" in res["groups"] and all(c in df.loc[g, "debug"].columns for c in dbg
     else:
         res["sfr_source"] = "sim.state_init sfr_surf"
     res["sfr"] = fr.tolist()
-    soil = df.loc[g, "debug"][dbg_cols].to_numpy(dtype=float) @ fr
+    dbg = df.loc[g, "debug"][dbg_cols].to_numpy(dtype=float)
+    res["R2_inputs_nonfinite_or_missing"] = int((~np.isfinite(dbg) | (dbg == -999)).sum()) + int((~np.isfinite(fr)).sum())
+    res["R2_inputs_checked"] = dbg_cols + ["sfr (7 values)"]
+    soil = dbg @ fr
     store = pd.Series(soil, index=idx) + s.State
     r2 = store.diff().iloc[1:] - net.iloc[1:]
+    res["R2_nan_residuals"] = int(r2.isna().sum())
     res["R2_storage_closure"] = {"max_abs_per_step_mm": float(r2.abs().max()), "cumulative_mm": float(r2.sum()),
                                  "storage_change_mm": float(store.iloc[-1] - store.iloc[0]),
                                  "net_input_mm_excl_first": float(net.iloc[1:].sum()),

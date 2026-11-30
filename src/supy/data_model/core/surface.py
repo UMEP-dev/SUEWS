@@ -152,15 +152,23 @@ class ThermalLayers(DataModelBase):
     ) -> list | None:
         """Return the five ``df_state`` slots of *field_name*, or None if unset.
 
-        A list longer than five always fails. A shorter list fails when
-        *strict* (the kernel reads these layers under the selected scheme, and
-        a short list cannot say which layer is missing); otherwise the missing
-        slots are exported as null, since the scheme never reads them (#2363).
+        A list longer than five always fails. A null (``{value: null}``) or
+        shorter list fails when *strict* (the kernel reads these layers under
+        the selected scheme, and a short list cannot say which layer is
+        missing); otherwise the missing slots are exported as null, since the
+        scheme never reads them (#2363).
         """
         raw = getattr(self, field_name)
+        if raw is None:
+            return None
         values = raw.value if isinstance(raw, RefValue) else raw
         if values is None:
-            return None
+            if strict:
+                raise ValueError(
+                    f"Cannot export a null thermal_layers.{field_name} to df_state; "
+                    "the selected storage_heat reads it, give five values."
+                )
+            return [None] * 5
         n_values = len(values)
         if n_values == 5:
             return list(values)

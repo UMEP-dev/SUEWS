@@ -1195,10 +1195,6 @@
     {
       "id": "irrigation-fraction-null-inactive",
       "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
         "observed_and_dyohm"
       ],
       "path_patterns": [
@@ -1209,12 +1205,36 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when water_use=observed (WaterUseMethod==1, observed_and_dyohm) or when all seven irrigation.daywat.* flags are 0.0 (so update_WaterUse outputs WUDay_id==0 on the four non-irrigation modelled anchors).",
+      "active_condition": "Inactive when water_use=observed (WaterUseMethod==1): SUEWS_cal_WaterUse multiplies by irrigation_fraction only in the modelled branch. Under modelled water use it is consumed; see irrigation-fraction-null-consumed-modelled.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083"
       ],
-      "rationale": "Per-surface irrigation_fraction only scales modelled water use, which is zero without an active irrigation day; the native bridge requires it only while modelled irrigation can run (water_use modelled and some daywat == 1.0), as the data model does (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
+      "rationale": "Per-surface irrigation_fraction is unread under observed water use, and the native run accepts it null there (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; both null mutations run and match the base anchor output exactly; per-entry results recorded on PR #2470)."
+    },
+    {
+      "id": "irrigation-fraction-null-consumed-modelled",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.irrigation_fraction"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Consumed whenever water_use is modelled: SUEWS_cal_WaterUse multiplies the modelled per-surface water use by irrigation_fraction on every step. Without an irrigation day the product is zero on a cold start, but a run continued from a checkpoint carries the day's wuday_id, so the value can still reach the output. A null is accepted by the data model and then refused by the native run.",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#2363",
+        "#2083"
+      ],
+      "rationale": "Carved out of irrigation-fraction-null-inactive: the kernel reads irrigation_fraction under modelled water use, so the native bridge keeps requiring it there. A finite perturbation leaves these anchors' outputs unchanged because none of them has an irrigation day, which shows they are insensitive to it, not that it is unread (native witness of 30 Nov 2026 on PR #2470, the PR #2465 procedure re-run on the PR head over the same January and June windows: both null mutations are refused by the native run on all four anchors; per-entry results recorded on PR #2470)."
     },
     {
       "id": "day-and-weekly-profile-bare-null",

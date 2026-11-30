@@ -1441,6 +1441,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
             ("omit",),
         ),
+        # irrigation_fraction consumed under modelled water use (#2309, #2363)
+        ("sites[0].properties.land_cover.grass.irrigation_fraction", ("bare_null",)),
     ),
     "co2_methods": (
         # Conforming active CO2 control (#2007 point source)

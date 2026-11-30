@@ -453,46 +453,27 @@ def test_inactive_water_only_snow_omission_is_bit_identical(sample_bridge_inputs
 @pytest.mark.parametrize(
     "null_value", [None, {"value": None}], ids=["bare_null", "wrapped_null"]
 )
-def test_explicit_null_irrigation_fraction_rejected_when_irrigating_and_allowed_otherwise(
+def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_when_observed(
     sample_bridge_inputs, null_value
 ):
-    """Explicit null irrigation_fraction (#2101 gap) fails loudly only while modelled irrigation runs.
-
-    irrigation_fraction scales modelled water use, which is zero unless a
-    weekday irrigation flag (daywat) is 1.0, so a null passes with
-    bit-identical output under modelled water use with no irrigation day
-    (the sample's setting) and under observed water use (#2363).
-    """
+    """Explicit null irrigation_fraction (#2101 gap) fails loudly when modelled, passes when observed."""
     base_cfg, forcing_flat, _, count = sample_bridge_inputs
 
+    # Active modelled irrigation (water_use=0): explicit null dropped by exclude_none
+    # is caught by the strict Rust bridge instead of silently substituting 0.0.
     raw_modelled = deepcopy(base_cfg)
     raw_modelled["model"]["physics"]["water_use"] = {"value": 0}
-    df_modelled_kept = _run_native(raw_modelled, forcing_flat, count)
     raw_modelled["sites"][0]["properties"]["land_cover"]["grass"][
         "irrigation_fraction"
     ] = null_value
     dumped_modelled = SUEWSConfig.from_dict(raw_modelled).model_dump(
         exclude_none=True, mode="json"
     )
-    daywat = dumped_modelled["sites"][0]["properties"]["irrigation"]["daywat"]
-    assert not any(
-        (flag.get("value") if isinstance(flag, dict) else flag) in {1.0}
-        for flag in daywat.values()
-    )
-
-    # Modelled water use with no irrigation day: the null is not read.
-    df_modelled_null = _run_native(dumped_modelled, forcing_flat, count)
-    pd.testing.assert_frame_equal(df_modelled_null, df_modelled_kept, check_exact=True)
-
-    # Active modelled irrigation: the null dropped by exclude_none is caught by
-    # the strict Rust bridge instead of silently substituting 0.0.
-    irrigating = deepcopy(dumped_modelled)
-    irrigating["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
     with pytest.raises(
         RuntimeError,
         match=r"sites\[gridiv=1\]\.properties\.land_cover\.grass\.irrigation_fraction",
     ):
-        _run_native(irrigating, forcing_flat, count)
+        _run_native(dumped_modelled, forcing_flat, count)
 
     # Inactive observed irrigation (water_use=1): explicit null passes with bit-identical output.
     raw_observed = deepcopy(base_cfg)

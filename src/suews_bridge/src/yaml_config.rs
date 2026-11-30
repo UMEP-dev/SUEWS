@@ -2678,37 +2678,6 @@ fn apply_snow_overrides(
     Ok(())
 }
 
-/// Whether modelled irrigation can deliver water: `WaterUseMethod == 0` and at
-/// least one weekday flag `irrigation.daywat.<day>` equal to `1.0`.
-///
-/// Otherwise `update_WaterUse` leaves `WUDay_id` at zero and
-/// `SUEWS_cal_WaterUse` computes zero modelled water use, so the irrigation
-/// parameters that only scale it are not consumed. This reads the flags as
-/// given; `apply_irrigation_overrides` validates them and derives the same
-/// condition from the parsed values. For numeric flags, which is what the
-/// Python data model writes, it matches `is_modelled_irrigation_active` in
-/// `hard_invariants.py`.
-fn modelled_irrigation_active(site_root: &Value, config: &SuewsConfig) -> bool {
-    config.water_use_method == 0
-        && [
-            "monday",
-            "tuesday",
-            "wednesday",
-            "thursday",
-            "friday",
-            "saturday",
-            "sunday",
-        ]
-        .iter()
-        .any(|day| {
-            matches!(
-                get_path(site_root, &["properties", "irrigation", "daywat", day])
-                    .and_then(given_value),
-                Some(Value::Number(n)) if n.as_f64() == Some(1.0)
-            )
-        })
-}
-
 fn apply_irrigation_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2970,10 +2939,7 @@ fn apply_land_cover_overrides(
     let paved_sfr = sfr_surf[0];
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
-    // `irrigation_fraction` multiplies the modelled per-surface water use in
-    // `SUEWS_cal_WaterUse`, which is zero unless modelled irrigation is
-    // active (#2363, BR-03).
-    let irrfrac_active = modelled_irrigation_active(site_root, config);
+    let irrfrac_active = config.water_use_method == 0;
     let fai_provided = config.fai_method == 0;
     let snow_off = config.snow_use == 0;
     let storage_heat_method = config.storage_heat_method;
@@ -10227,6 +10193,7 @@ mod tests {
             ("dectr", "capacity_max_deciduous", "capacity_max_deciduous"),
             ("dectr", "capacity_min_deciduous", "capacity_min_deciduous"),
             ("grass", "wet_threshold", "wet_threshold"),
+            ("bsoil", "irrigation_fraction", "irrigation_fraction"),
             ("water", "state_limit", "state_limit"),
         ] {
             let mut root = base_root.clone();
@@ -10251,53 +10218,6 @@ mod tests {
                     "`sites[gridiv=1].properties.land_cover.{surface}.{expected_display}`"
                 )),
                 "{surface}.{key}: {err}"
-            );
-        }
-
-        // 1b. irrigation_fraction scales modelled water use, which is zero
-        //     unless some irrigation.daywat flag is 1.0 (#2363): the fixture
-        //     (modelled, every daywat 0.0) accepts it omitted or null on every
-        //     surface, and turning one day on makes it required.
-        {
-            let surfaces = [
-                "paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water",
-            ];
-            let mut omitted = base_root.clone();
-            let mut nulled = base_root.clone();
-            for surface in surfaces {
-                remove_key(
-                    get_path_mut(
-                        first_site_mut(&mut omitted).unwrap(),
-                        &["properties", "land_cover", surface],
-                    )
-                    .unwrap(),
-                    "irrigation_fraction",
-                );
-                *get_path_mut(
-                    first_site_mut(&mut nulled).unwrap(),
-                    &["properties", "land_cover", surface, "irrigation_fraction"],
-                )
-                .unwrap() = Value::Null;
-            }
-            for (label, mut doc) in [("omitted", omitted.clone()), ("null", nulled)] {
-                let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
-                    panic!("irrigation_fraction {label} without irrigation days must load: {err}")
-                });
-                assert_eq!(parsed.site.lc_bsoil.irrfracbsoil, 0.0, "{label}");
-                assert_eq!(parsed.site.lc_grass.irrfracgrass, 0.0, "{label}");
-            }
-
-            let mut active = omitted;
-            *get_path_mut(
-                first_site_mut(&mut active).unwrap(),
-                &["properties", "irrigation", "daywat", "monday"],
-            )
-            .unwrap() = Value::from(1.0);
-            let err = load_run_config_from_value(&mut active)
-                .expect_err("irrigation_fraction is required once an irrigation day is on");
-            assert!(
-                err.contains("`sites[gridiv=1].properties.land_cover.paved.irrigation_fraction`"),
-                "{err}"
             );
         }
 

@@ -751,6 +751,12 @@ def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
     with pytest.raises(ValueError, match=r"thermal_layers\.dz \(length 4\)"):
         layers.to_df_state(1, 0, "paved")
 
+    # A wrapped null is not an unset field: it is refused where read rather
+    # than replaced by the placeholder values an unset field exports.
+    null_k = ThermalLayers(dz=[0.1] * 5, k={"value": None}, rho_cp=[1.0e6] * 5)
+    with pytest.raises(ValueError, match=r"null thermal_layers\.k"):
+        null_k.to_df_state(1, 0, "paved")
+
 
 def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
     sample_dict: dict, tmp_path: Path

@@ -38,20 +38,26 @@ File Naming Convention
 
 Output files follow the naming pattern::
 
-    SSss_YYYY_GROUP_TT[_REFERENCE].txt
+    {site}{grid}_YYYY_GROUP_TT[_REFERENCE].txt
 
 Where:
 
-- **SS** - Site code
-- **ss** - Grid number
-- **YYYY** - Simulation year
-- **GROUP** - Output group name (e.g., SUEWS, snow, ESTM)
-- **TT** - Time resolution in minutes
+- **{site}** - Site name from the configuration (``sites[].name``), made safe
+  for use in a file name
+- **{grid}** - Grid ID (``sites[].gridiv``), without zero padding
+- **YYYY** - Simulation year; every group, ``DailyState`` included, is split
+  into one file per year
+- **GROUP** - Output group name (e.g., ``SUEWS``, ``snow``, ``RSL``)
+- **TT** - Output frequency in minutes; ``DailyState`` files carry none
 - **REFERENCE** - Optional timestamp-reference suffix for an explicit output
-  selection: ``UTC``, ``STANDARD``, or ``DAYLIGHT``. The default ``follow``
-  policy has no suffix.
+  selection: ``UTC``, ``STANDARD``, or ``DAYLIGHT`` (see
+  :ref:`output_saved_timestamp_reference`). The default ``follow`` policy has
+  no suffix.
 
-**Examples:**
+Each text file is accompanied by a ``<file name>.units.json`` sidecar that
+records the unit of every column as written.
+
+**Examples** (the sample configuration's site is ``KCL`` with grid ID 1):
 
 .. list-table::
    :header-rows: 1
@@ -59,16 +65,14 @@ Where:
 
    * - Filename
      - Meaning
-   * - ``Kc01_2012_SUEWS_60.txt``
-     - Site "Kc", grid 01, year 2012, main SUEWS output, 60-min resolution
-   * - ``Kc01_2012_SUEWS_60_UTC.txt``
+   * - ``KCL1_2012_SUEWS_60.txt``
+     - Site "KCL", grid 1, year 2012, main SUEWS output, 60-min resolution
+   * - ``KCL1_2012_SUEWS_60_UTC.txt``
      - The same output explicitly relabelled to UTC
-   * - ``London05_2021_snow_30.txt``
-     - Site "London", grid 05, year 2021, snow module output, 30-min resolution
-   * - ``Sm12_2020_ESTM_60.txt``
-     - Site "Sm", grid 12, year 2020, ESTM output, hourly resolution
-   * - ``Kc01_DailyState.txt``
-     - Site "Kc", grid 01, daily state (no year/resolution - one file spans all years)
+   * - ``KCL1_2012_RSL_60.txt``
+     - Roughness sublayer output for the same grid and year
+   * - ``KCL1_2012_DailyState.txt``
+     - Daily state for the same grid and year (no resolution in the name)
 
 
 .. _output-groups:
@@ -76,8 +80,8 @@ Where:
 Output Groups
 -------------
 
-SUEWS organises output variables into logical groups. The groups included in your
-output are controlled by the ``groups`` parameter in your YAML configuration:
+SUEWS organises output variables into logical groups. The groups saved are
+controlled by ``groups`` in the output block of your YAML configuration:
 
 .. code-block:: yaml
 
@@ -91,33 +95,55 @@ output are controlled by the ``groups`` parameter in your YAML configuration:
            - DailyState
            - snow  # if snow module enabled
 
-Available output groups:
+``freq`` is in seconds. When ``groups`` is omitted, ``SUEWS`` and
+``DailyState`` are saved. The allowed values and defaults are listed in the
+generated :ref:`OutputControl reference <outputcontrol>`, and every variable of
+every group in :doc:`variables/index`.
 
-**Core Groups**
+**Default Groups**
 
 - :ref:`SUEWS <output-suews>` - Main energy and water balance outputs
 - :ref:`DailyState <output-dailystate>` - Daily state variables
 
-**Optional Groups** (require specific modules to be enabled)
+**Optional Groups**
 
 - :ref:`snow <output-snow>` - Snow module outputs
-- :ref:`RSL <output-rsl>` - Roughness Sublayer profiles
-- :ref:`BL <output-bl>` - Boundary Layer outputs
-- :ref:`ESTM <output-estm>` - Element Surface Temperature Model
-- :ref:`SPARTACUS <output-spartacus>` - SPARTACUS radiation model (experimental)
+- :ref:`RSL <output-rsl>` - Roughness sublayer profiles
+- :ref:`BL <output-bl>` - Convective boundary layer outputs
+- :ref:`ESTM <output-estm>` - Element Surface Temperature Method (not
+  available in the current version)
+- ``debug`` - Debugging diagnostics (not for production use); see
+  :ref:`debug_output`
 
-**Development**
+**Provisional Groups**
 
-- ``debug`` - Debugging diagnostics (not for production use)
+The variables of these groups may change between releases. Naming one in
+``groups`` stops the save with an error unless ``include_provisional: true``
+is also set in the output block; with it, the save goes ahead with a warning.
+
+- :ref:`SPARTACUS <output-spartacus>` - SPARTACUS-Surface radiation outputs
+- ``EHC`` - Explicit heat conduction diagnostics; see :ref:`ehc_output` and
+  :doc:`ehc`
+- ``BEERS`` - BEERS radiation outputs; see :ref:`beers_output` and
+  :ref:`beers_scheme`
+- ``STEBBS`` - Building energy outputs; see :ref:`stebbs_output`
+- ``NHood`` - Neighbourhood outputs; see :ref:`nhood_output`
+
+A group whose rows hold no data at all over the saved period is not written:
+for example, ``snow`` with the snow module disabled, or ``ESTM``, writes no
+file even when it is listed in ``groups``.
 
 
 Group Details
-^^^^^^^^^^^^^
+~~~~~~~~~~~~~
+
+The lists below summarise each group; the generated pages linked above hold
+the names, units and descriptions of the individual variables.
 
 .. _output-suews:
 
-**SUEWS** - ``SSss_YYYY_SUEWS_TT.txt``
-   The primary output file containing:
+**SUEWS** - ``{site}{grid}_YYYY_SUEWS_TT.txt``
+   The primary output file (:ref:`suews_output`) containing:
 
    - Energy balance components (QH, QE, QS, etc.)
    - Water balance components (rain, irrigation, runoff)
@@ -128,12 +154,12 @@ Group Details
 
 .. _output-dailystate:
 
-**DailyState** - ``SSss_DailyState.txt``
-   Daily-resolution state information:
+**DailyState** - ``{site}{grid}_YYYY_DailyState.txt``
+   Daily-resolution state information (:ref:`dailystate_output`):
 
    - Surface and soil state
    - Vegetation parameters
-   - One file per grid (may contain multiple years)
+   - One file per grid and year, like the other groups
 
    Water outputs ``P_day`` and ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` are daily totals in ``mm`` with ``time: sum``.
    The model sums are written unchanged, including a partial first day; a run that ends part-way through a day writes no row for that day.
@@ -156,8 +182,8 @@ Group Details
 
 .. _output-snow:
 
-**snow** - ``SSss_YYYY_snow_TT.txt``
-   Produced when snow module is enabled:
+**snow** - ``{site}{grid}_YYYY_snow_TT.txt``
+   Written when the snow module is enabled (:ref:`snow_output`):
 
    - Snow depth per surface type
    - Snow water equivalent
@@ -166,8 +192,8 @@ Group Details
 
 .. _output-rsl:
 
-**RSL** - ``SSss_YYYY_RSL_TT.txt``
-   Roughness Sublayer vertical profiles at 30 levels:
+**RSL** - ``{site}{grid}_YYYY_RSL_TT.txt``
+   Roughness sublayer vertical profiles at 30 levels (:ref:`rsl_output`):
 
    - Wind speed profiles
    - Temperature profiles
@@ -177,25 +203,26 @@ Group Details
 
 .. _output-bl:
 
-**BL** - ``SSss_YYYY_BL_TT.txt``
-   Convective Boundary Layer model outputs:
+**BL** - ``{site}{grid}_YYYY_BL_TT.txt``
+   Convective boundary layer model outputs (:ref:`bl_output`):
 
    - Boundary layer height
    - Mixed layer properties
    - Conditions just above the boundary-layer top
 
-   Created for each day with the CBL model timestep.
-
 .. _output-estm:
 
-**ESTM** - ``SSss_YYYY_ESTM_TT.txt``
-   Element Surface Temperature Model outputs.
+**ESTM** - ``{site}{grid}_YYYY_ESTM_TT.txt``
+   Element Surface Temperature Method outputs (:ref:`estm_output`).
 
    .. note::
 
-      ESTM is not available in the current version: ``storage_heat: 4`` is
-      rejected at validation. The group remains in the output contract and,
-      if included in ``output.groups``, is written filled with -999.
+      ESTM is not available in the current version: ``storage_heat: estm``
+      (method 4) is rejected at validation. The group remains in the output
+      contract, but its values are all missing, so no ESTM file is written even
+      when ``ESTM`` is listed in ``groups``.
+
+   The group defines, for reference:
 
    *Temperature Layers (5 layers each):*
       - **Twall1-5**: Wall temperatures (outer to inner layer)
@@ -209,14 +236,11 @@ Group Details
         internal-element fluxes (excludes the outdoor-air term QSair)
       - **QSwall/QSroof/QSground**: Component-specific storage fluxes
 
-   .. note::
-
-      First timesteps may show NaN values during the initial convergence phase.
-
 .. _output-spartacus:
 
-**SPARTACUS** - ``SSss_YYYY_SPARTACUS_TT.txt``
-   SPARTACUS radiation model outputs (experimental):
+**SPARTACUS** - ``{site}{grid}_YYYY_SPARTACUS_TT.txt``
+   SPARTACUS-Surface radiation outputs (provisional; see
+   :ref:`spartacus_output`):
 
    - Multi-layer radiation fluxes
    - Urban canopy radiation interactions
@@ -230,9 +254,9 @@ State Persistence
 
 SUEWS saves typed runtime state for continuation runs using checkpoint JSON.
 
-At the end of each object-oriented simulation, ``sim.run()`` exposes
-``output.checkpoint`` and ``sim.save(...)`` writes
-``{site}_SUEWS_checkpoint.json``. The checkpoint contains:
+At the end of each object-oriented simulation, the output returned by
+:meth:`~supy.SUEWSSimulation.run` exposes ``output.checkpoint``, and
+:meth:`~supy.SUEWSSimulation.save` writes ``{site}_SUEWS_checkpoint.json``. The checkpoint contains:
 
 - Backend runtime state keyed by grid ID
 - Elapsed model-time metadata needed for exact continuation
@@ -249,9 +273,10 @@ This file can be used to:
 The checkpoint contains typed runtime state and elapsed timer metadata, but not
 the YAML configuration or forcing data. To continue a run, load the same YAML
 configuration, attach the next forcing period, and run from
-``SUEWSSimulation.from_checkpoint(...)``. Checkpoints with schema version 1
-(state only), 2 (legacy ``DailyState`` window), or 3 (older timer layout)
-cannot preserve continuity and must be regenerated with schema version 4.
+:meth:`~supy.SUEWSSimulation.from_checkpoint`. The current checkpoint schema
+version is 4; checkpoints written with schema version 1 (state only), 2
+(legacy ``DailyState`` window) or 3 (older timer layout) cannot preserve
+continuity and must be regenerated.
 Chunked and restarted outputs are expected to match uninterrupted outputs within
 relative and absolute tolerances of ``1e-12``; JSON and bridge round-trips may
 otherwise differ in the final floating-point bits.
@@ -259,8 +284,8 @@ otherwise differ in the final floating-point bits.
 ``df_state_SSss.csv`` and ``df_state_final`` remain legacy/developer-facing
 DataFrame structures for backwards compatibility and state inspection. They are
 not the preferred restart artefact for new object-oriented workflows. See
-`SUEWSCheckpoint: typed restart state <../api/io-data-structures.html#suews-checkpoint>`_
-for details.
+:doc:`/api/io-data-structures` for the typed ``SUEWSCheckpoint`` and the
+DataFrame structures.
 
 
 .. _legacy-output-control:
@@ -274,7 +299,7 @@ Legacy Features (Deprecated)
    compatibility only. Use the YAML-based :ref:`OutputControl <outputcontrol>` instead.
 
 Legacy Supplementary Files
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Ss_YYYY_TT_OutputFormat.txt**
    In the legacy text format (using ``RunControl.nml``), SUEWS generates this file
@@ -283,7 +308,7 @@ Legacy Supplementary Files
    instead for variable reference.
 
 Legacy Output Level Control
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **WriteOutOption** (from ``RunControl.nml``)
    The old ``WriteOutOption`` values (0, 1, 2) controlled output verbosity.
@@ -302,7 +327,7 @@ Legacy Output Level Control
               - DailyState
 
 Legacy Initial Conditions Output
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **InitialConditionsSSss_YYYY.nml**
    The legacy namelist-based initial conditions files are deprecated.

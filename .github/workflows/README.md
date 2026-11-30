@@ -120,7 +120,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - The nightly `Python coverage (Linux cp312)` job (also on dispatch with the
   `python_coverage` input), chained inside the Linux `build-wheels-reusable.yml`
   call behind that wheel only, installs the Linux cp312 wheel, runs the whole suite
-  except `qgis` on four workers under coverage, and uploads `coverage.json` and
+  except `qgis` and the exhaustive validator mutation sweep (which the nightly
+  unit lane runs) on four workers under coverage, and uploads `coverage.json` and
   `coverage.xml` as the `python-coverage` artefact with a per-package summary;
   the configuration is in `pyproject.toml`, so `pytest --cov` gives the same
   numbers locally. It records and never gates.

@@ -1054,6 +1054,11 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
         step["run"] for step in job["steps"] if "--cov" in str(step.get("run", ""))
     )
     assert '-m "not qgis"' in run
+    # The exhaustive mutation sweep times out under coverage; the unit lane runs it.
+    assert (
+        "--deselect test/data_model/test_adversarial_mutations.py"
+        "::test_exhaustive_all_leaf_mutation_matrix" in run
+    )
     assert "-n 4" in run
     assert "--cov-report=json:coverage/coverage.json" in run
     upload = job["steps"][-1]

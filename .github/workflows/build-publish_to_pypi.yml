@@ -145,7 +145,7 @@ on:
         type: boolean
         default: false
       python_coverage:
-        description: 'Also measure Python line and branch coverage of supy and suews_mcp over the whole suite except qgis on the Linux cp312 wheel (what the nightly does; needs Linux in the matrix; uploads the python-coverage artefact)'
+        description: 'Also measure Python line and branch coverage of supy and suews_mcp over the whole suite except qgis and the exhaustive mutation sweep on the Linux cp312 wheel (what the nightly does; needs Linux in the matrix; uploads the python-coverage artefact)'
         type: boolean
         default: false
       lowest_direct_deps:

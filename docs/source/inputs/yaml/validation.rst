@@ -84,7 +84,9 @@ A dry run takes exactly one file and leaves the forcing checks out unless
 A dry run accepts outdated names that the data model itself maps to current
 ones (for example ``soildepth`` for ``soil_depth``), but not every rename
 the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
-in the report excerpt below) are reported as errors by a dry run, whereas
+in the report excerpt below) still give a dry-run error, either as an
+unknown input or, with ``--science-fixes apply``, as a missing current
+parameter, whereas
 ``suews validate`` without ``--dry-run`` renames them and writes the result
 to the updated YAML. If a dry run of an older file reports unknown or
 missing parameters, run ``suews validate`` once without ``--dry-run`` and

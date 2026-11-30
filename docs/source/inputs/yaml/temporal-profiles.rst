@@ -17,7 +17,7 @@ Keys and timing
   and ``holiday``; it is not a day-of-year series.
 * :doc:`config-reference/weeklyprofile` has seven scalar keys: ``monday``,
   ``tuesday``, ``wednesday``, ``thursday``, ``friday``, ``saturday``, ``sunday``.
-  supy maps them Sunday first (``sunday`` at index 0 through ``saturday`` at
+  SuPy maps them Sunday first (``sunday`` at index 0 through ``saturday`` at
   index 6) when converting to or from the legacy ``df_state`` array and
   ``SUEWS_Irrigation.txt`` columns ``DayWat(1)``--``DayWat(7)`` /
   ``DayWatPer(1)``--``DayWatPer(7)``.
@@ -196,9 +196,10 @@ The asymmetric ``DayProfile`` default is ``working_day: 1.0`` and
 people per hectare.
 These are backward-compatibility placeholders rather than calibrated site
 parameters: omitting an active ``AnthropogenicHeat`` field (or omitting
-``holiday`` inside a ``DayProfile``) applies those placeholder values and
-emits a ``UserWarning`` when loaded via ``SUEWSConfig.from_yaml`` or
-``SUEWSConfig.from_dict`` under a non-zero ``model.physics.emissions`` method.
+``working_day`` or ``holiday`` inside such a ``DayProfile``) applies those
+placeholder values and emits a ``UserWarning`` when loaded via
+``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under a non-zero
+``model.physics.emissions`` method.
 Specify site-specific working-day, holiday, and night-time population density
 values explicitly for active emissions runs.
 

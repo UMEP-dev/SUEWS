@@ -5,7 +5,8 @@
 Vertical and Material Layer Conventions
 =======================================
 
-SUEWS uses the word *layer* for two independent coordinates: vertical position
+SUEWS (Surface Urban Energy and Water Balance Scheme) uses the word *layer*
+for two independent coordinates: vertical position
 above ground and position from the exposed surface inward. Keeping these
 coordinates separate is important when defining roof and wall properties and
 when choosing a storage-heat or radiation method.
@@ -71,10 +72,10 @@ Each material layer has three thermal properties:
      - Thickness of material layer ``j``. This is an individual thickness, not
        cumulative depth.
    * - ``k[j]``
-     - W m\ :sup:`-1` K\ :sup:`-1`
+     - W |m^-1| |K^-1|
      - Thermal conductivity of material layer ``j``.
    * - ``rho_cp[j]``
-     - J m\ :sup:`-3` K\ :sup:`-1`
+     - J |m^-3| |K^-1|
      - Volumetric heat capacity of material layer ``j``.
 
 Supply five entries for each property so that the YAML structure matches the
@@ -88,20 +89,25 @@ represent the physical construction chosen for that surface.
    The current configuration validator checks that required material-property
    arrays are present and non-empty, but it does not enforce a length of five.
    Passing validation therefore does not confirm that the material-layer inputs
-   are complete for the selected storage-heat method. When material-layer arrays
-   are provided, supply five entries and note how each method uses them:
+   are complete for the selected storage-heat method. A short array is only
+   rejected when the run loads the configuration: under EHC every land cover,
+   and with SPARTACUS-Surface every roof and wall facet, needs five entries,
+   and the DyOHM methods need at least the first entry of each surface they
+   read. When material-layer arrays are provided, supply five entries and note
+   how each method uses them:
 
    - EHC (``5``) uses all five material layers of its conducting facets:
-     roof, wall, and solid non-building land covers with SPARTACUS-Surface
-     radiation, or every land cover's ``thermal_layers`` (lumped into one
-     plan-area slab) otherwise.
+     roof, wall, and non-building land covers (water included) with
+     SPARTACUS-Surface radiation, or every land cover's ``thermal_layers``
+     (lumped into one plan-area slab) otherwise.
    - DyOHM (``6``) uses material layer ``0`` of every SUEWS land-cover surface.
    - Method ``7`` uses material layer ``0`` only for non-building DyOHM
      surfaces. STEBBS represents the building, so
      ``land_cover.bldgs.thermal_layers`` is not used.
    - Building-only DyOHM (``8``) uses material layer ``0`` of
      ``land_cover.bldgs``; non-building surfaces use ordinary OHM.
-   - Ordinary OHM (``1``) does not use material-layer properties.
+   - Ordinary OHM (``1``) does not use material-layer properties in the
+     storage-heat calculation.
    - AnOHM (``3``) uses separate bulk properties, such as ``ch_anohm``,
      ``rho_cp_anohm``, and ``k_anohm``.
    - ESTM (``4``) is not available and is rejected at validation; its legacy
@@ -126,7 +132,7 @@ complete site configuration.
          wall_specular_frac: {value: 0.0}
 
 When thermal properties affect the calculation
-------------------------------------------------
+----------------------------------------------
 
 The selected storage-heat method determines which material layers affect model
 results. Values can remain in a complete configuration even when a method does
@@ -155,16 +161,19 @@ not use them.
    * - EHC (``5``)
      - With SPARTACUS-Surface radiation (``net_radiation`` 1001--1003), all
        five material layers are used for every roof and wall vertical layer
-       and for the solid non-building land covers (paved, vegetation, and bare
-       soil); the ``land_cover.bldgs`` and water thermal arrays are not used.
+       and for the non-building land covers (paved, vegetation, bare soil and
+       water, which has its own conduction step); the ``land_cover.bldgs``
+       thermal arrays are not used, because the roof and wall facets represent
+       the buildings.
        With any other ``net_radiation`` (for example NARP), every land cover
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
        layers are not used.
-     - With SPARTACUS, provide complete five-entry ``dz``, ``k``, and
-       ``rho_cp`` arrays for all roof and wall facets and for the solid
-       non-building land covers. Otherwise, provide them in
-       ``thermal_layers`` for every land cover with a positive fraction.
+     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
+       ``thermal_layers`` for every land cover: under EHC the run's
+       configuration loader expects five entries for each of the seven land
+       covers, whatever their fractions, ``land_cover.bldgs`` included. With
+       SPARTACUS, provide them for all roof and wall facets as well.
    * - DyOHM for all surfaces (``6``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each

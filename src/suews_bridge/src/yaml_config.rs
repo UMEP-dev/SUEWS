@@ -1767,11 +1767,15 @@ fn apply_waterdist_overrides(
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
 /// `suews_phys_dailystate.f95::update_Veg`:
-/// - `update_gddlai` loops over all three vegetation slots (`1..NVegSurf`)
-///   regardless of `sfr` and runs degree-day accumulation even when
-///   `laimethod == 0`, so `base_temperature`, `gdd_full`,
-///   `base_temperature_senescence`, and `sdd_full` are required for all three
-///   vegetated surfaces.
+/// - `base_temperature`, `gdd_full`, `base_temperature_senescence` and
+///   `sdd_full` are required for all three vegetated surfaces when
+///   `laimethod != 0`. When `laimethod == 0` (observed LAI) the kernel does not
+///   read them: `update_gddlai` returns straight after `observed_lai`, and
+///   `SUEWS_cal_DailyState` copies the phenology parameters only inside
+///   `IF (LAICalcYes /= 0)`, so omission and null are accepted there and the
+///   Fortran defaults stay unread (#2363, BR-03). `gdd_full` and `sdd_full` are
+///   carried in the parameter type but read by no kernel routine; they follow
+///   the same gate so the bridge and the Python data model agree.
 /// - `update_Veg` reads `lai_min` and `lai_max` for all three vegetation slots
 ///   whenever daily LAI changes (without an `sfr` guard), and `calculate_lai`
 ///   reads both for all three slots when `laimethod != 0`, so `lai_min` and
@@ -1802,10 +1806,24 @@ fn apply_lai_overrides(
     validate_optional_mapping(lc_root, &["lai"], at)?;
     validate_optional_mapping(lc_root, &["lai", "laipower"], at)?;
 
-    lai.base_temperature = require_numeric(lc_root, &["lai", "baset"], at)?;
-    lai.gdd_full = require_numeric(lc_root, &["lai", "gddfull"], at)?;
-    lai.base_temperature_senescence = require_numeric(lc_root, &["lai", "basete"], at)?;
-    lai.sdd_full = require_numeric(lc_root, &["lai", "sddfull"], at)?;
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "baset"], at, phenology_required)?
+    {
+        lai.base_temperature = v;
+    }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "gddfull"], at, phenology_required)?
+    {
+        lai.gdd_full = v;
+    }
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "basete"], at, phenology_required)?
+    {
+        lai.base_temperature_senescence = v;
+    }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "sddfull"], at, phenology_required)?
+    {
+        lai.sdd_full = v;
+    }
     lai.lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
     let lai_max = require_numeric(lc_root, &["lai", "laimax"], at)?;
     if active && lai_max <= 0.0 {
@@ -2660,6 +2678,33 @@ fn apply_snow_overrides(
     Ok(())
 }
 
+/// Whether modelled irrigation can deliver water: `WaterUseMethod == 0` and at
+/// least one weekday flag `irrigation.daywat.<day>` equal to `1.0`.
+///
+/// Otherwise `update_WaterUse` leaves `WUDay_id` at zero and
+/// `SUEWS_cal_WaterUse` computes zero modelled water use, so the irrigation
+/// parameters that only scale it are not consumed. This reads the flags as
+/// given; `apply_irrigation_overrides` validates them and derives the same
+/// condition from the parsed values. For numeric flags, which is what the
+/// Python data model writes, it matches `is_modelled_irrigation_active` in
+/// `hard_invariants.py`.
+fn modelled_irrigation_active(site_root: &Value, config: &SuewsConfig) -> bool {
+    config.water_use_method == 0
+        && [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ]
+        .iter()
+        .any(|day| {
+            read_numeric(site_root, &["properties", "irrigation", "daywat", day]) == Some(1.0)
+        })
+}
+
 fn apply_irrigation_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2921,7 +2966,10 @@ fn apply_land_cover_overrides(
     let paved_sfr = sfr_surf[0];
     let veg_frac_sum = evetr_sfr + dectr_sfr + grass_sfr;
     let emis_paved_bldg = emis_all || bldg_sfr > 0.0;
-    let irrfrac_active = config.water_use_method == 0;
+    // `irrigation_fraction` multiplies the modelled per-surface water use in
+    // `SUEWS_cal_WaterUse`, which is zero unless modelled irrigation is
+    // active (#2363, BR-03).
+    let irrfrac_active = modelled_irrigation_active(site_root, config);
     let fai_provided = config.fai_method == 0;
     let snow_off = config.snow_use == 0;
     let storage_heat_method = config.storage_heat_method;
@@ -3326,15 +3374,19 @@ fn apply_conductance_overrides(
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - `AnthropogenicEmissions` (`suews_phys_anthro.f95`) unconditionally
-///     computes metabolism (`MinQFMetab`, `MaxQFMetab`, `MinFCMetab`,
-///     `MaxFCMetab`), building CO2 (`EF_umolCO2perJ`, `FrFossilFuel_Heat`,
-///     `FrFossilFuel_NonHeat`), and vehicle CO2 (`EnEF_v_Jkm` — including
-///     dividing `QF_traff / EnEF_v_Jkm` on `sub` in `1..=3` — and `FcEF_v_kgkm`)
-///     for every `EmissionsMethod != 0` before the driver zeroes `Fc_*` for
-///     `1..=6`, and `QF_metab` also feeds the `ErrorHint(69)` check on
-///     `sub` in `1..=3`. All nine `co2.*` parameters are therefore required
-///     whenever `EmissionsMethod != 0`.
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) is read for every
+///     `EmissionsMethod != 0`: `QF_metab` enters `QF_build` (and the EHC
+///     `qf_build` diagnostic) and the `ErrorHint(69)` check on `sub` in
+///     `1..=3`, and the QF sum on `sub` in `4..=6`. Both stay required.
+///   - The CO2-only parameters (`EF_umolCO2perJ`, `FrFossilFuel_Heat`,
+///     `FrFossilFuel_NonHeat`, `MinFCMetab`, `MaxFCMetab`, `FcEF_v_kgkm`) are
+///     copied into the kernel by `SUEWS_cal_AnthropogenicEmission` only under
+///     `calc_co2` (`EmissionsMethod >= 11`) and used in
+///     `AnthropogenicEmissions` only inside `IF (calc_co2)`, so they are
+///     required for `EmissionsMethod >= 11` and may be omitted or null below
+///     it (#2363, BR-03).
+///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
+///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
 ///   - Hourly profiles: `AnthropogenicEmissions` unconditionally reads all four
 ///     24-hour profiles (`heat.ahprof_24hr`, `heat.popprof_24hr`,
 ///     `co2.profile_traffic_24hr`, `co2.profile_human_activity_24hr`) whenever
@@ -3363,6 +3415,9 @@ fn apply_anthro_emis_overrides(
     let l11_or_updated = anthro_on && matches!(sub, 1 | 3 | 4 | 6);
     let l11_updated = anthro_on && matches!(sub, 3 | 6);
     let detailed_method = anthro_on && matches!(sub, 4..=6);
+    // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
+    let co2_on = emissions_method >= 11;
+    let enef_on = detailed_method || co2_on;
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3522,7 +3577,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "ef_umolco2perj"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.ef_umolco2perj = v;
     }
@@ -3530,14 +3585,14 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "enef_v_jkm"],
         &site_at,
-        anthro_on,
+        enef_on,
     )? {
         e.enef_v_jkm = v;
     }
     {
         let mut wd = e.fcef_v_kgkm[0];
         let mut hol = e.fcef_v_kgkm[1];
-        read_day_profile("co2", "fcef_v_kgkm", anthro_on, &mut wd, &mut hol)?;
+        read_day_profile("co2", "fcef_v_kgkm", co2_on, &mut wd, &mut hol)?;
         e.fcef_v_kgkm[0] = wd;
         e.fcef_v_kgkm[1] = hol;
     }
@@ -3545,7 +3600,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "frfossilfuel_heat"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.frfossilfuel_heat = v;
     }
@@ -3553,7 +3608,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "frfossilfuel_nonheat"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.frfossilfuel_nonheat = v;
     }
@@ -3561,7 +3616,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "maxfcmetab"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.maxfcmetab = v;
     }
@@ -3577,7 +3632,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "minfcmetab"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.minfcmetab = v;
     }
@@ -10168,7 +10223,6 @@ mod tests {
             ("dectr", "capacity_max_deciduous", "capacity_max_deciduous"),
             ("dectr", "capacity_min_deciduous", "capacity_min_deciduous"),
             ("grass", "wet_threshold", "wet_threshold"),
-            ("bsoil", "irrigation_fraction", "irrigation_fraction"),
             ("water", "state_limit", "state_limit"),
         ] {
             let mut root = base_root.clone();
@@ -10193,6 +10247,51 @@ mod tests {
                     "`sites[gridiv=1].properties.land_cover.{surface}.{expected_display}`"
                 )),
                 "{surface}.{key}: {err}"
+            );
+        }
+
+        // 1b. irrigation_fraction scales modelled water use, which is zero
+        //     unless some irrigation.daywat flag is 1.0 (#2363): the fixture
+        //     (modelled, every daywat 0.0) accepts it omitted or null on every
+        //     surface, and turning one day on makes it required.
+        {
+            let surfaces = ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"];
+            let mut omitted = base_root.clone();
+            let mut nulled = base_root.clone();
+            for surface in surfaces {
+                remove_key(
+                    get_path_mut(
+                        first_site_mut(&mut omitted).unwrap(),
+                        &["properties", "land_cover", surface],
+                    )
+                    .unwrap(),
+                    "irrigation_fraction",
+                );
+                *get_path_mut(
+                    first_site_mut(&mut nulled).unwrap(),
+                    &["properties", "land_cover", surface, "irrigation_fraction"],
+                )
+                .unwrap() = Value::Null;
+            }
+            for (label, mut doc) in [("omitted", omitted.clone()), ("null", nulled)] {
+                let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
+                    panic!("irrigation_fraction {label} without irrigation days must load: {err}")
+                });
+                assert_eq!(parsed.site.lc_bsoil.irrfracbsoil, 0.0, "{label}");
+                assert_eq!(parsed.site.lc_grass.irrfracgrass, 0.0, "{label}");
+            }
+
+            let mut active = omitted;
+            *get_path_mut(
+                first_site_mut(&mut active).unwrap(),
+                &["properties", "irrigation", "daywat", "monday"],
+            )
+            .unwrap() = Value::from(1.0);
+            let err = load_run_config_from_value(&mut active)
+                .expect_err("irrigation_fraction is required once an irrigation day is on");
+            assert!(
+                err.contains("`sites[gridiv=1].properties.land_cover.paved.irrigation_fraction`"),
+                "{err}"
             );
         }
 
@@ -11322,21 +11421,21 @@ mod tests {
                 "co2.emission_factor_energy_vehicle",
             ),
             (
-                2,
+                12,
                 "co2",
                 "emission_factor_energy_vehicle",
                 None,
                 "co2.emission_factor_energy_vehicle",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_factor_co2_fuel",
                 None,
                 "co2.emission_factor_co2_fuel",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_factor_co2_vehicle",
                 Some("holiday"),
@@ -11350,18 +11449,25 @@ mod tests {
                 "co2.emission_heat_metabolism_min",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_co2_metabolism_max",
                 None,
                 "co2.emission_co2_metabolism_max",
             ),
             (
-                5,
+                15,
                 "co2",
                 "fraction_fossil_fuel_non_heating",
                 None,
                 "co2.fraction_fossil_fuel_non_heating",
+            ),
+            (
+                15,
+                "co2",
+                "emission_co2_metabolism_min",
+                None,
+                "co2.emission_co2_metabolism_min",
             ),
             (
                 12,
@@ -11432,6 +11538,95 @@ mod tests {
                     "`sites[gridiv=1].properties.anthropogenic_emissions.{expected}`"
                 )),
                 "em={code} {expected}: {err}"
+            );
+        }
+
+        // The CO2-only parameters are copied into the kernel only under
+        // calc_co2 (EmissionsMethod >= 11), and emission_factor_energy_vehicle
+        // only under calc_co2 or a detailed QF method (sub 4..6) (#2363):
+        // below that they may be omitted or null, keep their defaults, and a
+        // non-finite value still fails.
+        for (code, fields) in [
+            (
+                2,
+                &[
+                    "emission_factor_co2_fuel",
+                    "emission_factor_energy_vehicle",
+                    "fraction_fossil_fuel_heating",
+                    "fraction_fossil_fuel_non_heating",
+                    "emission_co2_metabolism_max",
+                    "emission_co2_metabolism_min",
+                    "emission_factor_co2_vehicle",
+                ][..],
+            ),
+            (
+                5,
+                &[
+                    "emission_factor_co2_fuel",
+                    "fraction_fossil_fuel_heating",
+                    "fraction_fossil_fuel_non_heating",
+                    "emission_co2_metabolism_max",
+                    "emission_co2_metabolism_min",
+                    "emission_factor_co2_vehicle",
+                ][..],
+            ),
+        ] {
+            let mut omitted = with_emissions(code);
+            let mut nulled = with_emissions(code);
+            for field in fields {
+                remove_key(
+                    get_path_mut(
+                        first_site_mut(&mut omitted).unwrap(),
+                        &["properties", "anthropogenic_emissions", "co2"],
+                    )
+                    .unwrap(),
+                    field,
+                );
+                *get_path_mut(
+                    first_site_mut(&mut nulled).unwrap(),
+                    &["properties", "anthropogenic_emissions", "co2", field],
+                )
+                .unwrap() = Value::Null;
+            }
+            for (label, mut doc) in [("omitted", omitted), ("null", nulled)] {
+                let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
+                    panic!("emissions={code} must accept {label} CO2-only fields: {err}")
+                });
+                let e = &parsed.site.anthroemis;
+                for (name, value) in [
+                    ("ef_umolco2perj", e.ef_umolco2perj),
+                    ("frfossilfuel_heat", e.frfossilfuel_heat),
+                    ("frfossilfuel_nonheat", e.frfossilfuel_nonheat),
+                    ("maxfcmetab", e.maxfcmetab),
+                    ("minfcmetab", e.minfcmetab),
+                    ("fcef_v_kgkm[0]", e.fcef_v_kgkm[0]),
+                    ("fcef_v_kgkm[1]", e.fcef_v_kgkm[1]),
+                ] {
+                    assert_eq!(value, 0.0, "em={code} {label}: {name} keeps the default");
+                }
+                if code == 2 {
+                    assert_eq!(e.enef_v_jkm, 0.0, "em=2 {label}: enef_v_jkm keeps the default");
+                }
+            }
+
+            let mut non_finite = with_emissions(code);
+            *get_path_mut(
+                first_site_mut(&mut non_finite).unwrap(),
+                &[
+                    "properties",
+                    "anthropogenic_emissions",
+                    "co2",
+                    "emission_factor_co2_fuel",
+                ],
+            )
+            .unwrap() = serde_yaml::from_str("{value: .nan}").unwrap();
+            let err = load_run_config_from_value(&mut non_finite)
+                .expect_err("a non-finite inactive CO2 factor must still fail");
+            assert!(
+                err.contains(
+                    "`sites[gridiv=1].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel`"
+                ) && err.contains("non-finite"),
+                "em={code}: {err}"
             );
         }
 
@@ -11930,10 +12125,11 @@ mod tests {
             );
         }
 
-        // Observed LAI (laimethod = 0) skips calculate_lai, so lai_power and
-        // lai_type may be omitted/null (while explicit malformed values still
-        // fail), whereas degree-day fields and lai_min/lai_max remain required
-        // across all three vegetation slots (even when sfr == 0).
+        // Observed LAI (laimethod = 0) skips calculate_lai and the degree-day
+        // accumulation, so lai_power, lai_type and the four degree-day fields
+        // may be omitted/null (while explicit non-finite values still fail),
+        // whereas lai_min/lai_max remain required across all three vegetation
+        // slots (even when sfr == 0).
         {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -11956,14 +12152,63 @@ mod tests {
             load_run_config_from_value(&mut root.clone())
                 .expect("laimethod=0 allows omitted lai_power, lai_type, gdd_base and sdd_base");
 
-            for required_key in [
+            // The degree-day fields are not read under laimethod=0 (#2363):
+            // omitted and null both load, and the kernel keeps its default.
+            for degree_day_key in [
                 "base_temperature",
                 "gdd_full",
                 "base_temperature_senescence",
                 "sdd_full",
-                "lai_min",
-                "lai_max",
             ] {
+                let mut omitted = root.clone();
+                let mut nulled = root.clone();
+                for surface in ["evetr", "dectr", "grass"] {
+                    remove_key(
+                        get_path_mut(
+                            first_site_mut(&mut omitted).unwrap(),
+                            &["properties", "land_cover", surface, "lai"],
+                        )
+                        .unwrap(),
+                        degree_day_key,
+                    );
+                    *get_path_mut(
+                        first_site_mut(&mut nulled).unwrap(),
+                        &["properties", "land_cover", surface, "lai", degree_day_key],
+                    )
+                    .unwrap() = serde_yaml::from_str("{value: null}").unwrap();
+                }
+                for (label, mut doc) in [("omitted", omitted), ("null", nulled)] {
+                    let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
+                        panic!("laimethod=0 must accept {label} {degree_day_key}: {err}")
+                    });
+                    let lai = &parsed.site.lc_grass.lai;
+                    let value = match degree_day_key {
+                        "base_temperature" => lai.base_temperature,
+                        "gdd_full" => lai.gdd_full,
+                        "base_temperature_senescence" => lai.base_temperature_senescence,
+                        _ => lai.sdd_full,
+                    };
+                    assert_eq!(value, 0.0, "{label} {degree_day_key} keeps the default");
+                }
+
+                let mut non_finite = root.clone();
+                *get_path_mut(
+                    first_site_mut(&mut non_finite).unwrap(),
+                    &["properties", "land_cover", "grass", "lai", degree_day_key],
+                )
+                .unwrap() = serde_yaml::from_str("{value: .inf}").unwrap();
+                let err = load_run_config_from_value(&mut non_finite).expect_err(
+                    "a non-finite degree-day field must still fail under laimethod=0",
+                );
+                assert!(
+                    err.contains(&format!(
+                        "`sites[gridiv=1].properties.land_cover.grass.lai.{degree_day_key}`"
+                    )) && err.contains("non-finite"),
+                    "{degree_day_key}: {err}"
+                );
+            }
+
+            for required_key in ["lai_min", "lai_max"] {
                 let mut missing = root.clone();
                 let evetr = get_path_mut(
                     first_site_mut(&mut missing).unwrap(),
@@ -11974,7 +12219,7 @@ mod tests {
                     serde_yaml::from_str("{value: 0.0}").unwrap();
                 remove_key(get_path_mut(evetr, &["lai"]).unwrap(), required_key);
                 let err = load_run_config_from_value(&mut missing).expect_err(
-                    "laimethod=0 must still require degree-day and envelope fields even when sfr=0",
+                    "laimethod=0 must still require the LAI envelope even when sfr=0",
                 );
                 assert!(
                     err.contains(&format!(

@@ -126,18 +126,19 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
         );
     }
 
-    // 3. emissions=5 requires co2.emission_factor_co2_fuel.
+    // 3. emissions=15 (CO2 on) requires co2.emission_factor_co2_fuel; below 11
+    //    the kernel does not read it (#2363).
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
-            serde_yaml::from_str("{value: 5}").unwrap();
+            serde_yaml::from_str("{value: 15}").unwrap();
         let co2 = get_path_mut(
             first_site_mut(&mut root),
             &["properties", "anthropogenic_emissions", "co2"],
         );
         remove_key(co2, "emission_factor_co2_fuel");
         let err = load_run_config_from_value(&mut root)
-            .expect_err("emissions=5 must require co2.emission_factor_co2_fuel");
+            .expect_err("emissions=15 must require co2.emission_factor_co2_fuel");
         assert!(
             err.contains(
                 "`sites[gridiv=1].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel`"

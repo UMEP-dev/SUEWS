@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 import warnings
 
+import pandas as pd
 from pydantic import ValidationError
 import pytest
 import yaml
@@ -671,6 +672,81 @@ def test_inactive_spartacus_and_vertical_layers_accept_relaxed(
         cfg_mismatch.to_yaml(str(tmp_path / "should_fail_ehc_geom.yml"))
     with pytest.raises(ValueError, match="Building heights array length"):
         config_to_engine_yaml(cfg_mismatch, for_file_output=False)
+
+
+def _drop_last(node: dict, key: str) -> None:
+    """Drop the last element of a (possibly ``{value: [...]}``-wrapped) list."""
+    holder = node[key]["value"] if isinstance(node[key], dict) else node[key]
+    holder.pop()
+
+
+def test_inactive_short_layer_arrays_export_to_df_state_and_rebuild(
+    sample_dict: dict, tmp_path: Path
+) -> None:
+    """Short arrays the scheme does not read export with null slots, not an error (#2363).
+
+    Under ``storage_heat=1`` and ``net_radiation=3`` neither EHC nor SPARTACUS
+    reads ``vertical_layers`` and OHM reads no ``thermal_layers.dz``, so an
+    omitted element leaves a short list that ``to_df_state`` pads with null
+    and ``from_df_state`` reads back as null.
+    """
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["net_radiation"] = 3
+    vl = data["sites"][0]["properties"]["vertical_layers"]
+    for key in ("height", "veg_frac", "building_frac"):
+        _drop_last(vl, key)
+    _drop_last(
+        data["sites"][0]["properties"]["land_cover"]["paved"]["thermal_layers"], "dz"
+    )
+    cfg = SUEWSConfig.from_dict(data)
+
+    df_state = cfg.to_df_state()
+    grid = df_state.index[0]
+    assert pd.isna(df_state.loc[grid, ("height", "(3,)")])
+    assert pd.isna(df_state.loc[grid, ("veg_frac", "(2,)")])
+    assert pd.isna(df_state.loc[grid, ("dz_surf", "(0, 4)")])
+
+    _, rebuilt = _assert_round_trips(cfg, tmp_path, "short_inactive_layers")
+    assert rebuilt is not None
+    props = rebuilt.sites[0].properties
+    veg_frac = props.vertical_layers.veg_frac
+    veg_frac = veg_frac.value if isinstance(veg_frac, RefValue) else veg_frac
+    assert veg_frac[-1] is None
+    dz = props.land_cover.paved.thermal_layers.dz
+    dz = dz.value if isinstance(dz, RefValue) else dz
+    assert dz[-1] is None
+
+
+def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
+    sample_dict: dict, spartacus_ehc_dict: dict
+) -> None:
+    """A short array the scheme reads is refused with a ValueError naming it, never an IndexError."""
+    # OHM still reads the supplied first-layer k (the Ts_*_dyohm diagnostic),
+    # and a short list cannot say which layer is missing.
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["net_radiation"] = 3
+    _drop_last(
+        data["sites"][0]["properties"]["land_cover"]["grass"]["thermal_layers"], "k"
+    )
+    with pytest.raises(ValueError, match=r"thermal_layers\.k \(length 4\)"):
+        SUEWSConfig.from_dict(data).to_df_state()
+
+    # SPARTACUS reads the vegetation arrays; the data model may refuse the
+    # short list before the export does, but either way it is a ValueError
+    # naming the field.
+    data = copy.deepcopy(spartacus_ehc_dict)
+    _drop_last(data["sites"][0]["properties"]["vertical_layers"], "veg_frac")
+    with pytest.raises(ValueError, match=r"veg_frac"):
+        SUEWSConfig.from_dict(data).to_df_state()
+
+    # Standalone export knows no scheme and stays strict.
+    from supy.data_model.core.surface import ThermalLayers
+
+    layers = ThermalLayers(dz=[0.1, 0.1, 0.1, 0.1], k=[1.0] * 5, rho_cp=[1.0e6] * 5)
+    with pytest.raises(ValueError, match=r"thermal_layers\.dz \(length 4\)"):
+        layers.to_df_state(1, 0, "paved")
 
 
 def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(

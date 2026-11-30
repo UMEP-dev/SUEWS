@@ -21,6 +21,7 @@ from .type import (
     _EHC_ACTIVE_CONTEXT,
     _SOIL_OBSERVED_CONTEXT,
     _SPARTACUS_ACTIVE_CONTEXT,
+    _STORAGE_HEAT_CODE_CONTEXT,
     _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _SchemeActiveGuard,
     _WeakConfigRef,
@@ -38,6 +39,7 @@ from .type import (
     resolve_storage_heat_code,
     serialise_relaxed_ref_float,
     serialise_relaxed_ref_value,
+    surface_thermal_layer_contract,
 )
 from ..validation.core.utils import warn_missing_params, validate_only_when_complete
 from ..._env import logger_supy
@@ -47,6 +49,24 @@ from .ohm import OHM_Coefficient_season_wetness
 _BUILDING_LAYER_INACTIVE_STASH: ContextVar[dict[str, Any] | None] = ContextVar(
     "_BUILDING_LAYER_INACTIVE_STASH", default=None
 )
+
+_ALL_THERMAL_LAYER_FIELDS: frozenset[str] = frozenset({"dz", "k", "rho_cp"})
+
+
+def _land_cover_thermal_strict_fields(surface_type: str) -> frozenset[str]:
+    """Return the land-cover ``thermal_layers`` fields read under the exported scheme.
+
+    Uses the ``storage_heat`` code ``SUEWSConfig.to_df_state`` resolves; with no
+    code (standalone export or unresolved selector) every field counts as read.
+    """
+    require_all, check_k_cp = surface_thermal_layer_contract(
+        _STORAGE_HEAT_CODE_CONTEXT.get(), surface_type
+    )
+    if require_all:
+        return _ALL_THERMAL_LAYER_FIELDS
+    if check_k_cp:
+        return frozenset({"k", "rho_cp"})
+    return frozenset()
 
 from .type import SurfaceType
 
@@ -119,6 +139,39 @@ class ThermalLayers(DataModelBase):
             raise ValueError("thermal layer properties must be finite (no NaN or infinity)")
         return value
 
+    # (field, df_state column prefix, value exported when the field is unset)
+    _DF_STATE_LAYER_FIELDS: ClassVar[tuple[tuple[str, str, Any], ...]] = (
+        ("dz", "dz", lambda i: 0.1 * (i + 1)),
+        ("k", "k", lambda i: 1.0),
+        ("rho_cp", "cp", lambda i: 1000.0),
+    )
+
+    def _layer_values_for_df_state(
+        self, field_name: str, *, strict: bool
+    ) -> list | None:
+        """Return the five ``df_state`` slots of *field_name*, or None if unset.
+
+        A list longer than five always fails. A shorter list fails when
+        *strict* (the kernel reads these layers under the selected scheme, and
+        a short list cannot say which layer is missing); otherwise the missing
+        slots are exported as null, since the scheme never reads them (#2363).
+        """
+        raw = getattr(self, field_name)
+        values = raw.value if isinstance(raw, RefValue) else raw
+        if values is None:
+            return None
+        n_values = len(values)
+        if n_values == 5:
+            return list(values)
+        if n_values > 5 or strict:
+            raise ValueError(
+                f"Cannot export thermal_layers.{field_name} (length {n_values}) "
+                "to df_state; expected 5 items, one per material layer"
+                + ("" if n_values > 5 else " read under the selected storage_heat")
+                + "."
+            )
+        return [*values, *([None] * (5 - n_values))]
+
     def _to_df_state_cols(
         self,
         grid_id: int,
@@ -134,7 +187,15 @@ class ThermalLayers(DataModelBase):
             "roof",
             "wall",
         ],
+        *,
+        strict_fields: frozenset[str] | None = None,
     ) -> dict:
+        """Return the ``df_state`` columns of the five material layers.
+
+        *strict_fields* names the fields whose layers the kernel reads; a short
+        list for one of them is refused. None (the default) treats all three
+        as read.
+        """
         if surf_type == "roof":
             suffix = "roof"
         elif surf_type == "wall":
@@ -143,28 +204,19 @@ class ThermalLayers(DataModelBase):
             suffix = "surf"
 
         cols = {("gridiv", "0"): grid_id}
+        layer_values = {
+            field_name: self._layer_values_for_df_state(
+                field_name,
+                strict=strict_fields is None or field_name in strict_fields,
+            )
+            for field_name, _, _ in self._DF_STATE_LAYER_FIELDS
+        }
         for i in range(5):
-            if self.dz is not None:
-                dz_val = self.dz.value if isinstance(self.dz, RefValue) else self.dz
-                cols[(f"dz_{suffix}", f"({idx}, {i})")] = dz_val[i]
-            else:
-                cols[(f"dz_{suffix}", f"({idx}, {i})")] = 0.1 * (i + 1)
-
-            if self.k is not None:
-                k_val = self.k.value if isinstance(self.k, RefValue) else self.k
-                cols[(f"k_{suffix}", f"({idx}, {i})")] = k_val[i]
-            else:
-                cols[(f"k_{suffix}", f"({idx}, {i})")] = 1.0
-
-            if self.rho_cp is not None:
-                rho_cp_val = (
-                    self.rho_cp.value
-                    if isinstance(self.rho_cp, RefValue)
-                    else self.rho_cp
+            for field_name, prefix, fallback in self._DF_STATE_LAYER_FIELDS:
+                values = layer_values[field_name]
+                cols[(f"{prefix}_{suffix}", f"({idx}, {i})")] = (
+                    fallback(i) if values is None else values[i]
                 )
-                cols[(f"cp_{suffix}", f"({idx}, {i})")] = rho_cp_val[i]
-            else:
-                cols[(f"cp_{suffix}", f"({idx}, {i})")] = 1000.0
         return cols
 
     def to_df_state(
@@ -244,8 +296,14 @@ class ThermalLayers(DataModelBase):
         ):
             return None
 
-        # Return reconstructed instance
-        return cls(dz=dz, k=k, rho_cp=rho_cp)
+        # A null slot is one the export left empty because the scheme does not
+        # read that layer (see _layer_values_for_df_state); keep it null.
+        def _null_if_missing(values: list) -> list:
+            return [None if pd.api.types.is_scalar(v) and pd.isna(v) else v for v in values]
+
+        return cls(
+            dz=_null_if_missing(dz), k=_null_if_missing(k), rho_cp=_null_if_missing(rho_cp)
+        )
 
 
 class SurfaceProperties(DataModelBase):
@@ -568,7 +626,12 @@ class SurfaceProperties(DataModelBase):
                     nested_dicts.append(nested_obj._to_df_state_cols(grid_id, surf_idx))
             elif field_name == "thermal_layers":
                 nested_dicts.append(
-                    self.thermal_layers._to_df_state_cols(grid_id, surf_idx, surf_name)
+                    self.thermal_layers._to_df_state_cols(
+                        grid_id,
+                        surf_idx,
+                        surf_name,
+                        strict_fields=_land_cover_thermal_strict_fields(surf_name),
+                    )
                 )
             elif field_name == "irrigation_fraction":
                 value = getattr(self, field_name)
@@ -829,7 +892,10 @@ class PavedProperties(
             if nested_obj is not None and hasattr(nested_obj, "_to_df_state_cols"):
                 if nested_prop == "thermal_layers":
                     nested_cols = nested_obj._to_df_state_cols(
-                        grid_id, surf_idx, surf_name
+                        grid_id,
+                        surf_idx,
+                        surf_name,
+                        strict_fields=_land_cover_thermal_strict_fields(surf_name),
                     )
                 else:
                     nested_cols = nested_obj._to_df_state_cols(grid_id, surf_idx)
@@ -1122,7 +1188,14 @@ class BuildingLayer(
         if self.thermal_layers is not None:
             items.extend(
                 self.thermal_layers._to_df_state_cols(
-                    grid_id, layer_idx, facet_type
+                    grid_id,
+                    layer_idx,
+                    facet_type,
+                    strict_fields=(
+                        _ALL_THERMAL_LAYER_FIELDS
+                        if self._is_facet_thermal_active()
+                        else frozenset()
+                    ),
                 ).items()
             )
         else:
@@ -1994,8 +2067,22 @@ class VerticalLayers(DataModelBase):
             ("gridiv", "0"): grid_id,
             ("nlayer", "0"): nlayer_val,
         }
-        height_val = (
-            self.height.value if isinstance(self.height, RefValue) else self.height
+        # A short array the selected scheme does not read is exported with its
+        # missing slots null, as from_df_state reads them back (#2363): the
+        # geometry arrays when neither EHC nor SPARTACUS is on, the vegetation
+        # arrays when SPARTACUS is off. A read array must match nlayer.
+        geometry_read = self._is_vertical_layers_active()
+        vegetation_read = geometry_read and self._is_spartacus_active()
+
+        def _pad_unread(values: object, expected: int, read: bool) -> object:
+            if read or not isinstance(values, list) or len(values) >= expected:
+                return values
+            return [*values, *([None] * (expected - len(values)))]
+
+        height_val = _pad_unread(
+            self.height.value if isinstance(self.height, RefValue) else self.height,
+            nlayer_val + 1,
+            geometry_read,
         )
         if height_val is not None:
             if not isinstance(height_val, list) or len(height_val) != nlayer_val + 1:
@@ -2021,8 +2108,10 @@ class VerticalLayers(DataModelBase):
             "building_scale",
         ):
             field_val = getattr(self, var)
-            var_values = (
-                field_val.value if isinstance(field_val, RefValue) else field_val
+            var_values = _pad_unread(
+                field_val.value if isinstance(field_val, RefValue) else field_val,
+                nlayer_val,
+                vegetation_read if var.startswith("veg_") else geometry_read,
             )
             if var_values is not None:
                 if not isinstance(var_values, list) or len(var_values) != nlayer_val:

@@ -101,6 +101,7 @@ from .type import (
     _STEBBS_ACTIVE_CONTEXT,
     _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT,
     _STEBBS_SHARED_ACTIVE_FIELDS,
+    _STORAGE_HEAT_CODE_CONTEXT,
     _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _coerce_inactive_stebbs_scalar,
     df_from_cols,
@@ -118,6 +119,7 @@ from .type import (
     resolve_ehc_coupling_code,
     resolve_emissions_code,
     resolve_net_radiation_code,
+    surface_thermal_layer_contract,
     resolve_roughness_mom_code,
     resolve_rsl_code,
     resolve_snow_use_code,
@@ -3712,18 +3714,7 @@ class SUEWSConfig(DataModelBase):
         sh_code: int | None, surface_type: str
     ) -> tuple[bool, bool]:
         """Return ``(require_all, check_supplied_k_cp)`` for *surface_type* under *sh_code*."""
-        if (
-            sh_code is None
-            or sh_code in (5, 6)
-            or (sh_code == 7 and surface_type != "bldgs")
-            or (sh_code == 8 and surface_type == "bldgs")
-        ):
-            return (True, True)
-        if (sh_code == 7 and surface_type == "bldgs") or (
-            sh_code == 8 and surface_type != "bldgs"
-        ):
-            return (False, False)
-        return (False, True)
+        return surface_thermal_layer_contract(sh_code, surface_type)
 
     def _check_thermal_layers(
         self,
@@ -8539,6 +8530,7 @@ class SUEWSConfig(DataModelBase):
         setpoint_profile_active = (
             stebbs_code is None or stebbs_code != 0
         ) and setpoint_raw in (SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value)
+        sh_code_token = _STORAGE_HEAT_CODE_CONTEXT.set(resolve_storage_heat_code(phys))
         try:
             with type(self)._scheme_validation_context(
                 **type(self)._resolve_scheme_context_kwargs(
@@ -8588,6 +8580,8 @@ class SUEWSConfig(DataModelBase):
                 raise
             else:
                 raise
+        finally:
+            _STORAGE_HEAT_CODE_CONTEXT.reset(sh_code_token)
 
         # # Fix level=1 columns sorted alphabetically not numerically (i.e. 10 < 2)
         # # Filter columns based on level=0 criteria

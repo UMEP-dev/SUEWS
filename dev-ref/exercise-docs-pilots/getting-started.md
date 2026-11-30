@@ -118,7 +118,7 @@ A coordinator script, separate from every compiled journey, ran the page's own s
 | old | 1.4e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 352.9 / 574.2 / -106.1 |
 | cur | 1.3e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 376.6 / 567.2 / -122.8 |
 
-Every input to both residuals was checked: the six SUEWS columns (`Rain`, `Irr`, `Evap`, `RO`, `TotCh`, `State`), the seven `debug` soil-store columns and the seven surface fractions contained no non-finite or `-999` value, no residual was NaN, and the index was unique, increasing and uniformly 300 s. (A first version of the script checked only the SUEWS columns; it was extended after review and rerun on both arms with identical residuals.)
+Every input to both residuals was checked: the six SUEWS columns (`Rain`, `Irr`, `Evap`, `RO`, `TotCh`, `State`) and the seven `debug` soil-store columns contained no non-finite or `-999` value, the seven surface fractions were finite (0.43, 0.38, 0, 0.02, 0.03, 0, 0.14 for paved to water, summing to 1), no residual was NaN, and the index was unique, increasing and uniformly 300 s. (A first version of the script checked only the SUEWS columns; it was extended after review and rerun on both arms with identical residuals.)
 The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's.
 
 ## Cost and wall time

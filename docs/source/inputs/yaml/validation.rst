@@ -81,11 +81,14 @@ Basic Usage
 
 A dry run takes exactly one file and leaves the forcing checks out unless
 ``--forcing on`` is given, so its verdict is at most ``config_runnable``.
-A dry run also does not apply the parameter renames listed under
-**APPLIED UPDATES**: an outdated parameter name is reported as an error,
-whereas ``suews validate`` without ``--dry-run`` renames it and writes the
-result to the updated YAML. Run ``suews validate`` once without
-``--dry-run`` on an older file and check the updated YAML instead. A
+A dry run accepts outdated names that the data model itself maps to current
+ones (for example ``soildepth`` for ``soil_depth``), but not every rename
+the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
+in the report excerpt below) are reported as errors by a dry run, whereas
+``suews validate`` without ``--dry-run`` renames them and writes the result
+to the updated YAML. If a dry run of an older file reports unknown or
+missing parameters, run ``suews validate`` once without ``--dry-run`` and
+check the updated YAML. A
 run that writes files checks the forcing data by default (``--forcing on``);
 pass ``--forcing off`` to skip it.
 
@@ -241,8 +244,9 @@ For scripting and CI/CD:
 - ``0`` - configuration is valid, including configurations with warnings or
   suggestions
 - ``1`` - blocking validation errors were found, or validation could not
-  start on the input (for example a file without a ``.yml`` or ``.yaml``
-  extension, unreadable YAML, or experimental features in public mode)
+  start on the input (for example unreadable YAML, experimental features in
+  public mode or, for a run that writes files, a file without a ``.yml`` or
+  ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
 - ``2`` - command usage errors, such as a path that does not exist, an
   unknown option, or more than one file
 

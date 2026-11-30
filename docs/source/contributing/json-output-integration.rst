@@ -12,6 +12,8 @@ Overview
 
 Every ``suews`` subcommand that supports ``--format json`` writes a single JSON object (the "envelope") to stdout.
 Which subcommands accept the option, and every other flag, is listed in the generated :ref:`api_command_line` reference.
+One ``--format json`` is not an envelope switch: for ``suews schema export`` it selects the file format of the exported
+schema, which is written without an envelope.
 The envelope has the same top-level shape for every command; only the ``data`` payload is command-specific:
 
 - ``status``: ``"success"`` (no errors or warnings), ``"warning"`` (warnings but no errors) or ``"error"`` (any error)
@@ -198,7 +200,10 @@ carries the phase-by-phase report, the readiness verdict and the paths the pipel
 ``report_config.json`` beside ``report_config.txt``. ``updated_yaml`` is ``null`` when no
 updated YAML was produced, and ``data`` gains ``evidence_dir`` when the pipeline kept per-phase evidence.
 Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings`` lists with ``phase``, ``code``,
-``message``, ``severity`` and ``yaml_path`` fields. Here ``code`` is a string identifier such as
+``message``, ``severity`` and ``yaml_path`` fields. If the pipeline cannot start (for example the YAML cannot be read),
+the envelope is an error whose ``errors`` hold only ``message`` and a string ``code``, and whose ``data`` holds a
+``verdict`` (``cannot_run`` or ``incomplete``), usually the ``file`` and any context for that failure, but no
+``validation_report``, report paths or ``phases_run``. Here ``code`` is a string identifier such as
 ``A.RENAMED_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
 
 CI/CD Integration

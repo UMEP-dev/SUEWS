@@ -272,7 +272,8 @@ Check if you're validating against the correct schema version:
 **Issue: Migration fails**
 
 Check that the file's ``schema_version`` is one of the versions listed by ``suews schema info``. A YAML file
-without a ``schema_version`` is treated as the current version by ``migrate``; to upgrade such a file from an
+with no ``schema_version`` (and no legacy ``version`` or ``config_version`` field) is treated as the current version by
+``migrate``; to upgrade such a file from an
 older release, use ``suews convert -i old.yml -o new.yml -f <release-tag>`` (see :doc:`/inputs/converter`).
 
 Coordinated soil-observation conversion

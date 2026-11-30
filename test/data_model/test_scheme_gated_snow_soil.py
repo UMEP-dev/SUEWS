@@ -557,19 +557,14 @@ def test_df_state_roundtrip_preserves_snow_absence_and_rejects_on_activation(
     sample_dict: dict,
 ) -> None:
     """DataFrame export never fabricates snow numbers for explicit nulls."""
-    # Active snow with wrapped null snow_density_min preserves None (never 100.0).
+    # Active snow with wrapped null snow_density_min is rejected at load, since
+    # the snow scheme reads it (gh#2309); it never reaches df_state as 100.0.
     active_data = copy.deepcopy(sample_dict)
     _set_snow_use(active_data, 1)
     active_data["sites"][0]["properties"]["snow"]["snow_density_min"] = {"value": None}
-    active_cfg = SUEWSConfig.from_dict(active_data)
-    active_df = active_cfg.to_df_state()
-    grid_id = active_cfg.sites[0].gridiv
-    assert pd.isna(active_df.loc[grid_id, ("snowdensmin", "0")])
-    rebuilt_active = SUEWSConfig.from_df_state(active_df)
-    assert isinstance(
-        rebuilt_active.sites[0].properties.snow.snow_density_min, RefValue
-    )
-    assert rebuilt_active.sites[0].properties.snow.snow_density_min.value is None
+    with pytest.raises(ValueError, match=r"snow\.snow_density_min \(None\)"):
+        SUEWSConfig.from_dict(active_data)
+    grid_id = SUEWSConfig.from_dict(copy.deepcopy(sample_dict)).sites[0].gridiv
 
     # Inactive snow with null scalar, null profile, and null surface state preserves
     # absence across df_state round-trip and fails if snow is later enabled.

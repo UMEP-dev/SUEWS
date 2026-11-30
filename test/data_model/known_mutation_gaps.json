@@ -126,7 +126,7 @@
       "rationale": "Water inherits BaseSurfaceProperties soil fields that are physically inactive for open water."
     },
     {
-      "id": "drainage-params-nonwater",
+      "id": "drainage-store-max-unread-nonwater",
       "anchors": [
         "all_surfaces_baseline",
         "co2_methods",
@@ -148,15 +148,15 @@
         "bare_null": "dropped",
         "wrapped_null": "null_or_empty"
       },
-      "category": "active_gap",
-      "active_condition": "Active for all six non-water surfaces with sfr > 0; omitting store_max silently alters runoff and QE.",
-      "owner_issue": "#2076",
+      "category": "inactive_optional",
+      "active_condition": "store_max is not read by the kernel (StoreDrainPrm row 5) nor required by the engine bridge on any anchor; the kernel reads store_cap, which defaults to store_max only when store_cap itself is omitted, and every anchor supplies store_cap.",
+      "owner_issue": "#2363",
       "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
+        "#2309",
+        "#2076",
+        "#2001"
       ],
-      "rationale": "StorageDrainParams.store_max defaults to None and is silently dropped on omit or nulled in engine YAML (drain_coef_1 and drain_coef_2 are enforced in schema 2026.6.dev15)."
+      "rationale": "Native-run witness at 384e9f5d64b (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June (10-12 January on snow_cold), every output column compared bit for bit with the unperturbed anchor: omitting store_max, nulling it, or setting it to another finite value that reaches the engine YAML left all outputs unchanged on all six non-water surfaces of all six anchors, while a consumed control on the same anchor (paved drain_coef_1 = 50 on all_surfaces_baseline) moved them. Rejecting store_max would exceed the bridge; a configuration that omits both store_max and store_cap where the kernel reads store_cap is refused by the bridge at run time and is not rejected at load (out of scope here)."
     },
     {
       "id": "drainage-params-water-inactive",
@@ -570,30 +570,6 @@
       "rationale": "Biogenic CO2 defaulted parameters remain nullable when biogenic CO2 is disabled."
     },
     {
-      "id": "snow-core-scalars-active",
-      "anchors": [
-        "snow_cold"
-      ],
-      "path_patterns": [
-        "sites[0].properties.snow.snow_density_min",
-        "sites[0].properties.snow.snow_density_max",
-        "sites[0].properties.snow.temperature_rain_snow_threshold"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when snow_use=1 (snow_cold anchor).",
-      "owner_issue": "#1982",
-      "related_issues": [
-        "#1991",
-        "#2101"
-      ],
-      "rationale": "Snow density bounds and rain/snow threshold default to None and are silently dropped or nulled even when snow_use=1."
-    },
-    {
       "id": "snow-core-scalars-inactive",
       "anchors": [
         "all_surfaces_baseline",
@@ -658,25 +634,25 @@
       "rationale": "Scheme-gated snow validation (#2363) relaxes SnowParams scalar null/bound checks while snow_use == 0; Rust apply_snow_overrides ignores absent/null inactive snow scalars."
     },
     {
-      "id": "snow-pack-limit-and-states-null-active",
+      "id": "snowpack-limit-water-inactive-snow",
       "anchors": [
         "snow_cold"
       ],
       "path_patterns": [
-        "sites[0].properties.land_cover.*.snowpack_limit"
+        "sites[0].properties.land_cover.water.snowpack_limit"
       ],
       "mutations": {
         "bare_null": "dropped",
         "wrapped_null": "null_or_empty"
       },
-      "category": "active_gap",
-      "active_condition": "Active when snow_use=1 (snow_cold anchor); omit emits defaults while Optional[...] allows explicit null on snowpack_limit (active snow initial states now reject null).",
-      "owner_issue": "#1982",
+      "category": "inactive_optional",
+      "active_condition": "snowpack_limit is read only on non-water surfaces with sfr > 0 when snow is enabled; the water surface never reads it.",
+      "owner_issue": "#2363",
       "related_issues": [
-        "#1991",
-        "#2101"
+        "#2309",
+        "#1982"
       ],
-      "rationale": "Snowpack limits accept explicit null/wrapped-null even when snow_use=1."
+      "rationale": "Native-run witness at 384e9f5d64b (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June (10-12 January on snow_cold), every output column compared bit for bit with the unperturbed anchor: nulling water snowpack_limit, or setting it to another finite value that reaches the engine YAML, left all outputs unchanged, while the control (paved snowpack_limit = 1 on snow_cold) moved them. The bridge requires snowpack_limit only on non-water surfaces with sfr > 0, where an explicit null is now rejected at load (gh#2309)."
     },
     {
       "id": "snow-pack-limit-and-states-null-inactive",
@@ -707,29 +683,6 @@
         "#2083"
       ],
       "rationale": "Snowpack limits and snow initial states are inactive when snow processes are disabled."
-    },
-    {
-      "id": "snow-ohm-coef-active",
-      "anchors": [
-        "snow_cold"
-      ],
-      "path_patterns": [
-        "sites[0].properties.snow.ohm_coef.winter_wet.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when snow_use=1 with OHM-calling storage heat (snow_cold anchor; wired in #2109, winter_wet read by OHM).",
-      "owner_issue": "#1982",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "Active snow winter_wet OHM coefficients a1/a2/a3 default to None in OHMCoefficients and are dropped or nulled in engine YAML even when snow OHM is active."
     },
     {
       "id": "snow-ohm-coef-winter-wet-inactive",
@@ -1105,29 +1058,6 @@
       "rationale": "Carved out of initial-states-thermal-tsfc-tin-inactive after a native witness showed the land-cover tsfc values are read under storage_heat=1; tin and the roofs/walls initial temperatures stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
     },
     {
-      "id": "irrigation-h-maintain-active",
-      "anchors": [
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.irrigation.h_maintain"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active whenever at least one right-closed local-standard delivery date in the run satisfies water_use=modelled (WaterUseMethod==0), Fortran DayWat(wd)==1.0 (wd from Day_Of_Week: 1=Sun..7=Sat indexed into [sunday..saturday]), AND Fortran inclusive hemispheric season (lat>=0: ie_start <= doy <= ie_end; lat<0: ie_start <= doy <= ie_end when ie_start <= ie_end, else doy >= ie_start or doy <= ie_end), independent of faut or irrigation_fraction: update_WaterUse (suews_phys_dailystate.f95) adds ponding demand WUDay_P unconditionally to WUDay_A/WUDay_total.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "IrrigationParams.h_maintain defaults to None and is dropped by exclude_none=True instead of being rejected or emitting an explicit value; omitting it from engine YAML silently substitutes 0.0 (enabling ponding up to SoilStoreCap) in IrrigationPrm::default() rather than disabling ponding (-999.0)."
-    },
-    {
       "id": "irrigation-h-maintain-inactive",
       "anchors": [
         "all_surfaces_baseline",
@@ -1151,29 +1081,6 @@
         "#2083"
       ],
       "rationale": "h_maintain is unread when WaterUseMethod==1 or all DayWat(1:7)==0.0; under WaterUseMethod==0 with DayWat(wd)==1.0 it remains active even when faut==0 or irrigation_fraction==0."
-    },
-    {
-      "id": "irrigation-scalars-active",
-      "anchors": [
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.irrigation.internalwateruse_h"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when water_use=modelled (WaterUseMethod==0) with irrigation.daywat.* == 1.0 (internalwateruse_h splits total water use when wu > 0 at suews_phys_waterdist.f95:1420-1437; ie_start/ie_end pairing enforced on active modelled irrigation via SUEWSConfig and Phase B).",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "IrrigationParams.internalwateruse_h defaults to None and is silently dropped or nulled under active modelled irrigation."
     },
     {
       "id": "irrigation-scalars-inactive",
@@ -1201,27 +1108,6 @@
         "#2083"
       ],
       "rationale": "ie_start and ie_end are skipped when WaterUseMethod==1 or all DayWat(1:7)==0.0 (passing neutral 0/0 to Fortran); internalwateruse_h has no external/internal redistribution effect when wu == 0 and defaults to 0.0 in these anchors."
-    },
-    {
-      "id": "irrigation-fraction-null-active",
-      "anchors": [
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.irrigation_fraction"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active under modelled irrigation (irrigation_and_dls anchor); omit emits 0.0 while Optional[...] allows explicit null.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Per-surface irrigation_fraction accepts explicit bare/wrapped null under active modelled irrigation."
     },
     {
       "id": "irrigation-fraction-null-inactive",

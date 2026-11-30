@@ -561,8 +561,9 @@ def _mutate_inf_a2(snow_cfg: dict) -> None:
 
 
 _ACTIVE_WINTER_WET_FAILURE_CASES = [
-    pytest.param("missing_a1", _mutate_missing_a1, "a1", True, id="missing-a1"),
-    pytest.param("null_a2", _mutate_null_a2, "a2", True, id="null-a2"),
+    # Missing and null values are rejected when the configuration loads (gh#2309).
+    pytest.param("missing_a1", _mutate_missing_a1, "a1", False, id="missing-a1"),
+    pytest.param("null_a2", _mutate_null_a2, "a2", False, id="null-a2"),
     pytest.param("malformed_a3", _mutate_malformed_a3, "a3", False, id="malformed-a3"),
     pytest.param("nan_a1", _mutate_nan_a1, "a1", False, id="nonfinite-nan-a1"),
     pytest.param("inf_a2", _mutate_inf_a2, "a2", False, id="nonfinite-inf-a2"),

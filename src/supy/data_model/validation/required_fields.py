@@ -30,6 +30,10 @@ This module contains:
   parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
   the field in the kernel (gh#2309). These are not yet described in
   ``DOC_REQUIRED_WHEN``.
+- The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
+  mirroring the engine bridge's own requirements (gh#2309), consumed by
+  ``SUEWSConfig.validate_snow_parameters`` and
+  ``SUEWSConfig.validate_scheme_gated_parameters``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -363,6 +367,34 @@ OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
 # AnOHM reads its thermal parameters only under storage-heat method 3.
 ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)
 ANOHM_FIELDS: tuple[str, ...] = ("ch_anohm", "k_anohm", "rho_cp_anohm")
+
+# Snow scalars with no default that the snow scheme reads whenever snow is
+# enabled (``snow_use != 0``): the rain/snow threshold and the density bounds
+# (suews_phys_snow.f95). Omitted or null, each was dropped from the engine
+# YAML and refused only by the engine bridge at run time (``suews_bridge``
+# ``yaml_config.rs`` ``apply_snow_overrides``; gh#1982, gh#2309).
+SNOW_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "temperature_rain_snow_threshold",
+    "snow_density_min",
+    "snow_density_max",
+)
+# Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow
+# surface when ``snow_use == 1`` and QS calls OHM: storage-heat methods 1, 6,
+# 7 and 8, and the AnOHM (3) spin-up (``snow_ohm_is_read`` in the bridge).
+SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+SNOW_OHM_SEASON: str = "winter_wet"
+SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
+
+# Modelled irrigation (``water_use`` modelled with at least one
+# ``daywat == 1``) reads the ponding depth ``h_maintain`` and the internal
+# share ``internalwateruse_h`` (suews_phys_dailystate.f95,
+# suews_phys_waterdist.f95), and each surface's ``irrigation_fraction``.
+# Omitted or null, each was dropped from the engine YAML and refused only by
+# the engine bridge at run time (``apply_irrigation_overrides``; gh#2309).
+IRRIGATION_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "h_maintain",
+    "internalwateruse_h",
+)
 
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).

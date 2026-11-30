@@ -158,6 +158,7 @@ from ..validation.required_fields import (
     DYOHM_BUILDING_METHODS,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    IRRIGATION_ACTIVE_REQUIRED_FIELDS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
     LAI_REQUIRED,
@@ -166,6 +167,10 @@ from ..validation.required_fields import (
     OHM_COEF_STORAGE_HEAT_METHODS,
     OHM_WET_DRY_SURFACES,
     RSL_VARIABLE_BLDGS_REQUIRED,
+    SNOW_ACTIVE_REQUIRED_FIELDS,
+    SNOW_OHM_COEFFICIENTS,
+    SNOW_OHM_SEASON,
+    SNOW_OHM_STORAGE_HEAT_METHODS,
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
@@ -5718,13 +5723,17 @@ class SUEWSConfig(DataModelBase):
             )
         )
         issues.extend(self._iter_active_defaulted_null_issues())
+        issues.extend(self._iter_active_snow_irrigation_issues())
         return issues
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
         """Check non-optional values and consumed conditional inputs at handoff."""
         self._rebind_irrigation_owner_refs()
         super().validate_non_null_ref_values(_path)
-        null_issues = self._iter_active_defaulted_null_issues()
+        null_issues = [
+            *self._iter_active_defaulted_null_issues(),
+            *self._iter_active_snow_irrigation_issues(),
+        ]
         if null_issues:
             raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
 
@@ -6128,6 +6137,118 @@ class SUEWSConfig(DataModelBase):
             cls._active_surface_sfr(land_cover, surf_name) or 0.0
             for surf_name in BIOGENIC_CO2_SURFACES
         )
+
+    def _iter_active_snow_irrigation_issues(self) -> list[dict[str, str]]:
+        """Return issues for snow and irrigation parameters an active scheme reads.
+
+        Each check mirrors the engine bridge (``yaml_config.rs``), which
+        refuses the same value at run time; omitted or null, the value was
+        dropped from the engine YAML, so the configuration passed validation
+        and failed only when run (gh#1982, gh#2309):
+
+        - with snow enabled, ``temperature_rain_snow_threshold``,
+          ``snow_density_min`` and ``snow_density_max`` (no default), and
+          ``snowpack_limit`` on each non-water surface with ``sfr > 0``;
+        - with ``snow_use == 1`` and a storage-heat method whose QS calls OHM
+          (1, 3, 6, 7, 8), the snow ``winter_wet`` coefficients ``a1``-``a3``;
+        - under modelled irrigation (``water_use`` modelled with at least one
+          ``daywat == 1``), ``h_maintain`` and ``internalwateruse_h`` (no
+          default), and ``irrigation_fraction`` on every land cover.
+
+        An unresolved snow or storage-heat selector counts as reading the
+        field. Like the null checks, this runs on every configuration at load
+        and at the engine handoff.
+        """
+        if not getattr(self, "sites", None):
+            return []
+        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
+        sh_code = resolve_storage_heat_code(physics)
+        water_use = getattr(physics, "water_use", None)
+        snow_active = snow_code is None or snow_code != 0
+        snow_ohm_read = snow_code in (None, 1) and (
+            sh_code is None or sh_code in SNOW_OHM_STORAGE_HEAT_METHODS
+        )
+
+        issues: list[dict[str, str]] = []
+
+        def _add(i: int, site_name: str, field: str, path: str, user: str) -> None:
+            issues.append(
+                {
+                    "error_text": (
+                        f"sites[{i}] ({site_name}): {field} (None) must be a finite "
+                        f"number when {user}"
+                    ),
+                    "path": f"sites[{i}]/properties/{path}",
+                    "param": field.rsplit(".", 1)[-1],
+                    "message": f"{field} is missing or null but {user}",
+                    "fix": f"Supply a finite value for {field}",
+                }
+            )
+
+        def _missing(owner: Any, field_name: str) -> bool:
+            return _unwrap_value(getattr(owner, field_name, None)) is None
+
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            props = getattr(site, "properties", None)
+            if props is None:
+                continue
+            land_cover = getattr(props, "land_cover", None)
+            snow = getattr(props, "snow", None)
+            if snow_active and snow is not None:
+                user = "snow_use is enabled"
+                for field_name in SNOW_ACTIVE_REQUIRED_FIELDS:
+                    if _missing(snow, field_name):
+                        _add(i, site_name, f"snow.{field_name}", "snow", user)
+                if snow_ohm_read:
+                    season = getattr(
+                        getattr(snow, "ohm_coef", None), SNOW_OHM_SEASON, None
+                    )
+                    for coef in SNOW_OHM_COEFFICIENTS:
+                        if _missing(season, coef):
+                            _add(
+                                i,
+                                site_name,
+                                f"snow.ohm_coef.{SNOW_OHM_SEASON}.{coef}",
+                                f"snow/ohm_coef/{SNOW_OHM_SEASON}",
+                                f"snow_use is 1 and storage heat method {sh_code} calls OHM",
+                            )
+            if snow_active and land_cover is not None:
+                for surf_name in NON_WATER_SURFACES:
+                    if self._active_surface_sfr(land_cover, surf_name) is None:
+                        continue
+                    if _missing(getattr(land_cover, surf_name), "snowpack_limit"):
+                        _add(
+                            i,
+                            site_name,
+                            f"land_cover.{surf_name}.snowpack_limit",
+                            f"land_cover/{surf_name}",
+                            f"snow_use is enabled and {surf_name}.sfr > 0 "
+                            "(omit the field to use its default)",
+                        )
+            irrigation = getattr(props, "irrigation", None)
+            if irrigation is None or not is_modelled_irrigation_active(
+                water_use, irrigation
+            ):
+                continue
+            user = "modelled irrigation is active"
+            for field_name in IRRIGATION_ACTIVE_REQUIRED_FIELDS:
+                if _missing(irrigation, field_name):
+                    _add(i, site_name, f"irrigation.{field_name}", "irrigation", user)
+            for surf_name in LAND_COVER_SURFACES:
+                surface = getattr(land_cover, surf_name, None)
+                if surface is not None and _missing(surface, "irrigation_fraction"):
+                    _add(
+                        i,
+                        site_name,
+                        f"land_cover.{surf_name}.irrigation_fraction",
+                        f"land_cover/{surf_name}",
+                        f"{user} (omit the field to use its default)",
+                    )
+        return issues
 
     def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
         """Return issues for explicit nulls on defaulted parameters an active scheme reads.

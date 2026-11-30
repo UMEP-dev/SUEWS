@@ -130,7 +130,8 @@ _WITNESS_CASES = [
         True,
         lambda s: s["properties"]["irrigation"].pop("h_maintain"),
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
-        ("sites[gridiv=1].properties.irrigation.h_maintain",),
+        # Rejected when the configuration loads (gh#2309).
+        ("irrigation.h_maintain",),
         id="irrigation-missing-h_maintain",
     ),
     pytest.param(
@@ -139,7 +140,8 @@ _WITNESS_CASES = [
             "h_maintain", {"value": None}
         ),
         ("sites[gridiv=1].properties.irrigation.h_maintain",),
-        ("sites[gridiv=1].properties.irrigation.h_maintain",),
+        # Rejected when the configuration loads (gh#2309).
+        ("irrigation.h_maintain",),
         id="irrigation-null-h_maintain",
     ),
     pytest.param(

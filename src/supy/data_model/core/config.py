@@ -133,6 +133,12 @@ from .state import validate_sdd_id
 
 from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
+    ANOHM_FIELDS,
+    ANOHM_STORAGE_HEAT_METHODS,
+    BIOGENIC_CO2_NON_NULL_FAMILIES,
+    BIOGENIC_CO2_REQUIRED,
+    BIOGENIC_CO2_REQUIRED_FAMILIES,
+    BIOGENIC_CO2_SURFACES,
     BUILDING_PRESENT_SFR_TOL,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
@@ -147,8 +153,12 @@ from ..validation.required_fields import (
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     LAI_CALCULATED_ONLY_REQUIRED,
+    LAI_POWER_REQUIRED,
     LAI_REQUIRED,
+    LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
+    OHM_COEF_STORAGE_HEAT_METHODS,
+    OHM_WET_DRY_SURFACES,
     RSL_VARIABLE_BLDGS_REQUIRED,
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
@@ -5374,6 +5384,9 @@ class SUEWSConfig(DataModelBase):
         )
         require_provided_fai = fai_method == FAIMethod.OBSERVED.value
 
+        biogenic_family = self._active_biogenic_co2_family()
+        emissions_method = _scalar_value(getattr(physics, "emissions", None))
+
         def _raw_site_properties(site_index: int) -> Dict[str, Any]:
             """Return the raw ``sites[i].properties`` dict, or an empty
             dict if absent or malformed."""
@@ -5490,6 +5503,18 @@ class SUEWSConfig(DataModelBase):
                         continue
 
                     active_veg[surface_name] = sfr_value
+
+                    issues.extend(
+                        self._iter_vegetated_scheme_issues(
+                            i,
+                            site_name,
+                            surface_name,
+                            surface,
+                            biogenic_family=biogenic_family,
+                            emissions_method=emissions_method,
+                            require_lai_power=require_calculated_lai,
+                        )
+                    )
 
                     raw_surface = _raw_surface(i, surface_name)
                     if not isinstance(raw_surface.get("lai"), dict):
@@ -5685,16 +5710,16 @@ class SUEWSConfig(DataModelBase):
                 include_programmatic=include_programmatic
             )
         )
-        issues.extend(self._iter_biogenic_co2_null_issues())
+        issues.extend(self._iter_active_defaulted_null_issues())
         return issues
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
         """Check non-optional values and consumed conditional inputs at handoff."""
         self._rebind_irrigation_owner_refs()
         super().validate_non_null_ref_values(_path)
-        bioco2_issues = self._iter_biogenic_co2_null_issues()
-        if bioco2_issues:
-            raise ValueError("; ".join(issue["error_text"] for issue in bioco2_issues))
+        null_issues = self._iter_active_defaulted_null_issues()
+        if null_issues:
+            raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
 
     @staticmethod
     def _is_finite_in_range(value: Any, low: float, high: float) -> bool:
@@ -5990,19 +6015,8 @@ class SUEWSConfig(DataModelBase):
         self.validate_surface_states()
         self.validate_dls_parameters()
 
-    def _iter_biogenic_co2_null_issues(self) -> list[dict[str, str]]:
-        """Return an issue when ``min_res_bioco2`` is explicitly null under active biogenic CO2.
-
-        ``min_res_bioco2`` carries a documented default of ``0.1`` and remains
-        ``Optional`` only so Phase B can nullify inactive biogenic blocks when
-        CO2 is disabled (methods 0-6). Under active biogenic CO2 methods
-        (11-16, 21-26, 31-36, 41-46), an explicit ``null`` or ``{value: null}``
-        on an active vegetated surface would drop the key from engine YAML and
-        silently deliver ``0.0`` instead of ``0.1`` (gh#2087).
-        """
-        if not getattr(self, "sites", None):
-            return []
-
+    def _active_biogenic_co2_family(self) -> int | None:
+        """Return the tens digit of an active biogenic CO2 emissions method, else None."""
         physics = getattr(getattr(self, "model", None), "physics", None)
         method = getattr(physics, "emissions", None)
         method = getattr(method, "value", method)
@@ -6011,7 +6025,120 @@ class SUEWSConfig(DataModelBase):
             method // 10 not in CO2_POINT_SOURCE_METHOD_FAMILIES
             or method % 10 not in CO2_POINT_SOURCE_METHOD_DIGITS
         ):
+            return None
+        return method // 10
+
+    @staticmethod
+    def _active_surface_sfr(land_cover: Any, surf_name: str) -> float | None:
+        """Return ``sfr`` of *surf_name* when it is a positive number, else None."""
+        surface = getattr(land_cover, surf_name, None)
+        if surface is None:
+            return None
+        sfr_val = _unwrap_value(getattr(surface, "sfr", None))
+        if not is_finite_real_number(sfr_val) or float(sfr_val) <= 0.0:
+            return None
+        return float(sfr_val)
+
+    def _iter_vegetated_scheme_issues(
+        self,
+        site_index: int,
+        site_name: str,
+        surface_name: str,
+        surface: Any,
+        *,
+        biogenic_family: int | None,
+        emissions_method: Any,
+        require_lai_power: bool,
+    ) -> list[dict[str, str]]:
+        """Return issues for scheme-read parameters missing on an active vegetated surface.
+
+        The caller has established that *surface* has ``sfr > 0``. Biogenic
+        CO2 parameters are required for the families that read them
+        (``BIOGENIC_CO2_REQUIRED_FAMILIES``) and the four LAI power
+        coefficients under modelled LAI; each missing value reached the kernel
+        as the Rust bridge's 0 (gh#2309). A missing ``lai`` block is reported
+        by the caller, so its power coefficients are not reported again here.
+        """
+        sfr_value = _unwrap_value(getattr(surface, "sfr", None))
+        prefix = f"sites[{site_index}] ({site_name}): land_cover.{surface_name}"
+        path = f"sites[{site_index}]/properties/land_cover/{surface_name}"
+        issues: list[dict[str, str]] = []
+
+        checks: list[tuple[Any, str, str, tuple[str, str], str]] = []
+        if biogenic_family is not None:
+            for field_name, message_fix in BIOGENIC_CO2_REQUIRED.items():
+                if biogenic_family in BIOGENIC_CO2_REQUIRED_FAMILIES[field_name]:
+                    checks.append(
+                        (
+                            surface,
+                            field_name,
+                            "",
+                            message_fix,
+                            f"emissions method {emissions_method}",
+                        )
+                    )
+        lai = getattr(surface, "lai", None)
+        if require_lai_power and lai is not None:
+            lai_power = getattr(lai, "lai_power", None)
+            for field_name, message_fix in LAI_POWER_REQUIRED.items():
+                checks.append(
+                    (lai_power, field_name, ".lai.lai_power", message_fix, "modelled LAI")
+                )
+
+        for owner, field_name, sub_path, (message, fix), user in checks:
+            raw = getattr(owner, field_name, None)
+            if getattr(raw, "value", raw) is not None:
+                continue
+            issues.append(
+                {
+                    "error_text": (
+                        f"{prefix}{sub_path}.{field_name} is None but {user} uses it "
+                        f"({surface_name}.sfr={sfr_value} > 0)"
+                    ),
+                    "path": path + sub_path.replace(".", "/"),
+                    "param": field_name,
+                    "message": message,
+                    "fix": fix,
+                }
+            )
+        return issues
+
+    def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
+        """Return issues for explicit nulls on defaulted parameters an active scheme reads.
+
+        These parameters carry documented defaults, so omitting them is fine;
+        they remain ``Optional`` only so inactive blocks may be nulled (Phase B,
+        gh#2363). Where the owning scheme reads them on a surface with
+        ``sfr > 0``, an explicit ``null`` or ``{value: null}`` would drop the key
+        from engine YAML and reach the kernel as the Rust bridge's 0 instead of
+        the default (gh#2087, gh#2309):
+
+        - ``min_res_bioco2`` under every biogenic CO2 family and
+          ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` under the general model
+          (31-36), on vegetated surfaces;
+        - ``ohm_threshold_summer_winter`` on every surface and
+          ``ohm_threshold_wet_dry`` on vegetated and bare-soil surfaces, under
+          the storage-heat methods that read the land-cover OHM coefficients
+          (1, 3, 8);
+        - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3).
+
+        Unlike the omission checks this runs on every configuration, since a
+        default can only be replaced by null deliberately.
+        """
+        if not getattr(self, "sites", None):
             return []
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        method = getattr(physics, "emissions", None)
+        method = getattr(method, "value", method)
+        method = getattr(method, "value", method)
+        family = self._active_biogenic_co2_family()
+        sh_code = resolve_storage_heat_code(physics)
+        ohm_coef_read = sh_code is None or sh_code in OHM_COEF_STORAGE_HEAT_METHODS
+        anohm_read = sh_code is None or sh_code in ANOHM_STORAGE_HEAT_METHODS
+
+        def _is_null(raw: Any) -> bool:
+            return raw is None or (isinstance(raw, RefValue) and raw.value is None)
 
         issues: list[dict[str, str]] = []
         for i, site in enumerate(self.sites):
@@ -6019,32 +6146,67 @@ class SUEWSConfig(DataModelBase):
             land_cover = getattr(getattr(site, "properties", None), "land_cover", None)
             if land_cover is None:
                 continue
-            for surf_name in ("evetr", "dectr", "grass"):
-                surface = getattr(land_cover, surf_name, None)
-                if surface is None:
+            for surf_name in BIOGENIC_CO2_SURFACES:
+                if family is None or self._active_surface_sfr(land_cover, surf_name) is None:
                     continue
-                sfr_val = _unwrap_value(getattr(surface, "sfr", None))
-                if sfr_val is None or float(sfr_val) <= 0.0:
-                    continue
-                raw = getattr(surface, "min_res_bioco2", None)
-                if raw is None or (isinstance(raw, RefValue) and raw.value is None):
+                surface = getattr(land_cover, surf_name)
+                for field_name, families in BIOGENIC_CO2_NON_NULL_FAMILIES.items():
+                    if family not in families:
+                        continue
+                    if not _is_null(getattr(surface, field_name, None)):
+                        continue
                     issues.append(
                         {
                             "error_text": (
                                 f"sites[{i}] ({site_name}), land_cover.{surf_name}: "
-                                f"min_res_bioco2 needs a number when emissions method "
+                                f"{field_name} needs a number when emissions method "
                                 f"{method} is active; null is not accepted "
                                 "(omit the field to use its default)"
                             ),
                             "path": f"sites[{i}]/properties/land_cover/{surf_name}",
-                            "param": "min_res_bioco2",
+                            "param": field_name,
                             "message": (
-                                f"min_res_bioco2 is null on active {surf_name} "
+                                f"{field_name} is null on active {surf_name} "
                                 f"surface under emissions method {method}"
                             ),
                             "fix": (
-                                "Supply a finite value or omit min_res_bioco2 "
-                                "to use its default (0.1)"
+                                f"Supply a finite value or omit {field_name} "
+                                "to use its default"
+                            ),
+                        }
+                    )
+            for surf_name in LAND_COVER_SURFACES:
+                if self._active_surface_sfr(land_cover, surf_name) is None:
+                    continue
+                surface = getattr(land_cover, surf_name)
+                null_fields: list[tuple[str, str]] = []
+                if ohm_coef_read:
+                    null_fields.append(("ohm_threshold_summer_winter", "OHM"))
+                    if surf_name in OHM_WET_DRY_SURFACES:
+                        null_fields.append(("ohm_threshold_wet_dry", "OHM"))
+                if anohm_read:
+                    null_fields.extend((name, "AnOHM") for name in ANOHM_FIELDS)
+                for field_name, scheme in null_fields:
+                    if not _is_null(getattr(surface, field_name, None)):
+                        continue
+                    issues.append(
+                        {
+                            "error_text": (
+                                f"sites[{i}] ({site_name}): "
+                                f"land_cover.{surf_name}.{field_name} needs a number "
+                                f"when storage heat method {sh_code} ({scheme}) is "
+                                "active; null is not accepted (omit the field to "
+                                "use its default)"
+                            ),
+                            "path": f"sites[{i}]/properties/land_cover/{surf_name}",
+                            "param": field_name,
+                            "message": (
+                                f"{field_name} is null on active {surf_name} "
+                                f"surface under storage heat method {sh_code}"
+                            ),
+                            "fix": (
+                                f"Supply a finite value or omit {field_name} "
+                                "to use its default"
                             ),
                         }
                     )

@@ -24,9 +24,6 @@ from tempfile import TemporaryDirectory
 import textwrap
 from typing import Optional
 
-# ignore warnings raised by numpy when reading-in -9 lines
-import warnings
-
 from chardet import detect
 import f90nml
 import numpy as np
@@ -38,7 +35,6 @@ from ...._misc import path_insensitive
 from .legacy import LegacyTable, read_legacy_table, write_legacy_table
 from .profile_manager import ProfileManager
 
-warnings.filterwarnings("ignore")
 ########################################################
 # %%
 # load the rule file

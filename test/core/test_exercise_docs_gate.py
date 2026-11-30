@@ -352,6 +352,24 @@ def test_report_must_compare_against_existing_baseline(pr) -> None:
     assert any("does not compare against the baseline" in f for f in result.failures)
 
 
+def test_baseline_must_be_read_on_the_base_branch(pr) -> None:
+    """A baseline revision on the PR branch could carry forged known findings."""
+    repo, head = pr
+    forged = json.loads((FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"))
+    forged["findings"].append({**forged["findings"][0], "id": "guide-F9"})
+    repo.write(gate.baseline_path(GUIDE), json.dumps(forged))
+    forged_rev = repo.commit("forge baseline")
+    repo.write(
+        gate.baseline_path(GUIDE),
+        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"),
+    )
+    head = repo.commit("restore baseline")
+    report = _signed_report(repo, head, findings=[{**KNOWN, "baseline_id": "guide-F9"}])
+    report["pages"][0]["baseline"]["revision"] = forged_rev
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+    assert result_has(result, "is not on the base branch")
+
+
 # ---------------------------------------------------------------------------
 # Selection and report handling
 # ---------------------------------------------------------------------------

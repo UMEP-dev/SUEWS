@@ -100,6 +100,13 @@ class Git:
         proc = self._run("cat-file", "-e", f"{rev}^{{commit}}", check=False)
         return proc.returncode == 0
 
+    def is_ancestor(self, rev: str, of: str) -> bool:
+        """Return True when commit ``rev`` exists and is an ancestor of ``of``."""
+        if not self.has_commit(rev):
+            return False
+        proc = self._run("merge-base", "--is-ancestor", rev, of, check=False)
+        return proc.returncode == 0
+
     def merge_base(self, base: str, head: str) -> str:
         """Return the merge base of ``base`` and ``head``."""
         proc = self._run("merge-base", base, head, check=False)
@@ -866,11 +873,16 @@ def _check_baseline(git: Git, base: str, page: dict, result: Result) -> None:
             f"{path}: baseline path is {ref['path']!r}, expected {expected!r}"
         )
         return
-    revision = ref["revision"] if git.has_commit(ref["revision"]) else base
-    if revision != ref["revision"]:
-        result.notes.append(
-            f"{path}: baseline revision {ref['revision'][:12]} unavailable; read at base"
+    revision = ref["revision"]
+    # The baseline is trusted only as it stood on the base branch: a revision
+    # that is not an ancestor of the base (for example a commit on the PR
+    # branch) could carry forged baseline findings.
+    if not git.is_ancestor(revision, base):
+        result.failures.append(
+            f"{path}: baseline revision {revision[:12]} is not on the base branch; "
+            "the report must read the baseline at the pull request's base"
         )
+        return
     data = git.show(revision, expected)
     if data is None:
         result.failures.append(

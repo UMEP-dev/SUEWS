@@ -81,6 +81,38 @@ def test_physics_full_tier_adds_exactly_what_the_rule_records() -> None:
 
 
 @pytest.mark.core
+def test_collect_output_parser_ignores_warning_lines_that_quote_node_ids() -> None:
+    """Only collected node ids are read, not warning text that quotes one.
+
+    pytest 9 warns when `parametrize` receives a one-shot iterator, and the
+    warnings summary quotes the test's node id after an indent. That line must
+    not be reported as an unrecorded physics-full-only test.
+    """
+    param_id = "test/physics/test_synthetic.py::test_param[a b-c]"
+    stdout = (
+        f"{UNRECORDED_NODE}\n"
+        f"{param_id}\n"
+        "\n"
+        "========== warnings summary ==========\n"
+        "test/data_model/test_x.py:440\n"
+        "  PytestRemovedIn10Warning: Passing a non-Collection iterable ...\n"
+        "  Test: test/data_model/test_x.py::test_iter, argvalues type: enumerate\n"
+        '    @pytest.mark.parametrize("i,s", enumerate(SURFACES))\n'
+        "\n"
+        "2/9000 tests collected (8998 deselected) in 4.00s\n"
+    )
+
+    assert checker.parse_collected_node_ids(stdout) == [UNRECORDED_NODE, param_id]
+    assert (
+        checker.parse_collected_node_ids(
+            "  Test: test/data_model/test_x.py::test_iter, argvalues type: enumerate\n"
+        )
+        == []
+    )
+    assert checker.parse_collected_node_ids("no tests ran in 4.00s\n") == []
+
+
+@pytest.mark.core
 def test_empty_delta_with_nothing_recorded_passes() -> None:
     report = checker.check_tier_delta([], recorded=[])
 

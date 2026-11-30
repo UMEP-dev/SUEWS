@@ -164,6 +164,29 @@ def check_against_rule(collected: list[str], repo_root: Path) -> TierDeltaReport
     return check_tier_delta(collected, parse_recorded_nodes(rule_text))
 
 
+_NODE_ID_LINE = re.compile(r"[^\s:]+\.py::")
+
+
+def parse_collected_node_ids(stdout: str) -> list[str]:
+    """Return the node ids from `pytest --collect-only -q` stdout.
+
+    pytest prints each collected node id at column 0 as `path.py::name...`,
+    then a blank line, the "N tests collected" line, and optional `===`
+    sections such as the warnings summary. A warning entry can quote a node
+    id after an indent (for example `  Test: path.py::name, argvalues type:
+    enumerate`), so only unindented lines that begin with a `.py::` path are
+    node ids, and reading stops at the first `=` section header. Parameter
+    ids may contain spaces, so whitespace inside a line is not a criterion.
+    """
+    node_ids: list[str] = []
+    for line in stdout.splitlines():
+        if line.startswith("="):
+            break
+        if _NODE_ID_LINE.match(line):
+            node_ids.append(line)
+    return node_ids
+
+
 def collect_delta_nodes(repo_root: Path) -> list[str]:
     """Collect the `physics and slow and not core` node ids with pytest.
 
@@ -196,7 +219,7 @@ def collect_delta_nodes(repo_root: Path) -> list[str]:
             f"pytest collection failed (exit {result.returncode}); this is a "
             f"suite-wide collection error, not a tier-delta finding:\n{result.stderr}"
         )
-    return [line for line in result.stdout.splitlines() if "::" in line]
+    return parse_collected_node_ids(result.stdout)
 
 
 def main(argv: list[str]) -> int:

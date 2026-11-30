@@ -18,8 +18,8 @@ Non-SS specific SUEWS input file parameters also need to have appropriate values
 For example, LAI, albedos and emissivities are used by SUEWS-SS as explained in `more_SS_details`.
 
 
-RunControl.nml
-~~~~~~~~~~~~~~~
+RunControl.nml settings
+~~~~~~~~~~~~~~~~~~~~~~~
 See `NetRadiationMethod` (sensible values are 1001, 1002 or 1003) in :ref:`RunControl.nml <RunControl>`.
 
 

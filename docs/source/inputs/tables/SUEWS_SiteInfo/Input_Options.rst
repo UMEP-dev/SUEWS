@@ -3220,7 +3220,7 @@ Input Options
 	:Configuration:
 		.. csv-table::
 			:class: longtable
-			:file: csv-table/snowDensMax.csv
+			:file: csv-table/SnowDensMax.csv
 			:header-rows: 1
 			:widths: 44 18 38
 
@@ -3233,7 +3233,7 @@ Input Options
 	:Configuration:
 		.. csv-table::
 			:class: longtable
-			:file: csv-table/snowDensMin.csv
+			:file: csv-table/SnowDensMin.csv
 			:header-rows: 1
 			:widths: 44 18 38
 

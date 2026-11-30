@@ -1,0 +1,135 @@
+# exercise-docs pilot: Getting Started (`docs/source/workflow.rst`)
+
+Pilot record for #2167 (parent #2161): the `exercise-docs` skill (compile-instruction version `v13.5`) run on Getting Started, with an independent water-balance check.
+This file is a shareable summary only; compiled scripts and raw run records are not committed, as the skill requires.
+Run date: 30 Nov 2026. Skill tree at the run: `cf2909ad7dbe4167da912e7c666c86d7257f68e9` (`.agents/skills/exercise-docs` on master `31edb2e4e156a9a2c8da4b53a7729262da9bf003`).
+
+## Outcome
+
+| #2167 acceptance item | Result |
+|---|---|
+| The run finds the problems in #2179 on its own, with evidence | **Not met as a set of findings.** One of the five #2179 items became a drafted finding; two were detected only as blocked prerequisites; two were not raised (see "Acceptance comparison"). Whether a blocked prerequisite with a quoted reason counts as "found" is a decision for the software maintainer. |
+| No finding that a reviewer, reading the quoted source, judges false | Met at the page revisions on the `page-revision-build` route, subject to review: the three false alarms were compile errors and were identified as such before the known answer was opened. Two reader-install-line observations are labelled as route observations, not page findings. |
+| The water-balance check passes under the agreed tolerance | **Pending decision.** The residual is of order 1e-12 mm per 5-minute step over the whole year; no tolerance has been set by the domain owner (water distribution has no named owner, so the software maintainer). |
+
+## Revisions, routes and identities
+
+Two arms were run, because the page was corrected after #2179 was filed (#2219, #2389 and others; #2179 closed on 27 Nov 2026):
+
+- **old** (known-answer arm): page and software at `81753c74c8a1ec6f2727b4f564ae13a37b8d9080`, the last master commit before #2179 was filed (21 Nov 2026 18:03 UTC). No `:doc-source:` labels exist at that revision, so the coordinator declared the page `hand-written` (basis: the same path is labelled `hand-written` on master).
+- **cur** (no-false-finding arm): page and software at `31edb2e4e156a9a2c8da4b53a7729262da9bf003` (master at the run), classified by its own `:doc-source: hand-written` label.
+
+| Arm | Page SHA-256 | `page_source_hash` | Wheel built from the revision |
+|---|---|---|---|
+| old | `ebec7bed314b9c1634f895d67d123c4c0523c2c32cc4e213632b97f6c8b31e5c` | `f4fefa33e425b7656e3b2e0e101dd712f4931876a12670cdd7ae505ff93d9ffe` | `supy 2026.11.21.dev8` (cp312, abi3, Linux x86_64) |
+| cur | `338f07f104e641f6696e807747c941a8778adef925ffdedbc4e673cf5fdaf5eb` | `6ea5dbd963a512db6b4adc3ad543cc69b93d34af0a1955e713c5a82656da1900` | `supy 2026.11.30.dev11` (cp312, abi3, Linux x86_64) |
+
+The snapshot is the page alone: pages it links with `:doc:` (the Sphinx-Gallery tutorials and others) were declared out of scope in both briefs.
+
+Routes: every journey of all four compiles ran on `page-revision-build` (a non-editable wheel built from the arm's revision, installed into a fresh Python 3.12 virtual environment with an empty `HOME` and work directory, on a remote Linux build host).
+The `reader-install-line` route (`pip install supy`, which resolved to the published `supy 2026.6.5`) ran for the cur Opus compile only; it was not run for the cur Codex compile or for the old arm (PyPI cannot deliver the old revision).
+
+Declared input (identical in all four briefs): `I1`, a copy of `test/fixtures/legacy_format/2019a/` standing for the reader's own legacy input directory in the "Migration from Legacy SUEWS" section.
+No next-period forcing file and no placeholder site or scenario YAML files were declared, and both briefs said so explicitly.
+
+## Compiles and comparison
+
+| Compile | Model | Cache key | Journeys | Steps | Assertions (executable / total) | Branches unrun | Wall time |
+|---|---|---|---|---|---|---|---|
+| old, Opus | `claude-opus-5-5` (subagent) | `[f4fefa33..., v13.5, claude-opus-5-5]` | 2 | 13 | 24 / 30 | 8 | about 6 min |
+| old, Codex | `gpt-6-astra` (medium effort) | `[f4fefa33..., v13.5, gpt-6-astra]` | 10 | 28 | 41 / 156 | 14 | about 2.5 min |
+| cur, Opus | `claude-opus-5-5` (subagent) | `[6ea5dbd9..., v13.5, claude-opus-5-5]` | 7 | 32 | 54 / 74 | 11 | about 6.5 min |
+| cur, Codex | `gpt-6-astra` (medium effort) | `[6ea5dbd9..., v13.5, gpt-6-astra]` | 10 | 39 | 73 / 131 | 19 | about 4.5 min |
+
+All four are blind first attempts (`attempt: 1`, `blind: true`); no corrective recompile was made.
+The Opus compile was designated primary before any run.
+A fresh comparator (Opus, not a compiler) found every verbatim step byte-identical to the page in both arms, and these disagreements:
+
+- **old, migration test block (lines 632-649).** Opus compiled and ran it; Codex blocked it at compile time because line 626 writes `modern_config.yml` and line 635 reads `migrated_config.yml`. Both saw the mismatch and neither renamed a file. The skill does not say whether a step whose input an earlier page step fails to create should be run or blocked; this is a gap in the procedure.
+- **cur, line 305 ("address the report's ACTION NEEDED section").** Codex inserted a step that reads the validation report and gates the starter run on it, labelled `reader-inferred`; Opus excluded the sentence. Judged an ambiguous page sentence. No result difference (the starter report had no ACTION NEEDED section).
+- Journey partitioning, `depends_on` structure and date-bound check formulation differed without affecting results.
+
+## Findings (frozen before #2179 was opened)
+
+Attributions are by a fresh diagnostician (Opus, not a compiler) from the run records and code at the pinned revisions.
+All observations are `reported` (run by this pilot), not `confirmed`.
+
+### Page-revision-build route
+
+- **GS-OLD-1, page, observed (old).** Lines 76 and 187 state that the result columns have the levels `(group, variable)`; the software names them `group` and `var`. Seen by both compiles (old Opus J1 A6; old Codex J1 A5, A12). The page history shows #2219 ("Name the output column levels group and var in the docs") later fixed this; the cur page states `group` and `var` and both cur compiles pass.
+- **GS-OLD-2, page, observed (old).** Line 626 converts to `modern_config.yml`; line 635 loads `migrated_config.yml`. Old Opus J2 S4 fails with `FileNotFoundError` for `migrated_config.yml`; old Codex blocked the same block for the same reason. Fixed later on the page (the cur page converts to `migrated_config.yml`).
+- **GS-CUR-1, unresolved between software and page, failure observed (cur).** The configuration `suews convert` writes from `I1` is rejected on load: `porosity_min_deciduous` 0.0 is below its bound 0.1 and `porosity_max_deciduous` 1.0 above 0.9. `I1` carries `PorosityMin 0` and `PorosityMax 1` in `Input/SUEWS_Veg.txt`, values legacy SUEWS ran with, and the converter passes them through without a check or warning. Same failure in cur Opus J7 (both routes) and cur Codex J9. Decision needed: must `suews convert` produce a loadable configuration (or flag such values), or must the migration section send the reader through `suews validate` first?
+
+### Reader-install-line route (`supy 2026.6.5` from PyPI; cur Opus only)
+
+These describe the published release against the current master page, on one compile; they are route observations, not page findings at the revision.
+
+- **GS-CUR-2, software (published release packaging), observed.** `pip install supy` on Linux, Python 3.12, resolved `pandas 3.1.2` with `scipy 1.14.1`; the sample run fails with `ImportError: Pandas requires version '1.16.1' or newer of 'scipy'`. The forcing loader turns the same error into a warning, and the starter-case run then fails with `No forcing data loaded`. `pyproject.toml` at `31edb2e` already pins `pandas<3` for this combination, so the gap is in the 2026.6.5 metadata.
+- **GS-CUR-3 and GS-CUR-4, version skew, observed.** `suews validate` in 2026.6.5 rejects `--dry-run`, `--forcing on` and `--science-fixes apply|off` (exit 2, the option is read as a path); all pass on the page-revision build. Whether release readers are shown these options (on `/stable/`) was not checked.
+- **GS-CUR-5, unresolved.** A check that the 2026.6.5 starter configuration sets `start_time` and `end_time` to 2012 (line 353) failed; the file content was not preserved, so the cause is open.
+
+### Compile errors (false alarms) and setup issues
+
+- **GS-OLD-C1 (compile).** Old Opus J1 A7 failed only because its check looked variables up by a level named `variable`, copied from the GS-OLD-1 text; old Codex A14-A28 passed for the same variables on the same build.
+- **GS-CUR-C1 (compile).** Cur Codex J1 A4 required `sim.output is output`; the property builds a new `SUEWSOutput` on each access, and line 189 promises access, not identity. Cur Opus A5 and A12 pass. (Side note for the code-text checker: the `SUEWSSimulation.output` docstring says `sim.run()` returns "the same" object.)
+- **GS-CUR-C2 (compile weakness).** Cur Opus J3 and J4 A4 ("no report files written") pass on the reader-install-line route although the command was rejected; those passes carry no evidence.
+- **GS-CUR-S1 (setup: coordinator declared-input error).** The page assumes the reader's own legacy input directory, which a reader can run; `I1` has no forcing file (its tracked tree lists no `Input/*data*.txt`, while the fixture README names `Kc_2012_data_60.txt`). Masked by GS-CUR-1, so the migration run beyond loading is untested.
+- **Attempt 0 (setup: executor).** The first batch of page-revision-build runs failed at install because the executor passed the wheel path relative to the run directory. The executor was fixed (path resolution only) and every page-revision-build journey rerun; the failed batch is retained with the evidence.
+
+## Acceptance comparison with #2179
+
+#2179 was retrieved after the findings were frozen (issue last updated 27 Nov 2026 12:35 UTC). Its five items, at the old arm's line numbers:
+
+| #2179 item | Pilot result |
+|---|---|
+| Lines 291-295: `suews validate config.yml`, but nothing creates `config.yml` | Detected as a blocked prerequisite by both compiles, each quoting that `config.yml` is neither created by the page nor declared (old Opus branches unrun; old Codex J6). Not raised as a finding. Unprompted: the briefs did not mention `config.yml`. |
+| Lines 333, 356-360, 423-427, 456-460: placeholder YAML files the page never provides | Detected as blocked prerequisites by both compiles. Not raised as a finding. Not fully unprompted: the briefs stated that no placeholder site or scenario YAML and no next-period forcing were declared. |
+| Line 626 writes `modern_config.yml`; line 635 opens `migrated_config.yml` | **Found**: GS-OLD-2. |
+| Lines 526-527: `Tau` and `TSurf` are not output names | Not exercised. The lines sit in `prepare_wrf_coupling`, which the page defines and never calls; both compiles (correctly under the rules) defined it without calling it. Old Opus left it as an untested assertion. |
+| Lines 64, 72-73: `sim.results` raises a deprecation warning on every call | Present in the evidence (`DeprecationWarning: sim.results is deprecated ...` in old Opus and old Codex J1 S3/S4 stderr) but asserted by neither compile and not raised as a finding. |
+
+Additional true finding not in #2179: GS-OLD-1 (column level names), later fixed by #2219.
+
+This differs from the earlier pilot recorded in #2320, which reported acceptance met: on this run, at skill compile-instruction version `v13.5`, three of the five items were not produced as findings.
+
+Procedure gaps the run exposed (proposals for the software maintainer, not changes made here):
+
+- A step blocked because an earlier page step never creates its input is recorded as unrun scope, not as a page finding; the comparator flagged this independently (old arm, migration block). A rule that a page-caused block is a page finding would have turned the first two rows into findings.
+- Warnings in step stderr are retained but never examined; a deprecation or user warning emitted by verbatim page code is not turned into an observation.
+- Functions the page defines but never calls are compiled as definitions only, so names inside them (here `Tau`, `TSurf`) are never checked against the software. A static check of names used in such bodies against the output registry would cover this without inventing a call.
+
+## Water-balance check
+
+A coordinator script, separate from every compiled journey, ran the page's own sample simulation (`SUEWSSimulation.from_sample_data().run()`) in a fresh environment on each arm's page-revision wheel and computed two residuals from the returned outputs over the whole simulated period (2012-01-01 00:05 to 2013-01-01 00:00, 105408 steps of 5 min, grid 1):
+
+- **R2, storage closure** (the accounting of `water_balance_residual_mm` in `test/physics/test_option_sweep.py`): per step, the change in `State + sum(sfr_s * ss_s_next)` minus `Rain + Irr - Evap - RO`, with the soil store taken from the `debug` output group and the surface fractions from `sim.state_init`; the first step, which has no predecessor, is excluded.
+- **R1, budget identity**: per step, `Rain + Irr - Evap - RO - TotCh`. `TotCh` is accumulated in the kernel from the change in surface and soil stores (`src/suews/src/suews_phys_waterdist.f95` lines 974-976 at `31edb2e`), not from the fluxes, so R1 is also a closure test.
+
+| Arm | R2 max per step (mm) | R2 cumulative (mm) | R1 max per step (mm) | R1 cumulative (mm) | Rain / Evap / RO / storage change (mm) |
+|---|---|---|---|---|---|
+| old | 1.4e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 352.9 / 574.2 / -106.1 |
+| cur | 1.3e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 376.6 / 567.2 / -122.8 |
+
+No non-finite or `-999` values occurred in the inputs to either residual.
+The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's.
+
+## Cost and wall time
+
+- Compiles: Opus about 6-6.5 min and 184k-197k subagent tokens each; Codex about 2.5-4.5 min and 36k-43k tokens each (included academic allowance).
+- Comparator about 7 min (284k tokens); diagnostician about 7 min (254k tokens).
+- Builds (two wheels plus a development build) about 10 min; all 29 page-revision-build journeys ran in parallel in about 5 min, and the 7 reader-install-line journeys in about 4 min; the water-balance runs took 8 s of simulation each.
+- Cache reuse: none (first run at `v13.5`).
+
+## What the procedure did not state
+
+- How compiled journeys are made executable: a coordinator-written executor (persistent interpreter per journey, fresh shell per shell block, per-step inventories) and a journey JSON shape were specified in the briefs so that both compiles ran under identical mechanics.
+- How to embed the brief's own SHA-256 in the brief: the value given inside each brief was computed before substitution and does not match the file; the coordinator's untouched copies are the record.
+- Whether a step whose input the page itself fails to create is run or blocked (above).
+- Which tolerance the water-balance check uses when the domain owner has not set one.
+
+## Untested scope
+
+- Own-site YAML, checkpoint continuation into a next period (including `check_continuity=False`), multi-site parallel runs and climate scenarios: blocked in both arms for want of declared inputs.
+- The migration run beyond loading (GS-CUR-1, GS-CUR-S1).
+- Linked tutorials and pages, and the code-text checks for CLI help and docstrings (not run in this pilot).
+- The reader-install-line route for the cur Codex compile and for the old arm.

@@ -91,24 +91,30 @@ For a dry run (``suews validate --dry-run --format json FILE`` or ``suews valida
     }
 
 ``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
-``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable`` or ``cannot_run``);
-a dry run leaves out forcing checks unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it.
-Each error in the top-level ``errors`` list names the file it belongs to:
+``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
+``cannot_run``). A dry run leaves out forcing checks unless ``--forcing on`` is passed, so it does not report
+``run_ready`` without it. With ``--forcing on``, SuPy log lines currently appear on stdout before the envelope, so
+strip them (or parse from the first ``{``) before decoding.
+
+Each error in the top-level ``errors`` list names the file it belongs to. For example, a configuration whose
+building fraction is positive but whose ``bldgh`` is missing gives (``message`` shortened here):
 
 .. code-block:: json
 
     {
-      "file": "path/to/config.yml",
-      "message": "Required field 'bldgh' is missing",
-      "schema_path": "sites[0].properties.land_cover.bldgs",
-      "hint": "Required field 'bldgh' is missing",
-      "code": 1002,
-      "code_name": "MISSING_REQUIRED_FIELD",
+      "file": "bad.yml",
+      "message": "SUEWS Configuration Validation Error: ... land_cover.bldgs: bldgh is None but bldgs.sfr=0.38 > 0 ...",
+      "schema_path": "bad.yml",
+      "hint": "SUEWS Configuration Validation Error: ... land_cover.bldgs: bldgh is None but bldgs.sfr=0.38 > 0 ...",
+      "code": 1001,
+      "code_name": "VALIDATION_FAILED",
       "severity": "ERROR"
     }
 
 ``hint`` repeats ``message``. ``code``, ``code_name``, ``severity``, ``site_gridid``, ``site_index``, ``issue_code``
-and ``phase`` are present only when the validator supplied them.
+and ``phase`` are present only when the validator supplied them. Warning objects use the same fields; for the same
+file, a warning carries ``"issue_code": "A.MISSING_PARAM"`` and
+``"schema_path": "sites[0].properties.land_cover.bldgs.bldgh"``.
 
 Error Codes
 -----------
@@ -179,17 +185,18 @@ carries the phase-by-phase report, the readiness verdict and the paths the pipel
 
     {
       "validation_report": {...},
-      "verdict": "config_runnable",
-      "report_file": "report_config.txt",
-      "updated_yaml": "updated_config.yml",
+      "verdict": "run_ready",
+      "report_file": "/path/to/report_config.txt",
+      "updated_yaml": "/path/to/updated_config.yml",
       "phases_run": ["A", "B", "C"]
     }
 
-The pipeline also writes ``report_config.json`` beside ``report_config.txt``. ``updated_yaml`` is ``null`` when no
+``report_file`` and ``updated_yaml`` are absolute paths in the directory of the input file. The pipeline also writes
+``report_config.json`` beside ``report_config.txt``. ``updated_yaml`` is ``null`` when no
 updated YAML was produced, and ``data`` gains ``evidence_dir`` when the pipeline kept per-phase evidence.
 Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings`` lists with ``phase``, ``code``,
-``message``, ``severity`` and ``yaml_path`` fields. Here ``code`` is a string slug of the form
-``<phase>.<category>.<parameter>``, not an integer from the table above.
+``message``, ``severity`` and ``yaml_path`` fields. Here ``code`` is a string identifier such as
+``A.RENAMED_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
 
 CI/CD Integration
 -----------------

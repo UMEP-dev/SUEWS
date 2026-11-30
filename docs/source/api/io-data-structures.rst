@@ -209,15 +209,18 @@ relative and absolute tolerances of ``1e-12``.
 
    from supy import SUEWSCheckpoint, SUEWSSimulation
 
-   # sim.save() writes <site>_SUEWS_checkpoint.json; for the sample site "KCL":
-   checkpoint = SUEWSCheckpoint.from_file("KCL_SUEWS_checkpoint.json")
+   # Written earlier with output.checkpoint.to_file("checkpoint.json")
+   # (sim.save() also writes <site>_SUEWS_checkpoint.json to the output directory)
+   checkpoint = SUEWSCheckpoint.from_file("checkpoint.json")
 
    sim_next = SUEWSSimulation.from_checkpoint(
        "config.yml",
        checkpoint,
    )
+   # Template: your forcing for the period that follows the checkpoint, with
+   # matching date bounds (the configuration still holds the first period's dates)
    sim_next.update_forcing("forcing_next_period.txt")
-   output_next = sim_next.run()
+   output_next = sim_next.run(start_date="2013-01-01", end_date="2013-12-31")
 
 Use ``checkpoint.to_file(path)`` to write the checkpoint explicitly, or
 ``sim.save(path)`` to save it alongside the configured output files. Checkpoints

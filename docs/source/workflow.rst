@@ -25,7 +25,7 @@ Part I: Your First Simulation (Interactive Tutorial)
 The best way to understand SUEWS is to run it immediately. Follow this interactive tutorial to get hands-on experience.
 
 Installation and Setup
-^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^
 
 **Install SuPy:**
 
@@ -48,7 +48,7 @@ Installation and Setup
    print("[OK] SUEWS is ready to use!")
 
 Quick Start: Sample Data Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Step 1: Load sample data and run your first simulation**
 
@@ -219,12 +219,12 @@ This notebook includes:
 - Troubleshooting tips
 
 Part II: Configure SUEWS for Your Site
----------------------------------------
+--------------------------------------
 
 Now that you understand how SUEWS works, let's configure it for your specific research site.
 
 Understanding YAML Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format. The abbreviated excerpt below illustrates the layout (use ``suews init`` in the next section to generate a complete starter file). Physics options accept an integer code or a readable form; the codes and names are listed in the generated :doc:`/inputs/yaml/index` reference:
 
@@ -283,7 +283,7 @@ Modern SUEWS uses YAML configuration files that organise all model parameters in
                value: 0.04
 
 Validate Your Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 Before running simulations, scaffold a starter case (or bring your own YAML configuration), validate it, and review any issues:
 
@@ -302,14 +302,14 @@ Before running simulations, scaffold a starter case (or bring your own YAML conf
 
 For any configuration ``<name>.yml``, ``suews validate`` writes ``updated_<name>.yml``, ``report_<name>.txt``, and ``report_<name>.json`` beside the input file. By default, the validator writes recognised parameter-name updates and may add ``null`` placeholders for missing critical parameters (omitted optional fields are not padded). It reports missing values and physics option conflicts for your attention; the output is not necessarily ready to run.
 
-The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. By default the check includes the forcing file named in the configuration, so a missing forcing file is reported as an error. To check without writing any files, add ``--dry-run``. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
+The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. By default the check includes the forcing file named in the configuration, so a missing forcing file is reported as an error. To check without writing any files, add ``--dry-run``; a dry run leaves out the forcing checks unless you also pass ``--forcing on``. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
 
 Scientific changes, such as initial temperatures and small surface-fraction corrections, are only suggested in the report, not written to the YAML. Use ``--science-fixes apply`` to write these changes, or ``--science-fixes off`` to suppress scientific suggestions while retaining validation checks.
 
 For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator (see :doc:`/api/python-cli-equivalents`).
 
 Setup Your Site Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^
 
 For detailed guidance on configuring SUEWS for your specific site:
 
@@ -434,12 +434,12 @@ For detailed guidance on obtaining and preparing surface characteristics data,
 see :doc:`/inputs/surface-data-preparation`.
 
 Part III: Advanced Applications and Research
----------------------------------------------
+--------------------------------------------
 
 SuPy enables sophisticated urban climate research through powerful analysis capabilities and model coupling options.
 
 Multi-Site and Comparative Studies
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Parallel Processing for Multiple Sites:**
 
@@ -585,7 +585,7 @@ SuPy enables integration with other atmospheric and urban models:
 **Complete Tutorial**: :doc:`External Model Integration </auto_examples/tutorial_06_external_coupling>`
 
 Advanced Analysis Patterns
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 **Urban Heat Island Analysis:**
 
@@ -665,7 +665,7 @@ Advanced Analysis Patterns
        }
 
 Migration from Legacy SUEWS
-----------------------------
+---------------------------
 
 **For users transitioning from table-based SUEWS:**
 

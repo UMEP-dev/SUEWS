@@ -171,8 +171,9 @@ starter configuration and forcing file (see :doc:`/workflow`).
         'config.yml',
         'output_dir/checkpoint.json',
     )
+    # Pass the next period's dates: the configuration still holds the first period's
     sim_next.update_forcing('forcing_next_period.txt')
-    output_next = sim_next.run()
+    output_next = sim_next.run(start_date='2013-01-01', end_date='2013-12-31')
 
     # Update configuration and re-run
     sim.update_config({'model': {'control': {'tstep': 600}}})

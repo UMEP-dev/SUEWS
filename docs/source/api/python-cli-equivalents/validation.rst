@@ -1,7 +1,7 @@
 :doc-source: hand-written
 
 Configuration Validation
--------------------------
+------------------------
 
 Validating YAML configuration files programmatically.
 
@@ -14,8 +14,10 @@ CLI Command
     # report_config.txt and report_config.json beside config.yml
     suews validate config.yml
 
-    # Read-only check: no files written, result on stdout
+    # Read-only check: no files written, result on stdout; forcing checks are
+    # off in a dry run unless you add --forcing on
     suews validate --dry-run config.yml
+    suews validate --dry-run --forcing on config.yml
 
 ``suews validate`` exits with status 1 when the configuration cannot run. The
 ``-p``/``--pipeline`` phase selector is deprecated and prints a
@@ -26,7 +28,7 @@ and fix policy are described in :doc:`/inputs/yaml/validation`, and every
 rule the validator applies is listed in the :ref:`validation_rulebook`.
 
 Python Equivalent (In-Memory Validation)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :func:`supy.validate_config` runs the same unified validator as
 ``suews validate`` and returns a :class:`~supy.ValidationReport`. By default it
@@ -58,7 +60,7 @@ runs in memory, writes no files, and leaves the forcing data out
     report = supy.validate_config("config.yml", write_outputs=True)
 
 Python Equivalent (Readiness of a Loaded Simulation)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For a configuration already loaded into a simulation,
 :meth:`~supy.SUEWSSimulation.check_readiness` runs the same validator together

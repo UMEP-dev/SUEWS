@@ -21,7 +21,7 @@ full option lists, run ``suews schema --help`` or see the generated
 :doc:`/contributing/schema/schema_cli`.
 
 Python Equivalent (Schema Export)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
@@ -43,7 +43,7 @@ Python Equivalent (Schema Export)
     print("Schema exported successfully!")
 
 Python Equivalent (Schema Validation)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Validate a configuration through the data model with
 :func:`supy.validate_config`, the validator behind ``suews validate`` (see
@@ -67,7 +67,7 @@ Validate a configuration through the data model with
             print(f"[{error.code}] {error.yaml_path}: {error.message}")
 
 Python Equivalent (Schema Migration)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 

@@ -1,7 +1,7 @@
 :doc-source: hand-written
 
 Configuration Conversion
--------------------------
+------------------------
 
 Converting between SUEWS input formats programmatically.
 
@@ -21,7 +21,7 @@ the full option list, run ``suews convert --help`` or see the generated
 :ref:`api_command_line` reference.
 
 Python Equivalent
-~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~
 
 :func:`~supy.util.converter.convert_to_yaml` performs the conversion. Unlike
 the command, it does not detect the table release for you: ``from_ver=None``
@@ -54,12 +54,14 @@ releases. Detect the release with
 Both calls return ``None`` and raise an exception if the conversion fails.
 
 Advanced Usage with Debugging
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :func:`~supy.util.converter.detect_input_type` returns ``"nml"``,
-``"df_state"`` or ``"yaml"``. When the tables are converted between releases
-(that is, ``from_ver`` is set), ``debug_dir`` keeps the intermediate tables
-from each release step for inspection:
+``"df_state"`` or ``"yaml"``. When tables from an older release are converted
+through several release steps (for example ``from_ver="2016a"``),
+``debug_dir`` keeps the intermediate tables of each step (``step_2016a_to_2017a``
+and so on) for inspection; tables already at the current release need no
+steps, so nothing is written there:
 
 .. code-block:: python
 

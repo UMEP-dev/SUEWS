@@ -1421,7 +1421,8 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     """Committed baseline is valid; CI job is report-only, standard-PR-only, and path-filtered."""
     baseline_path = REPO_ROOT / "scripts/lint/test_duration_baseline.json"
     baseline = guard.load_baseline(baseline_path)
-    assert set(baseline.lanes) == {"api", "physics"}
+    assert baseline.schema_version == 2
+    assert set(baseline.lanes) == {"tooling", "unit", "native", "physics"}
     assert len(baseline.generated_from_runs) >= 6
     for lane, lb in baseline.lanes.items():
         assert lb.total_cpu_seconds > 0.0, lane

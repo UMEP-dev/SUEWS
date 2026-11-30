@@ -142,10 +142,46 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "debt_opt_stebbs_archetype"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
+      group: "nullable_irrigation_fraction_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_snowpack_limit_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_unread_at_position"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_bioco2_enh_evergreen"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_initial_temperature_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_stebbs_archetype_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_stebbs_props_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
   - selector:
       ledger: "S"
       group: "debt_opt_stebbs_props"

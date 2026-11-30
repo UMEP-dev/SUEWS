@@ -66,6 +66,8 @@ needing a value.
 
 from __future__ import annotations
 
+import struct
+
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
 
@@ -287,8 +289,12 @@ BIOGENIC_CO2_REQUIRED: RequirementTable = {
     ),
 }
 BIOGENIC_RESPIRATION_FIELDS: tuple[str, ...] = ("resp_a", "resp_b")
-BIOGENIC_RESPIRATION_SFR_MIN: float = 0.005
-BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = 0.01
+# The kernel compares against default-real (single-precision) literals and the
+# bridge mirrors them as ``0.005_f32 as f64``; the same widened values are used
+# here so an ``sfr`` of exactly 0.005 (or a vegetation total of exactly 0.01)
+# counts as read, as it does there.
+BIOGENIC_RESPIRATION_SFR_MIN: float = struct.unpack("f", struct.pack("f", 0.005))[0]
+BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = struct.unpack("f", struct.pack("f", 0.01))[0]
 BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
     "alpha_bio_co2": (1, 2, 3),
     "beta_bio_co2": (1, 2, 3, 4),
@@ -300,7 +306,10 @@ BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
 # The minimum respiration is checked on every active vegetated surface under
 # every family (gh#2087). The general model (3x) reads the enhancement
 # coefficients from the evergreen surface whenever any vegetation is present,
-# whatever the evergreen fraction. Omitting them keeps the default.
+# whatever the evergreen fraction, as the bridge requires; only when an absent
+# vegetated surface carries a -999 or non-finite sentinel coefficient does the
+# kernel read the first present vegetated surface instead (#2363), which is
+# not checked here. Omitting them keeps the default.
 BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
     "min_res_bioco2": (1, 2, 3, 4),
 }

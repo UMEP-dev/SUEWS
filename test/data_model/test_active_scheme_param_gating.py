@@ -210,6 +210,38 @@ def test_inactive_scheme_accepts_missing_value(sample_dict, physics, path, value
     assert isinstance(config, SUEWSConfig)
 
 
+# (case id, physics, path, extra edits, fragment) -- exactly at the kernel's
+# single-precision reading thresholds, so still read and still rejected.
+REJECT_AT_THRESHOLD = [
+    (
+        "resp-surface-at-0.005",
+        {EM: {"value": 12}},
+        f"{LC}.grass.resp_a",
+        {f"{LC}.grass.sfr": 0.005, f"{LC}.paved.sfr": 0.455},
+        "land_cover.grass.resp_a is None",
+    ),
+    (
+        "resp-vegetation-sum-at-0.01",
+        {EM: {"value": 12}},
+        f"{LC}.dectr.resp_b",
+        {f"{LC}.dectr.sfr": 0.006, f"{LC}.grass.sfr": 0.004, f"{LC}.paved.sfr": 0.47},
+        "land_cover.dectr.resp_b is None",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("physics", "path", "extra", "fragment"),
+    [case[1:] for case in REJECT_AT_THRESHOLD],
+    ids=[case[0] for case in REJECT_AT_THRESHOLD],
+)
+def test_field_at_reading_threshold_is_rejected(
+    sample_dict, physics, path, extra, fragment
+):
+    with pytest.raises(ValueError, match=fragment):
+        SUEWSConfig.from_dict(_build(sample_dict, physics, path, OMIT, extra))
+
+
 # (case id, physics, path, extra edits) -- below the kernel's reading thresholds.
 ACCEPT_BELOW_THRESHOLD = [
     (

@@ -39,7 +39,7 @@ The first pass takes the solved value unchanged; passes 2 to 10 use :math:`\alph
 After ten passes the factor decays by 0.7 per pass, whether or not a stable fold has been diagnosed.
 The decay leaves earlier passes unchanged relative to fixed-factor relaxation.
 Near the stable fold the solved value can jump from a small :math:`(z-d)/L` to the stable clip as downward sensible heat flux grows.
-The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m s\ :sup:`-1`.
+The outer iteration stops when the surface temperature changes by no more than 0.05 K between passes and, over the same pass, :math:`(z-d)/L` has changed by less than 0.005 and the free-convection velocity (below) by less than 0.005 m |s^-1|.
 The temperature test alone can pass while the relaxed stability is still moving, which leaves :math:`r_a` alternating from one timestep to the next.
 The decaying factor can still end the iteration on these tests without reaching a fixed point (decay-assisted termination).
 Passing these tests does not establish a vanishing unrelaxed stability residual or bound differences from the unrelaxed model.
@@ -67,21 +67,22 @@ Net all-wave radiation, Q\*
 ---------------------------
 
 There are several options for modelling or using observed radiation
-components depending on the data available. As a minimum, SUEWS requires
-incoming shortwave radiation to be provided.
+components depending on the data available, selected with
+``model.physics.net_radiation`` (see the generated
+:ref:`net_radiation <net_radiation>` reference for the options). As a minimum,
+SUEWS requires incoming shortwave radiation to be provided.
 
 #. Observed net all-wave radiation can be provided as input instead of
    being calculated by the model.
 #. Observed incoming shortwave and incoming longwave components can be
    provided as input, instead of incoming longwave being calculated by
    the model.
-#. Other data can be provided as input, such as cloud fraction (see
-   options in `RunControl.nml`).
+#. Other data can be provided as input, such as cloud fraction.
 #. **NARP** (Net All-wave Radiation Parameterization) :cite:`O03,L11` scheme calculates outgoing
    shortwave and incoming and outgoing longwave radiation components
    based on incoming shortwave radiation, temperature, relative humidity
    and surface characteristics (albedo, emissivity).
-#. `SPARTACUS-Surface (SS)` computes the 3D interaction of shortwave and longwave radiation with complex surface canopies, including vegetated and urban canopies (with or without vegetation). More details can be found in the `SPARTACUS-Surface (SS)` section.
+#. **SPARTACUS-Surface (SS)** computes the 3D interaction of shortwave and longwave radiation with complex surface canopies, including vegetated and urban canopies (with or without vegetation). More details can be found in :ref:`the SPARTACUS-Surface section <spartacus_surface>`.
 #. **BEERS** (Building Envelope Energy Radiation Scheme) estimates directional radiation fluxes and mean radiant temperature at a generic point in an idealised street canyon. It does not represent tree shading. More details can be found in :ref:`the BEERS section <beers_scheme>`.
 
 .. _shortwave_partition:
@@ -112,7 +113,9 @@ SPARTACUS. Select the scheme with ``model.physics.kdown_split_method``:
      - Use the Reindl et al. (1990) diffuse-fraction correlation
        :cite:`R90`, as implemented in BEERS.
 
-For example, with incoming longwave estimated from air conditions:
+For example, with incoming longwave estimated from air conditions (SPARTACUS
+with buildings also needs a facet-resolved storage heat method, here EHC; see
+:ref:`spartacus_surface`):
 
 .. code-block:: yaml
 
@@ -120,6 +123,7 @@ For example, with incoming longwave estimated from air conditions:
      physics:
        net_radiation: ldown_ss_air
        kdown_split_method: reindl
+       storage_heat: ehc
 
 The ``perez`` option retains method number 3 and the default calculation.
 It uses the no-time-series-correction DIRINT coefficients, without the
@@ -161,7 +165,7 @@ partitioning; it does not change NARP or BEERS method selection.
 .. _beers_scheme:
 
 BEERS (Building Envelope Energy Radiation Scheme)
---------------------------------------------------
+-------------------------------------------------
 
 **BEERS** is a one-dimensional port of the radiation scheme of SOLWEIG :cite:`F08`.
 It estimates the shortwave and longwave radiation reaching a standing person from six directions (from above, from below and from the four cardinal directions) and the resulting mean radiant temperature (Tmrt).
@@ -193,12 +197,12 @@ Downward longwave radiation combines the incoming longwave radiation from SUEWS,
 Ground and wall surface temperatures are not obtained from an energy balance.
 Their excess over air temperature follows an empirical diurnal cycle taken from SOLWEIG, scaled by the clearness of the sky and set to zero at night.
 
-**Output:** The ``BEERS`` output group holds the solar position, the global, direct and diffuse irradiance, the shortwave and longwave fluxes from the six directions, Tmrt, the clearness index and clear-sky quantities, the sky-view factors, the sunlit fractions and the temperatures used in the calculation.
-The output contract classifies this group as provisional.
+**Output:** The ``BEERS`` output group (:ref:`beers_output`) holds the solar position, the global, direct and diffuse irradiance, the shortwave and longwave fluxes from the six directions, Tmrt, the clearness index and clear-sky quantities, the sky-view factors, the sunlit fractions and the temperatures used in the calculation.
+The output contract classifies this group as provisional, so saving it needs ``include_provisional: true`` in the output block (see :ref:`output-groups`).
 Several variables hold something other than their names, or their descriptions in the output variable reference, suggest:
 
 - ``SH_Ground`` and ``SH_Walls`` are sunlit fractions, not shadow fractions as their names suggest, and both are 0 at night. ``SH_Ground`` runs from 0 to 1 (fully sunlit). ``SH_Walls`` is averaged over the two facing walls of the canyon, one of which is always in shade, so it never exceeds 0.5.
-- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``. Until this was corrected (GitHub issue 1866) each of the two columns held the other's value.
+- ``DirectRad`` is the direct-beam irradiance on a surface normal to the sun, not on the horizontal, so it can exceed ``GlobalRad`` when the sun is low; ``DiffuseRad`` is the diffuse irradiance on a horizontal surface, and ``DiffuseRad`` + ``DirectRad`` times the sine of the solar altitude equals ``GlobalRad``. Output written before this was corrected has the two columns swapped.
 - ``Tg`` and ``Tw`` are the excesses of ground and wall surface temperature over air temperature, not absolute surface temperatures.
 - ``SVF_BdVeg`` equals ``SVF_Ground``, because the vegetation sky-view factor is fixed at 1.
 - ``Ta`` is the forcing air temperature.
@@ -206,11 +210,11 @@ Several variables hold something other than their names, or their descriptions i
 
 **Development status:** The source code marks the canyon-shading and surface-temperature routines as translations still to be checked, and the constant roof sunlit fraction as a placeholder for a dependence on building morphology and sun position.
 
-Anthropogenic heat flux, Q\ :sub:`F`
+Anthropogenic heat flux, :math:`Q_F`
 ------------------------------------
 
 
-#. Two simple anthropogenic heat flux sub-models exist within SUEWS:
+#. Two simple anthropogenic heat flux sub-models exist within SUEWS, selected with ``model.physics.emissions`` (see the generated :ref:`emissions <emissions>` reference):
 
    -  :cite:t:`J11` approach, based on heating and cooling degree days and population density (allows distinction between weekdays and weekends).
    -  :cite:t:`L11` approach, based on a linear piece-wise relation with air temperature.
@@ -220,16 +224,16 @@ Anthropogenic heat flux, Q\ :sub:`F`
    -  **LUCY** :cite:`A11,L13`. A new version has been now included in UMEP. To distinguish it is referred to as `LQF`_
    -  **GreaterQF** :cite:`I11`. A new version has been now included in UMEP. To distinguish it is referred to as `GQF`_
 
-Storage heat flux, ΔQ\ :sub:`S`
--------------------------------
+Storage heat flux, :math:`\Delta Q_S`
+-------------------------------------
 
-#. Several sub-models are available to estimate the storage heat flux:
+#. Several sub-models are available to estimate the storage heat flux, selected with ``model.physics.storage_heat`` (see the generated :ref:`storage_heat <storage_heat>` reference):
 
-   -  **OHM** (Objective Hysteresis Model) :cite:`G91,GO99,GO02`. Storage heat heat flux is calculated using empirically-fitted relations with net all-wave radiation and the rate of change in net all-wave radiation.
+   -  **OHM** (Objective Hysteresis Model) :cite:`G91,GO99,GO02`. Storage heat flux is calculated using empirically-fitted relations with net all-wave radiation and the rate of change in net all-wave radiation.
    -  **AnOHM** (Analytical Objective Hysteresis Model) :cite:`S17`. OHM approach using analytically-derived coefficients. |NotRecmd|
-   -  **ESTM** (Element Surface Temperature Method) :cite:`O05`. Heat transfer through urban facets (roof, wall, road, interior) is calculated from surface temperature measurements and knowledge of material properties. **Not available in this version:** the YAML interface carries no surface-temperature input for it, so selecting ``storage_heat: 4`` is rejected at validation; use EHC or DyOHM.
-   -  **EHC** (Explicit Heat Conduction). With SPARTACUS-Surface radiation (``net_radiation`` 1001--1003), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, and the ``land_cover.bldgs`` and water thermal arrays are not used. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used.
-   -  **DyOHM** (Dynamic Objective Hysteresis Model) (Liu et al., in prep.). Calculates OHM coefficients dynamically from meteorological conditions and the outermost material layer. Method 6 applies DyOHM to all SUEWS land-cover surfaces: buildings use material layer 0 of ``land_cover.bldgs``, and each non-building land cover uses its own material layer 0. Method 7 uses STEBBS storage heat and temperatures for buildings, does not use ``land_cover.bldgs`` material layers, and applies DyOHM to non-building surfaces. Method 8 uses material layer 0 of ``land_cover.bldgs`` for building DyOHM and ordinary OHM for non-building surfaces. Roof and wall material properties are not used by DyOHM.
+   -  **ESTM** (Element Surface Temperature Method) :cite:`O05`. Heat transfer through urban facets (roof, wall, road, interior) is calculated from surface temperature measurements and knowledge of material properties. **Not available in this version:** the YAML interface carries no surface-temperature input for it, so selecting ``storage_heat: estm`` (method 4) is rejected at validation; use EHC or DyOHM.
+   -  **EHC** (Explicit Heat Conduction; ``storage_heat: ehc``, method 5). With SPARTACUS-Surface radiation (``net_radiation`` set to ``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``, methods 1001--1003), calculates storage heat flux through roof, wall, and solid non-building land-cover facets using all five material layers and their ``dz``, ``k``, and ``rho_cp`` values; EHC resolves every configured roof and wall vertical layer, the ``land_cover.bldgs`` thermal arrays are not used, and water keeps its own thermal layers with Crank--Nicolson conduction. With any other ``net_radiation`` (for example NARP), EHC instead lumps all land covers with a positive fraction and valid thermal layers, buildings and water included, into one plan-area slab weighted by surface fraction using each land cover's ``thermal_layers``; roof and wall layers are not used. See :doc:`outputs/ehc` for the surface coupling options and the EHC heat diagnostics.
+   -  **DyOHM** (Dynamic Objective Hysteresis Model) (Liu et al., in prep.). Calculates OHM coefficients dynamically from meteorological conditions and the outermost material layer. ``storage_heat: dyohm`` (method 6) applies DyOHM to all SUEWS land-cover surfaces: buildings use material layer 0 of ``land_cover.bldgs``, and each non-building land cover uses its own material layer 0. ``storage_heat: stebbs`` (method 7) uses STEBBS storage heat and temperatures for buildings, does not use ``land_cover.bldgs`` material layers, and applies DyOHM to non-building surfaces. ``storage_heat: dyohm_building`` (method 8) uses material layer 0 of ``land_cover.bldgs`` for building DyOHM and ordinary OHM for non-building surfaces. Roof and wall material properties are not used by DyOHM.
 
    The vertical-layer and material-layer indices are independent. See :ref:`layer_conventions` for their orientation, the input structure for five material layers, and a method-by-property decision table.
 
@@ -242,12 +246,10 @@ Turbulent heat fluxes, Q\ :sub:`H` and Q\ :sub:`E`
 
 #. **SUEWS** adopts a more biophysical approach to calculate the latent heat flux; the sensible heat flux is then calculated as the residual of the energy balance.
    The initial estimate of stability is based on the LUMPS calculations of sensible and latent heat flux.
-   Future versions will have alternative sensible heat and storage heat flux options.
 
 Sensible and latent heat fluxes from both LUMPS and SUEWS are provided in the :ref:`output files <output_files>`.
 Whether the turbulent heat fluxes are calculated using LUMPS or SUEWS can have a major impact on the results.
 For SUEWS, an appropriate surface conductance parameterisation is also critical :cite:`J11` :cite:`W16`.
-For more details see ``Differences_between_SUEWS_LUMPS_and_FRAISE``.
 
 Water balance
 -------------
@@ -266,25 +268,25 @@ The running water balance at each time step is based on the urban water balance 
    -  to pipes.
 
 Runoff Generation
-^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~
 
 SUEWS generates surface runoff through two primary mechanisms, both calculated at each model timestep:
 
 1. **Infiltration Excess Runoff (Hortonian Overland Flow)**
 
-   When the precipitation rate exceeds the infiltration capacity (default: 10 mm hr⁻¹), the excess precipitation becomes runoff:
+   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids:
 
    .. math::
 
-      R_\text{I} = P - I_\text{th}
+      R_\text{I} = W_\text{in} - I_\text{th}
 
    where:
 
    - :math:`R_\text{I}` is the infiltration excess runoff rate
-   - :math:`P` is the precipitation rate at the current timestep
+   - :math:`W_\text{in}` is the total water input to the surface at the current timestep (precipitation, irrigation, redistributed drainage and incoming water)
    - :math:`I_\text{th}` is the infiltration capacity threshold (adjusted for timestep duration)
 
-   This mechanism applies to all surface types (impervious and pervious).
+   This mechanism applies to the impervious (paved, buildings) and pervious land surfaces; open water generates runoff only through the saturation excess below.
 
 2. **Saturation Excess Runoff**
 
@@ -318,12 +320,13 @@ where :math:`n` is the number of timesteps per hour.
 
 **Water Routing**
 
-After generation, runoff is routed according to the water distribution matrix (``WaterDist``), which specifies:
+After generation, runoff is routed according to each land cover's water distribution (``waterdist``), which specifies:
 
 - Fractions going directly to runoff pipes
 - Fractions redistributed between surfaces
 - Fractions directed to soil storage (for pervious surfaces)
-- Overflow routing to water bodies via the ``RunoffToWater`` parameter
+
+Runoff above the pipe capacity (``pipecapacity``) is routed to the water surface according to the site property ``runofftowater``.
 
 The total runoff from a grid cell includes contributions from all surface types, subject to pipe capacity limitations. For YAML ``waterdist`` keys, active-surface requirements (``sfr > 0``), load-time zero normalisation, and post-load validation rules, see :ref:`waterdist_yaml_rules` and :doc:`/inputs/yaml/config-reference/waterdistribution`.
 
@@ -334,7 +337,7 @@ The snowmelt model is described in :cite:t:`J14`.
 Changes since v2016a:
 1) previously all surface states could freeze in 1-h time step, now the freezing surface state is
 calculated similarly as melt water and can freeze within the snow pack.
-2) Snowmelt-related coefficients have also slightly changed (see `SUEWS_Snow.txt`).
+2) Snowmelt-related coefficients have also slightly changed (see the generated :doc:`snow parameters reference </inputs/yaml/config-reference/snowparams>`).
 
 Convective boundary layer
 -------------------------
@@ -358,13 +361,13 @@ A convective boundary layer (CBL) slab model :cite:`CG01` calculates the CBL hei
 
 
 
-.. _LQF: http://umep-docs.readthedocs.io/en/latest/OtherManuals/LQF_Manual.html
-.. _GQF: http://umep-docs.readthedocs.io/en/latest/OtherManuals/GQF_Manual.html
+.. _LQF: https://umep-docs.readthedocs.io/en/latest/OtherManuals/LQF_Manual.html
+.. _GQF: https://umep-docs.readthedocs.io/en/latest/OtherManuals/GQF_Manual.html
 
 .. _rsl_mod:
 
 Wind, Temperature and Humidity Profiles in the Roughness Sublayer
-----------------------------------------------------------------------------
+-----------------------------------------------------------------
 A diagnostic RSL scheme for calculating the wind, temperature and humidity profiles in the roughness sublayer is implemented in 2020a following :cite:t:`HF07, HF08` and :cite:t:`T19`.
 A recent application of this RSL scheme can be found in :cite:t:`T21`.
 
@@ -403,7 +406,7 @@ Common near-surface diagnostics:
    -  RH2: air relative humidity
    -  U10: wind speed
 
-are calculated by the `RSL scheme <rsl_mod>` by interpolating the profiles to their reference heights, which differ between the two schemes.
+are calculated by the :ref:`RSL scheme <rsl_mod>` by interpolating the profiles to their reference heights, which differ between the two schemes.
 
 .. _rsl_diag_heights:
 
@@ -419,6 +422,8 @@ are calculated by the `RSL scheme <rsl_mod>` by interpolating the profiles to th
    The :math:`z_d` and :math:`z_0` used at each timestep are reported as ``zd_RSL`` and ``z0_RSL`` in the RSL output group.
 
 
+.. _spartacus_surface:
+
 SPARTACUS-Surface (SS)
 ----------------------
 
@@ -432,7 +437,7 @@ SPARTACUS-Surface (SS)
    -  Include snow
 
 Introduction to SS
-******************
+~~~~~~~~~~~~~~~~~~
 
 The `SPARTACUS-Surface module <https://github.com/ecmwf/spartacus-surface>`_ computes the 3D interaction of shortwave and longwave radiation with complex surface canopies, including vegetated and urban canopies (with or without vegetation).
 
@@ -473,7 +478,7 @@ Each time light is intercepted it can undergo diffuse or specular reflection, be
 The probabilities for buildings and the ground are determined by albedos and emissivities, and for trees are determined by extinction coefficients and single scattering albedos.
 
 SUEWS-SS Characteristics
-************************
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 -  Maximum of 15 SPARTACUS vertical layers.
 
@@ -500,23 +505,18 @@ SUEWS-SS Characteristics
 
 -  Inputs from SUEWS include land-cover fractions (``sfr_surf``), solar zenith angle (``zenith_deg``), surface-temperature arrays (``tsfc_surf``, ``tsfc_roof`` and ``tsfc_wall``), incoming shortwave and longwave radiation (``kdown``, ``kdown_direct``, ``kdown_diffuse`` and ``ldown``), air temperature and optional RSL temperature-profile arrays (``Tair_C``, ``rsl_z`` and ``rsl_t_C``), surface albedo and emissivity (``alb_surf`` and ``emis_surf``), vegetation LAI (``LAI_id``), and SPARTACUS vertical-layer properties such as ``height``, ``building_frac``, ``veg_frac``, ``building_scale``, ``veg_scale`` and ``veg_ext``.
 
--  SS specific input parameters: read in from `SUEWS_SPARTACUS.nml`.
+-  SS specific input parameters are set under ``sites[].properties.spartacus`` and ``sites[].properties.vertical_layers`` (see the generated :doc:`SPARTACUS parameters </inputs/yaml/config-reference/spartacusparams>` and :doc:`vertical layers </inputs/yaml/config-reference/verticallayers>` references).
 
 -  Outputs passed back to SUEWS include net radiation and flux terms: bulk net radiation (``qn``), outgoing shortwave and longwave radiation (``kup`` and ``lup``), surface net radiation by land-cover class (``qn_surf``), layer-resolved roof and wall net radiation (``qn_roof`` and ``qn_wall``), and incoming roof and wall shortwave/longwave radiation diagnostics.
 
 -  SPARTACUS also reports diagnostic top-of-canopy quantities such as ``alb_spc``, ``emis_spc`` and ``lw_emission_spc`` in the SPARTACUS output file. These are used internally to derive outgoing shortwave and longwave fluxes, but the quantities passed back into the SUEWS energy-balance calculations are the fluxes and net-radiation terms.
 
-.. margin::
-
-  .. [#ss_output] this will be updated but requires other updates first as of December 2021
-
-
-- Output variables (including multi-layer ones) are in SUEWS-SS output file ``SSss_YYYY_SPARTACUS.txt``. [#ss_output]_
+- Output variables (including multi-layer ones) are in the provisional ``SPARTACUS`` output group, written to ``{site}{grid}_YYYY_SPARTACUS_TT.txt`` (see :ref:`output-spartacus`).
 
 
 
 RSL and SS Canopy Representation
-********************************
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 
 -  The RSL diagnostic profile contains 30 height levels. With RST, levels 1 to 19 lie within the urban canopy, level 20 at its top, and the remaining 10 levels run from just above the canopy top to the forcing height (see :ref:`rsl_mod` for the MOST layout).
@@ -546,40 +546,38 @@ Building and vegetation fractions can vary between vertical layers.
 .. .. |SUEWS005|
 
 How to use SUEWS-SS
-*******************
+~~~~~~~~~~~~~~~~~~~
 
 
-Inputs
-^^^^^^
+.. rubric:: Inputs
 
-To run SUEWS-SS the SS specific files that need to be modified are:
+To run SUEWS-SS, set in the YAML configuration:
 
-- `RunControl.nml` (see `NetRadiationMethod`)
+- ``model.physics.net_radiation`` to one of the SPARTACUS options (``ldown_ss_observed``, ``ldown_ss_cloud`` or ``ldown_ss_air``; see the generated :ref:`net_radiation <net_radiation>` reference);
 
-- `SUEWS_SPARTACUS.nml`
+- with buildings present, ``model.physics.storage_heat`` to a facet-resolved method: ``ehc`` (method 5), or ``stebbs`` (method 7) with STEBBS enabled; validation rejects other methods;
+
+- the SS parameters under ``sites[].properties.spartacus`` and the vertical structure under ``sites[].properties.vertical_layers``.
 
 .. note::
 
-  Non-SS specific SUEWS input file parameters also need to have appropriate values.
-  For example, LAI, albedos and emissivities are used by SUEWS-SS as explained in `more_SS_details`.
+  Other SUEWS parameters also need appropriate values.
+  For example, LAI, albedos and emissivities are used by SUEWS-SS as explained in :ref:`more_SS_details`.
 
+.. rubric:: Outputs
 
-
-
-Outputs
-^^^^^^^^^^^^
-
-See `SSss_YYYY_SPARTACUS_TT.txt`.
+See :ref:`output-spartacus`.
 
 
 
 .. _more_SS_details:
 
 More background information
-***************************
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Vegetation single scattering albedo (SSA)
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. _Vegetation single scattering albedo (SSA):
+
+.. rubric:: Vegetation single scattering albedo (SSA)
 
 The **shortwave** broadband SSA is equal to the sum of the broadband reflectance :math:`R` and broadband transmittance :math:`T` :cite:`Yang2020Sep`.
 Given reflectance :math:`r` and transmittance :math:`t` spectra the SSA is calculated to modify equation
@@ -604,53 +602,49 @@ There are more tree R and T profiles `here <https://rami-benchmark.jrc.ec.europa
 	RAMI5\ :sup:`5` data used to calculate R, T, and SSA, and R, T, and SSA values: (a) top-of-atmosphere incoming solar flux and clear-sky surface spectrum :cite:`Hogan2020Dec` (b) RAMI5 r and t spectra, and (c) calculated broadband R, T, and SSA values.
 
 
-The **longwave** broadband SSA could be calculated in the same way but with the integral over the thermal infra-red (8-14 𝜇m), S replaced with the Plank function at Earth surface temperature, and r and t for the spectra for the thermal infra-red.
+The **longwave** broadband SSA could be calculated in the same way but with the integral over the thermal infra-red (8-14 :math:`\mu`\ m), S replaced with the Plank function at Earth surface temperature, and r and t for the spectra for the thermal infra-red.
 The approximation that R + T = 2R can be made.
 r for different materials is available at https://speclib.jpl.nasa.gov/library.
-The peak in the thermal infra-red is ~10 𝜇m.
+The peak in the thermal infra-red is about 10 :math:`\mu`\ m.
 Based on inspection of r profiles for several tree species SSA=0.06 is the default value.
 
-Building albedo and emissivity
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. rubric:: Building albedo and emissivity
 
 Use broadband values in Table C.1 of :cite:t:`Kotthaus2014Aug`.
-Full spectra can be found in the `spectral library documentation <http://micromet.reading.ac.uk/spectral-library/>`__.
+Full spectra can be found in the `spectral library documentation <https://micromet.reading.ac.uk/spectral-library/>`__.
 
-Ground albedo and emissivity
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.. rubric:: Ground albedo and emissivity
 
-In SUEWS-SS this is calculated as::
+In SUEWS-SS this is calculated as:
 
-   (𝛼(1)*sfr(PavSurf)+𝛼(5)*sfr(GrassSurf)+𝛼(6)*sfr(BSoilSurf)+𝛼(7)*sfr(WaterSurf))/ (sfr(PavSurf) + sfr(GrassSurf) + sfr(BSoilSurf) + sfr(WaterSurf))
+.. code-block:: fortran
 
-where 𝛼 is either the ground albedo or emissivity.
+   (a(1)*sfr(PavSurf)+a(5)*sfr(GrassSurf)+a(6)*sfr(BSoilSurf)+a(7)*sfr(WaterSurf))/ (sfr(PavSurf) + sfr(GrassSurf) + sfr(BSoilSurf) + sfr(WaterSurf))
 
-𝛼 values for the surfaces should be set by specifying surface codes in `SUEWS_SiteSelect.txt`.
-Codes should correspond to existing appropriate surfaces in `SUEWS_NonVeg.txt` and `SUEWS_NonVeg.txt`.
-Alternatively, new surfaces can be made in `SUEWS_NonVeg.txt` and `SUEWS_NonVeg.txt` with 𝛼 values obtained for example from the spectral library.
+where ``a`` is either the ground albedo or emissivity.
 
-Consistency of SUEWS and SS parameters
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Set these values under ``sites[].properties.land_cover`` (for example from the spectral library): ``alb`` and ``emis`` for the paved, bare-soil and water land covers, and ``alb_min``, ``alb_max`` and ``emis`` for grass, whose albedo varies with LAI between the two limits.
+
+.. rubric:: Consistency of SUEWS and SS parameters
 
 SPARTACUS-Surface uses vertical-layer plan-area fractions to describe the radiative geometry.
 These layer fractions should be interpreted separately from the SUEWS land-cover fractions.
 
-The SUEWS tree land-cover fraction is the total area fraction assigned to evergreen and deciduous trees: `Fr_EveTr` + `Fr_DecTr` in legacy input files, or ``evetr.sfr`` + ``dectr.sfr`` in YAML.
+The SUEWS tree land-cover fraction is the total area fraction assigned to evergreen and deciduous trees: ``evetr.sfr`` + ``dectr.sfr`` in YAML (``Fr_EveTr`` + ``Fr_DecTr`` in legacy input files).
 This fraction controls the ordinary SUEWS surface mix and may come from land-cover mapping.
 
 The SPARTACUS vegetation profile, ``veg_frac``, describes the vegetation obstruction represented in each vertical layer.
 The lowest element, ``veg_frac[0]``, may represent trunk or near-ground obstruction and can therefore be smaller than the total tree land-cover fraction.
 Upper-layer ``veg_frac`` values may instead represent crown projected fraction.
 
-For this reason, ``veg_frac[0]`` is not required to equal `Fr_EveTr` + `Fr_DecTr` or ``evetr.sfr`` + ``dectr.sfr``.
+For this reason, ``veg_frac[0]`` is not required to equal ``evetr.sfr`` + ``dectr.sfr``.
 Users should review differences when land-cover and vertical morphology data come from different sources.
 The per-layer geometry bound should still be respected: ``building_frac[i]`` + ``veg_frac[i]`` <= 1.
 
-Leaf area index (LAI)
-^^^^^^^^^^^^^^^^^^^^^^^^
+.. rubric:: Leaf area index (LAI)
 
 The total vertically integrated LAI provided by SUEWS is used in SS to determine the LAI and vegetation extinction coefficient in each layer.
-Surface codes in `SUEWS_SiteSelect.txt` should correspond to appropriate LAI values in `SUEWS_veg.txt`.
+Set appropriate LAI parameters (``lai``) for the evergreen-tree, deciduous-tree and grass land covers under ``sites[].properties.land_cover``.
 
 
 

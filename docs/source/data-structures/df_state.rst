@@ -4,7 +4,7 @@
 .. _df_state_var:
 
 ``df_state`` variables
-============================
+======================
 
 .. warning::
 
@@ -14,19 +14,35 @@
 
    These variables are automatically managed by SuPy and should not be modified directly unless you are developing or debugging the model internals.
 
-.. note:: Data structure of ``df_state`` is explained `here <../api/io-data-structures.html#df-state-init>`_.
+.. note::
 
-.. option:: aerodynamicresistancemethod
+   The data structure of ``df_state`` (a ``(var, ind_dim)`` column MultiIndex
+   with one row per grid) is explained in :ref:`df_state_init`.
 
-    :Description:
-        Internal use. Please DO NOT modify
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        None
+   This page does not list every column. It describes the variables carried
+   over from the earlier table-based inputs; the columns added since, such as
+   the STEBBS building-energy, EHC and layer-resolved roof and wall variables,
+   are not described here. The columns hold configuration values, quantities
+   derived from them and runtime state; for a column that carries a
+   configuration value, the meaning, unit and default are given by the
+   corresponding field in the generated
+   :doc:`configuration reference </inputs/yaml/config-reference/index>`. To
+   list the columns of a configured simulation, with the flattened index
+   entries that give each one's shape, use:
 
+   .. code-block:: python
+
+      from supy import SUEWSSimulation
+
+      sim = SUEWSSimulation.from_sample_data()
+      df_state = sim.state_init
+      for var, ind_dim in df_state.columns.to_frame(index=False).groupby(
+          "var", sort=False
+      )["ind_dim"]:
+          print(var, ind_dim.tolist())
+
+   The *SUEWS-related variables* entries give the legacy table-format input
+   names, for reference only.
 
 .. option:: ah_min
 
@@ -37,7 +53,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `AHMin_WD`, `AHMin_WE`
+        ``AHMin_WD``, ``AHMin_WE``
 
 
 .. option:: ah_slope_cooling
@@ -49,7 +65,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `AHSlope_Cooling_WD`, `AHSlope_Cooling_WE`
+        ``AHSlope_Cooling_WD``, ``AHSlope_Cooling_WE``
 
 
 .. option:: ah_slope_heating
@@ -61,7 +77,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `AHSlope_Heating_WD`, `AHSlope_Heating_WE`
+        ``AHSlope_Heating_WD``, ``AHSlope_Heating_WE``
 
 
 .. option:: ahprof_24hr
@@ -75,7 +91,7 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `EnergyUseProfWD`, `EnergyUseProfWE`
+        ``EnergyUseProfWD``, ``EnergyUseProfWE``
 
 
 .. option:: air_ext_lw
@@ -133,45 +149,45 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `AlbedoMax`
+        ``AlbedoMax``
 
 
 .. option:: albdectr_id
 
     :Description:
-        Albedo of deciduous surface `DecTr` on day 0 of run
+        Albedo of deciduous surface ``DecTr`` on day 0 of run
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `albDecTr0`
+        ``albDecTr0``
 
 
 .. option:: albevetr_id
 
     :Description:
-        Albedo of evergreen surface `EveTr` on day 0 of run
+        Albedo of evergreen surface ``EveTr`` on day 0 of run
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `albEveTr0`
+        ``albEveTr0``
 
 
 .. option:: albgrass_id
 
     :Description:
-        Albedo of grass surface `Grass` on day 0 of run
+        Albedo of grass surface ``Grass`` on day 0 of run
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `albGrass0`
+        ``albGrass0``
 
 
 .. option:: albmax_dectr
@@ -183,7 +199,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMax`
+        ``AlbedoMax``
 
 
 .. option:: albmax_evetr
@@ -195,7 +211,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMax`
+        ``AlbedoMax``
 
 
 .. option:: albmax_grass
@@ -207,7 +223,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMax`
+        ``AlbedoMax``
 
 
 .. option:: albmin_dectr
@@ -219,7 +235,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMin`
+        ``AlbedoMin``
 
 
 .. option:: albmin_evetr
@@ -231,7 +247,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMin`
+        ``AlbedoMin``
 
 
 .. option:: albmin_grass
@@ -243,7 +259,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMin`
+        ``AlbedoMin``
 
 
 .. option:: alpha_bioco2
@@ -253,21 +269,21 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `alpha`
+        ``alpha``
 
 
 .. option:: alpha_enh_bioco2
 
     :Description:
-        Part of the `alpha` coefficient related to the fraction of vegetation.
+        Part of the ``alpha`` coefficient related to the fraction of vegetation.
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `alpha_enh`
+        ``alpha_enh``
 
 
 .. option:: alt
@@ -279,7 +295,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Alt`
+        ``Alt``
 
 
 .. option:: baset
@@ -289,9 +305,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `BaseT`
+        ``BaseT``
 
 
 .. option:: baset_cooling
@@ -303,19 +319,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `TCritic_Cooling_WD`, `TCritic_Cooling_WE`
-
-
-.. option:: baset_hc
-
-    :Description:
-        Base temperature for heating degree days [°C]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `BaseT_HC`
+        ``TCritic_Cooling_WD``, ``TCritic_Cooling_WE``
 
 
 .. option:: baset_heating
@@ -327,31 +331,19 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `TCritic_Heating_WD`, `TCritic_Heating_WE`
+        ``TCritic_Heating_WD``, ``TCritic_Heating_WE``
 
 
 .. option:: basete
 
     :Description:
-        Base temperature for initiating sensesance degree days (SDD) for leaf off. [°C]
+        Base temperature for initiating senescence degree days (SDD) for leaf off. [°C]
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `BaseTe`
-
-
-.. option:: basetmethod
-
-    :Description:
-        Determines method for base temperature used in HDD/CDD calculations.
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `BaseTMethod`
+        ``BaseTe``
 
 
 .. option:: beta_bioco2
@@ -361,21 +353,21 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `beta`
+        ``beta``
 
 
 .. option:: beta_enh_bioco2
 
     :Description:
-        Part of the `beta` coefficient related to the fraction of vegetation.
+        Part of the ``beta`` coefficient related to the fraction of vegetation.
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `beta_enh`
+        ``beta_enh``
 
 
 .. option:: bldgh
@@ -387,7 +379,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `H_Bldgs`
+        ``H_Bldgs``
 
 
 .. option:: capmax_dec
@@ -399,7 +391,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `StorageMax`
+        ``StorageMax``
 
 
 .. option:: capmin_dec
@@ -411,7 +403,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `StorageMin`
+        ``StorageMin``
 
 
 .. option:: chanohm
@@ -421,9 +413,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `AnOHM_Ch`
+        ``AnOHM_Ch``
 
 
 .. option:: co2pointsource
@@ -435,7 +427,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `CO2PointSource`
+        ``CO2PointSource``
 
 
 .. option:: cpanohm
@@ -445,9 +437,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `AnOHM_Cp`
+        ``AnOHM_Cp``
 
 
 .. option:: crwmax
@@ -459,7 +451,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `CRWMax`
+        ``CRWMax``
 
 
 .. option:: crwmin
@@ -471,7 +463,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `CRWMin`
+        ``CRWMin``
 
 
 .. option:: daywat
@@ -483,7 +475,7 @@
     :Dimensionality Remarks:
         7: {Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday}
     :SUEWS-related variables:
-        `DayWat(1)`, `DayWat(2)`, `DayWat(3)`, `DayWat(4)`, `DayWat(5)`, `DayWat(6)`, `DayWat(7)`
+        ``DayWat(1)``, ``DayWat(2)``, ``DayWat(3)``, ``DayWat(4)``, ``DayWat(5)``, ``DayWat(6)``, ``DayWat(7)``
 
 
 .. option:: daywatper
@@ -495,19 +487,19 @@
     :Dimensionality Remarks:
         7: {Sunday, Monday, Tuesday, Wednesday, Thursday, Friday, Saturday}
     :SUEWS-related variables:
-        `DayWatPer(1)`, `DayWatPer(2)`, `DayWatPer(3)`, `DayWatPer(4)`, `DayWatPer(5)`, `DayWatPer(6)`, `DayWatPer(7)`
+        ``DayWatPer(1)``, ``DayWatPer(2)``, ``DayWatPer(3)``, ``DayWatPer(4)``, ``DayWatPer(5)``, ``DayWatPer(6)``, ``DayWatPer(7)``
 
 
 .. option:: decidcap_id
 
     :Description:
-        Storage capacity of deciduous surface `DecTr` on day 0 of run.
+        Storage capacity of deciduous surface ``DecTr`` on day 0 of run.
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `decidCap0`
+        ``decidCap0``
 
 
 .. option:: dectreeh
@@ -519,46 +511,10 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `H_DecTr`
-
-
-.. option:: diagmethod
-
-    :Description:
-        Defines how near surface diagnostics are calculated.
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `DiagMethod`
+        ``H_DecTr``
 
 
 .. option:: diagnose
-
-    :Description:
-        Internal use. Please DO NOT modify
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        None
-
-
-.. option:: diagqn
-
-    :Description:
-        Internal use. Please DO NOT modify
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        None
-
-
-.. option:: diagqs
 
     :Description:
         Internal use. Please DO NOT modify
@@ -579,19 +535,19 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `LUMPS_DrRate`
+        ``LUMPS_DrRate``
 
 
 .. option:: ef_umolco2perj
 
     :Description:
-        CO2 emission factor for fuels used for building energy [|umol| |J^-1|].
+        CO2 emission factor for fuels used for building energy [umol |J^-1|].
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `EF_umolCO2perJ`
+        ``EF_umolCO2perJ``
 
 
 .. option:: emis
@@ -601,9 +557,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `Emissivity`
+        ``Emissivity``
 
 
 .. option:: emissionsmethod
@@ -615,7 +571,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `EmissionsMethod`
+        ``EmissionsMethod``
 
 
 .. option:: enddls
@@ -627,7 +583,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `EndDLS`
+        ``EndDLS``
 
 
 .. option:: enef_v_jkm
@@ -639,19 +595,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `EnEF_v_Jkm`
-
-
-.. option:: evapmethod
-
-    :Description:
-        Internal use. Please DO NOT modify
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        None
+        ``EnEF_v_Jkm``
 
 
 .. option:: evetreeh
@@ -663,7 +607,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `H_EveTr`
+        ``H_EveTr``
 
 
 .. option:: faibldg
@@ -675,7 +619,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FAI_Bldgs`
+        ``FAI_Bldgs``
 
 
 .. option:: faidectree
@@ -687,7 +631,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FAI_DecTr`
+        ``FAI_DecTr``
 
 
 .. option:: faievetree
@@ -699,7 +643,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FAI_EveTr`
+        ``FAI_EveTr``
 
 
 .. option:: faut
@@ -711,19 +655,19 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Faut`
+        ``Faut``
 
 
 .. option:: fcef_v_kgkm
 
     :Description:
-        Vehicle CO2 emission factor for weekdays [kg CO2 |km^-1|];;vehicle CO2 emission factor for weekends [kg CO2 |km^-1|].
+        Vehicle CO2 emission factor for weekdays [kg CO2 |km^-1|]; vehicle CO2 emission factor for weekends [kg CO2 |km^-1|].
     :Dimensionality:
         (2,)
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `FcEF_v_kgkmWD`, `FcEF_v_kgkmWE`
+        ``FcEF_v_kgkmWD``, ``FcEF_v_kgkmWE``
 
 
 .. option:: flowchange
@@ -735,7 +679,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FlowChange`
+        ``FlowChange``
 
 
 .. option:: frfossilfuel_heat
@@ -747,7 +691,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FrFossilFuel_Heat`
+        ``FrFossilFuel_Heat``
 
 
 .. option:: frfossilfuel_nonheat
@@ -759,79 +703,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `FrFossilFuel_NonHeat`
-
-
-.. option:: g1
-
-    :Description:
-        Fitted dimensionless coefficient that scales the LAI-weighted sum of the per-surface maximum conductances to the surface conductance; it is not itself a conductance [-]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G1`
-
-
-.. option:: g2
-
-    :Description:
-        Related to Kdown dependence [W |m^-2|]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G2`
-
-
-.. option:: g3
-
-    :Description:
-        Related to VPD dependence [units depend on `gsModel`]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G3`
-
-
-.. option:: g4
-
-    :Description:
-        Related to VPD dependence [units depend on `gsModel`]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G4`
-
-
-.. option:: g5
-
-    :Description:
-        Related to temperature dependence [°C]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G5`
-
-
-.. option:: g6
-
-    :Description:
-        Related to soil moisture dependence [|mm^-1|]
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        `G6`
+        ``FrFossilFuel_NonHeat``
 
 
 .. option:: gddfull
@@ -841,9 +713,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `GDDFull`
+        ``GDDFull``
 
 
 .. option:: ground_albedo_dir_mult_fact
@@ -867,7 +739,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `gsModel`
+        ``gsModel``
 
 
 .. option:: h_maintain
@@ -879,7 +751,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `H_maintain`
+        ``H_maintain``
 
 
 .. option:: humactivity_24hr
@@ -893,7 +765,7 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `ActivityProfWD`, `ActivityProfWE`
+        ``ActivityProfWD``, ``ActivityProfWE``
 
 
 .. option:: ie_a
@@ -903,9 +775,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `Ie_a1`, `Ie_a2`, `Ie_a3`
+        ``Ie_a1``, ``Ie_a2``, ``Ie_a3``
 
 
 .. option:: ie_end
@@ -917,7 +789,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Ie_end`
+        ``Ie_end``
 
 
 .. option:: ie_m
@@ -927,9 +799,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `Ie_m1`, `Ie_m2`, `Ie_m3`
+        ``Ie_m1``, ``Ie_m2``, ``Ie_m3``
 
 
 .. option:: ie_start
@@ -941,7 +813,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Ie_start`
+        ``Ie_start``
 
 
 .. option:: internalwateruse_h
@@ -953,91 +825,91 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `InternalWaterUse`
+        ``InternalWaterUse``
 
 
 .. option:: irrfracbldgs
 
     :Description:
-        Fraction of `Bldgs` that is irrigated [-]
+        Fraction of ``Bldgs`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_Bldgs`
+        ``IrrFr_Bldgs``
 
 
 .. option:: irrfracbsoil
 
     :Description:
-        Fraction of `BSoil` that is irrigated [-]
+        Fraction of ``BSoil`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_BSoil`
+        ``IrrFr_BSoil``
 
 
 .. option:: irrfracdectr
 
     :Description:
-        Fraction of `DecTr` that is irrigated [-]
+        Fraction of ``DecTr`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_DecTr`
+        ``IrrFr_DecTr``
 
 
 .. option:: irrfracevetr
 
     :Description:
-        Fraction of `EveTr` that is irrigated [-]
+        Fraction of ``EveTr`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_EveTr`
+        ``IrrFr_EveTr``
 
 
 .. option:: irrfracgrass
 
     :Description:
-        Fraction of `Grass` that is irrigated [-]
+        Fraction of ``Grass`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_Grass`
+        ``IrrFr_Grass``
 
 
 .. option:: irrfracpaved
 
     :Description:
-        Fraction of `Paved` that is irrigated [-]
+        Fraction of ``Paved`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_Paved`
+        ``IrrFr_Paved``
 
 
 .. option:: irrfracwater
 
     :Description:
-        Fraction of `Water` that is irrigated [-]
+        Fraction of ``Water`` that is irrigated [-]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `IrrFr_Water`
+        ``IrrFr_Water``
 
 
 .. option:: kkanohm
@@ -1047,9 +919,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `AnOHM_Kk`
+        ``AnOHM_Kk``
 
 
 .. option:: kmax
@@ -1061,7 +933,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Kmax`
+        ``Kmax``
 
 
 .. option:: lai_id
@@ -1071,21 +943,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `LAIinitialDecTr`, `LAIinitialEveTr`, `LAIinitialGrass`
-
-
-.. option:: laicalcyes
-
-    :Description:
-        Internal use. Please DO NOT modify
-    :Dimensionality:
-        0
-    :Dimensionality Remarks:
-        Scalar
-    :SUEWS-related variables:
-        None
+        ``LAIinitialEveTr``, ``LAIinitialDecTr``, ``LAIinitialGrass``
 
 
 .. option:: laimax
@@ -1095,9 +955,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `LAIMax`
+        ``LAIMax``
 
 
 .. option:: laimin
@@ -1107,9 +967,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `LAIMin`
+        ``LAIMin``
 
 
 .. option:: laipower
@@ -1119,11 +979,11 @@
     :Dimensionality:
         (4, 3)
     :Dimensionality Remarks:
-        4: {`LeafGrowthPower1`, `LeafGrowthPower2`, `LeafOffPower1`, `LeafOffPower2`}
+        4: {``LeafGrowthPower1``, ``LeafGrowthPower2``, ``LeafOffPower1``, ``LeafOffPower2``}
 
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `LeafGrowthPower1`, `LeafGrowthPower2`, `LeafOffPower1`, `LeafOffPower2`
+        ``LeafGrowthPower1``, ``LeafGrowthPower2``, ``LeafOffPower1``, ``LeafOffPower2``
 
 
 .. option:: laitype
@@ -1133,9 +993,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `LAIEq`
+        ``LAIEq``
 
 
 .. option:: lat
@@ -1147,7 +1007,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `lat`
+        ``lat``
 
 
 .. option:: lng
@@ -1159,7 +1019,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `lng`
+        ``lng``
 
 
 .. option:: maxconductance
@@ -1169,21 +1029,21 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `MaxConductance`
+        ``MaxConductance``
 
 
 .. option:: maxfcmetab
 
     :Description:
-        Maximum (day) CO2 emission from human metabolism [|umol| |cap^-1| |s^-1|].
+        Maximum (day) CO2 emission from human metabolism [umol |cap^-1| |s^-1|].
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `MaxFCMetab`
+        ``MaxFCMetab``
 
 
 .. option:: maxqfmetab
@@ -1195,7 +1055,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `MaxQFMetab`
+        ``MaxQFMetab``
 
 
 .. option:: min_res_bioco2
@@ -1205,21 +1065,21 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `min_respi`
+        ``min_respi``
 
 
 .. option:: minfcmetab
 
     :Description:
-        Minimum (night) CO2 emission from human metabolism [|umol| |cap^-1| |s^-1|].
+        Minimum (night) CO2 emission from human metabolism [umol |cap^-1| |s^-1|].
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `MinFCMetab`
+        ``MinFCMetab``
 
 
 .. option:: minqfmetab
@@ -1231,7 +1091,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `MinQFMetab`
+        ``MinQFMetab``
 
 
 .. option:: n_stream_lw_urban
@@ -1273,13 +1133,13 @@
 .. option:: narp_emis_snow
 
     :Description:
-        Effective surface emissivity.
+        Snow surface emissivity used in the NARP net all-wave radiation scheme.
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Emissivity`
+        ``Emissivity``
 
 
 .. option:: narp_trans_site
@@ -1291,7 +1151,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `NARP_Trans`
+        ``NARP_Trans``
 
 
 .. option:: netradiationmethod
@@ -1303,7 +1163,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `NetRadiationMethod`
+        ``NetRadiationMethod``
 
 
 .. option:: ohm_coef
@@ -1313,13 +1173,13 @@
     :Dimensionality:
         (8, 4, 3)
     :Dimensionality Remarks:
-        8: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
 
         4: {SummerWet, SummerDry, WinterWet, WinterDry}
 
         3: {a1, a2, a3}
     :SUEWS-related variables:
-        `a1`, `a2`, `a3`
+        ``a1``, ``a2``, ``a3``
 
 
 .. option:: ohm_threshsw
@@ -1329,9 +1189,9 @@
     :Dimensionality:
         (8,)
     :Dimensionality Remarks:
-        8: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
     :SUEWS-related variables:
-        `OHMThresh_SW`
+        ``OHMThresh_SW``
 
 
 .. option:: ohm_threshwd
@@ -1341,9 +1201,9 @@
     :Dimensionality:
         (8,)
     :Dimensionality Remarks:
-        8: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
     :SUEWS-related variables:
-        `OHMThresh_WD`
+        ``OHMThresh_WD``
 
 
 .. option:: ohmincqf
@@ -1355,7 +1215,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `OHMIncQF`
+        ``OHMIncQF``
 
 
 .. option:: pipecapacity
@@ -1367,7 +1227,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PipeCapacity`
+        ``PipeCapacity``
 
 
 .. option:: popdensdaytime
@@ -1379,7 +1239,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `PopDensDay`
+        ``PopDensDay``
 
 
 .. option:: popdensnighttime
@@ -1391,7 +1251,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PopDensNight`
+        ``PopDensNight``
 
 
 .. option:: popprof_24hr
@@ -1405,31 +1265,31 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `PopProfWD`, `PopProfWE`
+        ``PopProfWD``, ``PopProfWE``
 
 
 .. option:: pormax_dec
 
     :Description:
-        full leaf-on summertime value Used only for `DecTr` (can affect roughness calculation)
+        Maximum porosity, reached when LAI is smallest (leaf-off). Used only for ``DecTr`` (can affect roughness calculation)
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PorosityMax`
+        ``PorosityMax``
 
 
 .. option:: pormin_dec
 
     :Description:
-        leaf-off wintertime value Used only for `DecTr` (can affect roughness calculation)
+        Minimum porosity, reached when LAI is largest (leaf-on). Used only for ``DecTr`` (can affect roughness calculation)
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PorosityMin`
+        ``PorosityMin``
 
 
 .. option:: porosity_id
@@ -1441,7 +1301,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `porosity0`
+        ``porosity0``
 
 
 .. option:: preciplimit
@@ -1453,7 +1313,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PrecipLimSnow`
+        ``PrecipLimSnow``
 
 
 .. option:: preciplimitalb
@@ -1465,7 +1325,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `PrecipLimAlb`
+        ``PrecipLimAlb``
 
 
 .. option:: qf0_beu
@@ -1477,19 +1337,19 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `QF0_BEU_WD`, `QF0_BEU_WE`
+        ``QF0_BEU_WD``, ``QF0_BEU_WE``
 
 
 .. option:: qf_a
 
     :Description:
-        Base value for QF per unit population density [W |m^-2| (Cap |ha^-1| |)^-1|]
+        Base value for QF per unit population density [W |m^-2| per (cap |ha^-1|)]
     :Dimensionality:
         (2,)
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `QF_A_WD`, `QF_A_WE`
+        ``QF_A_WD``, ``QF_A_WE``
 
 
 .. option:: qf_b
@@ -1501,7 +1361,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `QF_B_WD`, `QF_B_WE`
+        ``QF_B_WD``, ``QF_B_WE``
 
 
 .. option:: qf_c
@@ -1513,19 +1373,19 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `QF_C_WD`, `QF_C_WE`
+        ``QF_C_WD``, ``QF_C_WE``
 
 
 .. option:: radmeltfact
 
     :Description:
-        Hourly radiation melt factor of snow [mm |w^-1| |h^-1|]
+        Hourly radiation melt factor of snow [mm |W^-1| |m^2| |h^-1|]
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `RadMeltFactor`
+        ``RadMeltFactor``
 
 
 .. option:: raincover
@@ -1537,7 +1397,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `LUMPS_Cover`
+        ``LUMPS_Cover``
 
 
 .. option:: rainmaxres
@@ -1549,7 +1409,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `LUMPS_MaxRes`
+        ``LUMPS_MaxRes``
 
 
 .. option:: resp_a
@@ -1559,9 +1419,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `resp_a`
+        ``resp_a``
 
 
 .. option:: resp_b
@@ -1571,9 +1431,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `resp_b`
+        ``resp_b``
 
 
 .. option:: roughlenheatmethod
@@ -1585,7 +1445,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `RoughLenHeatMethod`
+        ``RoughLenHeatMethod``
 
 
 .. option:: roughlenmommethod
@@ -1597,7 +1457,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `RoughLenMomMethod`
+        ``RoughLenMomMethod``
 
 
 .. option:: runofftowater
@@ -1609,7 +1469,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `RunoffToWater`
+        ``RunoffToWater``
 
 
 .. option:: s1
@@ -1621,7 +1481,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `S1`
+        ``S1``
 
 
 .. option:: s2
@@ -1633,7 +1493,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `S2`
+        ``S2``
 
 
 .. option:: sathydraulicconduct
@@ -1643,9 +1503,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SatHydraulicCond`
+        ``SatHydraulicCond``
 
 
 .. option:: sddfull
@@ -1655,9 +1515,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `SDDFull`
+        ``SDDFull``
 
 
 .. option:: sfr_surf
@@ -1667,9 +1527,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `Fr_Bldgs`, `Fr_Bsoil`, `Fr_DecTr`, `Fr_EveTr`, `Fr_Grass`, `Fr_Paved`, `Fr_Water`
+        ``Fr_Bldgs``, ``Fr_Bsoil``, ``Fr_DecTr``, ``Fr_EveTr``, ``Fr_Grass``, ``Fr_Paved``, ``Fr_Water``
 
 
 .. option:: smdmethod
@@ -1681,7 +1541,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SMDMethod`
+        ``SMDMethod``
 
 
 .. option:: snowalb
@@ -1693,7 +1553,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowAlb0`
+        ``SnowAlb0``
 
 
 .. option:: snowalbmax
@@ -1705,7 +1565,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMax`
+        ``AlbedoMax``
 
 
 .. option:: snowalbmin
@@ -1717,7 +1577,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `AlbedoMin`
+        ``AlbedoMin``
 
 
 .. option:: snowdens
@@ -1727,9 +1587,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SnowDensBldgs`, `SnowDensPaved`, `SnowDensDecTr`, `SnowDensEveTr`, `SnowDensGrass`, `SnowDensBSoil`, `SnowDensWater`
+        ``SnowDensBldgs``, ``SnowDensPaved``, ``SnowDensDecTr``, ``SnowDensEveTr``, ``SnowDensGrass``, ``SnowDensBSoil``, ``SnowDensWater``
 
 
 .. option:: snowdensmax
@@ -1741,7 +1601,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowDensMax`
+        ``SnowDensMax``
 
 
 .. option:: snowdensmin
@@ -1753,7 +1613,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowDensMin`
+        ``SnowDensMin``
 
 
 .. option:: snowfrac
@@ -1763,9 +1623,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SnowFracBldgs`, `SnowFracPaved`, `SnowFracDecTr`, `SnowFracEveTr`, `SnowFracGrass`, `SnowFracBSoil`, `SnowFracWater`
+        ``SnowFracBldgs``, ``SnowFracPaved``, ``SnowFracDecTr``, ``SnowFracEveTr``, ``SnowFracGrass``, ``SnowFracBSoil``, ``SnowFracWater``
 
 
 .. option:: snowlimbldg
@@ -1777,7 +1637,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowLimRemove`
+        ``SnowLimRemove``
 
 
 .. option:: snowlimpaved
@@ -1789,7 +1649,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowLimRemove`
+        ``SnowLimRemove``
 
 
 .. option:: snowpack
@@ -1799,9 +1659,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SnowPackBldgs`, `SnowPackPaved`, `SnowPackDecTr`, `SnowPackEveTr`, `SnowPackGrass`, `SnowPackBSoil`, `SnowPackWater`
+        ``SnowPackBldgs``, ``SnowPackPaved``, ``SnowPackDecTr``, ``SnowPackEveTr``, ``SnowPackGrass``, ``SnowPackBSoil``, ``SnowPackWater``
 
 
 .. option:: snowpacklimit
@@ -1811,9 +1671,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SnowLimPatch`
+        ``SnowLimPatch``
 
 
 .. option:: snowprof_24hr
@@ -1827,7 +1687,7 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `SnowClearingProfWD`, `SnowClearingProfWE`
+        ``SnowClearingProfWD``, ``SnowClearingProfWE``
 
 
 .. option:: snowuse
@@ -1839,7 +1699,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SnowUse`
+        ``SnowUse``
 
 
 .. option:: snowwater
@@ -1849,9 +1709,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SnowWaterBldgsState`, `SnowWaterPavedState`, `SnowWaterDecTrState`, `SnowWaterEveTrState`, `SnowWaterGrassState`, `SnowWaterBSoilState`, `SnowWaterWaterState`
+        ``SnowWaterBldgsState``, ``SnowWaterPavedState``, ``SnowWaterDecTrState``, ``SnowWaterEveTrState``, ``SnowWaterGrassState``, ``SnowWaterBSoilState``, ``SnowWaterWaterState``
 
 
 .. option:: soildepth
@@ -1861,33 +1721,33 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SoilDepth`
+        ``SoilDepth``
 
 
 .. option:: soilstore_surf
 
     :Description:
-        Initial water stored in soil beneath `Bldgs` surface [mm];;Initial water stored in soil beneath `Paved` surface [mm];;Initial water stored in soil beneath `DecTr` surface [mm];;Initial water stored in soil beneath `EveTr` surface [mm];;Initial water stored in soil beneath `Grass` surface [mm];;Initial water stored in soil beneath `BSoil` surface [mm]
+        Initial water stored in soil beneath ``Bldgs`` surface [mm]; Initial water stored in soil beneath ``Paved`` surface [mm]; Initial water stored in soil beneath ``DecTr`` surface [mm]; Initial water stored in soil beneath ``EveTr`` surface [mm]; Initial water stored in soil beneath ``Grass`` surface [mm]; Initial water stored in soil beneath ``BSoil`` surface [mm]
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SoilstoreBldgsState`, `SoilstorePavedState`, `SoilstoreDecTrState`, `SoilstoreEveTrState`, `SoilstoreGrassState`, `SoilstoreBSoilState`
+        ``SoilstoreBldgsState``, ``SoilstorePavedState``, ``SoilstoreDecTrState``, ``SoilstoreEveTrState``, ``SoilstoreGrassState``, ``SoilstoreBSoilState``
 
 
 .. option:: soilstorecap_surf
 
     :Description:
-        Limit value for `SoilDepth` [mm]
+        Maximum water storage capacity of the soil store [mm]
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `SoilStoreCap`
+        ``SoilStoreCap``
 
 
 .. option:: stabilitymethod
@@ -1899,7 +1759,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `StabilityMethod`
+        ``StabilityMethod``
 
 
 .. option:: startdls
@@ -1911,19 +1771,19 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `StartDLS`
+        ``StartDLS``
 
 
 .. option:: state_surf
 
     :Description:
-        Initial wetness condition on `Bldgs`;;Initial wetness condition on `Paved`;;Initial wetness condition on `DecTr`;;Initial wetness condition on `EveTr`;;Initial wetness condition on `Grass`;;Initial wetness condition on `BSoil`;;Initial wetness condition on `Water`
+        Initial wetness condition on ``Bldgs``; Initial wetness condition on ``Paved``; Initial wetness condition on ``DecTr``; Initial wetness condition on ``EveTr``; Initial wetness condition on ``Grass``; Initial wetness condition on ``BSoil``; Initial wetness condition on ``Water``
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `BldgsState`, `PavedState`, `DecTrState`, `EveTrState`, `GrassState`, `BSoilState`, `WaterState`
+        ``BldgsState``, ``PavedState``, ``DecTrState``, ``EveTrState``, ``GrassState``, ``BSoilState``, ``WaterState``
 
 
 .. option:: statelimit_surf
@@ -1933,9 +1793,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `StateLimit`
+        ``StateLimit``
 
 
 .. option:: storageheatmethod
@@ -1947,7 +1807,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `StorageHeatMethod`
+        ``StorageHeatMethod``
 
 
 .. option:: storedrainprm
@@ -1957,11 +1817,11 @@
     :Dimensionality:
         (6, 7)
     :Dimensionality Remarks:
-        6: { `StorageMin`, `DrainageEq`, `DrainageCoef1`, `DrainageCoef2`, `StorageMax`, current storage}
+        6: { ``StorageMin``, ``DrainageEq``, ``DrainageCoef1``, ``DrainageCoef2``, ``StorageMax``, current storage capacity}
 
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `DrainageCoef1`, `DrainageCoef2`, `DrainageEq`, `StorageMax`, `StorageMin`
+        ``DrainageCoef1``, ``DrainageCoef2``, ``DrainageEq``, ``StorageMax``, ``StorageMin``
 
 
 .. option:: surfacearea
@@ -1973,7 +1833,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `SurfaceArea` - note the unit in SUEWS SiteSelect.txt is ha
+        ``SurfaceArea`` - note the unit in SUEWS SiteSelect.txt is ha
 
 
 .. option:: sw_dn_direct_frac
@@ -1997,7 +1857,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `tau_a`
+        ``tau_a``
 
 
 .. option:: tau_f
@@ -2009,7 +1869,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `tau_f`
+        ``tau_f``
 
 
 .. option:: tau_r
@@ -2021,7 +1881,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `tau_r`
+        ``tau_r``
 
 
 .. option:: tempmeltfact
@@ -2033,7 +1893,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `TempMeltFactor`
+        ``TempMeltFactor``
 
 
 .. option:: th
@@ -2045,7 +1905,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `TH`
+        ``TH``
 
 
 .. option:: theta_bioco2
@@ -2055,9 +1915,9 @@
     :Dimensionality:
         (3,)
     :Dimensionality Remarks:
-        3: { `EveTr`, `DecTr`, `Grass`}
+        3: { ``EveTr``, ``DecTr``, ``Grass``}
     :SUEWS-related variables:
-        `theta`
+        ``theta``
 
 
 .. option:: timezone
@@ -2069,7 +1929,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Timezone`
+        ``Timezone``
 
 
 .. option:: tl
@@ -2081,7 +1941,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `TL`
+        ``TL``
 
 
 .. option:: trafficrate
@@ -2093,7 +1953,7 @@
     :Dimensionality Remarks:
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `TrafficRate_WD`, `TrafficRate_WE`
+        ``TrafficRate_WD``, ``TrafficRate_WE``
 
 
 .. option:: trafficunits
@@ -2105,7 +1965,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `TrafficUnits`
+        ``TrafficUnits``
 
 
 .. option:: traffprof_24hr
@@ -2119,7 +1979,7 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `TraffProfWD`, `TraffProfWE`
+        ``TraffProfWD``, ``TraffProfWE``
 
 
 .. option:: tstep
@@ -2131,7 +1991,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `Tstep`
+        ``Tstep``
 
 
 .. option:: use_sw_direct_albedo
@@ -2213,11 +2073,11 @@
     :Dimensionality:
         (8, 6)
     :Dimensionality Remarks:
-        8: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`, one extra land cover type (currently NOT used)}
+        8: destination { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, runoff (impervious sources) or soil store (pervious sources)}
 
-        6: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`}
+        6: source surface { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``}
     :SUEWS-related variables:
-        `ToBSoil`, `ToBldgs`, `ToDecTr`, `ToEveTr`, `ToGrass`, `ToPaved`, `ToRunoff`, `ToSoilStore`, `ToWater`
+        ``ToBSoil``, ``ToBldgs``, ``ToDecTr``, ``ToEveTr``, ``ToGrass``, ``ToPaved``, ``ToRunoff``, ``ToSoilStore``, ``ToWater``
 
 
 .. option:: waterusemethod
@@ -2229,7 +2089,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `WaterUseMethod`
+        ``WaterUseMethod``
 
 
 .. option:: wetthresh_surf
@@ -2239,9 +2099,9 @@
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
-        7: { `Paved`, `Bldgs`, `EveTr`, `DecTr`, `Grass`, `BSoil`, `Water`}
+        7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:
-        `WetThreshold`
+        ``WetThreshold``
 
 
 .. option:: wuprofa_24hr
@@ -2255,7 +2115,7 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `WaterUseProfAutoWD`, `WaterUseProfAutoWE`
+        ``WaterUseProfAutoWD``, ``WaterUseProfAutoWE``
 
 
 .. option:: wuprofm_24hr
@@ -2269,19 +2129,19 @@
 
         2: {Weekday, Weekend}
     :SUEWS-related variables:
-        `WaterUseProfManuWD`, `WaterUseProfManuWE`
+        ``WaterUseProfManuWD``, ``WaterUseProfManuWE``
 
 
 .. option:: z
 
     :Description:
-        Measurement height [m] for all atmospheric forcing variables set in `SSss_YYYY_data_tt.txt`.
+        Measurement height [m] for all atmospheric forcing variables set in ``SSss_YYYY_data_tt.txt``.
     :Dimensionality:
         0
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `z`
+        ``z``
 
 
 .. option:: z0m_in
@@ -2293,7 +2153,7 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `z0`
+        ``z0``
 
 
 .. option:: zdm_in
@@ -2305,4 +2165,4 @@
     :Dimensionality Remarks:
         Scalar
     :SUEWS-related variables:
-        `zd`
+        ``zd``

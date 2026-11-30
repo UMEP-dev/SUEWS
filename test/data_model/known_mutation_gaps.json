@@ -279,13 +279,13 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Read only by the general Bellucco model (emissions 31-36); inactive under emissions=12.",
+      "active_condition": "Read only by the general Bellucco model (emissions 31-36), from the evergreen surface whenever any vegetation is present; inactive under emissions=12.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2309",
         "#2001"
       ],
-      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null is rejected (gh#2309)."
+      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null on the evergreen surface is rejected (gh#2309)."
     },
     {
       "id": "co2-traffic-units-inactive-non-statistical",
@@ -352,7 +352,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "EHC does not call OHM and full DyOHM does not read OHM_coef, so the thresholds that weight its regimes have no effect. Native-run witnesses at 2d98689f87b left all outputs unchanged under storage_heat 5 (two days) and 6 (four days) with both thresholds perturbed on all seven surfaces, while ohm_threshold_summer_winter moved QS under storage_heat=1. Under 1, 3 and 8 an explicit null is rejected (gh#2309)."
+      "rationale": "EHC does not call OHM and full DyOHM does not read OHM_coef, so the thresholds that weight its regimes have no effect. Native-run witnesses at 2d98689f87b left all outputs unchanged under storage_heat 5 (two days) and 6 (four days) with both thresholds perturbed on all seven surfaces, while ohm_threshold_summer_winter moved QS under storage_heat=1. Under 1, 3 and 8 an explicit null is rejected (gh#2309). The engine bridge still requires the thresholds under storage_heat 6 and 7, so a null there is output-neutral but refused by the native run."
     },
     {
       "id": "ohm-threshold-wet-dry-inactive-no-soil-store",
@@ -378,7 +378,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "OHM_coef_surface skips the soil-moisture term for paved, buildings and water. Native-run witness at 2d98689f87b (all_surfaces_baseline, storage_heat=1, wet and dry coefficients made distinct): setting the threshold to 0 or 1 on paved, bldgs and water left all outputs unchanged, while 0 on evetr, dectr, grass and bsoil moved QS. On those four surfaces an explicit null is rejected (gh#2309)."
+      "rationale": "OHM_coef_surface skips the soil-moisture term for paved, buildings and water. Native-run witness at 2d98689f87b (all_surfaces_baseline, storage_heat=1, wet and dry coefficients made distinct): setting the threshold to 0 or 1 on paved, bldgs and water left all outputs unchanged, while 0 on evetr, dectr, grass and bsoil moved QS. On those four surfaces with a positive soil store capacity an explicit null is rejected (gh#2309)."
     },
     {
       "id": "anohm-params-inactive-non-anohm",

@@ -135,10 +135,16 @@ from ..validation.core.yaml_helpers import unwrap_value as _unwrap_value
 from ..validation.required_fields import (
     ANOHM_FIELDS,
     ANOHM_STORAGE_HEAT_METHODS,
+    BIOGENIC_CO2_ENH_FAMILIES,
+    BIOGENIC_CO2_ENH_FIELDS,
+    BIOGENIC_CO2_ENH_SURFACE,
     BIOGENIC_CO2_NON_NULL_FAMILIES,
     BIOGENIC_CO2_REQUIRED,
     BIOGENIC_CO2_REQUIRED_FAMILIES,
     BIOGENIC_CO2_SURFACES,
+    BIOGENIC_RESPIRATION_FIELDS,
+    BIOGENIC_RESPIRATION_SFR_MIN,
+    BIOGENIC_RESPIRATION_VEG_SUM_MIN,
     BUILDING_PRESENT_SFR_TOL,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
@@ -5513,6 +5519,7 @@ class SUEWSConfig(DataModelBase):
                             biogenic_family=biogenic_family,
                             emissions_method=emissions_method,
                             require_lai_power=require_calculated_lai,
+                            veg_sfr_total=self._vegetated_sfr_total(land_cover),
                         )
                     )
 
@@ -6049,15 +6056,19 @@ class SUEWSConfig(DataModelBase):
         biogenic_family: int | None,
         emissions_method: Any,
         require_lai_power: bool,
+        veg_sfr_total: float,
     ) -> list[dict[str, str]]:
         """Return issues for scheme-read parameters missing on an active vegetated surface.
 
         The caller has established that *surface* has ``sfr > 0``. Biogenic
         CO2 parameters are required for the families that read them
-        (``BIOGENIC_CO2_REQUIRED_FAMILIES``) and the four LAI power
-        coefficients under modelled LAI; each missing value reached the kernel
-        as the Rust bridge's 0 (gh#2309). A missing ``lai`` block is reported
-        by the caller, so its power coefficients are not reported again here.
+        (``BIOGENIC_CO2_REQUIRED_FAMILIES``; respiration only above the
+        kernel's surface and total-vegetation thresholds) and the four LAI
+        power coefficients under modelled LAI. Each missing value was dropped
+        from the engine YAML, so the configuration loaded and was refused only
+        by the engine bridge at run time (gh#2309). A missing ``lai`` block is
+        reported by the caller, so its power coefficients are not reported
+        again here.
         """
         sfr_value = _unwrap_value(getattr(surface, "sfr", None))
         prefix = f"sites[{site_index}] ({site_name}): land_cover.{surface_name}"
@@ -6065,8 +6076,15 @@ class SUEWSConfig(DataModelBase):
         issues: list[dict[str, str]] = []
 
         checks: list[tuple[Any, str, str, tuple[str, str], str]] = []
+        respiration_read = (
+            is_finite_real_number(sfr_value)
+            and float(sfr_value) > BIOGENIC_RESPIRATION_SFR_MIN
+            and veg_sfr_total > BIOGENIC_RESPIRATION_VEG_SUM_MIN
+        )
         if biogenic_family is not None:
             for field_name, message_fix in BIOGENIC_CO2_REQUIRED.items():
+                if field_name in BIOGENIC_RESPIRATION_FIELDS and not respiration_read:
+                    continue
                 if biogenic_family in BIOGENIC_CO2_REQUIRED_FAMILIES[field_name]:
                     checks.append(
                         (
@@ -6103,6 +6121,14 @@ class SUEWSConfig(DataModelBase):
             )
         return issues
 
+    @classmethod
+    def _vegetated_sfr_total(cls, land_cover: Any) -> float:
+        """Return the summed ``sfr`` of the vegetated surfaces (non-finite counts as 0)."""
+        return sum(
+            cls._active_surface_sfr(land_cover, surf_name) or 0.0
+            for surf_name in BIOGENIC_CO2_SURFACES
+        )
+
     def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
         """Return issues for explicit nulls on defaulted parameters an active scheme reads.
 
@@ -6110,16 +6136,18 @@ class SUEWSConfig(DataModelBase):
         they remain ``Optional`` only so inactive blocks may be nulled (Phase B,
         gh#2363). Where the owning scheme reads them on a surface with
         ``sfr > 0``, an explicit ``null`` or ``{value: null}`` would drop the key
-        from engine YAML and reach the kernel as the Rust bridge's 0 instead of
-        the default (gh#2087, gh#2309):
+        from engine YAML instead of keeping the default, leaving the engine
+        bridge to refuse the run (gh#2087, gh#2309):
 
-        - ``min_res_bioco2`` under every biogenic CO2 family and
-          ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` under the general model
-          (31-36), on vegetated surfaces;
-        - ``ohm_threshold_summer_winter`` on every surface and
-          ``ohm_threshold_wet_dry`` on vegetated and bare-soil surfaces, under
-          the storage-heat methods that read the land-cover OHM coefficients
-          (1, 3, 8);
+        - ``min_res_bioco2`` under every biogenic CO2 family, on active
+          vegetated surfaces;
+        - ``alpha_enh_bioco2`` / ``beta_enh_bioco2`` on the evergreen surface
+          under the general model (31-36) whenever any vegetation is present,
+          since that model reads them from the evergreen surface alone;
+        - ``ohm_threshold_summer_winter`` on every surface, and
+          ``ohm_threshold_wet_dry`` on vegetated and bare-soil surfaces with a
+          positive soil store capacity, under the storage-heat methods that
+          read the land-cover OHM coefficients (1, 3, 8);
         - ``ch_anohm``, ``k_anohm`` and ``rho_cp_anohm`` under AnOHM (3).
 
         Unlike the omission checks this runs on every configuration, since a
@@ -6175,6 +6203,39 @@ class SUEWSConfig(DataModelBase):
                             ),
                         }
                     )
+            evergreen = getattr(land_cover, BIOGENIC_CO2_ENH_SURFACE, None)
+            if (
+                family in BIOGENIC_CO2_ENH_FAMILIES
+                and evergreen is not None
+                and self._vegetated_sfr_total(land_cover) > 0.0
+            ):
+                for field_name in BIOGENIC_CO2_ENH_FIELDS:
+                    if not _is_null(getattr(evergreen, field_name, None)):
+                        continue
+                    issues.append(
+                        {
+                            "error_text": (
+                                f"sites[{i}] ({site_name}): land_cover."
+                                f"{BIOGENIC_CO2_ENH_SURFACE}.{field_name} needs a "
+                                f"number when emissions method {method} is active "
+                                "and vegetation is present; null is not accepted "
+                                "(omit the field to use its default)"
+                            ),
+                            "path": (
+                                f"sites[{i}]/properties/land_cover/"
+                                f"{BIOGENIC_CO2_ENH_SURFACE}"
+                            ),
+                            "param": field_name,
+                            "message": (
+                                f"{field_name} is null under emissions method "
+                                f"{method}, which reads it from the evergreen surface"
+                            ),
+                            "fix": (
+                                f"Supply a finite value or omit {field_name} "
+                                "to use its default"
+                            ),
+                        }
+                    )
             for surf_name in LAND_COVER_SURFACES:
                 if self._active_surface_sfr(land_cover, surf_name) is None:
                     continue
@@ -6182,7 +6243,14 @@ class SUEWSConfig(DataModelBase):
                 null_fields: list[tuple[str, str]] = []
                 if ohm_coef_read:
                     null_fields.append(("ohm_threshold_summer_winter", "OHM"))
-                    if surf_name in OHM_WET_DRY_SURFACES:
+                    soil_cap = _unwrap_value(
+                        getattr(surface, "soil_store_capacity", None)
+                    )
+                    if (
+                        surf_name in OHM_WET_DRY_SURFACES
+                        and is_finite_real_number(soil_cap)
+                        and float(soil_cap) > 0.0
+                    ):
                         null_fields.append(("ohm_threshold_wet_dry", "OHM"))
                 if anohm_read:
                     null_fields.extend((name, "AnOHM") for name in ANOHM_FIELDS)

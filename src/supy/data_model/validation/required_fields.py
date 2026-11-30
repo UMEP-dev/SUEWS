@@ -256,8 +256,12 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 # suews_phys_biogenco2.f95: the rectangular hyperbola (1x) uses alpha and beta,
 # the Bellucco local and general models (2x, 3x) add the curvature theta, the
 # conductance model (4x) uses beta alone, and every family uses the
-# respiration coefficients. Omitted, each reached the kernel as the Rust
-# bridge's 0 (gh#2309). Checked by
+# respiration coefficients, but only on a surface above
+# ``BIOGENIC_RESPIRATION_SFR_MIN`` when all vegetation together exceeds
+# ``BIOGENIC_RESPIRATION_VEG_SUM_MIN``. Omitted, each was dropped from the
+# engine YAML, so the configuration loaded and was refused only by the engine
+# bridge at run time (gh#2309). These gates never exceed the bridge's own
+# (``suews_bridge`` ``yaml_config.rs``). Checked by
 # SUEWSConfig._iter_critical_null_site_param_issues.
 BIOGENIC_CO2_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass")
 BIOGENIC_CO2_REQUIRED: RequirementTable = {
@@ -282,6 +286,9 @@ BIOGENIC_CO2_REQUIRED: RequirementTable = {
         "Add the respiration temperature sensitivity in K-1",
     ),
 }
+BIOGENIC_RESPIRATION_FIELDS: tuple[str, ...] = ("resp_a", "resp_b")
+BIOGENIC_RESPIRATION_SFR_MIN: float = 0.005
+BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = 0.01
 BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
     "alpha_bio_co2": (1, 2, 3),
     "beta_bio_co2": (1, 2, 3, 4),
@@ -289,18 +296,21 @@ BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
     "resp_a": (1, 2, 3, 4),
     "resp_b": (1, 2, 3, 4),
 }
-# Defaulted biogenic parameters that must not be set to null where read: the
-# enhancement coefficients only by the general model (3x), the minimum
-# respiration by every family. Omitting them keeps the default.
+# Defaulted biogenic parameters that must not be set to null where read.
+# The minimum respiration is checked on every active vegetated surface under
+# every family (gh#2087). The general model (3x) reads the enhancement
+# coefficients from the evergreen surface whenever any vegetation is present,
+# whatever the evergreen fraction. Omitting them keeps the default.
 BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
-    "alpha_enh_bioco2": (3,),
-    "beta_enh_bioco2": (3,),
     "min_res_bioco2": (1, 2, 3, 4),
 }
+BIOGENIC_CO2_ENH_FIELDS: tuple[str, ...] = ("alpha_enh_bioco2", "beta_enh_bioco2")
+BIOGENIC_CO2_ENH_FAMILIES: tuple[int, ...] = (3,)
+BIOGENIC_CO2_ENH_SURFACE: str = "evetr"
 
 # Modelled-LAI power coefficients on each vegetated surface with ``sfr > 0``
-# (suews_phys_lai.f95). Omitted, each reached the kernel as the Rust bridge's 0
-# and froze seasonal LAI (gh#2309).
+# (suews_phys_lai.f95). Omitted, each was dropped from the engine YAML and
+# refused only by the engine bridge at run time (gh#2309).
 LAI_POWER_REQUIRED: RequirementTable = {
     "growth_lai": (
         "LAI growth power coefficient is required for modelled LAI",
@@ -337,9 +347,9 @@ LAND_COVER_SURFACES: tuple[str, ...] = (
     "bsoil",
     "water",
 )
-# The wet/dry threshold compares the soil store with its capacity, which only
-# vegetated and bare-soil surfaces carry (OHM_coef_surface skips paved,
-# buildings and water).
+# The wet/dry threshold compares the soil store with its capacity, so
+# OHM_coef_surface reads it only for vegetated and bare-soil surfaces with a
+# positive soil store capacity (never paved, buildings or water).
 OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
 # AnOHM reads its thermal parameters only under storage-heat method 3.
 ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)

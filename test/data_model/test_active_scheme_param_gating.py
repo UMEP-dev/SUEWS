@@ -1,10 +1,11 @@
 """Active schemes reject missing biogenic CO2, LAI-power and OHM parameters.
 
 gh#2309: biogenic CO2 scalars and modelled-LAI power coefficients defaulted to
-None, so an omitted or null value dropped out of the engine YAML and reached
-the kernel as the Rust bridge's 0 (NaN ``FcPhoto``/``Fc``, frozen LAI).
+None, so an omitted or null value dropped out of the engine YAML; the
+configuration loaded and was refused only by the engine bridge at run time.
 Defaulted companions (OHM thresholds, AnOHM parameters, enhanced biogenic
-coefficients) accepted an explicit null that did the same. Each is now rejected where the
+coefficients) accepted an explicit null that did the same. The gates follow
+what the kernel reads and never exceed the bridge's own requirements. Each is now rejected where the
 selected scheme reads it, and still accepted where it does not (gh#2363), as
 recorded in ``known_mutation_gaps.json``.
 
@@ -43,14 +44,17 @@ def _parent_and_key(data, dotted):
     return node, keys[-1]
 
 
-def _build(sample_dict, physics, path, value):
+def _build(sample_dict, physics, path, value, extra=None):
     """Copy the sample, set *physics* options and write *value* at *path*.
 
     ``value`` is ``OMIT`` to delete the key, ``None`` for ``{value: null}``,
-    or a number.
+    or a number. *extra* maps further paths to numbers written first.
     """
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"].update(physics)
+    for extra_path, extra_value in (extra or {}).items():
+        parent, key = _parent_and_key(data, extra_path)
+        parent[key] = {"value": extra_value}
     # The sample's CO2 point source is required for every biogenic method.
     data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
         "emission_co2_point_source"
@@ -111,8 +115,9 @@ REJECT_NULL_ONLY = [
     (
         "bio-enh-general",
         {EM: {"value": 32}},
-        f"{LC}.dectr.alpha_enh_bioco2",
-        "alpha_enh_bioco2 needs a number when emissions method 32",
+        # Read from the evergreen surface even though the sample has evetr.sfr 0.
+        f"{LC}.evetr.alpha_enh_bioco2",
+        "land_cover.evetr.alpha_enh_bioco2 needs a number when emissions method 32",
     ),
     (
         "ohm-threshold-sw",
@@ -141,7 +146,12 @@ ACCEPT_INACTIVE = [
     ("bio-absent-surface", {EM: {"value": 12}}, f"{LC}.evetr.beta_bio_co2"),
     ("bio-theta-rect", {EM: {"value": 12}}, f"{LC}.grass.theta_bio_co2"),
     ("bio-alpha-cond", {EM: {"value": 42}}, f"{LC}.grass.alpha_bio_co2"),
-    ("bio-enh-rect", {EM: {"value": 12}}, f"{LC}.dectr.alpha_enh_bioco2"),
+    ("bio-enh-rect", {EM: {"value": 12}}, f"{LC}.evetr.alpha_enh_bioco2"),
+    (
+        "bio-enh-general-not-evergreen",
+        {EM: {"value": 32}},
+        f"{LC}.dectr.alpha_enh_bioco2",
+    ),
     (
         "lai-power-observed",
         {"leaf_area_index": "observed"},
@@ -197,6 +207,39 @@ def test_active_scheme_rejects_null_but_keeps_default(
 )
 def test_inactive_scheme_accepts_missing_value(sample_dict, physics, path, value):
     config = SUEWSConfig.from_dict(_build(sample_dict, physics, path, value))
+    assert isinstance(config, SUEWSConfig)
+
+
+# (case id, physics, path, extra edits) -- below the kernel's reading thresholds.
+ACCEPT_BELOW_THRESHOLD = [
+    (
+        "resp-surface-below-0.005",
+        {EM: {"value": 12}},
+        f"{LC}.grass.resp_a",
+        {f"{LC}.grass.sfr": 0.004, f"{LC}.paved.sfr": 0.456},
+    ),
+    (
+        "resp-vegetation-sum-below-0.01",
+        {EM: {"value": 12}},
+        f"{LC}.dectr.resp_b",
+        {f"{LC}.dectr.sfr": 0.006, f"{LC}.grass.sfr": 0.003, f"{LC}.paved.sfr": 0.471},
+    ),
+    (
+        "wet-dry-no-soil-store",
+        {SH: {"value": 1}},
+        f"{LC}.grass.ohm_threshold_wet_dry",
+        {f"{LC}.grass.soil_store_capacity": 0.0},
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    ("physics", "path", "extra"),
+    [case[1:] for case in ACCEPT_BELOW_THRESHOLD],
+    ids=[case[0] for case in ACCEPT_BELOW_THRESHOLD],
+)
+def test_field_below_reading_threshold_accepts_null(sample_dict, physics, path, extra):
+    config = SUEWSConfig.from_dict(_build(sample_dict, physics, path, None, extra))
     assert isinstance(config, SUEWSConfig)
 
 

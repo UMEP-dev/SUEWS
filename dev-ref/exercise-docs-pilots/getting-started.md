@@ -2,14 +2,22 @@
 
 Pilot record for #2167 (parent #2161): the `exercise-docs` skill (compile-instruction version `v13.5`) run on Getting Started, with an independent water-balance check.
 This file is a shareable summary only; compiled scripts and raw run records are not committed, as the skill requires.
-Run date: 30 Nov 2026. Skill tree at the run: `cf2909ad7dbe4167da912e7c666c86d7257f68e9` (`.agents/skills/exercise-docs` on master `31edb2e4e156a9a2c8da4b53a7729262da9bf003`).
+Run date: 30 Nov 2026.
+
+## Evidence
+
+The raw evidence is retained by the software maintainer, outside the repository and not published, in one archive per run (`exercise-docs-out/20261130-getting-started/`):
+`src/` (page snapshots, the compile rules given to compilers, the briefs), `coord/` (the coordinator's untouched brief copies), `frozen/<arm>-<model>/compiled.json` and `notes.md` (the four blind first attempts), `frozen-findings/` (comparison and diagnosis as frozen before #2179 was opened), and `remote-evidence.tgz` (the executor, build and check logs, `runs/<arm>-<model>-<journey>-<route>/evidence/machine_record.json` with per-step stdout, stderr and changed files, the attempt-0 batch, and the water-balance results `wb/<arm>/result.json`).
+Record identifiers in this report use that layout: for example `cur-opus-J7-prb` S4 is step S4 of journey J7 of the cur Opus compile on the `page-revision-build` route.
+SHA-256 of the frozen compiles: old Opus `41dbc45fbf05bfe040803326e2a6761b202e4f21ca2a7eec223d3edf813aadd4`, old Codex `c093f570afce0ccafc8556c4ffee2e86c4052f4a410276e8a900deef043e6cec`, cur Opus `d026ec952df661a82188451a2cd8783158f17ac84e9322a39274c207e8ccb8f9`, cur Codex `d7c8ec97400512638f20430a54920e874e9b08bd4e4f1396c76e252222cd5fa7`; of the frozen diagnosis `867633e31377a0bd49cce18fd0478f66517ec0cad7b92953decd4925e79f7134` and comparison `91172ddf38127c3d8b4a4bb3101d78b5cdbeef14c0dc81a627608c82499bd8aa`.
+The water-balance computation is short enough to repeat from the description below; the script used is reproduced at the end of this report. Skill tree at the run: `cf2909ad7dbe4167da912e7c666c86d7257f68e9` (`.agents/skills/exercise-docs` on master `31edb2e4e156a9a2c8da4b53a7729262da9bf003`).
 
 ## Outcome
 
 | #2167 acceptance item | Result |
 |---|---|
 | The run finds the problems in #2179 on its own, with evidence | **Not met as a set of findings.** One of the five #2179 items became a drafted finding; two were detected only as blocked prerequisites; two were not raised (see "Acceptance comparison"). Whether a blocked prerequisite with a quoted reason counts as "found" is a decision for the software maintainer. |
-| No finding that a reviewer, reading the quoted source, judges false | Met at the page revisions on the `page-revision-build` route, subject to review: the three false alarms were compile errors and were identified as such before the known answer was opened. Two reader-install-line observations are labelled as route observations, not page findings. |
+| No finding that a reviewer, reading the quoted source, judges false | Met at the page revisions on the `page-revision-build` route, subject to review: the two false alarms (GS-OLD-C1, GS-CUR-C1) were compile errors and were identified as such before the known answer was opened. The four reader-install-line observations (GS-CUR-2 to GS-CUR-5) are labelled as route observations, not page findings. |
 | The water-balance check passes under the agreed tolerance | **Pending decision.** The residual is of order 1e-12 mm per 5-minute step over the whole year; no tolerance has been set by the domain owner (water distribution has no named owner, so the software maintainer). |
 
 ## Revisions, routes and identities
@@ -45,7 +53,7 @@ All four are blind first attempts (`attempt: 1`, `blind: true`); no corrective r
 The Opus compile was designated primary before any run.
 A fresh comparator (Opus, not a compiler) found every verbatim step byte-identical to the page in both arms, and these disagreements:
 
-- **old, migration test block (lines 632-649).** Opus compiled and ran it; Codex blocked it at compile time because line 626 writes `modern_config.yml` and line 635 reads `migrated_config.yml`. Both saw the mismatch and neither renamed a file. The skill does not say whether a step whose input an earlier page step fails to create should be run or blocked; this is a gap in the procedure.
+- **old, migration test block (lines 632-649).** Opus compiled and ran it; Codex blocked it at compile time because line 626 writes `modern_config.yml` and line 635 reads `migrated_config.yml`. Both saw the mismatch and neither renamed a file. The skill says to block a step whose prerequisite is unsatisfied, but not whether the case where an earlier page step fails to create that prerequisite is itself a page finding; the two compiles applied the rule differently.
 - **cur, line 305 ("address the report's ACTION NEEDED section").** Codex inserted a step that reads the validation report and gates the starter run on it, labelled `reader-inferred`; Opus excluded the sentence. Judged an ambiguous page sentence. No result difference (the starter report had no ACTION NEEDED section).
 - Journey partitioning, `depends_on` structure and date-bound check formulation differed without affecting results.
 
@@ -72,7 +80,7 @@ These describe the published release against the current master page, on one com
 
 - **GS-OLD-C1 (compile).** Old Opus J1 A7 failed only because its check looked variables up by a level named `variable`, copied from the GS-OLD-1 text; old Codex A14-A28 passed for the same variables on the same build.
 - **GS-CUR-C1 (compile).** Cur Codex J1 A4 required `sim.output is output`; the property builds a new `SUEWSOutput` on each access, and line 189 promises access, not identity. Cur Opus A5 and A12 pass. (Side note for the code-text checker: the `SUEWSSimulation.output` docstring says `sim.run()` returns "the same" object.)
-- **GS-CUR-C2 (compile weakness).** Cur Opus J3 and J4 A4 ("no report files written") pass on the reader-install-line route although the command was rejected; those passes carry no evidence.
+- **GS-CUR-C2 (compile weakness, a vacuous pass rather than a false alarm).** Cur Opus J3 and J4 A4 ("no report files written") pass on the reader-install-line route although the command was rejected; those passes carry no evidence.
 - **GS-CUR-S1 (setup: coordinator declared-input error).** The page assumes the reader's own legacy input directory, which a reader can run; `I1` has no forcing file (its tracked tree lists no `Input/*data*.txt`, while the fixture README names `Kc_2012_data_60.txt`). Masked by GS-CUR-1, so the migration run beyond loading is untested.
 - **Attempt 0 (setup: executor).** The first batch of page-revision-build runs failed at install because the executor passed the wheel path relative to the run directory. The executor was fixed (path resolution only) and every page-revision-build journey rerun; the failed batch is retained with the evidence.
 
@@ -90,7 +98,7 @@ These describe the published release against the current master page, on one com
 
 Additional true finding not in #2179: GS-OLD-1 (column level names), later fixed by #2219.
 
-This differs from the earlier pilot recorded in #2320, which reported acceptance met: on this run, at skill compile-instruction version `v13.5`, three of the five items were not produced as findings.
+This differs from the earlier pilot recorded in #2320, which reported acceptance met: on this run, at skill compile-instruction version `v13.5`, four of the five items were not produced as findings.
 
 Procedure gaps the run exposed (proposals for the software maintainer, not changes made here):
 
@@ -122,10 +130,10 @@ The tolerance is a decision for the domain owner and has not been made. For refe
 
 ## What the procedure did not state
 
-- How compiled journeys are made executable: a coordinator-written executor (persistent interpreter per journey, fresh shell per shell block, per-step inventories) and a journey JSON shape were specified in the briefs so that both compiles ran under identical mechanics.
-- How to embed the brief's own SHA-256 in the brief: the value given inside each brief was computed before substitution and does not match the file; the coordinator's untouched copies are the record.
-- Whether a step whose input the page itself fails to create is run or blocked (above).
-- Which tolerance the water-balance check uses when the domain owner has not set one.
+- The record format defines the execution mechanics (persistent interpreter, fresh shells, inventories) but no runnable journey shape; the coordinator specified one in the briefs and wrote one executor so that both compiles ran under identical mechanics.
+- Whether a page-caused block (a prerequisite an earlier page step should have created) is a page finding (above).
+
+Coordinator errors, recorded rather than hidden: the `brief_sha256` value written inside each brief was computed before substitution and does not match the brief file (the record format keeps the digest of the coordinator's untouched copy, which is the record here); the executor's relative wheel path (attempt 0); and the forcing-less declared input (GS-CUR-S1).
 
 ## Untested scope
 
@@ -133,3 +141,76 @@ The tolerance is a decision for the domain owner and has not been made. For refe
 - The migration run beyond loading (GS-CUR-1, GS-CUR-S1).
 - Linked tutorials and pages, and the code-text checks for CLI help and docstrings (not run in this pilot).
 - The reader-install-line route for the cur Codex compile and for the old arm.
+
+## Appendix: water-balance script
+
+Run with `python water_balance.py result.json` in a fresh environment with SuPy installed from the revision under test.
+
+```python
+"""Independent water-balance closure on the Getting Started sample run (coordinator check).
+
+Runs the page's own sample simulation (SUEWSSimulation.from_sample_data().run())
+in a fresh environment and computes, from the returned outputs only:
+
+R1  budget identity per step:   Rain + Irr - Evap - RO - TotCh
+R2  storage closure per step:   d(State + sum_s sfr_s * ss_s_next) - (Rain + Irr - Evap - RO)
+    (accounting of test/physics/test_option_sweep.py::water_balance_residual_mm;
+     the first interval, which has no predecessor, is excluded)
+plus the same two residuals cumulated over the whole simulated period.
+Writes JSON to argv[1]. No threshold is applied here.
+"""
+import json, sys, time
+import numpy as np
+import pandas as pd
+from supy import SUEWSSimulation
+import supy
+
+t0 = time.time()
+sim = SUEWSSimulation.from_sample_data()
+output = sim.run()
+df = output.df
+res = {"supy_version": supy.__version__, "run_seconds": round(time.time() - t0, 1),
+       "groups": list(df.columns.get_level_values("group").unique())}
+grids = df.index.get_level_values("grid").unique().tolist()
+res["grids"] = grids
+g = grids[0]
+s = df.loc[g, "SUEWS"]
+idx = s.index
+res["period"] = [str(idx[0]), str(idx[-1])]
+res["n_steps"] = int(len(idx))
+cols = ["Rain", "Irr", "Evap", "RO", "TotCh", "State"]
+vals = s[cols].to_numpy(dtype=float)
+res["nonfinite_or_missing"] = int((~np.isfinite(vals) | (vals == -999)).sum())
+net = s.Rain + s.Irr - s.Evap - s.RO
+r1 = net - s.TotCh
+res["R1_budget_identity"] = {"max_abs_per_step_mm": float(r1.abs().max()), "cumulative_mm": float(r1.sum()),
+                             "inputs_total_mm": {c: float(s[c].sum()) for c in ["Rain", "Irr", "Evap", "RO", "TotCh"]}}
+surfs = ["Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water"]
+dbg_cols = [f"ss_{x}_next" for x in surfs]
+if "debug" in res["groups"] and all(c in df.loc[g, "debug"].columns for c in dbg_cols):
+    st = sim.state_init if hasattr(sim, "state_init") else None
+    fr = None
+    try:
+        fr = st["sfr_surf"].loc[g].to_numpy(dtype=float)
+    except Exception as e:  # noqa: BLE001
+        res["sfr_error"] = repr(e)
+    if fr is None:
+        cfg = sim.config.sites[0].properties.land_cover
+        fr = np.array([float(getattr(cfg, k).sfr.value) for k in ["paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water"]])
+        res["sfr_source"] = "sim.config land_cover sfr"
+    else:
+        res["sfr_source"] = "sim.state_init sfr_surf"
+    res["sfr"] = fr.tolist()
+    soil = df.loc[g, "debug"][dbg_cols].to_numpy(dtype=float) @ fr
+    store = pd.Series(soil, index=idx) + s.State
+    r2 = store.diff().iloc[1:] - net.iloc[1:]
+    res["R2_storage_closure"] = {"max_abs_per_step_mm": float(r2.abs().max()), "cumulative_mm": float(r2.sum()),
+                                 "storage_change_mm": float(store.iloc[-1] - store.iloc[0]),
+                                 "net_input_mm_excl_first": float(net.iloc[1:].sum()),
+                                 "argmax": str(r2.abs().idxmax())}
+else:
+    res["R2_storage_closure"] = None
+    res["R2_note"] = "debug group with ss_*_next not in sample-run output"
+json.dump(res, open(sys.argv[1], "w"), indent=1)
+print(json.dumps(res, indent=1))
+```

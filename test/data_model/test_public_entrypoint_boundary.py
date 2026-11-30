@@ -42,7 +42,6 @@ def _canonical_engine(config):
     return {key: value for key, value in resolved.items() if key not in _LOADER_KEYS}
 
 
-@pytest.mark.medium
 @pytest.mark.parametrize(
     ("grid_id", "height", "emissivity"),
     [(None, None, None), (17, 18.5, 0.88), (29, 23.5, 0.91)],

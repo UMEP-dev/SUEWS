@@ -238,13 +238,17 @@ reader of that table.
 **Script**: `coverage_summary.py`
 
 The nightly `python_coverage` job in `build-wheels-reusable.yml` runs the
-whole suite except `qgis` under coverage on the Linux cp312 wheel and writes
+whole suite except `qgis` and the exhaustive validator mutation sweep
+(`test_exhaustive_all_leaf_mutation_matrix`, which the nightly unit lane runs)
+under coverage on the Linux cp312 wheel and writes
 `coverage.json`; this script turns that report into the job summary: total line
 and branch percentages, then one row per package (each top-level `supy`
 subpackage, the modules directly under `supy`, and `suews_mcp`).
 
 ```bash
-python -m pytest test -m "not qgis" -n 4 --cov --cov-report=json:coverage/coverage.json
+python -m pytest test -m "not qgis" \
+  --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+  -n 4 --cov --cov-report=json:coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
 

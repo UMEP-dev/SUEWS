@@ -24,7 +24,9 @@ Getting Started
 1. Basic Simulation
 ~~~~~~~~~~~~~~~~~~~
 
-The simplest way to run a SUEWS simulation:
+The simplest way to run a SUEWS simulation. Replace ``config.yml`` and
+``forcing_data.txt`` with your own files; ``suews init`` writes a runnable
+starter configuration and forcing file (see :doc:`/workflow`):
 
 .. code-block:: python
 
@@ -45,7 +47,8 @@ The simplest way to run a SUEWS simulation:
 2. Using Benchmark Data
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-Run with the provided benchmark data:
+Run with the benchmark data shipped in the ``test/fixtures`` directory of the
+SUEWS source repository (run from the root of a repository checkout):
 
 .. code-block:: python
 
@@ -96,7 +99,7 @@ The returned :class:`~supy.SUEWSOutput` provides a pandas DataFrame via ``output
     for var in energy_vars:
         sim.get_variable(var, group='SUEWS').plot(label=var)
     plt.legend()
-    plt.ylabel('Energy flux (W/m²)')
+    plt.ylabel('Energy flux (W m-2)')
     plt.show()
 
 **Handling variables in multiple groups:**
@@ -127,14 +130,16 @@ Save results according to OutputControl (``model.control.output``) settings:
 .. code-block:: python
 
     # Save using default settings from config
-    sim.save()  # Saves to current directory
+    sim.save()  # Saves to model.control.output.dir, or the current directory if unset
     
     # Save to specific directory
     sim.save('my_output_dir/')
     
-    # The format (txt or parquet) is determined by OutputControl in YAML:
+    # The format (txt or parquet) is determined by OutputControl in YAML
+    # (model.control.output):
     # output:
     #   format: parquet  # or txt
+    #   stream_chunk: 30 # days per Parquet file; Parquet without it is deprecated
     #   freq: 3600       # output frequency in seconds
 
 Configuration Management
@@ -166,7 +171,8 @@ Update configuration parameters without reloading:
 6. Loading Different Configurations
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Switch between configurations:
+Switch between configurations (the file names are placeholders for your own
+configurations and forcing files):
 
 .. code-block:: python
 
@@ -187,7 +193,7 @@ Forcing Data Options
 7. Multiple Forcing Files
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Load forcing data from multiple files:
+Load forcing data from multiple files (placeholder file names):
 
 .. code-block:: python
 
@@ -210,7 +216,10 @@ conflicts by list order explicitly (see
 8. DataFrame Forcing
 ~~~~~~~~~~~~~~~~~~~~
 
-Use pandas DataFrame as forcing:
+Use pandas DataFrame as forcing. The DataFrame needs a ``DatetimeIndex`` and
+the forcing columns described in :doc:`/data-structures/df_forcing`; for
+example, ``sim.forcing.df.to_csv('my_forcing.csv')`` writes the current forcing
+in that layout:
 
 .. code-block:: python
 

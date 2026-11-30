@@ -1443,6 +1443,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         # irrigation_fraction consumed under modelled water use (#2309, #2363)
         ("sites[0].properties.land_cover.grass.irrigation_fraction", ("bare_null",)),
+        # Land-cover OHM coefficients read by grid OHM (#2309)
+        ("sites[0].properties.land_cover.paved.ohm_coef.summer_dry.a1", ("omit",)),
     ),
     "co2_methods": (
         # Conforming active CO2 control (#2007 point source)
@@ -1450,7 +1452,12 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "sites[0].properties.anthropogenic_emissions.co2.emission_co2_point_source",
             ("omit",),
         ),
-        # Active CO2, hourly-profile, and wrapped-null TypeError gaps + inactive STEBBS
+        # Active anthropogenic CO2 scalar gap (#2309), CO2 fields unread under
+        # emissions=12, hourly-profile and wrapped-null TypeError gaps + inactive STEBBS
+        (
+            "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
+            ("omit",),
+        ),
         (
             "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate",
             ("wrapped_null",),
@@ -1509,7 +1516,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "observed_and_dyohm": (
         # Conforming DyOHM wrapped-array null rejection (bldgs thermal_layers.dz)
         ("sites[0].properties.land_cover.bldgs.thermal_layers.dz[0]", ("bare_null",)),
-        # Control overrides, DyOHM/OHM gaps, array-omit gaps, and inactive observed-LAI
+        # Control overrides, OHM fields unread under full DyOHM, array-omit gaps,
+        # and inactive observed-LAI
         ("model.control.output.freq", ("omit",)),
         ("model.control.forcing.file", ("wrapped_null",)),
         ("sites[0].properties.land_cover.paved.ohm_coef.summer_dry.a1", ("omit",)),
@@ -1530,7 +1538,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("sites[0].properties.anthropogenic_emissions.startdls", ("wrapped_null",)),
         ("sites[0].properties.irrigation.ie_start", ("omit",)),
         ("sites[0].properties.vertical_layers.veg_scale[0]", ("wrapped_null",)),
-        # Active irrigation (including h_maintain ponding), DayProfile, LAI-power gaps (#2101) and #2156 output.dir control
+        # Active irrigation (including h_maintain ponding), DayProfile, LAI-power
+        # rejection control (#2309) and #2156 output.dir control
         ("sites[0].properties.irrigation.h_maintain", ("omit",)),
         ("sites[0].properties.irrigation.internalwateruse_h", ("omit",)),
         (

@@ -437,7 +437,7 @@ def test_dataframe_assigns_senescence_to_three_vegetation_kinds(sample_frame):
     assert "sdd_id" not in type(restored.water).model_fields
 
 
-@pytest.mark.parametrize("index,surface", enumerate(SURFACES))
+@pytest.mark.parametrize("index,surface", list(enumerate(SURFACES)))
 def test_full_dataframe_requires_each_physical_senescence_column(
     sample_frame, index, surface
 ):

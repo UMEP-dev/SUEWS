@@ -236,6 +236,7 @@ def test_write_forcing_published_snapshot_workflow_and_overwrite_protection(
         write_forcing_published_snapshot("2.2.0", fake_repo)
 
 
+@pytest.mark.medium
 def test_publish_rejects_unrelated_destination_and_handles_permissions_and_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -381,6 +382,7 @@ def test_knowledge_pack_excludes_contract_artefacts(tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.medium
 def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> None:
     """Build every registered release and matching ``latest`` aliases with valid schemas."""
     out_dir = tmp_path / "contracts"
@@ -433,6 +435,7 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
     assert _snapshot_tree(preserved_dir) == _snapshot_tree(out_dir)
 
 
+@pytest.mark.medium
 def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
     tmp_path: Path,
 ) -> None:
@@ -560,6 +563,7 @@ def test_validator_forbids_external_schema_refs_offline(tmp_path: Path) -> None:
         validate_published_contracts(base, base_url="https://suews.io")
 
 
+@pytest.mark.medium
 def test_validate_checks_discovery_metadata_and_latest_drift(
     tmp_path: Path,
 ) -> None:
@@ -681,6 +685,7 @@ def test_corrupted_packaged_output_content_rejected_by_loader_and_cli(
     assert json.loads(res.output)["status"] == "error"
 
 
+@pytest.mark.medium
 def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -743,6 +748,7 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
     assert report["interfaces"]["output"]["current_version"] == CURRENT_OUTPUT_VERSION
 
 
+@pytest.mark.medium
 def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -819,6 +825,7 @@ def test_preservation_validates_prior_index_inventory_and_digests(
         publish_contracts_site(tmp_path / "out_tampered", preserve_from=tampered)
 
 
+@pytest.mark.medium
 def test_ownership_check_protects_nested_unrecognised_content(
     tmp_path: Path,
 ) -> None:
@@ -937,6 +944,7 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
                 real_rmtree(p)
 
 
+@pytest.mark.medium
 def test_concurrent_thread_publishers_preserve_historical_releases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1006,6 +1014,7 @@ def test_concurrent_thread_publishers_preserve_historical_releases(
     validate_published_contracts(dest, base_url="https://suews.io")
 
 
+@pytest.mark.medium
 def test_concurrent_process_publishers_preserve_historical_releases(
     tmp_path: Path,
 ) -> None:
@@ -1072,6 +1081,7 @@ def test_concurrent_process_publishers_preserve_historical_releases(
     validate_published_contracts(dest, base_url="https://suews.io")
 
 
+@pytest.mark.medium
 def test_commit_keyboard_interrupt_rolls_back_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1098,6 +1108,7 @@ def test_commit_keyboard_interrupt_rolls_back_destination(
     validate_published_contracts(dest, base_url="https://suews.io/before")
 
 
+@pytest.mark.medium
 def test_publish_recovers_orphaned_backup_after_crash_window(tmp_path: Path) -> None:
     """An orphaned backup left when destination is missing is recovered automatically."""
     dest = tmp_path / "contracts"

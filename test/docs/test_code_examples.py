@@ -719,6 +719,7 @@ def dynamic():
     )
 
 
+@pytest.mark.slow
 def test_real_public_python_object_and_cli_worked_cases():
     """Exercise real supy.show_version and real suews CLI against HEAD."""
     revision = checks.Revision(ROOT, "HEAD")
@@ -907,6 +908,7 @@ def test_installed_revision_prefix_matches():
     assert checks.installed_matches_revision("abcdef012345", "abcdef012345") is True
 
 
+@pytest.mark.slow
 def test_cli_entrypoint_writes_json_and_text_reports_and_fails_on_bad_revision(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):

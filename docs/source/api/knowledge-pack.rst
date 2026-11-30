@@ -66,7 +66,8 @@ The installed v1 pack includes:
 The installed v1 pack excludes:
 
 - ``docs/source`` prose, images, publication pages, and large generated tables;
-- the published forcing and output contract artefacts under
+- the published data-interface contract artefacts under
+  ``src/supy/data_model/contract_artefacts``,
   ``src/supy/data_model/forcing/artefacts`` and
   ``src/supy/data_model/output/artefacts``. These are immutable projections of
   registries that are already packed, so they are contract deliverables rather
@@ -96,9 +97,13 @@ Build a pack from a checkout during development:
 
    suews knowledge build --repo-root . --output /tmp/suews-knowledge --format json
 
+For all options, run ``suews knowledge --help`` or see the generated
+:ref:`api_command_line` reference.
+
 MCP Integration
 ---------------
 
-The MCP layer should consume this artefact; it should not generate or own it.
-The planned MCP surface can expose the installed manifest and query results as
-resources/tools while preserving the same citations and Git SHA.
+The MCP layer consumes this artefact; it does not generate or own it. The
+SUEWS MCP server exposes the installed manifest and query results as tools and
+as ``suews://knowledge/manifest`` and ``suews://knowledge/query/{question}``
+resources, preserving the same citations and Git SHA.

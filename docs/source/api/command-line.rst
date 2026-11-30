@@ -7,7 +7,7 @@ Command-Line Tools
 
 SUEWS (Surface Urban Energy and Water Balance Scheme) provides command-line tools for common operations without requiring Python scripting.
 
-All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see :doc:`/contributing/json-output-integration`).
+All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands (all except ``run``; for ``knowledge`` and ``contracts``, their subcommands) accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see :doc:`/contributing/json-output-integration`).
 
 .. note::
 
@@ -96,10 +96,11 @@ beside the source so supplied relative paths still resolve correctly:
 Related Documentation
 ---------------------
 
-- :doc:`python-cli-equivalents` - Python API equivalents for all CLI commands
+- :doc:`python-cli-equivalents` - Python API equivalents for the common CLI commands (``validate``, ``convert``, ``run`` and ``schema``)
 - :doc:`/workflow` - Complete workflow guide
 - :doc:`/inputs/converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
-- :doc:`/inputs/yaml/validation` - Configuration validation pipeline phases and options
+- :doc:`/inputs/yaml/validation` - Configuration validation workflow and options
+- :ref:`validation_rulebook` - Every rule applied by ``suews validate``
 - :doc:`/contributing/schema/schema_cli` - Schema management CLI guide
 - :ref:`data_interface_versioning` - Versioned forcing and output data contracts
 - :doc:`knowledge-pack` - Source-evidence knowledge pack format and source policy

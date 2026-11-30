@@ -88,7 +88,6 @@ def _run_short_spartacus_ehc_with_building_cp(rho_cp):
 
 
 @pytest.mark.core
-@pytest.mark.medium
 def test_ehc_lumped_storage_is_sensitive_to_surface_rho_cp():
     low_cp_qs = _run_short_ehc_with_surface_cp(1.0e6)
     high_cp_qs = _run_short_ehc_with_surface_cp(4.0e6)

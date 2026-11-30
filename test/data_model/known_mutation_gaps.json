@@ -188,12 +188,11 @@
       "rationale": "Water drainage coefficients are inactive; tracked alongside non-water drainage contract cleanup."
     },
     {
-      "id": "ohm-coef-active-ohm-and-dyohm",
+      "id": "ohm-coef-active-ohm",
       "anchors": [
         "all_surfaces_baseline",
         "co2_methods",
         "snow_cold",
-        "observed_and_dyohm",
         "irrigation_and_dls"
       ],
       "path_patterns": [
@@ -205,14 +204,209 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "active_gap",
-      "active_condition": "Active when storage_heat uses OHM (1) or DyOHM (6).",
+      "active_condition": "Active when storage_heat reads the land-cover OHM coefficients: grid OHM (1), the AnOHM spin-up fallback (3) and building-only DyOHM (8); full DyOHM (6) is recorded inactive.",
       "owner_issue": "#2309",
       "related_issues": [
         "#1991",
         "#2001",
         "#2002"
       ],
-      "rationale": "OHM coefficients a1/a2/a3 default to None and are dropped or nulled in engine YAML even under active OHM storage heat."
+      "rationale": "OHM coefficients a1/a2/a3 default to None and are dropped or nulled in engine YAML under active OHM storage heat. Rejecting the omission breaks vendored release configurations (release_configs/schema_deltas dev6/dev7) that omit ohm_coef; hardening needs a maintainer decision on a schema bump with a migration that writes the values the model used."
+    },
+    {
+      "id": "co2-anthropogenic-scalars-active",
+      "anchors": [
+        "co2_methods"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_energy_vehicle",
+        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_heating",
+        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_non_heating",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_max",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_min",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Active under every CO2 emissions method (11-16, 21-26, 31-36, 41-46); type_traffic_rate is read only for heat digit 4-6 and is recorded inactive under emissions=12.",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#1991",
+        "#2001",
+        "#2002"
+      ],
+      "rationale": "Eight CO2Params scalars default to None and are dropped or nulled even when CO2 emissions are active. Rejecting the omission breaks loading of older sparse configurations that the gh#2001 migration supplies with only the point source (test_dev6_upgrade_supplies_missing_parent_blocks); hardening needs a maintainer decision on a schema bump with a migration that writes the values the model used."
+    },
+    {
+      "id": "co2-biogenic-theta-inactive-rectangular",
+      "anchors": [
+        "co2_methods"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.theta_bio_co2"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Read only by the Bellucco biogenic CO2 models (emissions 21-36); inactive under the rectangular hyperbola (11-16) and conductance (41-46) families, so under emissions=12.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "theta_bio_co2 is not read by suews_phys_biogenco2.f95 for emissions 11-16. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Control: alpha_bio_co2 and resp_a moved FcPhoto/FcRespi/Fc. Active families reject omit and null (gh#2309)."
+    },
+    {
+      "id": "co2-biogenic-enh-inactive-non-general",
+      "anchors": [
+        "co2_methods"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.alpha_enh_bioco2",
+        "sites[0].properties.land_cover.*.beta_enh_bioco2"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Read only by the general Bellucco model (emissions 31-36), from the evergreen surface whenever any vegetation is present; inactive under emissions=12.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "The enhancement coefficients are read only in the 31-36 branch of suews_phys_biogenco2.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Under 31-36 an explicit null on the evergreen surface is rejected (gh#2309)."
+    },
+    {
+      "id": "co2-traffic-units-inactive-non-statistical",
+      "anchors": [
+        "co2_methods"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Read only when traffic is computed from statistics (emissions heat digit 4-6); inactive under emissions=12.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is not yet enforced; see co2-anthropogenic-scalars-active."
+    },
+    {
+      "id": "ohm-coef-inactive-full-dyohm",
+      "anchors": [
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.ohm_coef.*.*"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Land-cover OHM coefficients are read by storage_heat 1, 3 (AnOHM spin-up) and 8; full DyOHM (6) and DyOHM with STEBBS (7) compute QS from their own dynamic coefficients.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "Under storage_heat=6 suews_phys_ohm.f95 computes qs_surf from a1_<surface> state, not OHM_coef. Native-run witness at 2d98689f87b (all_surfaces_baseline with storage_heat=6, four January days): changing a1 in every regime on all seven surfaces left all outputs unchanged, while the same change on paved moved QS and fluxes under storage_heat 1 and 8. Under 1, 3 and 8 the gap is tracked by ohm-coef-active-ohm."
+    },
+    {
+      "id": "ohm-thresholds-inactive-ehc-and-full-dyohm",
+      "anchors": [
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.ohm_threshold_summer_winter",
+        "sites[0].properties.land_cover.*.ohm_threshold_wet_dry"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "OHM thresholds are read only with the land-cover OHM coefficients (storage_heat 1, 3, 8); inactive under EHC (5) and full DyOHM (6).",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "EHC does not call OHM and full DyOHM does not read OHM_coef, so the thresholds that weight its regimes have no effect. Native-run witnesses at 2d98689f87b left all outputs unchanged under storage_heat 5 (two days) and 6 (four days) with both thresholds perturbed on all seven surfaces, while ohm_threshold_summer_winter moved QS under storage_heat=1. Under 1, 3 and 8 an explicit null is rejected (gh#2309). The engine bridge still requires the thresholds under storage_heat 6 and 7, so a null there is output-neutral but refused by the native run."
+    },
+    {
+      "id": "ohm-threshold-wet-dry-inactive-no-soil-store",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.paved.ohm_threshold_wet_dry",
+        "sites[0].properties.land_cover.bldgs.ohm_threshold_wet_dry",
+        "sites[0].properties.land_cover.water.ohm_threshold_wet_dry"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "The wet/dry threshold compares the soil store with its capacity, which OHM_coef_surface evaluates only for evetr, dectr, grass and bsoil.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "OHM_coef_surface skips the soil-moisture term for paved, buildings and water. Native-run witness at 2d98689f87b (all_surfaces_baseline, storage_heat=1, wet and dry coefficients made distinct): setting the threshold to 0 or 1 on paved, bldgs and water left all outputs unchanged, while 0 on evetr, dectr, grass and bsoil moved QS. On those four surfaces with a positive soil store capacity an explicit null is rejected (gh#2309)."
+    },
+    {
+      "id": "anohm-params-inactive-non-anohm",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.ch_anohm",
+        "sites[0].properties.land_cover.*.k_anohm",
+        "sites[0].properties.land_cover.*.rho_cp_anohm"
+      ],
+      "mutations": {
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "AnOHM thermal parameters are read only under storage_heat=3; no anchor runs AnOHM.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2001"
+      ],
+      "rationale": "Native-run witness at 2d98689f87b: perturbing ch_anohm, k_anohm and rho_cp_anohm on all seven surfaces left all outputs unchanged under storage_heat=1, while the same change moved QS and fluxes under storage_heat=3 (four January days). Under storage_heat=3 an explicit null is rejected (gh#2309)."
     },
     {
       "id": "ohm-coef-inactive-ehc",
@@ -234,63 +428,6 @@
         "#2083"
       ],
       "rationale": "OHM coefficients are unused under explicit heat conduction (storage_heat=5)."
-    },
-    {
-      "id": "ohm-thresholds-and-anohm-null",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.ohm_threshold_summer_winter",
-        "sites[0].properties.land_cover.*.ohm_threshold_wet_dry",
-        "sites[0].properties.land_cover.*.ch_anohm",
-        "sites[0].properties.land_cover.*.k_anohm",
-        "sites[0].properties.land_cover.*.rho_cp_anohm"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "OHM thresholds are active under OHM/DyOHM (storage_heat=1,6); AnOHM parameters are active under storage_heat=3.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Fields carry non-None defaults (so omit emits non-null) but Optional[...] annotations allow explicit bare/wrapped null into engine YAML."
-    },
-    {
-      "id": "lai-power-active-modelled",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.lai.lai_power.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active for vegetated surfaces (evetr, dectr, grass) with sfr > 0 under modelled LAI (laimethod=1).",
-      "owner_issue": "#2076",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "LAI power exponents default to None and are silently dropped on omit, freezing seasonal LAI growth."
     },
     {
       "id": "lai-modelled-params-inactive-observed",
@@ -337,37 +474,6 @@
         "#2101"
       ],
       "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing; the native bridge accepts base_temperature and gdd_full omitted or null under observed LAI (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
-    },
-    {
-      "id": "co2-anthropogenic-scalars-active",
-      "anchors": [
-        "co2_methods"
-      ],
-      "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_energy_vehicle",
-        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_heating",
-        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_non_heating",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_min",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min",
-        "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active under emissions=12 (CO2 emissions enabled); emission_co2_point_source is already rejected on all 3 mutations.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "Remaining nine CO2Params scalars default to None and are dropped or nulled even when CO2 emissions are active."
     },
     {
       "id": "co2-anthropogenic-scalars-inactive",
@@ -430,55 +536,6 @@
         "#2007"
       ],
       "rationale": "Carved out of co2-anthropogenic-scalars-inactive: these two are read by the kernel under emissions=2, so the native bridge keeps requiring them. A finite perturbation leaves the anchor outputs unchanged because QF_metab stays below the base QF there, which shows they do not move these anchors, not that they are unread (native witness of 30 Nov 2026 on PR #2470: the omit, wrapped null and bare null mutations are refused by the native run on every listed anchor in both windows; per-entry results recorded on PR #2470)."
-    },
-    {
-      "id": "co2-biogenic-scalars-active",
-      "anchors": [
-        "co2_methods"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.alpha_bio_co2",
-        "sites[0].properties.land_cover.*.beta_bio_co2",
-        "sites[0].properties.land_cover.*.theta_bio_co2",
-        "sites[0].properties.land_cover.*.resp_a",
-        "sites[0].properties.land_cover.*.resp_b"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active for vegetated surfaces (evetr, dectr, grass) with sfr > 0 under emissions=12; omitting theta_bio_co2 or beta_bio_co2 produces NaN FcPhoto/Fc.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "Biogenic CO2 scalars default to None and are silently dropped or nulled under active emissions=12."
-    },
-    {
-      "id": "co2-biogenic-enh-null-active",
-      "anchors": [
-        "co2_methods"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.alpha_enh_bioco2",
-        "sites[0].properties.land_cover.*.beta_enh_bioco2"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active for vegetated surfaces under biogenic CO2 methods; omit emits defaults while Optional[...] allows explicit null.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Enhanced biogenic CO2 coefficients accept bare/wrapped null under active emissions=12 despite min_res_bioco2 rejecting null."
     },
     {
       "id": "co2-biogenic-scalars-inactive",

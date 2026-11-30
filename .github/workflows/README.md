@@ -123,8 +123,8 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   except `qgis` and the exhaustive validator mutation sweep (which the nightly
   unit lane runs) on four workers under coverage, and uploads `coverage.json` and
   `coverage.xml` as the `python-coverage` artefact with a per-package summary;
-  the configuration is in `pyproject.toml`, so `pytest --cov` gives the same
-  numbers locally. It records and never gates.
+  the configuration is in `pyproject.toml`, so `pytest --cov` with the same
+  test selection gives the same numbers locally. It records and never gates.
 - `smoke` excludes both `medium` and `slow`; `core` and `cfg` exclude `slow`.
   `standard` includes non-slow tests plus essential `core` regressions even
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for

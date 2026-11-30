@@ -246,7 +246,9 @@ and branch percentages, then one row per package (each top-level `supy`
 subpackage, the modules directly under `supy`, and `suews_mcp`).
 
 ```bash
-python -m pytest test -m "not qgis" -n 4 --cov --cov-report=json:coverage/coverage.json
+python -m pytest test -m "not qgis" \
+  --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+  -n 4 --cov --cov-report=json:coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
 

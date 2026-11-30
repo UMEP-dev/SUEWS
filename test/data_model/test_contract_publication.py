@@ -433,6 +433,7 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
     assert _snapshot_tree(preserved_dir) == _snapshot_tree(out_dir)
 
 
+@pytest.mark.medium
 def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
     tmp_path: Path,
 ) -> None:
@@ -1099,6 +1100,7 @@ def test_commit_keyboard_interrupt_rolls_back_destination(
     validate_published_contracts(dest, base_url="https://suews.io/before")
 
 
+@pytest.mark.medium
 def test_publish_recovers_orphaned_backup_after_crash_window(tmp_path: Path) -> None:
     """An orphaned backup left when destination is missing is recovered automatically."""
     dest = tmp_path / "contracts"

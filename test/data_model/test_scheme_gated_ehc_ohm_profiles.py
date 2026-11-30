@@ -758,6 +758,42 @@ def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
         null_k.to_df_state(1, 0, "paved")
 
 
+def test_df_state_nan_in_read_thermal_layer_still_refused_on_import(
+    sample_dict: dict,
+) -> None:
+    """``from_df_state`` reads NaN back as null only for thermal-layer fields the scheme leaves unread.
+
+    Under ``storage_heat=1`` OHM reads the supplied ``k``/``rho_cp`` (first-layer
+    diagnostic) but no ``dz``: a NaN ``dz`` slot loads as null, while a NaN
+    ``k`` slot is still refused by ``validate_finite_properties``, as it is on a
+    standalone import that knows no scheme.
+    """
+    data = copy.deepcopy(sample_dict)
+    data["model"]["physics"]["storage_heat"] = 1
+    data["model"]["physics"]["net_radiation"] = 3
+    df_state = SUEWSConfig.from_dict(data).to_df_state()
+    grid = df_state.index[0]
+    paved_idx = 0
+
+    df_unread = df_state.copy()
+    df_unread.loc[grid, ("dz_surf", f"({paved_idx}, 2)")] = float("nan")
+    rebuilt = SUEWSConfig.from_df_state(df_unread)
+    dz = rebuilt.sites[0].properties.land_cover.paved.thermal_layers.dz
+    dz = dz.value if isinstance(dz, RefValue) else dz
+    assert dz[2] is None
+
+    df_read = df_state.copy()
+    df_read.loc[grid, ("k_surf", f"({paved_idx}, 2)")] = float("nan")
+    with pytest.raises(ValueError, match="must be finite"):
+        SUEWSConfig.from_df_state(df_read)
+
+    # Standalone import: no scheme context, so every field counts as read.
+    with pytest.raises(ValueError, match="must be finite"):
+        ThermalLayers.from_df_state(df_unread, grid, paved_idx, "paved")
+    with pytest.raises(ValueError, match="must be finite"):
+        ThermalLayers.from_df_state(df_read, grid, paved_idx, "paved")
+
+
 def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
     sample_dict: dict, tmp_path: Path
 ) -> None:

@@ -295,27 +295,35 @@ class ThermalLayers(DataModelBase):
             k.append(df.loc[grid_id, (f"k_{suffix}", f"({idx}, {i})")])
             rho_cp.append(df.loc[grid_id, (f"cp_{suffix}", f"({idx}, {i})")])
 
-        if (
-            surf_type in ("roof", "wall")
-            and (
+        if surf_type in ("roof", "wall"):
+            facet_unread = (
                 _SPARTACUS_ACTIVE_CONTEXT.get() is False
                 or _EHC_ACTIVE_CONTEXT.get() is False
             )
-            and all(pd.isna(v) for v in (*dz, *k, *rho_cp))
-        ):
-            return None
+            if facet_unread and all(pd.isna(v) for v in (*dz, *k, *rho_cp)):
+                return None
+            unread_fields = _ALL_THERMAL_LAYER_FIELDS if facet_unread else frozenset()
+        else:
+            unread_fields = _ALL_THERMAL_LAYER_FIELDS - _land_cover_thermal_strict_fields(
+                surf_type
+            )
 
-        # A null slot is one the export left empty because the scheme does not
-        # read that layer (see _layer_values_for_df_state); keep it null.
-        def _null_if_missing(values: list) -> list:
+        # A NaN slot of a field the scheme does not read is one the export left
+        # empty (see _layer_values_for_df_state), so it reads back as null. A
+        # NaN in a field the scheme reads, or in any field when no scheme is
+        # known (standalone import), stays NaN so validate_finite_properties
+        # refuses it.
+        def _null_if_unread(field_name: str, values: list) -> list:
+            if field_name not in unread_fields:
+                return values
             return [
                 None if pd.api.types.is_scalar(v) and pd.isna(v) else v for v in values
             ]
 
         return cls(
-            dz=_null_if_missing(dz),
-            k=_null_if_missing(k),
-            rho_cp=_null_if_missing(rho_cp),
+            dz=_null_if_unread("dz", dz),
+            k=_null_if_unread("k", k),
+            rho_cp=_null_if_unread("rho_cp", rho_cp),
         )
 
 

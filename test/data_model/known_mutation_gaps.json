@@ -976,38 +976,12 @@
       "rationale": "Vertical-layer facet soil_store_capacity is unused outside SPARTACUS/EHC."
     },
     {
-      "id": "initial-states-thermal-tsfc-tin-active",
-      "anchors": [
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "sites[0].initial_states.*.tsfc",
-        "sites[0].initial_states.*.tin",
-        "sites[0].initial_states.roofs[*].tsfc",
-        "sites[0].initial_states.roofs[*].tin",
-        "sites[0].initial_states.walls[*].tsfc",
-        "sites[0].initial_states.walls[*].tin"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when EHC (storage_heat=5) or DyOHM (storage_heat=6) evolves surface/inner temperatures.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Initial surface and inner temperatures carry defaults on omit but Optional[...] allows explicit bare/wrapped null into engine YAML."
-    },
-    {
       "id": "initial-states-thermal-tsfc-tin-inactive",
       "anchors": [
         "all_surfaces_baseline",
         "co2_methods",
         "snow_cold",
+        "observed_and_dyohm",
         "irrigation_and_dls"
       ],
       "path_patterns": [
@@ -1026,36 +1000,13 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive under OHM-only storage heat (storage_heat=1).",
+      "active_condition": "Inactive outside EHC and SPARTACUS: under OHM (storage_heat=1) and DyOHM (storage_heat=6) without SPARTACUS, nothing reads the land-cover tin or the roofs/walls initial temperatures.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
         "#2101"
       ],
-      "rationale": "Initial tin values and the roofs/walls initial temperatures are unused under OHM storage heat; the land-cover initial_states.<surface>.tsfc values are read under OHM and are tracked separately under initial-states-surface-tsfc-null-consumed-non-ehc."
-    },
-    {
-      "id": "initial-states-surface-tsfc-null-consumed-non-ehc",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].initial_states.*.tsfc"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Consumed outside EHC: on the four OHM anchors a finite change to a land-cover initial_states.<surface>.tsfc moves the Ts_<surface> and QHresis output columns, and an explicit null is dropped and those columns change.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#2363"
-      ],
-      "rationale": "Carved out of initial-states-thermal-tsfc-tin-inactive after a native witness showed the land-cover tsfc values are read under storage_heat=1; tin and the roofs/walls initial temperatures stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Initial tin values and the roofs/walls initial temperatures are read by EHC and SPARTACUS only. The land-cover initial_states.<surface>.tsfc values are read under every method and an explicit null on them is refused (gh#2309). (native witness of 30 Nov 2026 at base ec71c25c73b on observed_and_dyohm: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June with observed ldown, sm, Wuh and lai columns, every output column compared bit for bit; a finite +7 K change and an explicit null on every land-cover tin and every roofs/walls tsfc and tin left all columns unchanged, while each land-cover tsfc moved QHresis and Ts_<surface>.)"
     },
     {
       "id": "irrigation-h-maintain-inactive",
@@ -1376,57 +1327,6 @@
       "rationale": "Deleting an element from model.control.output.groups shortens the list as intended for optional output group selection; explicit null elements are already rejected."
     },
     {
-      "id": "thermal-layers-array-elements-ehc-active",
-      "anchors": [
-        "spartacus_ehc_stebbs"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.thermal_layers.dz[*]",
-        "sites[0].properties.land_cover.*.thermal_layers.k[*]",
-        "sites[0].properties.land_cover.*.thermal_layers.rho_cp[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.dz[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.k[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.rho_cp[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.dz[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.k[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.rho_cp[*]"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when storage_heat = 5 (EHC) on spartacus_ehc_stebbs.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Even with EHC active, deleting an element silently truncates the 5-layer thermal array to 4 elements and bare null leaks into engine YAML across land_cover and vertical_layers roofs/walls."
-    },
-    {
-      "id": "thermal-layers-bldgs-element-omit-dyohm",
-      "anchors": [
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.bldgs.thermal_layers.dz[*]",
-        "sites[0].properties.land_cover.bldgs.thermal_layers.k[*]",
-        "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp[*]"
-      ],
-      "mutations": {
-        "omit": "dropped"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when storage_heat = 6 (DyOHM) on observed_and_dyohm; bare_null is already rejected for bldgs thermal layers.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "DyOHM validates finite numeric elements on bldgs thermal_layers (rejecting bare_null) but does not enforce the 5-layer array length when an element is omitted."
-    },
-    {
       "id": "thermal-layers-array-elements-inactive-ohm",
       "anchors": [
         "all_surfaces_baseline",
@@ -1436,18 +1336,12 @@
       ],
       "path_patterns": [
         "sites[0].properties.land_cover.*.thermal_layers.dz[*]",
-        "sites[0].properties.land_cover.*.thermal_layers.k[*]",
-        "sites[0].properties.land_cover.*.thermal_layers.rho_cp[*]",
         "sites[0].properties.vertical_layers.roofs[*].thermal_layers.dz[*]",
         "sites[0].properties.vertical_layers.roofs[*].thermal_layers.k[*]",
         "sites[0].properties.vertical_layers.roofs[*].thermal_layers.rho_cp[*]",
         "sites[0].properties.vertical_layers.walls[*].thermal_layers.dz[*]",
         "sites[0].properties.vertical_layers.walls[*].thermal_layers.k[*]",
         "sites[0].properties.vertical_layers.walls[*].thermal_layers.rho_cp[*]"
-      ],
-      "exclude_patterns": [
-        "sites[0].properties.land_cover.*.thermal_layers.k[0]",
-        "sites[0].properties.land_cover.*.thermal_layers.rho_cp[0]"
       ],
       "mutations": {
         "omit": "dropped",
@@ -1461,10 +1355,10 @@
         "#1991",
         "#2001"
       ],
-      "rationale": "Thermal-layer dz, deeper k/rho_cp layers and the vertical_layers roofs/walls arrays are unused under OHM; the land-cover first-layer k and rho_cp feed the Ts_*_dyohm diagnostic and are tracked separately under thermal-layers-first-layer-consumed-ohm-diagnostic, and active EHC behaviour is tracked under thermal-layers-array-elements-ehc-active."
+      "rationale": "Thermal-layer dz and the vertical_layers roofs/walls arrays are unused under OHM. The land-cover k and rho_cp arrays, whose first layer feeds the Ts_*_dyohm diagnostic, must hold five entries and a finite first entry when given (gh#2309), so only an explicit null on a deeper layer is recorded, under thermal-layers-deeper-k-rho-cp-null-inactive-ohm."
     },
     {
-      "id": "thermal-layers-first-layer-consumed-ohm-diagnostic",
+      "id": "thermal-layers-deeper-k-rho-cp-null-inactive-ohm",
       "anchors": [
         "all_surfaces_baseline",
         "co2_methods",
@@ -1472,23 +1366,54 @@
         "irrigation_and_dls"
       ],
       "path_patterns": [
+        "sites[0].properties.land_cover.*.thermal_layers.k[*]",
+        "sites[0].properties.land_cover.*.thermal_layers.rho_cp[*]"
+      ],
+      "exclude_patterns": [
         "sites[0].properties.land_cover.*.thermal_layers.k[0]",
         "sites[0].properties.land_cover.*.thermal_layers.rho_cp[0]"
+      ],
+      "mutations": {
+        "bare_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when storage_heat = 1 (OHM): only the first k and rho_cp layers are read, by the Ts_*_dyohm diagnostic.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2083"
+      ],
+      "rationale": "Split from thermal-layers-array-elements-inactive-ohm when the five-entry rule landed (gh#2309): an omitted deeper entry is now refused because it shifts the layers, while a null deeper entry keeps the list shape and is not read under OHM (native witness of 29 Nov 2026 recorded on PR #2465)."
+    },
+    {
+      "id": "thermal-layers-non-bldgs-and-vertical-inactive-dyohm",
+      "anchors": [
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.dz[*]",
+        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.k[*]",
+        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.rho_cp[*]",
+        "sites[0].properties.vertical_layers.walls[*].thermal_layers.dz[*]",
+        "sites[0].properties.vertical_layers.walls[*].thermal_layers.k[*]",
+        "sites[0].properties.vertical_layers.walls[*].thermal_layers.rho_cp[*]"
       ],
       "mutations": {
         "omit": "dropped",
         "bare_null": "null_or_empty"
       },
-      "category": "active_gap",
-      "active_condition": "Consumed under storage_heat=1: a finite change to the first-layer k or rho_cp of any land-cover surface moves the Ts_<surface>_dyohm output column; omitted or null values are accepted by the data model and then refused by the native run (or raise IndexError at df_state export for an omitted element).",
-      "owner_issue": "#2309",
+      "category": "inactive_optional",
+      "active_condition": "Inactive under storage_heat = 6 (DyOHM) outside bldgs; active EHC coverage is tracked on spartacus_ehc_stebbs.",
+      "owner_issue": "#2363",
       "related_issues": [
-        "#2363"
+        "#2083",
+        "#1991",
+        "#2001"
       ],
-      "rationale": "Carved out of thermal-layers-array-elements-inactive-ohm after a native witness showed the first-layer k and rho_cp are read for the Ts_*_dyohm diagnostic under OHM; dz and deeper layers stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "The vertical_layers roofs/walls thermal arrays are unused under DyOHM. The non-building land-cover arrays, whose first layer feeds DyOHM, must hold five entries with a finite first entry (gh#2309), so only an explicit null on a deeper layer is recorded, under thermal-layers-non-bldgs-deeper-null-inactive-dyohm."
     },
     {
-      "id": "thermal-layers-non-bldgs-and-vertical-inactive-dyohm",
+      "id": "thermal-layers-non-bldgs-deeper-null-inactive-dyohm",
       "anchors": [
         "observed_and_dyohm"
       ],
@@ -1510,13 +1435,7 @@
         "sites[0].properties.land_cover.bsoil.thermal_layers.rho_cp[*]",
         "sites[0].properties.land_cover.water.thermal_layers.dz[*]",
         "sites[0].properties.land_cover.water.thermal_layers.k[*]",
-        "sites[0].properties.land_cover.water.thermal_layers.rho_cp[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.dz[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.k[*]",
-        "sites[0].properties.vertical_layers.roofs[*].thermal_layers.rho_cp[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.dz[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.k[*]",
-        "sites[0].properties.vertical_layers.walls[*].thermal_layers.rho_cp[*]"
+        "sites[0].properties.land_cover.water.thermal_layers.rho_cp[*]"
       ],
       "exclude_patterns": [
         "sites[0].properties.land_cover.paved.thermal_layers.dz[0]",
@@ -1539,45 +1458,16 @@
         "sites[0].properties.land_cover.water.thermal_layers.rho_cp[0]"
       ],
       "mutations": {
-        "omit": "dropped",
         "bare_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive under storage_heat = 6 (DyOHM) outside bldgs; active EHC coverage is tracked on spartacus_ehc_stebbs.",
+      "active_condition": "Inactive under storage_heat = 6 (DyOHM) outside bldgs: only the first layer of dz, k and rho_cp is read.",
       "owner_issue": "#2363",
       "related_issues": [
-        "#2083",
-        "#1991",
-        "#2001"
+        "#2309",
+        "#2083"
       ],
-      "rationale": "Under DyOHM only bldgs thermal_layers are validated for finite numeric elements; other surfaces and vertical layers remain optional. The non-building first layer (dz[0], k[0], rho_cp[0]) is read by DyOHM and tracked separately under thermal-layers-non-bldgs-first-layer-consumed-dyohm."
-    },
-    {
-      "id": "thermal-layers-non-bldgs-first-layer-consumed-dyohm",
-      "anchors": [
-        "observed_and_dyohm"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.thermal_layers.dz[0]",
-        "sites[0].properties.land_cover.*.thermal_layers.k[0]",
-        "sites[0].properties.land_cover.*.thermal_layers.rho_cp[0]"
-      ],
-      "exclude_patterns": [
-        "sites[0].properties.land_cover.bldgs.thermal_layers.dz[0]",
-        "sites[0].properties.land_cover.bldgs.thermal_layers.k[0]",
-        "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp[0]"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Consumed under DyOHM (storage_heat=6): a finite change to the first-layer dz, k or rho_cp of any non-building land-cover surface moves the DyOHM coefficients and QS, QH and QE; omitted or null values are accepted by the data model and then refused by the native run (or raise IndexError at df_state export for an omitted element).",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#2363"
-      ],
-      "rationale": "Carved out of thermal-layers-non-bldgs-and-vertical-inactive-dyohm after a native witness showed the first thermal layer of every non-building surface feeds DyOHM; deeper layers and the vertical_layers roofs/walls stay output-neutral there. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Split from thermal-layers-non-bldgs-and-vertical-inactive-dyohm when the five-entry rule landed (gh#2309): an omitted deeper entry is now refused because it shifts the layers, while a null deeper entry keeps the list shape and is not read under DyOHM (native witness of 29 Nov 2026 recorded on PR #2465)."
     },
     {
       "id": "vertical-layers-veg-arrays-omit-active",

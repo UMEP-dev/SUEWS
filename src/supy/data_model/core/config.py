@@ -156,6 +156,7 @@ from ..validation.required_fields import (
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
+    EHC_STORAGE_HEAT_METHOD,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
@@ -176,6 +177,9 @@ from ..validation.required_fields import (
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     STEBBS_SHADING_REQUIRED_MODES,
+    THERMAL_LAYER_COUNT,
+    THERMAL_LAYER_DIAGNOSTIC_FIELDS,
+    THERMAL_LAYER_FIELDS,
     WATER_USE_MODELLED,
     WATER_USE_OBSERVED,
     stebbs_shading_requirements,
@@ -5727,6 +5731,7 @@ class SUEWSConfig(DataModelBase):
         )
         issues.extend(self._iter_active_defaulted_null_issues())
         issues.extend(self._iter_active_snow_irrigation_issues())
+        issues.extend(self._iter_active_thermal_issues())
         return issues
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
@@ -5736,6 +5741,7 @@ class SUEWSConfig(DataModelBase):
         null_issues = [
             *self._iter_active_defaulted_null_issues(),
             *self._iter_active_snow_irrigation_issues(),
+            *self._iter_active_thermal_issues(),
         ]
         if null_issues:
             raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
@@ -6270,6 +6276,234 @@ class SUEWSConfig(DataModelBase):
                         f"land_cover/{surf_name}",
                         "water use is modelled (omit the field to use its default)",
                     )
+        return issues
+
+    def _iter_active_thermal_issues(self) -> list[dict[str, str]]:
+        """Return issues for thermal layers and initial temperatures a scheme reads.
+
+        Each check covers a value the engine bridge reads (``yaml_config.rs``
+        ``apply_ehc_overrides`` and ``apply_state_overrides``); before it, the
+        value was dropped from the engine YAML or a short array was emitted, so
+        the configuration passed validation and only the run or the
+        ``df_state`` export refused it, or the run started from another value
+        (gh#2309). The five-entry rule is stricter than the bridge, which reads
+        only the leading entries the method uses: a shorter list is accepted
+        there, but its entries no longer sit at the layers they were written
+        for. The checks:
+
+        - a land-cover ``thermal_layers`` array the storage-heat method reads
+          (``_surface_thermal_layer_contract``) must hold
+          ``THERMAL_LAYER_COUNT`` entries, an omitted entry shifting the deeper
+          layers up. Under EHC every entry must be a finite number; under the
+          DyOHM family, and for the ``k`` and ``rho_cp`` other methods read
+          when given, the first. Under EHC a missing array is refused as
+          well (the building DyOHM check already requires the building
+          arrays);
+        - when EHC resolves the facets (EHC with SPARTACUS), each roof and
+          wall ``thermal_layers`` array must hold that many finite numbers;
+        - an explicit null on ``initial_states.<surface>.tsfc`` under every
+          method, on ``initial_states.<surface>.tin`` under EHC, on the roof
+          and wall ``tsfc`` under SPARTACUS and on their ``tin`` when EHC
+          resolves the facets. These carry defaults, so omitting them is fine.
+
+        An unresolved storage-heat or net-radiation selector counts as reading
+        the field. Like the null checks, this runs on every configuration at
+        load and at the engine handoff.
+        """
+        if not getattr(self, "sites", None):
+            return []
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        sh_code = resolve_storage_heat_code(physics)
+        spartacus_on = is_spartacus_active_for_net_radiation(
+            resolve_net_radiation_code(physics)
+        )
+        ehc_on = sh_code is None or sh_code == EHC_STORAGE_HEAT_METHOD
+        facets_read = ehc_on and spartacus_on
+        n_layers = THERMAL_LAYER_COUNT
+
+        issues: list[dict[str, str]] = []
+
+        def _add(
+            i: int, site_name: str, label: str, path: str, detail: str, fix: str
+        ) -> None:
+            issues.append({
+                "error_text": f"sites[{i}] ({site_name}): {label} {detail}",
+                "path": f"sites[{i}]/{path}",
+                "param": label.rsplit(".", 1)[-1],
+                "message": f"{label} {detail}",
+                "fix": fix,
+            })
+
+        def _check_layers(
+            i: int,
+            site_name: str,
+            owner: Any,
+            prefix: str,
+            path: str,
+            fields: tuple[str, ...],
+            *,
+            required: bool,
+            all_finite: bool,
+            user: str,
+        ) -> None:
+            for field_name in fields:
+                vals = _unwrap_value(getattr(owner, field_name, None))
+                label = f"{prefix}.{field_name}"
+                layer_fix = (
+                    f"Give {label} one finite number per material layer "
+                    f"({n_layers} in all)"
+                )
+                if vals is None:
+                    if required:
+                        _add(
+                            i,
+                            site_name,
+                            label,
+                            path,
+                            f"is missing; it must be a list of {n_layers} numbers "
+                            f"when {user}",
+                            layer_fix,
+                        )
+                    continue
+                if not isinstance(vals, (list, tuple)) or len(vals) != n_layers:
+                    got = len(vals) if isinstance(vals, (list, tuple)) else vals
+                    _add(
+                        i,
+                        site_name,
+                        label,
+                        path,
+                        f"must be a list of {n_layers} numbers, one per material "
+                        f"layer, when {user} (got {got!r})",
+                        layer_fix,
+                    )
+                    continue
+                read = vals if all_finite else vals[:1]
+                for idx, val in enumerate(read):
+                    if not is_finite_real_number(val):
+                        _add(
+                            i,
+                            site_name,
+                            f"{label}[{idx}]",
+                            path,
+                            f"({val!r}) must be a finite number when {user}",
+                            layer_fix,
+                        )
+
+        def _check_null(
+            i: int, site_name: str, owner: Any, label: str, path: str, user: str
+        ) -> None:
+            field_name = label.rsplit(".", 1)[-1]
+            if (
+                owner is None
+                or _unwrap_value(getattr(owner, field_name, None)) is not None
+            ):
+                return
+            _add(
+                i,
+                site_name,
+                label,
+                path,
+                f"needs a number when {user}; null is not accepted (omit the "
+                "field to use its default)",
+                f"Supply a finite value or omit {field_name} to use its default",
+            )
+
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            props = getattr(site, "properties", None)
+            land_cover = getattr(props, "land_cover", None)
+            if land_cover is not None:
+                for surf_name in LAND_COVER_SURFACES:
+                    surface = getattr(land_cover, surf_name, None)
+                    if surface is None:
+                        continue
+                    require_all, check_k_cp = self._surface_thermal_layer_contract(
+                        sh_code, surf_name
+                    )
+                    if not (require_all or check_k_cp):
+                        continue
+                    user = f"storage heat method {sh_code} reads them"
+                    _check_layers(
+                        i,
+                        site_name,
+                        getattr(surface, "thermal_layers", None),
+                        f"land_cover.{surf_name}.thermal_layers",
+                        f"properties/land_cover/{surf_name}/thermal_layers",
+                        THERMAL_LAYER_FIELDS
+                        if require_all
+                        else THERMAL_LAYER_DIAGNOSTIC_FIELDS,
+                        required=require_all and ehc_on,
+                        all_finite=ehc_on,
+                        user=user,
+                    )
+            vertical_layers = getattr(props, "vertical_layers", None)
+            if facets_read and vertical_layers is not None:
+                for facet_attr in ("roofs", "walls"):
+                    facets = getattr(vertical_layers, facet_attr, None)
+                    if not isinstance(facets, list):
+                        continue
+                    for f_idx, facet in enumerate(facets):
+                        layers = getattr(facet, "thermal_layers", None)
+                        if layers is None:
+                            continue
+                        _check_layers(
+                            i,
+                            site_name,
+                            layers,
+                            f"vertical_layers.{facet_attr}[{f_idx}].thermal_layers",
+                            f"properties/vertical_layers/{facet_attr}/{f_idx}/thermal_layers",
+                            THERMAL_LAYER_FIELDS,
+                            required=True,
+                            all_finite=True,
+                            user="EHC resolves the roof and wall facets",
+                        )
+            init_states = getattr(site, "initial_states", None)
+            if init_states is None:
+                continue
+            for surf_name in LAND_COVER_SURFACES:
+                surf_state = getattr(init_states, surf_name, None)
+                _check_null(
+                    i,
+                    site_name,
+                    surf_state,
+                    f"initial_states.{surf_name}.tsfc",
+                    f"initial_states/{surf_name}",
+                    "the surface energy balance starts from it",
+                )
+                if ehc_on:
+                    _check_null(
+                        i,
+                        site_name,
+                        surf_state,
+                        f"initial_states.{surf_name}.tin",
+                        f"initial_states/{surf_name}",
+                        "EHC reads it",
+                    )
+            for facet_attr in ("roofs", "walls"):
+                facet_states = getattr(init_states, facet_attr, None)
+                if not isinstance(facet_states, list):
+                    continue
+                for f_idx, f_state in enumerate(facet_states):
+                    path = f"initial_states/{facet_attr}/{f_idx}"
+                    if spartacus_on:
+                        _check_null(
+                            i,
+                            site_name,
+                            f_state,
+                            f"initial_states.{facet_attr}[{f_idx}].tsfc",
+                            path,
+                            "SPARTACUS reads it",
+                        )
+                    if facets_read:
+                        _check_null(
+                            i,
+                            site_name,
+                            f_state,
+                            f"initial_states.{facet_attr}[{f_idx}].tin",
+                            path,
+                            "EHC resolves the roof and wall facets",
+                        )
         return issues
 
     def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:

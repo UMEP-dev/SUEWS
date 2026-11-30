@@ -1,0 +1,85 @@
+name: Exercise-docs gate
+
+# gh#2187: a pull request that changes a hand-written documentation page
+# (`:doc-source: hand-written`) needs a current exercise-docs PR report comment
+# and the `0-docs:exercised` label applied by a maintainer other than its author.
+# The checker is `.github/scripts/check_exercise_docs.py`; its docstring states
+# the three conditions.
+#
+# Switch-on: the check stays report-only (always green, with a notice) until
+# every hand-written page on master has a baseline entry under
+# `dev-ref/docs-baseline/` (gh#2188). Turning it on is a maintainer decision made
+# in its own pull request by setting EXERCISE_DOCS_GATE_ENFORCE to 'true'; making
+# the job a required status check is a separate branch-protection change.
+#
+# Trust boundary: the checker, MAINTAINERS.md and the baseline entries are read
+# from the pull request's base commit. The head commit is fetched as data only;
+# nothing from it is executed. The token is read-only.
+#
+# Re-evaluation: comments do not trigger this workflow. The maintainer applies
+# the label after reading the posted report, and that `labeled` event re-runs
+# the check; a later push or label change re-runs it too.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: read
+
+concurrency:
+  group: exercise-docs-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  EXERCISE_DOCS_GATE_ENFORCE: 'false'
+
+jobs:
+  exercise-docs-gate:
+    name: Exercise-docs report and sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the base commit (trusted checker and inputs)
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Fetch the pull request head as data
+        shell: bash
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+          if ! git cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$HEAD_SHA"
+          fi
+          git cat-file -e "${HEAD_SHA}^{commit}"
+
+      - name: Run the exercise-docs gate
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          enforce=()
+          if [[ "$EXERCISE_DOCS_GATE_ENFORCE" == "true" ]]; then
+            enforce=(--enforce)
+          fi
+          python3 .github/scripts/check_exercise_docs.py \
+            --repo-root . \
+            --repo "$REPO" \
+            --pr "$PR_NUMBER" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            "${enforce[@]}"

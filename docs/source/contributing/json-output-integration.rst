@@ -49,7 +49,7 @@ Envelope
 
 The top-level structure shared by all commands (the values are illustrative):
 
-.. code-block:: json
+.. code-block:: text
 
     {
       "status": "error",
@@ -181,7 +181,7 @@ Pipeline Results
 When the full validation pipeline runs (``suews validate --format json config.yml``), ``data``
 carries the phase-by-phase report, the readiness verdict and the paths the pipeline wrote:
 
-.. code-block:: json
+.. code-block:: text
 
     {
       "validation_report": {...},

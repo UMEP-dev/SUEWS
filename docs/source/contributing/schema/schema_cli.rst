@@ -90,8 +90,9 @@ Migrate configuration files to the current schema version (or to ``--target-vers
    # Preview what would be done without writing files
    suews schema migrate config.yml --dry-run
 
-The input files are never modified. Each migrated copy is written next to its original as ``<name>.migrated.yml``,
-or, with ``--output-dir``, into that directory under its original file name. A file already at the target version
+Without ``--output-dir``, each migrated copy is written next to its original as ``<name>.migrated.yml`` and the input
+is left unchanged. With ``--output-dir``, the copy is written into that directory under its original file name, so the
+directory must differ from the one holding the inputs, or the inputs are overwritten. A file already at the target version
 is skipped unless the current rules normalise its content, in which case the normalised copy is written. ``migrate`` applies every registered migration handler between the file's version and
 the target in one call, so there is no need to migrate step by step.
 
@@ -107,12 +108,14 @@ Export the JSON Schema for SUEWS configurations.
    # Export the current schema to a file
    suews schema export -o schema.json
 
-   # Export the schema of another known version (a label listed by ``suews schema info``)
+   # Export with the label of another known version (listed by ``suews schema info``)
    suews schema export --version <schema-version> -o schema-<schema-version>.json
 
    # Export as YAML
    suews schema export --format yaml -o schema.yaml
 
+``--version`` relabels the schema generated from the current data model and restores only selected historical
+details, so it is not a full reconstruction of an older schema; validate an older file by migrating it first.
 Without ``-o`` the schema is shown in a formatted panel on the terminal; add the group option ``--quiet``
 (``suews schema --quiet export``) to print the raw schema to stdout instead.
 

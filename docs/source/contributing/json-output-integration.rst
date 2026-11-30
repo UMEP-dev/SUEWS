@@ -70,8 +70,9 @@ The top-level structure shared by all commands (the values are illustrative):
 ``meta.schema_version`` is the YAML configuration schema version of the installed SuPy (``CURRENT_SCHEMA_VERSION``).
 ``meta.suews_version`` and ``meta.supy_version`` both carry the installed SuPy version.
 ``meta.git_commit`` is ``null`` when the commit cannot be determined.
-``meta.command`` is built from the process arguments, so a real run may show the full path of the ``suews``
-entry-point script rather than the bare command name.
+For a dry run, ``meta.command`` is built from the process arguments, so it may show the full path of the ``suews``
+entry-point script rather than the bare command name. For the full pipeline it is a summary
+(``suews validate -p <pipeline> <file> --format json``) that omits other options.
 
 File Validation Results
 ~~~~~~~~~~~~~~~~~~~~~~~
@@ -92,9 +93,11 @@ For a dry run (``suews validate --dry-run --format json FILE`` or ``suews valida
 
 ``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
 ``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
-``cannot_run``). A dry run leaves out forcing checks unless ``--forcing on`` is passed, so it does not report
-``run_ready`` without it. With ``--forcing on``, SuPy log lines currently appear on stdout before the envelope, so
-strip them (or parse from the first ``{``) before decoding.
+``cannot_run``). The single-file dry run (no ``-p``) runs the full read-only checks but leaves out forcing checks
+unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it; with ``--forcing on``, SuPy log
+lines currently appear on stdout before the envelope, so parse from the first ``{``. The multi-file ``-p C`` dry run
+checks the schema and model contract only, never checks forcing (``--forcing`` is ignored there) and reports
+``partial`` for a file that passes; run the single-file form on each file when the full checks are needed.
 
 Each error in the top-level ``errors`` list names the file it belongs to. For example, a configuration whose
 building fraction is positive but whose ``bldgh`` is missing gives (``message`` shortened here):

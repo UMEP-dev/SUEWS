@@ -148,7 +148,9 @@ Contributor workflow
 For a new forcing release:
 
 1. Choose the SemVer change from the forcing compatibility policy.
-2. Generate the immutable artefact and note the printed digest::
+2. Generate the immutable artefact and note the printed digest:
+
+   .. code-block:: bash
 
       python scripts/lint/check_forcing_contract_artefacts.py --write <version>
 
@@ -156,11 +158,15 @@ For a new forcing release:
    ``CURRENT_FORCING_VERSION`` to the new last entry.
 4. Generate the immutable schema and manifest snapshot for static publication
    and append the printed manifest digest to
-   ``FORCING_PUBLISHED_MANIFEST_DIGESTS`` in ``src/supy/data_model/contracts.py``::
+   ``FORCING_PUBLISHED_MANIFEST_DIGESTS`` in ``src/supy/data_model/contracts.py``:
+
+   .. code-block:: bash
 
       python scripts/suews/publish_contracts.py --write-forcing-snapshot <version>
 
-5. Run the forcing artefact, reference, and history audits::
+5. Run the forcing artefact, reference, and history audits:
+
+   .. code-block:: bash
 
       python scripts/lint/check_forcing_contract_artefacts.py
       python docs/generate_forcing_variable_rst.py --check
@@ -170,13 +176,17 @@ For a new output release:
 
 1. Choose the SemVer change from the output compatibility policy. This remains
    a maintainer decision; the audit does not infer compatibility.
-2. Generate a new immutable bundle and note the printed manifest digest::
+2. Generate a new immutable bundle and note the printed manifest digest:
+
+   .. code-block:: bash
 
       python scripts/lint/check_output_contract_artefacts.py --write <version>
 
 3. Append that version and digest to ``OUTPUT_VERSIONS``, then move
    ``CURRENT_OUTPUT_VERSION`` to the new last entry.
-4. Run both audits::
+4. Run both audits:
+
+   .. code-block:: bash
 
       python scripts/lint/check_output_contract_artefacts.py
       python scripts/lint/check_data_interface_version_history.py --base origin/master
@@ -184,7 +194,9 @@ For a new output release:
 The writers refuse to replace different bytes in an existing release. Never
 edit or regenerate a released artefact in place. After updating the version
 registry and running the audits above, verify the static contract publication
-layout locally::
+layout locally:
+
+.. code-block:: bash
 
    make contracts-site
 

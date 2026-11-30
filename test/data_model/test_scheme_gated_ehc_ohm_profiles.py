@@ -794,6 +794,24 @@ def test_df_state_nan_in_read_thermal_layer_still_refused_on_import(
         ThermalLayers.from_df_state(df_read, grid, paved_idx, "paved")
 
 
+def test_df_state_nan_in_ehc_thermal_layers_still_refused_on_import(
+    spartacus_ehc_dict: dict,
+) -> None:
+    """Under EHC with SPARTACUS every land-cover and facet thermal-layer field is read.
+
+    A NaN ``dz`` slot therefore stays NaN on ``from_df_state`` and is refused,
+    both on a land-cover surface and on an active roof facet.
+    """
+    df_state = SUEWSConfig.from_dict(copy.deepcopy(spartacus_ehc_dict)).to_df_state()
+    grid = df_state.index[0]
+    for column in (("dz_surf", "(0, 2)"), ("dz_roof", "(0, 2)")):
+        assert column in df_state.columns
+        df_nan = df_state.copy()
+        df_nan.loc[grid, column] = float("nan")
+        with pytest.raises(ValueError, match="must be finite"):
+            SUEWSConfig.from_df_state(df_nan)
+
+
 def test_inactive_facet_thermal_layers_and_standalone_deprecation_attribution(
     sample_dict: dict, tmp_path: Path
 ) -> None:

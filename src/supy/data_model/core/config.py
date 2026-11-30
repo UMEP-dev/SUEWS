@@ -101,7 +101,6 @@ from .type import (
     _STEBBS_ACTIVE_CONTEXT,
     _STEBBS_SETPOINT_PROFILE_ACTIVE_CONTEXT,
     _STEBBS_SHARED_ACTIVE_FIELDS,
-    _STORAGE_HEAT_CODE_CONTEXT,
     _VERTICAL_LAYERS_ACTIVE_CONTEXT,
     _coerce_inactive_stebbs_scalar,
     df_from_cols,
@@ -8761,12 +8760,14 @@ class SUEWSConfig(DataModelBase):
         setpoint_profile_active = (
             stebbs_code is None or stebbs_code != 0
         ) and setpoint_raw in (SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value)
-        sh_code_token = _STORAGE_HEAT_CODE_CONTEXT.set(resolve_storage_heat_code(phys))
         try:
-            with type(self)._scheme_validation_context(
-                **type(self)._resolve_scheme_context_kwargs(
-                    self, stebbs_setpoint_profile_active=setpoint_profile_active
-                )
+            with (
+                storage_heat_code_context(resolve_storage_heat_code(phys)),
+                type(self)._scheme_validation_context(
+                    **type(self)._resolve_scheme_context_kwargs(
+                        self, stebbs_setpoint_profile_active=setpoint_profile_active
+                    )
+                ),
             ):
                 grid_ids = []
                 site_col_dicts = []
@@ -8811,8 +8812,6 @@ class SUEWSConfig(DataModelBase):
                 raise
             else:
                 raise
-        finally:
-            _STORAGE_HEAT_CODE_CONTEXT.reset(sh_code_token)
 
         # # Fix level=1 columns sorted alphabetically not numerically (i.e. 10 < 2)
         # # Filter columns based on level=0 criteria

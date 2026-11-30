@@ -24,7 +24,13 @@ A change to one interface does not consume a version of either of the others.
 Current status
 --------------
 
-The forcing contract is published at ``2.1.0`` and the output contract at ``2.1.0``.
+The current versions are ``CURRENT_FORCING_VERSION`` in
+``src/supy/data_model/forcing/version.py`` and ``CURRENT_OUTPUT_VERSION`` in
+``src/supy/data_model/output/version.py``; ``suews contracts info`` prints both
+with their digests. At the time of writing both are ``2.1.0``. The paragraph
+below summarises each release; the version histories themselves
+(``FORCING_VERSIONS`` and ``OUTPUT_VERSIONS`` in the same files) are the
+authoritative list. The output history has no ``1.1.4`` or ``1.1.5`` entry.
 Forcing ``2.1.0`` adds a canonical declared water-rate unit while retaining legacy undeclared amounts.
 Forcing ``1.1.0`` added UTC as an opt-in timestamp reference while
 retaining local standard time as the default; ``1.2.0`` corrects snow-cover
@@ -52,7 +58,7 @@ Output ``2.0.0`` converts written water fluxes to interval-mean ``kg m-2 s-1`` r
 The registry aggregation codes continue to describe native kernel amounts; the external boundary divides their interval sums by the written duration.
 DailyState ``P_day`` and ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` remain daily totals in ``mm`` with ``time: sum`` and sum aggregation.
 Their model sums, including a partial first day, are written unchanged (a run ending part-way through a day writes no row for that day); coverage remains informational in attrs and sidecars and never divides these totals.
-Amount units (``mm``, ``m``, ``kg m-2``) are accepted; rate units are rejected.
+When these daily totals are converted to other units, only amount units (``mm``, ``m``, ``kg m-2``) are accepted; rate units are rejected.
 Per-step water fluxes are written as ``kg m-2 s-1`` rates.
 Output ``2.0.0`` is frozen like every earlier version: its digest is immutable, and any later correction needs a new version.
 Output ``2.1.0`` appends seven EHC diagnostics to the end of the EHC group (``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC``, ``T_Deep_EHC``), leaving every existing column, ordinal, unit and description unchanged.
@@ -107,7 +113,8 @@ These attributes describe the registry's native output quantities, not a new
 aggregation policy for arbitrary multi-day resampling.
 
 ``units_metadata`` is ``temperature: on_scale`` for temperatures and
-``temperature: difference`` for temperature scales, degree-day indices,
+``temperature: difference`` for temperature differences (such as BEERS ``Tg``
+and ``Tw``), turbulent temperature scales (``TStar``), degree-day indices,
 gradients and coefficients involving temperature differences.
 It is JSON ``null`` for variables whose units contain no temperature.
 The registry retains the same ``degC``, ``K`` and compound unit strings.
@@ -204,7 +211,7 @@ output contract release directly through the ``suews contracts`` CLI:
 
    # Inspect a contract catalogue, JSON Schema or manifest
    suews contracts show forcing --format json
-   suews contracts show output --version 2.1.0 --artefact schema --format json
+   suews contracts show output --version <version> --artefact schema --format json
 
    # Export raw canonical JSON to stdout or files, or write a full release bundle
    suews contracts export forcing > forcing-catalogue.json
@@ -250,6 +257,10 @@ To reproduce publication and validation outside ``make``:
 
    python scripts/suews/publish_contracts.py --output-dir build/contracts-site/contracts
    suews contracts validate build/contracts-site/contracts --base-url https://suews.io
+
+``suews contracts publish --output-dir DIRECTORY`` performs the same publication
+from an installed SuPy. The options of every ``suews contracts`` subcommand are
+listed in the generated :ref:`api_command_line` reference.
 
 YAML audit boundary
 -------------------

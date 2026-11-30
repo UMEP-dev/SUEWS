@@ -107,6 +107,8 @@ def test_check_readiness_run_period_and_blocking_backend(
     assert "deliberately unavailable" in no_backend.errors[0].message
 
 
+# 23.7 CPU-s test body on the Linux cp312 reference runner (PR #2467 CI metrics).
+@pytest.mark.medium
 def test_building_dyohm_zero_lambda_c_is_not_ready_and_does_not_run(
     tmp_path: Path,
 ) -> None:

@@ -338,7 +338,9 @@ def test_anohm_uses_updated_dqndt_next_and_commits_cleanly():
 
 
 @pytest.mark.core
-@pytest.mark.parametrize("storage_method", [6, 7, 8])
+@pytest.mark.parametrize(
+    "storage_method", [6, pytest.param(7, marks=pytest.mark.medium), 8]
+)
 def test_dyohm_updates_daily_coefficients_under_iter_reset(storage_method):
     """DyOHM (methods 6, 7, 8) must keep updating daily running averages and coefficients."""
     if storage_method == 7:

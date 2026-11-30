@@ -937,6 +937,7 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
                 real_rmtree(p)
 
 
+@pytest.mark.medium
 def test_concurrent_thread_publishers_preserve_historical_releases(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

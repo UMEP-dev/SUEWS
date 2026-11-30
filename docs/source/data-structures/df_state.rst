@@ -22,11 +22,13 @@
    This page does not list every column. It describes the variables carried
    over from the earlier table-based inputs; the columns added since, such as
    the STEBBS building-energy, EHC and layer-resolved roof and wall variables,
-   are not described here. Each column holds a value set in the YAML
-   configuration, so its meaning, unit and default are given by the
+   are not described here. The columns hold configuration values, quantities
+   derived from them and runtime state; for a column that carries a
+   configuration value, the meaning, unit and default are given by the
    corresponding field in the generated
    :doc:`configuration reference </inputs/yaml/config-reference/index>`. To
-   list the columns of a configured simulation, with their shapes, use:
+   list the columns of a configured simulation, with the flattened index
+   entries that give each one's shape, use:
 
    .. code-block:: python
 
@@ -34,7 +36,10 @@
 
       sim = SUEWSSimulation.from_sample_data()
       df_state = sim.state_init
-      print(df_state.columns.get_level_values("var").unique().tolist())
+      for var, ind_dim in df_state.columns.to_frame(index=False).groupby(
+          "var", sort=False
+      )["ind_dim"]:
+          print(var, ind_dim.tolist())
 
    The *SUEWS-related variables* entries give the legacy table-format input
    names, for reference only.
@@ -1168,7 +1173,7 @@
     :Dimensionality:
         (8, 4, 3)
     :Dimensionality Remarks:
-        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
 
         4: {SummerWet, SummerDry, WinterWet, WinterDry}
 
@@ -1184,7 +1189,7 @@
     :Dimensionality:
         (8,)
     :Dimensionality Remarks:
-        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
     :SUEWS-related variables:
         ``OHMThresh_SW``
 
@@ -1196,7 +1201,7 @@
     :Dimensionality:
         (8,)
     :Dimensionality Remarks:
-        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, one extra land cover type (currently NOT used)}
+        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, ``Snow``}
     :SUEWS-related variables:
         ``OHMThresh_WD``
 
@@ -1266,7 +1271,7 @@
 .. option:: pormax_dec
 
     :Description:
-        full leaf-on summertime value Used only for ``DecTr`` (can affect roughness calculation)
+        Maximum porosity, reached when LAI is smallest (leaf-off). Used only for ``DecTr`` (can affect roughness calculation)
     :Dimensionality:
         0
     :Dimensionality Remarks:
@@ -1278,7 +1283,7 @@
 .. option:: pormin_dec
 
     :Description:
-        leaf-off wintertime value Used only for ``DecTr`` (can affect roughness calculation)
+        Minimum porosity, reached when LAI is largest (leaf-on). Used only for ``DecTr`` (can affect roughness calculation)
     :Dimensionality:
         0
     :Dimensionality Remarks:
@@ -1736,7 +1741,7 @@
 .. option:: soilstorecap_surf
 
     :Description:
-        Limit value for ``SoilDepth`` [mm]
+        Maximum water storage capacity of the soil store [mm]
     :Dimensionality:
         (7,)
     :Dimensionality Remarks:
@@ -2068,9 +2073,9 @@
     :Dimensionality:
         (8, 6)
     :Dimensionality Remarks:
-        8: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, one extra land cover type (currently NOT used)}
+        8: destination { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``, runoff (impervious sources) or soil store (pervious sources)}
 
-        6: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``}
+        6: source surface { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``}
     :SUEWS-related variables:
         ``ToBSoil``, ``ToBldgs``, ``ToDecTr``, ``ToEveTr``, ``ToGrass``, ``ToPaved``, ``ToRunoff``, ``ToSoilStore``, ``ToWater``
 

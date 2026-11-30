@@ -621,7 +621,7 @@ In SUEWS-SS this is calculated as::
 
 where ``a`` is either the ground albedo or emissivity.
 
-Set these values with ``alb`` and ``emis`` of the paved, grass, bare-soil and water land covers under ``sites[].properties.land_cover`` (for example from the spectral library).
+Set these values under ``sites[].properties.land_cover`` (for example from the spectral library): ``alb`` and ``emis`` for the paved, bare-soil and water land covers, and ``alb_min``, ``alb_max`` and ``emis`` for grass, whose albedo varies with LAI between the two limits.
 
 .. rubric:: Consistency of SUEWS and SS parameters
 

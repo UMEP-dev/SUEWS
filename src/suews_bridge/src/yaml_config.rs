@@ -3336,9 +3336,11 @@ fn apply_conductance_overrides(
 ///   every timestep by `update_DailyState_Day` (for `HDD_id(1)` / `HDD_id(2)`),
 ///   so both `working_day` and `holiday` are always required regardless of
 ///   `EmissionsMethod`.
-/// - When `EmissionsMethod == 0`, `AnthropogenicEmissions` is never called, so
-///   all other `heat.*` and `co2.*` fields are inactive.
-/// - When `EmissionsMethod != 0` (`sub = EmissionsMethod % 10` in `1..=6`):
+/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called,
+///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
+///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
+///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
+/// - For legacy modelled emissions (`sub = EmissionsMethod % 10` in `1..=6`):
 ///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
 ///     all modelled methods (`1..=6`, `11..=46`).
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
@@ -3379,7 +3381,8 @@ fn apply_anthro_emis_overrides(
     validate_optional_mapping(site_root, &[base[0], base[1], "heat"], &site_at)?;
     validate_optional_mapping(site_root, &[base[0], base[1], "co2"], &site_at)?;
 
-    let anthro_on = emissions_method != 0;
+    // Method 7 takes QF from STEBBS and never enters `AnthropogenicEmissions`.
+    let anthro_on = emissions_method != 0 && emissions_method != 7;
     let sub = emissions_method % 10;
     let j11_method = anthro_on && matches!(sub, 2 | 5);
     let l11_or_updated = anthro_on && matches!(sub, 1 | 3 | 4 | 6);
@@ -3673,8 +3676,8 @@ fn apply_config_overrides(
     if !is_valid_emissions_method(emissions_method) {
         return Err(format!(
             "`model.physics.emissions` has unsupported value {emissions_method}; valid values are 0 \
-             (observed), 1..=6 (modelled heat), or 11..=16, 21..=26, 31..=36, 41..=46 \
-             (biogenic CO2)"
+             (observed), 1..=6 (modelled heat), 7 (STEBBS anthropogenic heat), or \
+             11..=16, 21..=26, 31..=36, 41..=46 (biogenic CO2)"
         ));
     }
     config.emissions_method = emissions_method;
@@ -3709,6 +3712,9 @@ fn apply_config_overrides(
     config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
     config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
+    if emissions_method == 7 {
+        validate_stebbs_qf_coupling(config)?;
+    }
     let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
     if let Some(v) =
         require_if_active_i32(root, &["model", "physics", "rcmethod"], "", stebbs_active)
@@ -5150,12 +5156,34 @@ fn apply_state_overrides(
 /// `src/suews/src/suews_phys_biogenco2.f95`:
 /// - `0`: observed `qf` from forcing
 /// - `1..=6`: modelled anthropogenic heat (CO2 fluxes zeroed by driver)
+/// - `7`: anthropogenic heat flux calculated by the building energy model STEBBS
 /// - `11..=16`, `21..=26`, `31..=36`, `41..=46`: biogenic CO2 families 1..=4
 ///   paired with anthropogenic heat/CO2 branches 1..=6.
 pub(crate) fn is_valid_emissions_method(emissions_method: i32) -> bool {
-    emissions_method == 0
-        || (1..=6).contains(&emissions_method)
-        || emissions_method_uses_co2_point_source(emissions_method)
+    (0..=7).contains(&emissions_method) || emissions_method_uses_co2_point_source(emissions_method)
+}
+
+/// Reject `EmissionsMethod == 7` unless STEBBS supplies both storage heat and
+/// QF: the kernel takes `QF = sfr_bldg * QEC_bldg_tstepFA` after the STEBBS call
+/// in `SUEWS_cal_Qs`, which needs `StorageHeatMethod == 7`, an enabled STEBBS
+/// (`STEBBSMethod` 1 or 2) and SPARTACUS facet radiation (1001..=1003). The
+/// kernel repeats this check as fatal code 120.
+fn validate_stebbs_qf_coupling(config: &SuewsConfig) -> Result<(), String> {
+    if config.storage_heat_method != StorageHeatMethod::Stebbs.as_i32() {
+        return Err("`model.physics.emissions=7` requires storage_heat=7".to_string());
+    }
+    if !matches!(
+        StebbsMethod::try_from(config.stebbs_method),
+        Ok(StebbsMethod::Default | StebbsMethod::Provided)
+    ) {
+        return Err("`model.physics.emissions=7` requires STEBBS enabled".to_string());
+    }
+    if !(1001..=1003).contains(&config.net_radiation_method) {
+        return Err(
+            "`model.physics.emissions=7` requires SPARTACUS (net_radiation=1001..1003)".to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Whether the CO2 point source reaches the model output under this
@@ -9436,7 +9464,7 @@ mod tests {
 
     #[test]
     fn emissions_method_allowlist_accepts_every_valid_code_and_rejects_holes() {
-        let mut expected_valid = vec![0, 1, 2, 3, 4, 5, 6];
+        let mut expected_valid = vec![0, 1, 2, 3, 4, 5, 6, 7];
         for family in [10, 20, 30, 40] {
             for sub in 1..=6 {
                 expected_valid.push(family + sub);
@@ -9463,8 +9491,8 @@ mod tests {
             assert_eq!(run_cfg.config.emissions_method, code);
         }
 
-        // Invalid holes (including 17, 7..10, 18..20, 27..30, 37..40, 47, -1) fail loudly.
-        for bad in [-1, 7, 8, 9, 10, 17, 18, 19, 20, 27, 30, 37, 40, 47, 51, 999] {
+        // Invalid holes (including 17, 8..10, 18..20, 27..30, 37..40, 47, -1) fail loudly.
+        for bad in [-1, 8, 9, 10, 17, 18, 19, 20, 27, 30, 37, 40, 47, 51, 999] {
             let mut root: Value =
                 serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture should parse");
             *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
@@ -9487,6 +9515,73 @@ mod tests {
                 load_run_config_from_value(&mut root).is_err(),
                 "malformed emissions={malformed} must be rejected"
             );
+        }
+    }
+
+    #[test]
+    fn stebbs_qf_requires_coupled_building_configuration() {
+        for (path, replacement, expected) in [
+            (
+                &["model", "physics", "storage_heat"][..],
+                "{value: 1}",
+                "storage_heat=7",
+            ),
+            (
+                &["model", "physics", "stebbs", "enabled"][..],
+                "{value: false}",
+                "STEBBS enabled",
+            ),
+            (
+                &["model", "physics", "net_radiation"][..],
+                "{value: 3}",
+                "SPARTACUS",
+            ),
+        ] {
+            let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+            *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
+                serde_yaml::from_str("{value: 7}").unwrap();
+            *get_path_mut(&mut root, path).unwrap() = serde_yaml::from_str(replacement).unwrap();
+            let err = load_run_config_from_value(&mut root)
+                .expect_err("STEBBS QF must reject an incompatible configuration");
+            assert!(
+                err.contains("model.physics.emissions") && err.contains(expected),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn stebbs_qf_omits_legacy_anthro_inputs_but_keeps_daily_base_temperatures() {
+        let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+        *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
+            serde_yaml::from_str("{value: 7}").unwrap();
+        let ae = get_path_mut(
+            first_site_mut(&mut root).unwrap(),
+            &["properties", "anthropogenic_emissions"],
+        )
+        .unwrap();
+        let heat = ae["heat"].as_mapping_mut().unwrap();
+        heat.retain(|key, _| matches!(key.as_str(), Some("baset_heating" | "baset_cooling")));
+        remove_key(ae, "co2");
+        remove_key(ae, "startdls");
+        remove_key(ae, "enddls");
+        let cfg = load_run_config_from_value(&mut root.clone()).expect(
+            "building-only STEBBS QF must not require SAHP, traffic or SUEWS metabolism inputs",
+        );
+        assert_eq!(cfg.config.emissions_method, 7);
+        assert_eq!(cfg.config.to_flat()[1], 7.0);
+
+        for base_temperature in ["baset_heating", "baset_cooling"] {
+            let mut missing = root.clone();
+            let heat = get_path_mut(
+                first_site_mut(&mut missing).unwrap(),
+                &["properties", "anthropogenic_emissions", "heat"],
+            )
+            .unwrap();
+            remove_key(heat, base_temperature);
+            let err = load_run_config_from_value(&mut missing)
+                .expect_err("DailyState still needs heating/cooling base temperatures");
+            assert!(err.contains(base_temperature), "{err}");
         }
     }
 

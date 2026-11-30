@@ -728,14 +728,16 @@ def test_read_short_layer_arrays_refuse_df_state_export_with_value_error(
 ) -> None:
     """A short array the scheme reads is refused with a ValueError naming it, never an IndexError."""
     # OHM still reads the supplied first-layer k (the Ts_*_dyohm diagnostic),
-    # and a short list cannot say which layer is missing.
+    # and a short list cannot say which layer is missing. The data model now
+    # refuses it at load (#2480) before the export would; either way it is a
+    # ValueError naming the field.
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["storage_heat"] = 1
     data["model"]["physics"]["net_radiation"] = 3
     _drop_last(
         data["sites"][0]["properties"]["land_cover"]["grass"]["thermal_layers"], "k"
     )
-    with pytest.raises(ValueError, match=r"thermal_layers\.k \(length 4\)"):
+    with pytest.raises(ValueError, match=r"thermal_layers\.k"):
         SUEWSConfig.from_dict(data).to_df_state()
 
     # SPARTACUS reads the vegetation arrays; the data model may refuse the

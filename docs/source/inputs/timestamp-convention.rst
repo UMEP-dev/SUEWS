@@ -25,12 +25,16 @@ interval ``(t - dt, t]``: its start is not included, its end is. For example:
   ``2 January 00:00``;
 - daily output for 1 January is labelled ``2 January 00:00``.
 
-Forcing follows the same rule: values are means or totals over the interval
-ending at the timestamp, and state inputs (LAI, snow cover, soil moisture)
+Forcing follows the same rule: fluxes are means or totals over the interval
+ending at the timestamp, weather variables (wind speed, relative humidity,
+air temperature, pressure) are instantaneous values at the timestamp, and
+state inputs (LAI, snow cover, soil moisture)
 apply at the interval end. When forcing is supplied at a coarser resolution
-than the model timestep, each forcing row is spread over the model timesteps
-inside its own interval: an hourly row stamped ``01:00`` supplies the
-5-minute rows ``00:05`` to ``01:00``.
+than the model timestep, totals (rainfall and external water use) are split
+evenly over the model timesteps inside their own interval: an hourly total
+stamped ``01:00`` supplies the 5-minute rows ``00:05`` to ``01:00``. Interval
+means are placed at the middle of their interval, and instantaneous values
+at their timestamp, before linear interpolation to the model timestep.
 
 The clock the timestamps are read on (local standard time or UTC) is a
 separate setting, ``model.control.forcing.timestamp_reference``; see
@@ -47,7 +51,8 @@ Partial-string selection follows the same calendar day:
 SUEWS convention the row stamped ``2023-12-31 00:00`` closes the last interval
 of 30 December, and the day ends with the row stamped ``2024-01-01 00:00``.
 
-For two days of 5-minute rows, ``2023-12-31 00:00`` to ``2024-01-01 00:00``:
+For the 5-minute rows from ``2023-12-31 00:00`` to ``2024-01-01 00:00`` (one
+day of rows plus the closing midnight row):
 
 .. code-block:: python
 
@@ -113,17 +118,17 @@ The ``DailyState`` output group follows the same ``closed="right",
 label="right"`` convention at every frequency (fixed and calendar) and across
 text, streamed Parquet and non-streamed Parquet output. Day ``D``'s
 ``DailyState`` record is therefore labelled ``D+1 00:00`` at hourly and daily
-frequencies — for example, the row labelled ``2012-01-16 00:00`` holds the
-state at the end of 15 January — so ``DailyState`` sits on the same row as
+frequencies (for example, the row labelled ``2012-01-16 00:00`` holds the
+state at the end of 15 January), so ``DailyState`` sits on the same row as
 ``SUEWS`` and every other output group (see :ref:`output-dailystate`). At
 calendar frequencies (``W``, ``MS``, ``ME``, ``YE``), every group likewise
 takes the period's label.
 
 .. note::
 
-   Native model-timestep output (in-memory ``SUEWSOutput.df``, as well as
-   Parquet saved at the native timestep via ``save_tstep=True`` or
-   ``freq == tstep``) follows the exact same rule: the Fortran kernel
+   Native model-timestep output (in-memory ``SUEWSOutput.df``, as
+   well as Parquet saved with an output frequency equal to the model
+   timestep) follows the exact same rule: the Fortran kernel
    accumulates daily totals, means and extremes over each right-closed day
    ``(D 00:00, D+1 00:00]`` (the timestamps ``D 00:05`` to ``D+1 00:00`` at a
    5-minute timestep) and emits day ``D``'s ``DailyState`` row on day ``D``'s

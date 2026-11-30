@@ -7,7 +7,8 @@ Upgrading Across the Units Change
 
 This page is for people who already run SUEWS (Surface Urban Energy and Water
 Balance Scheme) through SuPy and need to know what changes when they move to
-forcing contract ``2.1.0`` and output contract ``2.0.0``. It covers forcing
+forcing contract ``2.1.0`` and output contract ``2.0.0`` (later output
+contracts keep these changes; see `Output contract 2.0.0`_). It covers forcing
 files, saved output and code that reads saved output. YAML configuration files
 are converted separately; see :ref:`transition_guide`.
 
@@ -99,7 +100,7 @@ Before (refused from forcing contract ``2.1.0``):
 
 .. code-block:: text
 
-   ValueError: forcing column 'rain': water flux requires a time unit: use kg m-2 s-1, mm h-1 or mm d-1
+   ValueError: forcing column 'rain': water flux requires a time unit: use kg m-2 s-1, mm h-1 or mm d-1; see https://docs.suews.io/stable/inputs/units_migration_guide.html
 
 After, for a file of hourly rainfall rates:
 
@@ -167,7 +168,8 @@ forcing file and a JSON manifest, and never changes the inputs.
    ``land_cover.<surface>.soil_field_capacity``, the volumetric liquid-water
    content at field capacity in |m^3| |m^-3|, such that
    :math:`1000\,\theta_{fc}\,d \ge C`, with :math:`d` the surface's
-   ``soil_depth`` in metres and :math:`C` its ``soil_store_capacity`` in
+   ``soil_depth`` (given in mm) converted to metres and :math:`C` its
+   ``soil_store_capacity`` in
    kg |m^-2|. The legacy schema has no such field and the converter does not
    invent one; when it is missing or too small, the converter names each
    surface and the smallest value that satisfies the inequality. Take the value
@@ -194,8 +196,9 @@ forcing file and a JSON manifest, and never changes the inputs.
           --layer-top 0 --layer-depth 0.35 --dry-run
 
    ``--layer-depth`` is the represented soil layer in metres and must equal
-   ``soil_depth`` (in mm) of every contributing surface; ``--layer-top`` is
-   ``0``. The legacy ``depth`` is treated as the sensor installation depth and
+   the ``soil_depth`` of every contributing surface converted from mm to
+   metres (for example ``0.35`` for a ``soil_depth`` of 350 mm);
+   ``--layer-top`` is ``0``. The legacy ``depth`` is treated as the sensor installation depth and
    replaced by ``--layer-depth`` (recorded in the manifest ``changes``) unless
    ``--legacy-depth-is-thickness`` confirms that it was the layer thickness.
    With the ambiguous ``observed`` selector add ``--source-unit 'm3 m-3'`` or
@@ -313,7 +316,7 @@ The same ``units=`` mapping is accepted by :meth:`~supy.SUEWSOutput.save` and
 needs a ``(group, variable)`` key. On-scale temperatures convert with their
 offset, while temperature differences (marked ``temperature: difference``)
 convert by scale only. Output already streamed to disk with
-``output.stream_chunk`` cannot be converted afterwards; request units on output
+``model.control.output.stream_chunk`` cannot be converted afterwards; request units on output
 held in memory. See :ref:`output_files` for details.
 
 DailyState water totals
@@ -400,7 +403,7 @@ After:
    import json
 
    meta = json.load(open("Kc1_2012_SUEWS_60.txt.units.json", encoding="utf-8"))
-   meta["output_contract_version"]           # "2.0.0"
+   meta["output_contract_version"]           # "2.1.0"
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 
@@ -420,6 +423,9 @@ The output contract moves from ``1.1.8`` to ``2.0.0`` through ``1.1.9``.
   layouts are unchanged.
 - ``2.0.0`` is a major release because written water fluxes change from
   amounts to interval-mean rates, as described above.
+
+The later output contract ``2.1.0`` only appends seven EHC diagnostics to the
+end of the EHC group and keeps the water-flux units described on this page.
 
 The written contract version is recorded in every sidecar and Parquet file, so
 code that reads output from several SuPy versions can branch on it. The

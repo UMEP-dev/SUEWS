@@ -150,9 +150,12 @@ from ..validation.required_fields import (
     BUILDING_PRESENT_SFR_TOL,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
+    CO2_ANTHROPOGENIC_MIN_METHOD,
+    CO2_ONLY_SCALARS,
     CO2_POINT_SOURCE_METHOD_DIGITS,
     CO2_POINT_SOURCE_METHOD_FAMILIES,
     CO2_POINT_SOURCE_REQUIRED,
+    CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
@@ -161,6 +164,7 @@ from ..validation.required_fields import (
     EHC_STORAGE_HEAT_METHOD,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    HEAT_METABOLISM_SCALARS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
     IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAI_CALCULATED_ONLY_REQUIRED,
@@ -168,8 +172,11 @@ from ..validation.required_fields import (
     LAI_REQUIRED,
     LAND_COVER_SURFACES,
     NON_WATER_SURFACES,
+    OHM_COEF_SEASONS,
     OHM_COEF_STORAGE_HEAT_METHODS,
+    OHM_COEF_TERMS,
     OHM_WET_DRY_SURFACES,
+    QF_STATISTICAL_HEAT_DIGITS,
     RSL_VARIABLE_BLDGS_REQUIRED,
     SNOW_ACTIVE_REQUIRED_FIELDS,
     SNOW_OHM_COEFFICIENTS,
@@ -5328,10 +5335,14 @@ class SUEWSConfig(DataModelBase):
           rules above, this one does not depend on an explicit
           ``land_cover`` block.
 
-        OHM blocks are out of scope for this check: in the gh#1333
-        reproducer those fields are populated with a sentinel value
-        (``1``), not ``None`` -- a different bug class handled in a
-        follow-up.
+        - Under the storage-heat methods that read them (1, 3, 8), the
+          land-cover OHM coefficients, and under the emissions methods that
+          read them, the anthropogenic CO2 scalars
+          (:meth:`_iter_active_ohm_co2_scalar_issues`, gh#2309). At load only
+          an explicit null is reported; at the engine handoff
+          (``include_programmatic`` with ``require_land_cover``) an omitted
+          value is reported too. Like the point source, this does not depend
+          on an explicit ``land_cover`` block.
 
         Returns
         -------
@@ -5716,9 +5727,14 @@ class SUEWSConfig(DataModelBase):
                             )
 
         issues.extend(
-            self._iter_co2_point_source_issues(
-                include_programmatic=include_programmatic
-            )
+            [
+                *self._iter_co2_point_source_issues(
+                    include_programmatic=include_programmatic
+                ),
+                *self._iter_active_ohm_co2_scalar_issues(
+                    include_omitted=include_programmatic and require_land_cover
+                ),
+            ]
         )
         issues.extend(self._iter_active_defaulted_null_issues())
         issues.extend(self._iter_active_snow_irrigation_issues())
@@ -6706,6 +6722,171 @@ class SUEWSConfig(DataModelBase):
                             "fix": fix,
                         }
                     )
+        return issues
+
+    def _iter_active_ohm_co2_scalar_issues(
+        self, *, include_omitted: bool
+    ) -> list[dict[str, str]]:
+        """Return issues for OHM coefficients and CO2 scalars an active scheme reads.
+
+        Each mirrors a value the kernel reads and the engine bridge
+        (``yaml_config.rs``) refuses when missing; omitted or null, the value
+        was dropped from the engine YAML, so the configuration passed
+        validation and failed only when run (gh#2309):
+
+        - the land-cover OHM coefficients ``a1``-``a3`` in every season on all
+          seven surfaces, whatever their ``sfr``, under storage-heat methods 1,
+          3 and 8 (``OHM_coef_cal`` loops over every surface);
+        - the heat metabolism bounds under every emissions method except 0;
+          the vehicle energy factor under every CO2 method (11-16, 21-26,
+          31-36, 41-46) and the statistical heat methods (units digit 4-6);
+          the other five anthropogenic CO2 scalars under every CO2 method.
+
+        Under any other method the values stay optional (gh#2363). An
+        unresolved storage-heat or emissions selector counts as reading them.
+
+        Parameters
+        ----------
+        include_omitted : bool
+            When False (configuration load), only an explicit ``null`` or
+            ``{value: null}`` is reported, so older sparse configurations that
+            omit these values still load. When True (engine export and
+            execution), an omitted value is reported as well: the engine
+            refuses it.
+
+        Returns
+        -------
+        list[dict[str, str]]
+            Issues in the shape of
+            :meth:`_iter_critical_null_site_param_issues`.
+        """
+        if not getattr(self, "sites", None):
+            return []
+        return [
+            *self._iter_active_ohm_coef_issues(include_omitted),
+            *self._iter_active_co2_scalar_issues(include_omitted),
+        ]
+
+    @staticmethod
+    def _scalar_is_missing(owner: Any, field_name: str, include_omitted: bool) -> bool:
+        """Return whether *field_name* on *owner* is null, or omitted when that counts.
+
+        An explicit ``null`` is told from an omission by Pydantic's
+        ``model_fields_set``; a missing *owner* counts as an omission.
+        """
+        if owner is None:
+            return include_omitted
+        if _unwrap_value(getattr(owner, field_name, None)) is not None:
+            return False
+        return include_omitted or field_name in getattr(
+            owner, "model_fields_set", set()
+        )
+
+    @staticmethod
+    def _missing_scalar_issue(
+        i: int, site_name: str, label: str, path: str, param: str, user: str
+    ) -> dict[str, str]:
+        """Build the issue for a missing value that the selected method reads."""
+        return {
+            "error_text": (
+                f"sites[{i}] ({site_name}): {label} needs a number when "
+                f"{user}; omitted or null, the engine refuses the run"
+            ),
+            "path": path,
+            "param": param,
+            "message": f"{param} is missing but {user}",
+            "fix": f"Supply a finite value for {param}",
+        }
+
+    def _iter_active_ohm_coef_issues(
+        self, include_omitted: bool
+    ) -> list[dict[str, str]]:
+        """Return issues for land-cover OHM coefficients storage heat reads."""
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        sh_code = resolve_storage_heat_code(physics)
+        if sh_code is not None and sh_code not in OHM_COEF_STORAGE_HEAT_METHODS:
+            return []
+        user = f"storage heat method {sh_code} reads it"
+        issues: list[dict[str, str]] = []
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            land_cover = getattr(
+                getattr(site, "properties", None), "land_cover", None
+            )
+            for surf_name in LAND_COVER_SURFACES:
+                surface = getattr(land_cover, surf_name, None)
+                if surface is None:
+                    continue
+                base = f"sites[{i}]/properties/land_cover/{surf_name}"
+                ohm_coef = getattr(surface, "ohm_coef", None)
+                if ohm_coef is None:
+                    if self._scalar_is_missing(surface, "ohm_coef", include_omitted):
+                        issues.append(
+                            self._missing_scalar_issue(
+                                i,
+                                site_name,
+                                f"land_cover.{surf_name}.ohm_coef",
+                                base,
+                                "ohm_coef",
+                                user,
+                            )
+                        )
+                    continue
+                issues.extend(
+                    self._missing_scalar_issue(
+                        i,
+                        site_name,
+                        f"land_cover.{surf_name}.ohm_coef.{season}.{term}",
+                        f"{base}/ohm_coef/{season}",
+                        term,
+                        user,
+                    )
+                    for season in OHM_COEF_SEASONS
+                    for term in OHM_COEF_TERMS
+                    if self._scalar_is_missing(
+                        getattr(ohm_coef, season, None), term, include_omitted
+                    )
+                )
+        return issues
+
+    def _iter_active_co2_scalar_issues(
+        self, include_omitted: bool
+    ) -> list[dict[str, str]]:
+        """Return issues for anthropogenic CO2 scalars the emissions method reads."""
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        method = resolve_emissions_code(physics)
+        co2_on = method is None or method >= CO2_ANTHROPOGENIC_MIN_METHOD
+        co2_fields = [
+            *(HEAT_METABOLISM_SCALARS if method != 0 else ()),
+            *(
+                (CO2_VEHICLE_ENERGY_SCALAR,)
+                if co2_on or method % 10 in QF_STATISTICAL_HEAT_DIGITS
+                else ()
+            ),
+            *(CO2_ONLY_SCALARS if co2_on else ()),
+        ]
+        if not co2_fields:
+            return []
+        user = f"emissions method {method} reads it"
+        issues: list[dict[str, str]] = []
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            emissions = getattr(
+                getattr(site, "properties", None), "anthropogenic_emissions", None
+            )
+            co2 = getattr(emissions, "co2", None)
+            issues.extend(
+                self._missing_scalar_issue(
+                    i,
+                    site_name,
+                    f"anthropogenic_emissions.co2.{field_name}",
+                    f"sites[{i}]/properties/anthropogenic_emissions/co2",
+                    field_name,
+                    user,
+                )
+                for field_name in co2_fields
+                if self._scalar_is_missing(co2, field_name, include_omitted)
+            )
         return issues
 
     def _check_critical_null_site_params(

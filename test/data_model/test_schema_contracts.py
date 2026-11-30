@@ -2262,6 +2262,17 @@ def test_lai_max_fallback_contract_active_vs_inactive(
         state = d_inactive["sites"][0]["initial_states"][surf]
         state["lai_id"] = {"value": 2.5}
         state.pop("alb_id", None)
+    # The compact fixture drops ohm_coef; the engine export below refuses
+    # their omission under OHM (gh#2309), so restore the sample's blocks.
+    sample = yaml.safe_load(
+        files("supy")
+        .joinpath("sample_data", "sample_config.yml")
+        .read_text(encoding="utf-8")
+    )
+    sample_lc = sample["sites"][0]["properties"]["land_cover"]
+    lc_inactive = d_inactive["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
+        lc_inactive[surf]["ohm_coef"] = copy.deepcopy(sample_lc[surf]["ohm_coef"])
 
     # ACT
     cfg = _load_from_yaml(d_inactive, tmp_path, "lai_max_inactive.yml")

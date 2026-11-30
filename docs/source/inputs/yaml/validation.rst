@@ -31,7 +31,10 @@ stops there:
   suggestions by default (see `Scientific Fix Policy`_).
 - **Model Compatibility**: validates the resulting configuration against the
   SUEWS data model, including the per-surface ``waterdist`` rules set out in
-  :ref:`waterdist_yaml_rules`.
+  :ref:`waterdist_yaml_rules`: when a ``waterdist`` block is present, an
+  active surface (``sfr > 0``) must supply all its applicable destinations
+  summing to ``1.0``, and an explicit ``0.0`` in an inapplicable slot is
+  normalised to absent at YAML load.
 
 Validation ends in a readiness verdict at one of two levels:
 
@@ -77,7 +80,12 @@ Basic Usage
     suews validate --continue-on-error config.yml
 
 A dry run takes exactly one file and leaves the forcing checks out unless
-``--forcing on`` is given, so its verdict is at most ``config_runnable``. A
+``--forcing on`` is given, so its verdict is at most ``config_runnable``.
+A dry run also does not rename outdated parameter names: it reports them as
+errors, whereas ``suews validate`` without ``--dry-run`` and
+:func:`~supy.validate_config` rename them. Update an older file with
+``suews validate`` or ``suews schema migrate`` before checking it with
+``--dry-run``. A
 run that writes files checks the forcing data by default (``--forcing on``);
 pass ``--forcing off`` to skip it.
 
@@ -207,16 +215,11 @@ the rule that raised the finding):
     ## ACTION NEEDED
     - Found (1) critical scientific parameter error(s):
     -- <path> at site [1]: <message>
+       Suggested fix: <fix>
 
     ## REVIEW ADVISED
     - Review (1) scientific warning(s):
     -- <path> at site [1]: <message>
-
-    ## SUGGESTED UPDATES
-    - Suggested (1) scientific initialisation update(s).
-    - These suggestions were not written to the updated YAML. They may be inappropriate for observed initial states, spin-up workflows, historical timezone settings, or specialist case studies.
-    - Re-run with --science-fixes apply to apply them to the updated YAML, or --science-fixes off to suppress scientific transformation suggestions.
-    -- <path> at site [1]: <reason>. Current value: <old>; suggested value: <new>. Source: <source>
 
     ## APPLIED UPDATES
     - Updated (2) renamed parameter(s) to current standards:

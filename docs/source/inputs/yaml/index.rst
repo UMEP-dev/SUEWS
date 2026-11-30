@@ -251,7 +251,7 @@ Common Issues and Solutions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **"Missing required parameter"**
-   Default-backed missing parameters are added by the validator (check the report to see what was added). Mandatory active-surface routing fields inside a supplied ``waterdist`` block (``sfr > 0``) and physics-required site parameters are not silently filled and must be supplied explicitly.
+   Omitted parameters that have a default take it when the configuration loads; the validator does not report them or write them into the updated YAML. Mandatory active-surface routing fields inside a supplied ``waterdist`` block (``sfr > 0``) and physics-required site parameters are not silently filled and must be supplied explicitly.
 
 **"Disallowed water distribution field"**
    A surface's ``waterdist`` block received a non-zero inapplicable destination (self-routing ``to_<self>``, ``to_soilstore`` on impervious ``paved``/``bldgs``, or ``to_runoff`` on pervious surfaces), or an inapplicable field (including ``0.0``) was introduced by live mutation after load. Omit inapplicable destinations or set them to ``null`` (see :ref:`waterdist_yaml_rules`).

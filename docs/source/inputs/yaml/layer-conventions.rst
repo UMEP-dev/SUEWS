@@ -89,12 +89,13 @@ represent the physical construction chosen for that surface.
    The current configuration validator checks that required material-property
    arrays are present and non-empty, but it does not enforce a length of five.
    Passing validation therefore does not confirm that the material-layer inputs
-   are complete for the selected storage-heat method. A short array is only
-   rejected when the run loads the configuration: under EHC every land cover,
-   and with SPARTACUS-Surface every roof and wall facet, needs five entries,
-   and the DyOHM methods need at least the first entry of each surface they
-   read. When material-layer arrays are provided, supply five entries and note
-   how each method uses them:
+   are complete for the selected storage-heat method. Whatever the method,
+   a ``dz``, ``k`` or ``rho_cp`` array that is present on a land cover, roof
+   or wall but has fewer than five entries passes validation and then fails
+   when :class:`~supy.SUEWSSimulation` is created from the configuration, with
+   an ``IndexError`` rather than a validation message. When material-layer
+   arrays are provided, supply five entries and note how each method uses
+   them:
 
    - EHC (``5``) uses all five material layers of its conducting facets:
      roof, wall, and non-building land covers (water included) with
@@ -169,11 +170,10 @@ not use them.
        with a positive fraction, buildings and water included, is lumped into
        one plan-area slab from its own ``thermal_layers``; roof and wall
        layers are not used.
-     - Provide complete five-entry ``dz``, ``k``, and ``rho_cp`` arrays in
-       ``thermal_layers`` for every land cover: under EHC the run's
-       configuration loader expects five entries for each of the seven land
-       covers, whatever their fractions, ``land_cover.bldgs`` included. With
-       SPARTACUS, provide them for all roof and wall facets as well.
+     - With SPARTACUS, provide complete five-entry ``dz``, ``k``, and
+       ``rho_cp`` arrays for all roof and wall facets and for the non-building
+       land covers, water included. Otherwise, provide them in
+       ``thermal_layers`` for every land cover with a positive fraction.
    * - DyOHM for all surfaces (``6``)
      - Only the outermost material layer, index ``0``, affects the dynamic OHM
        coefficients. Buildings use ``land_cover.bldgs.thermal_layers``; each

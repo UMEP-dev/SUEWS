@@ -124,7 +124,7 @@ takes the period's label.
 
 .. note::
 
-   Native model-timestep output (in-memory :attr:`~supy.SUEWSOutput.df`, as
+   Native model-timestep output (in-memory ``SUEWSOutput.df``, as
    well as Parquet saved with an output frequency equal to the model
    timestep) follows the exact same rule: the Fortran kernel
    accumulates daily totals, means and extremes over each right-closed day

@@ -195,7 +195,7 @@ matched, case-insensitively, against the canonical column list above.
     drop ERA5-style hourly water-flux columns straight in without
     extra rescaling.
 
-  Whitelisted columns are preserved on :attr:`~supy.SUEWSForcing.extras` for
+  Whitelisted columns are preserved on ``SUEWSForcing.extras`` for
   downstream physics work. Land-cover-specific ``lai_<surface>`` and
   ``wuh_<surface>`` columns are passed through to the kernel, which
   continues to use the bulk ``lai`` and ``Wuh`` columns as default
@@ -444,8 +444,11 @@ remote-sensing product is available, users can bypass the internal scheme by:
    unchanged, because those bounds describe the internal GDD/SDD phenology.
    ``lai_min`` and ``lai_max``
    (``sites[i].properties.land_cover.<veg>.lai``, where ``<veg>`` is
-   ``evetr``, ``dectr`` or ``grass``) are still read under observed LAI, and
-   validation still flags a class whose ``lai_min`` exceeds its ``lai_max``.
+   ``evetr``, ``dectr`` or ``grass``) are still read under observed LAI. A
+   class whose ``lai_min`` exceeds its ``lai_max`` only produces a logged
+   warning when the configuration loads; ``suews validate`` does not report
+   it. Observed LAI takes effect from the first daily update, so output LAI
+   keeps its initial-state value for the first day of a run.
 
 Generating Forcing Data from ERA5
 ---------------------------------
@@ -640,7 +643,7 @@ Check your data for:
 Validating Forcing Data
 -----------------------
 
-SuPy provides :func:`~supy.check_forcing` to validate loaded forcing data before running simulations. The validation performs four main checks:
+SuPy provides ``supy.check_forcing()`` to validate loaded forcing data before running simulations. The validation performs four main checks:
 
 1. **Column completeness**: Verifies all expected columns are present
 2. **Timestamp validity**: Checks for proper DatetimeIndex, no duplicates, monotonic increasing
@@ -707,7 +710,7 @@ An abridged validation report showing forcing issues:
    -- In 'Kc_2020_data_60.txt': `kdown` should be between [0, 1400]
       but 12 outliers are found at line(s): [156, 234, 567, ...]
 
-For comprehensive quality control, combine :func:`~supy.check_forcing` with visual inspection of time series plots.
+For comprehensive quality control, combine ``supy.check_forcing()`` with visual inspection of time series plots.
 
 Observed liquid soil water
 --------------------------

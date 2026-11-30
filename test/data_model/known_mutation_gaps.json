@@ -1093,7 +1093,30 @@
       ],
       "path_patterns": [
         "sites[0].properties.irrigation.ie_start",
-        "sites[0].properties.irrigation.ie_end",
+        "sites[0].properties.irrigation.ie_end"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when water_use=observed (observed_and_dyohm) or when water_use=modelled with all irrigation.daywat.* == 0.0 (the four non-irrigation modelled anchors), so update_WaterUse does not evaluate ie_start/ie_end.",
+      "owner_issue": "#2083",
+      "related_issues": [
+        "#2083"
+      ],
+      "rationale": "ie_start and ie_end are skipped when WaterUseMethod==1 or all DayWat(1:7)==0.0 (passing neutral 0/0 to Fortran)."
+    },
+    {
+      "id": "irrigation-internal-water-use-inactive-no-day",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs"
+      ],
+      "path_patterns": [
         "sites[0].properties.irrigation.internalwateruse_h"
       ],
       "mutations": {
@@ -1102,20 +1125,17 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when water_use=observed (WaterUseMethod==1 with zero observed water use, observed_and_dyohm) or when water_use=modelled with all irrigation.daywat.* == 0.0 (the four non-irrigation modelled anchors), so update_WaterUse does not evaluate ie_start/ie_end and total water use wu == 0.",
-      "owner_issue": "#2083",
+      "active_condition": "Inactive when water_use=modelled with all irrigation.daywat.* == 0.0 (the four non-irrigation modelled anchors), so total water use wu == 0; read and rejected when missing under modelled irrigation or observed water use (gh#2309).",
+      "owner_issue": "#2363",
       "related_issues": [
+        "#2309",
         "#2083"
       ],
-      "rationale": "ie_start and ie_end are skipped when WaterUseMethod==1 or all DayWat(1:7)==0.0 (passing neutral 0/0 to Fortran); internalwateruse_h has no external/internal redistribution effect when wu == 0 and defaults to 0.0 in these anchors."
+      "rationale": "internalwateruse_h splits total water use, which is zero when no weekday is a watering day under modelled water use; the engine bridge requires it only under modelled irrigation or observed water use (apply_irrigation_overrides), where it is now rejected at load. Split from irrigation-scalars-inactive, whose earlier observed_and_dyohm slice for this field is no longer accepted."
     },
     {
       "id": "irrigation-fraction-null-inactive",
       "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
         "observed_and_dyohm"
       ],
       "path_patterns": [
@@ -1126,12 +1146,13 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when water_use=observed (WaterUseMethod==1, observed_and_dyohm) or when all seven irrigation.daywat.* flags are 0.0 (so update_WaterUse outputs WUDay_id==0 on the four non-irrigation modelled anchors).",
+      "active_condition": "Inactive when water_use=observed (WaterUseMethod==1, observed_and_dyohm); under modelled water use an explicit null is rejected on every surface, whatever the daywat flags, as the engine bridge requires (gh#2309).",
       "owner_issue": "#2363",
       "related_issues": [
-        "#2083"
+        "#2083",
+        "#2309"
       ],
-      "rationale": "Per-surface irrigation_fraction is unused when modelled irrigation is inactive. Output-neutral without active irrigation (finite perturbation bit-identical), but on all_surfaces_baseline, co2_methods, snow_cold and spartacus_ehc_stebbs the native run still refuses a null irrigation_fraction (\"is missing; the bridge does not fill in a default\"); observed_and_dyohm runs. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Per-surface irrigation_fraction is unused under observed water use; observed_and_dyohm runs with a null fraction (native witness of 29 Nov 2026 at base 6d041b54f2a recorded on PR #2465). The four modelled anchors without watering days are no longer listed: the native run refused a null fraction there, and it is now rejected at load (gh#2309)."
     },
     {
       "id": "day-and-weekly-profile-bare-null",

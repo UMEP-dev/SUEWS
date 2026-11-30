@@ -385,16 +385,20 @@ SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
 SNOW_OHM_SEASON: str = "winter_wet"
 SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
 
-# Modelled irrigation (``water_use`` modelled with at least one
-# ``daywat == 1``) reads the ponding depth ``h_maintain`` and the internal
-# share ``internalwateruse_h`` (suews_phys_dailystate.f95,
-# suews_phys_waterdist.f95), and each surface's ``irrigation_fraction``.
-# Omitted or null, each was dropped from the engine YAML and refused only by
-# the engine bridge at run time (``apply_irrigation_overrides``; gh#2309).
-IRRIGATION_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
-    "h_maintain",
-    "internalwateruse_h",
-)
+# Water-use parameters, each with the condition under which the engine
+# bridge requires it (``apply_irrigation_overrides``) because the kernel reads
+# it (suews_phys_dailystate.f95, suews_phys_waterdist.f95). Omitted or null,
+# each was dropped from the engine YAML and refused only at run time (gh#2309):
+# - ``h_maintain``: modelled irrigation, i.e. ``water_use`` modelled (0) with
+#   at least one ``daywat == 1``;
+# - ``internalwateruse_h``: whenever water use can be non-zero, i.e. modelled
+#   irrigation or observed water use (``water_use`` 1);
+# - each surface's ``irrigation_fraction``: whenever ``water_use`` is
+#   modelled, whatever the ``daywat`` flags.
+IRRIGATION_MODELLED_REQUIRED_FIELDS: tuple[str, ...] = ("h_maintain",)
+IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
+WATER_USE_OBSERVED: int = 1
+WATER_USE_MODELLED: int = 0
 
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).

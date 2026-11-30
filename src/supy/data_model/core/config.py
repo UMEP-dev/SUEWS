@@ -158,7 +158,8 @@ from ..validation.required_fields import (
     DYOHM_BUILDING_METHODS,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
-    IRRIGATION_ACTIVE_REQUIRED_FIELDS,
+    IRRIGATION_MODELLED_REQUIRED_FIELDS,
+    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAI_CALCULATED_ONLY_REQUIRED,
     LAI_POWER_REQUIRED,
     LAI_REQUIRED,
@@ -175,6 +176,8 @@ from ..validation.required_fields import (
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
     STEBBS_SHADING_REQUIRED_MODES,
+    WATER_USE_MODELLED,
+    WATER_USE_OBSERVED,
     stebbs_shading_requirements,
 )
 from ..validation.rules.hard_invariants import check_land_cover_fraction_sum
@@ -6151,9 +6154,12 @@ class SUEWSConfig(DataModelBase):
           ``snowpack_limit`` on each non-water surface with ``sfr > 0``;
         - with ``snow_use == 1`` and a storage-heat method whose QS calls OHM
           (1, 3, 6, 7, 8), the snow ``winter_wet`` coefficients ``a1``-``a3``;
-        - under modelled irrigation (``water_use`` modelled with at least one
-          ``daywat == 1``), ``h_maintain`` and ``internalwateruse_h`` (no
-          default), and ``irrigation_fraction`` on every land cover.
+        - ``h_maintain`` (no default) under modelled irrigation
+          (``water_use`` modelled with at least one ``daywat == 1``);
+        - ``internalwateruse_h`` (no default) under modelled irrigation or
+          observed water use;
+        - an explicit null on ``irrigation_fraction`` on every land cover
+          whenever ``water_use`` is modelled.
 
         An unresolved snow or storage-heat selector counts as reading the
         field. Like the null checks, this runs on every configuration at load
@@ -6161,12 +6167,16 @@ class SUEWSConfig(DataModelBase):
         """
         if not getattr(self, "sites", None):
             return []
-        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+        from ..validation.rules.hard_invariants import (
+            is_modelled_irrigation_active,
+            resolve_water_use_code,
+        )
 
         physics = getattr(getattr(self, "model", None), "physics", None)
         snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
         sh_code = resolve_storage_heat_code(physics)
         water_use = getattr(physics, "water_use", None)
+        water_use_code = resolve_water_use_code(water_use)
         snow_active = snow_code is None or snow_code != 0
         snow_ohm_read = snow_code in (None, 1) and (
             sh_code is None or sh_code in SNOW_OHM_STORAGE_HEAT_METHODS
@@ -6230,14 +6240,26 @@ class SUEWSConfig(DataModelBase):
                             "(omit the field to use its default)",
                         )
             irrigation = getattr(props, "irrigation", None)
-            if irrigation is None or not is_modelled_irrigation_active(
-                water_use, irrigation
-            ):
-                continue
-            user = "modelled irrigation is active"
-            for field_name in IRRIGATION_ACTIVE_REQUIRED_FIELDS:
+            irrigation_active = (
+                irrigation is not None
+                and is_modelled_irrigation_active(water_use, irrigation)
+            )
+            required: list[tuple[str, str]] = []
+            if irrigation_active:
+                required.extend(
+                    (name, "modelled irrigation is active")
+                    for name in IRRIGATION_MODELLED_REQUIRED_FIELDS
+                )
+            if irrigation_active or water_use_code == WATER_USE_OBSERVED:
+                required.extend(
+                    (name, "water use is modelled with irrigation or observed")
+                    for name in IRRIGATION_WATER_USE_REQUIRED_FIELDS
+                )
+            for field_name, user in required:
                 if _missing(irrigation, field_name):
                     _add(i, site_name, f"irrigation.{field_name}", "irrigation", user)
+            if water_use_code != WATER_USE_MODELLED:
+                continue
             for surf_name in LAND_COVER_SURFACES:
                 surface = getattr(land_cover, surf_name, None)
                 if surface is not None and _missing(surface, "irrigation_fraction"):
@@ -6246,7 +6268,7 @@ class SUEWSConfig(DataModelBase):
                         site_name,
                         f"land_cover.{surf_name}.irrigation_fraction",
                         f"land_cover/{surf_name}",
-                        f"{user} (omit the field to use its default)",
+                        "water use is modelled (omit the field to use its default)",
                     )
         return issues
 

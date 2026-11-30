@@ -75,6 +75,13 @@ def _build(anchors, anchor, path, value, physics=None):
 
 # (case id, anchor, path, error fragment) -- rejected for omit and null.
 REJECT_OMIT_OR_NULL = [
+    # Observed water use reads the internal share too, as the bridge requires.
+    (
+        "irr-internal-observed",
+        OBSERVED,
+        f"{PROPS}.irrigation.internalwateruse_h",
+        "irrigation.internalwateruse_h",
+    ),
     (
         "snow-density-min",
         SNOW,
@@ -115,6 +122,13 @@ REJECT_OMIT_OR_NULL = [
 
 # (case id, anchor, path, error fragment) -- defaulted: null rejected, omit kept.
 REJECT_NULL_ONLY = [
+    # Modelled water use reads the fraction whatever the daywat flags.
+    (
+        "irr-fraction-no-day",
+        BASELINE,
+        f"{LC}.grass.irrigation_fraction",
+        "land_cover.grass.irrigation_fraction",
+    ),
     (
         "snowpack-limit",
         SNOW,
@@ -154,8 +168,8 @@ ACCEPT_INACTIVE = [
     # Every daywat flag is 0 in the baseline, so modelled irrigation never runs.
     ("irr-no-day", BASELINE, {}, f"{PROPS}.irrigation.h_maintain"),
     ("irr-no-day-internal", BASELINE, {}, f"{PROPS}.irrigation.internalwateruse_h"),
-    ("irr-no-day-fraction", BASELINE, {}, f"{LC}.grass.irrigation_fraction"),
     ("irr-observed", OBSERVED, {}, f"{PROPS}.irrigation.h_maintain"),
+    ("irr-observed-fraction", OBSERVED, {}, f"{LC}.grass.irrigation_fraction"),
 ]
 
 
@@ -215,11 +229,11 @@ def test_snowpack_limit_on_zero_area_surface_accepts_null(anchors):
 @pytest.mark.parametrize(
     ("anchor", "path", "fragment", "value"),
     [
-        (*REJECT_OMIT_OR_NULL[0][1:], OMIT),
-        (*REJECT_OMIT_OR_NULL[3][1:], OMIT),
+        (*REJECT_OMIT_OR_NULL[1][1:], OMIT),
         (*REJECT_OMIT_OR_NULL[4][1:], OMIT),
-        (*REJECT_NULL_ONLY[0][1:], None),
+        (*REJECT_OMIT_OR_NULL[5][1:], OMIT),
         (*REJECT_NULL_ONLY[1][1:], None),
+        (*REJECT_NULL_ONLY[2][1:], None),
     ],
     ids=[
         "snow-scalar",

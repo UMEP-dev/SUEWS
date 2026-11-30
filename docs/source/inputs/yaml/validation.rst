@@ -13,34 +13,43 @@ changes are only applied when explicitly requested.
 What the Validator Does
 -----------------------
 
-The validation system performs three groups of checks:
+``suews validate`` runs the unified SUEWS validator. Every check and fix it
+applies is an entry in the validator's rule catalogue, listed with its
+blocking class, fix policy and the configuration paths it reads and writes in
+the :ref:`validation_rulebook`, which is generated from the catalogue in SuPy.
+The rules run in three stages, and the report names a stage when validation
+stops there:
 
-- **Completeness check**: detects missing critical physics parameters and
-  omitted optional parameters directly against the ``SUEWSConfig`` schema,
-  updates deprecated parameter names to current snake_case names without
-  padding omitted optional fields with ``null`` placeholders, and validates
-  forcing data (see :doc:`/inputs/forcing-data` for forcing data validation
-  details).
-- **Scientific validation**: checks physics options, land-cover fractions,
-  geography, irrigation, STEBBS, radiation, albedo, emissivity, and forcing-height
-  consistency. Scientific initialisation transformations are suggestions by
-  default.
-- **Model compatibility**: validates the resulting configuration against the
-  SUEWS data model. For per-surface ``waterdist`` blocks, active surfaces
-  (``sfr > 0``) must supply all seven applicable destinations summing to
-  ``1.0`` whenever a ``waterdist`` block is present (omitting the whole block
-  uses surface-specific defaults, and inactive ``sfr == 0`` surfaces may omit
-  applicable destinations). Explicit ``0.0`` in inapplicable slots
-  (self-routing ``to_<self>``, ``to_soilstore`` on impervious surfaces, or
-  ``to_runoff`` on pervious surfaces) is normalised to absent at YAML load
-  while non-zero or invalid values fail; post-load live mutations introducing
-  inapplicable slots (including ``0.0``) or raising ``sfr`` from ``0`` to
-  ``> 0`` without applicable destinations fail before engine execution (see
-  :ref:`waterdist_yaml_rules`).
+- **Completeness Check**: detects missing critical physics options and omitted
+  parameters directly against the ``SUEWSConfig`` schema, updates deprecated
+  parameter names to current snake_case names without padding omitted
+  optional fields with ``null`` placeholders, and validates forcing data (see
+  :doc:`/inputs/forcing-data` for forcing data validation details).
+- **Scientific Validation**: checks physics options, land-cover fractions,
+  geography, irrigation, STEBBS, radiation, albedo, emissivity, and
+  forcing-height consistency. Scientific initialisation transformations are
+  suggestions by default (see `Scientific Fix Policy`_).
+- **Model Compatibility**: validates the resulting configuration against the
+  SUEWS data model, including the per-surface ``waterdist`` rules set out in
+  :ref:`waterdist_yaml_rules`: when a ``waterdist`` block is present, an
+  active surface (``sfr > 0``) must supply all its applicable destinations
+  summing to ``1.0``, and an explicit ``0.0`` in an inapplicable slot is
+  normalised to absent at YAML load.
 
-The checks and fixes in the validator's rule catalogue are listed, with their
-blocking behaviour, fix policy and the configuration paths they read and write,
-in the :doc:`rulebook`, which is generated from the catalogue in SuPy.
+Validation ends in a readiness verdict at one of two levels:
+
+- ``config_runnable``: the YAML parses, every applicable configuration rule
+  completed (a rule that does not apply is recorded as ``skipped``), and no
+  blocking issue remains.
+- ``run_ready``: ``config_runnable`` plus the run-time checks on the forcing
+  data, the run period, restart continuity and the backend, all completed
+  without blocking errors.
+
+Otherwise the verdict is ``cannot_run`` (a blocking issue remains),
+``incomplete`` (a rule could not finish) or ``partial`` (not every stage ran
+to completion). Which findings block is set by each rule's blocking class and
+the validation mode (``--mode public``, the default, or ``--mode dev``); the
+:ref:`validation_rulebook` explains the classes and the per-finding verdicts.
 
 .. toctree::
    :hidden:
@@ -52,26 +61,50 @@ Basic Usage
 
 .. code-block:: bash
 
-    # Validate configuration and write updated_config.yml plus report_config.txt
+    # Validate one configuration and write updated_config.yml,
+    # report_config.txt and report_config.json beside it
     suews validate config.yml
 
-    # Apply Phase B scientific initialisation updates to the output YAML
+    # Apply scientific initialisation updates to the output YAML
     suews validate --science-fixes apply config.yml
 
-    # Run Phase B scientific checks without suggestions or scientific updates
+    # Run scientific checks without suggestions or scientific updates
     suews validate --science-fixes off config.yml
 
-    # Run full read-only in-memory validation (Phases A, B, and C) without writing files
+    # Read-only in-memory validation of one file; no files are written
     suews validate --dry-run config.yml
 
-    # Run read-only validation including forcing-file checks
+    # Read-only validation including the forcing-file checks
     suews validate --dry-run --forcing on config.yml
 
-    # Check one or more files against the schema and model only without writing files
-    suews validate -p C --dry-run config1.yml config2.yml
-
-    # Continue running downstream read-only phases after an upstream failure
+    # Continue running downstream read-only stages after an upstream failure
     suews validate --continue-on-error config.yml
+
+A dry run takes exactly one file and leaves the forcing checks out unless
+``--forcing on`` is given, so its verdict is at most ``config_runnable``.
+A dry run accepts outdated names that the data model itself maps to current
+ones (for example ``soildepth`` for ``soil_depth``), but not every rename
+the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
+in the report excerpt below) still give a dry-run error, either as an
+unknown input or, with ``--science-fixes apply``, as a missing current
+parameter, whereas
+``suews validate`` without ``--dry-run`` renames them and writes the result
+to the updated YAML. If a dry run of an older file reports unknown or
+missing parameters, run ``suews validate`` once without ``--dry-run`` and
+check the updated YAML. A
+run that writes files checks the forcing data by default (``--forcing on``);
+pass ``--forcing off`` to skip it.
+
+.. note::
+
+   The ``-p``/``--pipeline`` option (``A``, ``B``, ``C`` and their
+   combinations) is deprecated: passing it prints a ``DEPRECATED:`` notice on
+   stderr. The phase selectors, ``PHASE_X_FAILED`` error codes and
+   phase-shaped outputs remain only as a compatibility layer and will be
+   removed in the next formal release. Omit ``-p`` to run the unified
+   validator. ``-p C --dry-run`` is the only form that accepts several files
+   at once; to check several files without it, call ``suews validate
+   --dry-run`` once per file (see `Batch Processing`_).
 
 For complete usage options and advanced features, use:
 
@@ -80,6 +113,19 @@ For complete usage options and advanced features, use:
     suews validate --help
     suews schema migrate --help
     suews schema version --help
+
+Python Equivalents
+~~~~~~~~~~~~~~~~~~
+
+:func:`~supy.validate_config` runs the same validator in memory, writes no
+files by default and leaves the forcing data out (``forcing="off"``), so its
+verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
+path to evaluate ``run_ready``. For a loaded simulation,
+:meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period,
+restart and backend checks; note that it defaults to ``mode="dev"``, whereas
+``suews validate`` and :func:`~supy.validate_config` default to the public
+profile. Both return a :class:`~supy.ValidationReport`. Worked examples are in
+:ref:`api_python_cli_equivalents`.
 
 Site Longitude and Resolved Engine Input
 ----------------------------------------
@@ -94,8 +140,8 @@ finite values for ``lat``, ``lng``, ``alt``, ``timezone``, ``surfacearea`` and
 ``z`` at every site it reads. Use the data model to export a source
 configuration with defaults resolved before invoking the native engine.
 
-Phase B Scientific Fix Policy
------------------------------
+Scientific Fix Policy
+---------------------
 
 ``--science-fixes`` controls transformations that can change scientific or
 user-provided values:
@@ -118,17 +164,22 @@ historical timezone settings, or specialist case studies.
 Output Files
 ------------
 
-When you run ``suews validate config.yml``, it creates:
+When you run ``suews validate config.yml`` (without ``--dry-run``), it writes
+beside the input file:
 
 - ``updated_config.yml`` - the updated configuration from the last successful
-  validation phase
+  validation stage
 - ``report_config.txt`` - the consolidated validation report
 - ``report_config.json`` - the machine-readable sidecar. It is a consolidated
-  ``ValidationReport`` (``{overall_status, phases:[...]}``) carrying every
-  phase's findings across all severities (``ERROR``, ``WARNING``, ``INFO``,
-  ``SUGGESTION``, ``APPLIED_FIX``, ``PASS``), so non-error informational
-  messages are available to tooling, not just validation errors. This matches
-  the ``data.validation_report`` field of the ``--format json`` output.
+  ``ValidationReport`` (``{overall_status, verdict, phases:[...]}``) carrying
+  every stage's findings across all severities (``ERROR``, ``WARNING``,
+  ``INFO``, ``SUGGESTION``, ``APPLIED_FIX``, ``PASS``), so non-error
+  informational messages are available to tooling, not just validation
+  errors. This matches the ``data.validation_report`` field of the
+  ``--format json`` output of the same command.
+
+The names follow the input: ``updated_<file name>`` and
+``report_<file stem>.txt`` / ``.json``.
 
 Understanding Reports
 ---------------------
@@ -138,20 +189,25 @@ Reports use stable action sections:
 - **ACTION NEEDED**: blocking validation errors that must be fixed before the
   configuration can be used.
 - **REVIEW ADVISED**: warnings that are not blockers but should be reviewed.
-- **SUGGESTED UPDATES**: scientific initialisation changes proposed by Phase B
-  when ``--science-fixes suggest`` is used.
-- **APPLIED UPDATES**: structural updates and any scientific transformations
-  applied because ``--science-fixes apply`` was selected.
+- **SUGGESTED UPDATES**: scientific initialisation changes proposed when
+  ``--science-fixes suggest`` (the default) is used.
+- **APPLIED UPDATES**: structural updates, such as renamed parameters, and
+  any scientific transformations applied because ``--science-fixes apply``
+  was selected.
 - **INFO**: non-blocking notes and successful validation summaries.
 
-When validation stops on a blocking failure, the header names the first failed
-stage recorded in the structured phase results: **Completeness Check** (A),
-**Scientific Validation** (B), or **Model Compatibility** (C). Public and
-developer reports use the same stage names. Reports that complete successfully,
-including warning-only reports, omit this line. Input and command errors that
-occur before a validation phase starts do not claim an A, B, or C stage.
+The header records the validation mode and the readiness verdict
+(``# Readiness:``). When validation stops on a blocking failure, the header
+also names the first failed stage on a ``# Validation stopped at:`` line:
+**Completeness Check**, **Scientific Validation** or **Model Compatibility**.
+Public and developer reports use the same stage names. Reports that complete
+successfully, including warning-only reports, omit this line. Input and
+command errors that occur before a validation stage starts do not name a
+stage.
 
-Example excerpt:
+Example excerpt for a configuration that stops at Scientific Validation
+(text in angle brackets stands for the configuration path and the message of
+the rule that raised the finding):
 
 .. code-block:: text
 
@@ -159,25 +215,25 @@ Example excerpt:
     # ==================================================
     # Mode: Public
     # Validation stopped at: Scientific Validation
+    # Readiness: cannot_run
     # ==================================================
 
     ## ACTION NEEDED
-    - Found (1) critical missing parameter(s):
-    -- net_radiation has been added to updated YAML and set to null
-       Location: model.physics.net_radiation
+    - Found (1) critical scientific parameter error(s):
+    -- <path> at site [1]: <message>
+       Suggested fix: <fix>
 
     ## REVIEW ADVISED
     - Review (1) scientific warning(s):
-    -- forcing_height at site [1]: Measurement height is close to roof level.
-
-    ## SUGGESTED UPDATES
-    - Suggested (3) scientific initialisation update(s).
-    - These suggestions were not written to the updated YAML. They may be inappropriate for observed initial states, spin-up workflows, historical timezone settings, or specialist case studies.
-    -- initial_states.paved at site [1]: temperature, tsfc, tin -> 12.4 C (Set from CRU data for coordinates (51.51, -0.13) for month 1. Source: CRU TS climatology-derived initialisation heuristic.)
-    -- anthropogenic_emissions.startdls at site [1]: 0 -> 86 (Calculated DLS start for coordinates (51.51, -0.13). Source: Timezone and daylight-saving calculation from site coordinates.)
+    -- <path> at site [1]: <message>
 
     ## APPLIED UPDATES
     - Updated (2) renamed parameter(s) to current standards:
+    -- diagmethod changed to roughness_sublayer
+    -- cp changed to rho_cp
+
+    ## INFO
+    - Updated (2) renamed parameter(s):
     -- diagmethod changed to roughness_sublayer
     -- cp changed to rho_cp
 
@@ -190,16 +246,41 @@ For scripting and CI/CD:
 
 - ``0`` - configuration is valid, including configurations with warnings or
   suggestions
-- ``1`` - blocking validation errors were found
-- ``2`` - command usage or file errors
+- ``1`` - blocking validation errors were found, or validation could not
+  start on the input (for example unreadable YAML, experimental features in
+  public mode or, for a run that writes files, a file without a ``.yml`` or
+  ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
+- ``2`` - command usage errors, such as a path that does not exist, an
+  unknown option, or more than one file
 
 JSON Output
 -----------
 
-JSON output exposes separate issue arrays with stable fields:
-``errors``, ``warnings``, ``suggestions``, ``applied_fixes``, and ``info``.
-Each issue includes ``code``, ``severity``, ``path``, ``site_gridid``,
-``message``, ``suggested_value``, and ``source`` where available.
+``--format json`` prints a single JSON envelope on stdout with the keys
+``status`` (``success``, ``warning`` or ``error``), ``data``, ``errors``,
+``warnings`` and ``meta``. Deprecation notices go to stderr, so stdout stays
+parseable. The content of ``data`` depends on the run:
+
+- Without ``--dry-run``, for a run that completes: ``validation_report``
+  (the same consolidated ``ValidationReport`` as the JSON sidecar),
+  ``verdict``, ``report_file``, ``updated_yaml`` and ``phases_run``. Each
+  finding in ``validation_report.phases[].issues`` carries ``phase``, ``severity``,
+  ``code``, ``message``, ``yaml_path``, ``site_gridid``, ``site_index``,
+  ``category``, ``suggested_value``, ``applied_fix``, ``verdict`` and
+  ``rule_id``.
+- Without ``--dry-run``, when validation cannot start or stops before it can
+  return a report (for example a file without a ``.yml`` or ``.yaml``
+  extension, YAML that cannot be read in the default ``--mode public``, a
+  restricted experimental feature, or a failure to write the output files;
+  under ``--mode dev`` unreadable YAML instead returns a full report):
+  ``status`` is ``error``, the reason and an error ``code`` are in
+  ``errors``, and ``data`` holds only ``verdict`` (``cannot_run`` or
+  ``incomplete``) with, where known, ``file`` and a few fields specific to
+  the failure; ``validation_report``, ``report_file``, ``updated_yaml`` and
+  ``phases_run`` are absent.
+- With ``--dry-run``: ``schema_version``, ``files`` (one entry per file with
+  ``file``, ``valid``, ``error_count`` and ``verdict``), ``is_valid`` and
+  ``verdict``. Blocking findings are listed in the top-level ``errors``.
 
 CI/CD Integration
 -----------------
@@ -207,12 +288,10 @@ CI/CD Integration
 .. code-block:: yaml
 
     - name: Validate SUEWS Configuration
-      run: |
-        suews validate -p C --dry-run --format json config.yml > results.json
-        if [ $? -ne 0 ]; then
-          echo "Configuration validation failed"
-          exit 1
-        fi
+      run: suews validate --dry-run --format json config.yml > results.json
+
+The step fails when ``suews validate`` exits with a non-zero status; the
+verdict and findings are in ``results.json``.
 
 Batch Processing
 ~~~~~~~~~~~~~~~~
@@ -221,7 +300,7 @@ Batch Processing
 
     #!/bin/bash
     for config in configs/*.yml; do
-        if suews validate -p C --dry-run "$config" > /dev/null; then
+        if suews validate --dry-run "$config" > /dev/null; then
             echo "OK $config"
         else
             echo "FAILED $config - needs attention"

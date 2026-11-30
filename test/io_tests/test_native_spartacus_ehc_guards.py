@@ -129,7 +129,8 @@ _WITNESS_CASES = [
             "k"
         ),
         ("sites[gridiv=1].properties.vertical_layers.walls[0].thermal_layers.k",),
-        ("sites[gridiv=1].properties.vertical_layers.walls[0].thermal_layers.k",),
+        # Refused when the configuration loads (gh#2309).
+        ("vertical_layers.walls[0].thermal_layers.k is missing",),
         id="ehc-missing-wall-thermal-k",
     ),
     pytest.param(
@@ -140,9 +141,9 @@ _WITNESS_CASES = [
             "sites[gridiv=1].properties.vertical_layers.walls[0].thermal_layers.k",
             "element [0]",
         ),
+        # Refused when the configuration loads (gh#2309).
         (
-            "sites[gridiv=1].properties.vertical_layers.walls[0].thermal_layers.k",
-            "element [0]",
+            "vertical_layers.walls[0].thermal_layers.k[0] (None) must be a finite number",
         ),
         id="ehc-null-wall-thermal-k-elem",
     ),

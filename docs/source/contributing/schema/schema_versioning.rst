@@ -3,12 +3,12 @@
 .. _schema_versioning:
 
 YAML Configuration Schema Versioning
-=====================================
+====================================
 
 .. note::
-   Schema versioning was introduced in SUEWS v2025.8 to track changes to
-   the YAML configuration *structure* independently of model code
-   releases. The concrete version labels use SUEWS' CalVer convention
+   Schema versioning tracks changes to the YAML configuration
+   *structure* independently of model code releases. The first released
+   schema, ``2025.12``, shipped with SUEWS 2025.10.15. The concrete version labels use SUEWS' CalVer convention
    (``YYYY.M``), aligned with the release that first shipped each
    shape.
 
@@ -61,37 +61,19 @@ Schema Version Policy
 Schema labels use **CalVer** (``YYYY.M``, with ``.devN`` labels during
 development), aligned with the SUEWS release in which that shape first
 ships. The next label is chosen from the current month, not incremented
-as a floating-point number -- ``2026.6.dev24`` comes after ``2026.6.dev23``,
-which comes after ``2026.6.dev22``,
-which comes after ``2026.6.dev21``, which comes after ``2026.6.dev20``,
-which comes after ``2026.6.dev19``,
-which comes after ``2026.6.dev18``,
-which comes after ``2026.6.dev17``,
-which comes after ``2026.6.dev16``,
-which comes after ``2026.6.dev15``,
-which comes after ``2026.6.dev14``,
-which comes after ``2026.6.dev13``,
-which comes after ``2026.6.dev12``,
-which comes after ``2026.6.dev11``,
-which comes after ``2026.6.dev10``,
-which comes after ``2026.6.dev9``,
-which comes after ``2026.6.dev8``,
-which comes after ``2026.6.dev7``,
-which comes after ``2026.6.dev6``,
-which comes after ``2026.6.dev5``,
-which comes after ``2026.6.dev4``,
-which comes after ``2026.6.dev3``,
-which comes after ``2026.6.dev2``,
-which comes after ``2026.6.dev1``,
-which comes after ``2026.5``,
-which comes after ``2026.4``, which comes after ``2026.1``, which comes
-after ``2025.12``.
+as a floating-point number. Released labels so far run ``2025.12``,
+``2026.1``, ``2026.4``, ``2026.5``; between releases a ``.devN`` suffix
+counts the structural changes of the cycle (``2026.6.dev1``,
+``2026.6.dev2``, ...), and the release PR collapses them into one plain
+label. The :ref:`version history <schema_version_history>` below lists
+every label.
 
 A bump happens when a PR changes a YAML-owned model under
 ``src/supy/data_model/core/`` in a way that makes a previously valid user YAML
-no longer round-trip. In practice that means any of:
+no longer round-trip, or makes it load but behave differently. In practice
+that means any of:
 
-- a public field is **renamed** (for example ``DeepSoilTemperature`` →
+- a public field is **renamed** (for example ``DeepSoilTemperature`` ->
   ``AnnualMeanAirTemperature``)
 - a public field is **removed** (for example
   ``MinimumVolumeOfDHWinUse``)
@@ -102,10 +84,12 @@ no longer round-trip. In practice that means any of:
 - an accepted selector is **renamed or removed**, rejecting previously valid YAML
 - an enum or literal is **tightened** so that a previously accepted
   value is now rejected
+- a new field's default, or a changed default, makes an existing valid
+  YAML **behave differently**
 
 Additive, backward-compatible changes (new ``Optional`` fields with
 defaults, new output variables, tightened validator ranges) do *not*
-bump the schema — the YAML shape is unchanged.
+bump the schema, provided every previously valid YAML behaves as before.
 
 .. important::
    Schema versions change when the code needs them to. If you are
@@ -118,38 +102,38 @@ Compatibility Checking
 
 SUEWS checks schema compatibility when loading a configuration.
 Compatibility is derived from the **migration handler registry**
-(:py:data:`supy.util.converter.yaml_upgrade._HANDLERS`) rather than a
-static compatibility table: a version is compatible with the current
+(``_HANDLERS`` in ``src/supy/util/converter/yaml_upgrade.py``) rather
+than a static compatibility table: a version is compatible with the current
 one if and only if it equals the current version or a
 ``(config_version, current_version)`` handler is registered. Adding a
 handler is what makes the previous schema compatible; there is no
 separate table to update.
 
-The three outcomes users see:
+The message is written to the SuPy log (at ``INFO`` level) when a
+configuration with a ``schema_version`` is loaded; ``<current>`` below
+stands for the installed ``CURRENT_SCHEMA_VERSION``. The four outcomes:
 
 **Current version**
-   Configuration loads with no warning.
+   Configuration loads with no message.
 
 **Older schema with a registered migration**
    .. code-block:: text
 
-      Configuration uses schema 2026.5, current is 2026.6.dev21 (compatible)
+      Configuration uses schema 2026.5, current is <current> (compatible)
 
-   A migration path is available. Upgrade the file with
-   :doc:`/inputs/converter` before loading it if it uses retired selectors or
-   field names; a compatibility message does not apply the migration itself.
+   A migration path is available. Loading does not apply it: upgrade the
+   file with ``suews schema migrate`` (or :doc:`/inputs/converter`) before
+   loading it if it uses retired selectors or field names.
 
 **Older schema with no registered migration**
    .. code-block:: text
 
-      WARNING: Configuration uses older schema 2025.8, current is 2026.6.dev21.
-      Consider updating your configuration.
+      Configuration uses older schema 2025.8, current is <current>. Consider updating your configuration.
 
 **Newer schema than this SUEWS knows about**
    .. code-block:: text
 
-      WARNING: Configuration uses newer schema 2027.1, this version supports 2026.6.dev21.
-      Please update SUEWS or use an older configuration.
+      Configuration uses newer schema 2027.1, this version supports <current>. Please update SUEWS or use an older configuration.
 
 Migration
 ---------
@@ -165,11 +149,12 @@ Command-line migration (preferred entry point)
 
 .. code-block:: bash
 
-   # Upgrade a YAML to the current schema in place-safely (creates a .bak)
+   # Upgrade a YAML to the current schema; the input is left unchanged
+   # and the result is written to old_config.migrated.yml
    suews schema migrate old_config.yml
 
    # Migrate to a specific target schema
-   suews schema migrate config.yml --target-version 2026.5
+   suews schema migrate config.yml --target-version <schema-version>
 
    # Dry-run to preview the rename/drop deltas
    suews schema migrate config.yml --dry-run
@@ -179,10 +164,15 @@ Python API
 
 .. code-block:: python
 
+   import yaml
+
    from supy.data_model.configuration.migration import SchemaMigrator
 
-   migrator = SchemaMigrator()
-   upgraded = migrator.migrate(old_config, to_version="2026.5")
+   with open("old_config.yml", encoding="utf-8") as f:
+       old_config = yaml.safe_load(f)
+
+   # Migrate to the current schema (pass to_version=... for another target)
+   upgraded = SchemaMigrator().migrate(old_config)
 
    from supy.data_model.configuration.version import is_schema_compatible
    if is_schema_compatible("2026.4"):
@@ -195,8 +185,9 @@ Version History
 
 The lineage below mirrors ``SCHEMA_VERSIONS`` in
 ``src/supy/data_model/configuration/version.py``. Each release tag maps to
-the schema that shipped with it via
-``supy.util.converter.yaml_upgrade._PACKAGE_TO_SCHEMA``.
+the schema that shipped with it in the model-version registry,
+``src/supy/_model_registry/registry.yaml`` (queryable with
+``supy.schema_for``; see :ref:`benchmark_drift`).
 
 **Schema 2026.6.dev24** (current development version)
 
@@ -367,12 +358,22 @@ the schema that shipped with it via
    its value from the maximum. See :ref:`schema_dev10_storage_capacity`.
 
 **Schema 2026.6.dev9** (development)
-   Observed soil water (#1422): the source selector is
-   ``model.physics.soil_moisture`` (``modelled`` or ``observed``), observations
-   describe a whole-store layer in metres, and sensor ``smcap`` is retired.
-   Modelled configurations upgrade unattended; active legacy observation
-   methods need the coordinated forcing converter. See
-   :ref:`schema_dev9_soil_migration`.
+   Observed soil water (#1422): the source selector is now
+   ``model.physics.soil_moisture`` (``modelled`` or ``observed``).
+   Observations describe a whole-store liquid-water layer using
+   ``soil_observation.layer_depth`` and ``layer_top`` in metres; optional
+   dry ``bulk_density`` uses kg per cubic metre. Sensor ``smcap`` is
+   retired. Each contributing non-water surface requires
+   ``soil_field_capacity`` in volumetric units; the implied wilting point
+   must be non-negative.
+
+   Modelled configurations upgrade unattended. Active legacy observation
+   methods require confirmed layer bounds and a completed forcing-conversion
+   manifest from the coordinated converter (``suews convert`` with
+   ``--forcing``; see :ref:`schema_cli`); a configuration-only upgrade
+   refuses to write output. The keyword-only ``migration_context`` argument
+   to the Python migration APIs carries this evidence; it is not a runtime
+   YAML field. See :ref:`schema_dev9_soil_migration`.
 
 **Schema 2026.6.dev8** (development)
    ``initial_states.snowalb`` rejects null. Earlier
@@ -534,9 +535,8 @@ the schema that shipped with it via
    runtime-state slots.
 
 For developer-side guidance on when a bump is required and which docs
-must move with it, see :doc:`schema-developer` and the
-``.claude/rules/python/schema-versioning.md`` rule shipped with the
-repository.
+must move with it, see :doc:`schema-developer`; the full contributor rule
+is ``.claude/rules/python/schema-versioning.md`` in the repository.
 
 Versioning Best Practices
 -------------------------
@@ -549,9 +549,9 @@ Versioning Best Practices
 3. **Re-validate after migration**: ``suews validate
    new_config.yml`` catches any downstream field that tightened at the
    same time.
-4. **Quote the SUEWS release** when sharing a config — the release
-   tag anchors the schema label via ``_PACKAGE_TO_SCHEMA`` even if the
-   reader has not internalised the CalVer policy.
+4. **Quote the SUEWS release** when sharing a config -- the release
+   tag anchors the schema label through the model-version registry even
+   if the reader has not internalised the CalVer policy.
 
 FAQ
 ---
@@ -561,35 +561,22 @@ FAQ
    anything you intend to keep or share, add it.
 
 **Q: How often do schema versions change?**
-   At most once per SUEWS release, and usually less often — 2025.10.15
-   and 2025.11.20 share schema ``2025.12`` because no breaking changes
-   landed between them.
+   A released schema label changes at most once per SUEWS release, and
+   sometimes less often -- 2025.10.15 and 2025.11.20 share schema
+   ``2025.12`` because no breaking changes landed between them. Between
+   releases the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**
    If the label is *older* and a migration handler is registered, the
-   configuration loads transparently. If the label is *newer* (you are
+   loader logs that the version is compatible but does not migrate the
+   file: a configuration that still uses retired field names or
+   selectors is rejected, with a hint to convert it. Run
+   ``suews schema migrate`` first. If the label is *newer* (you are
    running an old SUEWS against a new YAML) or older with no handler,
-   you get a warning and may need to upgrade SUEWS or regenerate the
-   YAML.
+   the loader logs a message and you may need to upgrade SUEWS or
+   regenerate the YAML.
 
 **Q: Is this the same as the SUEWS model version?**
    No. The schema version tracks the YAML shape. The model version
    tracks the SUEWS code. One schema typically spans several model
    releases.
-
-Schema 2026.6.dev9: observed soil water
----------------------------------------
-
-The source selector is now ``model.physics.soil_moisture`` (``modelled`` or
-``observed``). Observations describe a whole-store liquid-water layer using
-``soil_observation.layer_depth`` and ``layer_top`` in metres. Optional dry
-``bulk_density`` uses kg per cubic metre. Sensor ``smcap`` is retired.
-Each contributing non-water surface requires ``soil_field_capacity`` in
-volumetric units; the implied wilting point must be non-negative.
-
-Modelled configurations upgrade unattended. Active legacy observation methods
-require confirmed layer bounds and a completed forcing-conversion manifest;
-a configuration-only upgrade refuses to write output. The keyword-only
-``migration_context`` argument to the Python migration APIs carries this
-private evidence; it is not a runtime YAML field. The forcing conversion
-operation is supplied separately from this configuration-schema change.

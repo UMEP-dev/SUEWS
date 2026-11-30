@@ -191,10 +191,11 @@ LAI and phenology derivation
    ``gdd_full``, ``sdd_full``, and ``lai_type`` fields do not affect the
    daily-increment equations, though ``gdd_full`` and ``sdd_full`` remain
    required compatibility placeholders for active modelled vegetation in
-   configuration validation and engine loading until Stage 3 removes them
-   (see :ref:`schema_dev23_lai_daily_increment`).
-4. Check that initial ``sdd_id`` and values are physically consistent for local
-   vegetation types.
+   configuration validation and engine loading until they are removed in a
+   later schema version (see :ref:`schema_dev23_lai_daily_increment`).
+4. Check that the initial ``gdd_id`` and ``sdd_id`` values under
+   ``sites.<site>.initial_states.<surface>`` are physically consistent for
+   local vegetation types.
 
 LAI and phenology parameter reference
 -------------------------------------

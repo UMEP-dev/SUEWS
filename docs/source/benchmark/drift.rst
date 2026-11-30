@@ -16,7 +16,10 @@ release, how reproducible its results are.
 Reproducibility taxonomy
 ------------------------
 
-Each release carries exactly one status:
+Each release carries exactly one status, recorded in the ``reproducibility``
+field of its registry entry. The allowed values are checked when the registry
+is loaded (``src/supy/_model_registry/__init__.py``); the registry data file,
+``src/supy/_model_registry/registry.yaml``, lists them in its header.
 
 ``benchmarked``
    Pip-installable and present in the benchmark results index with a recorded
@@ -29,7 +32,7 @@ Each release carries exactly one status:
 ``legacy-external-ref``
    Not pip-installable; reference outputs exist in the external
    SUEWS-Benchmark repository. Reproduction is deferred; the registry records
-   where the reference lives.
+   where the reference lives (its ``reference_source`` field).
 
 ``documented-only``
    Appears in the version history but has no reference outputs and no install
@@ -46,21 +49,34 @@ older release is reproduced bit-for-bit.
 Two framings are reported:
 
 - **Consecutive** -- each release against the one before it.
-- **Baseline** -- each release against a single pinned baseline (the earliest
-  benchmarked release, recorded as ``drift_baseline_tag`` in the registry).
+- **Baseline** -- each release against a single pinned baseline release. The
+  baseline is not computed: it is the top-level ``drift_baseline_tag`` entry
+  of ``registry.yaml``, which names an early benchmarked release.
 
 Querying the lineage
 --------------------
 
-The registry ships with supy and is queryable directly::
+The registry ships with SuPy and is queryable directly:
+
+.. code-block:: python
 
     import supy as sp
 
     for v in sp.list_model_versions():
         print(v.tag, v.reproducibility)
 
-    sp.schema_for("2026.4.3")        # -> "2026.4"
-    sp.model_version_info("2026.6.5")
+    sp.schema_for("2026.4.3")          # the YAML schema label that release shipped
+    sp.model_version_info("2026.6.5")  # the full registry record for one release
 
-The drift tables are produced by ``benchmark/assemble_drift.py`` and rendered
-on the benchmark site.
+``list_model_versions()`` returns the releases sorted by release date.
+``schema_for()`` returns ``None`` for a release that predates the YAML schema,
+and ``model_version_info()`` raises ``KeyError`` for a tag the registry does not
+know.
+
+The drift tables are produced by ``benchmark/assemble_drift.py``, which reads
+``benchmark/results/index.json`` and writes ``drift_report.json`` and
+``drift_table.csv`` beside it (``delta_mae`` and ``delta_mbe`` per flux and
+framing). The cross-version page of the benchmark site
+(``site/benchmark/drift/index.html``) renders ``drift_table.csv``; staging that
+table into the published site is not yet automated, so the page has no data
+until it is.

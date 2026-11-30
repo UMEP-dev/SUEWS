@@ -3,7 +3,7 @@
 .. _met_forcing:
 
 Meteorological Forcing Data
-============================
+===========================
 
 SUEWS requires continuous meteorological data representative of the neighbourhood scale, within the inertial sublayer (i.e. a blended response above the roughness elements of buildings and trees), to drive the urban energy and water balance calculations. This page describes the format and requirements for forcing data files.
 
@@ -37,43 +37,12 @@ Data Requirements
 
 **Essential Variables**
 
-SUEWS requires the following meteorological variables. This table is a quick
-preparation checklist; the generated :ref:`df_forcing_var` is
-authoritative for units, valid ranges, requiredness, interval semantics, and
-missing-value policies.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 20 20 20 40
-
-   * - Variable
-     - Units
-     - Column Name
-     - Notes
-   * - Wind speed
-     - m |s^-1|
-     - U
-     - Minimum 0.01 m |s^-1| (to avoid division by zero)
-   * - Relative humidity
-     - %
-     - RH
-     - 0-100%
-   * - Air temperature
-     - :math:`{}^{\circ}\mathrm{C}`
-     - Tair
-     - 
-   * - Atmospheric pressure
-     - kPa
-     - pres
-     - 
-   * - Rainfall
-     - mm
-     - rain
-     - Total accumulated over the interval
-   * - Incoming shortwave
-     - W |m^-2|
-     - kdown
-     - Must be :math:`\geq 0` (0 at night)
+Every row must carry valid values for six weather columns: wind speed
+(``U``), relative humidity (``RH``), air temperature (``Tair``), atmospheric
+pressure (``pres``), rainfall (``rain``) and incoming shortwave radiation
+(``kdown``). The generated :ref:`df_forcing_var` is authoritative for their
+units, valid ranges, requiredness, interval semantics and missing-value
+policies, and for every other forcing column.
 
 .. note::
 
@@ -89,10 +58,10 @@ missing-value policies.
 Declaring file units in Python
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Files normally hold the registry units listed above. If a file holds other
-units, pass a ``units=`` mapping from column names to unit strings when loading
-it. For example, for air temperature in kelvin, pressure in hPa and rainfall
-as an hourly rate in mm:
+Files normally hold the units listed in :ref:`df_forcing_var`. If a file
+holds other units, pass a ``units=`` mapping from column names to unit
+strings when loading it. For example, for air temperature in kelvin,
+pressure in hPa and rainfall as an hourly rate in mm:
 
 .. code-block:: python
 
@@ -246,14 +215,18 @@ Important Requirements
 **Temporal Aspects**
 
 - **Continuous data**: No gaps allowed - missing periods must be gap-filled
-- **Timestamps**: Label the **end** of each forcing interval; they are not
-  instantaneous sampling times. For hourly data at 13:00, the interval
+- **Timestamps**: Label the **end** of each forcing interval. For hourly
+  data at 13:00, the interval
   covers 12:00--13:00. See :ref:`timestamp_convention` for the full rule,
   how it sets the run period, and how to convert forcing stamped at the
   start of each interval
 
-- **Weather, radiation, and energy fluxes**: Values are means over the
-  interval ending at the timestamp
+- **Radiation and energy fluxes**: Values are means over the interval ending
+  at the timestamp
+- **Weather (wind speed, relative humidity, air temperature, pressure)**:
+  Values are read as instantaneous values at the timestamp; when forcing is
+  coarser than the model timestep they are interpolated linearly between
+  timestamps
 - **Rainfall and external water use**: Values are totals accumulated over that
   interval
 - **State inputs**: LAI, snow cover, and soil moisture apply at the interval
@@ -268,7 +241,9 @@ Important Requirements
 
    By default, SUEWS interprets forcing timestamps as **local standard time** --
    the fixed UTC offset for the site's time zone, applied uniformly throughout
-   the year. UTC forcing may instead be declared explicitly::
+   the year. UTC forcing may instead be declared explicitly:
+
+   .. code-block:: yaml
 
       model:
         control:
@@ -355,8 +330,8 @@ Forcing supplied at runtime
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 When the forcing is built in Python and passed to the model with
-``SUEWSSimulation.update_forcing()``, for example when SUEWS is coupled to
-another model or the forcing is assembled in memory, say so in the YAML by
+the :meth:`~supy.SUEWSSimulation.update_forcing` method, for example when
+SUEWS is coupled to another model or the forcing is assembled in memory, say so in the YAML by
 setting ``forcing.file`` explicitly to ``null``:
 
 .. code-block:: yaml
@@ -448,59 +423,52 @@ senescence-degree-day (SDD) thresholds on daily mean air temperature. For sites 
 observed LAI cycle is driven by rainfall (monsoon grasslands, semi-arid sites) or where a
 remote-sensing product is available, users can bypass the internal scheme by:
 
-1. Setting ``model.physics.laimethod: 0`` in the YAML configuration (0 = OBSERVED,
-   1 = MODELLED; default is 1).
+1. Setting ``model.physics.leaf_area_index: observed`` in the YAML configuration
+   (the default is ``modelled``; the implementation name ``laimethod`` with
+   ``0`` for observed and ``1`` for modelled is still accepted). See
+   :ref:`modelphysics` for the selector.
 2. Populating the ``lai`` column of the meteorological forcing file with a **non-negative**
    observation at every timestep, in |m^2| |m^-2|. A genuine zero observation (e.g.
    complete winter dieback) is valid. Choosing the observed path commits the user to
    providing an observation for every timestep; the ``-999`` missing marker is
    **not** a permitted fallback here and the pre-flight validator rejects any strictly
    negative value (including ``-999``). If observations are
-   unavailable for part of the run, either switch to ``laimethod: 1`` (internally
-   calculated) or gap-fill the ``lai`` column with non-negative values before feeding
-   it to SUEWS.
+   unavailable for part of the run, either switch to ``leaf_area_index: modelled``
+   (internally calculated) or gap-fill the ``lai`` column with non-negative values
+   before feeding it to SUEWS.
 
 .. note::
-   When ``laimethod: 0`` is set, bulk ``lai`` supplies any vegetation class
-   without its own ``lai_evetr``, ``lai_dectr``, or ``lai_grass`` column. A
+   When ``leaf_area_index: observed`` is set, bulk ``lai`` supplies any vegetation
+   class without its own ``lai_evetr``, ``lai_dectr``, or ``lai_grass`` column. A
    land-cover-specific column overrides the bulk value for that class.
 
 .. important::
-   Observed LAI values are clamped into each vegetation class's
-   ``[lai_min, lai_max]`` envelope at runtime. The same clamp is applied to the
-   parameterised branch (``laimethod: 1``); the observed branch enforces it too
-   for consistency and because the downstream conductance and active-vegetation
-   fraction calculations (``LAI / laimax`` in ``suews_phys_resist`` and
-   ``suews_phys_biogenco2``) require
-   :math:`\mathrm{LAI} \leq \mathrm{LAI}_{max}` to stay physically
-   meaningful.
-
-   If you supply observations that should pass through unchanged -- e.g. a genuine
-   winter dieback with ``LAI = 0`` -- configure the corresponding class's
-   ``lai_min`` to zero in the site configuration
-   (``sites[i].properties.land_cover.<veg>.lai.lai_min``, where ``<veg>`` is
-   ``evetr``, ``dectr`` or ``grass``). Similarly, widen ``lai_max`` (same
-   block) if observations legitimately exceed the default site canopy
-   capacity. The
-   pre-flight validator (``check_forcing()``) issues a warning
-   when any forcing value would be clamped, so the user sees once that
-   observations are being modified rather than discovering it through
-   unexpected outputs.
+   Observed LAI is not clipped to a vegetation class's ``[lai_min, lai_max]``
+   envelope: once it passes the non-negative check it reaches the model
+   unchanged, because those bounds describe the internal GDD/SDD phenology.
+   ``lai_min`` and ``lai_max``
+   (``sites[i].properties.land_cover.<veg>.lai``, where ``<veg>`` is
+   ``evetr``, ``dectr`` or ``grass``) are still read under observed LAI. A
+   class whose ``lai_min`` exceeds its ``lai_max`` only produces a logged
+   warning when the configuration loads; ``suews validate`` does not report
+   it. Observed LAI takes effect from the first daily update, so output LAI
+   keeps its initial-state value for the first day of a run.
 
 Generating Forcing Data from ERA5
-----------------------------------
+---------------------------------
 
 SUEWS provides built-in support for downloading and processing ERA5 reanalysis data into forcing files using the :func:`~supy.util.gen_forcing_era5` function.
 
-**Quick Start (Recommended - Fast Method)**
+**Quick Start**
 
-By default, SUEWS uses the fast ERA5 timeseries dataset via CDS API:
+The function downloads the ERA5 surface timeseries dataset for a single point
+through the CDS API:
 
 .. code-block:: python
 
    import supy as sp
 
-   # Download 30 years of ERA5 data for Copenhagen (~26 seconds!)
+   # Download 30 years of ERA5 data for Copenhagen
    list_fn = sp.util.gen_forcing_era5(
        55.68, 12.57,              # Latitude, longitude
        "1991-01-01", "2020-12-31",  # Date range
@@ -512,23 +480,9 @@ By default, SUEWS uses the fast ERA5 timeseries dataset via CDS API:
 
 **Features:**
 
-- Fast download for point locations
+- Point locations only; spatial grids and model-level data are not supported
 - Surface-level variables only
-- Automatically extrapolates to measurement height using ``hgt_agl_diag`` parameter (default 100m)
-
-**Using Traditional Gridded ERA5**
-
-For model-level data or spatial grids, use the gridded dataset:
-
-.. code-block:: python
-
-   list_fn = sp.util.gen_forcing_era5(
-       55.68, 12.57,
-       "1991-01-01", "2020-12-31",
-       data_source="gridded",     # Use gridded ERA5 dataset
-       simple_mode=False,         # Complex MOST diagnostics
-       scale=1                    # Spatial grid (3x3 for scale=1)
-   )
+- Automatically extrapolates to measurement height using ``hgt_agl_diag`` parameter (default 100 m)
 
 **Requirements:**
 
@@ -681,7 +635,8 @@ Check your data for:
 
 **Common Issues**
 
-- **"Division by zero"**: Wind speed below 0.01 m |s^-1|
+- **"Division by zero"**: Wind speed below the minimum valid value in
+  :ref:`df_forcing_var`
 - **"Negative radiation"**: Check ``kdown`` is always :math:`\geq 0`
 - **"Time mismatch"**: Ensure timestamps match the declared reference and
   the :ref:`interval-end convention <timestamp_convention>`
@@ -692,13 +647,14 @@ Check your data for:
 Validating Forcing Data
 -----------------------
 
-SUEWS provides the ``check_forcing()`` function to validate your forcing data files before running simulations. The validation performs four main checks:
+SuPy provides ``supy.check_forcing()`` to validate loaded forcing data before running simulations. The validation performs four main checks:
 
 1. **Column completeness**: Verifies all expected columns are present
 2. **Timestamp validity**: Checks for proper DatetimeIndex, no duplicates, monotonic increasing
 3. **Physical ranges**: Validates values are within physically plausible ranges
 4. **Physics-specific requirements**: Applies the generated
    :ref:`df_forcing_requirements` rules for the selected model physics options
+   (only when the physics options are passed as ``physics=``)
 
 **Variable contract and enforced ranges**
 
@@ -712,14 +668,16 @@ Basic validation from Python:
 
 .. code-block:: python
 
-   from supy._check import check_forcing
-   from supy._load import load_SUEWS_Forcing_met_df_yaml
+   import supy as sp
 
-   # Load forcing data
-   df_forcing = load_SUEWS_Forcing_met_df_yaml('forcing/Kc_2020_data_60.txt')
+   # Load forcing data at the file's own resolution (tstep_mod=None skips
+   # resampling); pressure is returned in hPa, the in-memory unit
+   df_forcing = sp.util.read_forcing(
+       'forcing/Kc_2020_data_60.txt', tstep_mod=None
+   )
 
-   # Validate (returns list of issues)
-   issues = check_forcing(df_forcing, fix=False)
+   # Validate: returns a list of issues, or None when every check passes
+   issues = sp.check_forcing(df_forcing, fix=False)
 
    if issues:
        print(f"Found {len(issues)} validation issues:")
@@ -744,7 +702,7 @@ A configuration whose ``forcing.file`` is set explicitly to ``null`` is
 validated without a forcing file and reports a warning instead (see
 :ref:`forcing_runtime`).
 
-The validation report shows any issues found:
+An abridged validation report showing forcing issues:
 
 .. code-block:: text
 
@@ -755,28 +713,15 @@ The validation report shows any issues found:
       3 values below 0.01 m/s found at line(s): [45, 127, 890]
    -- In 'Kc_2020_data_60.txt': `kdown` should be between [0, 1400]
       but 12 outliers are found at line(s): [156, 234, 567, ...]
-      Required fix: Review and correct forcing data file.
-      Suggestion: You may want to plot the time series of your input data.
 
-
-For comprehensive quality control, combine ``check_forcing()`` with visual inspection of time series plots.
-
-See Also
---------
-
-- :ref:`df_forcing_var` - Canonical variables, units, ranges, and conditions
-- :ref:`data_interface_versioning` - Versioned forcing and output data contracts
-- Machine-readable forcing contract export via ``suews contracts export forcing`` and published artefacts at `https://suews.io/contracts/forcing/ <https://suews.io/contracts/forcing/>`_
-- :doc:`/inputs/yaml/index` - YAML configuration including forcing file specification
-- :doc:`/inputs/yaml/validation` - Complete validation system documentation
-- :doc:`/inputs/tables/RunControl/RunControl` - Legacy model physics options reference
-- :doc:`/troubleshooting` - Common forcing data issues and solutions
+For comprehensive quality control, combine ``supy.check_forcing()`` with visual inspection of time series plots.
 
 Observed liquid soil water
--------------------------
+--------------------------
 
-Forcing contract ``2.0.0`` uses ``sm`` at column position 20: instantaneous
-liquid-water content in ``kg m-2`` over the non-water footprint. The CF
+Since forcing contract ``2.0.0``, ``sm`` (column 20 in the historical order)
+holds the instantaneous liquid-water content in ``kg m-2`` over the
+non-water footprint. The CF
 quantity ``mass_content_of_water_in_soil_layer`` includes all phases; this
 input deliberately includes liquid water only. A point probe must first be
 assigned a representative whole-store layer by the data provider.
@@ -838,3 +783,14 @@ uses the configured model soil-store capacity and field-capacity reference.
 Positional imports require ``source_contract="2.0.0"``. The direct Rust file
 runner refuses populated ``sm`` until it can prepare deficits with site
 metadata; use :class:`~supy.SUEWSSimulation` for observed runs.
+
+See Also
+--------
+
+- :ref:`df_forcing_var` - Canonical variables, units, ranges, and conditions
+- :ref:`data_interface_versioning` - Versioned forcing and output data contracts
+- Machine-readable forcing contract export via ``suews contracts export forcing`` and published artefacts at `https://suews.io/contracts/forcing/ <https://suews.io/contracts/forcing/>`_
+- :doc:`/inputs/yaml/index` - YAML configuration including forcing file specification
+- :doc:`/inputs/yaml/validation` - Complete validation system documentation
+- :doc:`/inputs/tables/RunControl/RunControl` - Legacy model physics options reference
+- :doc:`/troubleshooting` - Common forcing data issues and solutions

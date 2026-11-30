@@ -30,6 +30,13 @@ This module contains:
   parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
   the field in the kernel (gh#2309). These are not yet described in
   ``DOC_REQUIRED_WHEN``.
+- The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
+  mirroring the engine bridge's own requirements (gh#2309), consumed by
+  ``SUEWSConfig.validate_snow_parameters`` and
+  ``SUEWSConfig.validate_scheme_gated_parameters``.
+- The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
+  ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
+  consumed by ``SUEWSConfig._iter_active_thermal_issues``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -363,6 +370,63 @@ OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
 # AnOHM reads its thermal parameters only under storage-heat method 3.
 ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)
 ANOHM_FIELDS: tuple[str, ...] = ("ch_anohm", "k_anohm", "rho_cp_anohm")
+
+# Snow scalars with no default that the snow scheme reads whenever snow is
+# enabled (``snow_use != 0``): the rain/snow threshold and the density bounds
+# (suews_phys_snow.f95). Omitted or null, each was dropped from the engine
+# YAML and refused only by the engine bridge at run time (``suews_bridge``
+# ``yaml_config.rs`` ``apply_snow_overrides``; gh#1982, gh#2309).
+SNOW_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "temperature_rain_snow_threshold",
+    "snow_density_min",
+    "snow_density_max",
+)
+# Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow
+# surface when ``snow_use == 1`` and QS calls OHM: storage-heat methods 1, 6,
+# 7 and 8, and the AnOHM (3) spin-up (``snow_ohm_is_read`` in the bridge).
+SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+SNOW_OHM_SEASON: str = "winter_wet"
+SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
+
+# Water-use parameters, each with the condition under which the engine
+# bridge requires it (``apply_irrigation_overrides``) because the kernel reads
+# it (suews_phys_dailystate.f95, suews_phys_waterdist.f95). Omitted or null,
+# each was dropped from the engine YAML and refused only at run time (gh#2309):
+# - ``h_maintain``: modelled irrigation, i.e. ``water_use`` modelled (0) with
+#   at least one ``daywat == 1``;
+# - ``internalwateruse_h``: whenever water use can be non-zero, i.e. modelled
+#   irrigation or observed water use (``water_use`` 1);
+# - each surface's ``irrigation_fraction``: whenever ``water_use`` is
+#   modelled, whatever the ``daywat`` flags.
+IRRIGATION_MODELLED_REQUIRED_FIELDS: tuple[str, ...] = ("h_maintain",)
+IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
+WATER_USE_OBSERVED: int = 1
+WATER_USE_MODELLED: int = 0
+
+# Thermal layers and initial temperatures, each with the condition under which
+# the engine bridge reads it (``apply_ehc_overrides`` and
+# ``apply_state_overrides`` in ``yaml_config.rs``; gh#2309):
+# - a land-cover ``thermal_layers`` array the scheme reads must hold one entry
+#   per material layer (``ThermalLayers`` holds five and
+#   ``vertical_layers.ndepth`` must be 5), because an omitted entry shifts the
+#   deeper layers up. EHC (5) reads every layer of ``dz``, ``k`` and
+#   ``rho_cp``; the DyOHM family (6, 7 outside the buildings, 8 on the
+#   buildings) reads the first; every other method reads the first ``k`` and
+#   ``rho_cp`` when they are given, for the diagnostic surface temperature
+#   (``suews_update_tsurf_dyohm``). Which surfaces each method reads is
+#   ``SUEWSConfig._surface_thermal_layer_contract``. A missing array is
+#   refused under EHC; under the DyOHM family only the building arrays are
+#   required so far (``DYOHM_BUILDING_LAYERS_REQUIRED``);
+# - the roof and wall ``thermal_layers`` when EHC resolves the facets (EHC
+#   with SPARTACUS), every layer;
+# - ``initial_states.<surface>.tsfc`` under every method (the surface energy
+#   balance starts from it), ``initial_states.<surface>.tin`` under EHC, the
+#   roof and wall ``tsfc`` under SPARTACUS and their ``tin`` when EHC resolves
+#   the facets. These have defaults, so only an explicit null is refused.
+THERMAL_LAYER_COUNT: int = 5
+THERMAL_LAYER_FIELDS: tuple[str, ...] = ("dz", "k", "rho_cp")
+THERMAL_LAYER_DIAGNOSTIC_FIELDS: tuple[str, ...] = ("k", "rho_cp")
+EHC_STORAGE_HEAT_METHOD: int = 5
 
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).

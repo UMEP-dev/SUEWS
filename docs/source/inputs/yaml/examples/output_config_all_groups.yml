@@ -33,4 +33,8 @@ sites:
     properties:
       lat: {value: 51.5}
       lng: {value: -0.1}
+      snow:  # Values the snow model reads when snow_use is enabled
+        temperature_rain_snow_threshold: {value: 2.2}
+        snow_density_min: {value: 100.0}
+        snow_density_max: {value: 450.0}
       # ... other site parameters

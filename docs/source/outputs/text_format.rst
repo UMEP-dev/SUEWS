@@ -42,8 +42,8 @@ Output files follow the naming pattern::
 
 Where:
 
-- **{site}** - Site name from the configuration (``sites[].name``), made safe
-  for use in a file name
+- **{site}** - Name of the first site in the configuration
+  (``sites[0].name``), made safe for use in a file name; all grids share it
 - **{grid}** - Grid ID (``sites[].gridiv``), without zero padding
 - **YYYY** - Simulation year; every group, ``DailyState`` included, is split
   into one file per year

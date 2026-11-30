@@ -15,13 +15,15 @@ streaming. The generated :ref:`OutputControl reference <outputcontrol>` lists
 every field with its allowed values and default; this page explains how the
 settings behave.
 
-Output variables are organised in groups. ``SUEWS`` and ``DailyState`` are
-saved by default; ``snow``, ``RSL``, ``BL``, ``ESTM`` and ``debug`` can be
-added to ``groups``. ``BEERS``, ``EHC``, ``NHood``, ``SPARTACUS`` and
-``STEBBS`` are provisional: their variables may change between releases, and
-naming one in ``groups`` stops the save with an error unless
-``include_provisional: true`` is also set. Every variable in every group is
-listed in the generated :doc:`variables/index`.
+Output variables are organised in groups. For text output and streamed
+Parquet output, ``SUEWS`` and ``DailyState`` are saved by default; ``snow``,
+``RSL``, ``BL``, ``ESTM`` and ``debug`` can be added to ``groups``. ``BEERS``,
+``EHC``, ``NHood``, ``SPARTACUS`` and ``STEBBS`` are provisional: their
+variables may change between releases, and naming one in ``groups`` stops the
+save with an error unless ``include_provisional: true`` is also set. The
+deprecated non-streaming Parquet output ignores ``groups`` and holds every
+group. Every variable in every group is listed in the generated
+:doc:`variables/index`.
 
 For automated tooling, machine-readable output contract artefacts can be
 inspected or exported locally with ``suews contracts info output`` and

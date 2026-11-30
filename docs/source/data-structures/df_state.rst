@@ -1817,7 +1817,7 @@
     :Dimensionality:
         (6, 7)
     :Dimensionality Remarks:
-        6: { ``StorageMin``, ``DrainageEq``, ``DrainageCoef1``, ``DrainageCoef2``, ``StorageMax``, current storage}
+        6: { ``StorageMin``, ``DrainageEq``, ``DrainageCoef1``, ``DrainageCoef2``, ``StorageMax``, current storage capacity}
 
         7: { ``Paved``, ``Bldgs``, ``EveTr``, ``DecTr``, ``Grass``, ``BSoil``, ``Water``}
     :SUEWS-related variables:

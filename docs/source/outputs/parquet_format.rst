@@ -72,8 +72,9 @@ A run with the configuration above writes, in the output directory:
 - **provenance.json** - What the run was produced from; see
   :ref:`output_files`.
 
-``{site}`` is the site name from the configuration (``sites[].name``), made
-safe for use in a file name; all grids of a run share these files. With the
+``{site}`` is the name of the first site in the configuration
+(``sites[0].name``), made safe for use in a file name; all grids of a run share
+these files. With the
 sample configuration the output folder is ``KCL_SUEWS_output.parquet/``.
 
 The deprecated non-streaming path writes ``{site}_SUEWS_output.parquet`` as a

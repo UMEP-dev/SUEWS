@@ -111,7 +111,7 @@ Procedure gaps the run exposed (proposals for the software maintainer, not chang
 A coordinator script, separate from every compiled journey, ran the page's own sample simulation (`SUEWSSimulation.from_sample_data().run()`) in a fresh environment on each arm's page-revision wheel and computed two residuals from the returned outputs over the whole simulated period (2012-01-01 00:05 to 2013-01-01 00:00, 105408 steps of 5 min, grid 1):
 
 - **R2, storage closure** (the accounting of `water_balance_residual_mm` in `test/physics/test_option_sweep.py`): per step, the change in `State + sum(sfr_s * ss_s_next)` minus `Rain + Irr - Evap - RO`, with the soil store taken from the `debug` output group and the surface fractions from `sim.state_init`; the first step, which has no predecessor, is excluded.
-- **R1, budget identity**: per step, `Rain + Irr - Evap - RO - TotCh`. `TotCh` is accumulated in the kernel from the change in surface and soil stores (`src/suews/src/suews_phys_waterdist.f95` lines 974-976 at `31edb2e`), not from the fluxes, so R1 is also a closure test.
+- **R1, budget identity**: per step, `Rain + Irr - Evap - RO - TotCh`. `TotCh` is accumulated in the kernel from the change in surface and soil stores (`src/suews/src/suews_phys_waterdist.f95` lines 974-976 at `31edb2e`), not from the fluxes; the surface part is itself the area-weighted change in surface state (`surf_chang_per_tstep = DOT_PRODUCT(state_surf - state_surf_in, sfr_surf)`, `src/suews/src/suews_ctrl_driver.f95` line 3980 at `34d8592`), so R1 is also a closure test, and unlike R2 it uses only the `SUEWS` output group.
 
 | Arm | R2 max per step (mm) | R2 cumulative (mm) | R1 max per step (mm) | R1 cumulative (mm) | Rain / Evap / RO / storage change (mm) |
 |---|---|---|---|---|---|
@@ -119,11 +119,11 @@ A coordinator script, separate from every compiled journey, ran the page's own s
 | cur | 1.3e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 376.6 / 567.2 / -122.8 |
 
 Every input to both residuals was checked: the six SUEWS columns (`Rain`, `Irr`, `Evap`, `RO`, `TotCh`, `State`) and the seven `debug` soil-store columns contained no non-finite or `-999` value, the seven surface fractions were finite (0.43, 0.38, 0, 0.02, 0.03, 0, 0.14 for paved to water, summing to 1), no residual was NaN, and the index was unique, increasing and uniformly 300 s. (A first version of the script checked only the SUEWS columns; it was extended after review and rerun on both arms with identical residuals.)
-The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's.
+The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's, as would the choice of residual: #2167 asks for closure from public outputs, and R1 uses only the `SUEWS` group while R2 also uses the `debug` group.
 
 ## Cost and wall time
 
-- Compiles: Opus about 6-6.5 min and 184k-197k subagent tokens each; Codex about 2.5-4.5 min and 36k-43k tokens each (included academic allowance).
+- Compiles: Opus about 6-6.5 min and 184k-197k subagent tokens each; Codex about 2.5-4.5 min and 36k-43k tokens each.
 - Comparator about 7 min (284k tokens); diagnostician about 7 min (254k tokens).
 - Builds (two wheels plus a development build) about 10 min; all 29 page-revision-build journeys ran in parallel in about 5 min, and the 7 reader-install-line journeys in about 4 min; the water-balance runs took 8 s of simulation each.
 - Cache reuse: none (first run at `v13.5`).
@@ -142,7 +142,18 @@ Coordinator errors, recorded rather than hidden: the `brief_sha256` value writte
 - Linked tutorials and pages, and the code-text checks for CLI help and docstrings (not run in this pilot).
 - The reader-install-line route for the cur Codex compile and for the old arm.
 
-## Appendix: water-balance script
+## Handoff
+
+```yaml
+# [exercise-docs] report
+Pages: {hand_written: [docs/source/workflow.rst@81753c74c8a1ec6f2727b4f564ae13a37b8d9080, docs/source/workflow.rst@31edb2e4e156a9a2c8da4b53a7729262da9bf003], generated_skipped: [], blocked: []}
+Journeys: {reused: [], written: [old-opus J1-J2, old-codex J1-J10, cur-opus J1-J7, cur-codex J1-J10], stale: [], unrun: [reader-install-line for old-opus, old-codex and cur-codex]}
+Findings: {reported: [GS-OLD-1, GS-OLD-2, GS-CUR-1, GS-CUR-2, GS-CUR-3, GS-CUR-4, GS-CUR-5], confirmed: []}
+Untested: [own-site YAML, checkpoint continuation, multi-site runs, climate scenarios, migration run beyond loading, linked pages, code-text checks]
+Decisions_needed: [does a blocked prerequisite with a quoted reason count as finding a #2179 item, water-balance tolerance and residual, suews convert loadability for out-of-range legacy porosity]
+Next: [software maintainer decides the three questions; draft revised #2167 and #2161 texts only after that]
+```
+
 
 Run with `python water_balance.py result.json` in a fresh environment with SuPy installed from the revision under test.
 

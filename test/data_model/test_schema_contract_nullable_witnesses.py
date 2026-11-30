@@ -21,6 +21,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import copy
 from dataclasses import dataclass
+from functools import cache
 from importlib import import_module
 import json
 from pathlib import Path
@@ -32,6 +33,7 @@ from pydantic import ValidationError
 import pytest
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.type import resolve_stebbs_shared_temp_fields
 
 _DATA_MODEL_DIR = Path(__file__).resolve().parent
 if str(_DATA_MODEL_DIR) not in sys.path:
@@ -97,6 +99,7 @@ CAPACITANCE_ONLY = {
         2,
     ),
 }
+
 
 Mutator = Callable[[dict[str, Any]], None]
 
@@ -287,6 +290,16 @@ def _initial_temperature(key: str) -> list[Case]:
     return cases
 
 
+@cache
+def _shared_temperatures(storage_heat: int) -> frozenset[str]:
+    """Return the STEBBS temperatures *storage_heat* reads with STEBBS off."""
+    data = build_anchor_dict(BASE)
+    _stebbs(enabled=False)(data)
+    data["model"]["physics"]["storage_heat"] = {"value": storage_heat}
+    physics = SUEWSConfig.from_dict(data).model.physics
+    return resolve_stebbs_shared_temp_fields(physics)
+
+
 def _stebbs_cases(key: str, section: str) -> list[Case]:
     _, field = key.split(".")
     path = ("sites", 0, "properties", section, field)
@@ -302,6 +315,21 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
         ),
         Case(key, "STEBBS off, OHM", BASE, _stebbs(enabled=False), path, False),
     ]
+    for label, storage_heat in (("EHC", 5), ("DyOHM", 6)):
+        if field in _shared_temperatures(storage_heat):
+            cases.append(
+                Case(
+                    key,
+                    f"STEBBS off, {label} reads the shared temperature",
+                    BASE,
+                    _chain(
+                        _stebbs(enabled=False),
+                        _physics(storage_heat={"value": storage_heat}),
+                    ),
+                    path,
+                    True,
+                )
+            )
     if capacitance:
         cases.append(
             Case(

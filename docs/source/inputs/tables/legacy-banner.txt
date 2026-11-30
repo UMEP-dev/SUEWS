@@ -1,0 +1,19 @@
+.. This fragment is included by the legacy table pages under inputs/tables/.
+.. It uses a .txt suffix so Sphinx does not build it as a page of its own.
+.. Keep every target location-independent (:ref: labels or absolute :doc: paths),
+.. because the including pages sit at different directory depths.
+
+.. warning::
+
+   **Legacy input format.** This page is part of the reference for the table-based input files
+   (``RunControl.nml`` and the ``SUEWS_*.txt`` tables) that SUEWS used before
+   YAML configuration. The format is deprecated: ``suews run RunControl.nml``
+   still runs, but prints a deprecation warning.
+
+   - For new sites, use the :ref:`YAML configuration format <yaml_input>`;
+     every parameter is documented in the generated
+     :doc:`YAML configuration reference </inputs/yaml/config-reference/index>`.
+   - To migrate an existing table set, run
+     ``suews convert -i RunControl.nml -o config.yml``; see the
+     :ref:`transition guide <transition_guide>` and the
+     :ref:`converter reference <input_converter>`.

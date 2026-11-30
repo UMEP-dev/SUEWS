@@ -4,6 +4,8 @@
 CBL input files
 ---------------
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 Main references for this part of the model: :cite:t:`O15` and :cite:t:`CG01`.
 
 If CBL slab model is used (:option:`CBLUse = 1 <CBLUse>` in :ref:`RunControl.nml <RunControl>`) the following files are needed.

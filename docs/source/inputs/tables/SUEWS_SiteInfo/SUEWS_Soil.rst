@@ -7,6 +7,8 @@
 SUEWS_Soil.txt
 ~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 SUEWS_Soil.txt specifies the characteristics of the sub-surface soil below each of the non-water surface types (Paved, Bldgs, EveTr, DecTr, Grass, BSoil).
 The model does not have a soil store below the water surfaces.
 Note that these sub-surface soil stores are different to the bare soil/unmamnaged surface cover type.

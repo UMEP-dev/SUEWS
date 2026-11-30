@@ -5,6 +5,9 @@
 
 SUEWS_AnthropogenicEmission.txt
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. note::
 
     .. versionchanged:: v2019a

@@ -5,6 +5,15 @@
 Meteorological Input File
 -------------------------
 
+.. note::
+
+   This page is part of the reference for the legacy table-based input files.
+   Meteorological forcing files are still used by YAML configurations: see
+   :ref:`met_forcing` for the current forcing-file requirements and how a YAML
+   configuration points to them. The ``RunControl.nml`` options and
+   ``SUEWS_SiteSelect.txt`` checks mentioned below apply only to legacy table
+   runs; to migrate those, see the :ref:`transition guide <transition_guide>`.
+
 SUEWS is designed to run using commonly measured meteorological variables (e.g. incoming solar radiation, air temperature, relative humidity, pressure, wind speed, etc.).
 
 When preparing this input file, please note the following:

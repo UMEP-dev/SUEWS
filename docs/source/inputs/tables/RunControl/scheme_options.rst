@@ -7,6 +7,8 @@
 Scheme options
 ~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: CBLUse
 
 	:Requirement:

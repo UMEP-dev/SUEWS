@@ -7,6 +7,8 @@
 SUEWS_Irrigation.txt
 ~~~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 External water use may be used for a wide range of reasons (e.g. cleaning roads, irrigating plants, fountains, washing cars).
 
 SUEWS has two options for External Water use (if non-zero):

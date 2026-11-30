@@ -184,6 +184,12 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "debt_opt_stebbs_props"
+    contract: "C-VALID"
+    issue: 2309
+    classification: "defect"
+  - selector:
+      ledger: "S"
       group: "debt_opt_surface_thresholds"
     contract: "C-VALID"
     issue: 2309

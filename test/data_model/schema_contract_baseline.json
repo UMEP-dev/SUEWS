@@ -112,10 +112,14 @@
       "reason": "STEBBS building-archetype parameter consumed only when STEBBS is enabled (capacitance-dependent outer-layer and heat-capacity-fraction fields only under capacitance 1 or 2, which gen_building alone reads). The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted while STEBBS is off (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_stebbs_props_gated": {
-      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except the shared temperatures EHC and DyOHM read with STEBBS off (_EHC_IMPLICIT_STEBBS_TEMP_FIELDS, _DYOHM_STEBBS_TEMP_FIELDS), which stay guarded under those methods. The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "StebbsProperties parameter consumed only when STEBBS is enabled, except temperature_air_indoor_initial and temperature_air_month_mean_diffmax, which EHC's implicit boundaries also read with STEBBS off and which stay guarded under EHC. The active-STEBBS strict revalidation in SUEWSConfig rejects an explicit null where consumed, and null is accepted otherwise (gh#2363, gh#2309; witness: test_scheme_gated_stebbs.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_unread_at_position": {
       "reason": "Field the kernel never reads at this position, so null is accepted under every scheme: snow ohm_threshold_* (the engine bridge's apply_snow_ohm_overrides never requires them; snow storage heat reads only the winter_wet coefficients), ohm_threshold_wet_dry on paved, buildings and water (OHM_coef_surface reads it only on soil-wetness surfaces), and the water surface's snowpack_limit (neither the snow scheme nor the bridge reads it) (gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
+    },
+    "debt_opt_stebbs_props": {
+      "owner_issue": "#2309",
+      "reason": "STEBBS temperature read with STEBBS off where SUEWSConfig does not guard it: the engine bridge seeds deep_soil_temperature from temperature_air_annual_mean, and suews_update_tsurf_dyohm reads it for the diagnostic surface temperatures under every storage heat method except 8, but an explicit null is rejected only under active STEBBS, EHC or DyOHM, so under OHM it silently keeps the engine's initial value."
     }
   },
   "status_no_default": {
@@ -214,8 +218,8 @@
   "optional_ref_with_default": {
     "summary_counts": {
       "documented_conditional": 3,
-      "legitimately_optional_nullable": 193,
-      "unclassified_debt": 31,
+      "legitimately_optional_nullable": 192,
+      "unclassified_debt": 32,
       "total": 227
     },
     "documented_conditional": {
@@ -391,7 +395,6 @@
       "StebbsProperties.specific_heat_capacity_hot_water_vessel_wall": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water": "nullable_stebbs_props_gated",
       "StebbsProperties.surface_area_hot_water_tank": "nullable_stebbs_props_gated",
-      "StebbsProperties.temperature_air_annual_mean": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_indoor_initial": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_month_mean_diffmax": "nullable_stebbs_props_gated",
       "StebbsProperties.temperature_air_outdoor_initial": "nullable_stebbs_props_gated",
@@ -443,6 +446,7 @@
       "NonVegetatedSurfaceProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
       "NonVegetatedSurfaceProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
       "PavedProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
+      "StebbsProperties.temperature_air_annual_mean": "debt_opt_stebbs_props",
       "SurfaceProperties.ohm_threshold_summer_winter": "debt_opt_surface_thresholds",
       "SurfaceProperties.ohm_threshold_wet_dry": "debt_opt_surface_thresholds",
       "VegetatedSurfaceProperties.alpha_enh_bioco2": "debt_opt_bioco2_enh",

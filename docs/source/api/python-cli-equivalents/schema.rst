@@ -14,57 +14,57 @@ CLI Commands
     suews validate config.yml
     suews schema migrate old_config.yml
 
+``suews schema migrate`` leaves its input unchanged and writes
+``old_config.migrated.yml`` beside it (or into ``--output-dir``). For the
+full option lists, run ``suews schema --help`` or see the generated
+:ref:`api_command_line` reference; the schema commands are described in
+:doc:`/contributing/schema/schema_cli`.
+
 Python Equivalent (Schema Export)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    from supy.data_model.configuration.publisher import generate_json_schema, save_schema
     import json
     from pathlib import Path
 
-    # Generate current schema
+    from supy.data_model.configuration.publisher import generate_json_schema, save_schema
+
+    # Generate the current schema as a dict
     schema = generate_json_schema()
 
     # Save as JSON
-    with open("schema.json", "w") as f:
+    with open("schema.json", "w", encoding="utf-8") as f:
         json.dump(schema, f, indent=2)
 
-    # Or use the built-in save function
-    save_schema(schema, Path("suews_schema.json"))
+    # Or let save_schema generate and write it in one step
+    save_schema(Path("suews_schema.json"))
 
     print("Schema exported successfully!")
 
 Python Equivalent (Schema Validation)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Validate a configuration through the data model with
+:func:`supy.validate_config`, the validator behind ``suews validate`` (see
+:doc:`/api/python-cli-equivalents/validation`). Loading it with
+``SUEWSConfig.from_yaml`` alone checks only the data model:
+
 .. code-block:: python
 
-    import yaml
-    import jsonschema
-    from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.data_model.core.config import SUEWSConfig
+    import supy
+    from supy.data_model import SUEWSConfig
 
-    # Load configuration
-    with open("config.yml", "r") as f:
-        config = yaml.safe_load(f)
+    # Data-model check only: raises an exception if the file does not load
+    config = SUEWSConfig.from_yaml("config.yml")
 
-    # Generate schema and validate
-    schema = generate_json_schema()
-
-    try:
-        # JSON Schema validation
-        jsonschema.validate(config, schema)
-
-        # Pydantic model validation (additional checks)
-        suews_config = SUEWSConfig(**config)
-
+    # Full validation report, in memory
+    report = supy.validate_config("config.yml")
+    if report.is_valid:
         print("Configuration is valid!")
-
-    except jsonschema.ValidationError as e:
-        print(f"Schema validation error: {e.message}")
-    except Exception as e:
-        print(f"Model validation error: {e}")
+    else:
+        for error in report.errors:
+            print(f"[{error.code}] {error.yaml_path}: {error.message}")
 
 Python Equivalent (Schema Migration)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -76,17 +76,16 @@ Python Equivalent (Schema Migration)
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 
     # Load old configuration
-    with open("old_config.yml", "r") as f:
+    with open("old_config.yml", "r", encoding="utf-8") as f:
         old_config = yaml.safe_load(f)
 
-    # Migrate to current version
     migrator = SchemaMigrator()
 
-    # Auto-detect current version
+    # Detect the schema version recorded in the file
     current_version = migrator.auto_detect_version(old_config)
     print(f"Detected version: {current_version}")
 
-    # Migrate to target version
+    # Migrate to the current schema version
     migrated_config = migrator.migrate(
         old_config,
         from_version=current_version,
@@ -94,32 +93,30 @@ Python Equivalent (Schema Migration)
     )
 
     # Save migrated configuration
-    with open("migrated_config.yml", "w") as f:
+    with open("migrated_config.yml", "w", encoding="utf-8") as f:
         yaml.dump(migrated_config, f, default_flow_style=False, sort_keys=False)
 
-    print(f"Migration completed: {current_version} → {CURRENT_SCHEMA_VERSION}")
+    print(f"Migration completed: {current_version} -> {CURRENT_SCHEMA_VERSION}")
 
 Batch Operations
 ~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    import yaml
     from pathlib import Path
-    from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.cmd.validate_config import validate_single_file
+
+    import supy
 
     # Process multiple configuration files
     config_dir = Path("configurations")
-    schema = generate_json_schema()
 
     results = []
-    for config_file in config_dir.glob("*.yml"):
-        is_valid, errors = validate_single_file(config_file, schema, show_details=False)
+    for config_file in sorted(config_dir.glob("*.yml")):
+        report = supy.validate_config(config_file)
         results.append({
             "file": config_file.name,
-            "valid": is_valid,
-            "error_count": len(errors)
+            "valid": report.is_valid,
+            "error_count": len(report.errors)
         })
 
     # Summary report
@@ -129,5 +126,5 @@ Batch Operations
     print(f"Validation Summary: {valid_count}/{total_count} files valid")
 
     for result in results:
-        status = "✓" if result["valid"] else "✗"
+        status = "[OK]" if result["valid"] else "[X]"
         print(f"  {status} {result['file']}")

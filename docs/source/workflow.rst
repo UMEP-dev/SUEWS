@@ -226,7 +226,7 @@ Now that you understand how SUEWS works, let's configure it for your specific re
 Understanding YAML Configuration
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format. The abbreviated excerpt below illustrates the layout (use ``suews init`` in the next section to generate a complete starter file):
+Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format. The abbreviated excerpt below illustrates the layout (use ``suews init`` in the next section to generate a complete starter file). Physics options accept an integer code or a readable form; the codes and names are listed in the generated :doc:`/inputs/yaml/index` reference:
 
 .. code-block:: yaml
 
@@ -241,9 +241,9 @@ Modern SUEWS uses YAML configuration files that organise all model parameters in
        end_time: "2015-12-31"
      physics:
        net_radiation:
-         value: 3  # NARP method
+         value: 3  # NARP, longwave down modelled from air temperature and humidity
        storage_heat:
-         value: 1  # OHM method
+         value: 1  # OHM, without anthropogenic heat
 
    sites:
      - name: MyUrbanSite
@@ -302,11 +302,11 @@ Before running simulations, scaffold a starter case (or bring your own YAML conf
 
 For any configuration ``<name>.yml``, ``suews validate`` writes ``updated_<name>.yml``, ``report_<name>.txt``, and ``report_<name>.json`` beside the input file. By default, the validator writes recognised parameter-name updates and may add ``null`` placeholders for missing critical parameters (omitted optional fields are not padded). It reports missing values and physics option conflicts for your attention; the output is not necessarily ready to run.
 
-The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
+The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. By default the check includes the forcing file named in the configuration, so a missing forcing file is reported as an error. To check without writing any files, add ``--dry-run``. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
 
 Scientific changes, such as initial temperatures and small surface-fraction corrections, are only suggested in the report, not written to the YAML. Use ``--science-fixes apply`` to write these changes, or ``--science-fixes off`` to suppress scientific suggestions while retaining validation checks.
 
-For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`.
+For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator (see :doc:`/api/python-cli-equivalents`).
 
 Setup Your Site Tutorial
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -341,10 +341,11 @@ Once you have a YAML configuration file (for example, ``my_case/sample_config.ym
    # Access results as a DataFrame
    print(output.df.head())
 
-   # Save outputs
+   # Save outputs; for the starter case this also writes the typed restart
+   # artefact output_directory/KCL_SUEWS_checkpoint.json ("KCL" is the site name)
    sim.save("output_directory/")
 
-   # Save the typed restart artefact explicitly
+   # Or save the checkpoint explicitly to a path of your choice
    checkpoint_path = output.checkpoint.to_file(
        "output_directory/KCL_SUEWS_checkpoint.json"
    )
@@ -446,15 +447,28 @@ The template below illustrates parallel execution across multiple site configura
 
 .. code-block:: python
 
-   from supy import SUEWSSimulation
+   from pathlib import Path
    from multiprocessing import Pool
+
    import pandas as pd
+   from supy import SUEWSSimulation
 
    def run_site(config_file):
-       """Run SUEWS for a single site configuration"""
+       """Run SUEWS for a single site configuration.
+
+       A SUEWSOutput object cannot be sent back from a worker process, so
+       return plain data and write the checkpoint to a file instead.
+       """
        sim = SUEWSSimulation(config_file)
        output = sim.run()
-       return config_file, output
+       # One grid per simulation; otherwise apply .xs(grid_id, level="grid") to the result.
+       t2 = output.get_variable('T2', group='SUEWS')
+       dt = t2.index.get_level_values("datetime")
+       monthly_t2 = t2.iloc[:, 0].groupby(dt.month).mean()
+       checkpoint_file = output.checkpoint.to_file(
+           Path(config_file).with_suffix(".checkpoint.json")
+       )
+       return config_file, monthly_t2, checkpoint_file
 
    # Placeholder paths: supply your own site configuration YAML files
    site_configs = [
@@ -463,24 +477,19 @@ The template below illustrates parallel execution across multiple site configura
        "config_birmingham.yml"
    ]
 
-   # Parallel execution across all sites
-   with Pool() as pool:
-       results = pool.map(run_site, site_configs)
+   # The guard is required where multiprocessing starts workers by
+   # spawning a new interpreter (Windows and macOS)
+   if __name__ == "__main__":
+       # Parallel execution across all sites
+       with Pool() as pool:
+           results = pool.map(run_site, site_configs)
 
-   # Note: Each result tuple contains a SUEWSOutput object. Its checkpoint
-   # can be saved or passed to SUEWSSimulation.from_checkpoint(...) later.
+       # Each checkpoint file can be passed to SUEWSSimulation.from_checkpoint(...) later
+       monthly_temps = {name: monthly_t2 for name, monthly_t2, _ in results}
+       checkpoints = {name: checkpoint_file for name, _, checkpoint_file in results}
 
-   monthly_temps = {}
-   checkpoints = {}
-   for name, output in results:
-       # One grid per simulation; otherwise apply .xs(grid_id, level="grid") to each result.
-       t2 = output.get_variable('T2', group='SUEWS')
-       dt = t2.index.get_level_values("datetime")
-       monthly_temps[name] = t2.iloc[:, 0].groupby(dt.month).mean()
-       checkpoints[name] = output.checkpoint
-
-   temp_comparison = pd.DataFrame(monthly_temps)
-   temp_comparison.plot(kind='bar', title='Monthly Temperature Comparison')
+       temp_comparison = pd.DataFrame(monthly_temps)
+       temp_comparison.plot(kind='bar', title='Monthly Temperature Comparison')
 
 Climate Change Impact Studies
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -544,6 +553,8 @@ Model Coupling and Integration
 SuPy enables integration with other atmospheric and urban models:
 
 .. code-block:: python
+
+   import pandas as pd
 
    # Example: Prepare SUEWS output for WRF coupling
    def prepare_wrf_coupling(sim, grid_config):
@@ -610,6 +621,8 @@ Advanced Analysis Patterns
 **Energy Balance Analysis:**
 
 .. code-block:: python
+
+   import pandas as pd
 
    def analyse_energy_balance(sim):
        """Comprehensive energy balance analysis
@@ -706,7 +719,7 @@ Getting Support and Community
 
 - **GitHub Repository**: `SUEWS on GitHub <https://github.com/UMEP-dev/SUEWS>`__ for issues and contributions
 - **Community**: `Join the SUEWS community <https://community.suews.io>`__ for discussions
-- **Documentation**: :doc:`Complete API reference <inputs/yaml/index>` and parameter guides
+- **Documentation**: :doc:`YAML configuration reference </inputs/yaml/index>` and :doc:`Python API reference </api/simulation>`
 
 **Essential Reading:**
 
@@ -724,4 +737,4 @@ See :ref:`Recent Publications <Recent_publications>` for the latest research usi
 
 **Training and Workshops:**
 
-The SUEWS community regularly organises training workshops and webinars. Check the mailing list for announcements of upcoming events.
+The SUEWS community regularly organises training workshops and webinars. Check the `SUEWS community forum <https://community.suews.io>`__ for announcements of upcoming events.

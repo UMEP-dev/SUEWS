@@ -532,10 +532,11 @@ jobs:
           echo "[OK] lowest_direct_deps succeeded"
 
   # Nightly and on demand: Python line and branch coverage of supy and
-  # suews_mcp over the whole suite except the qgis tests, on the Linux cp312
-  # wheel this call built, installed as the wheel lanes install it, with the
+  # suews_mcp over the whole suite except the qgis tests and the exhaustive
+  # validator mutation sweep (see the step below), on the Linux cp312 wheel
+  # this call built, installed as the wheel lanes install it, with the
   # configuration in pyproject.toml ([tool.coverage.*]) so `pytest --cov`
-  # gives the same numbers locally. The test requirements are the wheel lanes'
+  # with the same test selection gives the same numbers locally. The test requirements are the wheel lanes'
   # exact pins plus pytest-cov and coverage, pinned the same way. It records
   # and never gates: continue-on-error keeps a failing test, an install
   # failure or the timeout from turning the calling run red, and it feeds
@@ -587,11 +588,18 @@ jobs:
       # The step timeout sits under the job timeout so a slow night fails
       # this step (which continue-on-error absorbs) rather than cancelling
       # the job, and the summary and upload steps below still run.
+      # The exhaustive validator mutation sweep is left out: it reads 37 to
+      # 64 CPU-s per case on the nightly unit lane, which already runs it.
+      # In the nightly of 30 November 2026 this step timed out at 80 minutes
+      # with sweep cells still running at the 300-second faulthandler dump
+      # and three workers ended; leaving the sweep out is a mitigation whose
+      # effect on the step's duration is not yet measured.
       - name: Run the suite under coverage
         timeout-minutes: 80
         shell: bash
         run: >-
           python -m pytest test -m "not qgis"
+          --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix
           -n 4 --dist worksteal -q --tb=short -p no:cacheprovider
           --cov
           --cov-report=json:coverage/coverage.json

@@ -215,14 +215,18 @@ Important Requirements
 **Temporal Aspects**
 
 - **Continuous data**: No gaps allowed - missing periods must be gap-filled
-- **Timestamps**: Label the **end** of each forcing interval; they are not
-  instantaneous sampling times. For hourly data at 13:00, the interval
+- **Timestamps**: Label the **end** of each forcing interval. For hourly
+  data at 13:00, the interval
   covers 12:00--13:00. See :ref:`timestamp_convention` for the full rule,
   how it sets the run period, and how to convert forcing stamped at the
   start of each interval
 
-- **Weather, radiation, and energy fluxes**: Values are means over the
-  interval ending at the timestamp
+- **Radiation and energy fluxes**: Values are means over the interval ending
+  at the timestamp
+- **Weather (wind speed, relative humidity, air temperature, pressure)**:
+  Values are read as instantaneous values at the timestamp; when forcing is
+  coarser than the model timestep they are interpolated linearly between
+  timestamps
 - **Rainfall and external water use**: Values are totals accumulated over that
   interval
 - **State inputs**: LAI, snow cover, and soil moisture apply at the interval

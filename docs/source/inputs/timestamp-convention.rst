@@ -25,8 +25,10 @@ interval ``(t - dt, t]``: its start is not included, its end is. For example:
   ``2 January 00:00``;
 - daily output for 1 January is labelled ``2 January 00:00``.
 
-Forcing follows the same rule: values are means or totals over the interval
-ending at the timestamp, and state inputs (LAI, snow cover, soil moisture)
+Forcing follows the same rule: fluxes are means or totals over the interval
+ending at the timestamp, weather variables (wind speed, relative humidity,
+air temperature, pressure) are instantaneous values at the timestamp, and
+state inputs (LAI, snow cover, soil moisture)
 apply at the interval end. When forcing is supplied at a coarser resolution
 than the model timestep, totals (rainfall and external water use) are split
 evenly over the model timesteps inside their own interval: an hourly total

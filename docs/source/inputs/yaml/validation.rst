@@ -81,11 +81,11 @@ Basic Usage
 
 A dry run takes exactly one file and leaves the forcing checks out unless
 ``--forcing on`` is given, so its verdict is at most ``config_runnable``.
-A dry run also does not rename outdated parameter names: it reports them as
-errors, whereas ``suews validate`` without ``--dry-run`` and
-:func:`~supy.validate_config` rename them. Update an older file with
-``suews validate`` or ``suews schema migrate`` before checking it with
-``--dry-run``. A
+A dry run also does not apply the parameter renames listed under
+**APPLIED UPDATES**: an outdated parameter name is reported as an error,
+whereas ``suews validate`` without ``--dry-run`` renames it and writes the
+result to the updated YAML. Run ``suews validate`` once without
+``--dry-run`` on an older file and check the updated YAML instead. A
 run that writes files checks the forcing data by default (``--forcing on``);
 pass ``--forcing off`` to skip it.
 

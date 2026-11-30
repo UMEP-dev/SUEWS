@@ -314,7 +314,8 @@ onset on ``gdd_base`` and ``sdd_base``:
   ``0.0`` (matching the updated sample configuration).
 - **Ignored legacy compatibility fields**: ``gdd_full``, ``sdd_full``, and
   ``lai_type`` remain accepted for compatibility prior to removal, but are
-  ignored by the model kernel.
+  ignored by the model kernel. Validation still requires ``gdd_full`` and
+  ``sdd_full`` for active vegetation when LAI is modelled.
 
 ``suews schema migrate`` preserves existing user values unchanged and logs an
 advisory for sites using modelled LAI:

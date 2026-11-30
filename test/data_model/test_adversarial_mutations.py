@@ -1436,6 +1436,13 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         # Land-cover initial tsfc consumed outside EHC (#2309)
         ("sites[0].initial_states.paved.tsfc", ("bare_null",)),
+        # Metabolic heat consumed by QF_metab under emissions=2 (#2309, #2363)
+        (
+            "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
+            ("omit",),
+        ),
+        # irrigation_fraction consumed under modelled water use (#2309, #2363)
+        ("sites[0].properties.land_cover.grass.irrigation_fraction", ("bare_null",)),
         # Land-cover OHM coefficients read by grid OHM (#2309)
         ("sites[0].properties.land_cover.paved.ohm_coef.summer_dry.a1", ("omit",)),
     ),

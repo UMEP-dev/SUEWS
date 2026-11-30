@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
 import math
@@ -706,6 +707,12 @@ _LAMBDA_C_ACTIVE_CONTEXT: ContextVar[bool | None] = ContextVar(
 _RSL_METHOD_CONTEXT: ContextVar[int | None] = ContextVar(
     "_RSL_METHOD_CONTEXT", default=None
 )
+# Resolved ``storage_heat`` code while ``SUEWSConfig.to_df_state`` exports the
+# sites, so land-cover ``thermal_layers`` know which layers the kernel reads.
+# None (standalone export or unresolved selector) keeps the export strict.
+_STORAGE_HEAT_CODE_CONTEXT: ContextVar[int | None] = ContextVar(
+    "_STORAGE_HEAT_CODE_CONTEXT", default=None
+)
 
 _EHC_IMPLICIT_STEBBS_TEMP_FIELDS: frozenset[str] = frozenset(
     {
@@ -893,6 +900,39 @@ def is_roughness_in_active(mom_code: int | None, rsl_code: int | None) -> bool:
     if mom_code is None or rsl_code is None:
         return True
     return mom_code == 1 or rsl_code != 1
+
+
+def surface_thermal_layer_contract(
+    sh_code: int | None, surface_type: str
+) -> tuple[bool, bool]:
+    """Return ``(require_all, check_supplied_k_cp)`` for a land-cover surface.
+
+    ``require_all``: every ``thermal_layers`` field is read under *sh_code*
+    (EHC, DyOHM, STEBBS outside ``bldgs``, DyOHM-building on ``bldgs``, or an
+    unresolved selector). ``check_supplied_k_cp``: the supplied ``k`` and
+    ``rho_cp`` are still read (the first-layer diagnostic outside those
+    schemes). Both are False where the scheme reads no material layer for
+    *surface_type* (STEBBS on ``bldgs``, DyOHM-building outside ``bldgs``).
+    """
+    if sh_code is None or sh_code in {5, 6}:
+        return (True, True)
+    # STEBBS (7) reads every layer outside bldgs and none on bldgs;
+    # DyOHM-building (8) the reverse.
+    is_bldgs = surface_type == "bldgs"
+    reads_layers = {7: not is_bldgs, 8: is_bldgs}.get(sh_code)
+    if reads_layers is None:
+        return (False, True)
+    return (True, True) if reads_layers else (False, False)
+
+
+@contextmanager
+def storage_heat_code_context(sh_code: int | None) -> Generator[None, None, None]:
+    """Expose the resolved ``storage_heat`` code to land-cover ``thermal_layers``."""
+    token = _STORAGE_HEAT_CODE_CONTEXT.set(sh_code)
+    try:
+        yield
+    finally:
+        _STORAGE_HEAT_CODE_CONTEXT.reset(token)
 
 
 def is_lambda_c_active(sh_code: int | None) -> bool:

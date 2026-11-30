@@ -118,6 +118,8 @@ from .type import (
     resolve_ehc_coupling_code,
     resolve_emissions_code,
     resolve_net_radiation_code,
+    storage_heat_code_context,
+    surface_thermal_layer_contract,
     resolve_roughness_mom_code,
     resolve_rsl_code,
     resolve_snow_use_code,
@@ -3740,18 +3742,7 @@ class SUEWSConfig(DataModelBase):
         sh_code: int | None, surface_type: str
     ) -> tuple[bool, bool]:
         """Return ``(require_all, check_supplied_k_cp)`` for *surface_type* under *sh_code*."""
-        if (
-            sh_code is None
-            or sh_code in (5, 6)
-            or (sh_code == 7 and surface_type != "bldgs")
-            or (sh_code == 8 and surface_type == "bldgs")
-        ):
-            return (True, True)
-        if (sh_code == 7 and surface_type == "bldgs") or (
-            sh_code == 8 and surface_type != "bldgs"
-        ):
-            return (False, False)
-        return (False, True)
+        return surface_thermal_layer_contract(sh_code, surface_type)
 
     def _check_thermal_layers(
         self,
@@ -9147,10 +9138,13 @@ class SUEWSConfig(DataModelBase):
             stebbs_code is None or stebbs_code != 0
         ) and setpoint_raw in (SetpointMethod.SCHEDULED, SetpointMethod.SCHEDULED.value)
         try:
-            with type(self)._scheme_validation_context(
-                **type(self)._resolve_scheme_context_kwargs(
-                    self, stebbs_setpoint_profile_active=setpoint_profile_active
-                )
+            with (
+                storage_heat_code_context(resolve_storage_heat_code(phys)),
+                type(self)._scheme_validation_context(
+                    **type(self)._resolve_scheme_context_kwargs(
+                        self, stebbs_setpoint_profile_active=setpoint_profile_active
+                    )
+                ),
             ):
                 grid_ids = []
                 site_col_dicts = []
@@ -9291,10 +9285,15 @@ class SUEWSConfig(DataModelBase):
             SetpointMethod.SCHEDULED,
             SetpointMethod.SCHEDULED.value,
         )
-        with cls._scheme_validation_context(
-            **cls._resolve_scheme_context_kwargs(
-                config, stebbs_setpoint_profile_active=stebbs_setpoint_active
-            )
+        # The land-cover thermal_layers read back a NaN as null only for the
+        # fields the resolved storage_heat leaves unread, as the export wrote it.
+        with (
+            storage_heat_code_context(resolve_storage_heat_code(model.physics)),
+            cls._scheme_validation_context(
+                **cls._resolve_scheme_context_kwargs(
+                    config, stebbs_setpoint_profile_active=stebbs_setpoint_active
+                )
+            ),
         ):
             # Create list of sites
             sites = []

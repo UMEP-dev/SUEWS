@@ -25,7 +25,7 @@ Part I: Your First Simulation (Interactive Tutorial)
 The best way to understand SUEWS is to run it immediately. Follow this interactive tutorial to get hands-on experience.
 
 Installation and Setup
-^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~
 
 **Install SuPy:**
 
@@ -48,7 +48,7 @@ Installation and Setup
    print("[OK] SUEWS is ready to use!")
 
 Quick Start: Sample Data Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Step 1: Load sample data and run your first simulation**
 
@@ -142,7 +142,7 @@ Quick Start: Sample Data Tutorial
     plt.show()
 
 Understanding Your Results
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The simulation produces comprehensive urban climate data:
 
@@ -224,7 +224,7 @@ Part II: Configure SUEWS for Your Site
 Now that you understand how SUEWS works, let's configure it for your specific research site.
 
 Understanding YAML Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format. The abbreviated excerpt below illustrates the layout (use ``suews init`` in the next section to generate a complete starter file). Physics options accept an integer code or a readable form; the codes and names are listed in the generated :doc:`/inputs/yaml/index` reference:
 
@@ -283,7 +283,7 @@ Modern SUEWS uses YAML configuration files that organise all model parameters in
                value: 0.04
 
 Validate Your Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Before running simulations, scaffold a starter case (or bring your own YAML configuration), validate it, and review any issues:
 
@@ -309,7 +309,7 @@ Scientific changes, such as initial temperatures and small surface-fraction corr
 For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator (see :doc:`/api/python-cli-equivalents`).
 
 Setup Your Site Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 For detailed guidance on configuring SUEWS for your specific site:
 
@@ -323,7 +323,7 @@ This comprehensive notebook covers:
 - Common configuration challenges
 
 Using Your Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 Once you have a YAML configuration file (for example, ``my_case/sample_config.yml`` created by ``suews init my_case`` above, or your own site configuration), load and run it with :class:`~supy.SUEWSSimulation`:
 
@@ -410,7 +410,7 @@ carry this run-provenance record; use ``sim.save()`` when it is required.
 For detailed examples, see :doc:`/sub-tutorials/suews-simulation-tutorial`.
 
 Data Requirements and Quality
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Essential Data for Your Site:**
 
@@ -439,7 +439,7 @@ Part III: Advanced Applications and Research
 SuPy enables sophisticated urban climate research through powerful analysis capabilities and model coupling options.
 
 Multi-Site and Comparative Studies
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Parallel Processing for Multiple Sites:**
 
@@ -492,7 +492,7 @@ The template below illustrates parallel execution across multiple site configura
        temp_comparison.plot(kind='bar', title='Monthly Temperature Comparison')
 
 Climate Change Impact Studies
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Scenario-Based Analysis:**
 
@@ -548,7 +548,7 @@ The template below compares climate scenarios; supply your own scenario YAML fil
 **Complete Tutorial**: :doc:`Impact Studies </auto_examples/tutorial_04_impact_studies>`
 
 Model Coupling and Integration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 SuPy enables integration with other atmospheric and urban models:
 
@@ -585,7 +585,7 @@ SuPy enables integration with other atmospheric and urban models:
 **Complete Tutorial**: :doc:`External Model Integration </auto_examples/tutorial_06_external_coupling>`
 
 Advanced Analysis Patterns
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Urban Heat Island Analysis:**
 
@@ -677,7 +677,7 @@ The modern SuPy interface offers significant advantages over legacy formats:
 - **Future development**: All new features use the SuPy interface
 
 Migration Process
-^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~
 
 **Automated Conversion:**
 

@@ -23,7 +23,7 @@ checkpoint object for restart workflows:
    df_state_init = sim.state_init        # Input: initial states
    df_forcing = sim.forcing.df           # Input: forcing data
    df_output = output.df                 # Output: simulation results
-   df_state_final = output.state_final   # Legacy/developer final states
+   df_state_final = output.state_final   # Legacy compatibility state view
    checkpoint = output.checkpoint        # Preferred restart artefact
 
 **Input DataFrames:**
@@ -34,7 +34,7 @@ checkpoint object for restart workflows:
 **Output and restart objects:**
 
 - ``df_output`` (``output.df``): Model output results for scientific analysis
-- ``df_state_final`` (``output.state_final``, also :attr:`~supy.SUEWSSimulation.state_final`): Legacy/developer final states for compatibility and inspection
+- ``df_state_final`` (``output.state_final``, also :attr:`~supy.SUEWSSimulation.state_final`): Legacy compatibility view (repeats the initial states; see below)
 - ``SUEWSCheckpoint`` (``output.checkpoint``): Typed runtime state for continuation runs
 
 The deprecated ``sim.results`` property returns the same DataFrame as
@@ -160,13 +160,15 @@ output frequency set in ``model.control.output``.
 
 .. _df_state_final:
 
-``df_state_final``: model final states
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``df_state_final``: legacy state view
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``df_state_final`` has the same structure as ``df_state_init``: one row per
-grid, indexed by ``grid``, holding the model states at the end of the run. It
-carries one extra column, ``version``, recording the SuPy version that wrote
-it.
+grid, indexed by ``grid``, plus one extra column, ``version``, recording the
+SuPy version that wrote it. It is kept only as a compatibility view: it
+repeats the initial states passed to the run and does not contain the model
+state reached at the end of the run. That end-of-run state is carried by the
+``SUEWSCheckpoint`` (``output.checkpoint``) described below.
 
 .. code-block:: python
 
@@ -176,8 +178,8 @@ it.
    grid                                        ...
    1         15.0  15.0              2.7  2.7  ...  40.0    1.9   14.2  2026.11.29.dev14
 
-This structure is retained for compatibility and developer inspection of
-flattened state variables in DataFrame form.
+This structure is retained for compatibility with code written for the
+DataFrame interface.
 
 The meanings of state variables in ``df_state_final`` are the same as in ``df_state_init``,
 documented in :doc:`/data-structures/df_state`.

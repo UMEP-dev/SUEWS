@@ -14,8 +14,10 @@ CLI Commands
     suews validate config.yml
     suews schema migrate old_config.yml
 
-``suews schema migrate`` leaves its input unchanged and writes
-``old_config.migrated.yml`` beside it (or into ``--output-dir``). For the
+``suews schema migrate`` writes the migrated copy as ``old_config.migrated.yml``
+beside the input, or as ``old_config.yml`` inside ``--output-dir`` (use a
+directory other than the input's, or the input is overwritten). A file already
+at the current schema version with nothing to change is skipped. For the
 full option lists, run ``suews schema --help`` or see the generated
 :ref:`api_command_line` reference; the schema commands are described in
 :doc:`/contributing/schema/schema_cli`.

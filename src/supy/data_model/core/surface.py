@@ -304,8 +304,8 @@ class ThermalLayers(DataModelBase):
                 return None
             unread_fields = _ALL_THERMAL_LAYER_FIELDS if facet_unread else frozenset()
         else:
-            unread_fields = _ALL_THERMAL_LAYER_FIELDS - _land_cover_thermal_strict_fields(
-                surf_type
+            unread_fields = (
+                _ALL_THERMAL_LAYER_FIELDS - _land_cover_thermal_strict_fields(surf_type)
             )
 
         # A NaN slot of a field the scheme does not read is one the export left

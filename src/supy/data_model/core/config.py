@@ -119,6 +119,7 @@ from .type import (
     resolve_ehc_coupling_code,
     resolve_emissions_code,
     resolve_net_radiation_code,
+    storage_heat_code_context,
     surface_thermal_layer_contract,
     resolve_roughness_mom_code,
     resolve_rsl_code,
@@ -8910,32 +8911,29 @@ class SUEWSConfig(DataModelBase):
         )
         # The land-cover thermal_layers read back a NaN as null only for the
         # fields the resolved storage_heat leaves unread, as the export wrote it.
-        sh_code_token = _STORAGE_HEAT_CODE_CONTEXT.set(
-            resolve_storage_heat_code(model.physics)
-        )
-        try:
-            with cls._scheme_validation_context(
+        with (
+            storage_heat_code_context(resolve_storage_heat_code(model.physics)),
+            cls._scheme_validation_context(
                 **cls._resolve_scheme_context_kwargs(
                     config, stebbs_setpoint_profile_active=stebbs_setpoint_active
                 )
-            ):
-                # Create list of sites
-                sites = []
-                for grid_id in grid_ids:
-                    # Create site instance
-                    site = Site(gridiv=grid_id)
+            ),
+        ):
+            # Create list of sites
+            sites = []
+            for grid_id in grid_ids:
+                # Create site instance
+                site = Site(gridiv=grid_id)
 
-                    # Set site properties
-                    site_properties = SiteProperties.from_df_state(df, grid_id)
-                    _assign_trusted(site, "properties", site_properties)
+                # Set site properties
+                site_properties = SiteProperties.from_df_state(df, grid_id)
+                _assign_trusted(site, "properties", site_properties)
 
-                    # Set initial states
-                    initial_states = InitialStates.from_df_state(df, grid_id)
-                    _assign_trusted(site, "initial_states", initial_states)
+                # Set initial states
+                initial_states = InitialStates.from_df_state(df, grid_id)
+                _assign_trusted(site, "initial_states", initial_states)
 
-                    sites.append(site)
-        finally:
-            _STORAGE_HEAT_CODE_CONTEXT.reset(sh_code_token)
+                sites.append(site)
 
         # Update config with reconstructed data
         _assign_trusted(config, "sites", sites)

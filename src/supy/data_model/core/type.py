@@ -1,4 +1,5 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
 import math
@@ -922,6 +923,16 @@ def surface_thermal_layer_contract(
     if reads_layers is None:
         return (False, True)
     return (True, True) if reads_layers else (False, False)
+
+
+@contextmanager
+def storage_heat_code_context(sh_code: int | None) -> Iterator[None]:
+    """Expose the resolved ``storage_heat`` code to land-cover ``thermal_layers``."""
+    token = _STORAGE_HEAT_CODE_CONTEXT.set(sh_code)
+    try:
+        yield
+    finally:
+        _STORAGE_HEAT_CODE_CONTEXT.reset(token)
 
 
 def is_lambda_c_active(sh_code: int | None) -> bool:

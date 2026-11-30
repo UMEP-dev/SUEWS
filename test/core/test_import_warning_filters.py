@@ -1,4 +1,4 @@
-"""Importing supy must not change the process-wide warning filters.
+"""Importing supy must leave ``UserWarning`` and ``FutureWarning`` visible to callers.
 
 ``supy.util.converter.table.table`` once ran a blanket
 ``warnings.filterwarnings("ignore")`` at import time, which silenced every warning

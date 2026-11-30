@@ -7,6 +7,8 @@
 SUEWS_Profiles.txt
 ~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 `SUEWS_Profiles.txt` specifies the daily cycle of variables related to human behaviour (energy use, water use and snow clearing).
 Different profiles can be specified for weekdays and weekends.
 The profiles are provided at hourly resolution here;

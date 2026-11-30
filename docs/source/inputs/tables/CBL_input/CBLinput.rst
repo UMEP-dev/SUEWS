@@ -6,6 +6,8 @@
 CBLinput
 ~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: EntrainmentType
 
 	:Requirement:

@@ -7,6 +7,8 @@
 SOLWEIGinput
 ~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: Posture
 
 	:Requirement:
@@ -279,7 +281,7 @@ SOLWEIGinput
 		Required
 
 	:Description:
-		Path to SVFs matrices (See Lindberg and Grimmond (2011) [19] for details)
+		Path to SVFs matrices (see :cite:t:`FG11` for details)
 	:Configuration:
 		to fill
 

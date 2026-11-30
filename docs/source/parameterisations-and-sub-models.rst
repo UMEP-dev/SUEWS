@@ -274,19 +274,19 @@ SUEWS generates surface runoff through two primary mechanisms, both calculated a
 
 1. **Infiltration Excess Runoff (Hortonian Overland Flow)**
 
-   When the precipitation rate exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess precipitation becomes runoff:
+   When the rate at which water reaches a surface exceeds the infiltration capacity (a fixed threshold of 10 mm |h^-1|, which is not a configuration setting), the excess becomes runoff. The water tested against the threshold is the total supplied to the surface in the timestep, not precipitation alone: precipitation plus external water use (irrigation), drainage redistributed from other surfaces in the grid, and water flowing in from neighbouring grids:
 
    .. math::
 
-      R_\text{I} = P - I_\text{th}
+      R_\text{I} = W_\text{in} - I_\text{th}
 
    where:
 
    - :math:`R_\text{I}` is the infiltration excess runoff rate
-   - :math:`P` is the precipitation rate at the current timestep
+   - :math:`W_\text{in}` is the total water input to the surface at the current timestep (precipitation, irrigation, redistributed drainage and incoming water)
    - :math:`I_\text{th}` is the infiltration capacity threshold (adjusted for timestep duration)
 
-   This mechanism applies to all surface types (impervious and pervious).
+   This mechanism applies to the impervious (paved, buildings) and pervious land surfaces; open water generates runoff only through the saturation excess below.
 
 2. **Saturation Excess Runoff**
 
@@ -615,7 +615,9 @@ Full spectra can be found in the `spectral library documentation <https://microm
 
 .. rubric:: Ground albedo and emissivity
 
-In SUEWS-SS this is calculated as::
+In SUEWS-SS this is calculated as:
+
+.. code-block:: fortran
 
    (a(1)*sfr(PavSurf)+a(5)*sfr(GrassSurf)+a(6)*sfr(BSoilSurf)+a(7)*sfr(WaterSurf))/ (sfr(PavSurf) + sfr(GrassSurf) + sfr(BSoilSurf) + sfr(WaterSurf))
 

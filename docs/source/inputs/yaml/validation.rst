@@ -38,8 +38,9 @@ stops there:
 
 Validation ends in a readiness verdict at one of two levels:
 
-- ``config_runnable``: the YAML parses, every configuration rule ran to
-  completion, and no blocking issue remains.
+- ``config_runnable``: the YAML parses, every applicable configuration rule
+  completed (a rule that does not apply is recorded as ``skipped``), and no
+  blocking issue remains.
 - ``run_ready``: ``config_runnable`` plus the run-time checks on the forcing
   data, the run period, restart continuity and the backend, all completed
   without blocking errors.
@@ -260,13 +261,23 @@ JSON Output
 ``warnings`` and ``meta``. Deprecation notices go to stderr, so stdout stays
 parseable. The content of ``data`` depends on the run:
 
-- Without ``--dry-run``: ``validation_report`` (the same consolidated
-  ``ValidationReport`` as the JSON sidecar), ``verdict``, ``report_file``,
-  ``updated_yaml`` and ``phases_run``. Each finding in
-  ``validation_report.phases[].issues`` carries ``phase``, ``severity``,
+- Without ``--dry-run``, for a run that completes: ``validation_report``
+  (the same consolidated ``ValidationReport`` as the JSON sidecar),
+  ``verdict``, ``report_file``, ``updated_yaml`` and ``phases_run``. Each
+  finding in ``validation_report.phases[].issues`` carries ``phase``, ``severity``,
   ``code``, ``message``, ``yaml_path``, ``site_gridid``, ``site_index``,
   ``category``, ``suggested_value``, ``applied_fix``, ``verdict`` and
   ``rule_id``.
+- Without ``--dry-run``, when validation cannot start or stops before it can
+  return a report (for example a file without a ``.yml`` or ``.yaml``
+  extension, YAML that cannot be read in the default ``--mode public``, a
+  restricted experimental feature, or a failure to write the output files;
+  under ``--mode dev`` unreadable YAML instead returns a full report):
+  ``status`` is ``error``, the reason and an error ``code`` are in
+  ``errors``, and ``data`` holds only ``verdict`` (``cannot_run`` or
+  ``incomplete``) with, where known, ``file`` and a few fields specific to
+  the failure; ``validation_report``, ``report_file``, ``updated_yaml`` and
+  ``phases_run`` are absent.
 - With ``--dry-run``: ``schema_version``, ``files`` (one entry per file with
   ``file``, ``valid``, ``error_count`` and ``verdict``), ``is_valid`` and
   ``verdict``. Blocking findings are listed in the top-level ``errors``.

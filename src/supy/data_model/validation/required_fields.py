@@ -24,6 +24,12 @@ This module contains:
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux, consumed by
   ``SUEWSConfig._iter_critical_null_site_param_issues``.
+- The scheme-gated tables for the biogenic CO2 parameters
+  (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
+  (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds and AnOHM
+  parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
+  the field in the kernel (gh#2309). These are not yet described in
+  ``DOC_REQUIRED_WHEN``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -59,6 +65,8 @@ needing a value.
 """
 
 from __future__ import annotations
+
+import struct
 
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
@@ -244,6 +252,117 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
         "Add the whole-grid CO2 point source in kg C per day (0 if there is none)",
     ),
 }
+
+# Biogenic CO2 parameters on each vegetated surface with ``sfr > 0``, keyed by
+# the tens digit (family) of the biogenic emissions methods that read them in
+# suews_phys_biogenco2.f95: the rectangular hyperbola (1x) uses alpha and beta,
+# the Bellucco local and general models (2x, 3x) add the curvature theta, the
+# conductance model (4x) uses beta alone, and every family uses the
+# respiration coefficients, but only on a surface above
+# ``BIOGENIC_RESPIRATION_SFR_MIN`` when all vegetation together exceeds
+# ``BIOGENIC_RESPIRATION_VEG_SUM_MIN``. Omitted, each was dropped from the
+# engine YAML, so the configuration loaded and was refused only by the engine
+# bridge at run time (gh#2309). These gates never exceed the bridge's own
+# (``suews_bridge`` ``yaml_config.rs``). Checked by
+# SUEWSConfig._iter_critical_null_site_param_issues.
+BIOGENIC_CO2_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass")
+BIOGENIC_CO2_REQUIRED: RequirementTable = {
+    "alpha_bio_co2": (
+        "Quantum yield is required when the biogenic CO2 method uses it",
+        "Add the mean apparent ecosystem quantum yield in umol umol-1",
+    ),
+    "beta_bio_co2": (
+        "Light-saturated photosynthesis rate is required when the biogenic CO2 method uses it",
+        "Add the light-saturated gross photosynthesis rate in umol m-2 s-1",
+    ),
+    "theta_bio_co2": (
+        "Light-response curvature is required when the biogenic CO2 method uses it",
+        "Add the curvature of the non-rectangular hyperbola (0-1)",
+    ),
+    "resp_a": (
+        "Base respiration rate is required when biogenic CO2 is active",
+        "Add the base respiration rate coefficient in umol m-2 s-1",
+    ),
+    "resp_b": (
+        "Respiration temperature sensitivity is required when biogenic CO2 is active",
+        "Add the respiration temperature sensitivity in K-1",
+    ),
+}
+BIOGENIC_RESPIRATION_FIELDS: tuple[str, ...] = ("resp_a", "resp_b")
+# The kernel compares against default-real (single-precision) literals and the
+# bridge mirrors them as ``0.005_f32 as f64``; the same widened values are used
+# here so an ``sfr`` of exactly 0.005 (or a vegetation total of exactly 0.01)
+# counts as read, as it does there.
+BIOGENIC_RESPIRATION_SFR_MIN: float = struct.unpack("f", struct.pack("f", 0.005))[0]
+BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = struct.unpack("f", struct.pack("f", 0.01))[0]
+BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
+    "alpha_bio_co2": (1, 2, 3),
+    "beta_bio_co2": (1, 2, 3, 4),
+    "theta_bio_co2": (2, 3),
+    "resp_a": (1, 2, 3, 4),
+    "resp_b": (1, 2, 3, 4),
+}
+# Defaulted biogenic parameters that must not be set to null where read.
+# The minimum respiration is checked on every active vegetated surface under
+# every family (gh#2087). The general model (3x) reads the enhancement
+# coefficients from the evergreen surface whenever any vegetation is present,
+# whatever the evergreen fraction, as the bridge requires; only when an absent
+# vegetated surface carries a -999 or non-finite sentinel coefficient does the
+# kernel read the first present vegetated surface instead (#2363), which is
+# not checked here. Omitting them keeps the default.
+BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
+    "min_res_bioco2": (1, 2, 3, 4),
+}
+BIOGENIC_CO2_ENH_FIELDS: tuple[str, ...] = ("alpha_enh_bioco2", "beta_enh_bioco2")
+BIOGENIC_CO2_ENH_FAMILIES: tuple[int, ...] = (3,)
+BIOGENIC_CO2_ENH_SURFACE: str = "evetr"
+
+# Modelled-LAI power coefficients on each vegetated surface with ``sfr > 0``
+# (suews_phys_lai.f95). Omitted, each was dropped from the engine YAML and
+# refused only by the engine bridge at run time (gh#2309).
+LAI_POWER_REQUIRED: RequirementTable = {
+    "growth_lai": (
+        "LAI growth power coefficient is required for modelled LAI",
+        "Add the LAI growth power coefficient",
+    ),
+    "growth_gdd": (
+        "GDD growth power coefficient is required for modelled LAI",
+        "Add the GDD growth power coefficient in K-1 d-1",
+    ),
+    "senescence_lai": (
+        "LAI senescence power coefficient is required for modelled LAI",
+        "Add the LAI senescence power coefficient",
+    ),
+    "senescence_sdd": (
+        "SDD senescence power coefficient is required for modelled LAI",
+        "Add the SDD senescence power coefficient in K-1 d-1",
+    ),
+}
+
+# Storage-heat methods whose QS reads the land-cover OHM coefficients and the
+# thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1), the
+# AnOHM spin-up fallback (3) and building-only DyOHM (8), which keeps grid OHM
+# for every surface before replacing the building term. Full DyOHM (6) and
+# DyOHM with STEBBS (7) compute QS from their own dynamic coefficients instead.
+# An unresolved method counts as reading them. Used for the threshold null
+# check; omitted ohm_coef terms are not yet rejected (gh#2309).
+OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 8)
+LAND_COVER_SURFACES: tuple[str, ...] = (
+    "paved",
+    "bldgs",
+    "evetr",
+    "dectr",
+    "grass",
+    "bsoil",
+    "water",
+)
+# The wet/dry threshold compares the soil store with its capacity, so
+# OHM_coef_surface reads it only for vegetated and bare-soil surfaces with a
+# positive soil store capacity (never paved, buildings or water).
+OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
+# AnOHM reads its thermal parameters only under storage-heat method 3.
+ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)
+ANOHM_FIELDS: tuple[str, ...] = ("ch_anohm", "k_anohm", "rho_cp_anohm")
 
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).

@@ -82,16 +82,17 @@ def test_2207_snow_ohm_error_reaches_suews_simulation_run(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    sim_yaml = SUEWSSimulation(cfg_path)
-    sim_yaml.update_forcing(cold_forcing.copy())
+    # Since gh#2309 the omission is rejected when the YAML loads, before run().
     with pytest.raises((ValueError, RuntimeError)) as exc_yaml:
+        sim_yaml = SUEWSSimulation(cfg_path)
+        sim_yaml.update_forcing(cold_forcing.copy())
         sim_yaml.run(
             start_date=cold_forcing.index[0],
             end_date=cold_forcing.index[-1],
             n_jobs=1,
         )
     msg_yaml = str(exc_yaml.value)
-    assert "properties.snow.ohm_coef.winter_wet.a1" in msg_yaml, msg_yaml
+    assert "snow.ohm_coef.winter_wet.a1" in msg_yaml, msg_yaml
 
 
 @pytest.mark.core

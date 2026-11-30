@@ -1110,6 +1110,9 @@ def test_live_replacement_of_anthropogenic_emissions_and_irrigation_blocks(
     props.irrigation = IrrigationParams()
     props.irrigation.faut = None
     assert props.irrigation.faut is None
+    # Observed water use reads the internal share, so the handoff requires it
+    # (gh#2309); supply it so the check below isolates the emissions activation.
+    props.irrigation.internalwateruse_h = 0.0
 
     # Live activation rejects relaxed values on the replaced blocks.
     cfg.model.physics.emissions = 2

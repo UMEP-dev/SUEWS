@@ -1470,7 +1470,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
     "snow_cold": (
         # Conforming active snow control (#2011: snowalb -> 0.5)
         ("sites[0].initial_states.snowalb", ("omit",)),
-        # Active snow gaps (#1982/#2101), active snow winter_wet OHM (#2101), output.groups, inactive CO2
+        # Active snow scalar, snowpack-limit and winter_wet OHM rejection controls
+        # (#2309), output.groups, inactive CO2
         ("sites[0].properties.snow.snow_density_min", ("omit",)),
         ("sites[0].properties.land_cover.paved.snowpack_limit", ("wrapped_null",)),
         ("sites[0].properties.snow.ohm_coef.winter_wet.a1", ("omit",)),
@@ -1531,8 +1532,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("sites[0].properties.anthropogenic_emissions.startdls", ("wrapped_null",)),
         ("sites[0].properties.irrigation.ie_start", ("omit",)),
         ("sites[0].properties.vertical_layers.veg_scale[0]", ("wrapped_null",)),
-        # Active irrigation (including h_maintain ponding), DayProfile, LAI-power
-        # rejection control (#2309) and #2156 output.dir control
+        # Active irrigation (h_maintain ponding, internal water use, fraction) and
+        # LAI-power rejection controls (#2309), DayProfile and #2156 output.dir control
         ("sites[0].properties.irrigation.h_maintain", ("omit",)),
         ("sites[0].properties.irrigation.internalwateruse_h", ("omit",)),
         (
@@ -2616,20 +2617,18 @@ def test_h_maintain_ledger_matches_fortran_gating_predicate(tmp_path: Path) -> N
     ``WaterUseMethod == 0`` (``water_use=modelled``), ``DayWat(wd) == 1.0``,
     and ``doy`` passes the inclusive hemispheric ``(lat, Ie_start, Ie_end)``
     season gate; neither ``faut == 0`` nor ``irrigation_fraction == 0``
-    disables ``H_maintain``.
+    disables ``H_maintain``. Where it is read, omitting it is rejected at load
+    (gh#2309), so only the inactive entry remains in the ledger.
     """
     # ARRANGE
     entries_by_id = {entry["id"]: entry for entry in load_ledger()["entries"]}
-    active_entry = entries_by_id["irrigation-h-maintain-active"]
+    assert "irrigation-h-maintain-active" not in entries_by_id
     inactive_entry = entries_by_id["irrigation-h-maintain-inactive"]
+    active_anchors = [a for a in ANCHOR_NAMES if a not in inactive_entry["anchors"]]
 
-    # ASSERT 1: active + inactive entries partition all six anchors with exact categories
-    assert active_entry["category"] == "active_gap"
+    # ASSERT 1: the inactive entry covers every anchor but the irrigation anchor
     assert inactive_entry["category"] == "inactive_optional"
-    assert set(active_entry["anchors"]).isdisjoint(inactive_entry["anchors"])
-    assert set(active_entry["anchors"]) | set(inactive_entry["anchors"]) == set(
-        ANCHOR_NAMES
-    )
+    assert active_anchors == ["irrigation_and_dls"]
 
     # ACT / ASSERT 2: every inactive anchor has zero eligible simulation dates on
     # both source and resolved engine YAML under the exact Fortran gate.
@@ -2645,8 +2644,9 @@ def test_h_maintain_ledger_matches_fortran_gating_predicate(tmp_path: Path) -> N
         )
 
     # ACT / ASSERT 3: active anchor has >= 1 eligible simulation date (181 days in
-    # 2012 for inclusive DOY 100..280, including April 11..13) and still drops `h_maintain` until #2101/#2001.
-    for anchor_name in active_entry["anchors"]:
+    # 2012 for inclusive DOY 100..280, including April 11..13) and rejects an
+    # omitted `h_maintain` (gh#2309).
+    for anchor_name in active_anchors:
         base_data = build_anchor_dict(anchor_name)
         res_doc = _export_engine_dict(SUEWSConfig.from_dict(base_data))
         src_eligible = _h_maintain_eligible_dates(base_data)
@@ -2663,7 +2663,7 @@ def test_h_maintain_ledger_matches_fortran_gating_predicate(tmp_path: Path) -> N
             tmp_path / f"{anchor_name}_hm_omit.yml",
             via_yaml=True,
         )
-        assert omit_res.outcome == "dropped"
+        assert omit_res.outcome == "rejected"
 
 
 @pytest.mark.parametrize(

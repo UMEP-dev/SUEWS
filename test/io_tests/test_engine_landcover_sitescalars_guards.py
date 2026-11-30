@@ -459,21 +459,22 @@ def test_explicit_null_irrigation_fraction_rejected_when_modelled_and_allowed_wh
     """Explicit null irrigation_fraction (#2101 gap) fails loudly when modelled, passes when observed."""
     base_cfg, forcing_flat, _, count = sample_bridge_inputs
 
-    # Active modelled irrigation (water_use=0): explicit null dropped by exclude_none
-    # is caught by the strict Rust bridge instead of silently substituting 0.0.
+    # Active modelled irrigation (water_use=0): an explicit null is rejected when
+    # the configuration loads (gh#2309); the key it would have left out of the
+    # engine YAML is still caught by the strict Rust bridge instead of silently
+    # substituting 0.0.
     raw_modelled = deepcopy(base_cfg)
     raw_modelled["model"]["physics"]["water_use"] = {"value": 0}
-    raw_modelled["sites"][0]["properties"]["land_cover"]["grass"][
-        "irrigation_fraction"
-    ] = null_value
-    dumped_modelled = SUEWSConfig.from_dict(raw_modelled).model_dump(
-        exclude_none=True, mode="json"
-    )
+    grass = raw_modelled["sites"][0]["properties"]["land_cover"]["grass"]
+    grass["irrigation_fraction"] = null_value
+    with pytest.raises(ValueError, match=r"land_cover\.grass\.irrigation_fraction"):
+        SUEWSConfig.from_dict(deepcopy(raw_modelled))
+    del grass["irrigation_fraction"]
     with pytest.raises(
         RuntimeError,
         match=r"sites\[gridiv=1\]\.properties\.land_cover\.grass\.irrigation_fraction",
     ):
-        _run_native(dumped_modelled, forcing_flat, count)
+        _run_native(raw_modelled, forcing_flat, count)
 
     # Inactive observed irrigation (water_use=1): explicit null passes with bit-identical output.
     raw_observed = deepcopy(base_cfg)

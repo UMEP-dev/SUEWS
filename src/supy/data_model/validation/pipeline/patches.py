@@ -970,7 +970,7 @@ def _plan_site_disabled_biogenic_patches(
         bio_param = "land_cover.dectr.biogenic_params"
         bio_old = "biogenic dectr params present"
         bio_reason = (
-            "emissionsmethod 0..6 (CO2 disabled) - nullified "
+            "emissionsmethod 0..7 (CO2 disabled) - nullified "
             "dectr biogenic parameters"
         )
     else:
@@ -978,7 +978,7 @@ def _plan_site_disabled_biogenic_patches(
         bio_param = f"land_cover.{biogenic_surfaces_hit[0]}.biogenic_params"
         bio_old = f"biogenic params present on {surf_label}"
         bio_reason = (
-            "emissionsmethod 0..6 (CO2 disabled) - nullified "
+            "emissionsmethod 0..7 (CO2 disabled) - nullified "
             f"biogenic parameters on {surf_label}"
         )
     plan.record(
@@ -1004,6 +1004,8 @@ def _co2_block_qf_skip_keys(emissions_code: int | None) -> frozenset[str]:
     - 1..6 read metabolic heat and human-activity profile parameters;
     - 4..6 also read traffic rate, vehicle energy factor, traffic units, and
       traffic profile parameters.
+    Observed QF (``0``) and STEBBS anthropogenic heat (``7``) read none of
+    them, so every key may be nullified.
     """
     if emissions_code is None or emissions_code == 0:
         return frozenset()
@@ -1068,12 +1070,12 @@ def _plan_disabled_co2_patches(
                         site_index=site_idx,
                         site_gridid=gid,
                         old_value=(
-                            f"emissionsmethod 0..6 (CO2 disabled), nullified "
+                            f"emissionsmethod 0..7 (CO2 disabled), nullified "
                             f"{len(nullifiable)} related parameters - {param_list}"
                         ),
                         new_value="null",
                         reason=(
-                            f"emissionsmethod 0..6 (CO2 disabled), nullified "
+                            f"emissionsmethod 0..7 (CO2 disabled), nullified "
                             f"{len(nullifiable)} related parameters"
                         ),
                         physics=False,
@@ -1102,7 +1104,7 @@ def plan_model_dependent_nullification_patches(
         )
 
     emissions_code = resolve_emissions_code(physics)
-    if emissions_code is not None and emissions_code in (0, 1, 2, 3, 4, 5, 6):
+    if emissions_code is not None and emissions_code in (0, 1, 2, 3, 4, 5, 6, 7):
         _plan_disabled_co2_patches(plan, sites, emissions_code=emissions_code)
 
     return plan

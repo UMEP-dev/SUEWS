@@ -225,6 +225,82 @@ def check_spartacus_storage_heat(
     return violations
 
 
+STEBBS_QF_EMISSIONS_METHOD = 7
+"""``model.physics.emissions`` code that takes QF from STEBBS QEC (gh#2373)."""
+
+
+def check_stebbs_qf_coupling(
+    emissions_code: int | None,
+    storage_heat_code: int | None,
+    stebbs_method: int | None,
+    net_radiation_code: int | None,
+) -> list[InvariantViolation]:
+    """Validate the options that STEBBS anthropogenic heat (``emissions == 7``) needs.
+
+    The kernel takes ``QF = sfr_bldg * QEC_bldg_tstepFA`` immediately after the
+    STEBBS call in ``SUEWS_cal_Qs``, so method 7 is only meaningful when STEBBS
+    supplies storage heat (``storage_heat == 7``), STEBBS is enabled
+    (composed ``stebbs_method`` 1 or 2) and SPARTACUS provides facet radiation
+    (``net_radiation`` 1001-1003). The Rust bridge and the kernel (fatal code
+    120) refuse the same combinations; this kernel lets ``SUEWSConfig`` and
+    Phase B report them before a run.
+
+    Parameters
+    ----------
+    emissions_code : int or None
+        Resolved integer code for ``model.physics.emissions``.
+    storage_heat_code : int or None
+        Resolved integer code for ``model.physics.storage_heat``.
+    stebbs_method : int or None
+        Composed STEBBS method code (0/1/2).
+    net_radiation_code : int or None
+        Resolved integer code for ``model.physics.net_radiation``.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per unmet requirement; empty when ``emissions != 7``.
+    """
+    if emissions_code != STEBBS_QF_EMISSIONS_METHOD:
+        return []
+
+    prefix = "emissions=7 (STEBBS anthropogenic heat) requires "
+    requirements = (
+        (
+            storage_heat_code == 7,
+            "STEBBS_QF.STORAGE_HEAT",
+            "emissions-storageheatmethod",
+            "storage_heat=7 so STEBBS supplies building storage heat",
+            "Set model.physics.storage_heat=stebbs.",
+        ),
+        (
+            stebbs_method in {1, 2},
+            "STEBBS_QF.STEBBS_DISABLED",
+            "emissions-stebbsmethod",
+            "STEBBS to be enabled (model.physics.stebbs.enabled=true)",
+            "Set model.physics.stebbs.enabled=true.",
+        ),
+        (
+            net_radiation_code in SPARTACUS_METHODS,
+            "STEBBS_QF.NET_RADIATION",
+            "emissions-netradiationmethod",
+            "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
+            "Set model.physics.net_radiation to a SPARTACUS scheme.",
+        ),
+    )
+    return [
+        InvariantViolation(
+            code=code,
+            category="MODEL_OPTIONS",
+            parameter=parameter,
+            message=prefix + need,
+            suggested_value=suggestion,
+        )
+        for ok, code, parameter, need, suggestion in requirements
+        if not ok
+    ]
+
+
 def _coerce_finite_float(raw: Any) -> float | None:
     if _is_bool_like(raw):
         return None

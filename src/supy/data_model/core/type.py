@@ -940,6 +940,18 @@ def is_lambda_c_active(sh_code: int | None) -> bool:
     return sh_code is None or sh_code in (6, 8)
 
 
+def is_anthropogenic_emissions_active(em_code: int | None) -> bool:
+    """Return True when the SUEWS anthropogenic heat/CO2 calculation reads its inputs.
+
+    ``SUEWS_cal_AnthropogenicEmission`` evaluates the modelled heat and CO2
+    branches for every ``emissions`` code except observed QF (``0``) and
+    STEBBS anthropogenic heat (``7``), which takes QF from the STEBBS building
+    energy model and returns before reading any ``anthropogenic_emissions``
+    input. An unresolved code (``None``) is treated as active.
+    """
+    return em_code is None or em_code not in {0, 7}
+
+
 def is_biogenic_co2_active(em_code: int | None) -> bool:
     """Return True when biogenic CO2 is active (codes 11..16, 21..26, 31..36, 41..46)."""
     if em_code is None:
@@ -1852,8 +1864,9 @@ class _SchemeActiveGuard:
                     resolve_net_radiation_code(physics),
                 )
             if self._scheme == "emissions":
-                em_code = resolve_emissions_code(physics)
-                return em_code is None or em_code != 0
+                return is_anthropogenic_emissions_active(
+                    resolve_emissions_code(physics)
+                )
             if self._scheme == "roughness_in":
                 return is_roughness_in_active(
                     resolve_roughness_mom_code(physics),

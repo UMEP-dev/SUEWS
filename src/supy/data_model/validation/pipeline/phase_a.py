@@ -19,6 +19,7 @@ from ...core.field_renames import (
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.type import (
     NULL_REJECTED_FIELDS,
+    is_anthropogenic_emissions_active,
     is_biogenic_co2_active,
     is_lambda_c_active,
     is_narp_trans_site_active,
@@ -1133,7 +1134,7 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
         if field_name == "soil_observation" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
             return True
         if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
-            return ctx["em_code"] == 0
+            return not is_anthropogenic_emissions_active(ctx["em_code"])
         if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
             return True
         if field_name == "narp_trans_site" and not ctx["narp_active"]:

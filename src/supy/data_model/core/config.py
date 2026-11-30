@@ -116,6 +116,7 @@ from .type import (
     merge_df_state_cols,
     normalise_inactive_stebbs_scalar,
     resolve_ehc_coupling_code,
+    is_anthropogenic_emissions_active,
     resolve_emissions_code,
     resolve_net_radiation_code,
     storage_heat_code_context,
@@ -996,7 +997,7 @@ class SUEWSConfig(DataModelBase):
             "ohm_active": is_ohm_active_for_storage_heat(sh_code),
             "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
             "vertical_layers_active": is_vertical_layers_active(sh_code, nrad_code),
-            "emissions_active": em_code is None or em_code != 0,
+            "emissions_active": is_anthropogenic_emissions_active(em_code),
             "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
             "narp_active": is_narp_trans_site_active(nrad_code),
             "lambda_c_active": is_lambda_c_active(sh_code),
@@ -2620,7 +2621,7 @@ class SUEWSConfig(DataModelBase):
         ohm_active = is_ohm_active_for_storage_heat(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
-        emissions_active = em_code is None or em_code != 0
+        emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
@@ -3027,7 +3028,7 @@ class SUEWSConfig(DataModelBase):
                         )
                     if co2 is None:
                         errors.append(
-                            f"{site_name}: anthropogenic_emissions.co2 is required when emissions != 0"
+                            f"{site_name}: anthropogenic_emissions.co2 is required when emissions is not 0 or 7"
                         )
                     elif isinstance(co2, CO2Params):
                         for f_name in (
@@ -3467,7 +3468,7 @@ class SUEWSConfig(DataModelBase):
         site_has_issues = False
         physics = getattr(getattr(self, "model", None), "physics", None)
         em_code = resolve_emissions_code(physics)
-        emissions_active = em_code is None or em_code != 0
+        emissions_active = is_anthropogenic_emissions_active(em_code)
         land_cover = getattr(site.properties, "land_cover", None)
 
         # Validate conductance parameters (always required by Fortran/Rust regardless of vegetation sfr)
@@ -3475,7 +3476,7 @@ class SUEWSConfig(DataModelBase):
             if self._check_conductance(site.properties.conductance, site_name):
                 site_has_issues = True
 
-        # Validate CO2 parameters (only when emissions != 0)
+        # Validate CO2 parameters (only when the anthropogenic calculation runs)
         if (
             emissions_active
             and hasattr(site.properties, "anthropogenic_emissions")
@@ -5071,6 +5072,23 @@ class SUEWSConfig(DataModelBase):
         )
         return [v.message for v in violations]
 
+    def _validate_stebbs_qf_coupling(self) -> list[str]:
+        """Require coupled STEBBS for STEBBS anthropogenic heat (``emissions == 7``).
+
+        Delegates to ``validation.rules.hard_invariants.check_stebbs_qf_coupling``
+        so ``SUEWSConfig`` and Phase B enforce the same contract (gh#2373).
+        """
+        from ..validation.rules.hard_invariants import check_stebbs_qf_coupling
+
+        physics = getattr(self.model, "physics", None)
+        violations = check_stebbs_qf_coupling(
+            resolve_emissions_code(physics),
+            resolve_storage_heat_code(physics),
+            self._composed_stebbsmethod(),
+            resolve_net_radiation_code(physics),
+        )
+        return [v.message for v in violations]
+
     def _validate_conditional_parameters(self) -> List[str]:
         """
         Run conditional, method-specific validations for all sites.
@@ -5100,10 +5118,14 @@ class SUEWSConfig(DataModelBase):
         - SPARTACUS: Validates building height, surface fraction, and vegetation
           layer consistency when SPARTACUS is enabled, as well as storage heat method
           and STEBBS dependencies.
+        - STEBBS anthropogenic heat: ``emissions == 7`` requires STEBBS storage
+          heat, an enabled STEBBS model and SPARTACUS radiation.
 
         All issues found are accumulated and returned as a list of messages.
         """
-        all_issues: List[str] = []
+        all_issues: List[str] = self._validate_stebbs_qf_coupling()
+        if all_issues:
+            self._validation_summary["issue_types"].add("STEBBS anthropogenic heat")
 
         # Determine which checks to run once up front
         needs_stebbs = self._needs_stebbs_validation()
@@ -7513,7 +7535,7 @@ class SUEWSConfig(DataModelBase):
         ohm_active = is_ohm_active_for_storage_heat(sh_code)
         spartacus_active = is_spartacus_active_for_net_radiation(nrad_code)
         vl_active = is_vertical_layers_active(sh_code, nrad_code)
-        emissions_active = em_code is None or em_code != 0
+        emissions_active = is_anthropogenic_emissions_active(em_code)
         roughness_in_active = is_roughness_in_active(mom_code, rsl_code)
         narp_active = is_narp_trans_site_active(nrad_code)
         lambda_c_active = is_lambda_c_active(sh_code)
@@ -7798,7 +7820,7 @@ class SUEWSConfig(DataModelBase):
         # Check conductance (only when vegetated surfaces are active)
         physics = getattr(getattr(self, "model", None), "physics", None)
         em_code = resolve_emissions_code(physics)
-        emissions_active = em_code is None or em_code != 0
+        emissions_active = is_anthropogenic_emissions_active(em_code)
         land_cover = getattr(site.properties, "land_cover", None)
 
         if hasattr(site.properties, "conductance") and site.properties.conductance:
@@ -7829,7 +7851,7 @@ class SUEWSConfig(DataModelBase):
                         level="WARNING",
                     )
 
-        # Check CO2 parameters (only when emissions != 0)
+        # Check CO2 parameters (only when the anthropogenic calculation runs)
         if (
             emissions_active
             and hasattr(site.properties, "anthropogenic_emissions")
@@ -8544,7 +8566,7 @@ class SUEWSConfig(DataModelBase):
         snow_code = resolve_snow_use_code(getattr(physics, "snow_use", None))
         snow_active = snow_code is None or snow_code != 0
         em_code = resolve_emissions_code(physics)
-        emissions_active = em_code is None or em_code != 0
+        emissions_active = is_anthropogenic_emissions_active(em_code)
         water_use = getattr(physics, "water_use", None) if physics is not None else None
 
         for site_index, site in enumerate(self.sites):

@@ -314,7 +314,7 @@
         "#2083",
         "#2101"
       ],
-      "rationale": "Phenology GDD/SDD thresholds and LAI power exponents are not required when LAI is prescribed from forcing. Output-neutral under observed LAI (a finite perturbation leaves every output column bit-identical), but the native run still refuses omitted or null base_temperature_senescence/sdd_full (\"is missing; the bridge does not fill in a default\"), so Python accepts a configuration the engine rejects; native relaxation is the open #2363 follow-up. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Phenology GDD/SDD thresholds and LAI power exponents are not required when LAI is prescribed from forcing: update_gddlai returns after observed_lai and SUEWS_cal_DailyState copies them only when laimethod != 0, and the native bridge accepts them omitted or null under observed LAI (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "lai-gdd-params-inactive-observed-omit-and-bare-null",
@@ -336,7 +336,7 @@
         "#2083",
         "#2101"
       ],
-      "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing. Output-neutral under observed LAI (finite perturbation bit-identical), but the native run still refuses omitted or null base_temperature/gdd_full (\"is missing; the bridge does not fill in a default\"); native relaxation is the open #2363 follow-up. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing; the native bridge accepts base_temperature and gdd_full omitted or null under observed LAI (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "co2-anthropogenic-scalars-active",
@@ -385,9 +385,7 @@
         "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_heating",
         "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_non_heating",
         "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
         "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_min",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min",
         "sites[0].properties.anthropogenic_emissions.co2.type_traffic_rate"
       ],
       "mutations": {
@@ -396,14 +394,42 @@
         "wrapped_null": "null_or_empty"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when emissions=2 (non-CO2 heat method); emission_co2_point_source is rejected on co2_methods.",
+      "active_condition": "Inactive when emissions=2 (non-CO2 heat method): the driver copies the CO2-only parameters into the kernel only under calc_co2 (emissions >= 11), and the energy emission factor also under a detailed QF method; emission_co2_point_source is rejected on co2_methods.",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
         "#2007",
         "#2101"
       ],
-      "rationale": "Anthropogenic CO2 parameters are optional when CO2 emissions are disabled. Output-neutral under emissions=2 (finite perturbation bit-identical for all ten fields), but the native run still refuses omitted or null values for eight of them (all except emission_co2_point_source and type_traffic_rate: \"is missing; the bridge does not fill in a default\"); native relaxation is the open #2363 follow-up. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (the energy emission factor also for a detailed QF method, unused at emissions=2), and the native bridge accepts them omitted or null below emissions 11 (#2363). The metabolic heat pair is carved out to co2-heat-metabolism-consumed-qf. (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
+    },
+    {
+      "id": "co2-heat-metabolism-consumed-qf",
+      "anchors": [
+        "all_surfaces_baseline",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
+      ],
+      "mutations": {
+        "omit": "dropped",
+        "bare_null": "dropped",
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Consumed for every emissions != 0: AnthropogenicEmissions computes QF_metab from emission_heat_metabolism_min/max, which sets QF_build (and the EHC qf_build diagnostic) whenever it reaches the base QF, raises warning 69, and enters the QF sum on detailed methods; omitted or null values are accepted by the data model and then refused by the native run.",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#2363",
+        "#2083",
+        "#2007"
+      ],
+      "rationale": "Carved out of co2-anthropogenic-scalars-inactive: these two are read by the kernel under emissions=2, so the native bridge keeps requiring them. A finite perturbation leaves the anchor outputs unchanged because QF_metab stays below the base QF there, which shows they do not move these anchors, not that they are unread (native witness of 30 Nov 2026 on PR #2470: the omit, wrapped null and bare null mutations are refused by the native run on every listed anchor in both windows; per-entry results recorded on PR #2470)."
     },
     {
       "id": "co2-biogenic-scalars-active",
@@ -1188,7 +1214,7 @@
       "related_issues": [
         "#2083"
       ],
-      "rationale": "Per-surface irrigation_fraction is unused when modelled irrigation is inactive. Output-neutral without active irrigation (finite perturbation bit-identical), but on all_surfaces_baseline, co2_methods, snow_cold and spartacus_ehc_stebbs the native run still refuses a null irrigation_fraction (\"is missing; the bridge does not fill in a default\"); observed_and_dyohm runs. (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Per-surface irrigation_fraction only scales modelled water use, which is zero without an active irrigation day; the native bridge requires it only while modelled irrigation can run (water_use modelled and some daywat == 1.0), as the data model does (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "day-and-weekly-profile-bare-null",
@@ -1662,7 +1688,7 @@
         "#1991",
         "#2001"
       ],
-      "rationale": "SPARTACUS vertical vegetation arrays are inactive on non-SPARTACUS anchors. Output-neutral without EHC/SPARTACUS (finite perturbation bit-identical), but SUEWSSimulation refuses the truncated array at df_state export (\"Cannot export vertical_layers.<field> (length 2) for nlayer=3 to df_state\"). (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "SPARTACUS vertical vegetation arrays are inactive on non-SPARTACUS anchors. The engine YAML drops the omitted element; df_state export pads the unread short array with null slots instead of refusing it, and the native run accepts it (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "initial-states-hdd-id-element-omit",
@@ -1931,7 +1957,7 @@
         "#2083",
         "#2348"
       ],
-      "rationale": "Vertical-layer geometry arrays are not length-checked when neither EHC nor SPARTACUS is active. Output-neutral without EHC/SPARTACUS (finite perturbation bit-identical), but SUEWSSimulation refuses the truncated array at df_state export (\"Cannot export vertical_layers.<field> ... for nlayer=3 to df_state\"). (native witness of 29 Nov 2026 at base 6d041b54f2a: SUEWSSimulation.run() on the packaged 2012 sample forcing over 10-12 January and 15-17 June (snow_cold runs 10-12 January in both), every output column compared bit for bit, long profiles sampled at slots 1, 2 and last as in the mutation sweep; procedure, script and per-entry results recorded on PR #2465)."
+      "rationale": "Vertical-layer geometry arrays are not read when neither EHC nor SPARTACUS is active. The engine YAML drops the omitted element; df_state export pads the unread short array with null slots instead of refusing it, and the native run accepts it (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "profile-slots-wrapped-null-unattributed-typeerror",

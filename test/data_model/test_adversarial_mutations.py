@@ -1436,6 +1436,11 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         # Land-cover initial tsfc consumed outside EHC (#2309)
         ("sites[0].initial_states.paved.tsfc", ("bare_null",)),
+        # Metabolic heat consumed by QF_metab under emissions=2 (#2309, #2363)
+        (
+            "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
+            ("omit",),
+        ),
     ),
     "co2_methods": (
         # Conforming active CO2 control (#2007 point source)

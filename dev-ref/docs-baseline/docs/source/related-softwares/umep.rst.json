@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/related-softwares/umep.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "fe052ba1b1c2841fb9155ada8b2dff17673ec50ddf51d39a15bb19f34bbf7a06",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 14-16: claim that UMEP's SUEWS is the complete model with every option in this manual available, and that SUEWS (Simple) presets all options: depends on the external UMEP release, not checkable from this repo.",
+    "Lines 74-106: all external UMEP URLs (reachability, correctness of targets such as the LQF and Source Area pages) not checked; needs a linkcheck run.",
+    "Lines 19-72: descriptions of UMEP tools (what each pre/post-processor does) are statements about external software, not checked.",
+    "Rendering of the nested list at lines 28-31 (LCZ Converter indentation) not checked; needs a docs build."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Prose plus a nested list of external UMEP tool links; no command, code block, install step or GUI action sequence. Line 10 'SUEWS can be run as a standalone model but also can be used within UMEP' is descriptive, not an instruction.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 24-24 [consistent] :term:`WATCH` resolves to a glossary entry -- git grep -n 'glossary::' 7ec5929c0ad5 -- docs/source/notation.rst: glossary directive at line 7; git grep -n '^   WATCH' 7ec5929c0ad5 -- docs/source/notation.rst: term WATCH at line 89",
+    "C02 lines 54-58 [consistent] |QF| substitution is defined -- git grep -n '|QF| replace' 7ec5929c0ad5 -- docs/source/conf.py: line 414 '.. |QF| replace:: Q\\\\ :sub:`F`' (rst_prolog)",
+    "C03 lines 14-15 [unverifiable] SUEWS within UMEP is the complete model and all options in this manual are available there -- Depends on the SUEWS/SuPy build bundled by the external UMEP plugin; nothing in this repository at 7ec5929c0ad5 pins or records that version.",
+    "C04 lines 74-106 [unverifiable] 17 external UMEP doc link targets -- External URLs (umep-docs.readthedocs.io); not resolvable statically from the repository."
+  ],
+  "sign_off": null
+}

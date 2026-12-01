@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SS_input/SUEWS_SPARTACUS.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "352951777d6fdcf09ec380e9d81be4db003660a61ea2bc4b5f073a6d3bd2e473",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Page names the layer-count option nlayers; the legacy GridLayout namelist and df_state key is nlayer",
+      "evidence": [
+        "page lines 9-9 at 7ec5929c0ad5: \".. option:: nlayers\"",
+        "git grep -n -w 'nlayers' 7ec5929c0ad5 -- src/supy src/suews/src src/suews_bridge: only hit is a comment at src/suews/src/suews_phys_spartacus.f95:484",
+        "git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1533-1535): GridLayoutKc.nml written as '&dim / nlayer = 3'",
+        "git show 7ec5929c0ad5:src/supy/_load.py (lines 2303-2318): GridLayout namelist keys are copied verbatim into df_init columns; src/supy/_var_metadata.py:1093 defines nlayer"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F02",
+      "summary": "nlayers maximum is pointed at the soil code in SUEWS_Soil.txt; the code caps nlayer at 15 (SPARTACUS limit), unrelated to soil",
+      "evidence": [
+        "page lines 20-21 at 7ec5929c0ad5: \"For maximum values, see the used soil code in `SUEWS_Soil.txt`\"",
+        "git show 7ec5929c0ad5:src/supy/data_model/core/surface.py (lines 1938-1947): nlayer Field(ge=1, le=15) with comment 'SPARTACUS-Surface supports at most 15 vertical layers'"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F03",
+      "summary": "Options veg_fsd and veg_contact_fraction are not input keys; the namelist/data-model keys are veg_fsd_const and veg_contact_fraction_const",
+      "evidence": [
+        "page lines 174-187 at 7ec5929c0ad5: \".. option:: veg_fsd\"",
+        "git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1516-1517): SUEWS_SPARTACUS.nml placeholder uses veg_fsd_const and veg_contact_fraction_const",
+        "git show 7ec5929c0ad5:src/supy/_load.py (lines 1971-1981): SUEWS_SPARTACUS.nml keys are loaded verbatim; src/supy/_var_metadata.py:1221 defines veg_fsd_const",
+        "git grep -n -w 'veg_fsd' 7ec5929c0ad5 -- src/supy src/suews/src src/suews_bridge: only Fortran locals in suews_phys_spartacus.f95 (line 491 assigns veg_fsd(:) = veg_fsd_const)"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F04",
+      "summary": "Options roof_albedo/wall_albedo/roof_emissivity/wall_emissivity are Fortran locals; the GridLayout input keys are alb_roof/alb_wall/emis_roof/emis_wall",
+      "evidence": [
+        "page lines 273-310 at 7ec5929c0ad5: \".. option:: roof_albedo\"",
+        "git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1546-1547, 1571-1572): GridLayoutKc.nml keys alb_roof, emis_roof, alb_wall, emis_wall",
+        "git show 7ec5929c0ad5:src/suews/src/suews_phys_spartacus.f95 (lines 495-498): roof_albedo = alb_roof, wall_albedo = alb_wall, roof_emissivity = emis_roof, wall_emissivity = emis_wall (internal locals)",
+        "git grep -n -w 'roof_albedo' 7ec5929c0ad5 -- src/supy src/suews_bridge: no hits; src/supy/_var_metadata.py:899 defines alb_roof"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Question: YAML data-model defaults differ from the values this page gives (site.py SPARTACUSParams: n_stream_*_urban 2, sw_dn_direct_frac 0.5, air_ssa_sw/air_ssa_lw/veg_ssa_sw/veg_ssa_lw 0.5, veg_fsd_const 0.5, veg_contact_fraction_const 0.5); the page's values match the converter placeholder namelist, so not reported as findings. Which surface the page's 'default' (lines 122, 169) should refer to needs a maintainer call.",
+    "Physical gating claims (line 33 only considered when sw_dn_direct_frac>0; line 110 and 150 SSA unused when extinction is 0; line 181 veg_fsd only used when n_vegetation_region_urban=2) need a runtime check inside SPARTACUS-Surface; not verified statically.",
+    "Requirement codes MD/MU and Type labels (e.g. Boolean, Integer) not checked: legacy namelist convention with no code owner.",
+    "Description-text errors not code-owned: wall_albedo described as 'Roof albedo' (line 292); line 110 says air_ext_sw is unused where air_ssa_sw is meant; line 270 'veg_fraction' vs veg_frac; typos at lines 46 and 107.",
+    "Scientific values, literature citations (:cite: keys) and external URLs (speclib.jpl.nasa.gov, ecmwf spartacus-surface PDF) not checked.",
+    "Pointers to SUEWS_NonVeg.txt as a source of sensible values (lines 282-319) not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Parameter reference made of .. option:: blocks (types, descriptions, recommended values); no commands, code blocks, installs or GUI steps, and it does not include legacy-banner.txt.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 9-21 [inconsistent] Layer count option is named nlayers -- git grep -n -w 'nlayers' 7ec5929c0ad5 -- src/supy src/suews/src src/suews_bridge: only a Fortran comment (suews_phys_spartacus.f95:484); the key read from GridLayout*.nml and used in df_state is nlayer (table.py:1534, _var_metadata.py:1093)",
+    "C02 lines 20-21 [inconsistent] Maximum number of layers is given by the soil code in SUEWS_Soil.txt -- git show 7ec5929c0ad5:src/supy/data_model/core/surface.py (lines 1938-1947): nlayer has ge=1, le=15 with comment 'SPARTACUS-Surface supports at most 15 vertical layers'; nothing ties it to a soil code",
+    "C03 lines 24-35 [consistent] use_sw_direct_albedo default False -- git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (line 1503): placeholder namelist writes use_sw_direct_albedo = false; site.py:4134-4135 default=0.0",
+    "C04 lines 37-47 [consistent] n_vegetation_region_urban is 1 (default) or 2 -- git show 7ec5929c0ad5:src/suews/src/suews_phys_spartacus.f95 (lines 405-406): values outside 1..2 rejected; site.py:4108-4109 default=1; table.py:1504",
+    "C05 lines 50-72 [consistent] n_stream_sw_urban / n_stream_lw_urban: 4 recommended -- git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1505-1506): placeholder namelist uses 4 for both (data-model default differs, see untested_scope)",
+    "C06 lines 75-169 [consistent] Constant parameter values sw_dn_direct_frac 0.45, air_ext_sw 0.0, air_ssa_sw 0.95, veg_ssa_sw 0.46, air_ext_lw 0.0, air_ssa_lw 0.0, veg_ssa_lw 0.06 -- git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1508-1515): &Spartacus_Constant_Parameters placeholder carries exactly these values",
+    "C07 lines 174-198 [inconsistent] Vegetation FSD and contact fraction options are named veg_fsd and veg_contact_fraction -- git grep -n 'veg_fsd_const = \\|veg_contact_fraction_const = ' 7ec5929c0ad5 -- src/supy/util/converter/table/table.py: namelist keys are veg_fsd_const / veg_contact_fraction_const (lines 1516-1517)",
+    "C08 lines 215-270 [consistent] Geometry arrays height (nlayers+1), building_frac, veg_frac, building_scale, veg_scale (nlayers) -- git show 7ec5929c0ad5:src/supy/util/converter/table/table.py (lines 1536-1541): &geom uses these names; surface.py:1963-2013 states height length nlayer+1 and others length nlayer; config.py:7882 enforces height length",
+    "C09 lines 273-319 [inconsistent] Per-layer facet options named roof_albedo, wall_albedo, roof_emissivity, wall_emissivity -- git grep -n 'alb_roof =\\|emis_roof =\\|alb_wall =\\|emis_wall =' 7ec5929c0ad5 -- src/supy/util/converter/table/table.py: GridLayout keys are alb_roof, emis_roof, alb_wall, emis_wall (lines 1546-1547, 1571-1572)",
+    "C10 lines 323-346 [consistent] roof_albedo_dir_mult_fact default 1, wall_specular_frac default 0 -- git show 7ec5929c0ad5:src/supy/data_model/core/surface.py (lines 1544-1545, 1571-1572): default=1.0 and default=0.0",
+    "C11 lines 236-247 [consistent] Layer building/vegetation fractions need not equal land-cover fractions -- git show 7ec5929c0ad5:src/supy/data_model/validation/rules/advisory.py (lines 143-177): mismatch with bldgs.sfr is only an advisory WARNING stating it can be valid; surface.py:1971-1976 veg_frac description says the same",
+    "C12 lines 122-122 [consistent] Cross-reference `Vegetation single scattering albedo (SSA)` resolves -- git grep -n '_Vegetation single scattering albedo' 7ec5929c0ad5 -- docs/source: label at parameterisations-and-sub-models.rst:578; conf.py:387 default_role = 'any'"
+  ],
+  "sign_off": null
+}

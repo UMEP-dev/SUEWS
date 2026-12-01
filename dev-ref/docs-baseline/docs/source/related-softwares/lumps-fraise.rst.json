@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/related-softwares/lumps-fraise.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "78cb7a355f0f6d1d08ac0cde64393dff7ac4092d1fa8d34176fcb12ff2684bdf",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "CSV rows on software distribution ('Windows exe (written in Fortran) - other versions available', 'R code') and applicable period ('5 min-hourly-annual'): distribution/history statements not owned by code; not checked.",
+    "Scientific comparison rows (De Bruin and Holtslag 1982, Penman-Monteith, surface cover classes, irrigation, FRAISE midday window and complexity ranking): literature/scientific claims, not checked.",
+    "Rendering of the csv-table directives (header-rows, stub-columns) needs a docs build; not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Conceptual comparison text plus two csv-table directives; no commands or code to run.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 18-19 [consistent] SUEWS outputs turbulent heat fluxes from both LUMPS and SUEWS -- git grep -n 'QHlumps' 7ec5929c0ad5 -- src/suews_bridge/src/output_io.rs: QHlumps and QElumps in output column list (line 44); git grep -n -E 'name=.Q[HE]lumps.' 7ec5929c0ad5 -- src/supy/data_model/output/suews_vars.py: lines 102 and 110",
+    "C02 lines 24-24 [consistent] CSV file comp-lumps-suews.csv exists -- git show 7ec5929c0ad5:docs/source/assets/csv/comp-lumps-suews.csv: file present, 11 rows",
+    "C03 lines 40-40 [consistent] CSV file comp-fraise-lumps-suews.csv exists -- git show 7ec5929c0ad5:docs/source/assets/csv/comp-fraise-lumps-suews.csv: file present",
+    "C04 lines 24-24 [consistent] CSV row: SUEWS QH is the residual of available energy minus QE -- git show 7ec5929c0ad5:src/suews/src/suews_ctrl_driver.f95 (lines 4151, 4192): qh_residual = (qn + qf + QmRain) - (qe + qs + Qm + QmFreez); qh = qh_residual",
+    "C05 lines 36-36 [consistent] Citation key LG12 resolves -- git grep -n '{LG12,' 7ec5929c0ad5 -- docs/source/assets/refs/refs-SUEWS.bib: entry at line 68"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/Initial_Conditions/Soil_moisture_states.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "5726b405973ad1b0d6e1b37c2cf756a09fde9dce5232c86720ed22476f8c7980",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Whether `SUEWS_Soil.txt` (default role 'any', docs/source/conf.py line 387) resolves to a target at build time; no label named 'SUEWS_Soil.txt' found statically.",
+    "Whether any validator warns when an initial soil store exceeds capacity (runtime behaviour, not stated on the page).",
+    "Whether 'Required' (lines 12-13 and equivalents) is enforced: a missing soil store stays the -999 sentinel in the legacy loader, but rejection by a checker or the kernel was not traced statically."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent Initial_Conditions.rst does) and contains no command or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-67 [consistent] Six legacy keys SoilstorePavedState ... SoilstoreBSoilState are read from InitialConditions -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2035-2040): soilstorepavedstate..soilstorebsoilstate defined in dict_InitCond_out; (lines 2398-2412) add_sfc_init_df maps 'soilstore{sfc}state' to soilstore_surf by surface index",
+    "C02 lines 12-13 [unverifiable] Each key is Required -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2020, 2035-2040, 2524-2609): default is the -999.0 sentinel and fix_invalid_defaults does not replace soilstore values; whether a missing value is then rejected (i.e. Required is enforced) was not traced",
+    "C03 lines 15-65 [consistent] Surface set Paved/Bldgs/EveTr/DecTr/Grass/BSoil (no Water entry needed) -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2041, 2391): soilstorewaterstate defaults to 0 and list_sfc is paved,bldgs,evetr,dectr,grass,bsoil,water",
+    "C04 lines 15-15 [consistent] Unit mm; current YAML equivalent is per-surface initial soilstore -- git show 7ec5929c0ad5:src/supy/data_model/core/state.py (lines 87-88): soilstore field 'Initial soil store ... SMD = soilstorecap - soilstore'",
+    "C05 lines 17-17 [consistent] Maximum values come from the soil code in SUEWS_Soil.txt -- git grep -n 'SUEWS_Soil.txt' 7ec5929c0ad5 -- src/supy/_load.py: line 65 (table loaded); git grep -n 'option:: SoilStoreCap' 7ec5929c0ad5 -- docs/source/inputs/tables: Input_Options.rst line 3293"
+  ],
+  "sign_off": null
+}

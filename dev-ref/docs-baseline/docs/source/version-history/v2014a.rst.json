@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2014a.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "aa19bcddcfca56b62d0c059bc3bdee43ae8f2e0c001393a6f43ebe5196a4f1f6",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All items (lines 6-40: irrigation 60% rule, tree irrigation, FunctionalTypes.nml leaf-on/off, gis Alt column, HourlyProfile snow removal, timestep in seconds, compiled releases, output columns, LUMPS phenology fix): historical release note, describes the state at that release.",
+    "Plain-text pointers to the old manual ('Table 4.11: SSss_YYYY.gis', 'section 3', 'equation 5 in Jarvi et al. Version 2011') are not Sphinx cross-references and refer to the 2014 manual; not resolvable in the repo."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 3-3 [consistent] Page is reachable from the version-history toctree -- git grep -n 'v2014a' 7ec5929c0ad5 -- docs/source/version-history/version-history.rst: toctree entry at line 31"
+  ],
+  "sign_off": null
+}

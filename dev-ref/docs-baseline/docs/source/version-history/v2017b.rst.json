@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2017b.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "85e6d2182207614f68354b807ef975eeef3351e3e0142fa7feb42f653e58025e",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Items 1-5 (T2/Q2/U10 output, netCDF, AnOHM/ESTM, known issues): historical release note, describes the state at that release.",
+    "External URLs (Zenodo PDF, Zenodo DOI, Reading mailing list) not checked; the mailing-list support instruction (lines 15-17) is a present-day contact route that can only be checked online."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release notes with links to an archived PDF manual and mailing list; no commands, code, installs or GUI steps.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 3-3 [consistent] Label new_2017b is defined once -- git grep -n '_new_2017b:' 7ec5929c0ad5 -- docs: only docs/source/version-history/v2017b.rst:3",
+    "C02 lines 4-5 [consistent] Page is listed in the version-history toctree -- git grep -n 'v2017b' 7ec5929c0ad5 -- docs/source/version-history/version-history.rst: line 26"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2018b.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "bd8ffaf287e645863cc67c5bd6a992fc25c8856be828752a627aa308dc1c36a2",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 11-29: historical release note, describes the state at that release (including known issues).",
+    "Line 9 external GitHub release URL not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 4-4 [consistent] Label new_2018b defined and page in the version-history toctree -- git grep -n -E '^\\.\\. _new_2018b:' 7ec5929c0ad5 -- docs/source: v2018b.rst line 4; docs/source/version-history/version-history.rst line 24 lists v2018b"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/RunControl/netCDF_related_options.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "49afb4973b4d4dc9850697f25144377f04c9187783b41b4c3dab850d537a5b72",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 28-47: nRow/nCol semantics and the grid-count constraint have no owning code at the pin (feature not available); historical description only"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Orphan legacy page describing ncMode/nRow/nCol options under a 'Not available' warning; no commands. The included csv-table/ncMode.csv is a value/comment table.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 11-13 [consistent] netCDF output is not available -- git grep -n -i 'ncmode' 7ec5929c0ad5 -- src: only src/supy/util/converter/table/rules.csv line 212 (legacy rule adds ncMode default 0); no reader or writer in src/suews or src/supy",
+    "C02 lines 13-13 [consistent] |NotAvail| substitution defined -- git grep -n 'NotAvail' 7ec5929c0ad5 -- docs/source/conf.py: line 422 defines it",
+    "C03 lines 22-25 [consistent] csv-table/ncMode.csv exists with values 0 (text) and 1 (netCDF) -- git show 7ec5929c0ad5:docs/source/inputs/tables/RunControl/csv-table/ncMode.csv: two rows 0 and 1",
+    "C04 lines 28-47 [unverifiable] nRow and nCol options and nRow x nCol = number of grids -- git grep -n -i -w 'nrow' 7ec5929c0ad5 -- src/supy src/suews/src: no match, so no code owns these keys or the constraint"
+  ],
+  "sign_off": null
+}

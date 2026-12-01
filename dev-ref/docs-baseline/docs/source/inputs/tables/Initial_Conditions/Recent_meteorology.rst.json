@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/Initial_Conditions/Recent_meteorology.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "20ce347a4cb48202275ec5ebdd545bff324e4cf22ec86690c97c49e6cbfbf33f",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Page says an unknown Temp_C0 is set to the first-day mean temperature; the loader leaves this as a TODO with a fixed default of 10",
+      "evidence": [
+        "page lines 26-27 at 7ec5929c0ad5: \"If unknown, SUEWS uses the mean temperature for the first day of the run.\"",
+        "git show 7ec5929c0ad5:src/supy/_load.py (lines 2191-2192): '# update `temp_c0` with met_forcing' followed by '# # TODO: add temp_c0 from met_forcing' with no implementation",
+        "git show 7ec5929c0ad5:src/supy/_load.py (line 2024): dict_InitCond_out default 'temp_c0': 10",
+        "git grep -n -i 'temp_c0' 7ec5929c0ad5 -- src/suews/src: no matches, so the kernel does not derive it either"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F02",
+      "summary": "Namelist DaysSinceRain/Temp_C0 values are not carried into the model state: the loader sets all hdd_id entries to 0.0",
+      "evidence": [
+        "page lines 17-17 at 7ec5929c0ad5: \"Important to use correct value if starting in summer season\"",
+        "git show 7ec5929c0ad5:src/supy/_load.py (lines 2265-2289, 2434): add_file_init_df loads dayssincerain/temp_c0 into their own columns, then add_state_init_df sets ('hdd_id', 12, 0.0) for every element",
+        "git show 7ec5929c0ad5:src/supy/_save.py (lines 1430-1433): dayssincerain and temp_c0 correspond to hdd_id (11,) and (8,), a mapping applied only when saving, not when loading",
+        "git grep -n 'hdd_id' 7ec5929c0ad5 -- src/supy/_load.py src/supy/util/converter: single hit at _load.py line 2434",
+        "git grep -n -i 'dayssincerain\\|temp_c0' 7ec5929c0ad5 -- src/supy src/suews/src: hits only in src/supy/_load.py (lines 2023-2024 defaults, 2191-2192 TODO) and src/supy/_save.py (lines 1432-1433 save mapping); nothing copies them into hdd_id on load"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Runtime effect not exercised (e.g. converting a table set with a non-zero DaysSinceRain and inspecting the resulting state); F01/F02 rest on static reading of the loader.",
+    "The 'reset with the first rain' behaviour (line 17): physics in suews_phys_dailystate.f95 not traced in detail.",
+    "Whether the YAML interface exposes these values at all: HDD_ID fields are marked internal_only in src/supy/data_model/core/state.py."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent Initial_Conditions.rst does) and contains no command or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-17 [consistent] DaysSinceRain is an optional InitialConditions key defaulting to 0 -- git show 7ec5929c0ad5:src/supy/_load.py (line 2023): dict_InitCond_out 'dayssincerain': 0",
+    "C02 lines 17-17 [consistent] DaysSinceRain is used to model irrigation -- git show 7ec5929c0ad5:src/suews/src/suews_phys_dailystate.f95 (lines 847-879): days_since_rain = HDD_id(12) enters WUDay_A/WUDay_M water-use formulas",
+    "C03 lines 17-17 [inconsistent] A DaysSinceRain value supplied in InitialConditions is used by the model -- git show 7ec5929c0ad5:src/supy/_load.py (line 2434): add_state_init_df sets all 12 hdd_id entries to 0.0; git grep -n 'hdd_id' 7ec5929c0ad5 -- src/supy/_load.py src/supy/util/converter: no other assignment copies dayssincerain into hdd_id (the reverse mapping exists only in src/supy/_save.py lines 1430-1433)",
+    "C04 lines 20-27 [inconsistent] If Temp_C0 is unknown, SUEWS uses the mean temperature of the first day of the run -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2024, 2191-2192): default 'temp_c0': 10 and comment '# update `temp_c0` with met_forcing / # # TODO: add temp_c0 from met_forcing'; hdd_id (which _save.py maps temp_c0 to, index 8) is initialised to 0.0 (line 2434)",
+    "C05 lines 15-25 [consistent] Units: days [d] and degC -- git show 7ec5929c0ad5:src/supy/data_model/core/state.py (HDD_ID, lines 1066-1170): days_since_rain fields unit 'd', temperature fields unit 'degC'"
+  ],
+  "sign_off": null
+}

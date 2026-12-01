@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/index.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "116498ef709c8230b3ae55a8f311eef5562d4c7d36cbf9ff9ffd7d842c781442",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Page names the YAML file config_suews.yml; no code uses that name and `suews run` with no argument looks for config.yml",
+      "evidence": [
+        "page lines 12-12 at 7ec5929c0ad5: \"The current, recommended format using a single ``config_suews.yml`` file.\"",
+        "git grep -n 'config_suews' 7ec5929c0ad5 -- src/supy: no hits",
+        "git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 364-376): default_yaml = Path('config.yml'); error lists 'config.yml (recommended)'"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F02",
+      "summary": "Page says the table format will be deprecated in future versions; the CLI already marks it deprecated and warns",
+      "evidence": [
+        "page lines 13-13 at 7ec5929c0ad5: \"The legacy format, which will be deprecated in future versions but is still supported for backward compatibility.\"",
+        "git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 190-196): _run_with_namelist prints 'DEPRECATION WARNING: Namelist format is deprecated.'",
+        "git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 312, 320): help text 'Namelist Configuration (Deprecated)', '.nml: Namelist format (legacy, deprecated)'"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Generated toctree target yaml/config-reference/index exists only after the docs build; existence inferred from the generator, not observed.",
+    "'more user-friendly and maintainable' is an opinion, not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Navigation hub: two-sentence format description and three toctrees; no commands, code, installs or GUI steps.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 12-12 [inconsistent] YAML config is a single config_suews.yml file -- git grep -n 'config_suews' 7ec5929c0ad5 -- src/supy: no hits; src/supy/cmd/SUEWS.py lines 364-376 default to config.yml",
+    "C02 lines 12-12 [consistent] YAML is the current recommended format -- git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 300, 319): 'YAML Configuration (Recommended)', '.yml, .yaml: YAML format (modern, recommended)'",
+    "C03 lines 13-13 [inconsistent] Table format will be deprecated in future versions but is still supported -- git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 180-196, 320): namelist path still runs but already prints 'DEPRECATION WARNING: Namelist format is deprecated.'",
+    "C04 lines 15-39 [consistent] toctree targets exist -- git show 7ec5929c0ad5:docs/source/inputs/<target>.rst: yaml/index, yaml/layer-conventions, forcing-data, timestamp-convention, surface-data-preparation, converter, transition_guide, units_migration_guide, yaml/validation, tables/index all exist; yaml/config-reference/index is generated at build (docs/Makefile line 8 RST_OUTDIR, docs/generate_datamodel_rst.py lines 2492, 169)"
+  ],
+  "sign_off": null
+}

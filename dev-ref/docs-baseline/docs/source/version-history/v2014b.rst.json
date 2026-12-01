@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2014b.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "834292e4bf0a717a8eae454b4974bd923c07dccbb19bc6bf7670f03192cccdba",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All release-note items (lines 9-31): historical release note, describes the state at that release.",
+    "External links (Zenodo PDF and DOI, line 7): not checked.",
+    "Literature reference (lines 33-36), not checked per brief, but noted: the text reads 'Strachan IB Version 2014:' and 'doi:10.5194/gmd-7-1691-Version 2014.', whereas git show 7ec5929c0ad5:docs/source/assets/refs/refs-SUEWS.bib (lines 86-91) entry J14 has doi 10.5194/gmd-7-1691-2014 and year 2014; this looks like a find-replace corruption of the citation."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release note with archive links; no command or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 33-36 [unverifiable] Citation of Jarvi et al. (2014), GMD 7, 1691-1711, doi 10.5194/gmd-7-1691-2014 -- git show 7ec5929c0ad5:docs/source/assets/refs/refs-SUEWS.bib (lines 86-91): entry J14 has doi = {10.5194/gmd-7-1691-2014}, year 2014; page line 36 reads 'doi:10.5194/gmd-7-1691-Version 2014.' and line 33 'Strachan IB Version 2014:'"
+  ],
+  "sign_off": null
+}

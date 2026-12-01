@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SOLWEIG_input/SOLWEIG_input.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "ca0cab5d41206060c244691ef9e34ecff16df98ca74b0d3bcec6356a82d80004",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "SOLWEIG switch is named SOLWEIGout; the legacy RunControl key is SOLWEIGUse",
+      "evidence": [
+        "page lines 7-7 at 7ec5929c0ad5: \"If the SOLWEIG model option is used (SOLWEIGout=1), spatial data and a\"",
+        "git grep -n -i -w 'solweigout' 7ec5929c0ad5 -- src docs/source: only docs/source/inputs/tables/SOLWEIG_input/SOLWEIG_input.rst:7",
+        "git show 7ec5929c0ad5:src/supy/util/converter/table/rules.csv (line 200): 2016a->2017a rename SOLWEIGuse -> SOLWEIGUse in RunControl.nml",
+        "git grep -n 'option:: SOLWEIGUse' 7ec5929c0ad5 -- docs/source/inputs/tables/RunControl/scheme_options.rst: line 164"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F02",
+      "summary": "Page says SOLWEIG runs when enabled and needs a SOLWEIG input namelist; no code calls SOLWEIG or reads that file or the switch",
+      "evidence": [
+        "page lines 7-12 at 7ec5929c0ad5: \"SOLWEIGInput.nml file need to be prepared.\"",
+        "git grep -n 'SOLWEIG_cal_main' 7ec5929c0ad5 -- src/suews/src: suews_phys_solweig.f95:50 (definition) and suews_ctrl_driver.f95:66 (USE only); no CALL site",
+        "git grep -n -i 'solweiginput\\|solweiguse' 7ec5929c0ad5 -- src: only src/supy/util/converter/table/rules.csv:200 (rename rule); no reader",
+        "git show 7ec5929c0ad5:docs/source/version-history/v2019a.rst (line 26): 'SOLWEIG: fully removed from code.'"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Internal filename inconsistency SOLWEIGInput.nml (line 8) vs SOLWEIGinput_file.nml (line 14): no code reads either name, so neither is checkable.",
+    "Claims that DSM and SVF rasters must share resolution/extent and that SOLWEIG increases computation time: no current code path to check.",
+    "Option semantics on the child page SOLWEIGinput.rst not checked (separate page)."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Describes an option switch and input files to prepare plus an hlist of option links; no commands, code, installs or GUI sequence, and it does not include legacy-banner.txt (only its toctree child SOLWEIGinput.rst does).; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 7-7 [inconsistent] SOLWEIG is enabled with option SOLWEIGout=1 -- git grep -n -i -w 'solweigout' 7ec5929c0ad5 -- src docs/source: only hit is this page; legacy RunControl key is SOLWEIGUse (src/supy/util/converter/table/rules.csv:200, docs/source/inputs/tables/RunControl/RunControl.nml:4)",
+    "C02 lines 7-12 [inconsistent] Using the SOLWEIG option makes the model use SOLWEIG and read a SOLWEIG input namelist -- git grep -n 'SOLWEIG_cal_main' 7ec5929c0ad5 -- src/suews/src: definition (suews_phys_solweig.f95:50) and a USE (suews_ctrl_driver.f95:66) but no CALL; git grep -n -i 'solweiginput' 7ec5929c0ad5 -- src: no hits",
+    "C03 lines 18-47 [consistent] 27 :option: targets and :ref:`SOLWEIGinput` exist -- git grep -n '^.. option:: ' 7ec5929c0ad5 -- docs/source/inputs/tables/SOLWEIG_input/SOLWEIGinput.rst: each listed option defined once (e.g. Posture line 12, TransMin line 322); section title 'SOLWEIGinput' at line 7 resolved via sphinx.ext.autosectionlabel (docs/source/conf.py:273)",
+    "C04 lines 49-53 [consistent] toctree child SOLWEIGinput exists -- git show 7ec5929c0ad5:docs/source/inputs/tables/SOLWEIG_input/SOLWEIGinput.rst: file exists"
+  ],
+  "sign_off": null
+}

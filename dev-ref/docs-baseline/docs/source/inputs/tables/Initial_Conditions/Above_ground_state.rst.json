@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/Initial_Conditions/Above_ground_state.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "971493e9f237595986f801cd3df7554f00a2ef339f996772696f58253806ebb3",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Line 77: whether WaterState > StateLimit is enforced, warned or clipped (no static rule found; needs a runtime)",
+    "Line 77: whether a user-supplied WaterState survives the waterdepth assignment in _load.py line 2196 (order of namelist load vs default assignment not traced)",
+    "Example magnitudes 20000 mm and 1000 mm are guidance; not checked",
+    "Mapping of these keys through the table-to-YAML converter to initial_states.<surface>.state not traced beyond _save.py lines 1450-1455"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Legacy namelist key descriptions only; it does not include the legacy banner (no include directive) and asks the reader to run nothing.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-70 [consistent] Legacy keys PavedState..WaterState exist in the legacy reader -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2042-2048): pavedstate, bldgsstate, evetrstate, dectrstate, grassstate, bsoilstate, waterstate in dict_InitCond_default; _save.py lines 1450-1455 map them to state_surf",
+    "C02 lines 17-67 [consistent] If unknown, model assumes dry surfaces (0) -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2042-2047): default 0 for the six non-water states",
+    "C03 lines 77-77 [consistent] If unknown, WaterState takes WaterDepth from SUEWS_Water.txt -- git show 7ec5929c0ad5:src/supy/_load.py (lines 2194-2196): df_init[('waterstate','0')] = df_init['waterdepth']",
+    "C04 lines 77-77 [unverifiable] WaterState must not exceed StateLimit -- git grep -n -i 'waterstate' 7ec5929c0ad5 -- src/supy/_check.py src/supy/checker_rules_joint.json: no joint WaterState vs StateLimit rule found"
+  ],
+  "sign_off": null
+}

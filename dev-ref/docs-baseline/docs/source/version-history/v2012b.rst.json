@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2012b.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "312a34a187686cc571934939a72093652c612b0a331957f9f069cb136e91afd7",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Items 1-4 (error messages, Problem.txt, model stopping on problematic data): historical release note, describes the state at that release."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release note. The only imperative, 'Just delete lines from file' (line 22), is an edit to RunControl.nml, not a command to run; treated as not executable.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 19-22 [consistent] defaultFcld, defaultPres, defaultRH, defaultT, defaultU are no longer used and can be deleted from RunControl.nml -- git grep -n -i 'defaultFcld\\|defaultPres\\|defaultRH\\|defaultT\\b\\|defaultU\\b' 7ec5929c0ad5 -- src: no matches",
+    "C02 lines 1-24 [consistent] Page has no internal cross-references -- git grep -n ':ref:\\|:doc:' 7ec5929c0ad5 -- docs/source/version-history/v2012b.rst: no matches; page is listed in docs/source/version-history/version-history.rst:33"
+  ],
+  "sign_off": null
+}

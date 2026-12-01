@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/version-history.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "033bb70c4048dfe61682509ef36f2c2825834ff9a92fa890b197c7552844f748",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "External GitHub URL not fetched",
+    "Completeness of pre-2025 release list against historical tags not checked (historical)"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Toctree of release-note pages plus a pointer to CHANGELOG.md; nothing to run.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 13-35 [consistent] Every toctree entry has a page -- git ls-tree --name-only 7ec5929c0ad5 docs/source/version-history/: all 20 entries v2011b .. v2026.6.5 exist (plus version-history.rst)",
+    "C02 lines 16-20 [consistent] Recent releases listed: 2026.6.5, 2026.4.3, 2026.1.28, 2025.11.20, 2025.10.15 -- git tag -l (non-dev, 2025 onward): 2025.10.15, 2025.11.20, 2026.1.28, 2026.4.3, 2026.6.5; none missing",
+    "C03 lines 9-9 [consistent] CHANGELOG.md exists at the repository root -- git show 7ec5929c0ad5:CHANGELOG.md: file exists"
+  ],
+  "sign_off": null
+}

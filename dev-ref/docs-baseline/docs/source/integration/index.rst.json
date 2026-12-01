@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/integration/index.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "8b18ddbe80027b9c20a63f09699213c56ab417e25069e35b778448709d15bb58",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Child pages not checked here"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Section index with one sentence and a toctree.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-14 [consistent] Toctree targets model-coupling and complementary-tools exist -- git ls-tree --name-only 7ec5929c0ad5 docs/source/integration/: model-coupling.rst and complementary-tools.rst present (wrf-suews.rst reached via model-coupling.rst line 25)"
+  ],
+  "sign_off": null
+}

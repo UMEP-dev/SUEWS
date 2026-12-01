@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/ESTM_input/ESTMinput.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "cb1205ebb578235c5d9f7b0704b6cb9502b36ac60548c041b714cdb827d9d1a0",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Seven ESTMinput.nml keys are presented as Required model inputs, but no code reads any of them and ESTM (StorageHeatMethod 4) is rejected",
+      "evidence": [
+        "page lines 10-90 at 7ec5929c0ad5: \".. option:: TsurfChoice\n\n\t:Requirement:\n\t\tRequired\"",
+        "git grep -n -i 'TsurfChoice\\|evolveTibld\\|IbldCHmod\\|LBC_soil\\|Theat_fix\\|Theat_off\\|Theat_on' 7ec5929c0ad5 -- src: no matches, so neither the kernel nor the table-to-YAML converter reads these keys",
+        "git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 297-306): '4: ESTM ... not available: rejected at validation'",
+        "git grep -n -i 'ESTMinput' 7ec5929c0ad5 -- src/supy/util/converter: no matches (exit status 1)"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Option codes and meanings in TsurfChoice.csv, evolveTibld.csv, IbldCHmod.csv: no code implements them at the pinned commit, so there is nothing to check them against.",
+    "Units ([degC]) and the conditional dependencies (evolveTibld=1/2) for the same reason.",
+    "Whether the page renders without warnings (needs a Sphinx build); the page has no legacy banner of its own."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Option descriptions with csv-table includes only; the page does not include the legacy banner and gives no command or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-90 [inconsistent] TsurfChoice, evolveTibld, IbldCHmod, LBC_soil, Theat_fix, Theat_off, Theat_on are inputs read by SUEWS (all marked Required) -- git grep -n -i 'TsurfChoice\\|evolveTibld\\|IbldCHmod\\|LBC_soil\\|Theat_fix\\|Theat_off\\|Theat_on' 7ec5929c0ad5 -- src: no matches anywhere under src (Fortran kernel, bridge, supy loader and converter)",
+    "C02 lines 10-90 [inconsistent] ESTM inputs are used by the model -- git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 297-306): StorageHeatMethod 4 ESTM 'not available: rejected at validation'; git grep -n 'ESTM (4) is disabled' 7ec5929c0ad5 -- src/suews/src/suews_ctrl_driver.f95: line 2913",
+    "C03 lines 17-46 [consistent] Option tables come from TsurfChoice.csv, evolveTibld.csv, IbldCHmod.csv -- git ls-tree --name-only 7ec5929c0ad5 docs/source/inputs/tables/ESTM_input/: TsurfChoice.csv, evolveTibld.csv, IbldCHmod.csv present",
+    "C04 lines 1-90 [consistent] Page is reachable as a legacy reference -- git grep -n 'ESTMinput' 7ec5929c0ad5 -- docs/source/inputs/tables/ESTM_input/ESTM_input.rst: toctree entry (line 83) under a parent page that states ESTM is not available"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2018a.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "81757bdde5dfabc7b709600d293f1fbf7cb9faee4210a1712d08f36e0f554718",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All release-note content (lines 7-42): historical release note, describes the state at that release.",
+    "Default-role references `SUEWS_SiteSelect.txt`, `SUEWS_Veg.txt`, `SUEWS_BiogenCO2.txt`, `RunControl.nml` (lines 31-34): labels exist without the .txt/.nml suffix (e.g. docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_SiteSelect.rst line 3 '_SUEWS_SiteSelect'); whether the 'any' role resolves the suffixed names needs a nitpicky Sphinx build (conf.py line 471 nitpicky = True).",
+    "The :code:`TraifficRate` spelling (line 33) is inside a historical note and not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code block or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 20-20 [consistent] Cross-reference :doc:`../inputs/converter` resolves -- git ls-tree --name-only 7ec5929c0ad5 docs/source/inputs/: converter.rst present",
+    "C02 lines 21-21 [consistent] `benchmark_report` (default role 'any') resolves -- git grep -n '_benchmark_report:' 7ec5929c0ad5 -- docs/source/benchmark/benchmark_report.rst: line 3; docs/source/conf.py line 387 default_role = 'any'",
+    "C03 lines 30-35 [consistent] Default-role targets StabilityMethod, EnergyUseProfWD/WE, ActivityProfWD/WE, BiogenCO2Code, TrafficRate_WD/WE, QF0_BEU_WD/WE, EmissionsMethod exist -- git grep -n 'option:: StabilityMethod$\\|option:: EmissionsMethod$' 7ec5929c0ad5 -- docs/source/inputs/tables/RunControl/scheme_options.rst: lines 112, 65; git grep -n 'option:: EnergyUseProfWD$' 7ec5929c0ad5 -- docs/source/inputs/tables/SUEWS_SiteInfo/Input_Options.rst: line 990 (others likewise found in Input_Options.rst)"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/acknowledgement.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "5f510a907b4f7fdcf91d243c25ae50bb8e2d32a9fe9cf7d113bc5d57e9e68a2e",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 9-30: suews.io, suews.io/team, /funding, /dependencies URLs and the claim that credits there stay in sync with each release are external; not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Prose with external links only; line 35 asks readers to 'open an issue on GitHub', which is a request, not a command or procedure to execute.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 34-35 [consistent] Issues are filed on github.com/UMEP-dev/SUEWS -- git show 7ec5929c0ad5:.claude/rules/00-project-essentials.md: 'Remote: git@github.com:UMEP-dev/SUEWS.git' (Git section) matches the linked repository"
+  ],
+  "sign_off": null
+}

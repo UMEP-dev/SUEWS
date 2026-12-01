@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/utility-functions.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "8bdebfba28e393023cdb4195b88942e2ba45dcb02219a6c880e3bc7be5702e93",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Whether the autosummary stub pages build and the :doc: link resolves at build time (needs a Sphinx build).",
+    "Completeness of the 'comprehensive set' (line 10): supy.util also exports names not listed on the page (e.g. read_suews, read_forcing, get_spinup_state, diagnose_flux_performance, replace_ohm_coeffs, cal_smd_veg, soil_moisture_to_content); the page makes no explicit completeness claim, so this was not treated as a mismatch.",
+    "Runtime behaviour of the listed functions (no compiled SuPy available)."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Only prose and autosummary listings of supy.util symbols; no command, code block or instruction to run anything (the tutorial link is a pointer, not an instruction to execute).; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 8-8 [consistent] Symbols live in module supy.util -- git show 7ec5929c0ad5:src/supy/util/__init__.py: module re-exports the listed functions from private submodules",
+    "C02 lines 17-20 [consistent] gen_forcing_era5 exists and downloads/processes ERA-5 data -- git grep -n 'gen_forcing_era5\\|cdsapi' 7ec5929c0ad5 -- src/supy/util/__init__.py src/supy/util/_era5.py: imported from ._era5; download_cds uses cdsapi.Client (line 300-304)",
+    "C03 lines 27-32 [consistent] gen_epw, read_epw, fill_gap_all exist in supy.util -- git show 7ec5929c0ad5:src/supy/util/__init__.py: 'from ._gap_filler import fill_gap_all', 'from ._tmy import gen_epw, read_epw'; git grep -n 'def read_epw\\|def gen_epw' 7ec5929c0ad5 -- src/supy/util/_tmy.py: lines 323, 461",
+    "C04 lines 39-43 [consistent] derive_ohm_coef and sim_ohm exist (OHM analysis) -- git grep -n 'def ' 7ec5929c0ad5 -- src/supy/util/_ohm.py: derive_ohm_coef (line 18), sim_ohm (line 155)",
+    "C05 lines 50-55 [consistent] cal_gs_suews, cal_gs_obs, calib_g exist -- git show 7ec5929c0ad5:src/supy/util/__init__.py: all three imported from ._gs",
+    "C06 lines 62-67 [consistent] plot_comp, plot_day_clm, plot_rsl exist -- git show 7ec5929c0ad5:src/supy/util/__init__.py: 'from ._plot import plot_comp, plot_day_clm, plot_rsl'",
+    "C07 lines 74-78 [consistent] cal_z0zd and cal_neutral exist -- git grep -n 'def cal_neutral\\|def cal_z0zd' 7ec5929c0ad5 -- src/supy/util/_roughness.py: lines 7 and 78",
+    "C08 lines 83-98 [consistent] Attribution functions (attribute, diagnose, *_t2/_q2/_u10, AttributionResult) exist and use Shapley decomposition -- git show 7ec5929c0ad5:src/supy/util/__init__.py: all nine names imported from ._attribution; git grep -n -i shapley 7ec5929c0ad5 -- src/supy/util/_attribution/__init__.py: 'exact Shapley decomposition' (line 5)",
+    "C09 lines 84-84 [consistent] Citation keys S53 and O72 exist -- git grep -n '{S53,\\|{O72,' 7ec5929c0ad5 -- docs/source/assets/refs/refs-others.bib: lines 1116 and 1128",
+    "C10 lines 85-85 [consistent] Tutorial auto_examples/tutorial_07_attribution exists -- git ls-tree --name-only 7ec5929c0ad5 docs/source/tutorials/: tutorial_07_attribution.py present; docs/source/conf.py sphinx_gallery_conf examples_dirs ['tutorials']"
+  ],
+  "sign_off": null
+}

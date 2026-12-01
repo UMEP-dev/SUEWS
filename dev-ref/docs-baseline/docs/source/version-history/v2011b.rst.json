@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2011b.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "bf07404c386f9b3e0274b8822ea475d135c683b72b37fa713007dc57aaee7237",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All items (lines 8-35: SUEWSInput.nml/HeaderInput.nml keys HydraulicConduct, SatHydraulicConduct, defaultQf, defaultQs, GrassFractionIrrigated etc., SAHP AHDIUPRF with EmissionsMethod = 1, OHM file SSss_YYYY.ohm): historical release note, describes the state at that release. Whether 'EmissionsMethod' is an anachronistic name for the 2011b option cannot be checked against current code."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 8-9 [consistent] Substitution |m^-2| is defined -- git grep -n -F 'm^-2|' 7ec5929c0ad5 -- docs/source/conf.py: '.. |m^-2| replace:: m\\ :sup:`-2`' in rst_prolog at line 400",
+    "C02 lines 5-5 [consistent] Page is reachable from the version-history toctree -- git grep -n 'v2011b' 7ec5929c0ad5 -- docs/source/version-history/version-history.rst: toctree entry at line 35"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/references.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "f94e0ec6c691c4db22f3c16fcb40442c17d0ffa06b6fde0e1bd4e1483f0076e5",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "LaTeX \\renewcommand\\chapter workaround (lines 3-8) and the cited-only bibliography content need a docs/PDF build; not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Bibliography directive and raw LaTeX only; nothing to run.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 16-17 [consistent] Style refs is registered and bib files configured -- git show 7ec5929c0ad5:docs/source/conf.py (lines 776-781, 1005): bibtex_bibfiles lists three .bib files; register_plugin(\"pybtex.style.formatting\", \"refs\", MyStyle_author_year)"
+  ],
+  "sign_off": null
+}

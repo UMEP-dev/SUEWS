@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/related-softwares/related_softwares.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "6088ad0149f5a9e75e9ddecce1aca7f9225f6219cd07369b9026eb1a89cb97f3",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Label complementary_tools is defined twice (here and integration/complementary-tools.rst); duplicate definition, no :ref: referrers at the pin",
+      "evidence": [
+        "page lines 4-4 at 7ec5929c0ad5: \".. _complementary_tools:\"",
+        "git grep -n '_complementary_tools:' 7ec5929c0ad5 -- docs/source: docs/source/integration/complementary-tools.rst:3 and docs/source/related-softwares/related_softwares.rst:4",
+        "git grep -n 'complementary_tools>\\|:ref:.complementary_tools' 7ec5929c0ad5 -- docs: no referrers",
+        "git show 7ec5929c0ad5:docs/source/conf.py (lines 373-377): exclude_patterns does not exclude this page, so both definitions are built"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Capability bullets 'Building energy models', 'Traffic emissions', 'Climate scenarios' (lines 31-33): restated in integration/model-coupling.rst lines 36-38 but no code or worked example backs them; not checkable statically.",
+    "Whether Sphinx emits a duplicate-label warning for F01 needs a build; static duplication verified."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Orphan overview page with a toctree and capability bullets; no commands or code.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 18-21 [consistent] toctree target umep exists -- git ls-tree --name-only 7ec5929c0ad5 docs/source/related-softwares/: umep.rst present",
+    "C02 lines 27-27 [consistent] :doc: ../integration/index exists -- git ls-tree --name-only 7ec5929c0ad5 docs/source/integration/: index.rst present",
+    "C03 lines 30-30 [consistent] WRF coupling documented under integration -- git show 7ec5929c0ad5:docs/source/integration/model-coupling.rst (line 25): toctree entry 'Coupling with WRF <wrf-suews>'; docs/source/integration/wrf-suews.rst exists",
+    "C04 lines 4-4 [inconsistent] Label complementary_tools is unique -- git grep -n '_complementary_tools:' 7ec5929c0ad5 -- docs/source: defined in both docs/source/integration/complementary-tools.rst line 3 and docs/source/related-softwares/related_softwares.rst line 4",
+    "C05 lines 13-13 [consistent] SuPy is the Python interface -- git show 7ec5929c0ad5:pyproject.toml (lines 18-19, 164): project name supy, console script suews = supy.cmd.suews_cli:main"
+  ],
+  "sign_off": null
+}

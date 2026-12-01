@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/yaml/layer-conventions.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "7f079deac7d2d6526daf423d41f10b77988f4de29f8c2a83b146feaf1486ee2c",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Warning says validator does not enforce five-entry thermal_layers and short arrays pass; code now rejects short arrays the method reads, at load",
+      "evidence": [
+        "page lines 89-96 at 7ec5929c0ad5: \"The current configuration validator checks that required material-property arrays are present and non-empty, but it does not enforce a length of five.\"",
+        "git show 7ec5929c0ad5:src/supy/data_model/core/config.py (lines 6272-6372): _iter_active_thermal_issues adds an issue when a read thermal_layers array has len != THERMAL_LAYER_COUNT ('must be a list of 5 numbers, one per material layer'); land-cover arrays under methods 5/6 (and 7 non-bldgs, 8 bldgs), k/rho_cp when supplied under other methods, and roof/wall arrays under EHC+SPARTACUS",
+        "git grep -n 'THERMAL_LAYER_COUNT: int = 5' 7ec5929c0ad5 -- src/supy/data_model/validation/required_fields.py: constant is 5",
+        "git show 7ec5929c0ad5:src/supy/data_model/core/config.py (lines 1559-1575 and 5718-5736): the issues are raised as critical validation errors at load and again in validate_non_null_ref_values at handoff",
+        "Commit b26d290b7d3 (#2480) message: 'A supplied array the method reads must now hold five entries ... Checked at load and at the engine handoff.' The page lines 92-96 ('Whatever the method ... passes validation and then fails ... with an IndexError') are therefore also stale except for a short dz under methods 0/1/3, which is still not length-checked"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Runtime behaviour: whether a short dz under methods 0/1/3 later raises IndexError when SUEWSSimulation is created (needs a runtime)",
+    "Lines 40-42: 'targeted regression tests' are not named; not located",
+    "Lines 32-34 and 53-56 geometry explanations are conceptual; not checked against Fortran indexing beyond the data-model docstrings",
+    "Lines 232-233: claim that non-SPARTACUS radiation ignores roof/wall optical properties not traced through the NARP Fortran path",
+    "Lines 182-183 and 200-201 ('keep five-entry arrays for consistency') understate that five entries are now required under 6/8; not raised separately because it follows from F01",
+    "Generated :ref: labels (thermallayers, verticallayers, rooflayer, walllayer, modelphysics) exist only after the build; only the generator and classes were checked"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Conceptual page with ASCII diagrams, list-tables and one illustrative YAML fragment (lines 121-133) that is explicitly 'abbreviated and not a complete site configuration'; no command, code to run, install or GUI sequence is requested.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 100-149 [consistent] storage_heat codes 0,1,3,4,5,6,7,8 with the meanings OBSERVED, OHM, AnOHM, ESTM, EHC, DyOHM, STEBBS, DyOHM building-only -- git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 296-321): StorageHeatMethod OBSERVED=0, OHM_WITHOUT_QF=1, ANOHM=3, ESTM=4, EHC=5, DyOHM=6, STEBBS=7, DyOHM_BUILDING=8; no code 2",
+    "C02 lines 114-161 [consistent] ESTM (storage_heat: 4) is rejected at validation -- git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 1492-1509): field_validator _reject_estm raises ValueError 'storage_heat=4 (ESTM) is not available'",
+    "C03 lines 87-98 [inconsistent] Validator checks arrays only present/non-empty, does not enforce length five; short dz/k/rho_cp pass validation under any method and fail later with IndexError -- git show 7ec5929c0ad5:src/supy/data_model/core/config.py (lines 6272-6372): _iter_active_thermal_issues requires len == THERMAL_LAYER_COUNT for arrays the storage-heat method reads; git grep -n 'THERMAL_LAYER_COUNT: int = 5' 7ec5929c0ad5 -- src/supy/data_model/validation/required_fields.py",
+    "C04 lines 163-176 [consistent] EHC with SPARTACUS resolves roof/wall facets and non-building land covers (water via its own conduction step), skips bldgs; otherwise lumps land covers into one plan-area slab -- git show 7ec5929c0ad5:src/suews/src/suews_phys_ehc.f95 (lines 684-686, 692-694, 966-973, 988-992): bldgs column skipped when not use_lumped_slab; lumped plan-area slab branch; water uses heatcond1d_water",
+    "C05 lines 184-194 [consistent] Method 7 requires SPARTACUS-Surface net radiation 1001-1003 -- git show 7ec5929c0ad5:src/supy/data_model/core/config.py (lines 4558-4596): method 7 requires net_radiation_method in {1001, 1002, 1003}",
+    "C06 lines 104-109 [consistent] Per-method land-cover material-layer use: 6 all land covers, 7 non-building only, 8 bldgs only -- git show 7ec5929c0ad5:src/supy/data_model/core/type.py (lines 905-925): surface_thermal_layer_contract returns all-read for 5/6, non-bldgs for 7, bldgs for 8",
+    "C07 lines 112-113 [consistent] AnOHM bulk properties ch_anohm, rho_cp_anohm, k_anohm exist -- git grep -n -E '^    (ch_anohm|rho_cp_anohm|k_anohm):' 7ec5929c0ad5 -- src/supy/data_model/core/surface.py: fields at lines 403, 412, 421",
+    "C08 lines 67-79 [consistent] thermal_layers fields dz (m), k (W m-1 K-1), rho_cp (J m-3 K-1); dz individual thickness, not cumulative -- git show 7ec5929c0ad5:src/supy/data_model/core/surface.py (lines 85-124): ThermalLayers dz/k/rho_cp with units m, W m-1 K-1, J m-3 K-1; dz 'not cumulative depths'",
+    "C09 lines 220-230 [consistent] roof_albedo_dir_mult_fact only on RoofLayer, wall_specular_frac only on WallLayer; cross-facet copies stripped on load with DeprecationWarning -- git show 7ec5929c0ad5:src/supy/data_model/core/field_renames.py (lines 1915-1921, 2049-2079): cross-facet keys popped with warnings.warn(..., DeprecationWarning); surface.py lines 1532-1575 field ownership",
+    "C10 lines 36-37 [consistent] veg_frac and veg_scale must be zero in layers starting at or above the tallest tree -- git show 7ec5929c0ad5:src/supy/data_model/core/config.py (lines 4937-4948): _validate_spartacus_veg_dimensions checks layers from first index with max_tree <= height[index]",
+    "C11 lines 38-39 [consistent] Default sample uses NARP radiation -- git show 7ec5929c0ad5:src/supy/sample_data/sample_config.yml (lines 29-31): net_radiation: narp",
+    "C12 lines 238-243 [unverifiable] Cross-references thermallayers, verticallayers, rooflayer, walllayer, modelphysics, SPARTACUS-Surface resolve -- git grep -n '^.. _SPARTACUS-Surface:' 7ec5929c0ad5 -- docs/source/parameterisations-and-sub-models.rst: label exists; the other five are generated at build time by docs/generate_datamodel_rst.py (line 515, label = model_name.lower()) from classes ThermalLayers, VerticalLayers, RoofLayer, WallLayer, ModelPhysics, which exist"
+  ],
+  "sign_off": null
+}

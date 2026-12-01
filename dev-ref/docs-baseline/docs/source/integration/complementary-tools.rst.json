@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/integration/complementary-tools.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "5d7ad79bbacfbd22696030fa3f928fa0c76c7567fdb8ed3d9e9627f1778b176b",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Label complementary_tools is defined twice (this page and orphan related-softwares/related_softwares.rst), so refs to it are ambiguous",
+      "evidence": [
+        "page lines 3-3 at 7ec5929c0ad5: \".. _complementary_tools:\"",
+        "git grep -n '_complementary_tools:' 7ec5929c0ad5 -- docs/source: integration/complementary-tools.rst:3 and related-softwares/related_softwares.rst:4 (an :orphan: near-copy of this page)",
+        "git grep -n 'complementary_tools>\\|ref:`complementary_tools' 7ec5929c0ad5 -- docs/source: no in-repo :ref: users found"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "UMEP capability claims (lines 19-24) and the 'primary modern interface' wording: external tool / terminology, not code-owned.",
+    "Whether Sphinx reports the duplicate label as a warning in the current build not observed (needs a build)."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Descriptive page about UMEP with a toctree link; no commands, code, installs or GUI action sequence.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 26-29 [consistent] toctree target ../related-softwares/umep exists -- git show 7ec5929c0ad5:docs/source/related-softwares/umep.rst: file exists",
+    "C02 lines 3-3 [inconsistent] Label complementary_tools identifies this page -- git grep -n '_complementary_tools:' 7ec5929c0ad5 -- docs/source: defined in integration/complementary-tools.rst:3 and related-softwares/related_softwares.rst:4",
+    "C03 lines 1-29 [consistent] Page is reachable from a toctree -- git grep -n 'complementary-tools' 7ec5929c0ad5 -- docs/source/integration/index.rst: line 14"
+  ],
+  "sign_off": null
+}

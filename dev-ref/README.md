@@ -46,6 +46,9 @@ when a guide here disagrees with a rule, skill or agent file, follow the higher 
 - **[Regression Checklist](REGRESSION_CHECKLIST.md)** - Lessons from past failures, each with a trigger readable from the diff
   - Read by the `audit-pr` and `fix-issue` skills from the base branch
 
+- **[Exercise-docs Baseline](docs-baseline/README.md)** - Per-page baseline entries for hand-written documentation (#2188)
+  - Triage of every hand-written page, the exercise queue, and drafted findings awaiting sign-off
+
 - **[Maintainers](../MAINTAINERS.md)** - Who holds each role
   - The maintainers, and the owners and reviewers of each module
 

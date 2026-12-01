@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2017a.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "a76f9e6e77280e5ebc4b05c93a5ed1c8ca88262d5f14f431ee043d5810e24aac",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 8-38: historical release note, describes the state at that release (input/output formats, LAI, longitude sign, OHM running means, problems.txt/warnings.txt, AnOHM/ESTM status)"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release notes for 2017a; no instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 3-3 [consistent] Label new_2017a is defined once -- git grep -n '_new_2017a:' 7ec5929c0ad5 -- docs/source: single definition in this file",
+    "C02 lines 5-5 [consistent] Page is registered in the version-history toctree -- git show 7ec5929c0ad5:docs/source/version-history/version-history.rst (line 27): v2017a"
+  ],
+  "sign_off": null
+}

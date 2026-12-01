@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/tutorials/README.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "4133b078d8260fcfb7dc4c05d26cadc76ac82ab05a97f8dc91980dc24d3dff9f",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 8-10 and 14-18: that every tutorial executes end-to-end with only the documented install, and that notebook downloads actually appear in the built site, need a runtime/docs build; covered by exercising the tutorial scripts themselves."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Gallery header prose only. Line 18 '**Requirements**: Tutorials require SuPy. See :doc:`/installation` for setup.' points to another page for installation rather than giving a command; the executable tutorials are separate .py files exercised on their own.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 18-18 [consistent] :doc:`/installation` exists and covers installing SuPy -- git ls-tree --name-only 7ec5929c0ad5 docs/source/: installation.rst present; git grep -n 'pip install supy' 7ec5929c0ad5 -- docs/source/installation.rst: line 45",
+    "C02 lines 14-15 [consistent] Each tutorial is a percent-format .py script -- git grep -c '^# %%' 7ec5929c0ad5 -- docs/source/tutorials/*.py: all 8 tutorial_0N_*.py files contain 9-16 '# %%' cell markers",
+    "C03 lines 15-16 [consistent] An auto-generated .ipynb is available for each tutorial -- git show 7ec5929c0ad5:docs/source/conf.py (lines 321-343): sphinx_gallery_conf with examples_dirs ['tutorials'], download_all_examples True, notebook_images True (sphinx-gallery emits per-example notebook downloads)",
+    "C04 lines 3-3 [consistent] README is the gallery header for the tutorials directory -- git show 7ec5929c0ad5:docs/source/conf.py (lines 321-324): examples_dirs ['tutorials'], gallery_dirs ['auto_examples']"
+  ],
+  "sign_off": null
+}

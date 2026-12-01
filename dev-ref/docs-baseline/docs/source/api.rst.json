@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "bbe81b5c766264e674177b50ad76af5726e178dbd90d39c65499b8684a19b1d5",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Says Python equivalents cover all CLI operations; target page covers only validate/convert/run/schema of 11 suews subcommands",
+      "evidence": [
+        "page lines 38-39 at 7ec5929c0ad5: \"Python equivalents for all command-line operations. See :doc:`api/python-cli-equivalents`.\"",
+        "git grep -n 'add_command' 7ec5929c0ad5 -- src/supy/cmd/suews_cli.py: lines 62-72 register validate, schema, convert, init, run, inspect, summarise, compare, diagnose, knowledge, contracts",
+        "git grep -n 'include::' 7ec5929c0ad5 -- docs/source/api/python-cli-equivalents.rst: lines 14-20 include only validation, conversion, run and schema sections",
+        "git show 7ec5929c0ad5:docs/source/api/python-cli-equivalents.rst (line 8): the target page itself says 'Python equivalents for common SUEWS command-line operations'"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Whether :class:`~supy.SUEWSSimulation` resolves in the built docs (autodoc, build-time).",
+    "'converting between SUEWS formats and versions' (line 45): converter scope not traced; covered by the api/converter page checks.",
+    "'complete API' / 'comprehensive functionality' (line 8): descriptive prose, not checkable."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Landing page: hidden toctree plus one-line summaries; no command, code block or install/run instruction.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-21 [consistent] Eight toctree targets api/simulation ... api/converter exist -- git show 7ec5929c0ad5:docs/source/api/<name>.rst for simulation, core-functions, utility-functions, command-line, knowledge-pack, python-cli-equivalents, io-data-structures, converter: all eight files exist",
+    "C02 lines 24-24 [consistent] supy.SUEWSSimulation is a public class -- git grep -n 'SUEWSSimulation' 7ec5929c0ad5 -- src/supy/__init__.py: listed in __all__ (line 49) and lazily imported from .suews_sim (lines 167-171)",
+    "C03 lines 26-27 [consistent] The procedural interface is retired -- git grep -n 'def run_supy\\|def init_supy' 7ec5929c0ad5 -- src/supy: no matches; src/supy/__init__.py __all__ keeps only load_forcing_grid as a deprecated procedural name (_DEPRECATED_FUNCTIONAL_NAMES)",
+    "C04 lines 32-33 [consistent] CLI covers running simulations and converting configurations -- git grep -n 'add_command' 7ec5929c0ad5 -- src/supy/cmd/suews_cli.py: lines 64 and 66 register 'convert' and 'run'",
+    "C05 lines 35-36 [consistent] Knowledge pack is Git-bound source evidence for local agents -- git show 7ec5929c0ad5:docs/source/api/knowledge-pack.rst (lines 8-9): 'a Git-bound source-evidence artefact for local agents'",
+    "C06 lines 38-39 [inconsistent] Python equivalents exist for all command-line operations -- git grep -n 'add_command' 7ec5929c0ad5 -- src/supy/cmd/suews_cli.py: lines 62-72 register 11 subcommands; git grep -n 'include::' 7ec5929c0ad5 -- docs/source/api/python-cli-equivalents.rst: only validation, conversion, run, schema (lines 14-20)"
+  ],
+  "sign_off": null
+}

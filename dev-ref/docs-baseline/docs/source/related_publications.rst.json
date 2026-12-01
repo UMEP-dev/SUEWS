@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/related_publications.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "1f7ffcde419307564fb7172e8cd9821ab77ca06baa7d460fc94d87cd605daddb",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Claims reverse-chronological order, but the sort compares month as a string, so Oct-Dec entries fall below Feb-Sep entries of the same year",
+      "evidence": [
+        "page lines 21-21 at 7ec5929c0ad5: \"1. The list below is sorted in reversed chronological order.\"",
+        "git show 7ec5929c0ad5:docs/source/conf.py (lines 944-975): MySort_year_author_title sorts keys (year, str(num_mon), author, title) with reverse=True, so '9' > '2' > '12' > '10' > '1'",
+        "git grep -n -E '^@article\\{(K18WRR|K18UC|W18|A18|H24|X24|sun2024wrf),' 7ec5929c0ad5 -- docs/source/assets/refs/refs-SUEWS.bib: entries at lines 33, 409, 535, 554, 618, 633, 648",
+        "git grep -n 'month = ' 7ec5929c0ad5 -- docs/source/assets/refs/refs-SUEWS.bib: lines 41 jan (sun2024wrf), 424 mar (K18UC), 551 sep (K18WRR), 569 dec (A18), 625 nov (X24), 640 apr (H24), 656 feb (W18); with string months, 2018 renders sep, mar, feb, dec and 2024 renders apr, nov, jan"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Chip placement wording ('the chips above', line 22) depends on rendered layout; the mount div follows the note in source, but the theme rendering was not built; not checked.",
+    "Raw LaTeX \\begingroup without a matching \\endgroup on this page (lines 3-7): PDF-builder behaviour, needs a LaTeX build; not checked.",
+    "Contents and metadata of individual bibliography entries: not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Bibliography page with a raw HTML mount and note text; the ``related_publications.html?topic=radiation`` example is a URL, not a command.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 17-25 [consistent] Label community_publications exists -- git grep -n '_community_publications:' 7ec5929c0ad5 -- docs/source: docs/source/community_publications.rst line 3",
+    "C02 lines 33-33 [consistent] Bib file assets/refs/refs-SUEWS.bib exists and is configured -- git show 7ec5929c0ad5:docs/source/conf.py (lines 776-780): bibtex_bibfiles includes assets/refs/refs-SUEWS.bib",
+    "C03 lines 34-34 [consistent] Style refs_recent is registered -- git grep -n 'refs_recent' 7ec5929c0ad5 -- docs/source/conf.py: register_plugin(\"pybtex.style.formatting\", \"refs_recent\", MyStyle_year_author) at line 1031",
+    "C04 lines 21-21 [inconsistent] List sorted in reverse chronological order -- git show 7ec5929c0ad5:docs/source/conf.py (lines 944-975): sort key (year, str(month_number), author, title) sorted reverse=True; month compared as a string",
+    "C05 lines 22-24 [consistent] Topic chips with multi-select; ?topic=radiation in URL auto-applies a filter -- git show 7ec5929c0ad5:docs/source/_static/publications-filter.js (lines 21, 31-37, 155-170): 'radiation' topic, reads comma-separated ?topic= values and activates matching chips; refs-SUEWS.bib has keywords containing radiation",
+    "C06 lines 30-30 [consistent] Mount element id pub-filter-mount used by the filter script -- git grep -n 'pub-filter-mount' 7ec5929c0ad5 -- docs/source/_static/publications-filter.js: getElementById('pub-filter-mount') at lines 91 and 159; conf.py lines 542-545 load the script"
+  ],
+  "sign_off": null
+}

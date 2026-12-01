@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2012a.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "5c710ff8bafda96d2a851ed88cf8ae833c24bdf586f23c975370dcaab9cd757a",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All items (problems.txt, input format changes, Excel/R tools, OHM coefficient files, DailyState.txt, surface types, 'Please email Sue'): historical release note, describes the state at that release.",
+    "No internal cross-references on the page."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands, code, installs or GUI steps.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 4-5 [consistent] Page is listed in the version-history toctree -- git grep -n 'v2012a' 7ec5929c0ad5 -- docs/source/version-history/version-history.rst: line 34"
+  ],
+  "sign_off": null
+}

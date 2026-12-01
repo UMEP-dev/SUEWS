@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/integration/model-coupling.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "89ae43a9f44d21613344ee51b585cfb0ddd357cd91944edaa36fc7427aa92569",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Page names suews_cal_tstep as SuPy's direct route to the kernel; no such SuPy symbol exists (the Python driver was removed in #1209)",
+      "evidence": [
+        "page lines 13-13 at 7ec5929c0ad5: \"- **Low-level API access**: Direct access to SUEWS computation kernel through ``suews_cal_tstep``\"",
+        "git grep -n 'suews_cal_tstep' 7ec5929c0ad5: the only match in the tree is this page (docs/source/integration/model-coupling.rst line 13)",
+        "git log -S'suews_cal_tstep' --oneline 7ec5929c0ad5 -- src/supy: most recent commit 13e8c75ba4d 'replace f90wrap with Rust FFI bridge as sole simulation backend (#1209)'; git show 13e8c75ba4d -- src/supy removes def suews_cal_tstep_multi",
+        "git grep -n -i 'cal_tstep' 7ec5929c0ad5 -- src: only the same-named but unrelated Fortran helper SUEWS_cal_tstep (src/suews/src/suews_util_time.f95 lines 254-274), which computes nsh/nsh_real/tstep_real and is not exposed through src/supy or src/suews_bridge"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Whether any current public SuPy API supports per-timestep two-way exchange (lines 8, 12): needs a runtime check; the linked tutorial itself states it shows one-way coupling.",
+    "Capability claims for building energy, traffic emission and climate scenario coupling (lines 14, 36-38): no code or example to check against.",
+    "The API-status note (line 29) and whether tutorial_06 executes in the gallery build (runtime)."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Prose, a tutorial link and a toctree only; no command, code block or instruction to run anything (line 20 points to a tutorial without telling the reader to run it).; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 13-13 [inconsistent] suews_cal_tstep gives direct access to the SUEWS computation kernel via SuPy -- git grep -n 'suews_cal_tstep' 7ec5929c0ad5: only hit is docs/source/integration/model-coupling.rst line 13 (no symbol of that name under src); git grep -n -i 'cal_tstep' 7ec5929c0ad5 -- src: only the same-named but unrelated Fortran helper SUEWS_cal_tstep (src/suews/src/suews_util_time.f95 lines 254-274, used at line 450 and imported in suews_ctrl_driver.f95 line 70), which derives nsh/tstep_real; git log -S'suews_cal_tstep' --oneline 7ec5929c0ad5 -- src/supy: last touched by 13e8c75ba4d (#1209, Rust FFI bridge replaced f90wrap), whose diff removes the Python driver suews_cal_tstep_multi",
+    "C02 lines 20-20 [consistent] Tutorial auto_examples/tutorial_06_external_coupling exists -- git ls-tree --name-only 7ec5929c0ad5 docs/source/tutorials/: tutorial_06_external_coupling.py present; docs/source/conf.py lines 321-327 gallery examples_dirs ['tutorials']",
+    "C03 lines 22-25 [consistent] Toctree target wrf-suews exists -- git ls-tree --name-only 7ec5929c0ad5 docs/source/integration/: wrf-suews.rst present",
+    "C04 lines 8-12 [unverifiable] Two-way data exchange at each timestep through SuPy's low-level API -- git grep -n -i 'one-way\\|two-way' 7ec5929c0ad5 -- docs/source/tutorials/tutorial_06_external_coupling.py: the linked tutorial demonstrates one-way coupling (lines 15, 285-289) and defers two-way timestep coupling to 'low-level SUEWS functions' (lines 306-308)"
+  ],
+  "sign_off": null
+}

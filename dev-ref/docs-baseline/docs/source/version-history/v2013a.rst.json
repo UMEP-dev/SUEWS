@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2013a.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "5faf396fdfb3910b14ac1929049964fb5b9cac37eb4047104ae9593e0e1ed2d7",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All items (lines 7-13: radiation selection fix, aerodynamic resistance behaviour, irrigation day of week, error messages, min-file decimal time column, 'Section 5.4 - Table 5.3' of the 2013 manual): historical release note, describes the state at that release; the manual reference is plain text, not a Sphinx cross-reference."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 4-4 [consistent] Page is reachable from the version-history toctree -- git grep -n 'v2013a' 7ec5929c0ad5 -- docs/source/version-history/version-history.rst: toctree entry at line 32"
+  ],
+  "sign_off": null
+}

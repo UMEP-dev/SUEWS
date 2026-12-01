@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/version-history/v2018c.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "2f400cd19cb3541dac06f5b29b7545a69e48f81ce466e3ad3f96440f24b899ae",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Lines 11-33: historical release note, describes the state at that release.",
+    "Lines 9 and 13: external URLs (Urban-Meteorology-Reading release tag, supy.readthedocs.io) not checked."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code block or install step.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 4-4 [consistent] Label new_2018c exists and is referenced -- git grep -n 'new_2018c' 7ec5929c0ad5 -- docs/source: defined at version-history/v2018c.rst:4, referenced from docs/source/benchmark/benchmark_report.rst:9"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/RunControl/Time_related_options.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "7d4d6d8c650d850aa3bd0ce082d8564e96bb30c4e51202ec8089bb265c0d0d11",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Page says a missing ResolutionFilesIn defaults to Tstep, but the legacy loader defaults it to 0 and uses it to build the forcing file pattern",
+      "evidence": [
+        "page lines 32-33 at 7ec5929c0ad5: \"If `ResolutionFilesIn` is not provided, SUEWS assumes `ResolutionFilesIn` = Tstep.\"",
+        "git show 7ec5929c0ad5:src/supy/_load.py (line 1942): dict_RunControl_default sets 'resolutionfilesin': 0",
+        "git show 7ec5929c0ad5:src/supy/_load.py (lines 840-848): load_SUEWS_Forcing_met_df_raw builds the met file pattern with tstep=int(tstep_met_in / 60), i.e. '*_0.txt' when the default 0 is used",
+        "git show 7ec5929c0ad5:src/supy/_supy_module.py (lines 113-133): suews run RunControl.nml path passes dict_mod_cfg['resolutionfilesin'] unchanged to the loader and resample_forcing_met"
+      ],
+      "disposition": null
+    },
+    {
+      "id": "F02",
+      "summary": "ResolutionFilesInESTM is described as a resolution SUEWS disaggregates, but no code reads it at the pinned commit (ESTM is rejected)",
+      "evidence": [
+        "page lines 36-44 at 7ec5929c0ad5: \"Specifies the resolution of the ESTM input files [s] which SUEWS will disaggregate to the model time step.\"",
+        "git grep -n -i 'resolutionfilesin\\b\\|resolutionfilesinestm\\|resolutionfilesout' 7ec5929c0ad5 -- src: ResolutionFilesInESTM has a single hit, src/supy/util/converter/table/rules.csv line 207 (a table-release Add rule); no reader in src/supy, src/suews or src/suews_bridge",
+        "git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 297-306): ESTM 'not available: rejected at validation'"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "The 1-10 min / divides-an-hour Tstep constraint (line 19): no validator enforcing it was found statically (checker rule is 0..inf); whether the kernel misbehaves outside it is a runtime/scientific question, so not reported as a mismatch.",
+    "Recommended values (300 s, 1800/3600 s) are guidance, not code facts.",
+    "Runtime effect of ResolutionFilesIn = 0 on suews run (static reading only).",
+    "The 'Required' status of Tstep (lines 12-13): the YAML field defaults to 300 (src/supy/data_model/core/model.py lines 2691-2693); whether the legacy namelist path fails without Tstep was not traced."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent RunControl.rst does) and contains no command or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 10-18 [consistent] Tstep is the model time step [s]; 300 s recommended -- git show 7ec5929c0ad5:src/supy/data_model/core/model.py (lines 2691-2693): tstep default=300, 'Time step in seconds'",
+    "C02 lines 19-19 [unverifiable] Tstep cannot be <1 min or >10 min and must divide an hour -- git show 7ec5929c0ad5:src/supy/checker_rules_indiv.json (lines 2080-2088): tstep range min 0, max inf; git grep -n -i 'tstep' 7ec5929c0ad5 -- src/supy/data_model/core/model.py: no range or divisibility validator found; kernel computes nsh = sec_per_hour/tstep (src/suews/src/suews_util_time.f95 line 270)",
+    "C03 lines 22-33 [inconsistent] If ResolutionFilesIn is not provided, SUEWS assumes ResolutionFilesIn = Tstep -- git show 7ec5929c0ad5:src/supy/_load.py (line 1942): dict_RunControl_default 'resolutionfilesin': 0; load_SUEWS_dict_ModConfig (lines 1955-1961) only overlays the namelist; no substitution with tstep",
+    "C04 lines 28-28 [consistent] Forcing at ResolutionFilesIn is disaggregated to the model time step -- git show 7ec5929c0ad5:src/supy/_supy_module.py (lines 113-133): _load_namelist_forcing_grid passes dict_mod_cfg['resolutionfilesin'] and tstep_mod to resample_forcing_met",
+    "C05 lines 36-44 [inconsistent] ResolutionFilesInESTM sets the ESTM input resolution, which SUEWS disaggregates -- git grep -n -i 'resolutionfilesin\\b\\|resolutionfilesinestm\\|resolutionfilesout' 7ec5929c0ad5 -- src: ResolutionFilesInESTM appears only in src/supy/util/converter/table/rules.csv line 207 (table-release Add rule); no loader or kernel reads it, and ESTM is rejected (src/supy/data_model/core/model.py lines 297-306)",
+    "C06 lines 47-55 [consistent] ResolutionFilesOut sets output resolution and is required -- git show 7ec5929c0ad5:src/supy/_save.py (lines 1412-1421): namelist save reads dict_mod_cfg['resolutionfilesout'] with no default in dict_RunControl_default; git show 7ec5929c0ad5:src/supy/util/converter/yaml.py (lines 149-167): converter maps it to output freq (3600 if absent); git grep -n -i 'resolutionfilesout' 7ec5929c0ad5 -- src: kernel error text in src/suews/src/suews_ctrl_error.f95 line 436 ('ResolutionFilesOut must be an integer multiple of TSTEP')"
+  ],
+  "sign_off": null
+}

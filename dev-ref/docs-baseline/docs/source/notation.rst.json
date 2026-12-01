@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/notation.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "a066b079e2f243c56250eca58bb6d1267ef9bcf38c876d43e59b538c047350ea",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Scientific definitions of glossary terms and literature attributions: not checked",
+    "External URLs (eu-watch.org, umep-docs.readthedocs.io): not checked",
+    "BLUEWS/CBL current availability is not stated on the page, so not checked"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Glossary of symbols and acronyms with one figure; nothing to run.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 18-21 [consistent] Figure /assets/img/Bluews_1.jpg exists -- git show 7ec5929c0ad5:docs/source/assets/img/Bluews_1.jpg: file exists",
+    "C02 lines 62-62 [consistent] |Qstar| substitution is defined -- git grep -n 'Qstar' 7ec5929c0ad5 -- docs/source/conf.py: line 415 defines |Qstar| in rst_prolog",
+    "C03 lines 45-75 [consistent] Citation keys O05, L11, O03, G91, GO99, GO02, F08, FG11 exist -- git grep -n -E '\\{(O05|L11|O03|G91|GO99|GO02|F08|FG11),' 7ec5929c0ad5 -- docs/source/assets/refs/refs-SUEWS.bib: all eight keys present",
+    "C04 lines 44-45 [consistent] ESTM expands to Element Surface Temperature Method -- git show 7ec5929c0ad5:src/supy/data_model/core/model.py (line 303): '4: ESTM - Element Surface Temperature Method (Offerle et al., 2005)'",
+    "C05 lines 74-75 [consistent] SOLWEIG is a SUEWS-related scheme -- git show 7ec5929c0ad5:src/suews/src/suews_phys_solweig.f95: module still present in the kernel"
+  ],
+  "sign_off": null
+}

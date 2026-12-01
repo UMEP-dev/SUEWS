@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/benchmark/benchmark_report.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "0bc3ed2b0e22f4dd179ad2153f387661d737778379aa2b1400ae099489b15ac3",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "F01",
+      "summary": "Report contents described (weighted Performance Score, green/red/gray grid, pair and diurnal plots) differ from the benchmark the repo publishes",
+      "evidence": [
+        "page lines 14-23 at 7ec5929c0ad5: \"Performance Score: Large scores indicate better performance. The scores are calculated according to weighted averages of statistics for selected benchmark variables.\"",
+        "git show 7ec5929c0ad5:site/benchmark/index.html (lines 44-97): suews.io/benchmark page (site/CNAME = suews.io) describes one benchmarked site scored by MAE and MBE of Kup, Lup, QN, QH, QE and RSL air temperature across releases",
+        "git show 7ec5929c0ad5:site/benchmark/uk-lo-kcl/index.html (lines 68-145): per-site page: MAE matrix by release and by season with cell shade increasing with error, and a release-pair comparison coloured green (improved) / amber (worse) / muted (within tolerance)",
+        "git grep -n -iE 'performance score|pair plot|diurnal' 7ec5929c0ad5 -- site/ benchmark/: no hits",
+        "git show 7ec5929c0ad5:benchmark/README.md (lines 3-7): current suite: single site KCL, energy-balance fluxes by MAE and MBE plus RSL air temperature; no composite score"
+      ],
+      "disposition": null
+    }
+  ],
+  "untested_scope": [
+    "Line 9 'the number of sites is expanding' is a plan statement; site/benchmark/index.html says one site benchmarked so far with further sites planned (not contradictory).",
+    "Live content of https://suews.io/benchmark/ not fetched; comparison is with the site/ sources at the pinned commit."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Narrative description of benchmark reports with an external link; no command, code or instruction to run anything.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 8-9 [consistent] Labels new_2018a and new_2018c exist; v2018c introduced an automated benchmark report system -- git grep -n -E '^\\.\\. _new_2018(a|c):' 7ec5929c0ad5 -- docs/source: v2018a.rst line 3, v2018c.rst line 4; v2018c.rst line 14 'More testing sites are added thanks to an automated benchmark report system'",
+    "C02 lines 12-23 [inconsistent] Each report has a weighted Performance Score, green/red/gray statistics grid, pair plots and monthly diurnal time-series plots -- git show 7ec5929c0ad5:site/benchmark/uk-lo-kcl/index.html (lines 68-145): the published per-site page shows MAE/MBE matrices by release and season (cell shade by error size) and a two-release comparison coloured green/amber/muted; git grep -n -iE 'performance score|pair plot|diurnal' 7ec5929c0ad5 -- site/ returns nothing",
+    "C03 lines 25-25 [consistent] Latest reports at https://suews.io/benchmark/ -- git show 7ec5929c0ad5:site/CNAME (lines 1): suews.io; .github/workflows/pages-deploy.yml lines 94-102 copy site/ (including site/benchmark/) into the deployed _site"
+  ],
+  "sign_off": null
+}

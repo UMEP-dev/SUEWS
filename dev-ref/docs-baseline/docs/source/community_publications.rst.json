@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/community_publications.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "918b0e0f8b04639fc1742b9c7a4b000ca76662753b88e2f684ebbb16826d37a8",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "External edit URL (github.com .../edit/master/...) not fetched.",
+    "Question (omission, not contradiction): contributor note asks only for a comment above the entry, while refs-community.bib header and test/docs/test_audit_bibliography.py require controlled keywords and a DOI (or a note for unpublished entries).",
+    "Rendered output (chips populated, all entries shown) needs a docs build."
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Bibliography page; the only call to action is a link inviting a GitHub PR to add a BibTeX entry, which is a contribution invitation, not a command, code, install or SUEWS GUI sequence.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 13-13 [consistent] Community bib file lives at docs/source/assets/refs/refs-community.bib -- git show 7ec5929c0ad5:docs/source/assets/refs/refs-community.bib: file exists",
+    "C02 lines 33-36 [consistent] bibliography uses style refs_recent -- git grep -n 'refs_recent' 7ec5929c0ad5 -- docs/source/conf.py: line 1031 register_plugin('pybtex.style.formatting', 'refs_recent', ...)",
+    "C03 lines 25-30 [consistent] Topic chips filter the list via #pub-filter-mount -- git grep -n 'pub-filter-mount' 7ec5929c0ad5 -- docs/source/_static/publications-filter.js: lines 91, 159; JS loaded by docs/source/conf.py:545 and items tagged by extension publications_topic_annotate (conf.py:285)",
+    "C04 lines 26-26 [consistent] multi-select is supported -- git show 7ec5929c0ad5:docs/source/_static/publications-filter.js (lines 74-80): active is a set; an entry shows if any of its slugs is active"
+  ],
+  "sign_off": null
+}

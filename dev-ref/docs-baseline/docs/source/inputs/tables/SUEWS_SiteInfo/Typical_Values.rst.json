@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SUEWS_SiteInfo/Typical_Values.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "8fdcd074ef1c307c198b5cd19b105211c0d8ccad306b276b31d7a26f0ade4695",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "All numeric values in both CSVs are literature values: not checked",
+    "Line 35 'In the model run, canyons are excluded': meaning unclear and no owning code identified; not checked",
+    "typical-OHM-coefficients.csv uses CR-only line terminators; whether Sphinx renders it correctly needs a build"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Two literature-value tables included from CSV plus a note; nothing to run.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 13-14 [consistent] :doc: /inputs/surface-data-preparation exists -- git show 7ec5929c0ad5:docs/source/inputs/surface-data-preparation.rst: file exists",
+    "C02 lines 22-41 [consistent] Included CSV files exist -- git show 7ec5929c0ad5:docs/source/inputs/tables/SUEWS_SiteInfo/typical-general.csv and typical-OHM-coefficients.csv: both exist",
+    "C03 lines 37-41 [consistent] OHM coefficient columns a1, a2, a3 -- git show 7ec5929c0ad5:src/supy/data_model/core/ohm.py (lines 12-25): fields a1, a2, a3; sample-table/SUEWS_OHMCoefficients.txt header Code a1 a2 a3"
+  ],
+  "sign_off": null
+}

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/contributing/schema/index.rst",
+  "commit": "7ec5929c0ad5bbc34433bc3422990d586636e584",
+  "page_hash": "ebfe92738d1bb03d6454f122e116807a6a71e877ca83d1c38511f386a6f2a0a3",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Child pages (notably schema_cli) not checked here; they are separate pages"
+  ],
+  "evidence": [
+    "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Section index with a toctree only.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",
+    "static factual check against the code at 7ec5929c0ad5bbc34433bc3422990d586636e584 (one reader, not independently confirmed); checks follow",
+    "C01 lines 9-15 [consistent] Toctree targets schema-developer, schema_versioning, data_interface_versioning, schema_cli exist -- git ls-tree --name-only 7ec5929c0ad5 docs/source/contributing/schema/: all four .rst files present"
+  ],
+  "sign_off": null
+}

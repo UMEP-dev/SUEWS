@@ -30,7 +30,7 @@ from supy.data_model.core.model import (
     MomentumRoughnessMethod,
     NetRadiationMethod,
 )
-from supy.data_model.core.type import RefValue
+from supy.data_model.core.type import RefValue, is_anthropogenic_emissions_active
 from supy.data_model.core.physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     PHYSICS_ENUM_FIELDS,
@@ -40,6 +40,11 @@ from supy.data_model.core.physics_families import (
     flatten_physics_in_config,
 )
 from supy.data_model.core.physics_orthogonal import coerce_orthogonal_to_flat
+from supy.data_model.validation.pipeline.phase_b_rules import (
+    RulesRegistry,
+    ValidationContext,
+)
+from supy.data_model.validation.rules.hard_invariants import check_stebbs_qf_coupling
 
 pytestmark = [pytest.mark.api, pytest.mark.contract("C-VALID", "C-ROUNDTRIP")]
 
@@ -788,6 +793,7 @@ def test_model_physics_reports_orthogonal_errors():
         ({"heat": "l11"}, 1),
         ({"heat": "j11"}, 2),
         ({"heat": "l11_updated"}, 3),
+        ({"heat": "stebbs"}, 7),
         *[
             (
                 {
@@ -903,6 +909,161 @@ def test_model_physics_reports_orthogonal_emissions_errors():
             emissions={"heat": "j11", "co2": {"anthropogenic": "qf_linked"}}
         )
     assert "requires a biogenic" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "emissions", [7, "stebbs", {"heat": "stebbs"}, {"stebbs": {"value": 7}}]
+)
+def test_stebbs_heat_selector_round_trip(emissions):
+    physics = ModelPhysics(emissions=emissions)
+    dumped = physics.model_dump(mode="json")
+    assert read_physics_key(dumped, "emissions") == 7
+    assert int(_unwrap(ModelPhysics.model_validate(dumped).emissions)) == 7
+
+
+@pytest.mark.parametrize(
+    "co2",
+    [
+        {"anthropogenic": "qf_linked"},
+        {"anthropogenic": "detailed", "biogenic": "conductance"},
+        {"biogenic": "rectangular"},
+    ],
+)
+def test_stebbs_heat_rejects_co2_axes(co2):
+    """STEBBS anthropogenic heat couples building QF only; CO2 axes stay off."""
+    with pytest.raises(ValidationError, match=r"STEBBS.*CO2"):
+        ModelPhysics(emissions={"heat": "stebbs", "co2": co2})
+
+
+@pytest.fixture
+def stebbs_qf_config():
+    path = (
+        Path(__file__).parents[1] / "fixtures/data_test/stebbs_test/sample_config.yml"
+    )
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    config["model"]["physics"]["emissions"] = {"heat": "stebbs"}
+    config["model"]["control"]["forcing"]["file"] = None
+    config["model"]["control"]["output"]["groups"] = ["SUEWS"]
+    return config
+
+
+@pytest.mark.parametrize("input_form", ["dict", "yaml"])
+def test_stebbs_heat_config_accepts_no_legacy_sources(
+    stebbs_qf_config, tmp_path, input_form
+):
+    """STEBBS QF must not require inputs of the SUEWS anthropogenic emissions model."""
+    anthro = stebbs_qf_config["sites"][0]["properties"]["anthropogenic_emissions"]
+    heat = anthro["heat"]
+    anthro["heat"] = {key: heat[key] for key in ("baset_heating", "baset_cooling")}
+    anthro.pop("co2", None)
+    if input_form == "dict":
+        config = SUEWSConfig.from_dict(stebbs_qf_config)
+    else:
+        path = tmp_path / "stebbs_qf.yml"
+        path.write_text(yaml.safe_dump(stebbs_qf_config), encoding="utf-8")
+        config = SUEWSConfig.from_yaml(str(path))
+    assert int(_unwrap(config.model.physics.emissions)) == 7
+    assert config.to_df_state()["emissionsmethod"].iloc[0, 0] == 7
+
+
+@pytest.mark.parametrize(
+    "field, value, message",
+    [
+        ("storage_heat", 1, "emissions=7.*STEBBS.*storage_heat=7"),
+        ("stebbs", {"enabled": False}, "emissions=7.*STEBBS.*enabled"),
+        ("net_radiation", 3, "emissions=7.*STEBBS.*SPARTACUS"),
+    ],
+)
+def test_stebbs_heat_requires_coupled_buildings(
+    stebbs_qf_config, field, value, message
+):
+    stebbs_qf_config["model"]["physics"][field] = value
+    with pytest.raises(ValueError, match=message):
+        SUEWSConfig.from_dict(stebbs_qf_config)
+
+
+@pytest.mark.parametrize(
+    "codes, expected",
+    [
+        ((7, 7, 1, 1003), []),
+        ((2, 1, 0, 3), []),
+        ((7, 1, 1, 1003), ["STEBBS_QF.STORAGE_HEAT"]),
+        ((7, 7, 0, 1003), ["STEBBS_QF.STEBBS_DISABLED"]),
+        ((7, 7, 1, 3), ["STEBBS_QF.NET_RADIATION"]),
+        (
+            (7, 1, 0, 3),
+            [
+                "STEBBS_QF.STORAGE_HEAT",
+                "STEBBS_QF.STEBBS_DISABLED",
+                "STEBBS_QF.NET_RADIATION",
+            ],
+        ),
+    ],
+)
+def test_stebbs_qf_kernel_matches_phase_b_option_dependencies(codes, expected):
+    """One shared kernel drives SUEWSConfig and the Phase B option_dependencies rule."""
+    emissions, storage_heat, stebbs, net_radiation = codes
+    violations = check_stebbs_qf_coupling(
+        emissions, storage_heat, stebbs, net_radiation
+    )
+    assert [v.code for v in violations] == expected
+
+    ctx = ValidationContext(
+        yaml_data={
+            "model": {
+                "physics": {
+                    "emissions": {"value": emissions},
+                    "storage_heat": {"value": storage_heat},
+                    "net_radiation": {"value": net_radiation},
+                    "stebbs": {"enabled": stebbs != 0},
+                }
+            },
+            "sites": [],
+        }
+    )
+    results = RulesRegistry()["option_dependencies"](ctx)
+    stebbs_qf_errors = [
+        r.message
+        for r in results
+        if r.status == "ERROR" and r.message.startswith("emissions=7")
+    ]
+    assert stebbs_qf_errors == [v.message for v in violations]
+
+
+def test_phase_b_resolves_orthogonal_stebbs_heat_selector():
+    """Phase B reads ``emissions: {heat: stebbs}`` as method 7, not as unknown."""
+    ctx = ValidationContext(
+        yaml_data={
+            "model": {
+                "physics": {
+                    "emissions": {"heat": "stebbs"},
+                    "storage_heat": {"value": 1},
+                    "net_radiation": {"value": 1003},
+                    "stebbs": {"enabled": True},
+                }
+            },
+            "sites": [],
+        }
+    )
+    results = RulesRegistry()["option_dependencies"](ctx)
+    assert any(r.status == "ERROR" and "storage_heat=7" in r.message for r in results)
+
+
+@pytest.mark.parametrize(
+    "code, active",
+    [
+        (None, True),
+        (0, False),
+        (1, True),
+        (6, True),
+        (7, False),
+        (12, True),
+        (46, True),
+    ],
+)
+def test_anthropogenic_emissions_inactive_for_observed_and_stebbs_heat(code, active):
+    """Observed QF (0) and STEBBS heat (7) never read anthropogenic_emissions inputs."""
+    assert is_anthropogenic_emissions_active(code) is active
 
 
 class TestEstmRejected:

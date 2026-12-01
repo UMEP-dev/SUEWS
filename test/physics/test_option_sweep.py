@@ -28,7 +28,7 @@ three declared tables, each with its reason:
 - `OPTION_VALUES_REFUSED` -- needs a forcing column or input block the sample
   does not carry, or a method combination the kernel cannot run. The single-
   option sweep asserts the refusal rather than dropping the value, and
-  `COUPLED_OPTION_RUNS` exercises every one of those 17 refused entries end to
+  `COUPLED_OPTION_RUNS` exercises every one of those 18 refused entries end to
   end with its required paired forcing columns, input blocks, and options
   (`test_coupled_runs_cover_all_refused_options` enforces complete coverage).
 - `OPTION_VALUES_XFAIL` -- runs, but violates an invariant above. Recorded
@@ -131,6 +131,9 @@ OPTION_VALUES_REFUSED = {
     ("net_radiation", 1002): "SPARTACUS with buildings",
     ("net_radiation", 1003): "SPARTACUS with buildings",
     ("emissions", 0): "forcing column 'qf'",
+    # STEBBS anthropogenic heat needs STEBBS storage heat, enabled STEBBS and
+    # SPARTACUS; this sweep changes only emissions from the sample defaults.
+    ("emissions", 7): "requires storage_heat=7",
     ("storage_heat", 0): "forcing column 'qs'",
     # STEBBS storage heat needs SPARTACUS-Surface net radiation, which the
     # sample's net_radiation=3 is not; varying one option at a time cannot
@@ -344,6 +347,17 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         physics_overrides={
             "net_radiation": NetRadiationMethod.LDOWN_SS_AIR,
             "storage_heat": StorageHeatMethod.STEBBS,
+        },
+        enable_stebbs=True,
+        spartacus_vertical_layers=True,
+    ),
+    CoupledOptionCase(
+        case_id="emissions_stebbs_spartacus_air",
+        covers=(("emissions", EmissionsMethod.STEBBS),),
+        physics_overrides={
+            "net_radiation": NetRadiationMethod.LDOWN_SS_AIR,
+            "storage_heat": StorageHeatMethod.STEBBS,
+            "emissions": EmissionsMethod.STEBBS,
         },
         enable_stebbs=True,
         spartacus_vertical_layers=True,

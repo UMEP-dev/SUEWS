@@ -135,7 +135,7 @@ HOURLY_INACTIVE = [
     ("wuprofa-no-day", BASELINE, None, _slot(f"{IRR}.wuprofa_24hr", "working_day", 19)),
     ("wuprofm-observed", OBSERVED, None, _slot(f"{IRR}.wuprofm_24hr", "holiday", 7)),
     # suews_phys_anthro.f95 does not read the traffic profile under units digit
-    # 1-3; the engine bridge still refuses the null there at run time.
+    # 1-3, and the engine bridge accepts the null there too (gh#2491).
     ("traffic-j11", BASELINE, None, _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2)),
     (
         "traffic-j11-co2",

@@ -483,10 +483,9 @@ DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
 # (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
 # digit 4-6), and under emissions 1-3 the validator's science fixes null it
 # (``_CO2_BLOCK_QF_FIELDS_4_TO_6`` in ``pipeline/patches.py``). The engine
-# bridge still requires its slots whenever emissions is not 0, so a null slot
-# under units digit 1-3 (emissions 1-3, 11-13, ...) is refused there at run
-# time, not at load. Presence and hour coverage keep the owning scheme's wider
-# gate.
+# bridge follows the same read condition (gh#2491), so a null slot under units
+# digit 1-3 (emissions 1-3, 11-13, ...) is accepted at load and by the bridge.
+# Presence and hour coverage keep the owning scheme's wider gate.
 HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
     "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
 }

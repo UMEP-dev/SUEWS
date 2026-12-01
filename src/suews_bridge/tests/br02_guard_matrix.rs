@@ -147,8 +147,9 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
         );
     }
 
-    // 4. emissions=2 requires heat.ahprof_24hr.working_day, co2.profile_traffic_24hr,
-    //    and non-null hour slots in co2.profile_human_activity_24hr.holiday.
+    // 4. emissions=2 requires heat.ahprof_24hr.working_day and non-null hour slots
+    //    in co2.profile_human_activity_24hr.holiday; co2.profile_traffic_24hr is
+    //    read only under units digit 4-6, so emissions=4 requires it (#2491).
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
         let ahprof = get_path_mut(
@@ -172,13 +173,15 @@ fn anthro_snow_retired_leaf_cases_are_rejected_with_canonical_paths() {
     }
     {
         let mut root: Value = serde_yaml::from_str(SAMPLE_YAML).unwrap();
+        *get_path_mut(&mut root, &["model", "physics", "emissions"]) =
+            serde_yaml::from_str("{value: 4}").unwrap();
         let co2 = get_path_mut(
             first_site_mut(&mut root),
             &["properties", "anthropogenic_emissions", "co2"],
         );
         remove_key(co2, "profile_traffic_24hr");
         let err = load_run_config_from_value(&mut root)
-            .expect_err("emissions=2 must require co2.profile_traffic_24hr");
+            .expect_err("emissions=4 must require co2.profile_traffic_24hr");
         assert!(
             err.contains(
                 "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_traffic_24hr`"

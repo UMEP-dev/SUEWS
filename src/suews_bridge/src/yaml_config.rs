@@ -3357,14 +3357,18 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` unconditionally reads all four
-///     24-hour profiles (`heat.ahprof_24hr`, `heat.popprof_24hr`,
-///     `co2.profile_traffic_24hr`, `co2.profile_human_activity_24hr`) whenever
-///     `EmissionsMethod != 0`, so all four require complete finite `working_day`
-///     and `holiday` mappings when active.
+///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr`,
+///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` whenever
+///     `EmissionsMethod != 0`, so those three require complete finite
+///     `working_day` and `holiday` mappings when active.
+///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
+///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
+///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
+///     omitted or null there, as the validator's science fixes leave it
+///     (#2491, BR-03).
 ///   - Detailed methods (`sub` in `{4, 5, 6}`): additionally require
-///     `co2.traffic_rate` and `co2.type_traffic_rate` (unused on `sub` in
-///     `{1, 2, 3}`).
+///     `co2.traffic_rate`, `co2.type_traffic_rate` and
+///     `co2.profile_traffic_24hr` (unused on `sub` in `{1, 2, 3}`).
 /// - When inactive, non-numeric scalar placeholders are ignored (leaving
 ///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
 ///   malformed structural parent mappings still fail cleanly.
@@ -3636,7 +3640,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut e.traffprof_24hr_working,
         &mut e.traffprof_24hr_holiday,
-        anthro_on,
+        detailed_method,
     )?;
     apply_hourly_profile_overrides_with_bounds(
         site_root,
@@ -11432,7 +11436,7 @@ mod tests {
                 "heat.popprof_24hr.working_day",
             ),
             (
-                2,
+                4,
                 "co2",
                 "profile_traffic_24hr",
                 Some("holiday"),
@@ -11605,6 +11609,70 @@ mod tests {
                     "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.working_day.12`"
                 ),
                 "{err}"
+            );
+        }
+
+        // The traffic profile is read only under use_detailed_qf (units digit 4-6,
+        // suews_phys_anthro.f95); on units digit 1-3 the kernel sets TraffDorNorT = 0
+        // without reading it, so a null slot, null days or an omitted profile load
+        // there (the validator's science fixes null it under emissions 1-3), while a
+        // null slot under units digit 4-6 is rejected naming the slot (#2491).
+        let traffic_path = [
+            "properties",
+            "anthropogenic_emissions",
+            "co2",
+            "profile_traffic_24hr",
+        ];
+        let null_traffic_slot = |code: i32| -> Value {
+            let mut root = with_emissions(code);
+            let mut wd_path = traffic_path.to_vec();
+            wd_path.push("working_day");
+            let wd = get_path_mut(first_site_mut(&mut root).unwrap(), &wd_path).unwrap();
+            let Value::Mapping(wd_map) = wd else {
+                panic!("working_day should be a mapping");
+            };
+            wd_map.insert(Value::String("7".to_string()), Value::Null);
+            root
+        };
+        for code in [1, 2, 3, 12, 13] {
+            load_run_config_from_value(&mut null_traffic_slot(code)).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile must accept a null slot: {err}")
+            });
+
+            let mut null_days = with_emissions(code);
+            let profile =
+                get_path_mut(first_site_mut(&mut null_days).unwrap(), &traffic_path).unwrap();
+            let Value::Mapping(profile_map) = profile else {
+                panic!("profile_traffic_24hr should be a mapping");
+            };
+            for day in ["working_day", "holiday"] {
+                profile_map.insert(Value::String(day.to_string()), Value::Null);
+            }
+            load_run_config_from_value(&mut null_days).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile must accept null days: {err}")
+            });
+
+            let mut omitted = with_emissions(code);
+            remove_key(
+                get_path_mut(
+                    first_site_mut(&mut omitted).unwrap(),
+                    &traffic_path[..traffic_path.len() - 1],
+                )
+                .unwrap(),
+                "profile_traffic_24hr",
+            );
+            load_run_config_from_value(&mut omitted).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile may be omitted: {err}")
+            });
+        }
+        for code in [4, 5, 6, 14] {
+            let err = load_run_config_from_value(&mut null_traffic_slot(code))
+                .expect_err("read traffic profile must reject a null slot");
+            assert!(
+                err.contains(
+                    "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day.7`"
+                ),
+                "em={code}: {err}"
             );
         }
 

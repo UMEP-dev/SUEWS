@@ -42,6 +42,7 @@ import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
+import posixpath
 import re
 import subprocess
 import sys
@@ -118,6 +119,48 @@ class Git:
         """Return the bytes of ``path`` at ``rev``, or None when absent."""
         proc = self._run("show", f"{rev}:{path}", check=False)
         return proc.stdout if proc.returncode == 0 else None
+
+    def _tree_entry(self, rev: str, path: str) -> tuple[str, str] | None:
+        """Return (mode, object id) of ``path`` in the tree at ``rev``."""
+        proc = self._run("ls-tree", "-z", rev, "--", path, check=False)
+        for item in proc.stdout.decode("utf-8", "replace").split("\0"):
+            meta, _, name = item.partition("\t")
+            if name == path:
+                mode, _, rest = meta.partition(" ")
+                return mode, rest.partition(" ")[2]
+        return None
+
+    def resolve_path(self, rev: str, path: str, max_hops: int = 40) -> str | None:
+        """Resolve symbolic links in ``path`` within the tree at ``rev``.
+
+        Returns the path with every symlinked component replaced by its
+        target, ``path`` unchanged when no component is a link, or None when a
+        link leaves the repository or the chain does not end.
+        """
+        parts = [p for p in path.split("/") if p not in {"", "."}]
+        i, hops = 0, 0
+        while i < len(parts):
+            entry = self._tree_entry(rev, "/".join(parts[: i + 1]))
+            if entry is None:
+                break
+            mode, oid = entry
+            if mode != "120000":
+                i += 1
+                continue
+            hops += 1
+            target = self._run("cat-file", "blob", oid).stdout.decode("utf-8")
+            if hops > max_hops or target.startswith("/"):
+                return None
+            joined = posixpath.normpath(
+                posixpath.join(*parts[:i], target) if i else target
+            )
+            if joined == ".." or joined.startswith("../"):
+                return None
+            parts = [p for p in joined.split("/") if p not in {"", "."}] + parts[
+                i + 1 :
+            ]
+            i = 0
+        return "/".join(parts)
 
     def list_files(self, rev: str, prefix: str) -> list[str]:
         """List tracked file paths under ``prefix`` at ``rev``."""
@@ -596,9 +639,10 @@ def _check_report_finding(finding: Any, fw: str) -> list[str]:
         f"{fw}: evidence must be an array of non-blank strings",
     )
     _err_if(
-        finding["verification"] == "observed" and not finding["evidence"],
+        not finding["evidence"],
         errors,
-        f"{fw}: an observed finding must point to its evidence",
+        f"{fw}: a finding must point to its evidence (observed, or retained "
+        "from the baseline when untested)",
     )
     _err_if(
         cls == "new" and finding["baseline_id"] is not None,
@@ -851,34 +895,36 @@ def include_closure(git: Git, rev: str, page: str) -> set[str]:
 
     Follows ``include`` directives into the included file, whatever its
     extension, and records ``literalinclude`` targets without reading them
-    (their content is literal text). A leading ``/`` is relative to
-    ``docs/source`` (Sphinx's source root), otherwise to the including file's
-    directory. Other file-reading directives (``csv-table :file:``,
-    ``raw :file:``, images, ``:download:``) are not followed.
+    (their content is literal text). A file reached both ways is parsed. A
+    leading ``/`` is relative to ``docs/source`` (Sphinx's source root),
+    otherwise to the including file's directory. A symbolic link within the
+    repository is recorded together with the file it resolves to, and the
+    target is what gets parsed. Other file-reading directives
+    (``csv-table :file:``, ``raw :file:``, images, ``:download:``) are not
+    followed.
     """
     seen: set[str] = set()
-    parse: set[str] = {page}
-    todo = [page]
+    parsed: set[str] = set()
+    todo: list[tuple[str, bool]] = [(page, True)]
     while todo:
-        path = todo.pop()
-        if path in seen:
-            continue
+        path, parse = todo.pop()
         seen.add(path)
-        data = git.show(rev, path) if path in parse else None
+        real = git.resolve_path(rev, path)
+        if real is not None and real != path:
+            seen.add(real)
+            path = real
+        if not parse or path in parsed:
+            continue
+        parsed.add(path)
+        data = git.show(rev, path) if real is not None else None
         if data is None:
             continue
         for directive, target in include_targets(data.decode("utf-8", "replace")):
-            root = (
-                DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
-            )
-            resolved = os.path.normpath(f"{root}/{target.lstrip('/')}").replace(
-                os.sep, "/"
-            )
-            if resolved.startswith(".."):
+            root = DOCS_ROOT if target.startswith("/") else posixpath.dirname(path)
+            resolved = posixpath.normpath(posixpath.join(root, target.lstrip("/")))
+            if resolved == ".." or resolved.startswith("../"):
                 continue
-            if directive == "include":
-                parse.add(resolved)
-            todo.append(resolved)
+            todo.append((resolved, directive == "include"))
     return seen
 
 
@@ -1046,8 +1092,12 @@ def _check_report_content(
         if page is None:
             continue
         listed = {s["path"] for s in page["sources"]}
+        # A link's own bytes are its target's name; the target it resolves
+        # to is the source that must be listed.
         required = {
-            p for p in closures.get(path, {path}) if git.show(head, p) is not None
+            p
+            for p in closures.get(path, {path})
+            if git.show(head, p) is not None and git.resolve_path(head, p) == p
         }
         unlisted = sorted(required - listed)
         if unlisted:

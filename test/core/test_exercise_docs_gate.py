@@ -527,6 +527,16 @@ def test_deleting_a_signed_off_page_needs_a_fresh_report(pr) -> None:
     assert result_has(pinned_before, "still present at the report's head_commit")
 
 
+def test_untested_known_finding_keeps_its_evidence(pr) -> None:
+    repo, head = pr
+    untested = {**KNOWN, "verification": "untested", "evidence": []}
+    report = _signed_report(repo, head, findings=[untested])
+    report["pages"][0].update(complete=False, untested_scope=["step 2 not rerun"])
+    report["verdict"] = "incomplete"
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+    assert result_has(result, "a finding must point to its evidence")
+
+
 def test_deletion_needs_a_readable_report_head_commit(git_env, tmp_path) -> None:
     """A report whose head_commit cannot be read cannot sign off a deletion."""
     repo = _make_repo(tmp_path)
@@ -640,6 +650,52 @@ def test_include_extraction_respects_rst_syntax() -> None:
     ]
 
 
+@pytest.mark.parametrize("literal_first", [True, False])
+def test_file_reached_literally_and_by_include_is_parsed(
+    git_env, tmp_path, literal_first: bool
+) -> None:
+    """Reaching a file by literalinclude first must not stop it being parsed."""
+    lines = [".. literalinclude:: shared.txt", ".. include:: wrapper.txt"]
+    if not literal_first:
+        lines.reverse()
+    repo = _repo_including(
+        tmp_path,
+        "\n" + "\n\n".join(lines) + "\n",
+        {
+            "docs/source/wrapper.txt": ".. include:: shared.txt\n",
+            "docs/source/shared.txt": ".. include:: commands.txt\n",
+            "docs/source/commands.txt": "suews run\n",
+        },
+    )
+    repo.write("docs/source/commands.txt", "suews run --verbose\n")
+    head = repo.commit("edit the deepest include")
+    assert _evaluate(repo, head, _snapshot("no_report")).changed == [GUIDE]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="symbolic links need POSIX git checkouts")
+def test_symlinked_include_tracks_its_target(git_env, tmp_path) -> None:
+    """A change to the file a linked include resolves to selects the page."""
+    repo = _repo_including(
+        tmp_path,
+        "\n.. include:: fragment.txt\n",
+        {"shared/actual.txt": "suews run\n"},
+    )
+    repo.git("checkout", "-q", "master")
+    (repo.root / "docs/source/fragment.txt").symlink_to("../../shared/actual.txt")
+    repo.base = repo.commit("link the fragment")
+    repo.git("checkout", "-q", "-B", "pr")
+    repo.write("shared/actual.txt", "suews run --verbose\n")
+    head = repo.commit("edit the link target only")
+
+    result = _evaluate(repo, head, _snapshot("signed_off", _signed_report(repo, head)))
+
+    assert result.changed == [GUIDE]
+    assert result_has(
+        result, "report sources omit included files ['shared/actual.txt']"
+    )
+    assert not result_has(result, "docs/source/fragment.txt")
+
+
 def test_include_path_with_spaces_selects_the_page(git_env, tmp_path) -> None:
     repo = _repo_including(
         tmp_path,
@@ -751,7 +807,7 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
         (
             True,
             lambda r: r["pages"][0]["findings"][0].update(evidence=[]),
-            "an observed finding must point to its evidence",
+            "a finding must point to its evidence",
         ),
         (
             True,
@@ -811,9 +867,14 @@ def test_malformed_types_never_crash_the_checker(pr, tmp_path: Path) -> None:
             for step in path[:-1]:
                 target = target[step]
             target[path[-1]] = bad
-            assert isinstance(gate.validate_report(report), list), (path, bad)
-            result = _evaluate(repo, head, _snapshot("signed_off", report))
-            assert isinstance(result.failures, list), (path, bad)
+            errors = gate.validate_report(report)
+            assert isinstance(errors, list), (path, bad)
+            # The content checks run only on a schema-valid report, so the
+            # full evaluation is needed where validation accepts the value,
+            # and once per field for an unhashable value.
+            if not errors or bad == []:
+                result = _evaluate(repo, head, _snapshot("signed_off", report))
+                assert isinstance(result.failures, list), (path, bad)
     nested = _snapshot("signed_off", "[" * 100_000 + "]" * 100_000)
     assert result_has(_evaluate(repo, head, nested), "not valid JSON")
     report = copy.deepcopy(template)

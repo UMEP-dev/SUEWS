@@ -13,6 +13,7 @@ from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.model import OutputControl
+from ...data_model.core.site import DectrProperties
 from .table import convert_table
 
 
@@ -196,8 +197,6 @@ def _clamp_porosity_to_model_bounds(df_state):
     The clamp is applied here, on the conversion path only, so direct legacy
     table runs keep their inputs.
     """
-    from ...data_model.core.site import DectrProperties
-
     for field_name, col in (
         ("porosity_min_deciduous", ("pormin_dec", "0")),
         ("porosity_max_deciduous", ("pormax_dec", "0")),

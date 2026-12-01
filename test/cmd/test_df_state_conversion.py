@@ -151,6 +151,30 @@ class TestCsvFileConversion:
         assert "buildingname" in col_names
         # building_type dropped (gh#1392): no longer a df_state column
 
+    def test_out_of_range_porosity_converts_to_loadable_yaml(
+        self, old_csv_path, tmp_path
+    ):
+        """Porosity bounds 0 and 1 in a df_state file convert to a YAML that loads.
+
+        Mirrors the legacy-table regression for the df_state route: the
+        converter writes the nearest bounds of the data model's [0.1, 0.9].
+        """
+        from supy.data_model.core import SUEWSConfig
+
+        df_state = load_df_state_file(old_csv_path)
+        df_state["pormin_dec", "0"] = 0.0
+        df_state["pormax_dec", "0"] = 1.0
+        input_csv = tmp_path / "df_state_porosity.csv"
+        df_state.to_csv(input_csv)
+        output_yaml = tmp_path / "config.yml"
+
+        convert_to_yaml(input_file=str(input_csv), output_file=str(output_yaml))
+
+        config = SUEWSConfig.from_yaml(str(output_yaml))
+        dectr = config.sites[0].properties.land_cover.dectr
+        assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
+        assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
+
     def test_full_yaml_conversion(self, old_csv_path, tmp_path):
         """Test full conversion from old CSV to YAML."""
         output_yaml = tmp_path / "config.yml"

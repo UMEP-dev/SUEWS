@@ -37,6 +37,9 @@ This module contains:
 - The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
   ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
   consumed by ``SUEWSConfig._iter_active_thermal_issues``.
+- The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
+  with the methods under which the engine bridge reads each (gh#2309),
+  consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -402,6 +405,36 @@ IRRIGATION_MODELLED_REQUIRED_FIELDS: tuple[str, ...] = ("h_maintain",)
 IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
 WATER_USE_OBSERVED: int = 1
 WATER_USE_MODELLED: int = 0
+
+# ``DayProfile`` fields under ``anthropogenic_emissions``, each with the
+# emissions methods under which the engine bridge
+# (``apply_anthro_emis_overrides``) requires both day values because
+# suews_phys_anthro.f95 or the daily state reads them (gh#2309). A ``working_day``
+# or ``holiday`` set to null used to be dropped from the engine YAML and
+# refused only at run time; omitting it keeps the field's default.
+# - ``baset_cooling``/``baset_heating``: every method, 0 included
+#   (``update_DailyState_Day`` reads them for the degree days);
+# - ``qf0_beu``/``popdensdaytime``: every method except 0;
+# - the other heat fields: the units digit of the method selects the heat
+#   basis (``DAY_PROFILE_HEAT_DIGITS``);
+# - ``co2.emission_factor_co2_vehicle``: the CO2 methods (11 and above);
+# - ``co2.traffic_rate``: the detailed methods (units digit 4-6).
+# The irrigation ``WeeklyProfile`` flags follow the same pattern:
+# ``daywat.<day>`` is read whenever water use is modelled, ``daywatper.<day>``
+# only when that day's ``daywat`` is 1 (``apply_irrigation_overrides``).
+DAY_PROFILE_HEAT_ALWAYS: tuple[str, ...] = ("baset_cooling", "baset_heating")
+DAY_PROFILE_HEAT_EMISSIONS_ON: tuple[str, ...] = ("qf0_beu", "popdensdaytime")
+DAY_PROFILE_HEAT_DIGITS: dict[str, tuple[int, ...]] = {
+    "qf_a": (2, 5),
+    "qf_b": (2, 5),
+    "qf_c": (2, 5),
+    "ah_min": (1, 3, 4, 6),
+    "ah_slope_heating": (1, 3, 4, 6),
+    "ah_slope_cooling": (3, 6),
+}
+DAY_PROFILE_CO2_MIN_METHOD: dict[str, int] = {"emission_factor_co2_vehicle": 11}
+DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
+DAY_PROFILE_DAYS: tuple[str, ...] = ("working_day", "holiday")
 
 # Thermal layers and initial temperatures, each with the condition under which
 # the engine bridge reads it (``apply_ehc_overrides`` and

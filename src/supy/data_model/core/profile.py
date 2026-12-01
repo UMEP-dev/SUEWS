@@ -9,6 +9,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializationInfo,
+    ValidationInfo,
     field_serializer,
     field_validator,
     model_validator,
@@ -148,6 +149,45 @@ def _normalise_profile_step_mapping(
         seen_raw[canonical] = raw_key
         normalised[canonical] = value
     return {key: normalised[key] for key in sorted(normalised, key=int)}
+
+
+def _profile_slot_float(value: object, *, day_key: str, slot: str, unit: str) -> float:
+    """Return a profile slot *value* as ``float``, naming the slot when it is not a number.
+
+    A slot takes a plain number or null. A mapping such as ``{value: null}``
+    (the form most scalar fields accept) or a list used to make ``float()``
+    raise a bare ``TypeError``, reported as suspected schema drift without the
+    profile or the slot (gh#2309). It is now a ``ValueError`` naming
+    ``<day>.<slot>``; Pydantic adds the profile's own location.
+    """
+    try:
+        return float(value)
+    except TypeError:
+        raise ValueError(
+            f"{day_key}.{slot} must be a plain number or null, got "
+            f"{type(value).__name__} {value!r}; {unit} slots do not take the "
+            "{value: ...} form."
+        ) from None
+
+
+def _coerce_hourly_day_values(value: object, day_key: str) -> object:
+    """Normalise one 24-hour day mapping's keys and coerce its slot values."""
+    if not isinstance(value, dict):
+        return value
+    out: Dict[str, Optional[float]] = {}
+    for hour, val in normalise_hourly_profile_mapping(value).items():
+        if val is None:
+            out[hour] = None
+        elif isinstance(val, (bool, np.bool_)):
+            raise ValueError(
+                f"Hourly profile value for hour {hour!r} must be a number, "
+                f"not bool ({val!r})."
+            )
+        else:
+            out[hour] = _profile_slot_float(
+                val, day_key=day_key, slot=hour, unit="24-hour profile"
+            )
+    return out
 
 
 def normalise_hourly_profile_key(key: object) -> str:
@@ -606,23 +646,10 @@ class HourlyProfile(DataModelBase):
         super().__init__(**data)
 
     @field_validator("working_day", "holiday", mode="before")
-    def convert_keys_to_str(cls, v: Dict) -> Dict[str, Optional[float]]:
-        if not isinstance(v, dict):
-            return v
-
-        normalised = normalise_hourly_profile_mapping(v)
-        out: Dict[str, Optional[float]] = {}
-        for k, val in normalised.items():
-            if val is None:
-                out[k] = None
-            elif isinstance(val, (bool, np.bool_)):
-                raise ValueError(
-                    f"Hourly profile value for hour {k!r} must be a number, "
-                    f"not bool ({val!r})."
-                )
-            else:
-                out[k] = float(val)
-        return out
+    def convert_keys_to_str(
+        cls, v: Dict, info: ValidationInfo
+    ) -> Dict[str, Optional[float]]:
+        return _coerce_hourly_day_values(v, info.field_name)
 
     def _to_df_state_cols(self, grid_id: int, param_name: str) -> dict:
         cols = {("gridiv", "0"): grid_id}
@@ -709,10 +736,12 @@ class DayNightHourlyProfile(HourlyProfile):
 
     @field_validator("working_day", "holiday", mode="before")
     @classmethod
-    def _validate_day_night_bounds_before(cls, v: object) -> object:
+    def _validate_day_night_bounds_before(
+        cls, v: object, info: ValidationInfo
+    ) -> object:
         if not isinstance(v, dict):
             return v
-        coerced = HourlyProfile.convert_keys_to_str(v)
+        coerced = _coerce_hourly_day_values(v, info.field_name)
         bad_entries: list[str] = []
         for hour, val in coerced.items():
             if val is None:
@@ -908,8 +937,8 @@ class TenMinuteProfile(DataModelBase):
                 )
                 if not ok:
                     raise ValueError(
-                        f"Ten-minute profile value for step {step_key!r} must be a finite "
-                        f"number or placeholder string, got {raw_val!r}."
+                        f"{day_key}.{step_key} must be a finite number or "
+                        f"placeholder string, got {raw_val!r}."
                     )
                 out_day[step_key] = coerced
             normalised_days[day_key] = out_day
@@ -926,7 +955,9 @@ class TenMinuteProfile(DataModelBase):
         return inst
 
     @field_validator("working_day", "holiday", mode="before")
-    def convert_keys_to_str(cls, v: Dict) -> Dict[str, Optional[float]]:
+    def convert_keys_to_str(
+        cls, v: Dict, info: ValidationInfo
+    ) -> Dict[str, Optional[float]]:
         if not isinstance(v, dict):
             return v
 
@@ -941,7 +972,9 @@ class TenMinuteProfile(DataModelBase):
                     f"not bool ({val!r})."
                 )
             else:
-                out[k] = float(val)
+                out[k] = _profile_slot_float(
+                    val, day_key=info.field_name, slot=k, unit="10-minute profile"
+                )
         return out
 
     @field_serializer("working_day", "holiday", mode="wrap")

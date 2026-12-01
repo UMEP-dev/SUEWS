@@ -5339,10 +5339,10 @@ class SUEWSConfig(DataModelBase):
           land-cover OHM coefficients, and under the emissions methods that
           read them, the anthropogenic CO2 scalars
           (:meth:`_iter_active_ohm_co2_scalar_issues`, gh#2309). At load only
-          an explicit null is reported; at the engine handoff
-          (``include_programmatic`` with ``require_land_cover``) an omitted
-          value is reported too. Like the point source, this does not depend
-          on an explicit ``land_cover`` block.
+          an explicit null is reported; at the handoff
+          (``include_programmatic``) an omitted value is reported too, on
+          every site under ``require_land_cover`` and otherwise on sites
+          that declared the owning block.
 
         Returns
         -------
@@ -5732,7 +5732,8 @@ class SUEWSConfig(DataModelBase):
                     include_programmatic=include_programmatic
                 ),
                 *self._iter_active_ohm_co2_scalar_issues(
-                    include_omitted=include_programmatic and require_land_cover
+                    include_omitted=include_programmatic,
+                    declared_only=not require_land_cover,
                 ),
             ]
         )
@@ -6725,7 +6726,7 @@ class SUEWSConfig(DataModelBase):
         return issues
 
     def _iter_active_ohm_co2_scalar_issues(
-        self, *, include_omitted: bool
+        self, *, include_omitted: bool, declared_only: bool = False
     ) -> list[dict[str, str]]:
         """Return issues for OHM coefficients and CO2 scalars an active scheme reads.
 
@@ -6750,9 +6751,15 @@ class SUEWSConfig(DataModelBase):
         include_omitted : bool
             When False (configuration load), only an explicit ``null`` or
             ``{value: null}`` is reported, so older sparse configurations that
-            omit these values still load. When True (engine export and
-            execution), an omitted value is reported as well: the engine
-            refuses it.
+            omit these values still load. When True (the handoff in
+            ``validate_for_engine``), an omitted value is reported as well:
+            the engine refuses it, and ``to_df_state`` would write it as 0.
+        declared_only : bool, default False
+            With ``include_omitted``, report an omission only on sites whose
+            input declared the owning block (``land_cover`` for the OHM
+            coefficients, ``anthropogenic_emissions`` for the CO2 scalars),
+            as ``validate_for_engine(require_land_cover=False)`` does for the
+            other active-surface checks at the ``df_state`` export.
 
         Returns
         -------
@@ -6763,9 +6770,20 @@ class SUEWSConfig(DataModelBase):
         if not getattr(self, "sites", None):
             return []
         return [
-            *self._iter_active_ohm_coef_issues(include_omitted),
-            *self._iter_active_co2_scalar_issues(include_omitted),
+            *self._iter_active_ohm_coef_issues(include_omitted, declared_only),
+            *self._iter_active_co2_scalar_issues(include_omitted, declared_only),
         ]
+
+    def _omission_counts(
+        self, site_index: int, block: str, include_omitted: bool, declared_only: bool
+    ) -> bool:
+        """Return whether an omission under *block* counts on this site."""
+        if not include_omitted:
+            return False
+        if not declared_only:
+            return True
+        props = getattr(self.sites[site_index], "properties", None)
+        return block in getattr(props, "model_fields_set", set())
 
     @staticmethod
     def _scalar_is_missing(owner: Any, field_name: str, include_omitted: bool) -> bool:
@@ -6799,7 +6817,7 @@ class SUEWSConfig(DataModelBase):
         }
 
     def _iter_active_ohm_coef_issues(
-        self, include_omitted: bool
+        self, include_omitted: bool, declared_only: bool
     ) -> list[dict[str, str]]:
         """Return issues for land-cover OHM coefficients storage heat reads."""
         physics = getattr(getattr(self, "model", None), "physics", None)
@@ -6813,6 +6831,9 @@ class SUEWSConfig(DataModelBase):
             land_cover = getattr(
                 getattr(site, "properties", None), "land_cover", None
             )
+            omitted = self._omission_counts(
+                i, "land_cover", include_omitted, declared_only
+            )
             for surf_name in LAND_COVER_SURFACES:
                 surface = getattr(land_cover, surf_name, None)
                 if surface is None:
@@ -6820,7 +6841,7 @@ class SUEWSConfig(DataModelBase):
                 base = f"sites[{i}]/properties/land_cover/{surf_name}"
                 ohm_coef = getattr(surface, "ohm_coef", None)
                 if ohm_coef is None:
-                    if self._scalar_is_missing(surface, "ohm_coef", include_omitted):
+                    if self._scalar_is_missing(surface, "ohm_coef", omitted):
                         issues.append(
                             self._missing_scalar_issue(
                                 i,
@@ -6844,13 +6865,13 @@ class SUEWSConfig(DataModelBase):
                     for season in OHM_COEF_SEASONS
                     for term in OHM_COEF_TERMS
                     if self._scalar_is_missing(
-                        getattr(ohm_coef, season, None), term, include_omitted
+                        getattr(ohm_coef, season, None), term, omitted
                     )
                 )
         return issues
 
     def _iter_active_co2_scalar_issues(
-        self, include_omitted: bool
+        self, include_omitted: bool, declared_only: bool
     ) -> list[dict[str, str]]:
         """Return issues for anthropogenic CO2 scalars the emissions method reads."""
         physics = getattr(getattr(self, "model", None), "physics", None)
@@ -6875,6 +6896,9 @@ class SUEWSConfig(DataModelBase):
                 getattr(site, "properties", None), "anthropogenic_emissions", None
             )
             co2 = getattr(emissions, "co2", None)
+            omitted = self._omission_counts(
+                i, "anthropogenic_emissions", include_omitted, declared_only
+            )
             issues.extend(
                 self._missing_scalar_issue(
                     i,
@@ -6885,7 +6909,7 @@ class SUEWSConfig(DataModelBase):
                     user,
                 )
                 for field_name in co2_fields
-                if self._scalar_is_missing(co2, field_name, include_omitted)
+                if self._scalar_is_missing(co2, field_name, omitted)
             )
         return issues
 

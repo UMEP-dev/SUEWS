@@ -17,6 +17,9 @@ method does not read them, both are still accepted (gh#2363), as recorded in
 Each case perturbs one of the physics anchors used by the adversarial mutation
 harness through ``SUEWSConfig.from_dict``; one case per family also goes
 through ``from_yaml``, and one through a live edit checked at the handoff.
+The ``df_state`` export, which would write an omitted value as 0, refuses it
+on sites that declared the owning block, so ``SUEWSSimulation`` built from a
+path, a mapping or a loaded configuration refuses it alike.
 """
 
 import copy
@@ -28,6 +31,7 @@ import sys
 import pytest
 import yaml
 
+from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
@@ -291,6 +295,55 @@ def test_nested_emissions_selector_is_resolved(anchors):
     }
     with pytest.raises(ValueError, match=_co2_label("emission_factor_co2_fuel")):
         SUEWSConfig.from_dict(data)
+
+
+# --- df_state export and SUEWSSimulation ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("anchor", "path", "fragment"),
+    [
+        (
+            BASELINE,
+            _ohm_path("paved", "summer_dry", "a1"),
+            _ohm_label("paved", "summer_dry", "a1"),
+        ),
+        (
+            CO2_ANCHOR,
+            f"{CO2}.emission_factor_co2_fuel",
+            _co2_label("emission_factor_co2_fuel"),
+        ),
+    ],
+)
+def test_df_state_export_rejects_omission(anchors, anchor, path, fragment):
+    """``to_df_state`` would write the omitted value as 0; it is refused instead."""
+    config = SUEWSConfig.from_dict(_edit(anchors, anchor, path, OMIT))
+    with pytest.raises(ValueError, match=fragment):
+        config.to_df_state()
+
+
+def test_df_state_export_skips_undeclared_blocks(anchors):
+    """Sites without ``land_cover`` or ``anthropogenic_emissions`` keep the sparse export.
+
+    ``validate_for_engine(require_land_cover=False)`` preserves that round trip.
+    """
+    data = copy.deepcopy(anchors[BASELINE])
+    props = data["sites"][0]["properties"]
+    del props["land_cover"]
+    del props["anthropogenic_emissions"]
+    try:
+        SUEWSConfig.from_dict(data).to_df_state()
+    except ValueError as exc:
+        assert ".ohm_coef." not in str(exc)
+        assert "anthropogenic_emissions.co2." not in str(exc)
+
+
+@pytest.mark.parametrize("as_object", [False, True], ids=["mapping", "config"])
+def test_simulation_refuses_omission_from_any_input(anchors, as_object):
+    data = _edit(anchors, BASELINE, _ohm_path("paved", "summer_dry", "a1"), OMIT)
+    source = SUEWSConfig.from_dict(data) if as_object else data
+    with pytest.raises(ValueError, match=_ohm_label("paved", "summer_dry", "a1")):
+        SUEWSSimulation(source)
 
 
 # --- Public YAML path and anchors -------------------------------------------

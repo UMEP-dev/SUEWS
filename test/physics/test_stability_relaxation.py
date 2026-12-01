@@ -206,10 +206,8 @@ def test_former_sign_flip_steps_converge_without_the_cap(sample_run_cached):
     """On 13 April 2012 the uncapped plain iteration flipped (z-d)/L between
     unstable and the stable clip on every pass and stopped at the pass limit;
     the capped code also failed there. With relaxation the whole sample year
-    converges, and no sensible heat flux has the sign opposite to (z-d)/L.
-    The sample year's largest RA (118 s m-1 with the minimum velocity scale)
-    does not reach the former cap, so the cap's absence is tested on the
-    resistance itself (test_stable_clip_resistance_exceeds_the_former_cap)."""
+    converges, the published RA still exceeds the former cap, and no sensible
+    heat flux has the sign opposite to (z-d)/L."""
     # ARRANGE / ACT
     df_output, _ = sample_run_cached(None)
     passes = df_output[("debug", "iter")]
@@ -221,6 +219,7 @@ def test_former_sign_flip_steps_converge_without_the_cap(sample_run_cached):
     assert passes.loc[window].max() < MAX_OUTER_PASSES
     assert (passes < MAX_OUTER_PASSES).all()
     assert np.isfinite(ra).all() and ra.min() >= RA_FLOOR
+    assert ra.max() > RA_FORMER_CAP
     assert (df_output[("SUEWS", "QH")] * df_output[("SUEWS", "zL")] <= 0).all()
 
 

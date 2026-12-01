@@ -47,7 +47,7 @@ ZL_RELAX_PASSES = 10  # passes at the full factor
 ZL_RELAX_DECAY = 0.7  # per-pass decay after that
 MAX_OUTER_PASSES = 60  # max_iter_default in the driver
 RA_FLOOR = 10.0  # retained lower limit [s m-1]
-W_MIN = 0.5  # minimum velocity scale, every step [m s-1] (#1979)
+W_MIN = 0.1  # minimum velocity scale, every step [m s-1] (#1979)
 U_FLOOR = 0.01  # AVU1_use lower limit in AerodynamicResistance [m s-1]
 ROUNDOFF_RTOL = 1e-12
 
@@ -220,7 +220,9 @@ def test_zero_free_convection_leaves_the_minimum_velocity_scale(probe, method):
 def test_stable_resistance_uses_the_minimum_velocity_scale(probe, method):
     # ARRANGE: stable (z-d)/L from the near-neutral +1e-12 to the 0.5 clip,
     # with and without a (stale) w_f, which the stable branch must ignore
-    rows = _resistance_cases([1e-12, 1e-3, 0.05, 0.1, 0.5], [0.0, 0.3, 1.0], method)
+    rows = _resistance_cases(
+        [1e-12, 1e-3, 0.05, 0.1, 0.5], [0.0, 0.05, 0.3, 1.0], method
+    )
 
     # ACT
     out = probe(3, rows)
@@ -241,7 +243,7 @@ def test_zero_friction_velocity_takes_the_neutral_equation(probe, method):
     # ARRANGE: u* = 0 selects the neutral equation, on both sides of neutral,
     # with a w_f that must be ignored, below and above W_MIN
     rows = _resistance_cases(
-        [-0.5, -1e-12, 1e-12, 0.05, 0.1, 0.5], [0.0, 0.3, 1.0], method
+        [-0.5, -1e-12, 1e-12, 0.05, 0.1, 0.5], [0.0, 0.05, 0.3, 1.0], method
     )
     rows[:, 4] = 0.0
 
@@ -275,8 +277,8 @@ def test_calm_stable_resistance_is_finite_and_bounded(probe, method):
     uncapped = _pr_resistance(rows, out)
     calm_limit = uncapped * rows[:, 2].astype(float) / W_MIN
     assert np.all(ra <= calm_limit * (1 + ROUNDOFF_RTOL))
-    # at the wind floor the scale cuts r_a by U_e/U, about fifty-fold
-    assert ra[0] < uncapped[0] / 40
+    # at the wind floor the scale cuts r_a by U_e/U, about ten-fold
+    assert ra[0] < uncapped[0] / 8
 
 
 @pytest.mark.parametrize("method", [2, 3, 4])
@@ -304,17 +306,17 @@ def test_stable_resistance_is_continuous_in_wind_and_stability(probe, method):
 def test_resistance_is_continuous_across_neutral_as_free_convection_vanishes(
     probe, method
 ):
-    """Whenever w_f <= W_MIN (w_f = 0, 1e-9, 0.3 or W_MIN here), with the same W_MIN
+    """Whenever w_f <= W_MIN (w_f = 0, 1e-9, 0.05 or W_MIN here), with the same W_MIN
     on both sides, r_a is continuous where (z-d)/L changes sign, at every wind
     down to the floor. A stable-only W_MIN would change r_a there by U_e/U,
-    about fifty-fold at the wind floor (#1979). A retained w_f above W_MIN is
+    about ten-fold at the wind floor (#1979). A retained w_f above W_MIN is
     covered by the test below."""
     # ARRANGE: (z-d)/L = -+1e-12, where every psi is zero, and -+1e-6, at
     # w_f = 0, a vanishing w_f and a w_f below W_MIN, down to the wind floor
     winds = (U_FLOOR, 0.05, 0.3, 1.5)
     ra = {}
     for zl in (1e-12, 1e-6):
-        w_f = [0.0, 1e-9, 0.3, W_MIN]
+        w_f = [0.0, 1e-9, 0.05, W_MIN]
         unstable = _resistance_cases([-zl], w_f, method, winds=winds)
         stable = _resistance_cases([zl], w_f, method, winds=winds)
 
@@ -370,7 +372,7 @@ def test_retained_free_convection_still_differs_across_neutral(probe, method):
     (z-d)/L near zero with a non-zero w_f retained. Just below neutral r_a
     then takes MAX(W_MIN, w_f); just above it takes W_MIN only. The two
     differ by sqrt(U**2 + W_MIN**2)/sqrt(U**2 + w_f**2) when w_f > W_MIN,
-    about 0.68 at U = 0.3 and w_f = 0.8 m s-1, and not at all below W_MIN."""
+    about 0.37 at U = 0.3 and w_f = 0.8 m s-1, and not at all below W_MIN."""
     # ARRANGE: (z-d)/L = -+1e-12, where every psi is zero, with w_f retained
     winds = (0.3, 1.5)
     retained_wf = 0.8
@@ -411,7 +413,7 @@ def test_free_convection_lowers_unstable_resistance_only_above_minimum(
 ):
     # ARRANGE: w_f increasing within each (wind, (z-d)/L) block, through
     # W_MIN and its one-sided neighbours
-    w_f = [0.0, 1e-9, 0.05, 0.3, W_MIN * (1 - 1e-6), W_MIN, W_MIN * (1 + 1e-6), 1.0]
+    w_f = [0.0, 1e-9, 0.02, 0.05, W_MIN * (1 - 1e-6), W_MIN, W_MIN * (1 + 1e-6), 1.0]
     rows = _resistance_cases([-2.0, -0.5, -0.05, -1e-12], w_f, method)
 
     # ACT
@@ -441,14 +443,15 @@ def test_stable_and_neutral_resistance_ignore_free_convection(probe, method):
     """w_f never acts on the stable side or in the neutral equation, which
     take W_MIN only (tested above)."""
     # ARRANGE: stable (z-d)/L, and the neutral equation (u* = 0)
-    stable = _resistance_cases([1e-12, 0.1, 0.5], [0.0, 0.3, 1.0], method)
+    w_f = [0.0, 0.05, 0.3, 1.0]
+    stable = _resistance_cases([1e-12, 0.1, 0.5], w_f, method)
     neutral = stable.copy()
     neutral[:, 4] = 0.0
 
     # ACT / ASSERT: bit-identical whatever w_f is
     for rows in (stable, neutral):
-        ra = probe(3, rows)[:, 0].reshape(-1, 3)
-        np.testing.assert_array_equal(ra, np.repeat(ra[:, :1], 3, axis=1))
+        ra = probe(3, rows)[:, 0].reshape(-1, len(w_f))
+        np.testing.assert_array_equal(ra, np.repeat(ra[:, :1], len(w_f), axis=1))
 
 
 def test_free_convection_velocity(probe):

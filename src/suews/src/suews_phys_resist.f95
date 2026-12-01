@@ -12,12 +12,15 @@ MODULE module_phys_resist
    ! method 2; on unstable steps the larger of it and the free-convection
    ! velocity w_f is added instead. The quadrature form follows the
    ! generalised velocity scale of Mahrt and Sun (1995, MWR 123, Eqs. 20 and
-   ! 22), <V>**2 = |<V>|**2 + w_fc**2 + V_sg**2; the value is the globally
-   ! constant V_sg = 0.5 m s-1 they suggest (p. 3040). Their V_sg is a spatial
-   ! subgrid velocity from 5-30 km aircraft averages that grows with grid size;
-   ! it is used here as a constant for a point model. Taking the larger of the
-   ! two on unstable steps, rather than their sum, departs from Mahrt and Sun.
-   REAL(KIND(1D0)), PARAMETER :: W_MIN = 0.5D0
+   ! 22), <V>**2 = |<V>|**2 + w_fc**2 + V_sg**2. Their suggested global value
+   ! V_sg = 0.5 m s-1 (p. 3040) comes from 5-30 km aircraft averages and is
+   ! too large for hundred-metre urban grids; 0.1 m s-1 is chosen instead as
+   ! an empirical lower bound aligned with the practical sonic anemometer
+   ! threshold under very stable conditions and Urban-PLUMBER wind minima.
+   ! The exact value carries uncertainty and remains subject to multi-site
+   ! evaluation. Taking the larger of W_MIN and w_f on unstable steps, rather
+   ! than their quadrature sum, departs from Mahrt and Sun.
+   REAL(KIND(1D0)), PARAMETER :: W_MIN = 0.1D0
 
 CONTAINS
    SUBROUTINE AerodynamicResistance( &
@@ -140,9 +143,9 @@ CONTAINS
          ! the stable side. On unstable steps the free-convection velocity w_f
          ! takes the place of W_MIN once it is the larger: convective eddies
          ! then keep up the exchange, and the #1956 resistance is unchanged.
-         ! Taking the larger rather than the sum roughly halves the daytime cut
-         ! in r_a at light wind across the #1956 test sites; r_a has a slope
-         ! break, not a jump, where w_f crosses W_MIN. A w_f above W_MIN retained by the
+         ! Taking the larger rather than the sum leaves #1956's unstable
+         ! resistance unchanged wherever w_f >= W_MIN; r_a has a slope break,
+         ! not a jump, where w_f crosses W_MIN. A w_f above W_MIN retained by the
          ! between-pass relaxation can still make r_a differ across the sign
          ! change (pre-existing #1956 behaviour). z0V (Kawai kB-1) keeps the
          ! original UStar, and UStar itself is unchanged for the rest of the

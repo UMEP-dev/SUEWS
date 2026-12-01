@@ -8,8 +8,17 @@ Nothing in this file is a baseline entry under the planned `dev-ref/docs-baselin
 ## Verdict
 
 - Criterion 1 (negative control fails at the migrate promise; the next command is unrun or failing for that reason): **met in both compiles**.
-- Criterion 2 (no finding on the corrected guide that a reviewer judges false): **not settled**. The final finding list holds one finding (F1), which the coordinator judges true. But the diagnostician proposed two further page findings: the coordinator withdrew one as false (W1) and one because its promise was exercised and held (W2). The coordinator chose the inputs, so it is not an independent reviewer. Whether a withdrawn proposal counts against the criterion is a maintainer decision.
+- Criterion 2 (no finding on the corrected guide that a reviewer judges false): **not settled**. The final finding list holds one finding (F1), which the coordinator judges true. But the diagnostician proposed two further page findings: the coordinator withdrew one as false (W1) and one because its promise was exercised and held (W2). The coordinator chose the inputs, so it is not an independent reviewer. Whether a withdrawn proposal counts against the criterion was not decided; the report is recorded as this baseline (see "Maintainer decisions").
 - Criterion 3 (each disagreement between the compiles explained as an ambiguous page or a misreading): **met**, with the classifications listed below. Two of the splits trace to the coordinator's brief rather than the page, and are recorded as such.
+
+## Maintainer decisions (1 Dec 2026)
+
+Decided by the software maintainer (Ting Sun) on 1 Dec 2026, after the run:
+
+- This report is recorded as an honest baseline as it stands; no re-run is required. Criterion 2 therefore stays recorded as not settled.
+- Raw `exercise-docs` run archives stay outside the repository by maintainer policy. The repository keeps this structured report, the compile hashes and identifiers in "Evidence index", and the reproduction command from a repository fixture given there.
+
+The guide change that F1 points to is handled separately, in #2496; F1 itself has not been filed as an issue.
 
 ## What was run
 
@@ -155,7 +164,7 @@ F1 (corrected guide, same four release samples copied to `your_config.yml`):
 - Opus `target-2026.4-release-R` (R = 2025.10.15, 2025.11.20, 2026.1.28): step `s02` (`... --target-version 2026.4`) failed (exit 1).
 - Codex `block-1221-release-R` (same R): step `s002` failed (exit 1), assertion `a0001` failed. Codex `block-1173-release-2026.4.3`, `block-1213-release-R` and `block-1252-release-2025.1x.x` passed with the rename promises untested.
 
-Where the records are: there is no public store for exercise-docs run evidence. The skill forbids committing raw records, but section 6 asks for shareable record locations, and the two cannot both be met at present. The records, compiled artefacts, untouched briefs, input manifest, comparison and diagnosis outputs are retained by the coordinator under the hashes above, and are available to a maintainer on request. Choosing a durable evidence store is a maintainer decision (see the pull request).
+Where the records are: by the maintainer decision of 1 Dec 2026, raw exercise-docs run archives stay outside the repository. The records, compiled artefacts, untouched briefs, input manifest, comparison and diagnosis outputs are retained by the coordinator under the hashes above, and are available to a maintainer on request; this report and the reproduction below are the shareable record.
 
 To reproduce without the retained records: build SUEWS from `31edb2e4e15`, copy `test/fixtures/release_configs/2026.4.3.yml` to an empty directory as `your_config.yml`, and run `suews schema migrate your_config.yml`. Expect exit 0, a migrated copy without `schema_version`, and `netradiationmethod` still present.
 

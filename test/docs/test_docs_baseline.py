@@ -36,9 +36,7 @@ _spec.loader.exec_module(_doc_source)
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _FINDING_ID = re.compile(r"F[0-9]{2}")
-_INCLUDE = re.compile(
-    r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M
-)
+_INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
 _BASELINE_KEYS = {
     "schema_version",
     "page",
@@ -65,7 +63,9 @@ def _no_duplicates(pairs):
 
 
 def _load(path: Path):
-    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicates)
+    return json.loads(
+        path.read_text(encoding="utf-8"), object_pairs_hook=_no_duplicates
+    )
 
 
 def _hand_written_pages() -> list[str]:
@@ -92,7 +92,9 @@ def _include_closure(page: str) -> set[str]:
             continue
         text = file.read_text(encoding="utf-8", errors="replace")
         for target in _INCLUDE.findall(text):
-            root = DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
+            root = (
+                DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
+            )
             resolved = os.path.normpath(f"{root}/{target.lstrip('/')}").replace(
                 os.sep, "/"
             )
@@ -128,39 +130,46 @@ def _is_str_list(value) -> bool:
     return isinstance(value, list) and all(_is_str(item) for item in value)
 
 
-def _schema_errors(entry, page: str) -> list[str]:
-    """Return baseline schema errors, allowing ``null`` for maintainer-owned fields."""
-    if not isinstance(entry, dict) or entry.get("schema_version") != 1:
-        return ["expected a schema_version 1 object"]
-    errors = []
-    if set(entry) != _BASELINE_KEYS:
-        return [f"fields differ from the schema: {sorted(set(entry) ^ _BASELINE_KEYS)}"]
-    if entry["page"] != page:
-        errors.append(f"page is {entry['page']!r}, expected {page!r}")
-    if not (isinstance(entry["commit"], str) and _COMMIT.fullmatch(entry["commit"])):
-        errors.append("commit must be a full lower-case commit")
-    if not (isinstance(entry["page_hash"], str) and _HASH.fullmatch(entry["page_hash"])):
-        errors.append("page_hash must be a SHA-256 hex digest")
-    status = entry["status"]
-    if status not in _STATUSES:
-        errors.append(f"unknown status {status!r}")
-    cache_key = entry["cache_key"]
-    if cache_key is not None and not (
+def _cache_key_valid(cache_key) -> bool:
+    return cache_key is None or (
         isinstance(cache_key, list)
         and len(cache_key) == 3
         and all(isinstance(item, str) for item in cache_key)
-        and _HASH.fullmatch(cache_key[0])
-    ):
+        and bool(_HASH.fullmatch(cache_key[0]))
+    )
+
+
+def _status_errors(entry) -> list[str]:
+    errors = []
+    status = entry["status"]
+    if status not in _STATUSES:
+        errors.append(f"unknown status {status!r}")
+    if not _cache_key_valid(entry["cache_key"]):
         errors.append("cache_key must be null or [hash, version, model]")
-    if status == "exercised" and cache_key is None:
+    if status == "exercised" and entry["cache_key"] is None:
         errors.append("an exercised entry needs a cache_key")
-    if status == "no-executable-steps" and cache_key is not None:
-        errors.append("a no-executable-steps entry has no compile, so cache_key is null")
+    if status == "no-executable-steps" and entry["cache_key"] is not None:
+        errors.append(
+            "a no-executable-steps entry has no compile, so cache_key is null"
+        )
     if status == "blocked":
         if not _is_str(entry["blocking_reason"]) or not entry["untested_scope"]:
             errors.append("a blocked entry needs a blocking_reason and untested_scope")
     elif entry["blocking_reason"] is not None:
         errors.append("blocking_reason must be null unless blocked")
+    return errors
+
+
+def _identity_errors(entry, page: str) -> list[str]:
+    errors = []
+    if entry["page"] != page:
+        errors.append(f"page is {entry['page']!r}, expected {page!r}")
+    if not (isinstance(entry["commit"], str) and _COMMIT.fullmatch(entry["commit"])):
+        errors.append("commit must be a full lower-case commit")
+    if not (
+        isinstance(entry["page_hash"], str) and _HASH.fullmatch(entry["page_hash"])
+    ):
+        errors.append("page_hash must be a SHA-256 hex digest")
     for key in ("untested_scope", "evidence"):
         if not isinstance(entry[key], list) or not all(
             isinstance(item, str) for item in entry[key]
@@ -176,38 +185,54 @@ def _schema_errors(entry, page: str) -> list[str]:
         and _is_str(sign_off["evidence"])
     ):
         errors.append("sign_off must be null (pending) or {maintainer, evidence}")
+    return errors
+
+
+def _finding_errors(finding, signed: bool) -> list[str]:
+    if not isinstance(finding, dict) or set(finding) != {
+        "id",
+        "summary",
+        "evidence",
+        "disposition",
+    }:
+        return [f"finding has the wrong fields: {finding!r}"]
+    errors = []
+    fid = finding["id"]
+    if not (isinstance(fid, str) and _FINDING_ID.fullmatch(fid)):
+        errors.append(f"finding id {fid!r} must match F<two digits>")
+    if not _is_str(finding["summary"]) or "\n" in finding["summary"]:
+        errors.append(f"{fid}: summary must be one non-empty line")
+    if not _is_str_list(finding["evidence"]) or not finding["evidence"]:
+        errors.append(f"{fid}: evidence must be a non-empty array of strings")
+    disp = finding["disposition"]
+    if disp is not None and not (
+        isinstance(disp, dict)
+        and len(disp) == 1
+        and next(iter(disp)) in {"issue", "declined"}
+        and _is_str(next(iter(disp.values())))
+    ):
+        errors.append(f"{fid}: disposition must be null, {{issue}} or {{declined}}")
+    if signed and disp is None:
+        errors.append(f"{fid}: a signed-off entry needs a disposition for each finding")
+    return errors
+
+
+def _schema_errors(entry, page: str) -> list[str]:
+    """Return baseline schema errors, allowing ``null`` for maintainer-owned fields."""
+    if not isinstance(entry, dict) or entry.get("schema_version") != 1:
+        return ["expected a schema_version 1 object"]
+    if set(entry) != _BASELINE_KEYS:
+        return [f"fields differ from the schema: {sorted(set(entry) ^ _BASELINE_KEYS)}"]
+    errors = _identity_errors(entry, page) + _status_errors(entry)
     findings = entry["findings"]
     if not isinstance(findings, list):
         return [*errors, "findings must be an array"]
     ids = [f.get("id") for f in findings if isinstance(f, dict)]
     if len(ids) != len(set(ids)):
         errors.append(f"duplicate finding ids: {ids}")
+    signed = entry["sign_off"] is not None
     for finding in findings:
-        if not isinstance(finding, dict) or set(finding) != {
-            "id",
-            "summary",
-            "evidence",
-            "disposition",
-        }:
-            errors.append(f"finding has the wrong fields: {finding!r}")
-            continue
-        fid = finding["id"]
-        if not (isinstance(fid, str) and _FINDING_ID.fullmatch(fid)):
-            errors.append(f"finding id {fid!r} must match F<two digits>")
-        if not _is_str(finding["summary"]) or "\n" in finding["summary"]:
-            errors.append(f"{fid}: summary must be one non-empty line")
-        if not _is_str_list(finding["evidence"]) or not finding["evidence"]:
-            errors.append(f"{fid}: evidence must be a non-empty array of strings")
-        disp = finding["disposition"]
-        if disp is not None and not (
-            isinstance(disp, dict)
-            and len(disp) == 1
-            and next(iter(disp)) in {"issue", "declined"}
-            and _is_str(next(iter(disp.values())))
-        ):
-            errors.append(f"{fid}: disposition must be null, {{issue}} or {{declined}}")
-        if sign_off is not None and disp is None:
-            errors.append(f"{fid}: a signed-off entry needs a disposition for each finding")
+        errors.extend(_finding_errors(finding, signed))
     return errors
 
 
@@ -309,7 +334,10 @@ def test_schema_errors_reject_malformed_entries():
         {**good, "findings": good["findings"] * 2},
         {**good, "findings": [{**good["findings"][0], "id": "1"}]},
         {**good, "findings": [{**good["findings"][0], "summary": "a\nb"}]},
-        {**good, "findings": [{**good["findings"][0], "disposition": {"pending": "x"}}]},
+        {
+            **good,
+            "findings": [{**good["findings"][0], "disposition": {"pending": "x"}}],
+        },
         {**good, "sign_off": {"maintainer": "m", "evidence": "e"}},
     ]
     for case in bad_cases:

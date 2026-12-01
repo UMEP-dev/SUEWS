@@ -1235,7 +1235,7 @@
         "#2363",
         "#1991"
       ],
-      "rationale": "Load and bridge disagree on when the slots are read. suews_phys_anthro.f95 reads TraffProf_24hr only under use_detailed_qf (units digit 4-6), and the validator's science fixes null the profile under units digit 1-3 (_CO2_BLOCK_QF_FIELDS_4_TO_6 in pipeline/patches.py), so rejecting the null at load there would refuse the repaired configurations. Native witness at 7ec5929c0ad on the packaged sample (one day, PyO3 run_suews on the engine YAML): with one slot or every slot null the bridge refuses the run naming the slot under emissions 2, 12 and 4; the unperturbed configuration runs under all three. Closing this needs the bridge condition and the science fixes to agree (a decision on BR-03), not a load-time check."
+      "rationale": "Load and bridge disagree on when the slots are read. suews_phys_anthro.f95 reads TraffProf_24hr only under use_detailed_qf (units digit 4-6), and the validator's science fixes null the profile under emissions 1-3 (_CO2_BLOCK_QF_FIELDS_4_TO_6 in pipeline/patches.py), so rejecting the null at load there would refuse the repaired configurations; under the CO2 methods with units digit 1-3 (11-13, ...) the science fixes do not touch it, and a null there is user-supplied. Native witness at 7ec5929c0ad on the packaged sample (one day, PyO3 run_suews on the engine YAML): with one slot or every slot null the bridge refuses the run naming the slot under emissions 2, 12 and 4; the unperturbed configuration runs under all three. Closing this needs the bridge condition and the science fixes to agree (a decision on BR-03), not a load-time check."
     },
     {
       "id": "irrigation-daywat-null-inactive-observed",

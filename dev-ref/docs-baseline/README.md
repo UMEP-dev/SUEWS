@@ -9,7 +9,7 @@ A drafted entry awaiting sign-off lives at `dev-ref/docs-baseline/drafts/<page p
 
 - Inventory commit: `7ec5929c0ad5bbc34433bc3422990d586636e584` (`master` after #2482).
 - Hand-written pages: 118 (`git ls-files docs/source` filtered by `read_header` from `docs/source/_ext/doc_source.py`; the two other `.rst` pages are `generated`).
-- No executable reader steps: 43 pages. Each has a drafted entry from a static factual check against the code; 23 findings are drafted on 17 of them.
+- No executable reader steps: 43 pages. Each has a drafted entry from a static factual check against the code; 22 findings are drafted on 17 of them.
 - Executable reader steps: 75 pages, queued below in rank order for full exercise-docs runs (two independent compiles, fresh environment). None has been exercised for this baseline, so none has an entry.
 - Signed off: 0 of 118, so no file yet sits where the #2187 check reads baselines. Every drafted entry has `sign_off: null` and every drafted finding has `disposition: null`; both are the maintainer's to fill (see "What a maintainer does next").
   Running the #2187 check's baseline validation over the drafts reports exactly those two missing fields and nothing else.
@@ -134,7 +134,7 @@ Ranks follow reader reach: pilot page, then install and the main user journey, t
 | `benchmark/benchmark_report.rst` | 1 |
 | `community_publications.rst` | 0 |
 | `contributing/schema/index.rst` | 0 |
-| `inputs/index.rst` | 2 |
+| `inputs/index.rst` | 1 |
 | `inputs/tables/ESTM_input/ESTMinput.rst` | 1 |
 | `inputs/tables/Initial_Conditions/Recent_meteorology.rst` | 2 |
 | `inputs/tables/Initial_Conditions/Soil_moisture_states.rst` | 0 |
@@ -178,7 +178,6 @@ Each finding below is drafted in its page's entry with its quotation and evidenc
 
 - `api.rst` F01: Says Python equivalents cover all CLI operations; target page covers only validate/convert/run/schema of 11 suews subcommands
 - `benchmark/benchmark_report.rst` F01: Report contents described (weighted Performance Score, green/red/gray grid, pair and diurnal plots) differ from the benchmark the repo publishes
-- `inputs/index.rst` F01: Page names the YAML file config_suews.yml; no code uses that name and `suews run` with no argument looks for config.yml
 - `inputs/index.rst` F02: Page says the table format will be deprecated in future versions; the CLI already marks it deprecated and warns
 - `inputs/tables/ESTM_input/ESTMinput.rst` F01: Seven ESTMinput.nml keys are presented as Required model inputs, but no code reads any of them and ESTM (StorageHeatMethod 4) is rejected
 - `inputs/tables/Initial_Conditions/Recent_meteorology.rst` F01: Page says an unknown Temp_C0 is set to the first-day mean temperature; the loader leaves this as a TODO with a fixed default of 10
@@ -236,6 +235,6 @@ Each finding below is drafted in its page's entry with its quotation and evidenc
 
 `test/docs/test_docs_baseline.py` recomputes each entry's `page_hash` from the committed bytes (`git show HEAD:<path>`) of the page and the files it draws text from: `include`, `literalinclude` and `:file:` options such as `csv-table`.
 The #2187 checker as proposed discovers only `include` and `literalinclude` dependencies when it selects pages; it hashes whatever sources a report lists, so a report that also lists `:file:` sources reproduces these hashes.
-A page with no executable steps has no compiled journey and so no directed prerequisites; prerequisite pages enter the hash only for exercised entries, through their run's source list.
+A page with no executable steps has no compiled journey and so no directed prerequisites. The test does not yet read a run's source list: an exercised entry whose sources include a directed prerequisite (for example the installation page) will need the test extended to hash that list, which is left for the first such entry.
 A pull request that edits a page with an entry, or a file it includes, therefore has to refresh that entry; under #2187 that refresh happens with the page change's own exercise-docs report and sign-off.
 A pull request that adds or removes a hand-written page has to add or remove its row in `inventory.json`.

@@ -8,16 +8,6 @@
   "blocking_reason": null,
   "findings": [
     {
-      "id": "F01",
-      "summary": "Page names the YAML file config_suews.yml; no code uses that name and `suews run` with no argument looks for config.yml",
-      "evidence": [
-        "page lines 12-12 at 7ec5929c0ad5: \"The current, recommended format using a single ``config_suews.yml`` file.\"",
-        "git grep -n 'config_suews' 7ec5929c0ad5 -- src/supy: no hits",
-        "git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py (lines 364-376): default_yaml = Path('config.yml'); error lists 'config.yml (recommended)'"
-      ],
-      "disposition": null
-    },
-    {
       "id": "F02",
       "summary": "Page says the table format will be deprecated in future versions; the CLI already marks it deprecated and warns",
       "evidence": [
@@ -30,7 +20,8 @@
   ],
   "untested_scope": [
     "Generated toctree target yaml/config-reference/index exists only after the docs build; existence inferred from the generator, not observed.",
-    "'more user-friendly and maintainable' is an opinion, not checked."
+    "'more user-friendly and maintainable' is an opinion, not checked.",
+    "Line 12 names the YAML file config_suews.yml, while `suews run` with no argument looks for config.yml (git show 7ec5929c0ad5:src/supy/cmd/SUEWS.py lines 329-394); the page does not promise default discovery, so whether the name needs clarifying is a question for review, not a recorded finding"
   ],
   "evidence": [
     "classification no-executable-steps: manual read at 7ec5929c0ad5 (no): Navigation hub: two-sentence format description and three toctrees; no commands, code, installs or GUI steps.; the mechanical scan found no executable code block, prompt, install line or suews CLI command",

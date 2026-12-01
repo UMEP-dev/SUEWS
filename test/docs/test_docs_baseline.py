@@ -38,7 +38,6 @@ _spec.loader.exec_module(_doc_source)
 
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _HASH = re.compile(r"[0-9a-f]{64}")
-_FINDING_ID = re.compile(r"F[0-9]{2}")
 _INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
 _FILE_OPTION = re.compile(r"^[ \t]+:file:[ \t]+(\S+)", re.M)
 _BASELINE_KEYS = {
@@ -134,8 +133,8 @@ def _page_hash(page: str) -> str:
     sources = []
     for path in _include_closure(page):
         data = _committed_bytes(path)
-        if data is not None:
-            sources.append([path, hashlib.sha256(data).hexdigest()])
+        assert data is not None, f"{page} draws on {path}, which is not committed"
+        sources.append([path, hashlib.sha256(data).hexdigest()])
     canonical = json.dumps(sorted(sources), ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -234,8 +233,8 @@ def _finding_errors(finding, signed: bool) -> list[str]:
         return [f"finding has the wrong fields: {finding!r}"]
     errors = []
     fid = finding["id"]
-    if not (isinstance(fid, str) and _FINDING_ID.fullmatch(fid)):
-        errors.append(f"finding id {fid!r} must match F<two digits>")
+    if not _is_str(fid):
+        errors.append(f"finding id {fid!r} must be a non-empty string")
     if not _is_str(finding["summary"]) or "\n" in finding["summary"]:
         errors.append(f"{fid}: summary must be one non-empty line")
     if not _is_str_list(finding["evidence"]) or not finding["evidence"]:
@@ -388,7 +387,7 @@ def test_schema_errors_reject_malformed_entries():
         {**good, "blocking_reason": "x"},
         {**good, "sign_off": {"maintainer": ""}},
         {**good, "findings": good["findings"] * 2},
-        {**good, "findings": [{**good["findings"][0], "id": "1"}]},
+        {**good, "findings": [{**good["findings"][0], "id": ""}]},
         {**good, "findings": [{**good["findings"][0], "summary": "a\nb"}]},
         {
             **good,

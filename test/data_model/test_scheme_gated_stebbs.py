@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import copy
 from importlib.resources import files
-import json
 from pathlib import Path
 import warnings
 
@@ -20,7 +19,6 @@ import pytest
 import yaml
 
 from supy._run_rust import config_to_engine_yaml
-from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import (
     REQUIRED_STEBBS_SWITCHES,
@@ -1898,18 +1896,3 @@ def test_inactive_stebbs_rejects_boolean_scalars_and_switches_on_load_and_mutati
         cfg.sites[0].properties.building_archetype.occupants = bad_bool
     with pytest.raises(ValueError, match="capacitance"):
         cfg.model.physics.stebbs.capacitance = bad_bool
-
-
-# =============================================================================
-# 7. JSON Schema invariance (zero schema drift)
-# =============================================================================
-
-
-def test_json_schema_unchanged() -> None:
-    """Scheme-gated STEBBS validation leaves committed ``schema.json`` byte-for-byte invariant."""
-    committed_path = (
-        PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-    )
-    committed = json.loads(committed_path.read_text(encoding="utf-8"))
-    generated = generate_json_schema()
-    assert generated == committed

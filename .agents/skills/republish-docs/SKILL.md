@@ -20,9 +20,9 @@ workflow). How `latest`, `stable` and the numbered versions are built, and why
 ### 1. Fix the docs on master (PR)
 
 Make the content fix on a normal branch and merge to `master`, so `latest` and
-all future releases inherit it. If the fix touches schema labels, regenerate
-`schema.json` and run the stray-dev-label scan, both as given in
-`release-docs-sanity.md`.
+all future releases inherit it. If the fix touches schema labels, export the
+JSON Schema to a scratch path and run the stray-dev-label scan, both as given
+in `release-docs-sanity.md`.
 
 ### 2. Let docs-sync refresh the rtd branch
 
@@ -32,7 +32,7 @@ confirm the fix reached `rtd` (the anchor builds FROM `rtd`):
 gh run list --repo UMEP-dev/SUEWS --workflow docs-sync.yml --limit 1 \
   --json status,conclusion
 git fetch origin rtd
-git show origin/rtd:docs/source/inputs/tables/schema.json | grep -c "<stale-label>"   # want 0
+git grep -c "<stale-label>" origin/rtd -- docs/source/   # want no output
 ```
 
 ### 3. Dispatch the anchor workflow

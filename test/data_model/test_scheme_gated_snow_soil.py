@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 from importlib.resources import files
-import json
 from pathlib import Path
 import warnings
 
@@ -21,7 +20,6 @@ import yaml
 
 from supy import SUEWSSimulation
 from supy._run_rust import config_to_engine_yaml
-from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import SMDMethod, SnowUse
 from supy.data_model.core.site import SnowParams, SoilObservationConfig
@@ -1100,27 +1098,3 @@ def test_inactive_null_snow_block_and_profile_run_bit_identical_in_engine(
         ).df
 
         pd.testing.assert_frame_equal(df_variant, df_control, check_exact=True)
-
-
-def test_json_schema_unchanged_by_scheme_gating() -> None:
-    """Scheme-gated validation introduces zero diff to snow/soil schema definitions."""
-    schema_path = PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-    committed = json.loads(schema_path.read_text(encoding="utf-8"))
-    live_defs = generate_json_schema()["$defs"]
-    committed_defs = committed["$defs"]
-
-    for def_name in (
-        "SnowParams",
-        "SoilObservationConfig",
-        "SiteProperties",
-        "SurfaceInitialState",
-        "InitialStates",
-    ):
-        assert live_defs[def_name] == committed_defs[def_name], (
-            f"Unexpected schema diff in $defs.{def_name}"
-        )
-
-    assert (
-        live_defs["PavedProperties"]["properties"]["soil_field_capacity"]
-        == committed_defs["PavedProperties"]["properties"]["soil_field_capacity"]
-    )

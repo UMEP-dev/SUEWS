@@ -621,20 +621,16 @@ def test_legacy_conversion_zero_padded_owner_and_sub_bound_99901(
 def test_exported_json_schema_enforces_day_night_profile_bounds(
     section: str, field: str, day_type: str
 ) -> None:
-    """docs/source/inputs/tables/schema.json enforces [1.0, 2.0] on both fields and day types."""
+    """The exported JSON Schema enforces [1.0, 2.0] on both fields and day types."""
     import json  # noqa: PLC0415
 
     import jsonschema  # noqa: PLC0415
 
-    schema_path = (
-        Path(__file__).resolve().parents[2]
-        / "docs"
-        / "source"
-        / "inputs"
-        / "tables"
-        / "schema.json"
+    from supy.data_model.configuration.publisher import (  # noqa: PLC0415
+        generate_json_schema,
     )
-    schema_doc = json.loads(schema_path.read_text(encoding="utf-8"))
+
+    schema_doc = generate_json_schema()
     validator = jsonschema.Draft202012Validator(schema_doc)
 
     # Generic HourlyProfile stays unconstrained while DayNightHourlyProfile enforces [1.0, 2.0].

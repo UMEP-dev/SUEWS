@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 from importlib.resources import files
-import json
 from pathlib import Path
 import warnings
 
@@ -20,7 +19,6 @@ import pytest
 import yaml
 
 from supy._run_rust import config_to_engine_yaml  # ruff: ignore[import-private-name]
-from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.human_activity import (
     AnthropogenicEmissions,
@@ -1610,14 +1608,3 @@ def test_deepcopy_owner_ref_isolation(sample_dict: dict) -> None:
 
     with pytest.raises((ValidationError, ValueError)):
         orig.model.physics.ohm_inc_qf = None
-
-
-def test_json_schema_unchanged() -> None:
-    """Scheme-gated validation changes must not alter the published ``schema.json``."""
-    committed = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
-    generated = generate_json_schema()
-    assert generated == committed

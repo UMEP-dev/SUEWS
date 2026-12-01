@@ -94,7 +94,7 @@ For parallel work across multiple issues or PRs, prefer `git worktree` rather th
   - Access packaged `sample_data` via `importlib.resources.files("supy")` or `trv_supy_module` (never `Path(sp.__file__).parent`).
 
 - **`docs/` (Sphinx user documentation)**:
-  - Edit source RST or generator scripts/Pydantic descriptions -- never hand-edit generated parameter tables or `schema.json` (see `.claude/rules/docs/conventions.md` and run `/audit-docs`).
+  - Edit source RST or generator scripts/Pydantic descriptions -- never hand-edit generated parameter tables (see `.claude/rules/docs/conventions.md` and run `/audit-docs`).
 
 ### 2.4 Pre-PR Verification, Review, and Merge Queue
 

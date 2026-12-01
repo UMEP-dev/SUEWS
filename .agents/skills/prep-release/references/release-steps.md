@@ -194,10 +194,11 @@ python scripts/lint/check_knowledge_pack_freshness.py --base "${LAST_RELEASE}"
 
 ## Step 6a: Docs Sanity Check
 
-Regenerate the tracked JSON Schema artefact so its `version`, `title`, `$id`, and `schema_version` carry the released plain CalVer label (never `.devN`), then scan for stray dev schema labels per `.claude/rules/docs/release-docs-sanity.md`:
+Export the JSON Schema to a scratch path (no copy is committed) and confirm its `version`, `title`, and `schema_version` carry the released plain CalVer label (never `.devN`), then scan for stray dev schema labels per `.claude/rules/docs/release-docs-sanity.md`:
 
 ```bash
-suews schema export -o docs/source/inputs/tables/schema.json
+suews schema export -o "${TMPDIR:-/tmp}/suews-schema.json"
+grep -nE '"(version|schema_version|title)": "[^"]*\.dev' "${TMPDIR:-/tmp}/suews-schema.json"   # want no output
 
 grep -rnE 'schema 20[0-9]{2}\.[0-9]*\.dev|v20[0-9]{2}\.[0-9]*\.dev[0-9]|"version": "20[0-9]{2}\.[0-9]*\.dev' \
   docs/source/ | grep -viE 'collapsing|development cycle|dev1\.\.|dev1.*dev14'
@@ -230,7 +231,7 @@ Update the parent release issue (`2-meta:release`) with the governance and bench
 ## Step 9: Submit PR and Merge
 
 ```bash
-git add CHANGELOG.md changes/ docs/source/version-history/ docs/source/inputs/tables/schema.json .github/releases/
+git add CHANGELOG.md changes/ docs/source/version-history/ .github/releases/
 # Include schema collapse, sample_short, and release_configs files if updated (never src/supy/knowledge/pack/current/)
 git commit -m "docs: prepare release $VERSION"
 git push -u origin "release/$VERSION"
@@ -241,7 +242,7 @@ gh pr create \
 
 - Collapsed schema version and updated migration/docs artefacts (if applicable)
 - Passed pre-release benchmark gate
-- Updated CHANGELOG.md, version history, schema.json, and GitHub Release notes"
+- Updated CHANGELOG.md, version history, and GitHub Release notes"
 ```
 
 Wait for all PR CI checks to pass, then merge to `master` using a merge commit.

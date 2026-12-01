@@ -28,15 +28,17 @@ redirects to `/stable/`.
 | `docs/source/_static/suews-config-ui/` | no | Bundled configuration editor UI build output [fact: git check-ignore -v docs/source/_static/suews-config-ui/x] |
 | `site/schemas/` | no | Exported JSON schemas generated for the static site [fact: git check-ignore -v site/schemas/x] |
 | `docs/source/data-structures/df_forcing.rst` | yes | `docs/generate_forcing_variable_rst.py`, from `FORCING_REGISTRY`; CI runs it with `--check` |
-| `docs/source/inputs/tables/schema.json` | yes | `suews schema export -o docs/source/inputs/tables/schema.json` |
+| Configuration JSON Schema (`schema.json`) | no | `suews schema export -o <path>` from the Pydantic data model, on demand; no copy is committed, and `docs/source/inputs/tables/schema.json` is ignored [decision: software maintainer, 2026-12-01] [fact: git check-ignore -v docs/source/inputs/tables/schema.json] |
 | `docs/source/inputs/tables/SUEWS_SiteInfo/csv-table/*.csv` | yes | Derived from `SUEWS_SiteInfo/Input_Options.rst` by `docs/source/conf.py::gen_csv_suews`, which runs on Read the Docs builds [fact: git grep -n "def gen_csv_suews" docs/source/conf.py && git grep -n Input_Options.rst docs/source/conf.py] |
 | `docs/source/assets/img/ohm_coefficient_transitions.png` | yes | `python docs/plot_ohm_transitions.py` [fact: git ls-files --error-unmatch docs/plot_ohm_transitions.py docs/source/assets/img/ohm_coefficient_transitions.png] |
 
 Untracked RST/Sphinx outputs rebuild during `make docs` (`make -C docs generate-rst`
 refreshes `config-reference/` and `outputs/variables/`). Committed generated
-artefacts (`schema.json`, `df_forcing.rst`, `csv-table/*.csv`, and generated
-figures) are not refreshed by `make generate-rst`; regenerate them explicitly
-when their source changes (see `release-docs-sanity.md` for `schema.json`). To
+artefacts (`df_forcing.rst`, `csv-table/*.csv`, and generated figures) are not
+refreshed by `make generate-rst`; regenerate them explicitly when their source
+changes. The JSON Schema is not committed: nothing in the docs build or CI reads
+a committed copy, and tests assert on `generate_json_schema()` output, so
+a data-model change needs no schema regeneration step. [decision: software maintainer, 2026-12-01] To
 change generated content, change the generator or its source registry/`Input_Options.rst`,
 never the generated output. [fact: git grep -n "^generate-rst:" docs/Makefile]
 

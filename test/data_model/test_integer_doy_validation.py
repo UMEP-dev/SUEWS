@@ -17,7 +17,7 @@ malformed strings must be rejected across:
    floats (``86.0 -> 86``) and rejects fractional/invalid DOYs with a clear
    migration hint before writing output.
 5. Field metadata descriptions and exported JSON Schema
-   (``docs/source/inputs/tables/schema.json``).
+   (``generate_json_schema()``, the output of ``suews schema export``).
 """
 
 from __future__ import annotations
@@ -1010,7 +1010,7 @@ def test_suews_engine_cli_rejects_invalid_doy(
 
 
 # ---------------------------------------------------------------------------
-# 5. Field metadata descriptions and committed JSON Schema
+# 5. Field metadata descriptions and exported JSON Schema
 # ---------------------------------------------------------------------------
 
 
@@ -1027,9 +1027,11 @@ def test_doy_field_descriptions_and_schema_json_state_integer_day_of_year() -> N
         assert "integer day of year" in desc
         assert "decimal day of year" not in desc
 
-    schema_path = PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-    schema = json.loads(schema_path.read_text(encoding="utf-8"))
-    defs = schema["$defs"]
+    from supy.data_model.configuration.publisher import (  # noqa: PLC0415
+        generate_json_schema,
+    )
+
+    defs = generate_json_schema()["$defs"]
     for model_name, field_name in (
         ("IrrigationParams", "ie_start"),
         ("IrrigationParams", "ie_end"),

@@ -8,7 +8,7 @@ Covers the remaining #2111 data-model contracts:
 2. ``AnthropogenicHeat`` compatibility placeholder defaults (``popdensnighttime=10.0``
    and ``DayProfile(working_day=1.0, holiday=0.0)``) remain non-breaking for existing
    configurations and fixtures, are documented explicitly in schema metadata and
-   ``docs/source/inputs/tables/schema.json``, and emit a caller-attributed
+   the exported JSON Schema (``generate_json_schema()``), and emit a caller-attributed
    ``UserWarning`` when omitted under active modelled emissions
    (``model.physics.emissions != 0``).
 """
@@ -17,13 +17,13 @@ from __future__ import annotations
 
 import copy
 from importlib.resources import files
-import json
 from pathlib import Path
 import warnings
 
 import pytest
 import yaml
 
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core import AnthropogenicHeat, DayProfile, SUEWSConfig
 
 pytestmark = [
@@ -31,11 +31,6 @@ pytestmark = [
     pytest.mark.cfg,
     pytest.mark.contract("C-API", "C-VALID", "C-SCHEMA"),
 ]
-
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
-COMMITTED_SCHEMA_PATH = (
-    PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-)
 
 
 @pytest.fixture(scope="module")
@@ -400,16 +395,14 @@ def test_multisite_warning_identifies_only_omitting_site(
     assert "sites[0]" not in msg
 
 
-def test_schema_metadata_and_committed_schema_document_placeholder_defaults() -> None:
-    """Live Pydantic schema and committed ``schema.json`` both document placeholder defaults."""
+def test_schema_metadata_and_exported_schema_document_placeholder_defaults() -> None:
+    """Live Pydantic schema and exported JSON Schema both document placeholder defaults."""
     # ARRANGE
     live_defs = SUEWSConfig.model_json_schema()["$defs"]
-    committed_defs = json.loads(COMMITTED_SCHEMA_PATH.read_text(encoding="utf-8"))[
-        "$defs"
-    ]
+    exported_defs = generate_json_schema()["$defs"]
 
     # ACT / ASSERT: AnthropogenicHeat fields
-    for defs in (live_defs, committed_defs):
+    for defs in (live_defs, exported_defs):
         heat_props = defs["AnthropogenicHeat"]["properties"]
         pop_night = heat_props["popdensnighttime"]
         assert pop_night["default"] == pytest.approx(10.0)

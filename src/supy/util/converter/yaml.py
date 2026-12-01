@@ -175,6 +175,50 @@ def _configure_forcing_and_output(
     )
 
 
+def _field_bounds(model, field_name: str) -> tuple[float | None, float | None]:
+    """Return the ``ge``/``le`` bounds declared on a data-model field."""
+    lower = upper = None
+    for item in model.model_fields[field_name].metadata:
+        lower = getattr(item, "ge", lower)
+        upper = getattr(item, "le", upper)
+    return lower, upper
+
+
+def _clamp_porosity_to_model_bounds(df_state):
+    """Clamp deciduous porosity bounds into the range the data model accepts.
+
+    Legacy table sets (2018a-2021a) ship ``PorosityMin 0`` and
+    ``PorosityMax 1``. These are physical leaf-off and leaf-on values, not
+    missing-value sentinels, but the data model accepts only the range the
+    kernel itself enforces on daily porosity (``suews_phys_dailystate.f95``
+    limits it to ``[max(PorMin, 0.1), min(PorMax, 0.9)]``). Without this step
+    the converted YAML fails to load. Values already in range are untouched.
+    The clamp is applied here, on the conversion path only, so direct legacy
+    table runs keep their inputs.
+    """
+    from ...data_model.core.site import DectrProperties
+
+    for field_name, col in (
+        ("porosity_min_deciduous", ("pormin_dec", "0")),
+        ("porosity_max_deciduous", ("pormax_dec", "0")),
+    ):
+        if col not in df_state.columns:
+            continue
+        lower, upper = _field_bounds(DectrProperties, field_name)
+        ser_before = df_state[col]
+        ser_after = ser_before.clip(lower=lower, upper=upper)
+        changed = ser_before.ne(ser_after) & ser_before.notna()
+        for grid in ser_before.index[changed]:
+            click.echo(
+                f"  [WARNING] grid {grid}: {field_name} "
+                f"{ser_before[grid]} is outside [{lower}, {upper}]; "
+                f"written as {ser_after[grid]}",
+                err=True,
+            )
+        df_state[col] = ser_after
+    return df_state
+
+
 def convert_to_yaml(
     input_file: str,
     output_file: str,
@@ -246,6 +290,7 @@ def convert_to_yaml(
 
             # Create config from df_state
             click.echo("Creating YAML configuration...")
+            df_state = _clamp_porosity_to_model_bounds(df_state)
             config = SUEWSConfig.from_df_state(df_state)
 
         elif input_type == "nml":
@@ -272,6 +317,7 @@ def convert_to_yaml(
 
             click.echo("Creating YAML configuration...")
             try:
+                df_state = _clamp_porosity_to_model_bounds(df_state)
                 config = SUEWSConfig.from_df_state(df_state)
 
                 # Configure forcing file and output settings

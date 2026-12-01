@@ -270,3 +270,32 @@ class TestCLIConversion:
                 cli_runner, "-i", str(nml_files[0]), "-o", str(output_file)
             )
             assert result.returncode == 0
+
+    def test_legacy_porosity_bounds_convert_to_loadable_yaml(
+        self, cli_runner, legacy_format_dir, tmp_path
+    ):
+        """Legacy PorosityMin 0 / PorosityMax 1 convert to a YAML that loads.
+
+        The 2019a fixture, like the 2018a-2021a table sets, carries the
+        deciduous porosity bounds 0 and 1, outside the [0.1, 0.9] range the
+        data model accepts. ``suews convert`` must write the nearest bounds,
+        say so on stderr, and produce a configuration that loads.
+        """
+        from supy.data_model.core import SUEWSConfig
+
+        output_file = tmp_path / "2019a.yml"
+        result = self.run_suews_convert(
+            cli_runner,
+            "-i",
+            str(legacy_format_dir / "2019a" / "RunControl.nml"),
+            "-o",
+            str(output_file),
+        )
+        assert result.returncode == 0, result.stderr
+        assert "porosity_min_deciduous" in result.stderr
+        assert "porosity_max_deciduous" in result.stderr
+
+        config = SUEWSConfig.from_yaml(str(output_file))
+        dectr = config.sites[0].properties.land_cover.dectr
+        assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
+        assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)

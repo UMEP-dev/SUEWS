@@ -12,7 +12,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Prose with external links only; line 35 asks readers to 'open an issue on GitHub', which is a request, not a command or procedure to execute.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api.rst",
@@ -24,7 +25,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Landing page: hidden toctree plus one-line summaries; no command, code block or install/run instruction.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/command-line.rst",
@@ -36,7 +38,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 0, suews CLI mentions 12",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/converter.rst",
@@ -48,7 +51,8 @@
       "code_blocks": 4,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (4), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/core-functions.rst",
@@ -60,7 +64,8 @@
       "code_blocks": 2,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (2), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/io-data-structures.rst",
@@ -72,7 +77,8 @@
       "code_blocks": 9,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (9), prompts 8, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/knowledge-pack.rst",
@@ -84,7 +90,8 @@
       "code_blocks": 3,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash'] (3), prompts 0, install lines 0, suews CLI mentions 4",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/python-cli-equivalents.rst",
@@ -96,7 +103,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Lines 14-20 include python-cli-equivalents/{validation,conversion,run,schema}.rst, which contain code-block bash commands such as 'suews validate config.yml', 'suews convert -i input_dir/RunControl.nml -o config.yml', 'suews run' and 'suews schema export -o schema.json', plus Python code blocks.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/python-cli-equivalents/conversion.rst",
@@ -108,7 +116,8 @@
       "code_blocks": 3,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (3), prompts 0, install lines 0, suews CLI mentions 5",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/python-cli-equivalents/run.rst",
@@ -120,7 +129,8 @@
       "code_blocks": 5,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (5), prompts 0, install lines 0, suews CLI mentions 6",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/python-cli-equivalents/schema.rst",
@@ -132,7 +142,8 @@
       "code_blocks": 5,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (5), prompts 0, install lines 0, suews CLI mentions 6",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/python-cli-equivalents/validation.rst",
@@ -144,7 +155,8 @@
       "code_blocks": 3,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (3), prompts 0, install lines 0, suews CLI mentions 6",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/simulation.rst",
@@ -156,7 +168,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 0, suews CLI mentions 2",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/api/utility-functions.rst",
@@ -168,7 +181,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Only prose and autosummary listings of supy.util symbols; no command, code block or instruction to run anything (the tutorial link is a pointer, not an instruction to execute).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/benchmark/benchmark_report.rst",
@@ -180,7 +194,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Narrative description of benchmark reports with an external link; no command, code or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/benchmark/drift.rst",
@@ -192,7 +207,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 1, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/community_publications.rst",
@@ -204,7 +220,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Bibliography page; the only call to action is a link inviting a GitHub PR to add a BibTeX entry, which is a contribution invitation, not a command, code, install or SUEWS GUI sequence.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/contributing.rst",
@@ -216,7 +233,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash'] (1), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/json-output-integration.rst",
@@ -228,7 +246,8 @@
       "code_blocks": 5,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python', 'text'] (5), prompts 0, install lines 0, suews CLI mentions 15",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/schema/data_interface_versioning.rst",
@@ -240,7 +259,8 @@
       "code_blocks": 8,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash'] (8), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/schema/index.rst",
@@ -252,7 +272,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Section index with a toctree only.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/schema/schema-developer.rst",
@@ -264,7 +285,8 @@
       "code_blocks": 2,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (2), prompts 0, install lines 0, suews CLI mentions 6",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/schema/schema_cli.rst",
@@ -276,7 +298,8 @@
       "code_blocks": 14,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (14), prompts 0, install lines 2, suews CLI mentions 51",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/contributing/schema/schema_versioning.rst",
@@ -288,7 +311,8 @@
       "code_blocks": 5,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python', 'text'] (5), prompts 0, install lines 0, suews CLI mentions 9",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/data-structures/df_state.rst",
@@ -300,7 +324,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/index.rst",
@@ -312,7 +337,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash'] (1), prompts 0, install lines 2, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/converter.rst",
@@ -324,7 +350,8 @@
       "code_blocks": 6,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'shell'] (6), prompts 0, install lines 0, suews CLI mentions 11",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/forcing-data.rst",
@@ -336,7 +363,8 @@
       "code_blocks": 12,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python', 'text'] (12), prompts 0, install lines 0, suews CLI mentions 7",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/index.rst",
@@ -348,7 +376,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Navigation hub: two-sentence format description and three toctrees; no commands, code, installs or GUI steps.",
       "tracking": null,
-      "drafted_findings": 2
+      "drafted_findings": 2,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/surface-data-preparation.rst",
@@ -360,7 +389,8 @@
       "code_blocks": 0,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks [] (0), prompts 0, install lines 0, suews CLI mentions 1",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/CBL_input/CBL_input.rst",
@@ -372,7 +402,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 7 includes docs/source/inputs/tables/legacy-banner.txt, whose lines 16-17 read: \"To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``\" - an inline instruction to run a CLI command (same form as the brief's example). The page body itself holds no command; the only executable instruction comes from the shared banner, so the caller may dedupe on that include.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/CBL_input/CBLinput.rst",
@@ -384,19 +415,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 9 includes docs/source/inputs/tables/legacy-banner.txt, whose lines 16-17 read: \"To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``\" - an inline instruction to run a CLI command (same form as the brief's example). The page body itself holds no command; the only executable instruction comes from the shared banner, so the caller may dedupe on that include.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/ESTM_input/ESTM_input.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 45,
+      "rank_reason": "prose instruction to edit configuration (lines 37-38: parameters for unused layers 'should be set to -999')",
       "title": "ESTM input files",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): No shell/CLI/Python command or GUI sequence; the page does not include the legacy banner. It only describes legacy files to prepare and shows a literalinclude of ESTMinput.nml as a displayed example. Instructions such as 'parameters for unused layers should be set to -999' (line 37-38) are config-file edits, treated as not executable.",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instruction to edit configuration (lines 37-38: parameters for unused layers 'should be set to -999'); a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/ESTM_input/ESTMinput.rst",
@@ -408,7 +441,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Option descriptions with csv-table includes only; the page does not include the legacy banner and gives no command or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Above_ground_state.rst",
@@ -420,19 +454,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Legacy namelist key descriptions only; it does not include the legacy banner (no include directive) and asks the reader to run nothing.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Initial_Conditions.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 45,
+      "rank": 46,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Initial Conditions file",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): only via included docs/source/inputs/tables/legacy-banner.txt lines 16-17; page body has no commands. Banner text: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``' (inline imperative to run a CLI command); included at page line 10: '.. include:: /inputs/tables/legacy-banner.txt'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Recent_meteorology.rst",
@@ -444,19 +480,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent Initial_Conditions.rst does) and contains no command or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 2
+      "drafted_findings": 2,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Snow_related_parameters.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 46,
+      "rank": 47,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Snow related parameters",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 10 includes docs/source/inputs/tables/legacy-banner.txt, whose lines 16-17 read: \"To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``\" - an inline instruction to run a CLI command (same form as the brief's example). The page body itself holds no command; the only executable instruction comes from the shared banner, so the caller may dedupe on that include.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Soil_moisture_states.rst",
@@ -468,55 +506,60 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent Initial_Conditions.rst does) and contains no command or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/Initial_Conditions/Vegetation_parameters.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 47,
+      "rank": 48,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Vegetation parameters",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 10 includes /inputs/tables/legacy-banner.txt, whose lines 16-17 instruct: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/File_related_options.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 48,
+      "rank": 49,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "File related options",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Page pulls in docs/source/inputs/tables/legacy-banner.txt via '.. include:: /inputs/tables/legacy-banner.txt' (line 10); banner lines 16-17 instruct the reader: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. The imperative comes only from the shared include (same banner on all legacy table pages), so this page should be queued for an exercise run (or deduped with other banner pages).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/Options_related_to_disaggregation_of_input_data.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 49,
+      "rank": 50,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Options related to disaggregation of input data",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Page pulls in docs/source/inputs/tables/legacy-banner.txt via '.. include:: /inputs/tables/legacy-banner.txt' (line 10); banner lines 16-17 instruct the reader: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. The imperative comes only from the shared include (same banner on all legacy table pages), so this page should be queued for an exercise run (or deduped with other banner pages).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/RunControl.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 50,
+      "rank": 51,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "RunControl.nml",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): The page includes /inputs/tables/legacy-banner.txt (line 10), which instructs the reader to run a command: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``' and states '``suews run RunControl.nml`` still runs, but prints a deprecation warning'. The page body itself (lines 12-90) has no commands.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/Time_related_options.rst",
@@ -528,7 +571,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Option descriptions only; this page does not include the legacy banner (the parent RunControl.rst does) and contains no command or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 2
+      "drafted_findings": 2,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/netCDF_related_options.rst",
@@ -540,55 +584,60 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Orphan legacy page describing ncMode/nRow/nCol options under a 'Not available' warning; no commands. The included csv-table/ncMode.csv is a value/comment table.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/RunControl/scheme_options.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 51,
+      "rank": 52,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Scheme options",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 10 includes /inputs/tables/legacy-banner.txt, whose lines 16-17 instruct: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SOLWEIG_input/SOLWEIG_input.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 53,
+      "rank_reason": "prose instruction to prepare inputs (lines 7-8: 'spatial data and a SOLWEIGInput.nml file need to be prepared')",
       "title": "SOLWEIG input files",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): Describes an option switch and input files to prepare plus an hlist of option links; no commands, code, installs or GUI sequence, and it does not include legacy-banner.txt (only its toctree child SOLWEIGinput.rst does).",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instruction to prepare inputs (lines 7-8: 'spatial data and a SOLWEIGInput.nml file need to be prepared'); a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 2
+      "drafted_findings": 0,
+      "leads_from_static_check": 2
     },
     {
       "page": "docs/source/inputs/tables/SOLWEIG_input/SOLWEIGinput.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 52,
+      "rank": 54,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SOLWEIGinput",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Page pulls in docs/source/inputs/tables/legacy-banner.txt via '.. include:: /inputs/tables/legacy-banner.txt' (line 10); banner lines 16-17 instruct the reader: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. The imperative comes only from the shared include (same banner on all legacy table pages), so this page should be queued for an exercise run (or deduped with other banner pages).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SS_input/SS_input.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 53,
+      "rank": 55,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS-SPARTACUS (SS) input files",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Page pulls in docs/source/inputs/tables/legacy-banner.txt via '.. include:: /inputs/tables/legacy-banner.txt' (line 7); banner lines 16-17 instruct the reader: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. The imperative comes only from the shared include (same banner on all legacy table pages), so this page should be queued for an exercise run (or deduped with other banner pages).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SS_input/SUEWS_SPARTACUS.rst",
@@ -600,31 +649,34 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Parameter reference made of .. option:: blocks (types, descriptions, recommended values); no commands, code blocks, installs or GUI steps, and it does not include legacy-banner.txt.",
       "tracking": null,
-      "drafted_findings": 4
+      "drafted_findings": 4,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/Input_Options.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 54,
+      "rank": 56,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "Input Options",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (unsure): The page body (4540 lines, 346 option entries) holds no command, code or install step. Its only instruction to execute comes from the included docs/source/inputs/tables/legacy-banner.txt (line 11 include), shared by the other legacy table pages: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. Marked unsure, not no, so the banner command stays in the exercise queue; the factual check was still run as the dispatch asked.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 12
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_AnthropogenicEmission.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 55,
+      "rank": 57,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS_AnthropogenicEmission.txt",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 9 includes docs/source/inputs/tables/legacy-banner.txt, whose lines 16-17 read: \"To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``\" - an inline instruction to run a CLI command (same form as the brief's example). The page body itself holds no command; the only executable instruction comes from the shared banner, so the caller may dedupe on that include.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_BiogenCO2.rst",
@@ -636,7 +688,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): No command or run instruction and no legacy-banner include; only a csv-table and a literalinclude of a sample table shown as an example.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Conductance.rst",
@@ -648,19 +701,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Describes the legacy SUEWS_Conductance.txt table with an included example; no command, code or install step. The page does not include legacy-banner.txt.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Irrigation.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 56,
+      "rank": 58,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS_Irrigation.txt",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Page pulls in docs/source/inputs/tables/legacy-banner.txt via '.. include:: /inputs/tables/legacy-banner.txt' (line 10); banner lines 16-17 instruct the reader: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``'. The imperative comes only from the shared include (same banner on all legacy table pages), so this page should be queued for an exercise run (or deduped with other banner pages).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_NonVeg.rst",
@@ -672,7 +727,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Legacy table description, an included column CSV and a literalinclude of a sample table shown as an example; no banner include and no instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients.rst",
@@ -684,31 +740,34 @@
       "code_blocks": 4,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python', 'text'] (4), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Profiles.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 57,
+      "rank": 59,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS_Profiles.txt",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): only via included docs/source/inputs/tables/legacy-banner.txt lines 16-17; page body has no commands. Banner text: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``' (inline imperative to run a CLI command); included at page line 10: '.. include:: /inputs/tables/legacy-banner.txt'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_SiteInfo.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 58,
+      "rank": 60,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS Site Information",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): only via included docs/source/inputs/tables/legacy-banner.txt lines 16-17; page body has no commands. Banner text: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``' (inline imperative to run a CLI command); included at page line 7: '.. include:: /inputs/tables/legacy-banner.txt'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_SiteSelect.rst",
@@ -720,31 +779,34 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Describes the legacy SUEWS_SiteSelect.txt table layout, constraints and examples; the only literal block (lines 34-38) is an example of row ordering, not a command. The page does not include legacy-banner.txt, so no 'suews convert' instruction is pulled in.",
       "tracking": null,
-      "drafted_findings": 2
+      "drafted_findings": 2,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Snow.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 61,
+      "rank_reason": "prose instructions to fill the table and set SnowUse in RunControl.nml (lines 10-13)",
       "title": "SUEWS_Snow.txt",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): No include of the legacy banner and no command; lines 10-13 tell the reader how to fill a table and set SnowUse in RunControl.nml (file content), and the literalinclude at line 32 is a displayed sample table, not something to run.",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instructions to fill the table and set SnowUse in RunControl.nml (lines 10-13); a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Soil.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 59,
+      "rank": 62,
       "rank_reason": "legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages",
       "title": "SUEWS_Soil.txt",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): only via included docs/source/inputs/tables/legacy-banner.txt lines 16-17; page body has no commands. Banner text: 'To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``' (inline imperative to run a CLI command); included at page line 10: '.. include:: /inputs/tables/legacy-banner.txt'.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Veg.rst",
@@ -756,7 +818,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): No command or run instruction and no legacy-banner include; a csv-table and a literalinclude sample shown as an example.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_Water.rst",
@@ -768,7 +831,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): No command or run instruction and no legacy-banner include; a csv-table and a literalinclude sample shown as an example.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_WithinGridWaterDist.rst",
@@ -780,7 +844,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Describes the legacy SUEWS_WithinGridWaterDist.txt layout and rules with an included example table; no command, code or install step. The page does not include legacy-banner.txt.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/SUEWS_SiteInfo/Typical_Values.rst",
@@ -792,7 +857,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Two literature-value tables included from CSV plus a note; nothing to run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/index.rst",
@@ -804,7 +870,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 10 includes docs/source/inputs/tables/legacy-banner.txt, whose lines 16-17 read: \"To migrate an existing table set, run ``suews convert -i RunControl.nml -o config.yml``\" - an inline instruction to run a CLI command (same form as the brief's example). The page body itself holds no command; the only executable instruction comes from the shared banner, so the caller may dedupe on that include.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/tables/met_input.rst",
@@ -816,7 +883,8 @@
       "code_blocks": 6,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (6), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/timestamp-convention.rst",
@@ -828,7 +896,8 @@
       "code_blocks": 2,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (2), prompts 0, install lines 0, suews CLI mentions 1",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/transition_guide.rst",
@@ -840,7 +909,8 @@
       "code_blocks": 37,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'console', 'python'] (37), prompts 0, install lines 0, suews CLI mentions 73",
       "tracking": "#2164",
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/units_migration_guide.rst",
@@ -852,7 +922,8 @@
       "code_blocks": 12,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python', 'text'] (12), prompts 0, install lines 0, suews CLI mentions 1",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/yaml/index.rst",
@@ -864,7 +935,8 @@
       "code_blocks": 4,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (4), prompts 0, install lines 0, suews CLI mentions 10",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/yaml/layer-conventions.rst",
@@ -876,7 +948,8 @@
       "code_blocks": 2,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Conceptual page with ASCII diagrams, list-tables and one illustrative YAML fragment (lines 121-133) that is explicitly 'abbreviated and not a complete site configuration'; no command, code to run, install or GUI sequence is requested.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/yaml/temporal-profiles.rst",
@@ -888,7 +961,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Reference prose and a field table describing profile containers; no commands, code to run or GUI steps.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/inputs/yaml/validation.rst",
@@ -900,7 +974,8 @@
       "code_blocks": 4,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'text'] (4), prompts 0, install lines 1, suews CLI mentions 20",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/installation.rst",
@@ -912,7 +987,8 @@
       "code_blocks": 5,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python', 'shell', 'text'] (5), prompts 0, install lines 6, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/integration/complementary-tools.rst",
@@ -924,7 +1000,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Descriptive page about UMEP with a toctree link; no commands, code, installs or GUI action sequence.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/integration/index.rst",
@@ -936,7 +1013,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Section index with one sentence and a toctree.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/integration/model-coupling.rst",
@@ -948,7 +1026,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Prose, a tutorial link and a toctree only; no command, code block or instruction to run anything (line 20 points to a tutorial without telling the reader to run it).",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/integration/wrf-suews.rst",
@@ -960,7 +1039,8 @@
       "code_blocks": 6,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (6), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/notation.rst",
@@ -972,7 +1052,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Glossary of symbols and acronyms with one figure; nothing to run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/ehc.rst",
@@ -984,7 +1065,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (unsure): Lines 40-42 instruct Python API use without a code block: '``from_state(sim.state_init)`` can start with a different envelope ...' and 'Use :class:`SUEWSSimulation(config) <supy.SUEWSSimulation>` for a fresh run that should prepare the envelope'. Treated as an execution instruction; queue for exercise run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/index.rst",
@@ -996,7 +1078,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 0, suews CLI mentions 4",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/legacy_diagnostics.rst",
@@ -1008,7 +1091,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash'] (1), prompts 0, install lines 0, suews CLI mentions 1",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/legacy_text_columns.rst",
@@ -1020,7 +1104,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (unsure): Lines 63-67 suggest running shell commands on the legacy warnings file: 'you can use :code:`tail`/:code:`head` to view the ending/starting part without opening the whole file on Unix-like systems (Linux/mac OS)'. This is an instruction to execute commands, although it targets a legacy file; not fact-checked, queued for the exercise run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/parquet_format.rst",
@@ -1032,7 +1117,8 @@
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (1), prompts 0, install lines 0, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/outputs/text_format.rst",
@@ -1044,19 +1130,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (unsure): Lines 274-276 instruct the reader to run a Python API workflow with no code block: 'To continue a run, load the same YAML configuration, attach the next forcing period, and run from :meth:`~supy.SUEWSSimulation.from_checkpoint`.' Lines 257-259 likewise describe run()/save() producing the checkpoint file. Treated as an execution instruction, so not fact-checked; queue for an exercise run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/parameterisations-and-sub-models.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 63,
+      "rank_reason": "prose instruction to act (lines 552-560: 'To run SUEWS-SS, set in the YAML configuration: ...'); compiled as reader-inferred steps",
       "title": "Parameterisations and sub-models within SUEWS",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): Physics description only. The one YAML block (lines 120-126) is a displayed configuration example; lines 554-560 tell the reader which YAML keys to set, not to run anything; line 134-135 points to another page for the conversion command without stating one. No shell, Python, install or GUI instruction.",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instruction to act (lines 552-560: 'To run SUEWS-SS, set in the YAML configuration: ...'); compiled as reader-inferred steps; a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 3
+      "drafted_findings": 0,
+      "leads_from_static_check": 3
     },
     {
       "page": "docs/source/references.rst",
@@ -1068,7 +1156,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Bibliography directive and raw LaTeX only; nothing to run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/related-softwares/lumps-fraise.rst",
@@ -1080,7 +1169,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Conceptual comparison text plus two csv-table directives; no commands or code to run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/related-softwares/related_softwares.rst",
@@ -1092,7 +1182,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Orphan overview page with a toctree and capability bullets; no commands or code.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/related-softwares/umep.rst",
@@ -1104,7 +1195,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Prose plus a nested list of external UMEP tool links; no command, code block, install step or GUI action sequence. Line 10 'SUEWS can be run as a standalone model but also can be used within UMEP' is descriptive, not an instruction.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/related_publications.rst",
@@ -1116,7 +1208,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Bibliography page with a raw HTML mount and note text; the ``related_publications.html?topic=radiation`` example is a URL, not a command.",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 1,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/sub-tutorials/suews-simulation-tutorial.rst",
@@ -1128,7 +1221,8 @@
       "code_blocks": 12,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (12), prompts 0, install lines 0, suews CLI mentions 1",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/troubleshooting.rst",
@@ -1140,7 +1234,8 @@
       "code_blocks": 6,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (6), prompts 0, install lines 1, suews CLI mentions 7",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/tutorials/README.rst",
@@ -1152,7 +1247,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Gallery header prose only. Line 18 '**Requirements**: Tutorials require SuPy. See :doc:`/installation` for setup.' points to another page for installation rather than giving a command; the executable tutorials are separate .py files exercised on their own.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2011b.rst",
@@ -1164,7 +1260,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2012a.rst",
@@ -1176,19 +1273,21 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands, code, installs or GUI steps.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2012b.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 71,
+      "rank_reason": "prose instruction to edit RunControl.nml (line 22: 'Just delete lines from file')",
       "title": "Version 2012b",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note. The only imperative, 'Just delete lines from file' (line 22), is an edit to RunControl.nml, not a command to run; treated as not executable.",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instruction to edit RunControl.nml (line 22: 'Just delete lines from file'); a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2013a.rst",
@@ -1200,7 +1299,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2014a.1.rst",
@@ -1212,7 +1312,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Three-line historical release note; line 8 mentions installing only as history ('a minor change to address installing the software'), no instruction.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2014a.rst",
@@ -1224,7 +1325,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release-note list; no commands or code.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2014b.rst",
@@ -1236,7 +1338,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note with archive links; no command or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2016a.rst",
@@ -1248,7 +1351,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note list; no command, code or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2017a.rst",
@@ -1260,7 +1364,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release notes for 2017a; no instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2017b.rst",
@@ -1272,7 +1377,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release notes with links to an archived PDF manual and mailing list; no commands, code, installs or GUI steps.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2018a.rst",
@@ -1284,7 +1390,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code block or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2018b.rst",
@@ -1296,7 +1403,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code or instruction to run anything.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2018c.rst",
@@ -1308,91 +1416,99 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note; no command, code block or install step.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2019a.rst",
-      "classification": "no-executable-steps",
-      "baseline_state": "drafted-pending-sign-off",
-      "rank": null,
-      "rank_reason": null,
+      "classification": "executable",
+      "baseline_state": "pending-exercise-run",
+      "rank": 70,
+      "rank_reason": "prose instructions to set CBLUse (line 23) and to use SuPy with pandas/xarray (lines 27-28)",
       "title": "Version 2019a (released on 15 November 2019)",
       "code_blocks": 0,
-      "classification_basis": "manual read at 7ec5929c0ad5 (no): Frozen release note with no command or code block. Line 23 'set `CBLUse` to use it' is a historical configuration note (a RunControl.nml setting), and lines 27-28 suggest using SuPy with pandas/xarray in general terms; neither gives a command to run.",
+      "classification_basis": "manual read at 7ec5929c0ad5: prose instructions to set CBLUse (line 23) and to use SuPy with pandas/xarray (lines 27-28); a prose instruction needing an action is a reader-inferred step (SKILL.md section 2), so the page is executable",
       "tracking": null,
-      "drafted_findings": 1
+      "drafted_findings": 0,
+      "leads_from_static_check": 1
     },
     {
       "page": "docs/source/version-history/v2020a.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 65,
+      "rank": 69,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2020a (released on 14 May 2020)",
       "code_blocks": 1,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['shell'] (1), prompts 0, install lines 1, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2025.10.15.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 64,
+      "rank": 68,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2025.10.15 (released on 15 October 2025)",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 15: 'Use ``suews-schema info`` to check your configuration version.' Line 33: 'Run with ``--help`` for usage information.' (for suews-schema, suews-convert, suews-validate).",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2025.11.20.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 63,
+      "rank": 67,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2025.11.20 (released on 20 November 2025)",
       "code_blocks": 3,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['python'] (3), prompts 0, install lines 1, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2026.1.28.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 62,
+      "rank": 66,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2026.1.28 (released on 28 January 2026)",
       "code_blocks": 0,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks [] (0), prompts 0, install lines 2, suews CLI mentions 0",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2026.4.3.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 61,
+      "rank": 65,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2026.4.3 (released on 3 April 2026)",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 105 tells the reader to run a command: 'Migration handlers cover the full chain; run ``suews-schema migrate your_config.yml`` to upgrade existing YAMLs.'",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/v2026.6.5.rst",
       "classification": "executable",
       "baseline_state": "pending-exercise-run",
-      "rank": 60,
+      "rank": 64,
       "rank_reason": "release note that tells a present-day reader to run a command",
       "title": "Version 2026.6.5 (released on 5 June 2026)",
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (yes): Line 53: 'Upgrade existing YAMLs in one step with ``suews-schema migrate your_config.yml`` (the ``(2026.4 -> 2026.5)`` handler applies the full union ...)'. Line 15 also cites ``suews inspect --format json``.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/version-history/version-history.rst",
@@ -1404,7 +1520,8 @@
       "code_blocks": 0,
       "classification_basis": "manual read at 7ec5929c0ad5 (no): Toctree of release-note pages plus a pointer to CHANGELOG.md; nothing to run.",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     },
     {
       "page": "docs/source/workflow.rst",
@@ -1416,7 +1533,8 @@
       "code_blocks": 16,
       "classification_basis": "mechanical scan at 7ec5929c0ad5: executable code blocks ['bash', 'python'] (16), prompts 0, install lines 1, suews CLI mentions 7",
       "tracking": null,
-      "drafted_findings": 0
+      "drafted_findings": 0,
+      "leads_from_static_check": 0
     }
   ]
 }

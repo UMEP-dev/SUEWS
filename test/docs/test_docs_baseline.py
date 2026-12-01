@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import subprocess
 
 import pytest
 
@@ -37,6 +38,7 @@ _COMMIT = re.compile(r"[0-9a-f]{40}")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _FINDING_ID = re.compile(r"F[0-9]{2}")
 _INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
+_FILE_OPTION = re.compile(r"^[ \t]+:file:[ \t]+(\S+)", re.M)
 _BASELINE_KEYS = {
     "schema_version",
     "page",
@@ -69,17 +71,29 @@ def _load(path: Path):
 
 
 def _hand_written_pages() -> list[str]:
+    """List tracked hand-written RST pages, as the #2187 check does."""
+    tracked = subprocess.run(
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", DOCS_ROOT],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split("\0")
     pages = []
-    for path in sorted((ROOT / DOCS_ROOT).rglob("*.rst")):
-        fields, _ = _doc_source.read_header(path.read_text(encoding="utf-8"))
+    for path in sorted(p for p in tracked if p.endswith(".rst")):
+        fields, _ = _doc_source.read_header((ROOT / path).read_text(encoding="utf-8"))
         values = fields.get("doc-source", [])
         if len(values) == 1 and values[0] == "hand-written":
-            pages.append(path.relative_to(ROOT).as_posix())
+            pages.append(path)
     return pages
 
 
 def _include_closure(page: str) -> set[str]:
-    """Return the page plus every file it includes, transitively (#2187 rule)."""
+    """Return the page plus every file it draws text from, transitively.
+
+    Follows ``include`` and ``literalinclude`` as the #2187 check does, and also
+    the ``:file:`` option of ``csv-table`` and similar directives, whose files
+    are part of the page's source snapshot under record-format.md.
+    """
     seen: set[str] = set()
     todo = [page]
     while todo:
@@ -91,7 +105,7 @@ def _include_closure(page: str) -> set[str]:
         if not file.is_file() or not path.endswith((".rst", ".txt", ".inc")):
             continue
         text = file.read_text(encoding="utf-8", errors="replace")
-        for target in _INCLUDE.findall(text):
+        for target in _INCLUDE.findall(text) + _FILE_OPTION.findall(text):
             root = (
                 DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
             )
@@ -261,13 +275,24 @@ def test_inventory_records_classification_and_state(inventory):
         assert item["classification"] in _CLASSIFICATIONS, item
         assert item["baseline_state"] in _BASELINE_STATES, item
         if item["classification"] == "executable":
-            assert item["baseline_state"] == "pending-exercise-run", item
             assert isinstance(item["rank"], int) and item["rank"] > 0, item
             ranks.append(item["rank"])
         else:
             assert item["rank"] is None, item
             assert item["baseline_state"] != "pending-exercise-run", item
     assert sorted(ranks) == list(range(1, len(ranks) + 1)), "ranks must be 1..N"
+
+
+def test_entry_status_matches_classification(inventory):
+    """A non-executable page records no steps; an executable one a run or a block."""
+    for item in inventory["pages"]:
+        if item["baseline_state"] == "pending-exercise-run":
+            continue
+        status = _load(BASELINE_DIR / f"{item['page']}.json")["status"]
+        if item["classification"] == "no-executable-steps":
+            assert status == "no-executable-steps", item["page"]
+        else:
+            assert status in {"exercised", "blocked"}, item["page"]
 
 
 def test_entry_files_match_the_inventory(inventory):

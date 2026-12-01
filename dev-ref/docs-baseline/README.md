@@ -8,8 +8,8 @@ Entries follow the baseline schema (version 1) in `.claude/skills/exercise-docs/
 
 - Inventory commit: `7ec5929c0ad5bbc34433bc3422990d586636e584` (`master` after #2482).
 - Hand-written pages: 118 (`git ls-files docs/source` filtered by `read_header` from `docs/source/_ext/doc_source.py`; the two other `.rst` pages are `generated`).
-- No executable reader steps: 53 pages. Each has a drafted entry from a static factual check against the code; 32 findings are drafted on 22 of them.
-- Executable reader steps: 65 pages, queued below in rank order for full exercise-docs runs (two independent compiles, fresh environment). None has been exercised for this baseline, so none has an entry.
+- No executable reader steps: 47 pages. Each has a drafted entry from a static factual check against the code; 26 findings are drafted on 19 of them.
+- Executable reader steps: 71 pages, queued below in rank order for full exercise-docs runs (two independent compiles, fresh environment). None has been exercised for this baseline, so none has an entry.
 - Signed off: 0 of 118. Every drafted entry has `sign_off: null` and every drafted finding has `disposition: null`; both are the maintainer's to fill (see "What a maintainer does next").
   Until then the #2187 check does not count these entries towards coverage, and running its baseline validation over them reports exactly those two missing fields and nothing else.
 
@@ -21,7 +21,7 @@ Entries follow the baseline schema (version 1) in `.claude/skills/exercise-docs/
 - Model and route: `claude-opus-5-5` through the Anthropic Message Batches API, one request per page, page text only (no code access), output capped at 8192 tokens.
 - Budget: hard cap USD 25.00; actual spend USD 8.45 for 118 of 118 requests, all finishing normally with no errors reported. Per-page cost was recorded (USD 0.023 to 0.209); token counts were not retained.
 - Prompt, in short: classify the page, list code facts at risk of drift, list runnable commands and tutorial promises for #2188, and give a priority. The full prompt and the 118 raw responses are kept with the run records outside the repository.
-- Limits: the pass predates the triage output schema in `record-format.md`; it gives no machine-readable yes/no for executable steps, no line-cited promises and no per-page token usage, so it is not presented here as a schema version 1 triage record.
+- Limits: the pass did not follow the triage output schema in `record-format.md`, which already existed at its inventory commit; it gives no machine-readable yes/no for executable steps, no line-cited promises and no per-page token usage, so it is not presented here as a schema version 1 triage record and does not by itself meet the triage requirement in `modes.md`.
   It also predates the documentation revisions #2464, #2469, #2475, #2476, #2477, #2478 and #2481, which changed 56 files under `docs/source/`.
   Its output was therefore used only as leads; nothing below is copied from it without being re-checked at the inventory commit.
 
@@ -29,7 +29,8 @@ Entries follow the baseline schema (version 1) in `.claude/skills/exercise-docs/
 
 1. A mechanical scan of each page for executable code blocks (`bash`, `shell`, `console`, `python` and similar), interactive prompts, install lines and `suews` CLI commands. Pages with any hit are classed executable.
 2. A full read of every remaining page, and of every file it includes, for instructions to run something that the scan cannot see: inline commands, literal blocks and prose instructions to use an API. Any page where that was uncertain is classed executable; uncertainty never counts as "no".
-   This moved 25 pages to the executable queue, 18 of them because they include `docs/source/inputs/tables/legacy-banner.txt`, whose `suews convert -i RunControl.nml -o config.yml` instruction is an executable step on every legacy table page that includes it.
+   A prose instruction that needs the reader to act (edit a configuration, prepare an input file, set an option to run a scheme) counts as executable, because the skill compiles it as a reader-inferred step; an invitation to contact the project or contribute does not.
+   This moved 31 pages to the executable queue, 18 of them because they include `docs/source/inputs/tables/legacy-banner.txt`, whose `suews convert -i RunControl.nml -o config.yml` instruction is an executable step on every legacy table page that includes it.
 3. For each page left with no executable steps, a static check of its code facts (field and option names, defaults, units, file names, commands, cross-references) against the code at the inventory commit, recorded in the entry's `evidence` as repeatable `git grep` / `git show` commands with their result.
    Historical release notes, external links and scientific claims are listed in `untested_scope` rather than checked.
    No compiled SuPy was used, so anything needing a runtime is also in `untested_scope`.
@@ -87,27 +88,33 @@ Runs start once the pilots are signed off: #2164 (transition guide) and #2167 / 
 | 42 | `inputs/tables/index.rst` | Table-based Input Files (Legacy Format) | 0 | legacy table index; only executable step is the shared legacy banner's suews convert line | - |
 | 43 | `inputs/tables/CBL_input/CBL_input.rst` | CBL input files | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
 | 44 | `inputs/tables/CBL_input/CBLinput.rst` | CBLinput | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 45 | `inputs/tables/Initial_Conditions/Initial_Conditions.rst` | Initial Conditions file | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 46 | `inputs/tables/Initial_Conditions/Snow_related_parameters.rst` | Snow related parameters | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 47 | `inputs/tables/Initial_Conditions/Vegetation_parameters.rst` | Vegetation parameters | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 48 | `inputs/tables/RunControl/File_related_options.rst` | File related options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 49 | `inputs/tables/RunControl/Options_related_to_disaggregation_of_input_data.rst` | Options related to disaggregation of input data | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 50 | `inputs/tables/RunControl/RunControl.rst` | RunControl.nml | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 51 | `inputs/tables/RunControl/scheme_options.rst` | Scheme options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 52 | `inputs/tables/SOLWEIG_input/SOLWEIGinput.rst` | SOLWEIGinput | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 53 | `inputs/tables/SS_input/SS_input.rst` | SUEWS-SPARTACUS (SS) input files | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 54 | `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` | Input Options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 55 | `inputs/tables/SUEWS_SiteInfo/SUEWS_AnthropogenicEmission.rst` | SUEWS_AnthropogenicEmission.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 56 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Irrigation.rst` | SUEWS_Irrigation.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 57 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Profiles.rst` | SUEWS_Profiles.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 58 | `inputs/tables/SUEWS_SiteInfo/SUEWS_SiteInfo.rst` | SUEWS Site Information | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 59 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Soil.rst` | SUEWS_Soil.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
-| 60 | `version-history/v2026.6.5.rst` | Version 2026.6.5 (released on 5 June 2026) | 0 | release note that tells a present-day reader to run a command | - |
-| 61 | `version-history/v2026.4.3.rst` | Version 2026.4.3 (released on 3 April 2026) | 0 | release note that tells a present-day reader to run a command | - |
-| 62 | `version-history/v2026.1.28.rst` | Version 2026.1.28 (released on 28 January 2026) | 0 | release note that tells a present-day reader to run a command | - |
-| 63 | `version-history/v2025.11.20.rst` | Version 2025.11.20 (released on 20 November 2025) | 3 | release note that tells a present-day reader to run a command | - |
-| 64 | `version-history/v2025.10.15.rst` | Version 2025.10.15 (released on 15 October 2025) | 0 | release note that tells a present-day reader to run a command | - |
-| 65 | `version-history/v2020a.rst` | Version 2020a (released on 14 May 2020) | 1 | release note that tells a present-day reader to run a command | - |
+| 45 | `inputs/tables/ESTM_input/ESTM_input.rst` | ESTM input files | 0 | prose instruction to edit configuration (lines 37-38: parameters for unused layers 'should be set to -999') | - |
+| 46 | `inputs/tables/Initial_Conditions/Initial_Conditions.rst` | Initial Conditions file | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 47 | `inputs/tables/Initial_Conditions/Snow_related_parameters.rst` | Snow related parameters | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 48 | `inputs/tables/Initial_Conditions/Vegetation_parameters.rst` | Vegetation parameters | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 49 | `inputs/tables/RunControl/File_related_options.rst` | File related options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 50 | `inputs/tables/RunControl/Options_related_to_disaggregation_of_input_data.rst` | Options related to disaggregation of input data | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 51 | `inputs/tables/RunControl/RunControl.rst` | RunControl.nml | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 52 | `inputs/tables/RunControl/scheme_options.rst` | Scheme options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 53 | `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` | SOLWEIG input files | 0 | prose instruction to prepare inputs (lines 7-8: 'spatial data and a SOLWEIGInput.nml file need to be prepared') | - |
+| 54 | `inputs/tables/SOLWEIG_input/SOLWEIGinput.rst` | SOLWEIGinput | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 55 | `inputs/tables/SS_input/SS_input.rst` | SUEWS-SPARTACUS (SS) input files | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 56 | `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` | Input Options | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 57 | `inputs/tables/SUEWS_SiteInfo/SUEWS_AnthropogenicEmission.rst` | SUEWS_AnthropogenicEmission.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 58 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Irrigation.rst` | SUEWS_Irrigation.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 59 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Profiles.rst` | SUEWS_Profiles.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 60 | `inputs/tables/SUEWS_SiteInfo/SUEWS_SiteInfo.rst` | SUEWS Site Information | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 61 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Snow.rst` | SUEWS_Snow.txt | 0 | prose instructions to fill the table and set SnowUse in RunControl.nml (lines 10-13) | - |
+| 62 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Soil.rst` | SUEWS_Soil.txt | 0 | legacy table page; its only executable step is the included legacy-banner.txt instruction 'suews convert -i RunControl.nml -o config.yml', shared with the other legacy table pages | - |
+| 63 | `parameterisations-and-sub-models.rst` | Parameterisations and sub-models within SUEWS | 0 | prose instruction to act (lines 552-560: 'To run SUEWS-SS, set in the YAML configuration: ...'); compiled as reader-inferred steps | - |
+| 64 | `version-history/v2026.6.5.rst` | Version 2026.6.5 (released on 5 June 2026) | 0 | release note that tells a present-day reader to run a command | - |
+| 65 | `version-history/v2026.4.3.rst` | Version 2026.4.3 (released on 3 April 2026) | 0 | release note that tells a present-day reader to run a command | - |
+| 66 | `version-history/v2026.1.28.rst` | Version 2026.1.28 (released on 28 January 2026) | 0 | release note that tells a present-day reader to run a command | - |
+| 67 | `version-history/v2025.11.20.rst` | Version 2025.11.20 (released on 20 November 2025) | 3 | release note that tells a present-day reader to run a command | - |
+| 68 | `version-history/v2025.10.15.rst` | Version 2025.10.15 (released on 15 October 2025) | 0 | release note that tells a present-day reader to run a command | - |
+| 69 | `version-history/v2020a.rst` | Version 2020a (released on 14 May 2020) | 1 | release note that tells a present-day reader to run a command | - |
+| 70 | `version-history/v2019a.rst` | Version 2019a (released on 15 November 2019) | 0 | prose instructions to set CBLUse (line 23) and to use SuPy with pandas/xarray (lines 27-28) | - |
+| 71 | `version-history/v2012b.rst` | Version 2012b | 0 | prose instruction to edit RunControl.nml (line 22: 'Just delete lines from file') | - |
 
 Ranks follow reader reach: pilot page, then install and the main user journey, then the CLI and Python API, then outputs and inputs reference pages with code, then contributor pages, then legacy table pages whose only step is the shared banner, then release notes newest first.
 
@@ -122,20 +129,17 @@ Ranks follow reader reach: pilot page, then install and the main user journey, t
 | `community_publications.rst` | 0 |
 | `contributing/schema/index.rst` | 0 |
 | `inputs/index.rst` | 2 |
-| `inputs/tables/ESTM_input/ESTM_input.rst` | 0 |
 | `inputs/tables/ESTM_input/ESTMinput.rst` | 1 |
 | `inputs/tables/Initial_Conditions/Above_ground_state.rst` | 0 |
 | `inputs/tables/Initial_Conditions/Recent_meteorology.rst` | 2 |
 | `inputs/tables/Initial_Conditions/Soil_moisture_states.rst` | 0 |
 | `inputs/tables/RunControl/Time_related_options.rst` | 2 |
 | `inputs/tables/RunControl/netCDF_related_options.rst` | 0 |
-| `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` | 2 |
 | `inputs/tables/SS_input/SUEWS_SPARTACUS.rst` | 4 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_BiogenCO2.rst` | 1 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Conductance.rst` | 1 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_NonVeg.rst` | 1 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_SiteSelect.rst` | 2 |
-| `inputs/tables/SUEWS_SiteInfo/SUEWS_Snow.rst` | 0 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Veg.rst` | 1 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_Water.rst` | 1 |
 | `inputs/tables/SUEWS_SiteInfo/SUEWS_WithinGridWaterDist.rst` | 1 |
@@ -146,7 +150,6 @@ Ranks follow reader reach: pilot page, then install and the main user journey, t
 | `integration/index.rst` | 0 |
 | `integration/model-coupling.rst` | 1 |
 | `notation.rst` | 0 |
-| `parameterisations-and-sub-models.rst` | 3 |
 | `references.rst` | 0 |
 | `related-softwares/lumps-fraise.rst` | 0 |
 | `related-softwares/related_softwares.rst` | 1 |
@@ -155,7 +158,6 @@ Ranks follow reader reach: pilot page, then install and the main user journey, t
 | `tutorials/README.rst` | 0 |
 | `version-history/v2011b.rst` | 0 |
 | `version-history/v2012a.rst` | 0 |
-| `version-history/v2012b.rst` | 0 |
 | `version-history/v2013a.rst` | 0 |
 | `version-history/v2014a.1.rst` | 0 |
 | `version-history/v2014a.rst` | 0 |
@@ -166,7 +168,6 @@ Ranks follow reader reach: pilot page, then install and the main user journey, t
 | `version-history/v2018a.rst` | 0 |
 | `version-history/v2018b.rst` | 0 |
 | `version-history/v2018c.rst` | 0 |
-| `version-history/v2019a.rst` | 1 |
 | `version-history/version-history.rst` | 0 |
 
 ## Drafted findings awaiting a maintainer
@@ -182,8 +183,6 @@ Each finding below is drafted in its page's entry with its quotation and evidenc
 - `inputs/tables/Initial_Conditions/Recent_meteorology.rst` F02: Namelist DaysSinceRain/Temp_C0 values are not carried into the model state: the loader sets all hdd_id entries to 0.0
 - `inputs/tables/RunControl/Time_related_options.rst` F01: Page says a missing ResolutionFilesIn defaults to Tstep, but the legacy loader defaults it to 0 and uses it to build the forcing file pattern
 - `inputs/tables/RunControl/Time_related_options.rst` F02: ResolutionFilesInESTM is described as a resolution SUEWS disaggregates, but no code reads it at the pinned commit (ESTM is rejected)
-- `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` F01: SOLWEIG switch is named SOLWEIGout; the legacy RunControl key is SOLWEIGUse
-- `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` F02: Page says SOLWEIG runs when enabled and needs a SOLWEIG input namelist; no code calls SOLWEIG or reads that file or the switch
 - `inputs/tables/SS_input/SUEWS_SPARTACUS.rst` F01: Page names the layer-count option nlayers; the legacy GridLayout namelist and df_state key is nlayer
 - `inputs/tables/SS_input/SUEWS_SPARTACUS.rst` F02: nlayers maximum is pointed at the soil code in SUEWS_Soil.txt; the code caps nlayer at 15 (SPARTACUS limit), unrelated to soil
 - `inputs/tables/SS_input/SUEWS_SPARTACUS.rst` F03: Options veg_fsd and veg_contact_fraction are not input keys; the namelist/data-model keys are veg_fsd_const and veg_contact_fraction_const
@@ -199,12 +198,31 @@ Each finding below is drafted in its page's entry with its quotation and evidenc
 - `inputs/yaml/layer-conventions.rst` F01: Warning says validator does not enforce five-entry thermal_layers and short arrays pass; code now rejects short arrays the method reads, at load
 - `integration/complementary-tools.rst` F01: Label complementary_tools is defined twice (this page and orphan related-softwares/related_softwares.rst), so refs to it are ambiguous
 - `integration/model-coupling.rst` F01: Page names suews_cal_tstep as SuPy's direct route to the kernel; no such SuPy symbol exists (the Python driver was removed in #1209)
-- `parameterisations-and-sub-models.rst` F01: Outer-iteration stop rule given as 0.05 K unconditionally; EHC uses 0.01 K (implicit, the EHC default) and an added QH test
-- `parameterisations-and-sub-models.rst` F02: Shortwave vegetation SSA 'default' given as 0.46; data-model default for veg_ssa_sw is 0.5 (0.46 is only the sample_config value)
-- `parameterisations-and-sub-models.rst` F03: Longwave vegetation SSA 'default' given as 0.06; data-model default for veg_ssa_lw is 0.5 (0.06 is only the sample_config value)
 - `related-softwares/related_softwares.rst` F01: Label complementary_tools is defined twice (here and integration/complementary-tools.rst); duplicate definition, no :ref: referrers at the pin
 - `related_publications.rst` F01: Claims reverse-chronological order, but the sort compares month as a string, so Oct-Dec entries fall below Feb-Sep entries of the same year
-- `version-history/v2019a.rst` F01: Hyperlink `canyon profile module <rsl_mod>`_ is an embedded relative URI, not a :ref: to the rsl_mod label, so it points at a non-existent page
+
+## Leads on queued pages
+
+Four pages were statically checked before they were moved to the executable queue. Their drafted findings are not in any entry; they are leads for the page's exercise run and are listed here so they are not lost.
+
+- `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` (rank 53) F01: SOLWEIG switch is named SOLWEIGout; the legacy RunControl key is SOLWEIGUse
+- `inputs/tables/SOLWEIG_input/SOLWEIG_input.rst` (rank 53) F02: Page says SOLWEIG runs when enabled and needs a SOLWEIG input namelist; no code calls SOLWEIG or reads that file or the switch
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F01: AnthropogenicCode coefficients are said to be used only for EmissionsMethod 1, 2; code also uses them for 3 and 4-6 (and CO2 combos 11-46)
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F02: AnOHM_Cp unit given as J m-3; code states J m-3 K-1
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F03: AnOHM_Kk unit given as W m K-1; code states W m-1 K-1
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F04: AnOHM_Ch unit given as dimensionless [-]; data model and Fortran state J m-3 K-1
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F05: gsModel.csv offers codes 3 and 4 (4 recommended); YAML data model and checker accept only 1 and 2
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F06: alpha (BiogenCO2) described as 'Not in use' but the code uses it in the rectangular-hyperbola and Bellucco photosynthesis branches
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F07: theta (BiogenCO2) described as 'Not in use' but the code uses it in the Bellucco local photosynthesis branch
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F08: fcld forcing column given in tenths; code defines it as a 0-1 fraction and range-checks 0..1
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F09: snow forcing column described as snowfall [mm]; code defines it as observed snow-cover fraction (0-1)
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F10: SoilDensity given in kg m-3; data model field soil_density (mapped straight from soildensity) is in g cm-3
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F11: RadMeltFactor unit given as mm W-1 h-1; data model states mm W-1 m2 h-1
+- `inputs/tables/SUEWS_SiteInfo/Input_Options.rst` (rank 56) F12: Observed lai forcing unit given as m-2 m-2; code states m2 m-2
+- `parameterisations-and-sub-models.rst` (rank 63) F01: Outer-iteration stop rule given as 0.05 K unconditionally; EHC uses 0.01 K (implicit, the EHC default) and an added QH test
+- `parameterisations-and-sub-models.rst` (rank 63) F02: Shortwave vegetation SSA 'default' given as 0.46; the data-model default for veg_ssa_sw is 0.5 (0.46 is the sample_config and converter-template value)
+- `parameterisations-and-sub-models.rst` (rank 63) F03: Longwave vegetation SSA 'default' given as 0.06; the data-model default for veg_ssa_lw is 0.5 (0.06 is the sample_config and converter-template value)
+- `version-history/v2019a.rst` (rank 70) F01: Hyperlink `canyon profile module <rsl_mod>`_ is an embedded relative URI, not a :ref: to the rsl_mod label, so it points at a non-existent page
 
 ## What a maintainer does next
 
@@ -214,6 +232,7 @@ Each finding below is drafted in its page's entry with its quotation and evidenc
 
 ## Keeping the baseline current
 
-`test/docs/test_docs_baseline.py` recomputes each entry's `page_hash` from the page and its includes in the working tree.
+`test/docs/test_docs_baseline.py` recomputes each entry's `page_hash` from the page and the files it draws text from (`include`, `literalinclude` and `:file:` options such as `csv-table`) in the working tree.
+The #2187 checker as proposed follows only `include` and `literalinclude`; on the pages here that use `:file:` the two hashes differ, which matters only if a report's hash is ever compared with a baseline's.
 A pull request that edits a page with an entry, or a file it includes, therefore has to refresh that entry; under #2187 that refresh happens with the page change's own exercise-docs report and sign-off.
 A pull request that adds or removes a hand-written page has to add or remove its row in `inventory.json`.

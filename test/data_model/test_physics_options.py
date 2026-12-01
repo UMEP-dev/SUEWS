@@ -967,6 +967,40 @@ def test_stebbs_heat_config_accepts_no_legacy_sources(
 
 
 @pytest.mark.parametrize(
+    "emissions, rejected",
+    [({"heat": "stebbs"}, False), (2, True)],
+    ids=["stebbs-heat", "j11-control"],
+)
+def test_stebbs_heat_accepts_null_legacy_heat_values(
+    stebbs_qf_config, emissions, rejected
+):
+    """Null SUEWS QF inputs are refused only where ``AnthropogenicEmissions`` reads them.
+
+    The active-scheme null checks (gh#2309) read ``qf0_beu``,
+    ``popdensdaytime`` and the heat metabolism bounds under every modelled
+    method; method 7 takes QF from STEBBS and never reads them.
+    """
+    stebbs_qf_config["model"]["physics"]["emissions"] = emissions
+    anthro = stebbs_qf_config["sites"][0]["properties"]["anthropogenic_emissions"]
+    anthro["heat"]["qf0_beu"] = {"working_day": None, "holiday": 0.7}
+    anthro["heat"]["popdensdaytime"] = {"working_day": 30.0, "holiday": None}
+    anthro.setdefault("co2", {})["emission_heat_metabolism_max"] = None
+    if rejected:
+        with pytest.raises(ValueError) as exc:
+            SUEWSConfig.from_dict(stebbs_qf_config)
+        message = str(exc.value)
+        for label in (
+            "qf0_beu.working_day",
+            "popdensdaytime.holiday",
+            "emission_heat_metabolism_max",
+        ):
+            assert label in message
+        return
+    config = SUEWSConfig.from_dict(stebbs_qf_config)
+    assert config.to_df_state()["emissionsmethod"].iloc[0, 0] == 7
+
+
+@pytest.mark.parametrize(
     "field, value, message",
     [
         ("storage_heat", 1, "emissions=7.*STEBBS.*storage_heat=7"),

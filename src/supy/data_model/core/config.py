@@ -6587,10 +6587,12 @@ class SUEWSConfig(DataModelBase):
                 ("heat", name, "every emissions method")
                 for name in DAY_PROFILE_HEAT_ALWAYS
             ),
+            # Method 7 takes QF from STEBBS and never enters
+            # ``AnthropogenicEmissions`` (``apply_anthro_emis_overrides``).
             *(
                 ("heat", name, f"emissions method {method}")
                 for name in DAY_PROFILE_HEAT_EMISSIONS_ON
-                if _reads()
+                if is_anthropogenic_emissions_active(method)
             ),
             *(
                 ("heat", name, f"emissions method {method}")
@@ -6893,7 +6895,8 @@ class SUEWSConfig(DataModelBase):
         - the land-cover OHM coefficients ``a1``-``a3`` in every season on all
           seven surfaces, whatever their ``sfr``, under storage-heat methods 1,
           3 and 8 (``OHM_coef_cal`` loops over every surface);
-        - the heat metabolism bounds under every emissions method except 0;
+        - the heat metabolism bounds under every emissions method except 0
+          and 7 (STEBBS heat);
           the vehicle energy factor under every CO2 method (11-16, 21-26,
           31-36, 41-46) and the statistical heat methods (units digit 4-6);
           the other five anthropogenic CO2 scalars under every CO2 method.
@@ -7033,7 +7036,11 @@ class SUEWSConfig(DataModelBase):
         method = resolve_emissions_code(physics)
         co2_on = method is None or method >= CO2_ANTHROPOGENIC_MIN_METHOD
         co2_fields = [
-            *(HEAT_METABOLISM_SCALARS if method != 0 else ()),
+            *(
+                HEAT_METABOLISM_SCALARS
+                if is_anthropogenic_emissions_active(method)
+                else ()
+            ),
             *(
                 (CO2_VEHICLE_ENERGY_SCALAR,)
                 if co2_on or method % 10 in QF_STATISTICAL_HEAT_DIGITS

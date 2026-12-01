@@ -48,6 +48,7 @@ from .type import (
     normalise_inactive_int_value,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
+    is_anthropogenic_emissions_active,
     reject_null_value,
     resolve_emissions_code,
     resolve_net_radiation_code,
@@ -5256,7 +5257,7 @@ class SiteProperties(DataModelBase):
                 else None
             )
             em_token = _EMISSIONS_ACTIVE_CONTEXT.set(
-                em_code_live is None or em_code_live != 0
+                is_anthropogenic_emissions_active(em_code_live)
             )
         if name == "irrigation" and parent_cfg is not None:
             from ..validation.rules.hard_invariants import (
@@ -5356,7 +5357,7 @@ class SiteProperties(DataModelBase):
                     else None
                 )
                 assigned._sync_emissions_validation_state(
-                    active=(em_code is None or em_code != 0),
+                    active=is_anthropogenic_emissions_active(em_code),
                     config=parent_cfg,
                 )
         elif name == "irrigation" and parent_cfg is not None:

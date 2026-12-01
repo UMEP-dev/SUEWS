@@ -279,7 +279,8 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 #   (``EmissionsMethod >= 11``, ``calc_co2``);
 # - the vehicle energy factor converts traffic QF to CO2 under a CO2 method
 #   and builds QF itself under the statistical heat methods (units digit 4-6);
-# - the heat metabolism bounds set ``QF_metab`` under every method except 0.
+# - the heat metabolism bounds set ``QF_metab`` under every method except 0
+#   and 7 (STEBBS heat never enters ``AnthropogenicEmissions``).
 # Omitted or null, each was dropped from the engine YAML and refused only at
 # run time. Checked by SUEWSConfig._iter_active_ohm_co2_scalar_issues.
 CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
@@ -457,7 +458,7 @@ WATER_USE_MODELLED: int = 0
 # refused only at run time; omitting it keeps the field's default.
 # - ``baset_cooling``/``baset_heating``: every method, 0 included
 #   (``update_DailyState_Day`` reads them for the degree days);
-# - ``qf0_beu``/``popdensdaytime``: every method except 0;
+# - ``qf0_beu``/``popdensdaytime``: every method except 0 and 7;
 # - the other heat fields: the units digit of the method selects the heat
 #   basis (``DAY_PROFILE_HEAT_DIGITS``);
 # - ``co2.emission_factor_co2_vehicle``: the CO2 methods (11 and above);

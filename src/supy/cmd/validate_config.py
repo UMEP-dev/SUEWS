@@ -119,6 +119,7 @@ def _normalise_config_for_current_schema(config: object) -> object:
         normalise_yaml_renames,
     )
     from ..data_model.core.type import (
+        is_anthropogenic_emissions_active,
         site_any_veg_active,
         site_non_water_active,
         site_rsl_may_run,
@@ -229,9 +230,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
                                     props["stebbs"].pop(key, None)
                     if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
                         props.pop("soil_observation", None)
-                    if ctx["em_code"] == 0 and isinstance(
-                        props.get("anthropogenic_emissions"), dict
-                    ):
+                    if not is_anthropogenic_emissions_active(
+                        ctx["em_code"]
+                    ) and isinstance(props.get("anthropogenic_emissions"), dict):
                         props["anthropogenic_emissions"].pop("co2", None)
                         props["anthropogenic_emissions"].pop("heat", None)
                     if not ctx["roughness_in_active"]:

@@ -7,6 +7,7 @@ from ..document import read_scalar, unwrap_entry
 from ....core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ....core.type import (
     is_ohm_active_for_storage_heat,
+    resolve_emissions_code,
     resolve_stebbs_method_code,
     resolve_storage_heat_code,
 )
@@ -16,6 +17,7 @@ from ...rules.advisory import check_same_surface_unchecked_advisory
 from ...rules.hard_invariants import (
     SPARTACUS_METHODS,
     check_spartacus_storage_heat,
+    check_stebbs_qf_coupling,
 )
 from ...rules.typed_view import (
     TypedConfigView,
@@ -441,6 +443,36 @@ def validate_storageheatmethod_dependencies(
     return results
 
 
+def validate_stebbs_qf_dependency(
+    emissionsmethod, storageheatmethod, stebbsmethod, netradiationmethod
+) -> list[ValidationResult]:
+    """Validate the options STEBBS anthropogenic heat (``emissions == 7``) needs.
+
+    Delegates the decision to
+    ``validation.rules.hard_invariants.check_stebbs_qf_coupling`` so
+    ``SUEWSConfig`` and Phase B share one authoritative rule (gh#2373).
+    """
+    emissions_code = _method_code(emissionsmethod, "emissions")
+    if emissions_code != 7:
+        return []
+    violations = check_stebbs_qf_coupling(
+        emissions_code,
+        _method_code(storageheatmethod, "storage_heat"),
+        _method_code(stebbsmethod, "stebbs"),
+        _method_code(netradiationmethod, "net_radiation"),
+    )
+    if violations:
+        return [ValidationResult.from_violation(v) for v in violations]
+    return [
+        ValidationResult(
+            status="PASS",
+            category="MODEL_OPTIONS",
+            parameter="emissions-stebbs",
+            message="STEBBS anthropogenic heat coupling validated",
+        )
+    ]
+
+
 def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
     """Validate that non-default RC/capacitance choices are used with STEBBS.
 
@@ -584,6 +616,8 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - SPARTACUS radiation cannot be combined with observed storage heat
       and, where buildings are present, needs a facet-resolved storage-heat
       method (EHC or STEBBS).
+    - STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+      heat, an enabled STEBBS model and SPARTACUS radiation.
     """
 
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -600,6 +634,11 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     netradiationmethod = physics.read("net_radiation")
     stebbsmethod = physics.stebbs_method
     rcmethod = physics.stebbs_value("capacitance")
+    try:
+        # Resolves flat codes, readable names and the orthogonal heat/co2 form.
+        emissionsmethod = resolve_emissions_code(physics.raw)
+    except (OverflowError, TypeError, ValueError):
+        emissionsmethod = None
 
     # RSL method and stability method dependencies
     result = validate_rslmethod_dependency(rslmethod=rslmethod, stabilitymethod=stabilitymethod)
@@ -635,6 +674,16 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
             bldgs_present=view.any_buildings_present(),
             netradiationmethod=netradiationmethod,
             storageheatmethod=storageheatmethod,
+        )
+    )
+
+    # STEBBS anthropogenic heat coupling (gh#2373)
+    results.extend(
+        validate_stebbs_qf_dependency(
+            emissionsmethod=emissionsmethod,
+            storageheatmethod=storageheatmethod,
+            stebbsmethod=stebbsmethod,
+            netradiationmethod=netradiationmethod,
         )
     )
 

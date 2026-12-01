@@ -50,6 +50,7 @@ from .type import (
     is_finite_real_number,
     merge_df_state_cols,
     normalise_inactive_float_value,
+    is_anthropogenic_emissions_active,
     reject_null_value,
     resolve_emissions_code,
     serialise_relaxed_ref_float,
@@ -62,7 +63,11 @@ from .unit_metadata import (
 
 
 def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
-    """Return True when ``df`` explicitly sets ``emissionsmethod == 0`` for *grid_id*."""
+    """Return True when ``df`` sets an ``emissionsmethod`` that skips the anthropogenic calculation.
+
+    Observed QF (``0``) and STEBBS anthropogenic heat (``7``) never read the
+    ``anthropogenic_emissions`` heat or CO2 inputs.
+    """
     if ("emissionsmethod", "0") not in df.columns:
         return False
     em_val = df.loc[grid_id, ("emissionsmethod", "0")]
@@ -72,7 +77,8 @@ def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
         isinstance(em_val, (int, float, np.number))
         and not isinstance(em_val, bool)
         and bool(np.isfinite(em_val))
-        and float(em_val) == 0.0
+        and float(em_val).is_integer()
+        and not is_anthropogenic_emissions_active(int(em_val))
     )
 
 
@@ -980,7 +986,7 @@ class AnthropogenicHeat(
         if parent_cfg is not None:
             physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
             em_code = resolve_emissions_code(physics)
-            return em_code is None or em_code != 0
+            return is_anthropogenic_emissions_active(em_code)
         return bool(getattr(self, "_emissions_validation_active", True))
 
     def _sync_emissions_validation_state(
@@ -1473,7 +1479,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         if parent_cfg is not None:
             physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
             em_code = resolve_emissions_code(physics)
-            return em_code is None or em_code != 0
+            return is_anthropogenic_emissions_active(em_code)
         return bool(getattr(self, "_emissions_validation_active", True))
 
     def _sync_emissions_validation_state(
@@ -2022,7 +2028,7 @@ class AnthropogenicEmissions(DataModelBase):
         if parent_cfg is not None:
             physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
             em_code = resolve_emissions_code(physics)
-            return em_code is None or em_code != 0
+            return is_anthropogenic_emissions_active(em_code)
         return bool(getattr(self, "_emissions_validation_active", True))
 
     def _sync_emissions_validation_state(

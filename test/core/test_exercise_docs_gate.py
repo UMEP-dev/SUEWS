@@ -109,7 +109,9 @@ def _make_repo(tmp_path: Path, *, baselines: bool = True) -> Repo:
     repo = Repo(tmp_path / "repo")
     repo.root.mkdir(parents=True)
     repo.git("init", "-q", "-b", "master")
-    repo.write("MAINTAINERS.md", (FIXTURES / "MAINTAINERS.md").read_text("utf-8"))
+    repo.write(
+        "MAINTAINERS.md", (FIXTURES / "MAINTAINERS.md").read_text(encoding="utf-8")
+    )
     repo.write(GUIDE, GUIDE_TEXT)
     repo.write(OTHER, OTHER_TEXT)
     repo.write(GENERATED, GENERATED_TEXT)
@@ -117,7 +119,7 @@ def _make_repo(tmp_path: Path, *, baselines: bool = True) -> Repo:
     if baselines:
         for page in (GUIDE, OTHER):
             src = FIXTURES / "baseline" / f"{page}.json"
-            repo.write(gate.baseline_path(page), src.read_text("utf-8"))
+            repo.write(gate.baseline_path(page), src.read_text(encoding="utf-8"))
     repo.base = repo.commit("base")
     repo.git("checkout", "-q", "-b", "pr")
     return repo
@@ -186,7 +188,7 @@ def _body(report: dict | str) -> str:
 
 
 def _snapshot(name: str, report: dict | str | None = None) -> dict:
-    states = json.loads((FIXTURES / "snapshots.json").read_text("utf-8"))
+    states = json.loads((FIXTURES / "snapshots.json").read_text(encoding="utf-8"))
     state = copy.deepcopy(states[name])
     for comment in state["comments"]:
         if comment["body"] == "REPORT_BODY":
@@ -375,7 +377,9 @@ def test_baseline_changed_since_report_needs_fresh_report(git_env, tmp_path) -> 
     repo = _make_repo(tmp_path)
     old_base = repo.base
     repo.git("checkout", "-q", "master")
-    entry = json.loads((FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"))
+    entry = json.loads(
+        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text(encoding="utf-8")
+    )
     entry["findings"][0]["summary"] = "Reworded after triage."
     repo.write(gate.baseline_path(GUIDE), json.dumps(entry))
     new_base = repo.commit("update baseline on master")
@@ -393,13 +397,15 @@ def test_baseline_changed_since_report_needs_fresh_report(git_env, tmp_path) -> 
 def test_baseline_must_be_read_on_the_base_branch(pr) -> None:
     """A baseline revision on the PR branch could carry forged known findings."""
     repo, head = pr
-    forged = json.loads((FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"))
+    forged = json.loads(
+        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text(encoding="utf-8")
+    )
     forged["findings"].append({**forged["findings"][0], "id": "guide-F9"})
     repo.write(gate.baseline_path(GUIDE), json.dumps(forged))
     forged_rev = repo.commit("forge baseline")
     repo.write(
         gate.baseline_path(GUIDE),
-        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"),
+        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text(encoding="utf-8"),
     )
     head = repo.commit("restore baseline")
     report = _signed_report(repo, head, findings=[{**KNOWN, "baseline_id": "guide-F9"}])
@@ -633,13 +639,15 @@ def test_duplicate_json_keys_are_rejected(pr) -> None:
 
 
 def test_maintainers_are_read_from_the_maintainers_section_only() -> None:
-    text = (FIXTURES / "MAINTAINERS.md").read_text("utf-8")
+    text = (FIXTURES / "MAINTAINERS.md").read_text(encoding="utf-8")
     assert gate.parse_maintainers(text) == {"science-lead", "software-lead"}
 
 
 def test_repository_maintainers_file_parses() -> None:
     """The real MAINTAINERS.md yields at least one maintainer handle."""
-    handles = gate.parse_maintainers((REPO_ROOT / "MAINTAINERS.md").read_text("utf-8"))
+    handles = gate.parse_maintainers(
+        (REPO_ROOT / "MAINTAINERS.md").read_text(encoding="utf-8")
+    )
     assert handles
 
 
@@ -650,7 +658,7 @@ def test_maintainers_list_is_read_at_base_not_head(pr) -> None:
     repo.write(
         "MAINTAINERS.md",
         (FIXTURES / "MAINTAINERS.md")
-        .read_text("utf-8")
+        .read_text(encoding="utf-8")
         .replace("## Module owners", "- Extra (`@module-owner`).\n\n## Module owners"),
     )
     head = repo.commit("add maintainer")
@@ -667,7 +675,7 @@ def test_maintainers_list_is_read_at_base_not_head(pr) -> None:
 def test_fixture_baseline_entries_are_valid() -> None:
     for path in sorted((FIXTURES / "baseline").rglob("*.json")):
         page = path.relative_to(FIXTURES / "baseline").as_posix()[: -len(".json")]
-        entry = json.loads(path.read_text("utf-8"))
+        entry = json.loads(path.read_text(encoding="utf-8"))
         assert gate.validate_baseline(entry, page) == [], path
 
 
@@ -677,7 +685,7 @@ def test_committed_baseline_entries_are_valid() -> None:
     entries = sorted(root.rglob("*.json")) if root.is_dir() else []
     for path in entries:
         page = path.relative_to(root).as_posix()[: -len(".json")]
-        entry = json.loads(path.read_text("utf-8"))
+        entry = json.loads(path.read_text(encoding="utf-8"))
         assert gate.validate_baseline(entry, page) == [], path
 
 
@@ -691,7 +699,9 @@ def test_committed_baseline_entries_are_valid() -> None:
     ],
 )
 def test_invalid_baseline_entry_is_reported(change: dict, message: str) -> None:
-    entry = json.loads((FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"))
+    entry = json.loads(
+        (FIXTURES / "baseline" / f"{GUIDE}.json").read_text(encoding="utf-8")
+    )
     entry.update(change)
     errors = gate.validate_baseline(entry, GUIDE)
     assert any(message in e for e in errors), errors

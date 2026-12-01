@@ -3896,18 +3896,17 @@ class SUEWSConfig(DataModelBase):
                             and hasattr(lai, "lai_max")
                             and lai.lai_max is not None
                         ):
-                            lai_min_val = (
-                                lai.lai_min.value
-                                if hasattr(lai.lai_min, "value")
-                                else lai.lai_min
-                            )
-                            lai_max_val = (
-                                lai.lai_max.value
-                                if hasattr(lai.lai_max, "value")
-                                else lai.lai_max
-                            )
+                            lai_min_val = getattr(lai.lai_min, "value", lai.lai_min)
+                            lai_max_val = getattr(lai.lai_max, "value", lai.lai_max)
 
-                            if lai_min_val > lai_max_val:
+                            # A null inside the wrapper ({value: null}) is not
+                            # comparable; it is reported with its field path by
+                            # the active-scheme checks (gh#2309).
+                            if (
+                                is_finite_real_number(lai_min_val)
+                                and is_finite_real_number(lai_max_val)
+                                and lai_min_val > lai_max_val
+                            ):
                                 self._validation_summary["total_warnings"] += 1
                                 self._validation_summary["issue_types"].add(
                                     "LAI range validation"
@@ -3924,18 +3923,16 @@ class SUEWSConfig(DataModelBase):
                             and hasattr(lai, "gdd_full")
                             and lai.gdd_full is not None
                         ):
-                            baset_val = (
-                                lai.base_temperature.value
-                                if hasattr(lai.base_temperature, "value")
-                                else lai.base_temperature
+                            baset_val = getattr(
+                                lai.base_temperature, "value", lai.base_temperature
                             )
-                            gddfull_val = (
-                                lai.gdd_full.value
-                                if hasattr(lai.gdd_full, "value")
-                                else lai.gdd_full
-                            )
+                            gddfull_val = getattr(lai.gdd_full, "value", lai.gdd_full)
 
-                            if baset_val > gddfull_val:
+                            if (
+                                is_finite_real_number(baset_val)
+                                and is_finite_real_number(gddfull_val)
+                                and baset_val > gddfull_val
+                            ):
                                 self._validation_summary["total_warnings"] += 1
                                 self._validation_summary["issue_types"].add(
                                     "LAI range validation"
@@ -7896,6 +7893,9 @@ class SUEWSConfig(DataModelBase):
                     )
 
             if spartacus_active:
+                self._check_spartacus_vegetation_layers(
+                    vertical_layers, nlayer_val, site_name
+                )
                 fractions = _unwrap_value(vertical_layers.building_frac)
                 if not isinstance(fractions, (list, tuple)) or any(
                     not is_finite_real_number(x) or float(x) < 0 or float(x) > 1
@@ -7955,6 +7955,39 @@ class SUEWSConfig(DataModelBase):
                         )
 
         return self
+
+    @staticmethod
+    def _check_spartacus_vegetation_layers(
+        vertical_layers: Any, nlayer: int, site_name: str
+    ) -> None:
+        """Require one vegetation entry per layer where SPARTACUS reads them.
+
+        SPARTACUS (``net_radiation > 1000``) is the one reader of
+        ``veg_frac``, ``veg_scale`` and ``veg_ext``, and the engine bridge
+        requires at least ``nlayer`` entries in each
+        (``vegetation_layers_are_read`` in ``yaml_config.rs``). A shorter
+        list used to pass validation and reach the engine YAML with an entry
+        missing, so only the run refused it (gh#2309). A longer list is left
+        as the bridge leaves it: only the first ``nlayer`` entries are read.
+        Under EHC without SPARTACUS the lists are not read and stay
+        unchecked (gh#2363).
+
+        Raises
+        ------
+        ValueError
+            If a supplied vegetation list holds fewer than ``nlayer`` entries.
+        """
+        for field_name in ("veg_frac", "veg_scale", "veg_ext"):
+            vals = _unwrap_value(getattr(vertical_layers, field_name, None))
+            if vals is None:
+                continue
+            got = len(vals) if isinstance(vals, (list, tuple)) else 0
+            if got < nlayer:
+                raise ValueError(
+                    f"{site_name}: vertical_layers.{field_name} has {got} "
+                    f"values; SPARTACUS (net_radiation > 1000) reads one per "
+                    f"layer, so it needs nlayer = {nlayer}"
+                )
 
     @model_validator(mode="after")
     def validate_surface_states(self) -> "SUEWSConfig":
@@ -8047,9 +8080,9 @@ class SUEWSConfig(DataModelBase):
                                         "precip_daily_total": hdd_value[10],
                                         "days_since_rain": hdd_value[11],
                                     }
-                                else:
-                                    # If list is too short, create default HDD_ID
-                                    initial_states["hdd_id"] = {}
+                                # A shorter list is left for ``HDD_ID`` to
+                                # refuse with its path: replacing it with
+                                # defaults zeroed every slot (gh#2309).
         return data
 
     def _validate_land_cover_surfaces(self, *, set_surface_types: bool) -> None:

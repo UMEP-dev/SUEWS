@@ -1213,6 +1213,31 @@
       "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on either day value, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on all six anchors (12 cells per window). The engine bridge requires traffic_rate only under the detailed methods, where a null is now rejected at load."
     },
     {
+      "id": "co2-traffic-profile-slot-null-bridge-only-non-detailed",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Under emissions units digit 1-3 (every anchor runs 2 or 12) a null traffic profile slot loads and reaches the engine YAML as null; the engine bridge (apply_anthro_emis_overrides) requires every slot whenever emissions != 0 and refuses it at run time. Under units digit 4-6 the null is rejected at load (gh#2309).",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#2363",
+        "#1991"
+      ],
+      "rationale": "Load and bridge disagree on when the slots are read. suews_phys_anthro.f95 reads TraffProf_24hr only under use_detailed_qf (units digit 4-6), and the validator's science fixes null the profile under units digit 1-3 (_CO2_BLOCK_QF_FIELDS_4_TO_6 in pipeline/patches.py), so rejecting the null at load there would refuse the repaired configurations. Native witness at 7ec5929c0ad on the packaged sample (one day, PyO3 run_suews on the engine YAML): with one slot or every slot null the bridge refuses the run naming the slot under emissions 2, 12 and 4; the unperturbed configuration runs under all three. Closing this needs the bridge condition and the science fixes to agree (a decision on BR-03), not a load-time check."
+    },
+    {
       "id": "irrigation-daywat-null-inactive-observed",
       "anchors": [
         "observed_and_dyohm"

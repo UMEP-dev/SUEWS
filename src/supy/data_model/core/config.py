@@ -162,6 +162,7 @@ from ..validation.required_fields import (
     DAY_PROFILE_HEAT_ALWAYS,
     DAY_PROFILE_HEAT_DIGITS,
     DAY_PROFILE_HEAT_EMISSIONS_ON,
+    HOURLY_PROFILE_NULL_SLOT_DIGITS,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
@@ -8433,12 +8434,19 @@ class SUEWSConfig(DataModelBase):
                     # An active scheme reads every hour; a null slot used to reach
                     # the engine as null, or silently as 0 for the irrigation
                     # profiles, which the bridge does not require (gh#2309).
+                    # Some profiles are read only under some emissions digits.
+                    slot_digits = HOURLY_PROFILE_NULL_SLOT_DIGITS.get(profile_name)
+                    slots_read = is_active and (
+                        slot_digits is None
+                        or em_code is None
+                        or em_code % 10 in slot_digits
+                    )
                     null_slots = [
-                        f"{profile_name}.{day_type}.{hour}"
+                        f"properties.{profile_name}.{day_type}.{hour}"
                         for hour, value in normalised.items()
                         if value is None
                     ]
-                    if is_active and null_slots:
+                    if slots_read and null_slots:
                         errors.append(
                             f"{site_name}: hourly profile slot(s) "
                             f"{', '.join(null_slots)} are null while the owning "

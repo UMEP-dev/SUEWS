@@ -88,7 +88,19 @@ def _slot(profile, day, hour):
 HOURLY_ACTIVE = [
     ("ahprof", BASELINE, None, _slot(f"{HEAT}.ahprof_24hr", "working_day", 1)),
     ("popprof", BASELINE, None, _slot(f"{HEAT}.popprof_24hr", "holiday", 24)),
-    ("traffic", CO2_ANCHOR, None, _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2)),
+    # The traffic profile is read only under the detailed methods (units digit 4-6).
+    (
+        "traffic-detailed",
+        BASELINE,
+        4,
+        _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2),
+    ),
+    (
+        "traffic-detailed-co2",
+        CO2_ANCHOR,
+        15,
+        _slot(f"{CO2}.profile_traffic_24hr", "working_day", 9),
+    ),
     (
         "human-activity",
         BASELINE,
@@ -122,6 +134,15 @@ HOURLY_INACTIVE = [
     ),
     ("wuprofa-no-day", BASELINE, None, _slot(f"{IRR}.wuprofa_24hr", "working_day", 19)),
     ("wuprofm-observed", OBSERVED, None, _slot(f"{IRR}.wuprofm_24hr", "holiday", 7)),
+    # suews_phys_anthro.f95 does not read the traffic profile under units digit
+    # 1-3; the engine bridge still refuses the null there at run time.
+    ("traffic-j11", BASELINE, None, _slot(f"{CO2}.profile_traffic_24hr", "holiday", 2)),
+    (
+        "traffic-j11-co2",
+        CO2_ANCHOR,
+        None,
+        _slot(f"{CO2}.profile_traffic_24hr", "working_day", 9),
+    ),
 ]
 
 # (case id, anchor, emissions override, day-value path) -- read: null rejected.
@@ -239,8 +260,9 @@ def test_wrapped_null_slot_is_attributed(anchors, anchor, path):
 
 
 def test_from_yaml_rejects_null_slot_and_day_value(anchors, tmp_path):
+    wuprofa_path = {case[0]: case[3] for case in HOURLY_ACTIVE}["wuprofa"]
     for path, fragment in (
-        (HOURLY_ACTIVE[5][3], f"{_short(HOURLY_ACTIVE[5][3])} are null"),
+        (wuprofa_path, f"{_short(wuprofa_path)} are null"),
         (DAY_ACTIVE[4][3], f"{_short(DAY_ACTIVE[4][3])} is null but"),
     ):
         data = _build(anchors, IRRIGATION, path, None)
@@ -262,6 +284,45 @@ def test_live_edit_rejected_by_engine_handoff(anchors):
     with pytest.raises(
         ValueError, match=r"anthropogenic_emissions\.heat\.qf_b\.holiday"
     ):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize(
+    ("anchor", "emissions", "accepted"),
+    [(BASELINE, None, True), (CO2_ANCHOR, None, True), (BASELINE, 4, False)],
+    ids=["emissions-2", "emissions-12", "emissions-4"],
+)
+def test_fully_nulled_traffic_profile_follows_units_digit(
+    anchors, anchor, emissions, accepted
+):
+    """The science fixes null every traffic slot under units digit 1-3; it reloads there."""
+    data = copy.deepcopy(anchors[anchor])
+    if emissions is not None:
+        data["model"]["physics"]["emissions"] = {"value": emissions}
+    profile = data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+        "profile_traffic_24hr"
+    ]
+    for day in ("working_day", "holiday"):
+        profile[day] = dict.fromkeys(profile[day])
+    if accepted:
+        SUEWSConfig.from_dict(data)
+    else:
+        with pytest.raises(
+            ValueError,
+            match=r"properties\.anthropogenic_emissions\.co2\.profile_traffic_24hr\.working_day\.1,",
+        ):
+            SUEWSConfig.from_dict(data)
+
+
+def test_live_traffic_edit_rejected_by_engine_handoff(anchors):
+    """A traffic slot nulled after construction under a detailed method cannot reach the engine."""
+    data = copy.deepcopy(anchors[BASELINE])
+    data["model"]["physics"]["emissions"] = {"value": 4}
+    config = SUEWSConfig.from_dict(data)
+    config.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.holiday[
+        "5"
+    ] = None
+    with pytest.raises(ValueError, match=r"profile_traffic_24hr\.holiday\.5"):
         config.validate_for_engine()
 
 

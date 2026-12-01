@@ -39,7 +39,9 @@ This module contains:
   consumed by ``SUEWSConfig._iter_active_thermal_issues``.
 - The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
   with the methods under which the engine bridge reads each (gh#2309),
-  consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``.
+  consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``, and
+  ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by
+  ``SUEWSConfig.validate_hourly_profile_hours``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -434,6 +436,18 @@ DAY_PROFILE_HEAT_DIGITS: dict[str, tuple[int, ...]] = {
 }
 DAY_PROFILE_CO2_MIN_METHOD: dict[str, int] = {"emission_factor_co2_vehicle": 11}
 DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
+
+# Hourly profiles whose slots suews_phys_anthro.f95 reads only under some
+# emissions units digits, so that a null slot is rejected at load only there
+# (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
+# digit 4-6); under the other methods the validator's science fixes null it
+# (``_CO2_BLOCK_QF_FIELDS_4_TO_6`` in ``pipeline/patches.py``). The engine
+# bridge still requires its slots whenever emissions is not 0, so a null slot
+# under units digit 1-3 is refused there at run time, not at load. Presence and
+# hour coverage keep the owning scheme's wider gate.
+HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
+    "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
+}
 DAY_PROFILE_DAYS: tuple[str, ...] = ("working_day", "holiday")
 
 # Thermal layers and initial temperatures, each with the condition under which

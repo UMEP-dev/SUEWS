@@ -427,6 +427,8 @@ that need supporting inputs.
 - SPARTACUS radiation cannot be combined with observed storage heat
   and, where buildings are present, needs a facet-resolved storage-heat
   method (EHC or STEBBS).
+- STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+  heat, an enabled STEBBS model and SPARTACUS radiation.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``

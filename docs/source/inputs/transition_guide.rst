@@ -253,6 +253,41 @@ The sections below summarise what users see change between schemas.
 The authoritative lineage (including release-tag to schema mapping)
 lives in :ref:`schema_version_history`.
 
+.. _yaml_unsigned_release_configs:
+
+Configurations Without a Schema Version
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``suews schema migrate`` reads the source schema from the file's
+``schema_version`` line. The sample configurations shipped with releases
+2025.10.15, 2025.11.20, 2026.1.28 and 2026.4.3 have no such line, and nor
+do configurations copied or edited from them. ``suews schema migrate``
+treats such a file as already at the installed schema: it exits
+successfully but writes a ``.migrated.yml`` copy that keeps the old field
+names and still has no ``schema_version``, and it refuses
+``--target-version``.
+
+Upgrade a file without ``schema_version`` with ``suews convert``, naming
+the release that produced it with ``--from`` (a release tag such as
+``2026.4.3``, or that release's schema label). The converter applies every
+migration from that release to the installed schema and writes
+``schema_version`` into the output. For a file derived from the 2026.4.3
+sample configuration:
+
+.. code-block:: bash
+
+   suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.4.3
+   suews validate --dry-run your_config.migrated.yml
+
+Without ``--from``, ``suews convert`` stops and asks for the source
+version. ``suews validate --dry-run`` checks the configuration without
+writing files and does not read the forcing file; run ``suews validate
+your_config.migrated.yml`` once the forcing it names is in place and covers
+the run period.
+
+If your file does have a ``schema_version`` line, ``suews schema migrate``
+applies, as shown in the sections below.
+
 .. _schema_dev24_day_night_profile_scale:
 
 Upgrading to Schema 2026.6.dev24
@@ -1164,13 +1199,22 @@ on the way to later schemas. Upgrading from ``2026.4`` (shipped with
   / ``modelled``; the ``provided``, ``use_provided`` and
   ``simple_scheme`` aliases are retired.
 
-Run the migrator without ``--target-version`` to apply these changes and
-continue through to the current schema (see :ref:`yaml_schema_migrations`
-for supported explicit targets):
+For a file that carries ``schema_version: 2026.4``, run the migrator
+without ``--target-version`` to apply these changes and continue through to
+the current schema (see :ref:`yaml_schema_migrations` for supported
+explicit targets):
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml
+
+The 2026.4.3 sample configuration, and files derived from it, carry no
+``schema_version``; ``suews schema migrate`` does not upgrade them (see
+:ref:`yaml_unsigned_release_configs`). Upgrade them with:
+
+.. code-block:: bash
+
+   suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.4.3
 
 For a combined legacy-table-plus-schema upgrade, use ``suews convert``,
 which runs the table conversion first and then walks the schema chain
@@ -1205,16 +1249,28 @@ the following deltas:
 - New daylight-control and lighting/metabolism fields are available
   as optional additions -- they default to sensible values if absent.
 
-To apply these changes and continue through to the current installed schema,
-omit ``--target-version``:
+For a file that carries ``schema_version: 2025.12`` or ``2026.1``, apply
+these changes and continue through to the current installed schema by
+omitting ``--target-version``:
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml
 
+The sample configurations shipped with 2025.10.15, 2025.11.20 and 2026.1.28,
+and files derived from them, carry no ``schema_version``; ``suews schema
+migrate`` does not upgrade them (see :ref:`yaml_unsigned_release_configs`).
+Upgrade them by naming the release that produced the file, for example:
+
+.. code-block:: bash
+
+   suews convert -i your_config.yml -o your_config.migrated.yml --from 2026.1.28
+
 To stop at the historical ``2026.4`` schema (for example, to target SUEWS
-2026.4.3 from a ``2025.12`` or ``2026.1`` file), pass ``--target-version``
-explicitly:
+2026.4.3 from a file that carries ``schema_version: 2025.12`` or ``2026.1``),
+pass ``--target-version`` explicitly. There is no route to ``2026.4`` for a
+file without ``schema_version``; use the 2026.4.3 documentation and sample
+configuration instead.
 
 .. code-block:: bash
 
@@ -1244,12 +1300,22 @@ Landed with the STEBBS clean-up. If you are moving from the
   hot water. Existing configs that omit them continue to
   work; the profiles default to previous scalar behaviour.
 
-To apply these changes together with the later schema updates in one
-pass, run the migrator without ``--target-version``:
+For a file that carries ``schema_version: 2025.12``, apply these changes
+together with the later schema updates in one pass by running the migrator
+without ``--target-version``:
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml
+
+The sample configurations shipped with 2025.10.15 and 2025.11.20, and files
+derived from them, carry no ``schema_version``; ``suews schema migrate``
+does not upgrade them (see :ref:`yaml_unsigned_release_configs`). Upgrade
+them by naming the release that produced the file, for example:
+
+.. code-block:: bash
+
+   suews convert -i your_config.yml -o your_config.migrated.yml --from 2025.11.20
 
 If you need a configuration for SUEWS 2026.1.28, use that release's
 documentation and sample configuration; ``suews schema migrate`` has no

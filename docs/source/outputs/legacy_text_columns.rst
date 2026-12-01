@@ -143,7 +143,8 @@ The variables included in the main output file are determined according to :opti
 
 **Surface Temperature Variables:**
 
-- **Ts**: Bulk surface temperature (°C) - area-weighted average temperature of all surface types within the grid, used in energy balance calculations and radiation schemes
+- **Ts**: Grid-scale surface temperature (degC). Without EHC it is the aerodynamic surface temperature diagnosed from the sensible heat flux, ``Tair + QH*RA_h/(rho*cp)``; with EHC it is the area-weighted solved surface temperature. It is not a radiometric (satellite-type) surface temperature.
+- **Tsurf**: Deprecated internal surface temperature of the net radiation scheme, to be removed in a future release; use ``Ts`` instead. With the default NARP methods it is an empirical radiometric temperature computed from air temperature and incoming shortwave radiation for the outgoing longwave term, and does not respond to the turbulent or storage heat fluxes.
 - **Ts_[Surface]**: Surface temperatures (°C) for specific surface types (e.g., Ts_Paved, Ts_Bldgs, Ts_Grass) available in both EHC and debug output groups
 
 .. note::
@@ -249,7 +250,7 @@ The ESTM model calculates detailed surface temperatures for different urban face
    - **Tabld**: Indoor air temperature within buildings
 
 .. note::
-   **Surface Temperature Convention**: ESTM uses detailed layer-specific temperatures (Twall1-5, Troof1-5, etc.) rather than the bulk `Tsurf` variable found in main SUEWS output. The layer temperatures provide much more detailed thermal analysis of urban facets.
+   **Surface Temperature Convention**: ESTM uses detailed layer-specific temperatures (Twall1-5, Troof1-5, etc.) rather than the grid-scale ``Ts`` variable found in main SUEWS output. The layer temperatures provide much more detailed thermal analysis of urban facets.
 
 **Storage Heat Fluxes:**
    - **QSnet**: Storage heat flux, the sum of QSwall, QSroof, QSground and QSibld (QSair is excluded)

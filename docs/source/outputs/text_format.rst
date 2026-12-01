@@ -149,7 +149,7 @@ the names, units and descriptions of the individual variables.
    - Water balance components (rain, irrigation, runoff)
    - Meteorological variables (temperature, humidity, wind)
    - Surface state variables
-   - **Ts**: Bulk surface temperature (area-weighted average)
+   - **Ts**: Grid-scale surface temperature: the aerodynamic surface temperature diagnosed from QH (with EHC, the area-weighted solved surface temperature); not a radiometric temperature
    - **Ts_[Surface]**: Surface-specific temperatures (e.g., Ts_Paved, Ts_Bldgs)
 
 .. _output-dailystate:

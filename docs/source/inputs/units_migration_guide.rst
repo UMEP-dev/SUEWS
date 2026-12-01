@@ -403,7 +403,7 @@ After:
    import json
 
    meta = json.load(open("Kc1_2012_SUEWS_60.txt.units.json", encoding="utf-8"))
-   meta["output_contract_version"]           # "2.1.0"
+   meta["output_contract_version"]           # "2.1.1"
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 
@@ -425,7 +425,8 @@ The output contract moves from ``1.1.8`` to ``2.0.0`` through ``1.1.9``.
   amounts to interval-mean rates, as described above.
 
 The later output contract ``2.1.0`` only appends seven EHC diagnostics to the
-end of the EHC group and keeps the water-flux units described on this page.
+end of the EHC group, and ``2.1.1`` only deprecates ``Tsurf`` in favour of
+``Ts``; both keep the water-flux units described on this page.
 
 The written contract version is recorded in every sidecar and Parquet file, so
 code that reads output from several SuPy versions can branch on it. The

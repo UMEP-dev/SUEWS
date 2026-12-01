@@ -577,7 +577,7 @@ SuPy enables integration with other atmospheric and urban models:
            'latent_heat': get_var('QE'),
            'ground_heat': get_var('QS'),
            'friction_velocity': get_var('UStar'),
-           'surface_temp': get_var('Tsurf')
+           'surface_temp': get_var('Ts')
        })
 
        return wrf_fluxes

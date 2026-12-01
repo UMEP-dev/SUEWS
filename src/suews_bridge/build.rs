@@ -102,8 +102,34 @@ fn main() {
 
     let mut fortran_sources = vec![];
     if !physics_enabled {
-        fortran_sources.push(manifest_dir.join("../suews/src/suews_ctrl_const.f95"));
-        fortran_sources.push(manifest_dir.join("../suews/src/suews_type_surface.f95"));
+        // Without `physics` the prebuilt kernel `.mod` files are not on the
+        // include path, yet the shared C-API facades below still `USE` the
+        // kernel's type modules (`module_type_*`, and `module_ctrl_type` via
+        // `flag.f95`). Compile that type-module closure here, in `USE`
+        // dependency order, so a plain `cargo build` / `cargo test` needs no
+        // SUEWS kernel build (gh#1990, BR-09). Under `physics` these modules
+        // come from `../suews/mod` and `libsuewsphys.a` instead, so they must
+        // not be compiled twice.
+        fortran_sources.extend(
+            [
+                "suews_ctrl_const.f95",
+                "suews_type_anthro.f95",
+                "suews_type_soil.f95",
+                "suews_type_stebbs.f95",
+                "suews_type_waterdist.f95",
+                "suews_type_surface.f95",
+                "suews_type_vegetation.f95",
+                "suews_type_atmosphere.f95",
+                "suews_type_ehc.f95",
+                "suews_type_heat.f95",
+                "suews_type_hydro.f95",
+                "suews_type_landcover.f95",
+                "suews_type_snow.f95",
+                "suews_type_spartacus.f95",
+                "suews_ctrl_type.f95",
+            ]
+            .map(|name| manifest_dir.join("../suews/src").join(name)),
+        );
     }
 
     fortran_sources.extend([

@@ -509,6 +509,14 @@ def test_latest_report_wins_without_fallback(pr) -> None:
     assert result_has(result, "report comment 12: the report is not valid JSON")
 
 
+def _rehash(page: dict, value: str) -> None:
+    """Set a page hash and keep its compile keys consistent with it."""
+    page["page_hash"] = value
+    for key in page["independent_cache_keys"]:
+        key[0] = value
+    page["cache_key"] = page["independent_cache_keys"][0]
+
+
 NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id": None}
 
 
@@ -520,7 +528,7 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
         (True, lambda r: r.update(verdict="no-new-findings"), "contradicts"),
         (
             False,
-            lambda r: r["pages"][0].update(page_hash="0" * 64),
+            lambda r: _rehash(r["pages"][0], "0" * 64),
             "page_hash does not",
         ),
         (False, lambda r: r["pages"][0].update(extra=1), "unknown fields ['extra']"),

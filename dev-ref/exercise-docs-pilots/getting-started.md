@@ -16,9 +16,19 @@ The water-balance computation is short enough to repeat from the description bel
 
 | #2167 acceptance item | Result |
 |---|---|
-| The run finds the problems in #2179 on its own, with evidence | **Not met as a set of findings.** One of the five #2179 items became a drafted finding; two were detected only as blocked prerequisites; two were not raised (see "Acceptance comparison"). Whether a blocked prerequisite with a quoted reason counts as "found" is a decision for the software maintainer. |
+| The run finds the problems in #2179 on its own, with evidence | **Not met as a set of findings.** One of the five #2179 items became a drafted finding; two were detected only as blocked prerequisites; two were not raised (see "Acceptance comparison"). Recorded as the baseline result, without a re-run (see "Maintainer decisions"). |
 | No finding that a reviewer, reading the quoted source, judges false | Met at the page revisions on the `page-revision-build` route, subject to review: the two false alarms (GS-OLD-C1, GS-CUR-C1) were compile errors and were identified as such before the known answer was opened. The four reader-install-line observations (GS-CUR-2 to GS-CUR-5) are labelled as route observations, not page findings. |
-| The water-balance check passes under the agreed tolerance | **Pending decision.** The residual is of order 1e-12 mm per 5-minute step over the whole year; no tolerance has been set by the domain owner (water distribution has no named owner, so the software maintainer). |
+| The water-balance check passes under the agreed tolerance | **Met.** The tolerance adopted on 1 Dec 2026 is the existing `1e-4` mm per step of `test/physics/test_core_physics.py`; the largest per-step residual is at most 1.4e-12 mm (R2) and 2.7e-13 mm (R1) on either arm, so both residuals pass. |
+
+## Maintainer decisions (1 Dec 2026)
+
+Decided by the software maintainer (Ting Sun) on 1 Dec 2026, after the run; the handoff block at the end of this report is kept as written at the run.
+
+- This report is recorded as an honest baseline as it stands; no re-run is required. The first #2167 acceptance item is therefore recorded as not met as a set of findings.
+- Raw `exercise-docs` run archives stay outside the repository; the repository keeps this structured report, the digests in "Evidence" and the reproducible water-balance script.
+- Water-balance tolerance: the existing `1e-4` mm per step threshold of `test/physics/test_core_physics.py::test_water_balance_consistency` is adopted. The decision names the threshold, not the residual. Both residuals pass it on both arms by about eight orders of magnitude, so this report's result does not depend on which residual is used.
+- Tightening the `exercise-docs` skill (a page-caused block as a finding, stderr warning checks, names in functions the page never calls; listed under "Acceptance comparison with #2179") is deferred to a follow-up pull request.
+- The `suews convert` porosity case (GS-CUR-1) is handled separately, in #2495.
 
 ## Revisions, routes and identities
 
@@ -66,7 +76,7 @@ All observations are `reported` (run by this pilot), not `confirmed`.
 
 - **GS-OLD-1, page, observed (old).** Lines 76 and 187 state that the result columns have the levels `(group, variable)`; the software names them `group` and `var`. Seen by both compiles (old Opus J1 A6; old Codex J1 A5, A12). The page history shows #2219 ("Name the output column levels group and var in the docs") later fixed this; the cur page states `group` and `var` and both cur compiles pass.
 - **GS-OLD-2, page, observed (old).** Line 626 converts to `modern_config.yml`; line 635 loads `migrated_config.yml`. Old Opus J2 S4 fails with `FileNotFoundError` for `migrated_config.yml`; old Codex blocked the same block for the same reason. Fixed later on the page (the cur page converts to `migrated_config.yml`).
-- **GS-CUR-1, unresolved between software and page, failure observed (cur).** The configuration `suews convert` writes from `I1` is rejected on load: `porosity_min_deciduous` 0.0 is below its bound 0.1 and `porosity_max_deciduous` 1.0 above 0.9. `I1` carries `PorosityMin 0` and `PorosityMax 1` in `Input/SUEWS_Veg.txt`, values legacy SUEWS ran with, and the converter passes them through without a check or warning. Same failure in cur Opus J7 (both routes) and cur Codex J9. Decision needed: must `suews convert` produce a loadable configuration (or flag such values), or must the migration section send the reader through `suews validate` first?
+- **GS-CUR-1, unresolved between software and page, failure observed (cur).** The configuration `suews convert` writes from `I1` is rejected on load: `porosity_min_deciduous` 0.0 is below its bound 0.1 and `porosity_max_deciduous` 1.0 above 0.9. `I1` carries `PorosityMin 0` and `PorosityMax 1` in `Input/SUEWS_Veg.txt`, values legacy SUEWS ran with, and the converter passes them through without a check or warning. Same failure in cur Opus J7 (both routes) and cur Codex J9. Decision needed at the run: must `suews convert` produce a loadable configuration (or flag such values), or must the migration section send the reader through `suews validate` first? Now handled in #2495.
 
 ### Reader-install-line route (`supy 2026.6.5` from PyPI; cur Opus only)
 
@@ -100,7 +110,7 @@ Additional true finding not in #2179: GS-OLD-1 (column level names), later fixed
 
 This differs from the earlier pilot recorded in #2320, which reported acceptance met: on this run, at skill compile-instruction version `v13.5`, four of the five items were not produced as findings.
 
-Procedure gaps the run exposed (proposals for the software maintainer, not changes made here):
+Procedure gaps the run exposed (proposals, not changes made here; deferred to a follow-up pull request by the maintainer decision above):
 
 - A step blocked because an earlier page step never creates its input is recorded as unrun scope, not as a page finding; the comparator flagged this independently (old arm, migration block). A rule that a page-caused block is a page finding would have turned the first two rows into findings.
 - Warnings in step stderr are retained but never examined; a deprecation or user warning emitted by verbatim page code is not turned into an observation.
@@ -111,7 +121,7 @@ Procedure gaps the run exposed (proposals for the software maintainer, not chang
 A coordinator script, separate from every compiled journey, ran the page's own sample simulation (`SUEWSSimulation.from_sample_data().run()`) in a fresh environment on each arm's page-revision wheel and computed two residuals from the returned outputs over the whole simulated period (2012-01-01 00:05 to 2013-01-01 00:00, 105408 steps of 5 min, grid 1):
 
 - **R2, storage closure** (the accounting of `water_balance_residual_mm` in `test/physics/test_option_sweep.py`): per step, the change in `State + sum(sfr_s * ss_s_next)` minus `Rain + Irr - Evap - RO`, with the soil store taken from the `debug` output group and the surface fractions from `sim.state_init`; the first step, which has no predecessor, is excluded.
-- **R1, budget identity**: per step, `Rain + Irr - Evap - RO - TotCh`. `TotCh` is accumulated in the kernel from the change in surface and soil stores (`src/suews/src/suews_phys_waterdist.f95` lines 974-976 at `31edb2e`), not from the fluxes; the surface part is itself the area-weighted change in surface state (`surf_chang_per_tstep = DOT_PRODUCT(state_surf - state_surf_in, sfr_surf)`, `src/suews/src/suews_ctrl_driver.f95` line 3980 at `34d8592`), so R1 is also a closure test, and unlike R2 it uses only the `SUEWS` output group.
+- **R1, budget identity**: per step, `Rain + Irr - Evap - RO - TotCh`. `TotCh` is accumulated in the kernel from the change in surface and soil stores (`src/suews/src/suews_phys_waterdist.f95` lines 974-976 at `31edb2e`), not from the fluxes; the surface part is itself the area-weighted change in surface state (`surf_chang_per_tstep = DOT_PRODUCT(state_surf - state_surf_in, sfr_surf)`, `src/suews/src/suews_ctrl_driver.f95` line 3980 at `31edb2e`), so R1 is also a closure test, and unlike R2 it uses only the `SUEWS` output group.
 
 | Arm | R2 max per step (mm) | R2 cumulative (mm) | R1 max per step (mm) | R1 cumulative (mm) | Rain / Evap / RO / storage change (mm) |
 |---|---|---|---|---|---|
@@ -119,7 +129,7 @@ A coordinator script, separate from every compiled journey, ran the page's own s
 | cur | 1.3e-12 | -3.7e-11 | 2.7e-13 | 3.7e-11 | 821.0 / 376.6 / 567.2 / -122.8 |
 
 Every input to both residuals was checked: the six SUEWS columns (`Rain`, `Irr`, `Evap`, `RO`, `TotCh`, `State`) and the seven `debug` soil-store columns contained no non-finite or `-999` value, the seven surface fractions were finite (0.43, 0.38, 0, 0.02, 0.03, 0, 0.14 for paved to water, summing to 1), no residual was NaN, and the index was unique, increasing and uniformly 300 s. (A first version of the script checked only the SUEWS columns; it was extended after review and rerun on both arms with identical residuals.)
-The tolerance is a decision for the domain owner and has not been made. For reference, `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window; adopting that value would be the software maintainer's decision, not this pilot's, as would the choice of residual: #2167 asks for closure from public outputs, and R1 uses only the `SUEWS` group while R2 also uses the `debug` group.
+Tolerance: `test/physics/test_core_physics.py::test_water_balance_consistency` asserts R2 below `1e-4` mm per step over a one-week window, and the software maintainer adopted that threshold for this check on 1 Dec 2026 (see "Maintainer decisions"). Under it both residuals pass on both arms. #2167 asks for closure from public outputs; R1 uses only the `SUEWS` group, while R2 also uses the `debug` group.
 
 ## Cost and wall time
 

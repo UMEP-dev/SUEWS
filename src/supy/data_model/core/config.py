@@ -7679,7 +7679,11 @@ class SUEWSConfig(DataModelBase):
                                     else lai.lai_max
                                 )
 
-                                if lai_min_val > lai_max_val:
+                                if (
+                                    is_finite_real_number(lai_min_val)
+                                    and is_finite_real_number(lai_max_val)
+                                    and lai_min_val > lai_max_val
+                                ):
                                     annotator.add_issue(
                                         path=f"{path}/lai",
                                         param="lai_min_lai_max",
@@ -7701,7 +7705,11 @@ class SUEWSConfig(DataModelBase):
                                     else lai.gdd_full
                                 )
 
-                                if baset_val > gddfull_val:
+                                if (
+                                    is_finite_real_number(baset_val)
+                                    and is_finite_real_number(gddfull_val)
+                                    and baset_val > gddfull_val
+                                ):
                                     annotator.add_issue(
                                         path=f"{path}/lai",
                                         param="base_temperature_gddfull",

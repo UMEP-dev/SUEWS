@@ -196,6 +196,18 @@ def test_observed_lai_accepts_wrapped_null_gdd_threshold(anchors, surface, field
     assert not config.to_df_state().empty
 
 
+def test_observed_lai_wrapped_null_annotates_without_error(anchors, tmp_path):
+    """The annotated-YAML report skips the uncomparable null as the loader does."""
+    data = _with_lai(anchors, OBSERVED, "grass", "base_temperature", {"value": None})
+    path_yaml = tmp_path / "config.yml"
+    path_yaml.write_text(yaml.safe_dump(data), encoding="utf-8")
+    config = SUEWSConfig.from_yaml(str(path_yaml))
+    annotated = Path(
+        config.generate_annotated_yaml(str(path_yaml), str(tmp_path / "out.yml"))
+    )
+    assert annotated.is_file()
+
+
 def test_observed_lai_rejects_wrapped_null_lai_max(anchors):
     data = _with_lai(anchors, OBSERVED, "grass", "lai_max", {"value": None})
     with pytest.raises(ValueError) as excinfo:

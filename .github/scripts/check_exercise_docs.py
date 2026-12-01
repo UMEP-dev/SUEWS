@@ -471,10 +471,12 @@ def _validate_cache_keys(page: dict, where: str) -> list[str]:
         f"{where}: an exercised page needs {MIN_INDEPENDENT_COMPILES} independent "
         "compile keys",
     )
+    # Compile keys are null only for no executable steps or a block before
+    # compilation; a page blocked during execution keeps its compile provenance.
     _err_if(
-        page["status"] != "exercised" and (key is not None or keys),
+        page["status"] == "no-executable-steps" and (key is not None or keys),
         errors,
-        f"{where}: only an exercised page carries compile keys",
+        f"{where}: a page with no executable steps carries no compile keys",
     )
     _err_if(
         any(k[0] != page["page_hash"] for k in keys),
@@ -491,6 +493,11 @@ def _validate_completion(page: dict, where: str) -> list[str]:
         page["complete"] is True and (page["blockers"] or page["status"] == "blocked"),
         errors,
         f"{where}: a page with blockers or status 'blocked' cannot be complete",
+    )
+    _err_if(
+        page["complete"] is True and bool(page["untested_scope"]),
+        errors,
+        f"{where}: a page with untested scope cannot be complete",
     )
     _err_if(
         page["status"] == "blocked" and not page["blockers"],
@@ -748,6 +755,10 @@ class Result:
 _INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
 
 
+def _is_doc_page(path: str) -> bool:
+    return path.startswith(f"{DOCS_ROOT}/") and path.endswith(".rst")
+
+
 def _label(git: Git, rev: str, path: str) -> str | None:
     data = git.show(rev, path)
     return doc_source(data.decode("utf-8", "replace")) if data is not None else None
@@ -804,20 +815,17 @@ def select_pages(
     changed: set[str] = set()
     removed: set[str] = set()
     touched: set[str] = set()
-    for status, old, new in git.diff_name_status(merge_base, head, DOCS_ROOT):
+    # The diff is repository-wide: a page may include files outside docs/source.
+    for status, old, new in git.diff_name_status(merge_base, head, "."):
         touched.update({old, new})
-        if not old.endswith(".rst") and not new.endswith(".rst"):
+        if not _is_doc_page(old) and not _is_doc_page(new):
             continue
-        base_hw = (
-            old.endswith(".rst") and _label(git, merge_base, old) == "hand-written"
-        )
+        base_hw = _is_doc_page(old) and _label(git, merge_base, old) == "hand-written"
         if status == "D":
             if base_hw:
                 removed.add(old)
             continue
-        if base_hw or (
-            new.endswith(".rst") and _label(git, head, new) == "hand-written"
-        ):
+        if base_hw or (_is_doc_page(new) and _label(git, head, new) == "hand-written"):
             changed.add(new)
     closures: dict[str, set[str]] = {}
     if touched:
@@ -914,9 +922,17 @@ def _check_report_content(
                 f"{path}: changed hand-written page missing from the report"
             )
     for path in result.removed:
-        if path not in removed and path not in pages:
+        if path not in removed:
             result.failures.append(
                 f"{path}: deleted hand-written page missing from the report's removed_pages"
+            )
+        elif git.has_commit(report["head_commit"]) and (
+            git.show(report["head_commit"], path) is not None
+        ):
+            # The report must have been made after the deletion it signs off.
+            result.failures.append(
+                f"{path}: still present at the report's head_commit "
+                f"{report['head_commit'][:12]}; the deletion needs a fresh report"
             )
     for path in result.changed:
         page = pages.get(path)

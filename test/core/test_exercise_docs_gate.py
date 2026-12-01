@@ -494,6 +494,49 @@ def result_has(result, text: str) -> bool:
     return any(text in f for f in result.failures)
 
 
+def test_deleting_a_signed_off_page_needs_a_fresh_report(pr) -> None:
+    """An approved report on a surviving page does not sign off its deletion."""
+    repo, head = pr
+    report = _signed_report(repo, head)
+    (repo.root / GUIDE).unlink()
+    new_head = repo.commit("delete the approved page")
+    stale = copy.deepcopy(report)
+    stale["removed_pages"] = [{"path": GUIDE, "reason": "page retired"}]
+
+    kept_in_pages = _evaluate(repo, new_head, _snapshot("signed_off", report))
+    pinned_before = _evaluate(repo, new_head, _snapshot("signed_off", stale))
+
+    assert result_has(kept_in_pages, "missing from the report's removed_pages")
+    assert result_has(pinned_before, "still present at the report's head_commit")
+
+
+def test_include_outside_docs_selects_the_page(git_env, tmp_path: Path) -> None:
+    """A literalinclude of a repository file outside docs/source is a dependency."""
+    repo = _make_repo(tmp_path)
+    repo.git("checkout", "-q", "master")
+    repo.write("src/example.py", "print(1)\n")
+    repo.write(GUIDE, GUIDE_TEXT + "\n.. literalinclude:: ../../src/example.py\n")
+    repo.base = repo.commit("guide shows a source file")
+    repo.git("checkout", "-q", "-B", "pr")
+    repo.write("src/example.py", "print(2)\n")
+    head = repo.commit("edit the included source")
+    result = _evaluate(repo, head, _snapshot("no_report"))
+    assert result.changed == [GUIDE]
+
+
+def test_page_blocked_after_compilation_keeps_its_compile_keys(pr) -> None:
+    """A block during execution leaves an incomplete but valid report."""
+    repo, head = pr
+    report = _signed_report(repo, head)
+    report["pages"][0].update(
+        status="blocked", complete=False, blockers=["external service unavailable"]
+    )
+    report["verdict"] = "incomplete"
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+    assert result.passed, result.failures
+    assert result.verdict == "incomplete"
+
+
 def test_latest_report_wins_without_fallback(pr) -> None:
     """A malformed newer report is not rescued by an older valid one."""
     repo, head = pr
@@ -549,6 +592,16 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
             "cannot be complete",
         ),
         (False, lambda r: r["pages"][0].update(evidence=[]), "evidence must point"),
+        (
+            False,
+            lambda r: r["pages"][0].update(untested_scope=["branch B"]),
+            "untested scope cannot be complete",
+        ),
+        (
+            False,
+            lambda r: r["pages"][0].update(status="no-executable-steps"),
+            "no executable steps carries no compile keys",
+        ),
         (
             False,
             lambda r: r["pages"][0]["independent_cache_keys"][1].__setitem__(

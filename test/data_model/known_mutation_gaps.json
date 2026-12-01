@@ -467,13 +467,35 @@
         "bare_null": "dropped"
       },
       "category": "inactive_optional",
-      "active_condition": "Inactive when leaf_area_index=observed (laimethod=0); rejected on all 3 mutations on the 5 modelled-LAI anchors (wrapped_null already rejected on all 6).",
+      "active_condition": "Inactive when leaf_area_index=observed (laimethod=0); rejected on all 3 mutations on the 5 modelled-LAI anchors (wrapped_null is rejected on the 5 modelled-LAI anchors; under observed LAI it is recorded in lai-gdd-params-wrapped-null-inactive-observed).",
       "owner_issue": "#2363",
       "related_issues": [
         "#2083",
         "#2101"
       ],
       "rationale": "GDD growth thresholds are inactive when LAI is observed from forcing; the native bridge accepts base_temperature and gdd_full omitted or null under observed LAI (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
+    },
+    {
+      "id": "lai-gdd-params-wrapped-null-inactive-observed",
+      "anchors": [
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.land_cover.*.lai.base_temperature",
+        "sites[0].properties.land_cover.*.lai.gdd_full"
+      ],
+      "mutations": {
+        "wrapped_null": "null_or_empty"
+      },
+      "category": "inactive_optional",
+      "active_condition": "Inactive when leaf_area_index=observed (laimethod=0); wrapped_null is rejected with the field path on the 5 modelled-LAI anchors.",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2083",
+        "#2101"
+      ],
+      "rationale": "GDD growth thresholds are not read when LAI is prescribed from forcing, and the native bridge accepts them null under observed LAI (#2363). Before #2309 Wave E3 a {value: null} here raised an unattributed TypeError on every anchor; it now loads and is carried as null where it is not read. (native witness of 1 Dec 2026 on the #2309 Wave E3 PR head: base_temperature and gdd_full set to {value: null} on grass, dectr and evetr of observed_and_dyohm, each run over 10-12 January and 15-17 June 2012 on the packaged sample forcing with the observed columns held constant, match the base anchor output exactly, with paired NaNs treated as equal; positive control: base_temperature + 15 on all vegetated surfaces moves the June output of all_surfaces_baseline and leaves observed_and_dyohm unchanged)."
     },
     {
       "id": "co2-anthropogenic-scalars-inactive",
@@ -1496,28 +1518,6 @@
       "rationale": "Split from thermal-layers-non-bldgs-and-vertical-inactive-dyohm when the five-entry rule landed (gh#2309): an omitted deeper entry is now refused because it shifts the layers, while a null deeper entry keeps the list shape and is not read under DyOHM (native witness of 29 Nov 2026 recorded on PR #2465)."
     },
     {
-      "id": "vertical-layers-veg-arrays-omit-active",
-      "anchors": [
-        "spartacus_ehc_stebbs"
-      ],
-      "path_patterns": [
-        "sites[0].properties.vertical_layers.veg_frac[*]",
-        "sites[0].properties.vertical_layers.veg_scale[*]",
-        "sites[0].properties.vertical_layers.veg_ext[*]"
-      ],
-      "mutations": {
-        "omit": "dropped"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when net_radiation = 1003 (SPARTACUS) on spartacus_ehc_stebbs.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Unlike building_frac, building_scale, and height (which reject length != nlayer), omitting an element from veg_frac, veg_scale, or veg_ext silently truncates the 3-layer SPARTACUS array to 2 elements."
-    },
-    {
       "id": "vertical-layers-veg-arrays-omit-inactive",
       "anchors": [
         "all_surfaces_baseline",
@@ -1543,57 +1543,6 @@
         "#2001"
       ],
       "rationale": "SPARTACUS vertical vegetation arrays are inactive on non-SPARTACUS anchors. The engine YAML drops the omitted element; df_state export pads the unread short array with null slots instead of refusing it, and the native run accepts it (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
-    },
-    {
-      "id": "initial-states-hdd-id-element-omit",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].initial_states.hdd_id[*]"
-      ],
-      "mutations": {
-        "omit": "dropped"
-      },
-      "category": "active_gap",
-      "active_condition": "Always active for every site; hdd_id is a fixed 12-slot heating/cooling degree-day state vector.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001"
-      ],
-      "rationale": "Explicit null elements in hdd_id are rejected, but deleting an element silently truncates the 12-element array to 11 elements."
-    },
-    {
-      "id": "lai-wrapped-null-unattributed-typeerror",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.lai.base_temperature",
-        "sites[0].properties.land_cover.*.lai.gdd_full",
-        "sites[0].properties.land_cover.*.lai.lai_max"
-      ],
-      "mutations": {
-        "wrapped_null": "unattributed_rejection"
-      },
-      "category": "active_gap",
-      "active_condition": "Always triggered when {value: null} is supplied on vegetated LAI parameters.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991"
-      ],
-      "rationale": "Passing {value: null} to lai.{base_temperature, gdd_full, lai_max} raises an uncaught TypeError comparing float and NoneType wrapped as 'suspected schema drift' with no field path attribution."
     },
     {
       "id": "ehc-initial-temperature-inactive",

@@ -1185,6 +1185,31 @@ class HDD_ID(DataModelBase):
         },
     )
 
+    # Number of slots the engine bridge requires (``hdd_id`` in
+    # ``yaml_config.rs``, sized from the anthropogenic-emissions state).
+    N_SLOTS: ClassVar[int] = 12
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_legacy_list(cls, data: Any) -> Any:
+        """Accept the legacy 12-value list and refuse a shorter one.
+
+        A list shorter than twelve used to be replaced by the defaults, so
+        every slot started from zero and the values supplied were lost
+        (gh#2309). The engine bridge requires twelve and reads only the first
+        twelve of a longer list, as this does.
+        """
+        if not isinstance(data, (list, tuple)):
+            return data
+        if len(data) < cls.N_SLOTS:
+            raise ValueError(
+                f"initial_states.hdd_id has {len(data)} values; it must list "
+                f"{cls.N_SLOTS} (the six current-day accumulators, then the six "
+                "previous-day values). Supply all of them, or omit hdd_id to "
+                "start from zero"
+            )
+        return dict(zip(cls.model_fields, data[: cls.N_SLOTS], strict=True))
+
     def to_list(self) -> List[float]:
         """Convert to list format for legacy compatibility."""
         return [

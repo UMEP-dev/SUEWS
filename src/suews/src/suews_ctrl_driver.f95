@@ -2379,6 +2379,7 @@ CONTAINS
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
                                HEAT_STATE, HYDRO_STATE, SUEWS_STATE
       USE module_ctrl_const_allocate, ONLY: ncolumnsDataOutSTEBBS
+      USE, INTRINSIC :: ieee_arithmetic, ONLY: IEEE_IS_FINITE
       IMPLICIT NONE
 
       TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
@@ -2768,11 +2769,12 @@ CONTAINS
                   ! footprint to grid area once; replace, never accumulate QF.
                   qf = 0.0D0
                   IF (sfr_surf(BldgSurf) > 0.0D0) THEN
-                     IF (stebbsState%buildings(1)%QEC_bldg_tstepFA < 0.0D0) THEN
+                     IF (.NOT. IEEE_IS_FINITE(stebbsState%buildings(1)%QEC_bldg_tstepFA) .OR. &
+                         stebbsState%buildings(1)%QEC_bldg_tstepFA < 0.0D0) THEN
                         QS_surf = -999.0D0
                         QS_roof = -999.0D0
                         QS_wall = -999.0D0
-                        CALL set_supy_error(120, 'SUEWS_cal_Qs: STEBBS QEC must be non-negative')
+                        CALL set_supy_error(120, 'SUEWS_cal_Qs: STEBBS QEC must be finite and non-negative')
                         RETURN
                      END IF
                      qf = sfr_surf(BldgSurf)*stebbsState%buildings(1)%QEC_bldg_tstepFA

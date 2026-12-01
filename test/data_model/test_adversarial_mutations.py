@@ -1453,7 +1453,9 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             ("omit",),
         ),
         # Active anthropogenic CO2 scalar gap (#2309), CO2 fields unread under
-        # emissions=12, hourly-profile and wrapped-null TypeError gaps + inactive STEBBS
+        # emissions=12, hourly-profile null-slot and wrapped-null slot rejection
+        # controls, the traffic-profile null-slot gap left to the bridge under
+        # units digit 1-3 (#2309) + inactive STEBBS
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
             ("omit",),
@@ -1472,13 +1474,17 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
             "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day.24",
             ("wrapped_null",),
         ),
+        (
+            "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.holiday.7",
+            ("bare_null",),
+        ),
         ("sites[0].properties.stebbs.depth_ground", ("wrapped_null",)),
     ),
     "snow_cold": (
         # Conforming active snow control (#2011: snowalb -> 0.5)
         ("sites[0].initial_states.snowalb", ("omit",)),
-        # Active snow scalar, snowpack-limit and winter_wet OHM rejection controls
-        # (#2309), output.groups, inactive CO2
+        # Active snow scalar, snowpack-limit, winter_wet OHM and snow-profile
+        # null-slot rejection controls (#2309), output.groups, inactive CO2
         ("sites[0].properties.snow.snow_density_min", ("omit",)),
         ("sites[0].properties.land_cover.paved.snowpack_limit", ("wrapped_null",)),
         ("sites[0].properties.snow.ohm_coef.winter_wet.a1", ("omit",)),
@@ -1539,8 +1545,9 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ("sites[0].properties.anthropogenic_emissions.startdls", ("wrapped_null",)),
         ("sites[0].properties.irrigation.ie_start", ("omit",)),
         ("sites[0].properties.vertical_layers.veg_scale[0]", ("wrapped_null",)),
-        # Active irrigation (h_maintain ponding, internal water use, fraction) and
-        # LAI-power rejection controls (#2309), DayProfile and #2156 output.dir control
+        # Active irrigation (h_maintain ponding, internal water use, fraction,
+        # water-use profile null slot), DayProfile null and LAI-power rejection
+        # controls (#2309), and #2156 output.dir control
         ("sites[0].properties.irrigation.h_maintain", ("omit",)),
         ("sites[0].properties.irrigation.internalwateruse_h", ("omit",)),
         (

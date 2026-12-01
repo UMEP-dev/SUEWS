@@ -159,6 +159,13 @@ from ..validation.required_fields import (
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
+    DAY_PROFILE_CO2_DIGITS,
+    DAY_PROFILE_CO2_MIN_METHOD,
+    DAY_PROFILE_DAYS,
+    DAY_PROFILE_HEAT_ALWAYS,
+    DAY_PROFILE_HEAT_DIGITS,
+    DAY_PROFILE_HEAT_EMISSIONS_ON,
+    HOURLY_PROFILE_NULL_SLOT_DIGITS,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
@@ -5737,6 +5744,7 @@ class SUEWSConfig(DataModelBase):
         issues.extend(self._iter_active_defaulted_null_issues())
         issues.extend(self._iter_active_snow_irrigation_issues())
         issues.extend(self._iter_active_thermal_issues())
+        issues.extend(self._iter_active_day_profile_null_issues())
         return issues
 
     def validate_non_null_ref_values(self, _path: str = "") -> None:
@@ -5747,6 +5755,7 @@ class SUEWSConfig(DataModelBase):
             *self._iter_active_defaulted_null_issues(),
             *self._iter_active_snow_irrigation_issues(),
             *self._iter_active_thermal_issues(),
+            *self._iter_active_day_profile_null_issues(),
         ]
         if null_issues:
             raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
@@ -6509,6 +6518,133 @@ class SUEWSConfig(DataModelBase):
                             path,
                             "EHC resolves the roof and wall facets",
                         )
+        return issues
+
+    def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:
+        """Return issues for null day values in profiles an active scheme reads.
+
+        ``DayProfile`` and ``WeeklyProfile`` values carry defaults, so omitting
+        one is fine, but an explicit ``null`` was kept as ``None`` and dropped
+        from the engine YAML, leaving the engine bridge to refuse the run
+        (gh#2309). Mirroring ``apply_anthro_emis_overrides`` and
+        ``apply_irrigation_overrides`` in ``yaml_config.rs``, a null is
+        reported where the scheme reads the value:
+
+        - ``working_day``/``holiday`` of the anthropogenic heat and CO2
+          ``DayProfile`` fields, under the methods listed in
+          ``required_fields`` (``DAY_PROFILE_*``);
+        - ``irrigation.daywat.<day>`` when water use is modelled, and
+          ``irrigation.daywatper.<day>`` when that day's ``daywat`` is 1.
+
+        Elsewhere a null stays accepted (gh#2363). An unresolved emissions
+        selector counts as reading the values. Like the other null checks this
+        runs at load and at the engine handoff.
+        """
+        if not getattr(self, "sites", None):
+            return []
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            resolve_water_use_code,
+        )
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        method = resolve_emissions_code(physics)
+        digit = None if method is None else method % 10
+        water_modelled = (
+            resolve_water_use_code(getattr(physics, "water_use", None))
+            == WATER_USE_MODELLED
+        )
+
+        def _reads(min_method: int = 1, digits: tuple[int, ...] = ()) -> bool:
+            if method is None:
+                return True
+            return method >= min_method and (not digits or digit in digits)
+
+        read_fields: list[tuple[str, str, str]] = [
+            *(
+                ("heat", name, "every emissions method")
+                for name in DAY_PROFILE_HEAT_ALWAYS
+            ),
+            *(
+                ("heat", name, f"emissions method {method}")
+                for name in DAY_PROFILE_HEAT_EMISSIONS_ON
+                if _reads()
+            ),
+            *(
+                ("heat", name, f"emissions method {method}")
+                for name, digits in DAY_PROFILE_HEAT_DIGITS.items()
+                if _reads(digits=digits)
+            ),
+            *(
+                ("co2", name, f"emissions method {method}")
+                for name, min_method in DAY_PROFILE_CO2_MIN_METHOD.items()
+                if _reads(min_method=min_method)
+            ),
+            *(
+                ("co2", name, f"emissions method {method}")
+                for name, digits in DAY_PROFILE_CO2_DIGITS.items()
+                if _reads(digits=digits)
+            ),
+        ]
+
+        issues: list[dict[str, str]] = []
+
+        def _add(i: int, site_name: str, label: str, path: str, user: str) -> None:
+            issues.append({
+                "error_text": (
+                    f"sites[{i}] ({site_name}): {label} is null but {user} "
+                    "reads it; give a number or omit it to use its default"
+                ),
+                "path": f"sites[{i}]/properties/{path}",
+                "param": label.rsplit(".", 1)[-1],
+                "message": f"{label} is null but {user} reads it",
+                "fix": f"Supply a finite value for {label} or omit it",
+            })
+
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            props = getattr(site, "properties", None)
+            emissions = getattr(props, "anthropogenic_emissions", None)
+            for section, name, user in read_fields:
+                profile = getattr(getattr(emissions, section, None), name, None)
+                if profile is None:
+                    continue
+                for day in DAY_PROFILE_DAYS:
+                    if getattr(profile, day, None) is None:
+                        _add(
+                            i,
+                            site_name,
+                            f"anthropogenic_emissions.{section}.{name}.{day}",
+                            f"anthropogenic_emissions/{section}/{name}",
+                            user,
+                        )
+            irrigation = getattr(props, "irrigation", None)
+            daywat = getattr(irrigation, "daywat", None)
+            if not water_modelled or daywat is None:
+                continue
+            daywatper = getattr(irrigation, "daywatper", None)
+            for day in _IRRIGATION_WEEKDAYS:
+                flag = getattr(daywat, day, None)
+                if flag is None:
+                    _add(
+                        i,
+                        site_name,
+                        f"irrigation.daywat.{day}",
+                        "irrigation/daywat",
+                        "modelled water use",
+                    )
+                elif (
+                    flag == 1.0
+                    and daywatper is not None
+                    and getattr(daywatper, day, None) is None
+                ):
+                    _add(
+                        i,
+                        site_name,
+                        f"irrigation.daywatper.{day}",
+                        "irrigation/daywatper",
+                        f"modelled water use with daywat.{day} = 1",
+                    )
         return issues
 
     def _iter_active_defaulted_null_issues(self) -> list[dict[str, str]]:
@@ -8518,6 +8654,28 @@ class SUEWSConfig(DataModelBase):
                     ):
                         setattr(profile, day_type, normalised)
 
+                    # A slot takes a plain number or null. Loading already refuses
+                    # anything else; this catches an in-place edit, such as a
+                    # ``{value: ...}`` mapping, before export or engine handoff
+                    # (gh#2309).
+                    non_numeric = [
+                        f"properties.{profile_name}.{day_type}.{hour} "
+                        f"({type(value).__name__})"
+                        for hour, value in normalised.items()
+                        if value is not None
+                        and (
+                            isinstance(value, (bool, np.bool_))
+                            or not isinstance(value, (int, float, np.number))
+                        )
+                    ]
+                    if non_numeric:
+                        errors.append(
+                            f"{site_name}: hourly profile slot(s) "
+                            f"{', '.join(non_numeric)} must be plain numbers "
+                            "or null"
+                        )
+                        continue
+
                     # Inactive schemes permit an explicit empty mapping {}; active
                     # schemes and any non-empty mapping must cover all hours 1..24.
                     if not is_active and len(normalised) == 0:
@@ -8539,6 +8697,28 @@ class SUEWSConfig(DataModelBase):
                         errors.append(
                             f"{site_name}: {profile_name}.{day_type} must have all hours from 1 to 24. "
                             f"Issues: {', '.join(error_parts)}"
+                        )
+
+                    # An active scheme reads every hour; a null slot used to reach
+                    # the engine as null, or silently as 0 for the irrigation
+                    # profiles, which the bridge does not require (gh#2309).
+                    # Some profiles are read only under some emissions digits.
+                    slot_digits = HOURLY_PROFILE_NULL_SLOT_DIGITS.get(profile_name)
+                    slots_read = is_active and (
+                        slot_digits is None
+                        or em_code is None
+                        or em_code % 10 in slot_digits
+                    )
+                    null_slots = [
+                        f"properties.{profile_name}.{day_type}.{hour}"
+                        for hour, value in normalised.items()
+                        if value is None
+                    ]
+                    if slots_read and null_slots:
+                        errors.append(
+                            f"{site_name}: hourly profile slot(s) "
+                            f"{', '.join(null_slots)} are null while the owning "
+                            "scheme reads every hour; give a number for each hour"
                         )
 
                 if is_active and profile_name in DAY_NIGHT_HOURLY_PROFILE_NAMES:

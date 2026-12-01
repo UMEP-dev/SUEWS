@@ -1070,7 +1070,7 @@
       "rationale": "Per-surface irrigation_fraction is unused under observed water use; observed_and_dyohm runs with a null fraction (native witness of 29 Nov 2026 at base 6d041b54f2a recorded on PR #2465). The four modelled anchors without watering days are no longer listed: the native run refused a null fraction there, and it is now rejected at load (gh#2309)."
     },
     {
-      "id": "day-and-weekly-profile-bare-null",
+      "id": "anthropogenic-heat-day-profile-null-inactive-basis",
       "anchors": [
         "all_surfaces_baseline",
         "co2_methods",
@@ -1080,73 +1080,144 @@
         "irrigation_and_dls"
       ],
       "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.heat.*.working_day",
-        "sites[0].properties.anthropogenic_emissions.heat.*.holiday",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle.*",
-        "sites[0].properties.anthropogenic_emissions.co2.traffic_rate.*",
-        "sites[0].properties.irrigation.daywat.*",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_min.working_day",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_min.holiday",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_slope_heating.working_day",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_slope_heating.holiday",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_slope_cooling.working_day",
+        "sites[0].properties.anthropogenic_emissions.heat.ah_slope_cooling.holiday"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "ah_min and ah_slope_heating are read only under emissions methods with units digit 1, 3, 4 or 6, and ah_slope_cooling under units digit 3 or 6; every anchor runs emissions 2 or 12 (units digit 2, the J11 heat basis). A null day value is rejected at load where the method reads it (gh#2309).",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2101"
+      ],
+      "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on either day value of ah_min, ah_slope_heating or ah_slope_cooling, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on all six anchors (36 cells per window). The engine bridge (apply_anthro_emis_overrides) requires them only under the L11 heat bases, where a null is now rejected at load; a consumed control on the same anchor (heat.qf_a.working_day = 0.3 on all_surfaces_baseline) moved 263 output columns."
+    },
+    {
+      "id": "co2-vehicle-emission-factor-day-profile-null-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle.working_day",
+        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_vehicle.holiday"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "emission_factor_co2_vehicle is read only under the CO2 emissions methods (11 and above); the five anchors other than co2_methods run emissions 2. A null day value is rejected at load under a CO2 method (gh#2309).",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2101"
+      ],
+      "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on either day value, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on the five anchors at emissions 2 (10 cells per window). The engine bridge requires the factor (fcef_v_kgkm) only under a CO2 method, where a null is now rejected at load."
+    },
+    {
+      "id": "co2-traffic-rate-day-profile-null-inactive",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.traffic_rate.working_day",
+        "sites[0].properties.anthropogenic_emissions.co2.traffic_rate.holiday"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "traffic_rate is read only under the detailed emissions methods (units digit 4-6); every anchor runs emissions 2 or 12. A null day value is rejected at load under a detailed method (gh#2309).",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2101"
+      ],
+      "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on either day value, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on all six anchors (12 cells per window). The engine bridge requires traffic_rate only under the detailed methods, where a null is now rejected at load."
+    },
+    {
+      "id": "co2-traffic-profile-slot-null-bridge-only-non-detailed",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm",
+        "irrigation_and_dls"
+      ],
+      "path_patterns": [
+        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.*.*"
+      ],
+      "mutations": {
+        "bare_null": "null_or_empty"
+      },
+      "category": "active_gap",
+      "active_condition": "Under emissions units digit 1-3 (every anchor runs 2 or 12) a null traffic profile slot loads and reaches the engine YAML as null; the engine bridge (apply_anthro_emis_overrides) requires every slot whenever emissions != 0 and refuses it at run time. Under units digit 4-6 the null is rejected at load (gh#2309).",
+      "owner_issue": "#2309",
+      "related_issues": [
+        "#2363",
+        "#1991"
+      ],
+      "rationale": "Load and bridge disagree on when the slots are read. suews_phys_anthro.f95 reads TraffProf_24hr only under use_detailed_qf (units digit 4-6), and the validator's science fixes null the profile under emissions 1-3 (_CO2_BLOCK_QF_FIELDS_4_TO_6 in pipeline/patches.py), so rejecting the null at load there would refuse the repaired configurations; under the CO2 methods with units digit 1-3 (11-13, ...) the science fixes do not touch it, and a null there is user-supplied. Native witness at 7ec5929c0ad on the packaged sample (one day, PyO3 run_suews on the engine YAML): with one slot or every slot null the bridge refuses the run naming the slot under emissions 2, 12 and 4; the unperturbed configuration runs under all three. Closing this needs the bridge condition and the science fixes to agree (a decision on BR-03), not a load-time check."
+    },
+    {
+      "id": "irrigation-daywat-null-inactive-observed",
+      "anchors": [
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
+        "sites[0].properties.irrigation.daywat.*"
+      ],
+      "mutations": {
+        "bare_null": "dropped"
+      },
+      "category": "inactive_optional",
+      "active_condition": "daywat is read only when water use is modelled; observed_and_dyohm runs water_use=observed. A null weekday flag is rejected at load under modelled water use (gh#2309).",
+      "owner_issue": "#2363",
+      "related_issues": [
+        "#2309",
+        "#2083"
+      ],
+      "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on each weekday flag, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on observed_and_dyohm (7 cells per window). The engine bridge reads daywat only under modelled water use, where a null is now rejected at load."
+    },
+    {
+      "id": "irrigation-daywatper-null-inactive-no-day",
+      "anchors": [
+        "all_surfaces_baseline",
+        "co2_methods",
+        "snow_cold",
+        "spartacus_ehc_stebbs",
+        "observed_and_dyohm"
+      ],
+      "path_patterns": [
         "sites[0].properties.irrigation.daywatper.*"
       ],
       "mutations": {
         "bare_null": "dropped"
       },
-      "category": "active_gap",
-      "active_condition": "Active for DayProfile and WeeklyProfile scalar fields (omit emits defaults and wrapped_null rejects, while bare_null drops the key).",
-      "owner_issue": "#2309",
+      "category": "inactive_optional",
+      "active_condition": "daywatper.<day> is read only under modelled water use with daywat.<day> == 1; the four modelled anchors other than irrigation_and_dls set every daywat to 0 and observed_and_dyohm runs observed water use. A null value is rejected at load where that day is a watering day (gh#2309).",
+      "owner_issue": "#2363",
       "related_issues": [
-        "#1991",
-        "#2101"
+        "#2309",
+        "#2083"
       ],
-      "rationale": "DayProfile and WeeklyProfile fields are plain Optional[float] with defaults, so bare null is accepted and dropped by exclude_none=True."
-    },
-    {
-      "id": "hourly-profile-slot-bare-null",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.*.*",
-        "sites[0].properties.anthropogenic_emissions.heat.popprof_24hr.*.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.*.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.*.*"
-      ],
-      "mutations": {
-        "bare_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active for anthropogenic 24-hour diurnal profiles when emissions != 0; setting an hour slot to null passes validation and emits null into engine YAML.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2101"
-      ],
-      "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
-    },
-    {
-      "id": "hourly-profile-slot-bare-null-active-irrigation",
-      "anchors": [
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.irrigation.wuprofa_24hr.*.*",
-        "sites[0].properties.irrigation.wuprofm_24hr.*.*"
-      ],
-      "mutations": {
-        "bare_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when modelled irrigation is enabled (water_use=0 with active daywat).",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2101"
-      ],
-      "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
+      "rationale": "Native-run witness at 7ec5929c0ad (this change touches no Fortran or Rust): SUEWSSimulation.run() on the packaged 2012 sample forcing over 15-17 June and 10-12 January (10-12 January only on snow_cold), every output column compared bit for bit with the unperturbed anchor: a bare null on each weekday value, and a finite perturbation that reaches the engine YAML, left all outputs unchanged on the five anchors without a watering day (35 cells per window). On irrigation_and_dls, where every day is a watering day and a null is now rejected at load, daywatper.saturday = 0.3 moved 271 output columns over 15-17 June and daywatper.tuesday = 0.3 moved 255 over 23-25 July."
     },
     {
       "id": "hourly-profile-slot-bare-null-inactive-irrigation",
@@ -1172,26 +1243,6 @@
         "#2348"
       ],
       "rationale": "Inactive irrigation hourly profiles carrying null slots are omitted from engine YAML."
-    },
-    {
-      "id": "hourly-profile-slot-bare-null-active-snow",
-      "anchors": [
-        "snow_cold"
-      ],
-      "path_patterns": [
-        "sites[0].properties.snow.snow_profile_24hr.*.*"
-      ],
-      "mutations": {
-        "bare_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when snow_use != 0 (snow_cold).",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2101"
-      ],
-      "rationale": "HourlyProfile working_day/holiday mappings allow dict values of None and serialize them as null in engine YAML."
     },
     {
       "id": "hourly-profile-slot-bare-null-inactive-snow",
@@ -1677,53 +1728,6 @@
         "#2348"
       ],
       "rationale": "Vertical-layer geometry arrays are not read when neither EHC nor SPARTACUS is active. The engine YAML drops the omitted element; df_state export pads the unread short array with null slots instead of refusing it, and the native run accepts it (#2363). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
-    },
-    {
-      "id": "profile-slots-wrapped-null-unattributed-typeerror",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.working_day.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.holiday.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day.*",
-        "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.holiday.*",
-        "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day.*",
-        "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.holiday.*",
-        "sites[0].properties.anthropogenic_emissions.heat.popprof_24hr.working_day.*",
-        "sites[0].properties.anthropogenic_emissions.heat.popprof_24hr.holiday.*",
-        "sites[0].properties.irrigation.wuprofa_24hr.working_day.*",
-        "sites[0].properties.irrigation.wuprofa_24hr.holiday.*",
-        "sites[0].properties.irrigation.wuprofm_24hr.working_day.*",
-        "sites[0].properties.irrigation.wuprofm_24hr.holiday.*",
-        "sites[0].properties.snow.snow_profile_24hr.working_day.*",
-        "sites[0].properties.snow.snow_profile_24hr.holiday.*",
-        "sites[0].properties.building_archetype.profile_metabolism.working_day.*",
-        "sites[0].properties.building_archetype.profile_metabolism.holiday.*",
-        "sites[0].properties.building_archetype.profile_setpoint_temperature_cooling_air.working_day.*",
-        "sites[0].properties.building_archetype.profile_setpoint_temperature_cooling_air.holiday.*",
-        "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.working_day.*",
-        "sites[0].properties.building_archetype.profile_setpoint_temperature_heating_air.holiday.*",
-        "sites[0].properties.stebbs.profile_appliance.working_day.*",
-        "sites[0].properties.stebbs.profile_appliance.holiday.*",
-        "sites[0].properties.stebbs.profile_flow_hot_water.working_day.*",
-        "sites[0].properties.stebbs.profile_flow_hot_water.holiday.*"
-      ],
-      "mutations": {
-        "wrapped_null": "unattributed_rejection"
-      },
-      "category": "active_gap",
-      "active_condition": "Always triggered when {value: null} is supplied on a 24-hour or 144-step profile slot.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991"
-      ],
-      "rationale": "Passing {value: null} to a profile slot raises an uncaught TypeError in float() wrapped as 'suspected schema drift' without identifying the offending profile or slot."
     }
   ]
 }

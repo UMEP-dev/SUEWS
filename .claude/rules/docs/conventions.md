@@ -36,9 +36,11 @@ Untracked RST/Sphinx outputs rebuild during `make docs` (`make -C docs generate-
 refreshes `config-reference/` and `outputs/variables/`). Committed generated
 artefacts (`df_forcing.rst`, `csv-table/*.csv`, and generated figures) are not
 refreshed by `make generate-rst`; regenerate them explicitly when their source
-changes. The JSON Schema is not committed: nothing in the docs build or CI reads
-a committed copy, and tests assert on `generate_json_schema()` output, so
-a data-model change needs no schema regeneration step. [decision: software maintainer, 2026-12-01] To
+changes. The JSON Schema is not committed [decision: software maintainer, 2026-12-01]:
+nothing in the docs build, CI, scripts or source reads a committed copy
+[fact: git grep -n "tables/schema.json" -- docs .github scripts src Makefile returns no match],
+and tests assert on `generate_json_schema()` output, so a data-model change needs
+no schema regeneration step. To
 change generated content, change the generator or its source registry/`Input_Options.rst`,
 never the generated output. [fact: git grep -n "^generate-rst:" docs/Makefile]
 

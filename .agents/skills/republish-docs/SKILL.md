@@ -32,7 +32,9 @@ confirm the fix reached `rtd` (the anchor builds FROM `rtd`):
 gh run list --repo UMEP-dev/SUEWS --workflow docs-sync.yml --limit 1 \
   --json status,conclusion
 git fetch origin rtd
-git grep -c "<stale-label>" origin/rtd -- docs/source/   # want no output
+# stray-dev scan from release-docs-sanity.md, run against the rtd tree:
+git grep -nE 'schema 20[0-9]{2}\.[0-9]*\.dev|v20[0-9]{2}\.[0-9]*\.dev[0-9]' origin/rtd -- docs/source/ \
+  | grep -viE 'collapsing|development cycle|dev1\.\.|dev1.*dev14'   # want no output
 ```
 
 ### 3. Dispatch the anchor workflow

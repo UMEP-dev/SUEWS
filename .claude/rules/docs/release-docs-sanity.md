@@ -59,9 +59,10 @@ things derive from it:
 - **The exported JSON Schema.** No copy is committed (it was retired from
   `docs/source/inputs/tables/schema.json`) [decision: software maintainer, 2026-12-01];
   `suews schema export` derives its `title`, `version`, `$id`, and
-  `schema_version` from `CURRENT_SCHEMA_VERSION` on every run, so it cannot lag.
+  `schema_version` from `CURRENT_SCHEMA_VERSION` on every run, so it cannot lag
+  [fact: git grep -n 'version = version or CURRENT_SCHEMA_VERSION' src/supy/data_model/configuration/publisher.py].
   At release time, export it to a scratch path and confirm it carries the
-  released label:
+  released label [procedure: Principle 1]:
 
   ```bash
   suews schema export -o "${TMPDIR:-/tmp}/suews-schema.json"

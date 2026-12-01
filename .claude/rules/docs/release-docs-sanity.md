@@ -88,7 +88,8 @@ dev cycle** is correct and must be kept:
   versions -- unrelated to the schema.
 - The exported JSON Schema's description string also narrates the collapse
   ("Released schema for 2026.6.5 (collapsed from the 2026.5.dev1..dev14
-  cycle)") -- that is the generator's own output and is correct.
+  cycle)") -- that is the generator's own output and is correct
+  [fact: git grep -n "collapsed from" src/supy/data_model/configuration/version.py].
 
 Only fix a dev label that is presented as a **current, user-facing schema
 version** (a "since X" or the artefact's own `version`/`title`/`schema_version`

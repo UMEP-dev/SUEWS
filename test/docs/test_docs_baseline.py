@@ -6,8 +6,9 @@ mirror the baseline validation in the #2187 merge check so that an entry
 committed here is read the same way by that check. Two fields are owned by a
 maintainer and may be ``null`` while an entry awaits sign-off: ``sign_off`` and
 each finding's ``disposition``. An entry with either left ``null`` is a draft:
-the inventory records it as ``drafted-pending-sign-off`` and the #2187 check
-does not count it towards coverage.
+it lives under ``drafts/``, outside the path the #2187 check reads, and the
+inventory records it as ``drafted-pending-sign-off``. An entry directly under
+``dev-ref/docs-baseline/`` must be complete, exactly as the check requires.
 """
 
 import hashlib
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DOCS_ROOT = "docs/source"
 BASELINE_DIR = ROOT / "dev-ref/docs-baseline"
 INVENTORY = BASELINE_DIR / "inventory.json"
+DRAFTS_DIR = BASELINE_DIR / "drafts"
 
 _spec = importlib.util.spec_from_file_location(
     "doc_source", ROOT / "docs/source/_ext/doc_source.py"
@@ -87,6 +89,16 @@ def _hand_written_pages() -> list[str]:
     return pages
 
 
+def _committed_bytes(path: str) -> bytes | None:
+    """Return a file's bytes at HEAD, as the #2187 check reads them with git."""
+    result = subprocess.run(
+        ["git", "-C", str(ROOT), "show", f"HEAD:{path}"],
+        capture_output=True,
+        check=False,
+    )
+    return result.stdout if result.returncode == 0 else None
+
+
 def _include_closure(page: str) -> set[str]:
     """Return the page plus every file it draws text from, transitively.
 
@@ -101,10 +113,10 @@ def _include_closure(page: str) -> set[str]:
         if path in seen:
             continue
         seen.add(path)
-        file = ROOT / path
-        if not file.is_file() or not path.endswith((".rst", ".txt", ".inc")):
+        data = _committed_bytes(path)
+        if data is None or not path.endswith((".rst", ".txt", ".inc")):
             continue
-        text = file.read_text(encoding="utf-8", errors="replace")
+        text = data.decode("utf-8", "replace")
         for target in _INCLUDE.findall(text) + _FILE_OPTION.findall(text):
             root = (
                 DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
@@ -118,22 +130,32 @@ def _include_closure(page: str) -> set[str]:
 
 
 def _page_hash(page: str) -> str:
-    """Hash ``[[path, sha256], ...]`` over the include closure (record-format.md)."""
-    sources = sorted(
-        [path, hashlib.sha256((ROOT / path).read_bytes()).hexdigest()]
-        for path in _include_closure(page)
-        if (ROOT / path).is_file()
-    )
-    canonical = json.dumps(sources, ensure_ascii=True, separators=(",", ":"))
+    """Hash ``[[path, sha256], ...]`` over the committed source closure."""
+    sources = []
+    for path in _include_closure(page):
+        data = _committed_bytes(path)
+        if data is not None:
+            sources.append([path, hashlib.sha256(data).hexdigest()])
+    canonical = json.dumps(sorted(sources), ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 def _entry_files() -> list[Path]:
+    """Every entry, drafted or signed off."""
     return sorted(BASELINE_DIR.rglob("*.rst.json"))
 
 
+def _is_draft(entry_file: Path) -> bool:
+    return DRAFTS_DIR in entry_file.parents
+
+
 def _page_of(entry_file: Path) -> str:
-    return entry_file.relative_to(BASELINE_DIR).as_posix()[: -len(".json")]
+    root = DRAFTS_DIR if _is_draft(entry_file) else BASELINE_DIR
+    return entry_file.relative_to(root).as_posix()[: -len(".json")]
+
+
+def _entry_id(entry_file: Path) -> str:
+    return entry_file.relative_to(BASELINE_DIR).as_posix()
 
 
 def _is_str(value) -> bool:
@@ -283,12 +305,21 @@ def test_inventory_records_classification_and_state(inventory):
     assert sorted(ranks) == list(range(1, len(ranks) + 1)), "ranks must be 1..N"
 
 
+def _entry_path(item) -> Path:
+    root = (
+        DRAFTS_DIR
+        if item["baseline_state"] == "drafted-pending-sign-off"
+        else BASELINE_DIR
+    )
+    return root / f"{item['page']}.json"
+
+
 def test_entry_status_matches_classification(inventory):
     """A non-executable page records no steps; an executable one a run or a block."""
     for item in inventory["pages"]:
         if item["baseline_state"] == "pending-exercise-run":
             continue
-        status = _load(BASELINE_DIR / f"{item['page']}.json")["status"]
+        status = _load(_entry_path(item))["status"]
         if item["classification"] == "no-executable-steps":
             assert status == "no-executable-steps", item["page"]
         else:
@@ -296,39 +327,39 @@ def test_entry_status_matches_classification(inventory):
 
 
 def test_entry_files_match_the_inventory(inventory):
-    """An entry exists exactly for each page whose baseline is drafted or signed."""
-    with_entry = {
-        item["page"]
+    """Each drafted or signed-off page has exactly one entry, in the right place."""
+    expected = {
+        _entry_path(item)
         for item in inventory["pages"]
         if item["baseline_state"] != "pending-exercise-run"
     }
-    assert {_page_of(path) for path in _entry_files()} == with_entry
+    assert set(_entry_files()) == expected
 
 
-@pytest.mark.parametrize("entry_file", _entry_files(), ids=_page_of)
+@pytest.mark.parametrize("entry_file", _entry_files(), ids=_entry_id)
 def test_entry_is_schema_valid(entry_file):
     """Each entry parses without duplicate keys and follows the baseline schema."""
     assert _schema_errors(_load(entry_file), _page_of(entry_file)) == []
 
 
-@pytest.mark.parametrize("entry_file", _entry_files(), ids=_page_of)
+@pytest.mark.parametrize("entry_file", _entry_files(), ids=_entry_id)
+def test_only_drafts_leave_maintainer_fields_empty(entry_file):
+    """Unsigned entries stay under drafts/; entries the check reads are complete."""
+    entry = _load(entry_file)
+    pending = entry["sign_off"] is None or any(
+        finding["disposition"] is None for finding in entry["findings"]
+    )
+    assert pending == _is_draft(entry_file)
+
+
+@pytest.mark.parametrize("entry_file", _entry_files(), ids=_entry_id)
 def test_entry_page_hash_matches_current_sources(entry_file):
-    """The recorded hash still describes the page and its includes in this tree."""
+    """The recorded hash still describes the page and its sources at HEAD."""
     entry = _load(entry_file)
     assert entry["page_hash"] == _page_hash(_page_of(entry_file)), (
-        f"{_page_of(entry_file)} or one of its includes changed since the baseline "
+        f"{_page_of(entry_file)} or one of its sources changed since the baseline "
         f"was recorded at {entry['commit'][:12]}; refresh the entry"
     )
-
-
-def test_inventory_state_matches_entry_sign_off(inventory):
-    """A drafted entry carries no sign-off; a signed-off entry carries one."""
-    for item in inventory["pages"]:
-        if item["baseline_state"] == "pending-exercise-run":
-            continue
-        entry = _load(BASELINE_DIR / f"{item['page']}.json")
-        signed = entry["sign_off"] is not None
-        assert signed == (item["baseline_state"] == "signed-off"), item["page"]
 
 
 def test_schema_errors_reject_malformed_entries():

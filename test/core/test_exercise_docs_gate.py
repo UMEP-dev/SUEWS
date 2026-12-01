@@ -107,7 +107,7 @@ def git_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def _make_repo(tmp_path: Path, *, baselines: bool = True) -> Repo:
     repo = Repo(tmp_path / "repo")
-    repo.root.mkdir()
+    repo.root.mkdir(parents=True)
     repo.git("init", "-q", "-b", "master")
     repo.write("MAINTAINERS.md", (FIXTURES / "MAINTAINERS.md").read_text("utf-8"))
     repo.write(GUIDE, GUIDE_TEXT)
@@ -209,7 +209,9 @@ def _evaluate(repo: Repo, head: str, snapshot: dict):
 
 
 def _signed_report(repo: Repo, head: str, findings=None) -> dict:
-    return _report(repo, head, [_page_entry(repo, GUIDE, head, findings or [])])
+    """Report on the guide page; by default it carries its one baseline finding."""
+    findings = [KNOWN] if findings is None else findings
+    return _report(repo, head, [_page_entry(repo, GUIDE, head, findings)])
 
 
 # ---------------------------------------------------------------------------
@@ -352,6 +354,42 @@ def test_report_must_compare_against_existing_baseline(pr) -> None:
     assert any("does not compare against the baseline" in f for f in result.failures)
 
 
+def test_every_baseline_finding_must_be_accounted_for(pr) -> None:
+    """A recorded finding cannot silently drop out of the report."""
+    repo, head = pr
+    report = _signed_report(repo, head, findings=[])
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+    assert result_has(result, "['guide-F1'] are not accounted for")
+
+
+def test_untested_known_finding_counts_as_accounted_for(pr) -> None:
+    repo, head = pr
+    untested = {**KNOWN, "verification": "untested"}
+    report = _signed_report(repo, head, findings=[untested])
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+    assert result.passed, result.failures
+
+
+def test_baseline_changed_since_report_needs_fresh_report(git_env, tmp_path) -> None:
+    """A report read against an older baseline entry is stale once it changes."""
+    repo = _make_repo(tmp_path)
+    old_base = repo.base
+    repo.git("checkout", "-q", "master")
+    entry = json.loads((FIXTURES / "baseline" / f"{GUIDE}.json").read_text("utf-8"))
+    entry["findings"][0]["summary"] = "Reworded after triage."
+    repo.write(gate.baseline_path(GUIDE), json.dumps(entry))
+    new_base = repo.commit("update baseline on master")
+    repo.git("checkout", "-q", "pr")
+    repo.write(GUIDE, GUIDE_TEXT + "\nEdited.\n")
+    head = repo.commit("edit guide")
+    report = _signed_report(repo, head)
+    assert report["base_commit"] == old_base
+    result = gate.evaluate(
+        gate.Git(repo.root), new_base, head, _snapshot("signed_off", report)
+    )
+    assert result_has(result, "changed since the report read it")
+
+
 def test_baseline_must_be_read_on_the_base_branch(pr) -> None:
     """A baseline revision on the PR branch could carry forged known findings."""
     repo, head = pr
@@ -367,12 +405,61 @@ def test_baseline_must_be_read_on_the_base_branch(pr) -> None:
     report = _signed_report(repo, head, findings=[{**KNOWN, "baseline_id": "guide-F9"}])
     report["pages"][0]["baseline"]["revision"] = forged_rev
     result = _evaluate(repo, head, _snapshot("signed_off", report))
-    assert result_has(result, "is not on the base branch")
+    assert result_has(result, "must be the report's base_commit")
 
 
 # ---------------------------------------------------------------------------
 # Selection and report handling
 # ---------------------------------------------------------------------------
+
+
+INCLUDE = "docs/source/banner.txt"
+
+
+def _repo_with_include(tmp_path: Path) -> Repo:
+    repo = _make_repo(tmp_path)
+    repo.git("checkout", "-q", "master")
+    repo.write(INCLUDE, "Note: legacy page.\n")
+    repo.write(GUIDE, GUIDE_TEXT + "\n.. include:: /banner.txt\n")
+    repo.base = repo.commit("guide includes a banner")
+    repo.git("checkout", "-q", "-B", "pr")
+    return repo
+
+
+def test_include_only_change_selects_the_including_page(git_env, tmp_path) -> None:
+    repo = _repo_with_include(tmp_path)
+    repo.write(INCLUDE, "Note: this page is legacy.\n")
+    head = repo.commit("edit banner")
+    result = _evaluate(repo, head, _snapshot("no_report"))
+    assert result.changed == [GUIDE]
+    assert not result.passed
+
+
+def test_report_must_list_included_sources(git_env, tmp_path) -> None:
+    repo = _repo_with_include(tmp_path)
+    repo.write(INCLUDE, "Note: this page is legacy.\n")
+    head = repo.commit("edit banner")
+    omitted = _signed_report(repo, head)
+    page = _page_entry(repo, GUIDE, head, [KNOWN])
+    digest = hashlib.sha256(repo.show(head, INCLUDE)).hexdigest()
+    page["sources"] = sorted(
+        [*page["sources"], {"path": INCLUDE, "sha256": digest}],
+        key=lambda src: src["path"],
+    )
+    page["page_hash"] = gate.page_hash([
+        (s["path"], s["sha256"]) for s in page["sources"]
+    ])
+    keys = [[page["page_hash"], *MODEL_KEY], [page["page_hash"], "v13.5", "model-b"]]
+    page["cache_key"], page["independent_cache_keys"] = keys[0], keys
+    listed = _report(repo, head, [page])
+
+    missing = _evaluate(repo, head, _snapshot("signed_off", omitted))
+    complete = _evaluate(repo, head, _snapshot("signed_off", listed))
+
+    assert result_has(
+        missing, "report sources omit included files ['docs/source/banner.txt']"
+    )
+    assert complete.passed, complete.failures
 
 
 def test_relabelling_a_page_away_from_hand_written_does_not_dodge_the_gate(
@@ -443,6 +530,24 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
             "sources must be a non-empty",
         ),
         (False, lambda r: r["pages"][0].update(commit="HEAD"), "commit must be a full"),
+        (
+            False,
+            lambda r: r["pages"][0]["independent_cache_keys"].pop(),
+            "needs 2 independent compile keys",
+        ),
+        (
+            False,
+            lambda r: r["pages"][0].update(blockers=["service down"]),
+            "cannot be complete",
+        ),
+        (False, lambda r: r["pages"][0].update(evidence=[]), "evidence must point"),
+        (
+            False,
+            lambda r: r["pages"][0]["independent_cache_keys"][1].__setitem__(
+                0, "1" * 64
+            ),
+            "must start with the page_hash",
+        ),
     ],
 )
 def test_malformed_report_fails(pr, with_new: bool, mutate, message: str) -> None:
@@ -596,9 +701,11 @@ def _workflow() -> dict:
 def test_workflow_is_read_only_and_runs_on_label_events() -> None:
     wf = _workflow()
     triggers = wf[True] if True in wf else wf["on"]
-    assert set(triggers) == {"pull_request"}
+    # pull_request_target runs the base branch's copy of this workflow, so a
+    # pull request cannot edit the gate that judges it.
+    assert set(triggers) == {"pull_request_target"}
     assert {"labeled", "unlabeled", "synchronize"} <= set(
-        triggers["pull_request"]["types"]
+        triggers["pull_request_target"]["types"]
     )
     assert set(wf["permissions"].values()) == {"read"}
 

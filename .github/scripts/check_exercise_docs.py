@@ -260,6 +260,7 @@ _FINDING_KEYS = {
     "id", "summary", "classification", "verification", "evidence", "baseline_id",
 }  # fmt: skip
 _STATUSES = {"exercised", "no-executable-steps", "blocked"}
+MIN_INDEPENDENT_COMPILES = 2
 _VERDICTS = {"no-new-findings", "new-findings", "incomplete"}
 _BASELINE_KEYS = {
     "schema_version", "page", "commit", "page_hash", "cache_key", "status",
@@ -405,6 +406,8 @@ def _validate_page(page: dict, where: str) -> list[str]:
         )
     errors.extend(_validate_sources(page, where))
     errors.extend(_validate_cache_keys(page, where))
+    if not errors:
+        errors.extend(_validate_completion(page, where))
     errors.extend(_validate_baseline_ref(page["baseline"], where))
     errors.extend(_validate_findings(page["findings"], where, _check_report_finding))
     return errors
@@ -456,6 +459,48 @@ def _validate_cache_keys(page: dict, where: str) -> list[str]:
         page["status"] == "exercised" and key is None,
         errors,
         f"{where}: an exercised page needs a cache_key",
+    )
+    if errors or not isinstance(keys, list):
+        return errors
+    # Two independent blind compiles are the standing rule (SKILL.md, section 3);
+    # every compile key starts with the page hash it compiled.
+    _err_if(
+        page["status"] == "exercised"
+        and len({json.dumps(k) for k in keys}) < MIN_INDEPENDENT_COMPILES,
+        errors,
+        f"{where}: an exercised page needs {MIN_INDEPENDENT_COMPILES} independent "
+        "compile keys",
+    )
+    _err_if(
+        page["status"] != "exercised" and (key is not None or keys),
+        errors,
+        f"{where}: only an exercised page carries compile keys",
+    )
+    _err_if(
+        any(k[0] != page["page_hash"] for k in keys),
+        errors,
+        f"{where}: every compile key must start with the page_hash",
+    )
+    return errors
+
+
+def _validate_completion(page: dict, where: str) -> list[str]:
+    """``complete`` must agree with status, blockers and evidence."""
+    errors: list[str] = []
+    _err_if(
+        page["complete"] is True and (page["blockers"] or page["status"] == "blocked"),
+        errors,
+        f"{where}: a page with blockers or status 'blocked' cannot be complete",
+    )
+    _err_if(
+        page["status"] == "blocked" and not page["blockers"],
+        errors,
+        f"{where}: a blocked page must state its blockers",
+    )
+    _err_if(
+        not page["evidence"],
+        errors,
+        f"{where}: evidence must point to the retained run or factual-check record",
     )
     return errors
 
@@ -700,43 +745,102 @@ class Result:
         return not self.failures
 
 
-def select_pages(git: Git, merge_base: str, head: str) -> tuple[list[str], list[str]]:
-    """Return (changed hand-written pages at head, deleted hand-written pages)."""
+_INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
+
+
+def _label(git: Git, rev: str, path: str) -> str | None:
+    data = git.show(rev, path)
+    return doc_source(data.decode("utf-8", "replace")) if data is not None else None
+
+
+def include_closure(git: Git, rev: str, page: str) -> set[str]:
+    """Return the page plus every file it includes, transitively, at ``rev``.
+
+    Follows ``include`` and ``literalinclude`` directives; a leading ``/`` is
+    relative to ``docs/source`` (Sphinx's source root), otherwise to the
+    including file's directory.
+    """
+    seen: set[str] = set()
+    todo = [page]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        data = git.show(rev, path)
+        if data is None or not path.endswith((".rst", ".txt", ".inc")):
+            continue
+        for target in _INCLUDE.findall(data.decode("utf-8", "replace")):
+            root = (
+                DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
+            )
+            resolved = os.path.normpath(f"{root}/{target.lstrip('/')}").replace(
+                os.sep, "/"
+            )
+            if not resolved.startswith(".."):
+                todo.append(resolved)
+    return seen
+
+
+def hand_written_pages(git: Git, rev: str) -> list[str]:
+    """List the hand-written RST pages under ``docs/source`` at ``rev``."""
+    return [
+        p
+        for p in git.list_files(rev, DOCS_ROOT)
+        if p.endswith(".rst") and _label(git, rev, p) == "hand-written"
+    ]
+
+
+def select_pages(
+    git: Git, merge_base: str, head: str
+) -> tuple[list[str], list[str], dict[str, set[str]]]:
+    """Select the hand-written pages a pull request affects.
+
+    Returns (pages to report on, deleted hand-written pages, include closure of
+    each selected page at head). A page is selected when it changed directly
+    and is hand-written at the merge base or the head (a lost label is no
+    escape), or when a file it includes changed.
+    """
     changed: set[str] = set()
     removed: set[str] = set()
-
-    def label(rev: str, path: str) -> str | None:
-        data = git.show(rev, path)
-        return doc_source(data.decode("utf-8", "replace")) if data is not None else None
-
+    touched: set[str] = set()
     for status, old, new in git.diff_name_status(merge_base, head, DOCS_ROOT):
+        touched.update({old, new})
         if not old.endswith(".rst") and not new.endswith(".rst"):
             continue
-        base_hw = old.endswith(".rst") and label(merge_base, old) == "hand-written"
+        base_hw = (
+            old.endswith(".rst") and _label(git, merge_base, old) == "hand-written"
+        )
         if status == "D":
             if base_hw:
                 removed.add(old)
             continue
-        head_hw = new.endswith(".rst") and label(head, new) == "hand-written"
-        if head_hw or base_hw:
+        if base_hw or (
+            new.endswith(".rst") and _label(git, head, new) == "hand-written"
+        ):
             changed.add(new)
-        if status == "R" and base_hw and old != new:
-            removed.discard(old)
-    return sorted(changed), sorted(removed)
+    closures: dict[str, set[str]] = {}
+    if touched:
+        for page in hand_written_pages(git, head):
+            closure = include_closure(git, head, page)
+            closures[page] = closure
+            if closure & touched:
+                changed.add(page)
+        for page in hand_written_pages(git, merge_base):
+            if (
+                page not in closures
+                and git.show(head, page) is not None
+                and include_closure(git, merge_base, page) & touched
+            ):
+                changed.add(page)
+    for page in changed:
+        closures.setdefault(page, include_closure(git, head, page))
+    return sorted(changed), sorted(removed), closures
 
 
 def baseline_coverage(git: Git, base: str) -> tuple[int, list[str], list[str]]:
     """Return (hand-written page count, pages lacking entries, invalid entries)."""
-    pages = []
-    for path in git.list_files(base, DOCS_ROOT):
-        if not path.endswith(".rst"):
-            continue
-        data = git.show(base, path)
-        if (
-            data is not None
-            and doc_source(data.decode("utf-8", "replace")) == "hand-written"
-        ):
-            pages.append(path)
+    pages = hand_written_pages(git, base)
     missing, invalid = [], []
     for page in pages:
         data = git.show(base, baseline_path(page))
@@ -765,7 +869,7 @@ def evaluate(git: Git, base: str, head: str, snapshot: dict) -> Result:
     result.inventory, result.coverage_missing, result.coverage_invalid = (
         baseline_coverage(git, base)
     )
-    result.changed, result.removed = select_pages(git, merge_base, head)
+    result.changed, result.removed, closures = select_pages(git, merge_base, head)
     if not result.changed and not result.removed:
         result.notes.append("no hand-written page changed; nothing to check")
         return result
@@ -787,7 +891,7 @@ def evaluate(git: Git, base: str, head: str, snapshot: dict) -> Result:
             )
         else:
             result.verdict = report["verdict"]
-            _check_report_content(git, base, head, report, result)
+            _check_report_content(git, base, head, report, closures, result)
 
     # Condition 3: the sign-off label.
     _check_label(git, base, snapshot, comment, result)
@@ -795,7 +899,12 @@ def evaluate(git: Git, base: str, head: str, snapshot: dict) -> Result:
 
 
 def _check_report_content(
-    git: Git, base: str, head: str, report: dict, result: Result
+    git: Git,
+    base: str,
+    head: str,
+    report: dict,
+    closures: dict[str, set[str]],
+    result: Result,
 ) -> None:
     pages = {p["path"]: p for p in report["pages"]}
     removed = {p["path"] for p in report["removed_pages"]}
@@ -813,8 +922,14 @@ def _check_report_content(
         page = pages.get(path)
         if page is None:
             continue
+        listed = {s["path"] for s in page["sources"]}
+        unlisted = sorted(closures.get(path, {path}) - listed)
+        if unlisted:
+            result.failures.append(
+                f"{path}: report sources omit included files {unlisted}"
+            )
         _check_current(git, head, page, result)
-        _check_baseline(git, base, page, result)
+        _check_baseline(git, base, report["base_commit"], page, result)
 
 
 def _check_current(git: Git, head: str, page: dict, result: Result) -> None:
@@ -851,14 +966,22 @@ def _check_current(git: Git, head: str, page: dict, result: Result) -> None:
                 )
 
 
-def _check_baseline(git: Git, base: str, page: dict, result: Result) -> None:
-    """Known and resolved findings must name a real baseline finding."""
+def _check_baseline(
+    git: Git, base: str, report_base: str, page: dict, result: Result
+) -> None:
+    """Compare the report's baseline use with the entry trusted at the base.
+
+    The entry must have been read at the report's pinned base commit, which
+    lies on the base branch, and must be unchanged at the current base. Every
+    finding the entry records is accounted for as ``known`` or ``resolved``,
+    and every such finding cites an ID the entry records.
+    """
     path = page["path"]
     expected = baseline_path(path)
-    exists_at_base = git.show(base, expected) is not None
+    current = git.show(base, expected)
     ref = page["baseline"]
     if ref is None:
-        if exists_at_base:
+        if current is not None:
             result.failures.append(
                 f"{path}: report does not compare against the baseline entry {expected}"
             )
@@ -874,23 +997,22 @@ def _check_baseline(git: Git, base: str, page: dict, result: Result) -> None:
         )
         return
     revision = ref["revision"]
-    # The baseline is trusted only as it stood on the base branch: a revision
-    # that is not an ancestor of the base (for example a commit on the PR
-    # branch) could carry forged baseline findings.
-    if not git.is_ancestor(revision, base):
+    # Trust the baseline only as it stands on the base branch: a revision on the
+    # PR branch, or an older entry, could supply forged or retired findings.
+    if revision != report_base or not git.is_ancestor(revision, base):
         result.failures.append(
-            f"{path}: baseline revision {revision[:12]} is not on the base branch; "
-            "the report must read the baseline at the pull request's base"
+            f"{path}: baseline revision {revision[:12]} must be the report's "
+            "base_commit and lie on the base branch"
         )
         return
-    data = git.show(revision, expected)
-    if data is None:
+    if current is None or git.show(revision, expected) != current:
         result.failures.append(
-            f"{path}: baseline entry {expected} not found at {revision[:12]}"
+            f"{path}: baseline entry {expected} changed since the report read it; "
+            "a fresh report is needed"
         )
         return
     try:
-        entry = _load_json(data.decode("utf-8"))
+        entry = _load_json(current.decode("utf-8"))
     except ValueError as error:
         result.failures.append(f"{path}: baseline entry is not valid JSON: {error}")
         return
@@ -898,15 +1020,23 @@ def _check_baseline(git: Git, base: str, page: dict, result: Result) -> None:
     if errors:
         result.failures.extend(errors)
         return
-    known_ids = {f["id"] for f in entry["findings"]}
+    recorded = {f["id"] for f in entry["findings"]}
+    cited = set()
     for finding in page["findings"]:
         if finding["classification"] == "new":
             continue
-        if finding["baseline_id"] not in known_ids:
+        cited.add(finding["baseline_id"])
+        if finding["baseline_id"] not in recorded:
             result.failures.append(
                 f"{path}: finding {finding['id']} cites baseline id "
                 f"{finding['baseline_id']!r}, which {expected} does not record"
             )
+    missing = sorted(recorded - cited)
+    if missing:
+        result.failures.append(
+            f"{path}: baseline findings {missing} are not accounted for as known "
+            "or resolved"
+        )
 
 
 def _check_label(

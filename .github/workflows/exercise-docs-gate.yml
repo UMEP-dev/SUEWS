@@ -12,16 +12,21 @@ name: Exercise-docs gate
 # in its own pull request by setting EXERCISE_DOCS_GATE_ENFORCE to 'true'; making
 # the job a required status check is a separate branch-protection change.
 #
-# Trust boundary: the checker, MAINTAINERS.md and the baseline entries are read
-# from the pull request's base commit. The head commit is fetched as data only;
-# nothing from it is executed. The token is read-only.
+# Trust boundary: `pull_request_target` runs this workflow as it stands on the
+# base branch, so a pull request cannot edit the gate that judges it. The
+# checker, MAINTAINERS.md and the baseline entries are read from the base
+# commit; the head commit is fetched as data and read with `git show`, never
+# checked out or executed. The token is read-only and credentials are not
+# persisted.
 #
 # Re-evaluation: comments do not trigger this workflow. The maintainer applies
 # the label after reading the posted report, and that `labeled` event re-runs
-# the check; a later push or label change re-runs it too.
+# the check; a later push or label change re-runs it too. Editing or deleting
+# the report comment after a pass does not re-run it: re-evaluation at merge
+# time (merge_group) belongs to the switch-on change.
 
-on:
-  pull_request:
+on: # zizmor: ignore[dangerous-triggers] -- base-branch workflow, read-only token, head read as data only
+  pull_request_target:
     types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
 
 permissions:

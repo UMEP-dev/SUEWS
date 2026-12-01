@@ -117,18 +117,22 @@ const KNOWN_DEAD_KEYS: &[&str] = &[
     "sites[0].properties.stebbs.temperature_air_annual_mean",
 ];
 
-/// Shared `BuildingLayer` schema keys serialised on the non-owning SPARTACUS
-/// facet (`walls[i].roof_albedo_dir_mult_fact` is roof-only;
-/// `roofs[i].wall_specular_frac` is wall-only; see
-/// `src/supy/data_model/core/surface.py`). Perturbing any of these keys must
-/// leave every `RunConfig` slot strictly invariant.
-const NON_OWNING_FACET_KEYS: &[&str] = &[
-    "sites[0].properties.vertical_layers.roofs[0].wall_specular_frac",
-    "sites[0].properties.vertical_layers.roofs[1].wall_specular_frac",
-    "sites[0].properties.vertical_layers.roofs[2].wall_specular_frac",
-    "sites[0].properties.vertical_layers.walls[0].roof_albedo_dir_mult_fact",
-    "sites[0].properties.vertical_layers.walls[1].roof_albedo_dir_mult_fact",
-    "sites[0].properties.vertical_layers.walls[2].roof_albedo_dir_mult_fact",
+/// Former shared `BuildingLayer` cross-facet keys (`walls[i].roof_albedo_dir_mult_fact`
+/// and `roofs[i].wall_specular_frac`). Empty now that #2085 moved
+/// `roof_albedo_dir_mult_fact` onto `RoofLayer` only and `wall_specular_frac`
+/// onto `WallLayer` only; runtime invariance for legacy YAML inputs containing
+/// these cross-facet keys is exercised directly in check 7 below.
+const NON_OWNING_FACET_KEYS: &[&str] = &[];
+
+/// Scheme-gated YAML keys whose owning scheme is inactive across all six
+/// default Jacobian anchors (`irrigation.daywat.* == 0.0`, so
+/// `modelled_irrigation_active == false` and Rust exports neutral `0/0`).
+/// Active 1:1 wiring and strict DOY rejection when `daywat == 1.0` are
+/// verified explicitly in `precedence_fallbacks_and_spartacus_facet_isolation`
+/// and `nan_poison_completeness_across_all_six_anchors`.
+const INACTIVE_SCHEME_GATED_KEYS: &[&str] = &[
+    "sites[0].properties.irrigation.ie_start",
+    "sites[0].properties.irrigation.ie_end",
 ];
 
 /// Reviewed slots permitted to be perturbed by more than one distinct YAML key
@@ -198,6 +202,7 @@ struct SweepReport {
     nlayer: usize,
     ndepth: usize,
     nspec: usize,
+    stebbs_active: bool,
     batch_fallbacks: usize,
     base_non_finite: Vec<(String, f64)>,
     dead_keys: BTreeSet<String>,
@@ -1315,20 +1320,21 @@ fn probe_waterdist_simplex_group(
                         .into_iter()
                         .map(|(idx, bv, pv)| (layout.names[idx].clone(), bv, pv))
                         .collect();
-                    let isolated = if named_diffs.len() == 2 {
-                        let d0 = named_diffs[0].2 - named_diffs[0].1;
-                        let d1 = named_diffs[1].2 - named_diffs[1].1;
-                        if (d0 - signed_delta).abs() <= DELTA_TOL
-                            && (d1 + signed_delta).abs() <= DELTA_TOL
-                        {
-                            vec![named_diffs[0].clone()]
-                        } else if (d1 - signed_delta).abs() <= DELTA_TOL
-                            && (d0 + signed_delta).abs() <= DELTA_TOL
-                        {
-                            vec![named_diffs[1].clone()]
-                        } else {
-                            named_diffs
-                        }
+                    let pos_diffs: Vec<(String, f64, f64)> = named_diffs
+                        .iter()
+                        .filter(|(_, bv, pv)| ((pv - bv) - signed_delta).abs() <= DELTA_TOL)
+                        .cloned()
+                        .collect();
+                    let neg_diffs: Vec<(String, f64, f64)> = named_diffs
+                        .iter()
+                        .filter(|(_, bv, pv)| ((pv - bv) + signed_delta).abs() <= DELTA_TOL)
+                        .cloned()
+                        .collect();
+                    let isolated = if !pos_diffs.is_empty()
+                        && pos_diffs.len() == neg_diffs.len()
+                        && pos_diffs.len() + neg_diffs.len() == named_diffs.len()
+                    {
+                        pos_diffs
                     } else {
                         named_diffs
                     };
@@ -1342,11 +1348,16 @@ fn probe_waterdist_simplex_group(
         .collect()
 }
 
-fn build_probe_jobs<'a>(leaves: &'a [NumericLeaf]) -> Vec<ProbeJob<'a>> {
+fn build_probe_jobs<'a>(
+    leaves: &'a [NumericLeaf],
+    inactive_scheme_keys: &BTreeSet<String>,
+) -> Vec<ProbeJob<'a>> {
     let known_dead: BTreeSet<&str> = KNOWN_DEAD_KEYS
         .iter()
         .chain(NON_OWNING_FACET_KEYS.iter())
+        .chain(INACTIVE_SCHEME_GATED_KEYS.iter())
         .copied()
+        .chain(inactive_scheme_keys.iter().map(String::as_str))
         .collect();
     let known_non_unit: BTreeSet<&str> = KNOWN_NON_UNIT_DELTAS.iter().map(|(k, _)| *k).collect();
 
@@ -1354,12 +1365,19 @@ fn build_probe_jobs<'a>(leaves: &'a [NumericLeaf]) -> Vec<ProbeJob<'a>> {
     let mut dead_floats: Vec<&NumericLeaf> = Vec::new();
     let mut profile_groups: BTreeMap<&str, Vec<&NumericLeaf>> = BTreeMap::new();
     let mut waterdist_groups: BTreeMap<&str, Vec<&NumericLeaf>> = BTreeMap::new();
+    let mut sfr_groups: BTreeMap<&str, Vec<&NumericLeaf>> = BTreeMap::new();
     let mut scalar_floats: Vec<&NumericLeaf> = Vec::new();
 
     for leaf in leaves {
         if let Some((surf_prefix, _)) = leaf.display.rsplit_once(".waterdist.") {
             waterdist_groups.entry(surf_prefix).or_default().push(leaf);
             continue;
+        }
+        if leaf.display.ends_with(".sfr") {
+            if let Some((site_prefix, _)) = leaf.display.split_once(".properties.land_cover.") {
+                sfr_groups.entry(site_prefix).or_default().push(leaf);
+                continue;
+            }
         }
         let is_known_dead = known_dead.contains(leaf.display.as_str());
         if is_known_dead && !leaf.is_int {
@@ -1370,7 +1388,6 @@ fn build_probe_jobs<'a>(leaves: &'a [NumericLeaf]) -> Vec<ProbeJob<'a>> {
             || is_known_dead
             || known_non_unit.contains(leaf.display.as_str())
             || leaf.display.contains(".vertical_layers.building_frac[")
-            || leaf.display.ends_with(".sfr")
             || leaf.display.ends_with(".reduction_factor_shading")
             || leaf.display.ends_with(".fraction_convective_heating");
         if force_single {
@@ -1383,6 +1400,9 @@ fn build_probe_jobs<'a>(leaves: &'a [NumericLeaf]) -> Vec<ProbeJob<'a>> {
     }
 
     for (_, group_leaves) in waterdist_groups {
+        jobs.push(ProbeJob::WaterdistSimplex(group_leaves));
+    }
+    for (_, group_leaves) in sfr_groups {
         jobs.push(ProbeJob::WaterdistSimplex(group_leaves));
     }
 
@@ -1442,7 +1462,14 @@ fn run_jacobian_sweep(orig_root: &Value, expected_opts: Option<ExpectedOptions>)
     let leaves_tested = leaves.len();
     let wrapped_array_leaves_tested = leaves.iter().filter(|l| l.in_wrapped_array).count();
     let profile_leaves_tested = leaves.iter().filter(|l| l.in_long_profile).count();
-    let jobs = build_probe_jobs(&leaves);
+    let stebbs_active = base_rc.config.stebbs_method != 0;
+    let (_, inactive_stebbs_keys) = build_expected_receivers(
+        base_rc.nlayer as usize,
+        base_rc.ndepth as usize,
+        base_rc.site.spartacus_layer.nspec,
+        stebbs_active,
+    );
+    let jobs = build_probe_jobs(&leaves, &inactive_stebbs_keys);
 
     let job_results: Vec<(Vec<LeafOutcome>, usize)> = jobs
         .par_iter()
@@ -1523,6 +1550,7 @@ fn run_jacobian_sweep(orig_root: &Value, expected_opts: Option<ExpectedOptions>)
         nlayer: base_rc.nlayer as usize,
         ndepth: base_rc.ndepth as usize,
         nspec: base_rc.site.spartacus_layer.nspec,
+        stebbs_active,
         batch_fallbacks,
         base_non_finite,
         dead_keys,
@@ -1538,21 +1566,40 @@ fn run_jacobian_sweep(orig_root: &Value, expected_opts: Option<ExpectedOptions>)
 /// resolved anchor YAML (`validate_sweep_report` merges
 /// `build_expected_clobbered_receivers` into this map so 100% of live keys,
 /// including pinned `#2085` displaced owners, are verified by exact slot set).
+///
+/// Also returns the set of STEBBS/building-archetype keys that are gated
+/// inactive (`!stebbs_active`, i.e. `STEBBSmethod == 0`, `#2363`) so check 1a
+/// verifies every one of them leaves `RunConfig` strictly invariant while
+/// active STEBBS anchors (`stebbs_active == true`) verify 100% 1:1 wiring.
 fn build_expected_receivers(
     nlayer: usize,
     ndepth: usize,
     nspec: usize,
-) -> BTreeMap<String, BTreeSet<String>> {
-    struct ReceiverBuilder(BTreeMap<String, BTreeSet<String>>);
+    stebbs_active: bool,
+) -> (BTreeMap<String, BTreeSet<String>>, BTreeSet<String>) {
+    struct ReceiverBuilder {
+        live: BTreeMap<String, BTreeSet<String>>,
+        inactive_stebbs: BTreeSet<String>,
+    }
     impl ReceiverBuilder {
         fn expect_many(&mut self, yaml_key: String, slots: &[String]) {
-            self.0.insert(yaml_key, slots.iter().cloned().collect());
+            self.live.insert(yaml_key, slots.iter().cloned().collect());
         }
         fn expect_one(&mut self, yaml_key: String, slot: String) {
-            self.0.insert(yaml_key, BTreeSet::from([slot]));
+            self.live.insert(yaml_key, BTreeSet::from([slot]));
+        }
+        fn expect_stebbs_one(&mut self, stebbs_active: bool, yaml_key: String, slot: String) {
+            if stebbs_active {
+                self.expect_one(yaml_key, slot);
+            } else {
+                self.inactive_stebbs.insert(yaml_key);
+            }
         }
     }
-    let mut b = ReceiverBuilder(BTreeMap::new());
+    let mut b = ReceiverBuilder {
+        live: BTreeMap::new(),
+        inactive_stebbs: BTreeSet::new(),
+    };
 
     // 1. Model-level, grid, site scalars, and LUMPS.
     b.expect_one(
@@ -1636,11 +1683,13 @@ fn build_expected_receivers(
     }
 
     // 4. Irrigation scalars, daywat/daywatper, and all 96 24-hour profile slots.
+    //    `ie_start` / `ie_end` are gated on `modelled_irrigation_active`
+    //    (inactive on all six default anchors with `daywat.* == 0.0`) and
+    //    verified live when `daywat.monday == 1.0` in
+    //    `precedence_fallbacks_and_spartacus_facet_isolation`.
     for field in [
         "h_maintain",
         "faut",
-        "ie_start",
-        "ie_end",
         "internalwateruse_h",
     ] {
         b.expect_one(
@@ -1952,12 +2001,14 @@ fn build_expected_receivers(
             "hot_water_heating_efficiency",
         ),
     ] {
-        b.expect_one(
+        b.expect_stebbs_one(
+            stebbs_active,
             format!("sites[0].properties.stebbs.{yaml_field}"),
             format!("site.stebbs.{codec_field}"),
         );
     }
-    b.expect_one(
+    b.expect_stebbs_one(
+        stebbs_active,
         "sites[0].properties.stebbs.power_density_lighting".into(),
         "site.building_archtype.lightingpowerdensity".into(),
     );
@@ -1999,25 +2050,38 @@ fn build_expected_receivers(
             "state.stebbs_state.external_wall_dhw_vessel_temperature".into(),
         ],
     );
-    b.expect_many(
-        "sites[0].properties.stebbs.setpoint_temperature_heating_water".into(),
-        &[
-            "site.stebbs.hot_water_heating_setpoint_temperature".into(),
-            "state.stebbs_state.water_tank_temperature".into(),
-            "state.stebbs_state.internal_wall_water_tank_temperature".into(),
-            "state.stebbs_state.external_wall_water_tank_temperature".into(),
-        ],
-    );
+    if stebbs_active {
+        b.expect_many(
+            "sites[0].properties.stebbs.setpoint_temperature_heating_water".into(),
+            &[
+                "site.stebbs.hot_water_heating_setpoint_temperature".into(),
+                "state.stebbs_state.water_tank_temperature".into(),
+                "state.stebbs_state.internal_wall_water_tank_temperature".into(),
+                "state.stebbs_state.external_wall_water_tank_temperature".into(),
+            ],
+        );
+    } else {
+        b.expect_many(
+            "sites[0].properties.stebbs.setpoint_temperature_heating_water".into(),
+            &[
+                "state.stebbs_state.water_tank_temperature".into(),
+                "state.stebbs_state.internal_wall_water_tank_temperature".into(),
+                "state.stebbs_state.external_wall_water_tank_temperature".into(),
+            ],
+        );
+    }
     for (yaml_day, day_num) in [("working_day", 1_usize), ("holiday", 2_usize)] {
         for step in 1..=144_usize {
-            b.expect_one(
+            b.expect_stebbs_one(
+                stebbs_active,
                 format!("sites[0].properties.stebbs.profile_flow_hot_water.{yaml_day}.{step}"),
                 format!(
                     "site.stebbs.hot_water_flow_profile.{:03}.{day_num}",
                     step - 1
                 ),
             );
-            b.expect_one(
+            b.expect_stebbs_one(
+                stebbs_active,
                 format!("sites[0].properties.stebbs.profile_appliance.{yaml_day}.{step}"),
                 format!(
                     "site.building_archtype.applianceprofile.{:03}.{day_num}",
@@ -2105,7 +2169,8 @@ fn build_expected_receivers(
         ("age_19_64", "age_19_64"),
         ("age_65plus", "age_65plus"),
     ] {
-        b.expect_one(
+        b.expect_stebbs_one(
+            stebbs_active,
             format!("sites[0].properties.building_archetype.{yaml_field}"),
             format!("site.building_archtype.{codec_field}"),
         );
@@ -2123,7 +2188,8 @@ fn build_expected_receivers(
     ] {
         for (yaml_day, day_num) in [("working_day", 1_usize), ("holiday", 2_usize)] {
             for step in 1..=144_usize {
-                b.expect_one(
+                b.expect_stebbs_one(
+                    stebbs_active,
                     format!("sites[0].properties.building_archetype.{yaml_prof}.{yaml_day}.{step}"),
                     format!(
                         "site.building_archtype.{codec_prof}.{:03}.{day_num}",
@@ -2257,6 +2323,8 @@ fn build_expected_receivers(
                 ("lai.lai_min", format!("{site_lc}.lai.laimin")),
                 ("lai.lai_max", format!("{site_lc}.lai.laimax")),
                 ("lai.lai_type", format!("{site_lc}.lai.laitype")),
+                ("lai.gdd_base", format!("{site_lc}.lai.gdd_base")),
+                ("lai.sdd_base", format!("{site_lc}.lai.sdd_base")),
                 (
                     "lai.lai_power.growth_lai",
                     format!("{site_lc}.lai.laipower_1"),
@@ -2611,7 +2679,7 @@ fn build_expected_receivers(
         );
     }
 
-    b.0
+    (b.live, b.inactive_stebbs)
 }
 
 /// Expand exact `#2085` displaced SPARTACUS layer pins `(owner, layer_1based)`
@@ -2655,13 +2723,15 @@ fn validate_sweep_report(
 ) -> Result<ValidationSummary, Vec<String>> {
     let mut violations = Vec::new();
 
-    // The six resolved anchors retain at least 2823 leaves after removing the
-    // 14 forbidden radiation-memory inputs (formerly 2854) and the remaining 17
-    // forbidden continuation-state leaves (formerly 2840). Keep every remaining
-    // leaf in the sweep; no dead-key or profile allowance is relaxed.
-    if report.leaves_tested < 2823 {
+    // The six resolved anchors retain at least 2817 leaves after removing the
+    // 14 forbidden radiation-memory inputs (formerly 2854), the remaining 17
+    // forbidden continuation-state leaves (formerly 2840), and the 6 cross-facet
+    // optical keys split off BuildingLayer under #2085 (formerly 2823). Keep
+    // every remaining leaf in the sweep; no dead-key or profile allowance is
+    // relaxed.
+    if report.leaves_tested < 2817 {
         violations.push(format!(
-            "{fixture_label}: expected >= 2823 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
+            "{fixture_label}: expected >= 2817 perturbed leaves (unthinned profiles + wrapped arrays), got {}",
             report.leaves_tested
         ));
     }
@@ -2726,13 +2796,21 @@ fn validate_sweep_report(
         ));
     }
 
-    // 1a. Non-owning SPARTACUS facet invariance: shared BuildingLayer schema
-    //     keys emitted on the non-owning facet must leave every RunConfig slot
-    //     strictly invariant (zero moved slots).
+    // 1a. Non-owning SPARTACUS facet & inactive scheme-gated invariance:
+    //     keys outside the active owning facet/scheme must leave every
+    //     RunConfig slot strictly invariant (zero moved slots).
+    let (mut expected, inactive_stebbs_keys) = build_expected_receivers(
+        report.nlayer,
+        report.ndepth,
+        report.nspec,
+        report.stebbs_active,
+    );
     let non_owning_keys: BTreeSet<String> = allowlist
         .non_owning_facet_keys
         .iter()
+        .chain(INACTIVE_SCHEME_GATED_KEYS.iter())
         .map(|s| (*s).to_string())
+        .chain(inactive_stebbs_keys)
         .collect();
     let mut non_owning_violations = Vec::new();
     for key in &non_owning_keys {
@@ -2850,7 +2928,6 @@ fn validate_sweep_report(
     // 3. Complete named receiver-identity and unaffected-neighbour verification
     //    across 100% of live YAML keys (including pinned displaced owners so
     //    layer swaps, missing bands, or extra bleed fail immediately).
-    let mut expected = build_expected_receivers(report.nlayer, report.ndepth, report.nspec);
     for (owner, slots) in expected_clobbers {
         let prev = expected.insert(owner.clone(), slots);
         assert!(
@@ -3779,11 +3856,10 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
     );
     let base_no_roof0_flat = flatten_run_config_map(&base_no_roof0_rc);
     let mut pert_wall0_mult = no_roof0_mult;
-    let mut wall0_mult_path = wall0_parent.to_vec();
-    wall0_mult_path.push(Step::Key("roof_albedo_dir_mult_fact".into()));
-    assert!(set_scalar_or_ref_value(
+    assert!(set_or_insert_mapping_key(
         &mut pert_wall0_mult,
-        &wall0_mult_path,
+        &wall0_parent,
+        "roof_albedo_dir_mult_fact",
         serde_yaml::to_value(0.77_f64).unwrap(),
     ));
     let pert_wall0_mult_flat = flatten_run_config_map(
@@ -3799,17 +3875,16 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
     // 7b: Remove walls[0].wall_specular_frac -> active SPARTACUS rejects even
     //     with roofs[0].wall_specular_frac set (BR-03), and inactive SPARTACUS
     //     leaves roofs[0].wall_specular_frac strictly invariant.
-    let mut roof0_spec_path = roof0_parent.to_vec();
-    roof0_spec_path.push(Step::Key("wall_specular_frac".into()));
     let mut active_no_wall0_spec = orig_stebbs.clone();
     assert!(remove_mapping_key(
         &mut active_no_wall0_spec,
         &wall0_parent,
         "wall_specular_frac",
     ));
-    assert!(set_scalar_or_ref_value(
+    assert!(set_or_insert_mapping_key(
         &mut active_no_wall0_spec,
-        &roof0_spec_path,
+        &roof0_parent,
+        "wall_specular_frac",
         serde_yaml::to_value(0.63_f64).unwrap(),
     ));
     let active_err = load_run_config_from_value(&mut active_no_wall0_spec)
@@ -3831,9 +3906,10 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
             .expect("load inactive SPARTACUS without wall0 specular"),
     );
     let mut pert_roof0_spec = no_wall0_spec;
-    assert!(set_scalar_or_ref_value(
+    assert!(set_or_insert_mapping_key(
         &mut pert_roof0_spec,
-        &roof0_spec_path,
+        &roof0_parent,
+        "wall_specular_frac",
         serde_yaml::to_value(0.63_f64).unwrap(),
     ));
     let pert_roof0_spec_flat = flatten_run_config_map(
@@ -3867,9 +3943,10 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
         &roof0_mult_path,
         serde_yaml::to_value(exp_roof_mult).unwrap(),
     ));
-    assert!(set_scalar_or_ref_value(
+    assert!(set_or_insert_mapping_key(
         &mut pert_both,
-        &wall0_mult_path,
+        &wall0_parent,
+        "roof_albedo_dir_mult_fact",
         serde_yaml::to_value(0.91_f64).unwrap(),
     ));
     assert!(set_scalar_or_ref_value(
@@ -3877,9 +3954,10 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
         &wall0_spec_path,
         serde_yaml::to_value(exp_wall_spec).unwrap(),
     ));
-    assert!(set_scalar_or_ref_value(
+    assert!(set_or_insert_mapping_key(
         &mut pert_both,
-        &roof0_spec_path,
+        &roof0_parent,
+        "wall_specular_frac",
         serde_yaml::to_value(0.73_f64).unwrap(),
     ));
     let pert_both_flat = flatten_run_config_map(
@@ -3920,7 +3998,20 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
             "site.anthroemis.enddls",
         ),
     ];
-    let mut base_sample_mut = orig_sample.clone();
+    let mut active_irr_sample = orig_sample.clone();
+    assert!(set_scalar_or_ref_value(
+        &mut active_irr_sample,
+        &[
+            Step::Key("sites".into()),
+            Step::Idx(0),
+            Step::Key("properties".into()),
+            Step::Key("irrigation".into()),
+            Step::Key("daywat".into()),
+            Step::Key("monday".into()),
+        ],
+        serde_yaml::to_value(1.0_f64).unwrap(),
+    ));
+    let mut base_sample_mut = active_irr_sample.clone();
     let base_flat = flatten_run_config_map(
         &load_run_config_from_value(&mut base_sample_mut).expect("load sample"),
     );
@@ -3933,7 +4024,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
         full_path.extend(rel_path.iter().map(|s| Step::Key((*s).to_string())));
         let base_val = base_flat[*slot_name];
         let step: i64 = if base_val >= 366.0 { -1 } else { 1 };
-        let mut pert_root = orig_sample.clone();
+        let mut pert_root = active_irr_sample.clone();
         assert!(set_scalar_or_ref_value(
             &mut pert_root,
             &full_path,
@@ -3954,7 +4045,7 @@ fn precedence_fallbacks_and_spartacus_facet_isolation() {
             Value::Number(0_i64.into()),
             Value::Number(367_i64.into()),
         ] {
-            let mut bad_root = orig_sample.clone();
+            let mut bad_root = active_irr_sample.clone();
             assert!(set_scalar_or_ref_value(
                 &mut bad_root,
                 &full_path,
@@ -4254,8 +4345,6 @@ fn nan_poison_completeness_across_all_six_anchors() {
             strict_jobs.push((anchor_idx, format!("sites[0].properties.{field}")));
         }
         for field in [
-            "irrigation.ie_start",
-            "irrigation.ie_end",
             "anthropogenic_emissions.startdls",
             "anthropogenic_emissions.enddls",
         ] {
@@ -4679,7 +4768,7 @@ fn make_clean_synthetic_report() -> SweepReport {
     let nlayer = 3;
     let ndepth = 5;
     let nspec = 1;
-    let mut key_targets = build_expected_receivers(nlayer, ndepth, nspec);
+    let (mut key_targets, _) = build_expected_receivers(nlayer, ndepth, nspec, true);
     let mut slot_owners: BTreeMap<String, Vec<String>> = BTreeMap::new();
 
     for (key, slots) in &key_targets {
@@ -4706,6 +4795,7 @@ fn make_clean_synthetic_report() -> SweepReport {
     let dead_keys: BTreeSet<String> = KNOWN_DEAD_KEYS
         .iter()
         .chain(NON_OWNING_FACET_KEYS.iter())
+        .chain(INACTIVE_SCHEME_GATED_KEYS.iter())
         .map(|s| (*s).to_string())
         .collect();
     let non_unit_deltas: BTreeMap<(String, String), String> = KNOWN_NON_UNIT_DELTAS
@@ -4726,6 +4816,7 @@ fn make_clean_synthetic_report() -> SweepReport {
         nlayer,
         ndepth,
         nspec,
+        stebbs_active: true,
         batch_fallbacks: 0,
         base_non_finite: Vec::new(),
         dead_keys,
@@ -4810,8 +4901,7 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     // 4b. Negative control: reintroducing the #2085 cross-facet clobber
     //     (`walls[1].roof_albedo_dir_mult_fact` taking ownership of
     //     `roof_albedo_dir_mult_fact_01_02` from `roofs[1]`) MUST fail
-    //     non-owning facet invariance, cross-facet ownership, and
-    //     named-receiver verification.
+    //     cross-facet ownership and named-receiver verification.
     let mut reintroduced_clobber = clean.clone();
     let r1 = "sites[0].properties.vertical_layers.roofs[1].roof_albedo_dir_mult_fact".to_string();
     let w1 = "sites[0].properties.vertical_layers.walls[1].roof_albedo_dir_mult_fact".to_string();
@@ -4834,12 +4924,9 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     .expect_err("reintroducing #2085 cross-facet clobber must fail immediately");
     assert!(
         err.iter()
-            .any(|m| m.contains("non-owning SPARTACUS facet invariance") && m.contains(&w1))
-            && err
-                .iter()
-                .any(|m| m.contains("unexpected cross-facet SPARTACUS"))
+            .any(|m| m.contains("unexpected cross-facet SPARTACUS"))
             && err.iter().any(|m| m.contains("named receiver-identity")),
-        "reintroduced clobber must fail invariance, cross-facet, and receiver checks, got: {err:#?}"
+        "reintroduced clobber must fail cross-facet and receiver checks, got: {err:#?}"
     );
 
     // 4c. Negative control: wrong `nspec != 1` (e.g. legacy `nspec = 4`
@@ -5155,15 +5242,16 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     // 9. Live equivalence self-test: two-pass 2D batched probing produces
     //    exact identical target sets to 1-leaf-at-a-time probing across
     //    scalars, wrapped-array elements, 24-hour holiday/working profile
-    //    slots, and 144-step profile slots.
-    let sample_root = strip_inert_yaml_raw(
-        &serde_yaml::from_str::<Value>(SAMPLE_YAML).expect("sample YAML must parse"),
+    //    slots, and 144-step STEBBS profile slots (using `STEBBS_YAML` where
+    //    STEBBS is active).
+    let stebbs_root = strip_inert_yaml_raw(
+        &serde_yaml::from_str::<Value>(STEBBS_YAML).expect("stebbs YAML must parse"),
     );
-    let mut base_mut = sample_root.clone();
-    let base_rc = load_run_config_from_value(&mut base_mut).expect("load sample");
+    let mut base_mut = stebbs_root.clone();
+    let base_rc = load_run_config_from_value(&mut base_mut).expect("load stebbs");
     let layout = flatten_run_config_layout(&base_rc);
     let base_map = flatten_run_config_map(&base_rc);
-    let all_leaves = collect_anchor_leaves(&sample_root);
+    let all_leaves = collect_anchor_leaves(&stebbs_root);
     let subset: Vec<&NumericLeaf> = all_leaves
         .iter()
         .filter(|l| {
@@ -5188,14 +5276,14 @@ fn jacobian_negative_controls_and_batch_equivalence() {
     );
 
     let (batched_outcomes, fell_back) =
-        probe_float_batch(&sample_root, &layout, &base_map, &subset);
+        probe_float_batch(&stebbs_root, &layout, &base_map, &subset);
     assert!(
         !fell_back,
         "clean live equivalence slice must decode without fallback"
     );
     let single_outcomes: Vec<LeafOutcome> = subset
         .par_iter()
-        .map(|leaf| probe_single_leaf(&sample_root, &layout, &base_map, leaf))
+        .map(|leaf| probe_single_leaf(&stebbs_root, &layout, &base_map, leaf))
         .collect();
 
     for ((b_key, b_res), (s_key, s_res)) in batched_outcomes.into_iter().zip(single_outcomes) {
@@ -5223,7 +5311,7 @@ fn jacobian_negative_controls_and_batch_equivalence() {
         .find(|l| l.display == "sites[0].properties.lumps.raincover")
         .expect("raincover leaf present");
     let (mixed_outcomes, mixed_fell_back) =
-        probe_dead_batch(&sample_root, &layout, &base_map, &[dead_leaf, live_leaf]);
+        probe_dead_batch(&stebbs_root, &layout, &base_map, &[dead_leaf, live_leaf]);
     assert!(
         mixed_fell_back,
         "dead batch containing a wired leaf must fall back to 1-at-a-time"

@@ -17,13 +17,14 @@ from pathlib import Path
 import re
 import sys
 
+import click
 from click.testing import CliRunner
 import pytest
 import yaml
 
 from supy.cmd.suews_cli import cli as suews_cli_root
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-API", "C-ERROR")]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-API", "C-ERROR")]
 
 
 # ---------------------------------------------------------------------------
@@ -439,6 +440,108 @@ def test_schema_migrate_batch_exits_nonzero_when_any_file_fails(
         assert "good.yml" not in result.output
 
 
+def test_schema_migrate_warns_once_for_older_target_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CLI surfaces the older-target warning once on stderr without raw UserWarning spam."""
+    from supy.cmd import schema_cli
+    from supy.cmd.suews_cli import cli
+    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+
+    # ARRANGE
+    monkeypatch.setattr(
+        schema_cli, "validate_file_against_schema", lambda *a, **kw: (True, [])
+    )
+    first = tmp_path / "site_a.yml"
+    second = tmp_path / "site_b.yml"
+    for path in (first, second):
+        path.write_text("name: test\nschema_version: '2026.6.dev17'\n", encoding="utf-8")
+
+    # ACT: multi-file migration to an older historical schema
+    result = CliRunner().invoke(
+        cli,
+        [
+            "schema",
+            "migrate",
+            "--target-version",
+            "2026.6.dev18",
+            str(first),
+            str(second),
+        ],
+    )
+
+    # ASSERT: warning appears once cleanly on stderr (no double-spam or raw traceback)
+    assert result.exit_code == 0, result.output
+    err = _stderr_or_output(result)
+    assert err.count("older than the current installed schema") == 1
+    assert "Warning:" in err
+    assert "2026.6.dev18" in err
+    assert CURRENT_SCHEMA_VERSION in err
+    assert "UserWarning:" not in result.output
+
+    # ACT: --dry-run also surfaces the older-target warning cleanly once
+    dry_result = CliRunner().invoke(
+        cli,
+        [
+            "schema",
+            "migrate",
+            "--dry-run",
+            "--target-version",
+            "2026.6.dev18",
+            str(first),
+        ],
+    )
+    assert dry_result.exit_code == 0, dry_result.output
+    dry_err = _stderr_or_output(dry_result)
+    assert dry_err.count("older than the current installed schema") == 1
+    assert "UserWarning:" not in dry_result.output
+
+    # ACT: --quiet suppresses non-error warning output without leaking raw UserWarning
+    quiet_result = CliRunner().invoke(
+        cli,
+        [
+            "schema",
+            "--quiet",
+            "migrate",
+            "--dry-run",
+            "--target-version",
+            "2026.6.dev18",
+            str(first),
+        ],
+    )
+    assert quiet_result.exit_code == 0, quiet_result.output
+    assert not quiet_result.output
+
+
+@pytest.mark.parametrize("pass_current", [False, True])
+def test_schema_migrate_no_older_target_warning_for_default_or_current(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pass_current: bool
+) -> None:
+    """Omitting --target-version or passing CURRENT_SCHEMA_VERSION emits no historical warning."""
+    from supy.cmd import schema_cli
+    from supy.cmd.suews_cli import cli
+    from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
+
+    # ARRANGE
+    monkeypatch.setattr(
+        schema_cli, "validate_file_against_schema", lambda *a, **kw: (True, [])
+    )
+    config = tmp_path / "site.yml"
+    config.write_text("name: test\nschema_version: '2026.6.dev18'\n", encoding="utf-8")
+    args = ["schema", "migrate"]
+    if pass_current:
+        args.extend(["--target-version", CURRENT_SCHEMA_VERSION])
+    args.append(str(config))
+
+    # ACT
+    result = CliRunner().invoke(cli, args)
+
+    # ASSERT
+    assert result.exit_code == 0, result.output
+    assert "older than the current installed schema" not in result.output
+    assert "UserWarning:" not in result.output
+
+
 # ---------------------------------------------------------------------------
 # Back-compat aliases
 # ---------------------------------------------------------------------------
@@ -819,7 +922,7 @@ def test_schema_envelope_cli_displays_waterdistribution_rules() -> None:
     envelope_res = runner.invoke(suews_cli_root, ["schema", "--format", "json"])
 
     assert envelope_res.exit_code == 0, envelope_res.output
-    envelope = json.loads(envelope_res.output)
+    envelope = json.loads(envelope_res.stdout)
     assert envelope["status"] == "success"
     _assert_waterdist_schema_rules(envelope["data"])
 
@@ -834,13 +937,13 @@ def test_inspect_cli_waterdist_rules(tmp_path: Path) -> None:
             suews_cli_root, ["inspect", "--format", "json", str(ok_path)]
         )
         assert inspect_ok.exit_code == 0, inspect_ok.output
-        assert json.loads(inspect_ok.output)["status"] == "success"
+        assert json.loads(inspect_ok.stdout)["status"] == "success"
 
     inspect_bad = runner.invoke(
         suews_cli_root, ["inspect", "--format", "json", str(path_nonzero)]
     )
     assert inspect_bad.exit_code != 0, inspect_bad.output
-    bad_env = json.loads(inspect_bad.output)
+    bad_env = json.loads(inspect_bad.stdout)
     assert bad_env["status"] == "error"
     assert any("to_soilstore" in str(err) for err in bad_env["errors"]), bad_env
 
@@ -865,7 +968,7 @@ def test_validate_cli_waterdist_rules(tmp_path: Path) -> None:
         ],
     )
     assert val_res.exit_code == 1, val_res.output
-    val_env = json.loads(val_res.output)
+    val_env = json.loads(val_res.stdout)
     assert val_env["status"] == "error"
     files_by_name = {
         Path(entry["file"]).name: entry for entry in val_env["data"]["files"]
@@ -876,3 +979,89 @@ def test_validate_cli_waterdist_rules(tmp_path: Path) -> None:
     assert any(
         "to_soilstore" in str(err.get("message", "")) for err in val_env["errors"]
     ), val_env["errors"]
+
+
+# ---------------------------------------------------------------------------
+# CLI documentation & show_default contracts (gh#2165)
+# ---------------------------------------------------------------------------
+
+
+def _walk_click_tree(command, path: tuple[str, ...] = ()):
+    """Yield ``(path, command)`` for every registered Click command and group."""
+    yield path, command
+    if isinstance(command, click.Group):
+        with click.Context(command) as ctx:
+            for name in command.list_commands(ctx):
+                sub = command.get_command(ctx, name)
+                if sub is not None:
+                    yield from _walk_click_tree(sub, (*path, name))
+
+
+def test_registered_command_names_match_click_name() -> None:
+    """Every registered command exposes its CLI name so sphinx-click renders true headings."""
+    assert suews_cli_root.name == "suews"
+    mismatches = [
+        (path, cmd.name)
+        for path, cmd in _walk_click_tree(suews_cli_root)
+        if path and cmd.name != path[-1]
+    ]
+    assert not mismatches, f"Command .name differs from registered CLI name: {mismatches}"
+
+
+def test_cli_options_use_show_default_instead_of_handwritten_default_prose() -> None:
+    """Non-flag options with defaults enable Click show_default and avoid '(default: ...)' prose."""
+    unset = getattr(click.core, "UNSET", None)
+    handwritten_default = re.compile(r"\(\s*default\s*:", re.IGNORECASE)
+    missing_show_default: list[str] = []
+    duplicated_prose: list[str] = []
+
+    for path, cmd in _walk_click_tree(suews_cli_root):
+        cmd_label = " ".join(("suews", *path))
+        cmd_show_default = bool((cmd.context_settings or {}).get("show_default"))
+        for param in cmd.params:
+            if not isinstance(param, click.Option) or param.hidden:
+                continue
+            help_text = param.help or ""
+            if handwritten_default.search(help_text):
+                duplicated_prose.append(f"{cmd_label} {param.opts[0]}: {help_text!r}")
+            has_default = param.default is not None and param.default is not unset
+            if not param.is_flag and has_default:
+                effective_show = (
+                    param.show_default
+                    if param.show_default is not None
+                    else cmd_show_default
+                )
+                if not effective_show:
+                    missing_show_default.append(
+                        f"{cmd_label} {param.opts[0]} (default={param.default!r})"
+                    )
+
+    assert not duplicated_prose, f"Hand-written default prose in help=: {duplicated_prose}"
+    assert not missing_show_default, (
+        f"Options with defaults missing show_default: {missing_show_default}"
+    )
+
+
+def test_validate_help_renders_click_defaults_from_code() -> None:
+    """``suews validate --help`` renders defaults via Click ``show_default``."""
+    runner = CliRunner()
+    result = runner.invoke(suews_cli_root, ["validate", "--help"], terminal_width=240)
+    assert result.exit_code == 0, result.output
+    assert "(default: on)" not in result.output
+    for expected in (
+        "[default: ABC]",
+        "[default: public]",
+        "[default: table]",
+        "[default: on]",
+        "[default: suggest]",
+    ):
+        assert expected in result.output, result.output
+
+
+def test_command_line_rst_uses_sphinx_click() -> None:
+    """``docs/source/api/command-line.rst`` generates CLI reference via ``sphinx_click.ext``."""
+    text = _read_repo_file("docs/source/api/command-line.rst")
+    assert text.startswith(":doc-source: hand-written\n")
+    assert ".. click:: supy.cmd.suews_cli:cli" in text
+    assert ":prog: suews" in text
+    assert ":nested: full" in text

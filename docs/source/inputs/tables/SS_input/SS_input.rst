@@ -4,11 +4,13 @@
 SUEWS-SPARTACUS (SS) input files
 --------------------------------
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 
 
 To run SUEWS-SS the SS specific files that need to be modified are:
 
-- `RunControl.nml`
+- :ref:`RunControl.nml <RunControl>`
 
 - `SUEWS_SPARTACUS.nml`
 
@@ -16,9 +18,9 @@ Non-SS specific SUEWS input file parameters also need to have appropriate values
 For example, LAI, albedos and emissivities are used by SUEWS-SS as explained in `more_SS_details`.
 
 
-RunControl.nml
-~~~~~~~~~~~~~~~
-See `NetRadiationMethod` (sensible values are 1001, 1002 or 1003) in `RunControl.nml` parameter.
+RunControl.nml settings
+~~~~~~~~~~~~~~~~~~~~~~~
+See `NetRadiationMethod` (sensible values are 1001, 1002 or 1003) in :ref:`RunControl.nml <RunControl>`.
 
 
 SUEWS_SPARTACUS.nml

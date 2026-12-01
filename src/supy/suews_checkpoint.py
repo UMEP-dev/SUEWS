@@ -11,9 +11,14 @@ from typing import Any, Mapping
 
 import pandas as pd
 
-from ._version_scm import __version__
+try:
+    from ._version_scm import __version__
+except ModuleNotFoundError:
+    __version__ = "0+unknown"
 
-CURRENT_CHECKPOINT_SCHEMA_VERSION = 2
+CURRENT_CHECKPOINT_SCHEMA_VERSION = 4
+LEGACY_PRE_CLOCK_CHECKPOINT_SCHEMA_VERSION = 3
+LEGACY_DAILYSTATE_CHECKPOINT_SCHEMA_VERSION = 2
 LEGACY_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_STEBBS_STATE_SCHEMA_VERSION = 3
 
@@ -267,7 +272,30 @@ class SUEWSCheckpoint:
         if self.checkpoint_schema_version == LEGACY_CHECKPOINT_SCHEMA_VERSION:
             raise ValueError(
                 "Checkpoint schema version 1 has no elapsed timer metadata. "
-                "Rerun the preceding segment with checkpoint schema version 2 "
+                "Rerun the preceding segment with checkpoint schema version "
+                f"{CURRENT_CHECKPOINT_SCHEMA_VERSION} before continuing."
+            )
+        if (
+            self.checkpoint_schema_version
+            == LEGACY_DAILYSTATE_CHECKPOINT_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                "Checkpoint schema version 2 used the legacy [D 00:00, D 23:55] "
+                "DailyState accumulation window and cannot resume cleanly across "
+                "the right-closed (D 00:00, D+1 00:00] boundary. Rerun the "
+                "preceding segment with checkpoint schema version "
+                f"{CURRENT_CHECKPOINT_SCHEMA_VERSION} before continuing."
+            )
+        if (
+            self.checkpoint_schema_version
+            == LEGACY_PRE_CLOCK_CHECKPOINT_SCHEMA_VERSION
+        ):
+            raise ValueError(
+                "Checkpoint schema version 3 carries timer fields that DyOHM no "
+                "longer uses; version "
+                f"{CURRENT_CHECKPOINT_SCHEMA_VERSION} derives day boundaries from "
+                "the elapsed timer (gh#2333). Rerun the preceding segment with "
+                f"checkpoint schema version {CURRENT_CHECKPOINT_SCHEMA_VERSION} "
                 "before continuing."
             )
         if self.checkpoint_schema_version != CURRENT_CHECKPOINT_SCHEMA_VERSION:
@@ -305,3 +333,63 @@ class SUEWSCheckpoint:
                     "required 'dims' metadata for STEBBS buildings(:); regenerate "
                     "the checkpoint with the current version."
                 )
+
+
+def validate_checkpoint_continuity(
+    checkpoint: SUEWSCheckpoint,
+    first_timestamp: Any,
+    tstep: int,
+    *,
+    check_continuity: bool = True,
+) -> None:
+    """Require continuation forcing to start one timestep after *checkpoint*.
+
+    Forcing timestamps mark the end of each interval, so the first selected
+    forcing row of a continuation must sit exactly one model timestep after
+    ``checkpoint.last_timestamp``. Overlaps, gaps, timezone-awareness
+    mismatches, and missing ``last_timestamp`` metadata raise ``ValueError``.
+    Shared by :meth:`SUEWSSimulation._validate_continuation_forcing` and
+    file-based runtime readiness checks so both enforce the exact same rule.
+    """
+    if not check_continuity:
+        return
+
+    if checkpoint.last_timestamp is None:
+        raise ValueError(
+            "Checkpoint has no last_timestamp metadata, so the continuation "
+            "forcing cannot be checked for continuity. Use a checkpoint "
+            "produced by SUEWSSimulation.run() or save(), or pass "
+            "check_continuity=False to from_checkpoint()/continue_from() "
+            "to skip the check."
+        )
+
+    last = pd.Timestamp(checkpoint.last_timestamp)
+    first = pd.Timestamp(first_timestamp)
+    if (last.tzinfo is None) != (first.tzinfo is None):
+        raise ValueError(
+            f"Checkpoint last_timestamp {last} and continuation forcing "
+            f"start {first} differ in timezone awareness; supply forcing "
+            "on the same clock as the checkpointed run."
+        )
+
+    expected = last + pd.Timedelta(seconds=int(tstep))
+    if first == expected:
+        return
+    remedy = (
+        f"Expected the first forcing timestamp to be {expected} "
+        f"(checkpoint last_timestamp {last} + tstep {int(tstep)} s)."
+    )
+    if first <= last:
+        raise ValueError(
+            f"Continuation forcing starts at {first}, which overlaps the "
+            f"checkpointed period ending at {last}. {remedy} Call reset() "
+            "to run from the initial state again, or pass "
+            "check_continuity=False to from_checkpoint()/continue_from() "
+            "to deliberately re-run a period from the checkpointed state."
+        )
+    raise ValueError(
+        f"Continuation forcing starts at {first}, leaving a gap after the "
+        f"checkpointed period ending at {last}. {remedy} Supply forcing "
+        f"that starts at {expected}, or pass check_continuity=False to "
+        "from_checkpoint()/continue_from() to skip the check."
+    )

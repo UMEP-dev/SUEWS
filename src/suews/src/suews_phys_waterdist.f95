@@ -1,5 +1,6 @@
 ! Main module following naming standard: matches filename
 MODULE module_phys_waterdist
+   USE, INTRINSIC :: ieee_arithmetic, ONLY: ieee_is_finite
    USE module_ctrl_const_allocate, ONLY: nsurf, &
                             PavSurf, BldgSurf, &
                             ConifSurf, DecidSurf, GrassSurf, &
@@ -45,11 +46,19 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(out) :: drain_is !Drainage of surface type "is" [mm]
       TYPE(SUEWS_STATE), INTENT(INOUT), OPTIONAL :: modState
 
+      ! Always initialise INTENT(OUT) before branching so unset/unsupported
+      ! selectors (e.g. DrainEq == 0 on a wet zero-area surface) never leave
+      ! drain_is undefined prior to the bounds check below.
+      drain_is = 0.0D0
+
       !If surface is dry, no drainage occurs
       IF (state_is < 0.000000001) THEN
-         drain_is = 0.0
-      ELSE
-         IF (INT(DrainEq) == 1) THEN !Falk and Niemczynowicz (1978): Drainage equation for paved, buildings and irrigated grass
+         drain_is = 0.0D0
+      ELSEIF (ieee_is_finite(DrainEq)) THEN
+         IF (DrainEq < 1.0D0 .OR. DrainEq >= 4.0D0) THEN
+            ! Unset (0) or unsupported drainage selector: no drainage occurs.
+            drain_is = 0.0D0
+         ELSEIF (INT(DrainEq) == 1) THEN !Falk and Niemczynowicz (1978): Drainage equation for paved, buildings and irrigated grass
 
             IF (state_is < StorCap) THEN
                drain_is = 0 !No drainage if state_id is less than storage capacity
@@ -64,6 +73,8 @@ CONTAINS
          ELSEIF (INT(DrainEq) == 3) THEN !Falk and Niemczynowicz (1978)
             drain_is = (DrainCoef1*(state_is**DrainCoef2))/nsh_real
 
+         ELSE
+            drain_is = 0.0D0
          END IF
 
          ! Check value obtained is physically reasonable
@@ -89,9 +100,9 @@ CONTAINS
       is, sfr_surf, PipeCapacity, RunoffToWater, pin, & ! input:
       WU_surf, &
       drain_surf, AddWater, addImpervious, nsh_real, state_in, frac_water2runoff, &
-      PervFraction, addVeg, SoilStoreCap, addWaterBody, FlowChange, StateLimit, &
+      addVeg, SoilStoreCap, addWaterBody, FlowChange, StateLimit, &
       runoffAGimpervious, runoffAGveg, runoffPipes, ev, soilstore, & ! inout:
-      surplusWaterBody, SurplusEvap, runoffWaterBody, & ! inout:
+      surplusWaterBody, ev_shortfall_imperv, runoffWaterBody, & ! inout:
       runoff, state_out, & !output:
       modState) !optional: for thread-safe error logging
       !------------------------------------------------------------------------------
@@ -153,13 +164,12 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval
       REAL(KIND(1D0)), INTENT(in) :: addImpervious !Water from impervious surfaces of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: nsh_real !nsh cast as a real for use in calculations
-      REAL(KIND(1D0)), INTENT(in) :: PervFraction ! sum of surface cover fractions for impervious surfaces
       REAL(KIND(1D0)), INTENT(in) :: addVeg !Water from vegetated surfaces of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: addWaterBody !Water from water surface of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: FlowChange !Difference between the input and output flow in the water body
 
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: soilstore !Soil moisture of each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(inout) :: SurplusEvap !Surplus for evaporation in 5 min timestep
+      REAL(KIND(1D0)), DIMENSION(2), INTENT(inout) :: ev_shortfall_imperv !Evaporation shortfall that impervious surfaces could not supply [mm]
 
       REAL(KIND(1D0)), DIMENSION(nsurf) :: chang !Change in state_id [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: runoff !Runoff from each surface type [mm]
@@ -179,15 +189,16 @@ CONTAINS
 
       REAL(KIND(1D0)) :: p_mm !Inputs to surface water balance
 
-      !Extra evaporation [mm] from impervious surfaces which cannot happen due to lack of water
-      REAL(KIND(1D0)) :: EvPart
+      !Evaporation demand [mm] transferred from paved and building surfaces per unit receiving land-pervious area
+      REAL(KIND(1D0)) :: ev_from_imperv
+      REAL(KIND(1D0)) :: land_perv_fraction !Sum of land-pervious surface cover fractions (ConifSurf:BSoilSurf) [-]
       REAL(KIND(1D0)), PARAMETER :: NotUsed = -55.5
 
       !Threshold for intense precipitation [mm hr-1]
       REAL(KIND(1D0)), PARAMETER :: IPThreshold_mmhr = 10 ! NB:this should be an input and can be specified. SG 25 Apr 2018
 
-      !Initialise extra evaporation to zero
-      EvPart = 0
+      !Initialise transferred evaporation demand to zero
+      ev_from_imperv = 0.0D0
 
       !Initialise runoff to zero
       runoff(is) = 0
@@ -233,9 +244,9 @@ CONTAINS
          ! Check state_id is within physical limits between zero (dry) and max. storage capacity
          IF (state_out(is) < 0.0) THEN ! Cannot have a negative surface state_id
             ! If there is not sufficient water on the surface, then don't allow this evaporation to happen
-            ! Allow evaporation only until surface is dry (state_id(is)=0); additional evaporation -> evaporation surplus
-            SurplusEvap(is) = ABS(state_out(is)) !Surplus evaporation is that which tries to evaporate non-existent water
-            ev = ev - SurplusEvap(is) !Limit evaporation according to water availability
+            ! Allow evaporation only until surface is dry (state_id(is)=0); unmet demand -> impervious shortfall
+            ev_shortfall_imperv(is) = ABS(state_out(is)) !Evaporation shortfall that paved/building surface could not supply
+            ev = ev - ev_shortfall_imperv(is) !Limit evaporation according to water availability
             state_out(is) = 0.0 !Now surface is dry
             ! elseif (state_id(is)>StoreDrainPrm(6,is)) then   !!This should perhaps be StateLimit(is)
             !    !! If state_id exceeds the storage capacity, then the excess goes to surface flooding
@@ -258,15 +269,17 @@ CONTAINS
 
       CASE (ConifSurf:BSoilSurf)
          !==== For Conif, Decid, Grass, BSoil surfaces ==================
-         ! Transfer evaporation surplus from impervious surfaces to pervious surfaces
-         EvPart = MERGE( &
-                  DOT_PRODUCT(SurplusEvap(PavSurf:BldgSurf), sfr_surf(PavSurf:BldgSurf)/PervFraction), &
-                  0D0, &
-                  PervFraction /= 0)
-         ! EvPart needs be distributed to each pervious surface weighted by sfr_surf(is)
-         ! EvPart = EvPart*sfr_surf(is)/PervFraction
-         ! Add surplus evaporation to ev for pervious surfaces
-         ev = ev + EvPart
+         ! Transfer evaporation shortfall from impervious surfaces to land-pervious surfaces
+         ! (ConifSurf:BSoilSurf only; open water does not receive ev_from_imperv, gh#1951).
+         land_perv_fraction = SUM(sfr_surf(ConifSurf:BSoilSurf))
+         IF (land_perv_fraction > 0.0D0) THEN
+            ev_from_imperv = DOT_PRODUCT(ev_shortfall_imperv(PavSurf:BldgSurf), &
+                                         sfr_surf(PavSurf:BldgSurf))/land_perv_fraction
+         ELSE
+            ev_from_imperv = 0.0D0
+         END IF
+         ! Add transferred evaporation demand to ev for this land-pervious surface
+         ev = ev + ev_from_imperv
 
          ! ---- Add water from neighbouring grids (RG2G) ----
          ! Add to Grass and BSoil only, as water cannot flow onto trees
@@ -400,7 +413,6 @@ CONTAINS
       PipeCapacity, RunoffToWater, &
       addImpervious, addVeg, addWaterBody, FlowChange, &
       SoilStoreCap_surf, StateLimit_surf, &
-      PervFraction, &
       sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
       ev_surf_in, state_surf_in, soilstore_surf_in, &
       runoffAGimpervious_grid, runoffAGveg_grid, runoffPipes_grid, runoffWaterBody_grid, & ! inout
@@ -430,7 +442,6 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval
       REAL(KIND(1D0)), INTENT(in) :: addImpervious !Water from impervious surfaces of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: nsh_real !nsh cast as a real for use in calculations
-      REAL(KIND(1D0)), INTENT(in) :: PervFraction ! sum of surface cover fractions for impervious surfaces
       REAL(KIND(1D0)), INTENT(in) :: addVeg !Water from vegetated surfaces of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: addWaterBody !Water from water surface of other grids [mm] for whole surface area
       REAL(KIND(1D0)), INTENT(in) :: FlowChange !Difference between the input and output flow in the water body
@@ -447,7 +458,7 @@ CONTAINS
 
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: runoff_surf !Runoff from each surface type [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: soilstore !Soil moisture of each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(2) :: SurplusEvap !Surplus for evaporation in 5 min timestep
+      REAL(KIND(1D0)), DIMENSION(2) :: ev_shortfall_imperv !Evaporation shortfall that impervious surfaces could not supply [mm]
 
       ! =============================
       ! TS 01 Apr 2022:
@@ -459,8 +470,6 @@ CONTAINS
 
       REAL(KIND(1D0)), DIMENSION(nsurf) :: ev_surf !Evaporation
 
-      !Extra evaporation [mm] from impervious surfaces which cannot happen due to lack of water
-      ! REAL(KIND(1D0)) :: EvPart
       REAL(KIND(1D0)), PARAMETER :: NotUsed = -55.5
 
       !Threshold for intense precipitation [mm hr-1]
@@ -469,7 +478,7 @@ CONTAINS
       ev_surf = ev_surf_in
       soilstore = soilstore_surf_in
 
-      SurplusEvap = 0
+      ev_shortfall_imperv = 0.0D0
       surplusWaterBody = 0
 
       runoff_surf = 0
@@ -483,9 +492,9 @@ CONTAINS
                is, sfr_surf, PipeCapacity, RunoffToWater, pin, & ! input:
                WU_surf, &
                drain_surf, AddWater_surf, addImpervious, nsh_real, state_surf_in, frac_water2runoff_surf, &
-               PervFraction, addVeg, SoilStoreCap_surf, addWaterBody, FlowChange, StateLimit_surf, &
+               addVeg, SoilStoreCap_surf, addWaterBody, FlowChange, StateLimit_surf, &
                runoffAGimpervious_grid, runoffAGveg_grid, runoffPipes_grid, ev_surf(is), soilstore, & ! inout:
-               surplusWaterBody, SurplusEvap, runoffWaterBody_grid, & ! inout:
+               surplusWaterBody, ev_shortfall_imperv, runoffWaterBody_grid, & ! inout:
                runoff_surf, state_surf_out) !output:
          END IF
 
@@ -807,17 +816,17 @@ CONTAINS
 
 
    SUBROUTINE SUEWS_update_SoilMoist( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_TIMER, SUEWS_CONFIG, SUEWS_FORCING, &
+      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, LC_DECTR_PRM, &
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
                                HYDRO_STATE, SUEWS_STATE
 
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -1206,7 +1215,7 @@ CONTAINS
 
    !===================================================================================
    SUBROUTINE SUEWS_cal_WaterUse( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
       ! anthroEmisState, hydroState) ! INout:
       ! Conversion of water use (irrigation)
@@ -1227,16 +1236,17 @@ CONTAINS
       !        - Add functionality for water on paved surfaces (street cleaning, fountains)
       !------------------------------------------------------------------------------
 
-      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_TIMER, SUEWS_CONFIG, SUEWS_FORCING, &
+      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, LC_DECTR_PRM, &
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
                                IRRIGATION_PRM, anthroEmis_STATE, &
                                HYDRO_STATE, SUEWS_STATE
       USE module_util_time, ONLY: cal_profile_hour, cal_weekday_index
+      USE module_ctrl_input_profile, ONLY: get_Prof_SpecTime_sum
       USE module_ctrl_const_physconst, ONLY: sec_per_hour
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -1267,8 +1277,6 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: NAN = -999.
       REAL(KIND(1D0)) :: OverUse
       REAL(KIND(1D0)) :: rain_cum_daily ! accumulated daily rainfall
-
-      ! REAL(KIND(1D0)) :: get_Prof_SpecTime_sum
 
       REAL(KIND(1D0)) :: WUProfA_tstep ! automatic water use profile value at tstep
       REAL(KIND(1D0)) :: WUProfM_tstep ! mannual water use profile value at tstep
@@ -1304,12 +1312,11 @@ CONTAINS
                wu_surf => hydroState%wu_surf, &
                wu_int => hydroState%wu_int, &
                wu_ext => hydroState%wu_ext, &
-               it => timer%it_st, &
-               nsh_real => timer%nsh_real, &
-               DayofWeek_id => timer%DayofWeek_id_st, &
-               NSH => timer%NSH, &
-               DLS => timer%DLS, &
-               imin => timer%imin_st &
+               it => clock%it_st, &
+               nsh_real => clock%nsh_real, &
+               NSH => clock%NSH, &
+               DLS => clock%DLS, &
+               imin => clock%imin_st &
                )
 
                ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
@@ -1375,10 +1382,11 @@ CONTAINS
                ! If water use is modelled, calculate at timestep of model resolution [mm]
                ELSEIF (WaterUseMethod == 0) THEN !If water use is modelled
 
-                  ! Profile-hour (daylight saving) and weekday/weekend index
-                  ! (GH#1559: centralised in module_util_time)
+                  ! Profile-hour (daylight saving) and delivery-day weekday/weekend index
+                  ! (GH#1559, GH#2381, GH#2333: derived once per step in SUEWS_cal_clock
+                  ! so the closing 00:00 interval uses the same delivery day as WUDay_id).
                   ih = cal_profile_hour(it, DLS)
-                  iu = cal_weekday_index(DayofWeek_id(1))
+                  iu = cal_weekday_index(clock%deliv_dow_st)
 
                   WUDay_A_id = 0
                   WUDay_A_id(ConifSurf) = WUDay_id(2)
@@ -1439,39 +1447,5 @@ CONTAINS
          END ASSOCIATE
       END ASSOCIATE
    END SUBROUTINE SUEWS_cal_WaterUse
-   !===================================================================================
-
-   ! TODO: this is a temporary workaround for the fact that the compiler does not support function-calling within associate
-   FUNCTION get_Prof_SpecTime_sum(Hour, Min, Sec, Prof_24h, dt) RESULT(Prof_CurrTime)
-      USE module_ctrl_const_physconst, ONLY: sec_per_hour
-      IMPLICIT NONE
-
-      INTEGER :: i, j !Used to count over hours and sub-hourly timesteps
-      INTEGER, INTENT(IN) :: Hour, Min, Sec, dt
-      INTEGER :: total_sec
-      REAL(KIND(1D0)), DIMENSION(0:23), INTENT(IN) :: Prof_24h
-      REAL(KIND(1D0)), DIMENSION(0:23) :: Prof_24h_sum
-      REAL(KIND(1D0)) :: deltaProf !Change in hourly profiles per model timestep
-      REAL(KIND(1D0)) :: Prof_CurrTime
-
-      total_sec = Min*60 + Sec
-
-      Prof_24h_sum = MERGE(Prof_24h/(SUM(Prof_24h)), 0.D0, SUM(Prof_24h) /= 0) ! prevent zero-division
-
-      i = hour
-      j = i + 1
-      IF (j == 24) j = 0
-
-      deltaProf = (Prof_24h_sum(j) - Prof_24h_sum(i))/sec_per_hour
-      Prof_CurrTime = Prof_24h_sum(hour) + deltaProf*total_sec
-      Prof_CurrTime = Prof_CurrTime*dt/sec_per_hour
-
-   END FUNCTION get_Prof_SpecTime_sum
 
 END MODULE module_phys_waterdist
-
-! Backward compatibility alias (deprecated - will be removed in future version)
-! TODO: Remove in version 2026.1.0 (deprecated since 2025.10.0)
-MODULE WaterDist_module
-   USE module_phys_waterdist
-END MODULE WaterDist_module

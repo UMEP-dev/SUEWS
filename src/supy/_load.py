@@ -17,6 +17,7 @@ from packaging import version
 
 from ._env import logger_supy, trv_supy_module, ISSUES_URL
 from ._misc import infer_freq_offset, path_insensitive
+from .constants import C2K, SEC_PER_DAY
 from .data_model.forcing import FORCING_REGISTRY
 
 # choose different second representation to accommodate different pandas versions
@@ -1943,6 +1944,13 @@ dict_RunControl_default = {
 }
 
 
+# Pre-#864 RunControl.nml parameter names mapped to their canonical spellings.
+LEGACY_RUNCONTROL_KEY_ALIASES: tuple[tuple[str, str], ...] = (
+    ("diagmethod", "rslmethod"),
+    ("localclimatemethod", "rsllevel"),
+)
+
+
 # load RunControl variables
 def load_SUEWS_dict_ModConfig(path_runcontrol, dict_default=dict_RunControl_default):
     # load RunControl variables
@@ -1951,6 +1959,14 @@ def load_SUEWS_dict_ModConfig(path_runcontrol, dict_default=dict_RunControl_defa
         load_SUEWS_nml_simple(path_runcontrol).loc[:, "runcontrol"].to_dict()
     )
     dict_RunControl.update(dict_RunControl_x)
+
+    # Normalise pre-#864 RunControl aliases while preserving canonical precedence
+    # (check dict_RunControl_x so an explicit legacy key overrides dict_default).
+    for legacy_key, canonical_key in LEGACY_RUNCONTROL_KEY_ALIASES:
+        if legacy_key in dict_RunControl_x:
+            if canonical_key not in dict_RunControl_x:
+                dict_RunControl[canonical_key] = dict_RunControl_x[legacy_key]
+            dict_RunControl.pop(legacy_key, None)
 
     # load SPARTACUS-specific variables: do them here as they are globally set
     path_spartacus = (
@@ -2419,8 +2435,8 @@ def add_state_init_df(df_init):
         ("wuday_id", 9, 0.0),
         ("dt_since_start", 0, 0.0),
         ("tstep_prev", 0, "tstep"),
-        ("tair24hr", int(24 * 3600 / df_init["tstep"].values[0, 0]), 273.15),
-        ("tair_av", 0, 273.15),
+        ("tair24hr", int(SEC_PER_DAY / df_init["tstep"].values[0, 0]), C2K),
+        ("tair_av", 0, C2K),
         ("qn_surfs", 7, 0.0),
         ("dqndt_surf", 7, 0.0),
     ]

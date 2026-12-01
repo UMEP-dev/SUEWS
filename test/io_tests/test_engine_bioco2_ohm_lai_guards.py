@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import subprocess
 
+import pandas as pd
+from pyarrow import ipc
 import pytest
 import yaml
 
@@ -244,7 +246,7 @@ def test_data_model_emits_required_bioco2_ohm_lai_defaults(tmp_path: Path):
         (
             2,
             1,
-            0,
+            1,
             ("evetr", "lai", "base_temperature"),
             "properties.land_cover.evetr.lai.base_temperature",
         ),
@@ -427,6 +429,69 @@ def test_engine_accepts_omitted_inactive_fields_across_daily_update(tmp_path: Pa
         f"omitted inactive fields failed ({result.returncode}): {result.stderr}"
     )
     assert (tmp_path / "suews_output.arrow").is_file()
+
+    # Observed LAI leaves the four degree-day fields unread and emissions=2
+    # the CO2-only parameters (#2363): omitting the former and nulling the
+    # latter runs with output identical to the run that keeps them.
+    def drop_degree_days_null_co2(doc: dict):
+        props = doc["sites"][0]["properties"]
+        for surface in ("evetr", "dectr", "grass"):
+            for key in _LAI_DEGREE_DAY_KEYS:
+                props["land_cover"][surface]["lai"].pop(key, None)
+        for key in _CO2_ONLY_KEYS:
+            props["anthropogenic_emissions"]["co2"][key] = None
+
+    run_kwargs = {
+        "emissions": 2,
+        "storage_heat": 1,
+        "lai_method": 0,
+        "n_forcing_rows": 48,
+        "forcing_lai": 1.5,
+    }
+    (tmp_path / "kept").mkdir()
+    (tmp_path / "absent").mkdir()
+    df_kept = _run_engine_output(
+        engine_bin, _prepare_resolved_run(tmp_path / "kept", **run_kwargs)
+    )
+    df_absent = _run_engine_output(
+        engine_bin,
+        _prepare_resolved_run(
+            tmp_path / "absent", mutator=drop_degree_days_null_co2, **run_kwargs
+        ),
+    )
+    pd.testing.assert_frame_equal(df_absent, df_kept, check_exact=True)
+
+
+_LAI_DEGREE_DAY_KEYS = (
+    "base_temperature",
+    "gdd_full",
+    "base_temperature_senescence",
+    "sdd_full",
+)
+# Read by the kernel only under calc_co2 (emissions >= 11); the energy
+# emission factor also under a detailed QF method (emissions % 10 in 4..6).
+_CO2_ONLY_KEYS = (
+    "emission_factor_co2_fuel",
+    "emission_factor_energy_vehicle",
+    "emission_factor_co2_vehicle",
+    "fraction_fossil_fuel_heating",
+    "fraction_fossil_fuel_non_heating",
+    "emission_co2_metabolism_max",
+    "emission_co2_metabolism_min",
+)
+
+
+def _run_engine_output(engine_bin: Path, config_path: Path) -> pd.DataFrame:
+    result = subprocess.run(
+        [str(engine_bin), "run", str(config_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, f"engine run failed: {result.stderr}"
+    with ipc.open_file(str(config_path.parent / "suews_output.arrow")) as reader:
+        return reader.read_all().to_pandas()
 
 
 def test_engine_accepts_omitted_ohm_under_observed_qs(tmp_path: Path):

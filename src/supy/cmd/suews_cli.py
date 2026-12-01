@@ -25,6 +25,7 @@ import sys
 import click
 
 from .compare_runs import compare_runs_cmd as _compare_cmd
+from .contracts_cli import contracts_group as _contracts_group
 from .diagnose_run import diagnose_run_cmd as _diagnose_cmd
 from .init_case import init_case_cmd as _init_cmd
 from .inspect_config import inspect_config_cmd as _inspect_cmd
@@ -41,11 +42,12 @@ from .validate_config import cli as _validate_cli
 
 
 @click.group(
+    name="suews",
     help=(
         "SUEWS unified command-line interface.\n\n"
-        "Use `suews <subcommand> --help` to see options for each subcommand.\n"
+        "Use ``suews <subcommand> --help`` to see options for each subcommand.\n"
         "All subcommands emit a standard JSON envelope when invoked with "
-        "`--format json` (where supported)."
+        "``--format json`` (where supported)."
     ),
     context_settings={"help_option_names": ["-h", "--help"]},
 )
@@ -67,6 +69,7 @@ cli.add_command(_summarise_cmd, name="summarise")
 cli.add_command(_compare_cmd, name="compare")
 cli.add_command(_diagnose_cmd, name="diagnose")
 cli.add_command(_knowledge_group, name="knowledge")
+cli.add_command(_contracts_group, name="contracts")
 
 
 # ---------------------------------------------------------------------------

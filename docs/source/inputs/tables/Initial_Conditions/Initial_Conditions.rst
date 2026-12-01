@@ -7,13 +7,15 @@
 Initial Conditions file
 -----------------------
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 To start the model, information about the conditions at the start of the
 run is required. This information is provided in initial conditions
 file. One file can be specified for each grid
 (:option:`MultipleInitFiles=1 <MultipleInitFiles>` in
-:ref:`RunControl.nml`, filename includes grid number) or,
+:ref:`RunControl.nml <RunControl>`, filename includes grid number) or,
 alternatively, a single file can be specified for all grids
-(MultipleInitFiles=0 in :ref:`RunControl.nml`, no grid
+(MultipleInitFiles=0 in :ref:`RunControl.nml <RunControl>`, no grid
 number in the filename). After that, a new
 InitialConditionsSSss_YYYY.nml file will be written for each grid for
 the following years. It is recommended that you look at these files

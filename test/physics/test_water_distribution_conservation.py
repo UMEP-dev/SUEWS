@@ -38,6 +38,58 @@ WATER_CLOSURE_TOLERANCE_MM = 1e-4
 RUNOFF_MATCH_TOLERANCE_MM = 1e-12
 
 
+PAVED_ALIAS_CASES = [
+    ("omitted", None, False, False),
+    ("null", None, False, False),
+    ("wrapped-null", {"value": None}, False, False),
+    ("zero-int", 0, False, True),
+    ("zero-float", 0.0, False, True),
+    ("neg-zero", -0.0, False, True),
+    ("wrapped-zero", {"value": 0.0}, False, True),
+    ("half", {"value": 0.5}, True, False),
+]
+
+
+INVALID_DISTRIBUTION_CASES = [
+    (
+        "paved-omitted-runoff",
+        "paved",
+        ("delete", "to_runoff"),
+        "Missing required field to_runoff for paved",
+    ),
+    (
+        "paved-null-runoff",
+        "paved",
+        ("set", "to_runoff", {"value": None}),
+        "Missing required field to_runoff for paved",
+    ),
+    (
+        "paved-overallocated",
+        "paved",
+        ("set", "to_grass", {"value": 0.5}),
+        r"Water distribution sum must be 1\.0",
+    ),
+    (
+        "paved-self-routing",
+        "paved",
+        ("set", "to_paved", {"value": 0.5}),
+        "Disallowed water distribution field to_paved for paved",
+    ),
+    (
+        "paved-soilstore-bool-false",
+        "paved",
+        ("set", "to_soilstore", {"value": False}),
+        "to_soilstore",
+    ),
+    (
+        "grass-runoff-half",
+        "grass",
+        ("set", "to_runoff", {"value": 0.5}),
+        "Disallowed water distribution field to_runoff for grass",
+    ),
+]
+
+
 def _load_sample_raw() -> dict:
     return yaml.safe_load(
         (files("supy") / "sample_data" / "sample_config.yml").read_text(
@@ -104,33 +156,61 @@ def test_intact_sample_closes_wet_day_water_balance(control_run: dict) -> None:
     )
     residual = control_run["residual"]
     assert float(residual.abs().max()) < WATER_CLOSURE_TOLERANCE_MM, (
-        f"intact control residual {float(residual.abs().max()):.3e} mm "
-        f"(signed sum {float(residual.sum()):.3e} mm)"
+        f"intact control residual {float(residual.abs().max()):.3e} mm (signed sum {float(residual.sum()):.3e} mm)"
     )
+
+
+@pytest.fixture(scope="module")
+def paved_alias_results(one_day_forcing, tmp_path_factory):
+    """Read-only runs and load errors for every terminal-alias representation."""
+    directory = tmp_path_factory.mktemp("paved_alias")
+    results = {}
+    for case, payload, should_refuse, _ in PAVED_ALIAS_CASES:
+        raw = deepcopy(_load_sample_raw())
+        dist = raw["sites"][0]["properties"]["land_cover"]["paved"]["waterdist"]
+        if case != "omitted":
+            dist["to_soilstore"] = payload
+        if should_refuse:
+            with pytest.raises(ValueError) as error:
+                _run_wet_day(raw, one_day_forcing, directory / f"{case}.yml")
+            results[case] = error
+        else:
+            results[case] = _run_wet_day(
+                raw, one_day_forcing, directory / f"{case}.yml"
+            )
+    return results
+
+
+@pytest.fixture(scope="module")
+def invalid_distribution_errors(one_day_forcing, tmp_path_factory):
+    """Capture load failures without admitting a successful native run."""
+    directory = tmp_path_factory.mktemp("invalid_waterdist")
+    errors = {}
+    for case, surface, mutation, _ in INVALID_DISTRIBUTION_CASES:
+        raw = deepcopy(_load_sample_raw())
+        dist = raw["sites"][0]["properties"]["land_cover"][surface]["waterdist"]
+        if mutation[0] == "delete":
+            del dist[mutation[1]]
+        else:
+            dist[mutation[1]] = mutation[2]
+        with pytest.raises(ValueError) as error:
+            _run_wet_day(raw, one_day_forcing, directory / f"{case}.yml")
+        errors[case] = error
+    return errors
 
 
 @pytest.mark.core
 @pytest.mark.parametrize(
     ("case", "payload", "should_refuse", "expect_absent"),
-    [
-        ("omitted", None, False, False),
-        ("null", None, False, False),
-        ("wrapped-null", {"value": None}, False, False),
-        ("zero-int", 0, False, True),
-        ("zero-float", 0.0, False, True),
-        ("neg-zero", -0.0, False, True),
-        ("wrapped-zero", {"value": 0.0}, False, True),
-        ("half", {"value": 0.5}, True, False),
-    ],
+    PAVED_ALIAS_CASES,
 )
 def test_paved_terminal_alias_conserves_water_or_is_refused(
     case: str,
     payload: object,
     should_refuse: bool,
     expect_absent: bool,
-    one_day_forcing: pd.DataFrame,
+    paved_alias_results: dict,
     control_run: dict,
-    tmp_path: Path,
 ) -> None:
     """Zero inapplicable terminal aliases normalise to None at load; non-zero fails."""
     # ARRANGE
@@ -138,16 +218,13 @@ def test_paved_terminal_alias_conserves_water_or_is_refused(
     dist = raw["sites"][0]["properties"]["land_cover"]["paved"]["waterdist"]
     assert "to_soilstore" not in dist
     assert dist["to_runoff"]["value"] == pytest.approx(0.98)
-    if case != "omitted":
-        dist["to_soilstore"] = payload
 
     # ACT / ASSERT
     if should_refuse:
-        with pytest.raises(ValueError, match="to_soilstore"):
-            _run_wet_day(raw, one_day_forcing, tmp_path / f"{case}.yml")
+        paved_alias_results[case].match("to_soilstore")
         return
 
-    sim, df_output = _run_wet_day(raw, one_day_forcing, tmp_path / f"{case}.yml")
+    sim, df_output = paved_alias_results[case]
     loaded_dist = sim.config.sites[0].properties.land_cover.paved.waterdist
     if expect_absent:
         assert loaded_dist.to_soilstore is None
@@ -169,65 +246,63 @@ def test_paved_terminal_alias_conserves_water_or_is_refused(
 @pytest.mark.core
 @pytest.mark.parametrize(
     ("case", "surface", "mutation", "expected_pattern"),
-    [
-        (
-            "paved-omitted-runoff",
-            "paved",
-            ("delete", "to_runoff"),
-            "Missing required field to_runoff for paved",
-        ),
-        (
-            "paved-null-runoff",
-            "paved",
-            ("set", "to_runoff", {"value": None}),
-            "Missing required field to_runoff for paved",
-        ),
-        (
-            "paved-overallocated",
-            "paved",
-            ("set", "to_grass", {"value": 0.5}),
-            r"Water distribution sum must be 1\.0",
-        ),
-        (
-            "paved-self-routing",
-            "paved",
-            ("set", "to_paved", {"value": 0.5}),
-            "Disallowed water distribution field to_paved for paved",
-        ),
-        (
-            "paved-soilstore-bool-false",
-            "paved",
-            ("set", "to_soilstore", {"value": False}),
-            "to_soilstore",
-        ),
-        (
-            "grass-runoff-half",
-            "grass",
-            ("set", "to_runoff", {"value": 0.5}),
-            "Disallowed water distribution field to_runoff for grass",
-        ),
-    ],
+    INVALID_DISTRIBUTION_CASES,
 )
 def test_invalid_water_distribution_refused_before_run(
     case: str,
     surface: str,
     mutation: tuple,
     expected_pattern: str,
-    one_day_forcing: pd.DataFrame,
-    tmp_path: Path,
+    invalid_distribution_errors: dict,
 ) -> None:
     """Incomplete, non-unit, non-zero inapplicable, and bool distributions fail at load."""
-    # ARRANGE
-    raw = deepcopy(_load_sample_raw())
-    dist = raw["sites"][0]["properties"]["land_cover"][surface]["waterdist"]
-    if mutation[0] == "delete":
-        del dist[mutation[1]]
-    else:
-        dist[mutation[1]] = mutation[2]
+    invalid_distribution_errors[case].match(expected_pattern)
 
-    # ACT / ASSERT
-    with pytest.raises(ValueError, match=expected_pattern):
-        _run_wet_day(raw, one_day_forcing, tmp_path / f"{case}.yml")
+
+@pytest.fixture(scope="module")
+def disallowed_handoff_results(one_day_forcing):
+    """Read-only rejection evidence for both mutation fields and handoff stages."""
+    results = {}
+    for field_name in ("to_soilstore", "to_paved"):
+        cfg = SUEWSConfig.from_dict(deepcopy(_load_sample_raw()))
+        setattr(
+            cfg.sites[0].properties.land_cover.paved.waterdist,
+            field_name,
+            RefValue(value=0.0),
+        )
+        sim = SUEWSSimulation()
+        with pytest.raises(ValueError) as update_error:
+            sim.update_config(cfg, auto_load_forcing=False)
+        with pytest.raises(ValueError) as constructor_error:
+            SUEWSSimulation(cfg)
+        results[field_name, "before-update-config"] = (
+            sim,
+            [update_error, constructor_error],
+        )
+
+        cfg = SUEWSConfig.from_dict(deepcopy(_load_sample_raw()))
+        sim = SUEWSSimulation()
+        sim.update_config(cfg, auto_load_forcing=False)
+        setattr(
+            sim.config.sites[0].properties.land_cover.paved.waterdist,
+            field_name,
+            RefValue(value=0.0),
+        )
+        sim.update_forcing(one_day_forcing.copy())
+
+        def _forbid_rust_runner(*_args, **_kwargs):
+            raise AssertionError(
+                "SUEWSSimulation.run() must reject invalid waterdist before invoking run_suews_rust_chunked"
+            )
+
+        with pytest.MonkeyPatch.context() as monkeypatch:
+            monkeypatch.setattr(
+                suews_sim_module, "run_suews_rust_chunked", _forbid_rust_runner
+            )
+            with pytest.raises(ValueError) as run_error:
+                sim.run(end_date=one_day_forcing.index[-1])
+        results[field_name, "after-update-config"] = (sim, [run_error])
+    return results
 
 
 @pytest.mark.core
@@ -236,50 +311,18 @@ def test_invalid_water_distribution_refused_before_run(
 def test_mutable_disallowed_destination_refused_at_handoff(
     field_name: str,
     when: str,
-    one_day_forcing: pd.DataFrame,
-    monkeypatch: pytest.MonkeyPatch,
+    disallowed_handoff_results: dict,
 ) -> None:
     """Post-load mutation adding paved.to_soilstore=0.0 or to_paved=0.0 is refused."""
-    # ARRANGE
-    cfg = SUEWSConfig.from_dict(deepcopy(_load_sample_raw()))
-
-    # ACT / ASSERT
+    sim, errors = disallowed_handoff_results[field_name, when]
     pattern = (
         r"sites\[0\] \(KCL, gridiv=1\): Invalid surface configuration for paved: "
         rf"Disallowed water distribution field {field_name} for paved"
     )
+    for error in errors:
+        error.match(pattern)
     if when == "before-update-config":
-        setattr(
-            cfg.sites[0].properties.land_cover.paved.waterdist,
-            field_name,
-            RefValue(value=0.0),
-        )
-        sim = SUEWSSimulation()
-        with pytest.raises(ValueError, match=pattern):
-            sim.update_config(cfg, auto_load_forcing=False)
         assert sim.config is None
-        with pytest.raises(ValueError, match=pattern):
-            SUEWSSimulation(cfg)
-        return
-
-    sim = SUEWSSimulation()
-    sim.update_config(cfg, auto_load_forcing=False)
-    setattr(
-        sim.config.sites[0].properties.land_cover.paved.waterdist,
-        field_name,
-        RefValue(value=0.0),
-    )
-    sim.update_forcing(one_day_forcing.copy())
-
-    def _forbid_rust_runner(*_args, **_kwargs):
-        raise AssertionError(
-            "SUEWSSimulation.run() must reject invalid waterdist before "
-            "invoking run_suews_rust_chunked"
-        )
-
-    monkeypatch.setattr(suews_sim_module, "run_suews_rust_chunked", _forbid_rust_runner)
-    with pytest.raises(ValueError, match=pattern):
-        sim.run(end_date=one_day_forcing.index[-1])
 
 
 @pytest.mark.core
@@ -343,8 +386,7 @@ def test_inactive_surface_omitted_waterdist_runs_and_activation_fails(
 
     def _forbid_rust_runner(*_args, **_kwargs):
         raise AssertionError(
-            "SUEWSSimulation.run() must reject activated incomplete surface "
-            "before invoking run_suews_rust_chunked"
+            "SUEWSSimulation.run() must reject activated incomplete surface before invoking run_suews_rust_chunked"
         )
 
     monkeypatch.setattr(suews_sim_module, "run_suews_rust_chunked", _forbid_rust_runner)
@@ -352,34 +394,43 @@ def test_inactive_surface_omitted_waterdist_runs_and_activation_fails(
         sim_after.run(end_date=one_day_forcing.index[-1])
 
 
+@pytest.fixture(scope="module")
+def valid_edit_results(one_day_forcing):
+    """Read-only completed runs for edits on either side of config handoff."""
+    results = {}
+    for when in ("before-update-config", "after-update-config"):
+        cfg = SUEWSConfig.from_dict(deepcopy(_load_sample_raw()))
+        sim = SUEWSSimulation()
+
+        def _shift_paved_runoff_to_grass(target_cfg: SUEWSConfig) -> None:
+            dist = target_cfg.sites[0].properties.land_cover.paved.waterdist
+            # Intermediate sum is 0.98 after step 1, restored to 1.0 after step 2.
+            dist.to_runoff = RefValue(value=0.96)
+            dist.to_grass = RefValue(value=0.04)
+
+        if when == "before-update-config":
+            _shift_paved_runoff_to_grass(cfg)
+            sim.update_config(cfg, auto_load_forcing=False)
+        else:
+            sim.update_config(cfg, auto_load_forcing=False)
+            _shift_paved_runoff_to_grass(sim.config)
+
+        sim.update_forcing(one_day_forcing.copy())
+        output = sim.run(end_date=one_day_forcing.index[-1])
+
+        results[when] = (sim, output)
+    return results
+
+
 @pytest.mark.core
 @pytest.mark.parametrize("when", ["before-update-config", "after-update-config"])
 def test_mutable_valid_multi_step_edit_succeeds_and_conserves_water(
     when: str,
-    one_day_forcing: pd.DataFrame,
+    valid_edit_results: dict,
     control_run: dict,
 ) -> None:
     """Two-step valid in-place fraction shift still runs and closes water balance."""
-    # ARRANGE
-    cfg = SUEWSConfig.from_dict(deepcopy(_load_sample_raw()))
-    sim = SUEWSSimulation()
-
-    def _shift_paved_runoff_to_grass(target_cfg: SUEWSConfig) -> None:
-        dist = target_cfg.sites[0].properties.land_cover.paved.waterdist
-        # Intermediate sum is 0.98 after step 1, restored to 1.0 after step 2.
-        dist.to_runoff = RefValue(value=0.96)
-        dist.to_grass = RefValue(value=0.04)
-
-    # ACT
-    if when == "before-update-config":
-        _shift_paved_runoff_to_grass(cfg)
-        sim.update_config(cfg, auto_load_forcing=False)
-    else:
-        sim.update_config(cfg, auto_load_forcing=False)
-        _shift_paved_runoff_to_grass(sim.config)
-
-    sim.update_forcing(one_day_forcing.copy())
-    output = sim.run(end_date=one_day_forcing.index[-1])
+    sim, output = valid_edit_results[when]
 
     # ASSERT
     residual = _water_balance_residual_mm(sim, output.df)

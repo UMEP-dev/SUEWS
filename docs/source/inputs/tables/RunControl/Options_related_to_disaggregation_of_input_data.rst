@@ -7,6 +7,8 @@
 Options related to disaggregation of input data
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: DisaggMethod
 
 	:Requirement:

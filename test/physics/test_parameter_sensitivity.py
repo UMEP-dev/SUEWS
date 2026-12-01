@@ -570,17 +570,23 @@ def test_snow_melt_factor_and_albedo_sensitivity_with_energy_closure(sensitivity
     assert strict_mean(d_qn, label="snow.dQN") < -10.0
 
 
+@pytest.fixture(scope="module")
+def ehc_rain_baseline(sensitivity_env):
+    """Reuse the identical EHC rainy control across inactive perturbations."""
+    cfg = copy.deepcopy(sensitivity_env["base_cfg"])
+    cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+    return _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
+
+
 # =============================================================================
 # Inactive invariance (zero-area surfaces and disabled physics modules)
 # =============================================================================
 
 
-@pytest.mark.core
-@pytest.mark.parametrize("surface", ["bsoil", "evetr"])
-def test_zero_area_surface_hydrology_perturbation_is_invariant(
-    sensitivity_env, surface
-):
-    """Perturbing hydrology/soil parameters of a ``sfr == 0`` surface must leave grid fluxes bit-identical."""
+@pytest.fixture(scope="module", params=["bsoil", "evetr"])
+def zero_area_hydrology_outputs(sensitivity_env, request):
+    """Run each surface perturbation once under both forcing regimes."""
+    surface = request.param
     # ARRANGE
     cfg_pert = copy.deepcopy(sensitivity_env["base_cfg"])
     lc = getattr(cfg_pert.sites[0].properties.land_cover, surface)
@@ -597,12 +603,26 @@ def test_zero_area_surface_hydrology_perturbation_is_invariant(
     lc.soil_store_capacity.value = 250.0
     lc.saturated_hydraulic_conductivity.value = 0.01
 
+    outputs = {}
+    for regime, forcing_key in (("rain", "df_rain_day"), ("dry", "df_dry_day")):
+        outputs[regime] = _run_and_verify_conservation(
+            cfg_pert, sensitivity_env[forcing_key]
+        )
+    return surface, outputs
+
+
+@pytest.mark.core
+def test_zero_area_surface_hydrology_perturbation_is_invariant(
+    sensitivity_env, zero_area_hydrology_outputs
+):
+    """Perturbing hydrology/soil parameters of a ``sfr == 0`` surface must leave grid fluxes bit-identical."""
+    surface, outputs = zero_area_hydrology_outputs
     # ACT / ASSERT under both rainy and dry regimes
-    for regime, df_forcing, base_key in (
-        ("rain", sensitivity_env["df_rain_day"], "out_rain_base"),
-        ("dry", sensitivity_env["df_dry_day"], "out_dry_base"),
+    for regime, base_key in (
+        ("rain", "out_rain_base"),
+        ("dry", "out_dry_base"),
     ):
-        df_out_pert = _run_and_verify_conservation(cfg_pert, df_forcing)
+        df_out_pert = outputs[regime]
         s_base = sensitivity_env[base_key].loc[1, "SUEWS"][list(GRID_FLUX_COLUMNS)]
         s_pert = df_out_pert.loc[1, "SUEWS"][list(GRID_FLUX_COLUMNS)]
         np.testing.assert_array_equal(
@@ -643,12 +663,10 @@ def test_zero_area_surface_radiation_perturbation_leaves_grid_fluxes_invariant(
     )
 
 
-@pytest.mark.core
-@pytest.mark.parametrize("scheme", ["narp_13", "spartacus_1003", "ehc_5"])
-def test_zero_area_surface_radiation_perturbation_invariant_across_coupled_schemes(
-    sensitivity_env, scheme
-):
-    """Absent ``evetr`` emissivity perturbation must be invariant under NARP-13, SPARTACUS-1003, and EHC."""
+@pytest.fixture(scope="module", params=["narp_13", "spartacus_1003", "ehc_5"])
+def coupled_scheme_outputs(sensitivity_env, ehc_rain_baseline, request):
+    """Prepare baseline and perturbation outputs once per distinct physics case."""
+    scheme = request.param
     # ARRANGE
     cfg_base = copy.deepcopy(sensitivity_env["base_cfg"])
     if scheme == "narp_13":
@@ -673,9 +691,22 @@ def test_zero_area_surface_radiation_perturbation_invariant_across_coupled_schem
     df_rain = sensitivity_env["df_rain_day"]
 
     # ACT
-    df_out_base = _run_and_verify_conservation(cfg_base, df_rain)
+    df_out_base = (
+        ehc_rain_baseline
+        if scheme == "ehc_5"
+        else _run_and_verify_conservation(cfg_base, df_rain)
+    )
     df_out_pert = _run_and_verify_conservation(cfg_pert, df_rain)
 
+    return scheme, df_out_base, df_out_pert
+
+
+@pytest.mark.core
+def test_zero_area_surface_radiation_perturbation_invariant_across_coupled_schemes(
+    coupled_scheme_outputs,
+):
+    """Absent ``evetr`` emissivity perturbation must be invariant under NARP-13, SPARTACUS-1003, and EHC."""
+    scheme, df_out_base, df_out_pert = coupled_scheme_outputs
     # ASSERT
     np.testing.assert_array_equal(
         df_out_pert.loc[1, "SUEWS"][list(GRID_FLUX_COLUMNS)].to_numpy(),
@@ -951,21 +982,18 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
     assert strict_max_abs(d_qh, label="ehc_spartacus_bldg.dQH") > 5.0
 
 
-@pytest.mark.core
-@pytest.mark.parametrize(
-    "disabled_module",
-    ["snow", "spartacus", "ohm_under_ehc", "ehc_under_ohm"],
+@pytest.fixture(
+    scope="module", params=["snow", "spartacus", "ohm_under_ehc", "ehc_under_ohm"]
 )
-def test_disabled_module_parameter_perturbation_is_invariant(
-    sensitivity_env, disabled_module
-):
-    """Perturbing a disabled physics module's parameters must yield ``max|dFlux| == 0.0``."""
+def disabled_module_outputs(sensitivity_env, ehc_rain_baseline, request):
+    """Prepare baseline and perturbation outputs once per distinct physics case."""
+    disabled_module = request.param
     # ARRANGE
     df_rain = sensitivity_env["df_rain_day"]
     if disabled_module == "ohm_under_ehc":
         cfg_base = copy.deepcopy(sensitivity_env["base_cfg"])
         cfg_base.model.physics.storage_heat = StorageHeatMethod.EHC
-        df_out_base = _run_and_verify_conservation(cfg_base, df_rain)
+        df_out_base = ehc_rain_baseline
         cfg_pert = copy.deepcopy(cfg_base)
         for regime in ("summer_dry", "summer_wet", "winter_dry", "winter_wet"):
             getattr(
@@ -998,6 +1026,13 @@ def test_disabled_module_parameter_perturbation_is_invariant(
     # ACT
     df_out_pert = _run_and_verify_conservation(cfg_pert, df_rain)
 
+    return disabled_module, df_out_base, df_out_pert, check_all_suews
+
+
+@pytest.mark.core
+def test_disabled_module_parameter_perturbation_is_invariant(disabled_module_outputs):
+    """Perturbing a disabled physics module's parameters must yield ``max|dFlux| == 0.0``."""
+    disabled_module, df_out_base, df_out_pert, check_all_suews = disabled_module_outputs
     # ASSERT
     s_base = df_out_base.loc[1, "SUEWS"]
     s_pert = df_out_pert.loc[1, "SUEWS"]

@@ -1,21 +1,46 @@
+from copy import deepcopy
+from functools import lru_cache
 import hashlib
 import io
-import yaml
 import os
-import re
-import subprocess
-from copy import deepcopy
-import pandas as pd
 from pathlib import Path
+import re
 from typing import Optional
+import pandas as pd
+import yaml
 
 from .report_writer import REPORT_WRITER
 from ...core._yaml_io import safe_dump_yaml, safe_load_yaml
 from ...core.field_renames import (
     RAW_YAML_FIELD_RENAMES,
     STEBBS_PHYSICS_LEAF_RENAMES,
+    normalise_vertical_layer_optical_keys_in_raw_config,
 )
-from ...core.type import NULL_REJECTED_FIELDS
+from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
+from ...core.type import (
+    NULL_REJECTED_FIELDS,
+    is_biogenic_co2_active,
+    is_lambda_c_active,
+    is_narp_trans_site_active,
+    is_ohm_active_for_storage_heat,
+    is_roughness_in_active,
+    is_spartacus_active_for_net_radiation,
+    is_vertical_layers_active,
+    resolve_ehc_coupling_code,
+    resolve_emissions_code,
+    resolve_net_radiation_code,
+    resolve_roughness_mom_code,
+    resolve_rsl_code,
+    resolve_snow_use_code,
+    resolve_soil_moisture_code,
+    resolve_stebbs_method_code,
+    resolve_stebbs_shared_temp_fields,
+    resolve_storage_heat_code,
+    site_any_veg_active,
+    site_non_water_active,
+    site_rsl_may_run,
+    site_runoff_to_water_active,
+)
 from ...core.physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
@@ -23,7 +48,10 @@ from ...core.physics_families import (
 )
 from ...core.profile import (
     HOURLY_PROFILE_FIELD_NAMES,
+    TEN_MINUTE_PROFILE_ALIAS_GROUPS,
     normalise_hourly_profile_keys_in_raw_config,
+    normalise_ten_minute_profile_keys_in_raw_config,
+    normalise_ten_minute_profile_mapping,
 )
 
 RENAMED_PARAMS = {
@@ -34,31 +62,13 @@ RENAMED_PARAMS = {
     **RAW_YAML_FIELD_RENAMES,
 }
 PHYSICS_OPTIONS = {
-    "net_radiation",
-    "emissions",
-    "storage_heat",
-    "ohm_inc_qf",
-    "roughness_length_momentum",
-    "roughness_length_heat",
-    "stability",
-    "soil_moisture",
-    "water_use",
-    "roughness_sublayer",
-    "frontal_area_index",
-    "roughness_sublayer_level",
-    "surface_conductance",
-    "snow_use",
+    *REQUIRED_PHYSICS_OPTIONS,
     # gh#1456: the STEBBS switches now live under model.physics.stebbs.*; the
     # nested leaf names are listed so is_physics_option() matches the new paths.
     "stebbs",
     "enabled",
     "parameters",
-    "capacitance",
-    "same_albedo_wall",
-    "same_albedo_roof",
-    "same_emissivity_wall",
-    "same_emissivity_roof",
-    "setpoint",
+    *REQUIRED_STEBBS_SWITCHES,
 }
 
 _PUBLIC_PHYSICS_DISPLAY_NAMES = {
@@ -388,6 +398,61 @@ def _normalise_model_physics_stebbs(
     return normalised, replacements
 
 
+def _pad_sparse_ten_minute_profiles_in_raw_config(config_data: object) -> object:
+    """Fill missing canonical slots ``"1"``..``"144"`` with ``None`` in authored partial 10-min profiles.
+
+    Preserves missing-slot handling for sparse 10-minute profiles so downstream
+    ``ArchetypeProperties.from_df_state`` does not fall back to uniform defaults
+    when a single slot is omitted. Leaves completely omitted, empty, or
+    malformed-key profiles untouched so strict validation still rejects bad keys.
+    """
+    if not isinstance(config_data, dict):
+        return config_data
+    sites = config_data.get("sites")
+    if not isinstance(sites, list):
+        return config_data
+
+    changed = False
+    result = config_data
+    for site_idx, site in enumerate(sites):
+        if not isinstance(site, dict):
+            continue
+        props = site.get("properties")
+        if not isinstance(props, dict):
+            continue
+        for section_name, _canonical, aliases in TEN_MINUTE_PROFILE_ALIAS_GROUPS:
+            section = props.get(section_name)
+            if not isinstance(section, dict):
+                continue
+            for field_name in aliases:
+                profile = section.get(field_name)
+                if not isinstance(profile, dict):
+                    continue
+                for day_type in ("working_day", "holiday"):
+                    day_map = profile.get(day_type)
+                    if not isinstance(day_map, dict) or not day_map or len(day_map) >= 144:
+                        continue
+                    try:
+                        normalised = normalise_ten_minute_profile_mapping(day_map)
+                    except ValueError:
+                        continue
+                    if len(normalised) >= 144:
+                        continue
+                    if not changed:
+                        result = deepcopy(config_data)
+                        changed = True
+                    target_map = (
+                        result["sites"][site_idx]["properties"][section_name][field_name][
+                            day_type
+                        ]
+                    )
+                    for step in range(1, 145):
+                        key = str(step)
+                        if key not in target_map:
+                            target_map[key] = None
+    return result
+
+
 def _normalise_phase_a_compatibility(
     config_data: object,
 ) -> tuple[object, list[tuple[str, str]]]:
@@ -396,6 +461,9 @@ def _normalise_phase_a_compatibility(
     normalised, stebbs_replacements = _normalise_model_physics_stebbs(normalised)
     replacements.extend(stebbs_replacements)
     normalised, _ = normalise_hourly_profile_keys_in_raw_config(normalised)
+    normalised, _ = normalise_ten_minute_profile_keys_in_raw_config(normalised)
+    normalised = _pad_sparse_ten_minute_profiles_in_raw_config(normalised)
+    normalised, _ = normalise_vertical_layer_optical_keys_in_raw_config(normalised)
     return normalised, replacements
 
 
@@ -550,93 +618,40 @@ def is_physics_option(param_path):
     return "model.physics" in param_path and param_name in PHYSICS_OPTIONS
 
 
+@lru_cache(maxsize=1)
+def _cached_allowed_nested_sections() -> tuple[str, ...]:
+    """Walk the ``SUEWSConfig`` model graph once to find extra-allowing child sections."""
+    from ...core.config import SUEWSConfig
+
+    visited: set[type] = set()
+    allowed: set[str] = set()
+
+    def _walk(model_cls) -> None:
+        if model_cls is None or model_cls in visited:
+            return
+        visited.add(model_cls)
+        config = getattr(model_cls, "model_config", None)
+        extra_setting = (
+            config.get("extra")
+            if isinstance(config, dict)
+            else getattr(config, "extra", None)
+        )
+        for field_name, field_info in getattr(model_cls, "model_fields", {}).items():
+            nested_model = _extract_nested_model_type(field_info.annotation)
+            if nested_model is not None:
+                if extra_setting == "forbid" and _allows_extra_parameters(nested_model):
+                    allowed.add(field_name)
+                _walk(nested_model)
+
+    _walk(SUEWSConfig)
+    return tuple(sorted(allowed))
+
+
 def get_allowed_nested_sections_in_properties():
-    """Get list of nested sections within models that allow extra parameters.
-
-    This function dynamically introspects all data model classes to find nested
-    BaseModel fields that do not have extra="forbid" configuration.
+    """Return sorted nested BaseModel field names inside extra-forbidding models
+    that themselves permit extra parameters.
     """
-    import importlib
-    from pydantic import BaseModel
-    from typing import get_origin, get_args
-
-    # Data model modules to introspect
-    data_model_modules = [
-        "hydro",
-        "human_activity",
-        "model",
-        "state",
-        "site",
-        "ohm",
-        "profile",
-        "surface",
-        "timezone_enum",
-        "type",
-    ]
-
-    allowed_sections = set()
-
-    for module_name in data_model_modules:
-        try:
-            # Import the module dynamically
-            module = importlib.import_module(
-                f".{module_name}", package="supy.data_model.core"
-            )
-
-            # Find all classes in the module that are BaseModel subclasses
-            for attr_name in dir(module):
-                attr = getattr(module, attr_name)
-                if (
-                    isinstance(attr, type)
-                    and issubclass(attr, BaseModel)
-                    and attr is not BaseModel
-                    and hasattr(attr, "model_config")
-                ):
-                    # Check if this model has extra="forbid"
-                    config = attr.model_config
-                    # Handle both ConfigDict and dict cases
-                    if isinstance(config, dict):
-                        extra_setting = config.get("extra", None)
-                    else:
-                        extra_setting = getattr(config, "extra", None)
-                    if extra_setting == "forbid":
-                        # This is a model with extra="forbid" - check its nested fields
-                        for field_name, field_info in attr.model_fields.items():
-                            nested_model = _extract_nested_model_type(
-                                field_info.annotation
-                            )
-                            if nested_model and _allows_extra_parameters(nested_model):
-                                allowed_sections.add(field_name)
-
-        except (ImportError, AttributeError) as e:
-            # Skip modules that can't be imported or don't have expected structure
-            continue
-
-    # If dynamic introspection found nothing, use known static sections with validation
-    if not allowed_sections:
-        # Known sections from manual analysis - only actual BaseModel fields
-        static_sections = {
-            "stebbs",
-            "irrigation",
-            "snow",
-            "lumps",
-            "spartacus",
-            "building_archetype",
-        }
-
-        # Validate these exist in the actual models (best effort)
-        try:
-            from ...core.site import SiteProperties
-
-            actual_fields = set(SiteProperties.model_fields.keys())
-            validated_sections = static_sections.intersection(actual_fields)
-            allowed_sections = (
-                validated_sections if validated_sections else static_sections
-            )
-        except ImportError:
-            allowed_sections = static_sections
-
-    return sorted(allowed_sections)
+    return list(_cached_allowed_nested_sections())
 
 
 def _extract_nested_model_type(annotation):
@@ -738,9 +753,9 @@ def is_declared_schema_field(param_path: str) -> bool:
 
 
 def _undeclared_schema_paths(value, model, path: str) -> list:
-    """Paths inside a subtree the sample omits that the data model does not declare.
+    """Paths inside a user mapping/list that the Pydantic data model does not declare.
 
-    Walks a user subtree against the declared model rather than the sample,
+    Walks a user subtree against the declared model rather than ``sample_config.yml``,
     so a valid optional block is accepted while a misspelt child in it is
     still reported. Leaves and non-model fields are not descended into.
     """
@@ -754,7 +769,7 @@ def _undeclared_schema_paths(value, model, path: str) -> list:
         return []
     paths = []
     for key, child in value.items():
-        child_path = f"{path}.{key}"
+        child_path = f"{path}.{key}" if path else str(key)
         if key not in fields:
             paths.append(child_path)
         else:
@@ -764,6 +779,497 @@ def _undeclared_schema_paths(value, model, path: str) -> list:
                 )
             )
     return paths
+
+
+# Optional fields declared with ``default=None`` on ``SUEWSConfig`` that are
+# mode-gated or diagnostic-only and must not be reported as omitted when absent.
+_SCHEMA_SKIP_OPTIONAL_FIELDS = frozenset(
+    {
+        "kdownzen",
+        "soil_observation",
+        "soil_field_capacity",
+        "soil_density",
+    }
+)
+
+# Structural root containers that Phase A flags when absent from an empty or
+# incomplete top-level YAML document (even though Pydantic supplies factories).
+_REQUIRED_STRUCTURAL_ROOT_KEYS = frozenset({"model", "sites"})
+
+# Critical STEBBS leaf keys that must be declared explicitly when stebbs is
+# omitted from ``model.physics``. ``enabled`` and ``parameters`` are omitted
+# because they are default-backed toggles (gh#1456).
+_STEBBS_CRITICAL_PLACEHOLDER = {
+    "capacitance": {"value": None},
+    "setpoint": {"value": None},
+    "same_albedo_wall": {"value": None},
+    "same_albedo_roof": {"value": None},
+    "same_emissivity_wall": {"value": None},
+    "same_emissivity_roof": {"value": None},
+}
+
+
+def _is_refvalue_model(model_cls) -> bool:
+    """Return True when *model_cls* is ``RefValue`` or a parametrised ``RefValue[T]``."""
+    if model_cls is None:
+        return False
+    name = getattr(model_cls, "__name__", "")
+    fields = getattr(model_cls, "model_fields", None)
+    return name.startswith("RefValue") or (
+        fields is not None and set(fields.keys()) == {"value", "ref"}
+    )
+
+
+def _field_has_non_none_default(field_info) -> bool:
+    """Return True when *field_info* resolves to a non-None default value."""
+    import inspect
+
+    from pydantic_core import PydanticUndefined
+
+    from ...core.type import RefValue
+
+    if field_info.is_required():
+        return False
+    if field_info.default is not PydanticUndefined:
+        val = field_info.default
+    elif callable(field_info.default_factory):
+        factory = field_info.default_factory
+        try:
+            sig = inspect.signature(factory)
+            needs_args = any(
+                param.default is inspect.Parameter.empty
+                and param.kind
+                in (
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                    inspect.Parameter.KEYWORD_ONLY,
+                )
+                for param in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            needs_args = False
+        if needs_args:
+            return False
+        val = factory()
+    else:
+        return False
+    if isinstance(val, RefValue):
+        return val.value is not None
+    return val is not None
+
+
+def _critical_physics_placeholder(full_path: str, field_info):
+    """Build the null placeholder structure written for a missing critical physics key."""
+    if full_path == "model.physics.stebbs":
+        return deepcopy(_STEBBS_CRITICAL_PLACEHOLDER)
+    nested = _extract_nested_model_type(field_info.annotation)
+    if _is_refvalue_model(nested):
+        return {"value": None}
+    return None
+
+
+def find_extra_parameters_from_schema(user_data, *, _normalised: bool = False) -> list:
+    """Find parameters present in *user_data* that are undeclared in ``SUEWSConfig``."""
+    from ...core.config import SUEWSConfig
+
+    if not _normalised:
+        user_data = deepcopy(user_data)
+        user_data = _strip_ref_blocks(user_data)
+        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        flatten_physics_in_config(user_data)
+    if not isinstance(user_data, dict):
+        return []
+    return _undeclared_schema_paths(user_data, SUEWSConfig, "")
+
+
+_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
+    {
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+    }
+)
+_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
+    {
+        "alpha_bio_co2",
+        "beta_bio_co2",
+        "beta_enh_bio_co2",
+        "alpha_enh_bio_co2",
+        "resp_a",
+        "resp_b",
+        "min_res_bio_co2",
+        "theta_bio_co2",
+    }
+)
+_OHM_SURFACE_FIELDS = frozenset(
+    {
+        "ohm_coef",
+        "ohm_threshsw",
+        "ohm_threshwd",
+        "ohm_threshold_summer_winter",
+        "ohm_threshold_wet_dry",
+    }
+)
+_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
+_SITE_INDEX_RE = re.compile(r"^sites\[(\d+)\](?:\.|$)")
+
+
+def _safe_resolve_selector(resolver, value, *, default=None):
+    """Invoke a physics selector resolver safely, mapping malformed/overflowing scalars to *default*."""
+    try:
+        return resolver(value)
+    except (OverflowError, TypeError, ValueError):
+        return default
+
+
+def _resolve_phase_a_physics_context(user_data: object) -> dict:
+    """Resolve scheme-activity flags from ``model.physics`` for Phase A gating."""
+    physics = (
+        user_data.get("model", {}).get("physics")
+        if isinstance(user_data, dict) and isinstance(user_data.get("model"), dict)
+        else None
+    )
+    if not isinstance(physics, dict):
+        physics = {}
+    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
+    ehc_coupling_code = _safe_resolve_selector(resolve_ehc_coupling_code, physics)
+    nrad_code = _safe_resolve_selector(resolve_net_radiation_code, physics)
+    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
+    mom_code = _safe_resolve_selector(resolve_roughness_mom_code, physics)
+    rsl_code = _safe_resolve_selector(resolve_rsl_code, physics)
+    snow_code = _safe_resolve_selector(resolve_snow_use_code, physics.get("snow_use"))
+    smd_code = _safe_resolve_selector(
+        resolve_soil_moisture_code, physics.get("soil_moisture")
+    )
+    stebbs_code = _safe_resolve_selector(resolve_stebbs_method_code, physics)
+    shared_stebbs_temps = _safe_resolve_selector(
+        resolve_stebbs_shared_temp_fields, physics, default=frozenset()
+    )
+    sites = user_data.get("sites") if isinstance(user_data, dict) else None
+    return {
+        "physics": physics,
+        "sh_code": sh_code,
+        "ehc_coupling_code": ehc_coupling_code,
+        "nrad_code": nrad_code,
+        "em_code": em_code,
+        "mom_code": mom_code,
+        "rsl_code": rsl_code,
+        "snow_code": snow_code,
+        "smd_code": smd_code,
+        "stebbs_code": stebbs_code,
+        "shared_stebbs_temps": shared_stebbs_temps,
+        "ohm_active": is_ohm_active_for_storage_heat(sh_code),
+        "spartacus_active": is_spartacus_active_for_net_radiation(nrad_code),
+        "vl_active": is_vertical_layers_active(sh_code, nrad_code),
+        "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
+        "lambda_c_active": is_lambda_c_active(sh_code),
+        "bioco2_active": is_biogenic_co2_active(em_code),
+        "narp_active": is_narp_trans_site_active(nrad_code),
+        "sites": sites if isinstance(sites, list) else [],
+    }
+
+
+_SPARTACUS_ONLY_VL_FIELDS = frozenset(
+    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
+)
+
+
+def _surface_thermal_layer_contract(
+    sh_code: int | None, surface_type: str
+) -> tuple[bool, bool]:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``."""
+    if (
+        sh_code is None
+        or sh_code in (5, 6)
+        or (sh_code == 7 and surface_type != "bldgs")
+        or (sh_code == 8 and surface_type == "bldgs")
+    ):
+        return (True, True)
+    if (sh_code == 7 and surface_type == "bldgs") or (
+        sh_code == 8 and surface_type != "bldgs"
+    ):
+        return (False, False)
+    return (False, True)
+
+
+def _is_surface_thermal_layers_active(
+    sh_code: int | None, surface_type: str
+) -> bool:
+    """Return True when all ``thermal_layers`` fields are required for *surface_type*."""
+    require_all, _ = _surface_thermal_layer_contract(sh_code, surface_type)
+    return require_all
+
+
+def _vertical_layers_active_in_phase_a(user_data: object) -> bool:
+    """Return True when ``vertical_layers`` dimension/limit checks apply in Phase A.
+
+    Partial site-only mappings that omit ``model.physics`` altogether default to
+    active so standalone unit calls to :func:`validate_nlayer_dimensions` and
+    :func:`validate_nlayer_limit` keep checking their sites; full configs with
+    ``model.physics`` honour ``is_vertical_layers_active`` (gh#2363).
+    """
+    if not isinstance(user_data, dict):
+        return True
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict) or not physics:
+        return True
+    return _resolve_phase_a_physics_context(user_data)["vl_active"]
+
+
+def _spartacus_active_in_phase_a(user_data: object) -> bool:
+    """Return True when SPARTACUS-only ``vertical_layers`` arrays apply in Phase A.
+
+    Partial site-only mappings without ``model.physics`` default to active for
+    standalone unit calls; full configs follow ``is_spartacus_active_for_net_radiation``
+    so EHC-only configs (``storage_heat == 5`` with non-SPARTACUS radiation) gate
+    only geometry arrays (``height``, ``building_frac``, ``building_scale``) and
+    skip unused vegetation/facet arrays (gh#2363).
+    """
+    if not isinstance(user_data, dict):
+        return True
+    model = user_data.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict) or not physics:
+        return True
+    return _resolve_phase_a_physics_context(user_data)["spartacus_active"]
+
+
+def _site_land_cover_for_path(full_path: str, ctx: dict) -> dict | None:
+    """Return the site's ``properties.land_cover`` dict for a ``sites[i]...`` path."""
+    match = _SITE_INDEX_RE.match(full_path)
+    if not match:
+        return None
+    idx = int(match.group(1))
+    sites = ctx["sites"]
+    if not (0 <= idx < len(sites)):
+        return None
+    site = sites[idx]
+    if not isinstance(site, dict):
+        return None
+    props = site.get("properties")
+    if not isinstance(props, dict):
+        return None
+    lc = props.get("land_cover")
+    return lc if isinstance(lc, dict) else None
+
+
+def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bool:
+    """Return True when *full_path* belongs to an inactive physical scheme (gh#2363)."""
+    if full_path == "model.physics.ohm_inc_qf":
+        return not ctx["ohm_active"]
+    if full_path == "model.physics.stebbs" or full_path.startswith(
+        "model.physics.stebbs."
+    ):
+        return ctx["stebbs_code"] == 0
+    if full_path == "model.physics.ehc_surface_coupling":
+        return ctx["sh_code"] is not None and ctx["sh_code"] != 5
+    if full_path.startswith("model.physics.") and field_name in _EHC_IMPLICIT_PHYSICS_FIELDS:
+        return (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
+            ctx["ehc_coupling_code"] == 0
+        )
+
+    # Site-level blocks and scalars
+    if ".properties." in full_path or ".initial_states." in full_path:
+        if field_name == "spartacus" and not ctx["spartacus_active"]:
+            return True
+        if field_name == "vertical_layers" and not ctx["vl_active"]:
+            return True
+        if (
+            ".properties.vertical_layers." in full_path
+            and field_name in _SPARTACUS_ONLY_VL_FIELDS
+            and not ctx["spartacus_active"]
+        ):
+            return True
+        if (
+            (
+                ".properties.vertical_layers.roofs" in full_path
+                or ".properties.vertical_layers.walls" in full_path
+            )
+            and field_name == "thermal_layers"
+            and ctx["sh_code"] is not None
+            and ctx["sh_code"] != 5
+        ):
+            return True
+        if ".properties.irrigation." in full_path and field_name in (
+            "ie_start",
+            "ie_end",
+            "faut",
+            "wuprofa_24hr",
+            "wuprofm_24hr",
+        ):
+            match = _SITE_INDEX_RE.match(full_path)
+            if match:
+                idx = int(match.group(1))
+                sites = ctx["sites"]
+                if 0 <= idx < len(sites) and isinstance(sites[idx], dict):
+                    s_props = sites[idx].get("properties")
+                    irr = s_props.get("irrigation") if isinstance(s_props, dict) else None
+                    if isinstance(irr, dict):
+                        from ..rules.hard_invariants import (  # ruff: ignore[import-outside-top-level]
+                            is_modelled_irrigation_active,
+                        )
+
+                        wu_raw = ctx["physics"].get("water_use", 0)
+                        if not is_modelled_irrigation_active(wu_raw, irr):
+                            return True
+        if ".initial_states." in full_path and field_name in ("roofs", "walls"):
+            return not ctx["spartacus_active"]
+        if field_name == "snow" and ctx["snow_code"] == 0:
+            return True
+        if field_name == "snow_profile_24hr":
+            if ctx["snow_code"] == 0:
+                return True
+            lc = _site_land_cover_for_path(full_path, ctx)
+            if lc is not None and not site_non_water_active(lc):
+                return True
+        if field_name == "building_archetype" and ctx["stebbs_code"] == 0:
+            return True
+        if field_name == "stebbs" and ".properties." in full_path:
+            return ctx["stebbs_code"] == 0 and not ctx["shared_stebbs_temps"]
+        if ".properties.stebbs." in full_path and ctx["stebbs_code"] == 0:
+            return field_name not in ctx["shared_stebbs_temps"]
+        if field_name == "soil_observation" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+            return True
+        if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
+            return ctx["em_code"] == 0
+        if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
+            return True
+        if field_name == "narp_trans_site" and not ctx["narp_active"]:
+            return True
+        if field_name == "lambda_c" and not ctx["lambda_c_active"]:
+            return True
+        if field_name in ("pipecapacity", "runofftowater", "n_buildings", "h_std"):
+            lc = _site_land_cover_for_path(full_path, ctx)
+            if lc is not None:
+                if field_name == "pipecapacity" and not site_non_water_active(lc):
+                    return True
+                if field_name == "runofftowater" and not site_runoff_to_water_active(lc):
+                    return True
+                if field_name in ("n_buildings", "h_std") and not site_rsl_may_run(
+                    ctx["rsl_code"], lc
+                ):
+                    return True
+        if ".land_cover." in full_path:
+            if field_name == "soil_field_capacity" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
+                return True
+            if field_name in _SNOW_SURFACE_FIELDS and ctx["snow_code"] == 0:
+                return True
+            if field_name in _OHM_SURFACE_FIELDS and not ctx["ohm_active"]:
+                return True
+            if field_name in _BIOGENIC_CO2_SURFACE_FIELDS and not ctx["bioco2_active"]:
+                return True
+            if field_name == "thermal_layers":
+                lc_tail = full_path.split(".land_cover.", 1)[1]
+                surface_type = lc_tail.split(".", 1)[0]
+                if not _is_surface_thermal_layers_active(
+                    ctx["sh_code"], surface_type
+                ):
+                    return True
+            if field_name == "lai" and not site_any_veg_active(
+                _site_land_cover_for_path(full_path, ctx)
+            ):
+                return True
+    return False
+
+
+def find_missing_parameters_from_schema(
+    user_data, *, _normalised: bool = False
+) -> list:
+    """Find missing critical physics and non-defaulted optional fields via ``SUEWSConfig``.
+
+    Replaces template-diffing against ``sample_config.yml`` with direct Pydantic
+    schema introspection so Phase A never relies on the sample fixture as a
+    schema oracle. Inactive physical-scheme parameters are skipped across all
+    profiles (gh#2363).
+    """
+    from ...core.config import SUEWSConfig
+    from ..required_fields import WATER_DISTRIBUTION_REQUIRED
+
+    if not _normalised:
+        user_data = deepcopy(user_data)
+        user_data = _strip_ref_blocks(user_data)
+        user_data, _ = _normalise_phase_a_compatibility(user_data)
+        flatten_physics_in_config(user_data)
+
+    if not isinstance(user_data, dict):
+        return [
+            ("model", None, False),
+            ("sites", None, False),
+        ]
+
+    physics_ctx = _resolve_phase_a_physics_context(user_data)
+    missing: list = []
+
+    def _walk(node: dict, model_cls, path: str) -> None:
+        if model_cls is None or _is_refvalue_model(model_cls):
+            return
+        fields = getattr(model_cls, "model_fields", None)
+        if not fields:
+            return
+        for field_name, field_info in fields.items():
+            if field_name.startswith("_") or field_name == "ref":
+                continue
+            full_path = f"{path}.{field_name}" if path else field_name
+            if _is_default_backed_control_path(full_path):
+                continue
+            if _is_phase_a_field_inactive(full_path, field_name, physics_ctx):
+                continue
+            is_physics = is_physics_option(full_path)
+            if not is_physics and (
+                field_name in NULL_REJECTED_FIELDS
+                or field_name in _SCHEMA_SKIP_OPTIONAL_FIELDS
+            ):
+                continue
+            # Water surface has no waterdist; per-surface waterdist omits
+            # structurally inapplicable destinations (e.g. paved -> paved).
+            if not is_physics and field_name == "waterdist" and path.endswith(".water"):
+                continue
+            if not is_physics and path.endswith(".waterdist"):
+                surface_name = path.rsplit(".", 2)[-2]
+                allowed_dests = WATER_DISTRIBUTION_REQUIRED.get(surface_name)
+                if allowed_dests is not None and field_name not in allowed_dests:
+                    continue
+
+            nested_model = _extract_nested_model_type(field_info.annotation)
+            nested_is_model = nested_model is not None and not _is_refvalue_model(
+                nested_model
+            )
+
+            if field_name not in node:
+                if full_path == "model" and nested_is_model:
+                    missing.append((full_path, None, False))
+                    _walk({}, nested_model, full_path)
+                    continue
+                if full_path == "model.physics" and nested_is_model:
+                    _walk({}, nested_model, full_path)
+                    continue
+                is_structural_root = (
+                    path == "" and field_name in _REQUIRED_STRUCTURAL_ROOT_KEYS
+                )
+                if is_physics:
+                    missing.append(
+                        (
+                            full_path,
+                            _critical_physics_placeholder(full_path, field_info),
+                            True,
+                        )
+                    )
+                elif is_structural_root or not _field_has_non_none_default(field_info):
+                    missing.append((full_path, None, False))
+                continue
+
+            child = node[field_name]
+            if isinstance(child, list) and nested_is_model:
+                for index, item in enumerate(child):
+                    if isinstance(item, dict):
+                        _walk(item, nested_model, f"{full_path}[{index}]")
+            elif isinstance(child, dict) and nested_is_model:
+                _walk(child, nested_model, full_path)
+
+    _walk(user_data, SUEWSConfig, "")
+    return missing
 
 
 LEGACY_SOIL_SELECTORS = ("soil_moisture_deficit", "smdmethod", "smd_method")
@@ -855,7 +1361,7 @@ _NO_STANDARD_ITEM = object()
 # user site.
 _SITES_LIST_PATH = "sites"
 
-# Arrays whose length follows each site's nlayer, for any site index.
+# Arrays whose length follows each site's nlayer, for any site index (bare or RefValue).
 _NLAYER_DEPENDENT_ARRAY_RE = re.compile(
     r"^sites\[\d+\]\.(?:"
     r"properties\.vertical_layers\."
@@ -910,7 +1416,12 @@ def _has_placeholder_leaves(value: object) -> bool:
 
 
 def find_missing_parameters(
-    user_data, standard_data, current_path="", *, _normalised: bool = False
+    user_data,
+    standard_data,
+    current_path="",
+    *,
+    _normalised: bool = False,
+    _physics_ctx: dict | None = None,
 ):
     missing_params = []
     if current_path == "" and not _normalised:
@@ -918,12 +1429,20 @@ def find_missing_parameters(
         standard_data, _ = _normalise_phase_a_compatibility(standard_data)
         flatten_physics_in_config(user_data)
         flatten_physics_in_config(standard_data)
+    if current_path == "" and _physics_ctx is None and isinstance(user_data, dict):
+        model_node = user_data.get("model")
+        if isinstance(model_node, dict) and isinstance(model_node.get("physics"), dict):
+            _physics_ctx = _resolve_phase_a_physics_context(user_data)
 
     if isinstance(standard_data, dict):
         user_dict = user_data if isinstance(user_data, dict) else {}
         for key, standard_value in standard_data.items():
             full_path = f"{current_path}.{key}" if current_path else key
             if _is_default_backed_control_path(full_path):
+                continue
+            if _physics_ctx is not None and _is_phase_a_field_inactive(
+                full_path, key, _physics_ctx
+            ):
                 continue
             is_physics = is_physics_option(full_path)
             # Omitting a defaulted null-rejecting field gives its model default,
@@ -949,26 +1468,34 @@ def find_missing_parameters(
                 ):
                     continue
                 nested_missing = find_missing_parameters(
-                    user_dict[key], standard_value, full_path
+                    user_dict[key],
+                    standard_value,
+                    full_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
             elif isinstance(standard_value, list) and isinstance(
                 user_dict.get(key), list
             ):
                 nested_missing = find_missing_parameters_in_lists(
-                    user_dict[key], standard_value, full_path
+                    user_dict[key],
+                    standard_value,
+                    full_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
     elif isinstance(standard_data, list):
         user_list = user_data if isinstance(user_data, list) else []
         nested_missing = find_missing_parameters_in_lists(
-            user_list, standard_data, current_path
+            user_list, standard_data, current_path, _physics_ctx=_physics_ctx
         )
         missing_params.extend(nested_missing)
     return missing_params
 
 
-def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
+def find_missing_parameters_in_lists(
+    user_list, standard_list, current_path="", *, _physics_ctx: dict | None = None
+):
     missing_params = []
 
     # Arrays whose length follows the user's nlayer: compare only elements
@@ -979,7 +1506,10 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
                 item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
                 user_item = user_list[i]
                 nested_missing = find_missing_parameters(
-                    user_item, standard_item, item_path
+                    user_item,
+                    standard_item,
+                    item_path,
+                    _physics_ctx=_physics_ctx,
                 )
                 missing_params.extend(nested_missing)
         return missing_params
@@ -990,7 +1520,7 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
         if i < len(user_list):
             user_item = user_list[i]
             nested_missing = find_missing_parameters(
-                user_item, standard_item, item_path
+                user_item, standard_item, item_path, _physics_ctx=_physics_ctx
             )
             missing_params.extend(nested_missing)
         else:
@@ -1008,7 +1538,9 @@ def find_missing_parameters_in_lists(user_list, standard_list, current_path=""):
             break
         item_path = f"{current_path}[{i}]" if current_path else f"[{i}]"
         missing_params.extend(
-            find_missing_parameters(user_list[i], standard_item, item_path)
+            find_missing_parameters(
+                user_list[i], standard_item, item_path, _physics_ctx=_physics_ctx
+            )
         )
     return missing_params
 
@@ -1343,15 +1875,18 @@ def get_null_placeholder():
     return "null"
 
 
-def create_null_roof_wall_template(reference_element: dict) -> dict:
+def create_null_roof_wall_template(reference_element: object) -> dict | None:
     """Create a null template for roof/wall element based on reference structure.
 
     Args:
         reference_element: A roof or wall element to use as structural template
 
     Returns:
-        A new element with same structure but all values set to null
+        A new element with same structure but all values set to null, or None
+        when *reference_element* is not a mapping.
     """
+    if not isinstance(reference_element, dict):
+        return None
     template = {}
 
     for key, value in reference_element.items():
@@ -1432,21 +1967,25 @@ def validate_nlayer_dimensions(
     """
     dimension_errors = []
 
-    # Arrays that should have nlayer elements
-    nlayer_arrays = [
-        "veg_frac",
-        "veg_scale",
-        "veg_ext",
-        "building_frac",
-        "building_scale",
-    ]
-    # Array that should have nlayer + 1 elements
-    nlayer_plus_one_arrays = ["height"]
-    # Nested arrays (roofs/walls) that should have nlayer elements each
-    nested_nlayer_arrays = ["roofs", "walls"]
-
     if not user_data or "sites" not in user_data:
         return user_data, dimension_errors
+
+    # gh#2363: skip inactive vertical_layers dimensions when neither EHC nor SPARTACUS is active.
+    if not _vertical_layers_active_in_phase_a(user_data):
+        return user_data, dimension_errors
+
+    spartacus_active = _spartacus_active_in_phase_a(user_data)
+
+    # Geometry arrays (active under both EHC and SPARTACUS) vs vegetation arrays
+    # (SPARTACUS-only, mirroring VerticalLayers._VL_GEOMETRY_LIST_FIELDS vs
+    # _VL_VEG_LIST_FIELDS).
+    nlayer_arrays = ["building_frac", "building_scale"]
+    if spartacus_active:
+        nlayer_arrays = ["veg_frac", "veg_scale", "veg_ext", *nlayer_arrays]
+    # Array that should have nlayer + 1 elements (geometry)
+    nlayer_plus_one_arrays = ["height"]
+    # Nested arrays (roofs/walls) are only consumed by SPARTACUS (net_radiation > 1000)
+    nested_nlayer_arrays = ["roofs", "walls"] if spartacus_active else []
 
     sites = user_data.get("sites", [])
     if not isinstance(sites, list):
@@ -1458,6 +1997,10 @@ def validate_nlayer_dimensions(
             continue
         # A site without its own nlayer takes the model default, not site 0's.
         nlayer = detect_site_nlayer(site) if per_site else default_nlayer
+        # Defer out-of-range nlayer values (e.g. nlayer > 15 or <= 0) to
+        # validate_nlayer_limit instead of attempting unbounded array padding.
+        if isinstance(nlayer, bool) or not isinstance(nlayer, int) or not (1 <= nlayer <= 15):
+            continue
 
         # Check vertical_layers arrays in properties
         properties = site.get("properties", {})
@@ -1566,16 +2109,19 @@ def validate_nlayer_dimensions(
                     if actual_len < expected_len:
                         # Pad with null template structures and record error
                         nulls_added = expected_len - actual_len
-                        # Use first element as template for structure
-                        if actual_len > 0:
-                            reference_element = actual_arr[0]
+                        # Use first dict element as template for structure
+                        reference_element = next(
+                            (item for item in actual_arr if isinstance(item, dict)),
+                            None,
+                        )
+                        if reference_element is not None:
                             for _ in range(nulls_added):
                                 null_template = create_null_roof_wall_template(
                                     reference_element
                                 )
                                 actual_arr.append(null_template)
                         else:
-                            # No elements to use as reference - just add None
+                            # No dict elements to use as reference - just add None
                             padding = [None] * nulls_added
                             actual_arr.extend(padding)
 
@@ -1619,16 +2165,19 @@ def validate_nlayer_dimensions(
                         if actual_len < expected_len:
                             # Pad with null template structures and record error
                             nulls_added = expected_len - actual_len
-                            # Use first element as template for structure
-                            if actual_len > 0:
-                                reference_element = actual_arr[0]
+                            # Use first dict element as template for structure
+                            reference_element = next(
+                                (item for item in actual_arr if isinstance(item, dict)),
+                                None,
+                            )
+                            if reference_element is not None:
                                 for _ in range(nulls_added):
                                     null_template = create_null_roof_wall_template(
                                         reference_element
                                     )
                                     actual_arr.append(null_template)
                             else:
-                                # No elements to use as reference - just add None
+                                # No dict elements to use as reference - just add None
                                 padding = [None] * nulls_added
                                 actual_arr.extend(padding)
 
@@ -1652,7 +2201,7 @@ def validate_nlayer_dimensions(
 
 def validate_nlayer_limit(user_data: dict) -> list:
     """
-    Validate that the 'nlayer' parameter does not exceed the supported limit (15) for each site.
+    Validate that the 'nlayer' parameter is an integer within the supported range [1, 15] for each site.
 
     Parameters
     ----------
@@ -1662,10 +2211,14 @@ def validate_nlayer_limit(user_data: dict) -> list:
     Returns
     -------
     errors : list of tuple
-        Each tuple is (path, nlayer_value, error_message) for each site where nlayer > 15 or cannot be interpreted.
+        Each tuple is (path, nlayer_value, error_message) for each site where nlayer is outside [1, 15] or not an integer.
     """
     errors = []
     if not user_data or "sites" not in user_data:
+        return errors
+
+    # gh#2363: skip inactive vertical_layers nlayer limit checks when neither EHC nor SPARTACUS is active.
+    if not _vertical_layers_active_in_phase_a(user_data):
         return errors
 
     sites = user_data.get("sites", [])
@@ -1682,14 +2235,41 @@ def validate_nlayer_limit(user_data: dict) -> list:
         except Exception:
             pass
         if nlayer is not None:
-            try:
+            path = f"sites[{site_idx}].properties.vertical_layers.nlayer"
+            if isinstance(nlayer, bool):
+                errors.append((
+                    path,
+                    nlayer,
+                    f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
+                ))
+                continue
+            if isinstance(nlayer, float):
+                if not nlayer.is_integer():
+                    errors.append((
+                        path,
+                        nlayer,
+                        f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
+                    ))
+                    continue
                 nlayer_int = int(nlayer)
-                if nlayer_int > 15:
-                    path = f"sites[{site_idx}].properties.vertical_layers.nlayer"
-                    errors.append((path, nlayer_int, f"nlayer={nlayer_int} exceeds the supported range [1, 15]. The SPARTACUS radiation scheme supports up to 15 vertical layers. Reduce nlayer to proceed."))
-            except Exception:
-                path = f"sites[{site_idx}].properties.vertical_layers.nlayer"
-                errors.append((path, nlayer, "Could not interpret nlayer value for limit check."))
+            elif isinstance(nlayer, int):
+                nlayer_int = nlayer
+            else:
+                try:
+                    nlayer_int = int(str(nlayer).strip())
+                except Exception:
+                    errors.append((
+                        path,
+                        nlayer,
+                        f"nlayer={nlayer!r} must be an integer within the supported range [1, 15].",
+                    ))
+                    continue
+            if not (1 <= nlayer_int <= 15):
+                errors.append((
+                    path,
+                    nlayer_int,
+                    f"nlayer={nlayer_int} is outside the supported range [1, 15]. The SPARTACUS radiation scheme supports 1 to 15 vertical layers.",
+                ))
     return errors
 
 def _validate_single_forcing_file(
@@ -2172,6 +2752,12 @@ def create_uptodate_yaml_with_missing_params(
     missing_params.sort(key=lambda x: x[0].count("."), reverse=True)
 
     for param_path, standard_value, is_physics in missing_params:
+        # Never pad omitted optional/defaulted fields with speculative `null`
+        # placeholders: Pydantic supplies their defaults, and padding pollutes
+        # updated YAMLs. Only critical missing physics options receive a null
+        # placeholder so the user sees where to declare an explicit choice.
+        if not is_physics:
+            continue
         # Never pad missing 24-hour profile hour slots or day-type blocks with
         # `null` placeholders: doing so would mask incomplete profiles from
         # downstream strict completeness validation across Phase A -> C.
@@ -2277,6 +2863,7 @@ def create_analysis_report(
         urgent_count
         + len(forbidden_extras)
         + dimension_errors_count
+        + nlayer_limit_errors_count
         + forcing_errors_count
         + len(migration_errors)
     )
@@ -2287,6 +2874,15 @@ def create_analysis_report(
 
         for error_msg in migration_errors:
             report_lines.append(f"- {error_msg}")
+            report_lines.append("")
+
+        if nlayer_limit_errors_count > 0:
+            report_lines.append(
+                f"- Found ({nlayer_limit_errors_count}) nlayer range error(s):"
+            )
+            for path, nlayer_value, message in nlayer_limit_errors:
+                value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
+                report_lines.append(f"-- {path}{value_display}: {message}")
             report_lines.append("")
 
         # Dimension mismatch errors - MOST CRITICAL
@@ -2452,7 +3048,6 @@ def create_analysis_report(
         optional_count > 0
         or allowed_extras_count > 0
         or renamed_count > 0
-        or nlayer_limit_errors_count > 0
         or forcing_warnings_count > 0
     )
 
@@ -2468,16 +3063,16 @@ def create_analysis_report(
                 report_lines.append(f"-- {warning_msg}")
             report_lines.append("")
 
-        # Updated optional missing parameters
+        # Optional omitted parameters (left omitted so model defaults apply)
         if optional_count > 0:
             report_lines.append(
-                f"- Updated ({optional_count}) optional missing parameter(s) with null values:"
+                f"- Found ({optional_count}) optional missing parameter(s) (left omitted in updated YAML):"
             )
             for param_path, standard_value, is_physics in missing_params:
                 if not is_physics:
                     # Show full path instead of just the last component
                     report_lines.append(
-                        f"-- {param_path} added to the updated YAML and set to null"
+                        f"-- {param_path} omitted (left omitted in updated YAML)"
                     )
             report_lines.append("")
 
@@ -2503,18 +3098,6 @@ def create_analysis_report(
                 for param_path in no_action_extras:
                     param_name = param_path.split(".")[-1]
                     report_lines.append(f"-- {param_name} at level {param_path}")
-
-        if nlayer_limit_errors_count > 0:
-            report_lines.append(
-                f"- Detected ({nlayer_limit_errors_count}) nlayer warning(s):"
-            )
-            for path, nlayer_value, message in nlayer_limit_errors:
-                value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
-                report_lines.append(f"-- {path}{value_display}: {message}")
-                report_lines.append(
-                    "The SPARTACUS radiation scheme supports up to 15 vertical layers."
-                )
-            report_lines.append("")
 
     # If neither ACTION NEEDED nor NO ACTION NEEDED sections were added,
     # indicate that Phase A passed without issues
@@ -2564,7 +3147,7 @@ def _load_normalised_standard_data(standard_file: str):
 
 def annotate_missing_parameters(
     user_file,
-    standard_file,
+    standard_file=None,
     uptodate_file=None,
     report_file=None,
     mode="public",
@@ -2575,6 +3158,7 @@ def annotate_missing_parameters(
     detect_nlayer: bool = False,
     _preloaded_user_data=_MISSING,
 ):
+    del standard_file  # Retained for signature compatibility; schema introspection is canonical.
     nlayer_per_site = False
     try:
         with open(user_file, "r", encoding="utf-8") as f:
@@ -2589,7 +3173,10 @@ def annotate_missing_parameters(
         # not renamed here: keep its selector and sensor metadata untouched.
         # A mix of legacy and canonical inputs is kept as given and reported.
         if _preloaded_user_data is _MISSING:
-            raw_user_data = safe_load_yaml(original_yaml_content)
+            try:
+                raw_user_data = safe_load_yaml(original_yaml_content)
+            except ValueError as e:
+                raise yaml.YAMLError(str(e)) from e
         else:
             raw_user_data = _preloaded_user_data
         if nlayer is None and detect_nlayer:
@@ -2608,7 +3195,10 @@ def annotate_missing_parameters(
             original_yaml_content, skip=rename_skip
         )
         if renamed_replacements:
-            user_data = safe_load_yaml(original_yaml_content)
+            try:
+                user_data = safe_load_yaml(original_yaml_content)
+            except ValueError as e:
+                raise yaml.YAMLError(str(e)) from e
         else:
             user_data = raw_user_data
         parsed_renames = handle_renamed_parameters_in_parsed_yaml(
@@ -2638,8 +3228,7 @@ def annotate_missing_parameters(
                 allow_unicode=True,
             )
             original_yaml_content = stream.getvalue()
-        standard_data_no_ref = _load_normalised_standard_data(standard_file)
-        # Collapse readable physics names before structure diffs.
+        # Collapse readable physics names before schema checks.
         flatten_physics_in_config(user_data)
     except FileNotFoundError as e:
         print(f"Error: File not found - {e}")
@@ -2660,6 +3249,10 @@ def annotate_missing_parameters(
             message=f"Invalid YAML: {e}",
         )
 
+    # Validate nlayer limit first so oversized nlayer values are reported cleanly
+    # instead of triggering unbounded array padding.
+    nlayer_limit_errors = validate_nlayer_limit(user_data)
+
     # Validate nlayer dimensions if nlayer is provided
     dimension_errors = []
     if nlayer is not None:
@@ -2667,9 +3260,6 @@ def annotate_missing_parameters(
             user_data, nlayer, per_site=nlayer_per_site
         )
         # user_data now contains padded arrays with nulls - we'll write this back
-
-    # Validate nlayer limit regardless of CLI nlayer flag
-    nlayer_limit_errors = validate_nlayer_limit(user_data)
 
     # Validate forcing data if enabled
     forcing_errors = []
@@ -2689,11 +3279,11 @@ def annotate_missing_parameters(
 
     user_data_no_ref = _strip_ref_blocks(user_data)
 
-    missing_params = find_missing_parameters(
-        user_data_no_ref, standard_data_no_ref, _normalised=True
+    missing_params = find_missing_parameters_from_schema(
+        user_data_no_ref, _normalised=True
     )
-    extra_params = find_extra_parameters(
-        user_data_no_ref, standard_data_no_ref, _normalised=True
+    extra_params = find_extra_parameters_from_schema(
+        user_data_no_ref, _normalised=True
     )
     migration_errors = []
     if legacy_soil:
@@ -2771,13 +3361,22 @@ def annotate_missing_parameters(
     ]
 
     has_action_needed = bool(
-        critical_params or dimension_errors or forcing_errors or migration_errors
+        critical_params
+        or dimension_errors
+        or nlayer_limit_errors
+        or forcing_errors
+        or migration_errors
     )
     if has_action_needed:
         if migration_errors:
             print("Action needed: LEGACY SOIL-MOISTURE migration:")
             for error_msg in migration_errors:
                 print(f"  - {error_msg}")
+        if nlayer_limit_errors:
+            print("Action needed: NLAYER range errors:")
+            for path, nlayer_value, message in nlayer_limit_errors:
+                value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
+                print(f"  - {path}{value_display}: {message}")
         if critical_params:
             print("Action needed: CRITICAL parameters missing:")
             for param_path, standard_value, _ in critical_params:
@@ -2820,13 +3419,6 @@ def annotate_missing_parameters(
             print(f"  - {warning_msg}")
         print("")
 
-    if nlayer_limit_errors:
-        print("Warning: NLAYERS exceeding recommended limit:")
-        for path, nlayer_value, message in nlayer_limit_errors:
-            value_display = f" (value={nlayer_value})" if nlayer_value is not None else ""
-            print(f"  - {path}{value_display}: {message}")
-        print("")
-
     # Write output files
     if uptodate_file:
         with open(uptodate_file, "w", encoding="utf-8", newline="\n") as f:
@@ -2856,13 +3448,160 @@ def annotate_missing_parameters(
         forcing_warnings=forcing_warnings,
         migration_errors=migration_errors,
     )
+    vl_active = _vertical_layers_active_in_phase_a(user_data)
+    forcing_deferred = forcing == "on" and forcing_file_is_runtime(user_data)
+    rule_evals = _build_phase_a_rule_evaluations(
+        vl_active=vl_active,
+        nlayer_limit_errors=nlayer_limit_errors,
+        dimension_errors=dimension_errors,
+        forcing_ran=(forcing == "on"),
+        forcing_deferred=forcing_deferred,
+        forcing_errors=forcing_errors,
+        forcing_warnings=forcing_warnings,
+        schema_ran=True,
+        missing_params=missing_params,
+        extra_params=extra_params,
+        migration_errors=migration_errors,
+    )
     return PhaseReport(
         phase="A",
         issues=issues,
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
+        extra={"rule_evaluations": rule_evals},
     )
+
+
+def _build_phase_a_rule_evaluations(
+    *,
+    vl_active: bool = False,
+    nlayer_limit_errors=None,
+    dimension_errors=None,
+    dimension_error_exc: BaseException | None = None,
+    forcing_ran: bool = False,
+    forcing_deferred: bool = False,
+    forcing_errors=None,
+    forcing_warnings=None,
+    schema_ran: bool = False,
+    missing_params=None,
+    extra_params=None,
+    migration_errors=None,
+) -> list[dict]:
+    """Build ``RuleEvaluationRecord`` dicts for Phase A's static catalogue rules."""
+    from .phase_b_rules.rules_core import (  # ruff: ignore[import-outside-top-level]
+        RuleEvaluationRecord,
+        compute_rule_verdict,
+    )
+
+    records: list[RuleEvaluationRecord] = []
+
+    # 1. schema_completeness
+    if not schema_ran:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="schema_completeness",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        missing_list = list(missing_params or ())
+        extra_list = list(extra_params or ())
+        mig_list = list(migration_errors or ())
+        total_schema = len(missing_list) + len(extra_list) + len(mig_list)
+        has_blocking_schema = any(is_phys for _, _, is_phys in missing_list) or bool(
+            mig_list
+        )
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="schema_completeness",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(total_schema),
+                    fix="none",
+                    blocks=has_blocking_schema,
+                ),
+                blocks=has_blocking_schema,
+                issue_count=total_schema,
+            )
+        )
+
+    # 2. vertical_layer_dimensions
+    if dimension_error_exc is not None:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="incomplete",
+                verdict="incomplete",
+                blocks=True,
+                issue_count=1,
+                error=f"{type(dimension_error_exc).__name__}: {dimension_error_exc}",
+            )
+        )
+    elif not vl_active:
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=0,
+            )
+        )
+    else:
+        vl_count = len(nlayer_limit_errors or ()) + len(dimension_errors or ())
+        vl_blocks = bool(vl_count)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="vertical_layer_dimensions",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=vl_blocks,
+                    fix="none",
+                    blocks=vl_blocks,
+                ),
+                blocks=vl_blocks,
+                issue_count=vl_count,
+            )
+        )
+
+    # 3. forcing_data
+    f_errs = list(forcing_errors or ())
+    f_warns = list(forcing_warnings or ())
+    if not forcing_ran or (forcing_deferred and not f_errs):
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="skipped",
+                verdict=None,
+                blocks=False,
+                issue_count=len(f_warns) if forcing_deferred else 0,
+            )
+        )
+    else:
+        f_count = len(f_errs) + len(f_warns)
+        f_blocks = bool(f_errs)
+        records.append(
+            RuleEvaluationRecord(
+                rule_id="forcing_data",
+                status="completed",
+                verdict=compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(f_count),
+                    fix="none",
+                    blocks=f_blocks,
+                ),
+                blocks=f_blocks,
+                issue_count=f_count,
+            )
+        )
+
+    return [rec.to_dict() for rec in records]
 
 
 def _phase_a_failure_report(
@@ -2884,10 +3623,12 @@ def _phase_a_failure_report(
             code=code,
             message=message,
             category="PIPELINE",
+            verdict="needs_input",
         )],
         yaml_in=user_file,
         yaml_out=uptodate_file,
         text_report_path=report_file,
+        extra={"rule_evaluations": _build_phase_a_rule_evaluations()},
     )
 
 
@@ -2935,6 +3676,8 @@ def _issues_from_phase_a_state(
             message=f"Missing parameter: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
+            verdict="needs_input" if is_physics else "notice",
+            rule_id="schema_completeness",
         ))
 
     for old_key, new_key in renamed_replacements or []:
@@ -2946,6 +3689,8 @@ def _issues_from_phase_a_state(
             yaml_path=str(new_key),
             category="STRUCTURE",
             applied_fix=True,
+            verdict="auto_fix",
+            rule_id="schema_completeness",
         ))
 
     for full_path in extra_params or []:
@@ -2956,6 +3701,8 @@ def _issues_from_phase_a_state(
             message=f"Parameter not in standard schema: {full_path}",
             yaml_path=str(full_path),
             category="STRUCTURE",
+            verdict="notice",
+            rule_id="schema_completeness",
         ))
 
     for entry in dimension_errors or []:
@@ -2972,17 +3719,21 @@ def _issues_from_phase_a_state(
             message=message,
             yaml_path=str(path),
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="vertical_layer_dimensions",
         ))
 
     for entry in nlayer_limit_errors or []:
         path, _value, err_message = entry
         issues.append(Issue(
             phase="A",
-            severity=SEVERITY_WARNING,
+            severity=SEVERITY_ERROR,
             code="A.NLAYER_LIMIT",
             message=err_message,
             yaml_path=str(path),
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="vertical_layer_dimensions",
         ))
 
     for err_message in forcing_errors or []:
@@ -2992,6 +3743,8 @@ def _issues_from_phase_a_state(
             code="A.FORCING",
             message=str(err_message),
             category="FORCING",
+            verdict="needs_input",
+            rule_id="forcing_data",
         ))
 
     for err_message in migration_errors or []:
@@ -3002,6 +3755,8 @@ def _issues_from_phase_a_state(
             message=str(err_message),
             yaml_path="model.physics",
             category="STRUCTURE",
+            verdict="needs_input",
+            rule_id="schema_completeness",
         ))
 
     for warning_message in forcing_warnings or []:
@@ -3012,150 +3767,32 @@ def _issues_from_phase_a_state(
             message=str(warning_message),
             yaml_path="model.control.forcing.file",
             category="FORCING",
+            verdict="notice",
+            rule_id="forcing_data",
         ))
 
     return issues
-
-
-def get_current_git_branch() -> str:
-    """
-    Get the current git branch name.
-
-    Returns:
-        Current branch name or 'unknown' if not in a git repo
-    """
-    try:
-        result = subprocess.run(
-            ["git", "branch", "--show-current"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        return result.stdout.strip()
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return "unknown"
-
-
-def check_file_differs_from_master(file_path: str) -> bool:
-    """
-    Check if a file differs from its version in the master branch.
-
-    Args:
-        file_path: Path to the file to check
-
-    Returns:
-        True if file differs from master, False if same or on error
-    """
-    try:
-        # Check if file differs from master branch version
-        result = subprocess.run(
-            ["git", "diff", "master", "--", file_path],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        # If diff output is empty, files are the same
-        return len(result.stdout.strip()) > 0
-    except (subprocess.CalledProcessError, FileNotFoundError):
-        return False
-
-
-def validate_standard_file(standard_file: str) -> bool:
-    """
-    Validate that the standard file exists and is up to date with master branch.
-
-    Args:
-        standard_file: Path to the standard YAML file
-
-    Returns:
-        True if validation passes, False if warnings were issued
-    """
-    print("Validating standard configuration file...")
-
-    # Check if file exists
-    if not os.path.exists(standard_file):
-        print(f"❌ ERROR: Standard file not found: {standard_file}")
-        print(f"   Make sure you're running from the SUEWS root directory")
-        return False
-
-    current_branch = get_current_git_branch()
-
-    if current_branch == "unknown":
-        print(
-            "⚠️  WARNING: Not in a git repository - cannot verify standard file is up to date"
-        )
-        return True
-
-    if current_branch != "master":
-        file_differs = check_file_differs_from_master(standard_file)
-
-        if file_differs:
-            print(
-                f"⚠️  WARNING: You are on branch '{current_branch}' and {os.path.basename(standard_file)} differs from master"
-            )
-            print(f"   This may cause inconsistent parameter detection.")
-            print(f"   RECOMMENDED:")
-            print(f"   1. Switch to master branch: git checkout master")
-            print(
-                f"   2. OR update your {os.path.basename(standard_file)} to match master:"
-            )
-            print(f"      git checkout master -- {standard_file}")
-            print()
-            return False
-        else:
-            print(f"[OK] Branch: {current_branch} (standard file matches master)")
-    else:
-        print(f"[OK] Branch: {current_branch}")
-
-    print(f"[OK] Standard file: {standard_file}")
-    return True
 
 
 def main():
     print(" SUEWS YAML Configuration Analysis")
     print("=" * 50)
 
-    standard_file = "src/supy/sample_data/sample_config.yml"
     user_file = "src/supy/data_model/user.yml"
-
-    # Validate standard file is up to date with master branch
-    validation_passed = validate_standard_file(standard_file)
-    print()
-
-    # Print user file info
     print(f"User YAML file: {user_file}")
     print()
 
-    # If validation failed, we can still proceed but user should be aware
-    if not validation_passed:
-        print("⚠️  Proceeding with potentially outdated standard file...")
-        print()
-
     basename = os.path.basename(user_file)
     dirname = os.path.dirname(user_file)
-
-    # Generate file names
     name_without_ext = os.path.splitext(basename)[0]
-    uptodate_filename = f"uptodate_{basename}"
-    report_filename = f"report_{name_without_ext}.txt"
-
-    uptodate_file = os.path.join(dirname, uptodate_filename)
-    report_file = os.path.join(dirname, report_filename)
-
-    # Detect nlayer from user YAML for dimension validation
-    try:
-        from .orchestrator import detect_nlayer_from_user_yaml
-
-        nlayer_value = detect_nlayer_from_user_yaml(user_file)
-    except Exception:
-        nlayer_value = 3  # Default to 3 if detection fails
+    uptodate_file = os.path.join(dirname, f"uptodate_{basename}")
+    report_file = os.path.join(dirname, f"report_{name_without_ext}.txt")
 
     annotate_missing_parameters(
         user_file=user_file,
-        standard_file=standard_file,
         uptodate_file=uptodate_file,
         report_file=report_file,
-        nlayer=nlayer_value,
+        detect_nlayer=True,
     )
 
 

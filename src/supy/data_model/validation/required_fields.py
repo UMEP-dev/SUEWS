@@ -24,6 +24,30 @@ This module contains:
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux, consumed by
   ``SUEWSConfig._iter_critical_null_site_param_issues``.
+- ``CO2_*``, ``QF_STATISTICAL_HEAT_DIGITS``, ``HEAT_METABOLISM_SCALARS`` and
+  ``OHM_COEF_*``, the
+  anthropogenic CO2 scalars and land-cover OHM coefficients with the methods
+  that read them, consumed by
+  ``SUEWSConfig._iter_active_ohm_co2_scalar_issues`` (gh#2309); not yet
+  described in ``DOC_REQUIRED_WHEN``.
+- The scheme-gated tables for the biogenic CO2 parameters
+  (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
+  (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds and AnOHM
+  parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
+  the field in the kernel (gh#2309). These are not yet described in
+  ``DOC_REQUIRED_WHEN``.
+- The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
+  mirroring the engine bridge's own requirements (gh#2309), consumed by
+  ``SUEWSConfig.validate_snow_parameters`` and
+  ``SUEWSConfig.validate_scheme_gated_parameters``.
+- The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
+  ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
+  consumed by ``SUEWSConfig._iter_active_thermal_issues``.
+- The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
+  with the methods under which the engine bridge reads each (gh#2309),
+  consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``, and
+  ``HOURLY_PROFILE_NULL_SLOT_DIGITS``, consumed by
+  ``SUEWSConfig.validate_hourly_profile_hours``.
 - ``WATER_DISTRIBUTION_REQUIRED``, the destinations each surface must route
   water to, consumed by ``WaterDistribution.validate_distribution``. A failure
   there raises a validation error when a configuration loads, matching the
@@ -33,9 +57,11 @@ This module contains:
   documentation generator. Most entries are derived from the constants above;
   the ``AnthropogenicEmissions`` entry mirrors the DLS checks in
   ``SUEWSConfig.validate_model_output_timestamp_reference`` and
-  ``SUEWSConfig.validate_dls_parameters`` instead, and the ``IrrigationParams``
-  entry mirrors the irrigation-window check in the Phase B validation pipeline
-  (``phase_b_rules.other_rules``).
+  ``SUEWSConfig.validate_dls_parameters``, and the ``IrrigationParams``
+  entry mirrors the scheme-gated irrigation-window check enforced by both
+  ``SUEWSConfig.validate_irrigation_parameters`` / ``validate_doy_parameters``
+  and Phase B (``phase_b_rules.other_rules``) via
+  ``validation.rules.hard_invariants``.
 - ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
   which share shading requirements across parameter models, full
   configurations and raw YAML diagnostics.
@@ -57,6 +83,8 @@ needing a value.
 """
 
 from __future__ import annotations
+
+import struct
 
 # (message, fix) keyed by field name.
 RequirementTable = dict[str, tuple[str, str]]
@@ -243,6 +271,252 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
     ),
 }
 
+# Anthropogenic CO2 scalars, each with the emissions methods under which
+# suews_phys_anthro.f95 reads it and the engine bridge
+# (``apply_anthro_emis_overrides``) requires it (gh#2309, gh#2470):
+# - the fuel emission factor, the fossil-fuel fractions and the CO2
+#   metabolism bounds build the CO2 flux only under a CO2 method
+#   (``EmissionsMethod >= 11``, ``calc_co2``);
+# - the vehicle energy factor converts traffic QF to CO2 under a CO2 method
+#   and builds QF itself under the statistical heat methods (units digit 4-6);
+# - the heat metabolism bounds set ``QF_metab`` under every method except 0.
+# Omitted or null, each was dropped from the engine YAML and refused only at
+# run time. Checked by SUEWSConfig._iter_active_ohm_co2_scalar_issues.
+CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
+CO2_ONLY_SCALARS: tuple[str, ...] = (
+    "emission_factor_co2_fuel",
+    "fraction_fossil_fuel_heating",
+    "fraction_fossil_fuel_non_heating",
+    "emission_co2_metabolism_max",
+    "emission_co2_metabolism_min",
+)
+CO2_VEHICLE_ENERGY_SCALAR: str = "emission_factor_energy_vehicle"
+QF_STATISTICAL_HEAT_DIGITS: tuple[int, ...] = (4, 5, 6)
+HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
+    "emission_heat_metabolism_max",
+    "emission_heat_metabolism_min",
+)
+
+# Biogenic CO2 parameters on each vegetated surface with ``sfr > 0``, keyed by
+# the tens digit (family) of the biogenic emissions methods that read them in
+# suews_phys_biogenco2.f95: the rectangular hyperbola (1x) uses alpha and beta,
+# the Bellucco local and general models (2x, 3x) add the curvature theta, the
+# conductance model (4x) uses beta alone, and every family uses the
+# respiration coefficients, but only on a surface above
+# ``BIOGENIC_RESPIRATION_SFR_MIN`` when all vegetation together exceeds
+# ``BIOGENIC_RESPIRATION_VEG_SUM_MIN``. Omitted, each was dropped from the
+# engine YAML, so the configuration loaded and was refused only by the engine
+# bridge at run time (gh#2309). These gates never exceed the bridge's own
+# (``suews_bridge`` ``yaml_config.rs``). Checked by
+# SUEWSConfig._iter_critical_null_site_param_issues.
+BIOGENIC_CO2_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass")
+BIOGENIC_CO2_REQUIRED: RequirementTable = {
+    "alpha_bio_co2": (
+        "Quantum yield is required when the biogenic CO2 method uses it",
+        "Add the mean apparent ecosystem quantum yield in umol umol-1",
+    ),
+    "beta_bio_co2": (
+        "Light-saturated photosynthesis rate is required when the biogenic CO2 method uses it",
+        "Add the light-saturated gross photosynthesis rate in umol m-2 s-1",
+    ),
+    "theta_bio_co2": (
+        "Light-response curvature is required when the biogenic CO2 method uses it",
+        "Add the curvature of the non-rectangular hyperbola (0-1)",
+    ),
+    "resp_a": (
+        "Base respiration rate is required when biogenic CO2 is active",
+        "Add the base respiration rate coefficient in umol m-2 s-1",
+    ),
+    "resp_b": (
+        "Respiration temperature sensitivity is required when biogenic CO2 is active",
+        "Add the respiration temperature sensitivity in K-1",
+    ),
+}
+BIOGENIC_RESPIRATION_FIELDS: tuple[str, ...] = ("resp_a", "resp_b")
+# The kernel compares against default-real (single-precision) literals and the
+# bridge mirrors them as ``0.005_f32 as f64``; the same widened values are used
+# here so an ``sfr`` of exactly 0.005 (or a vegetation total of exactly 0.01)
+# counts as read, as it does there.
+BIOGENIC_RESPIRATION_SFR_MIN: float = struct.unpack("f", struct.pack("f", 0.005))[0]
+BIOGENIC_RESPIRATION_VEG_SUM_MIN: float = struct.unpack("f", struct.pack("f", 0.01))[0]
+BIOGENIC_CO2_REQUIRED_FAMILIES: dict[str, tuple[int, ...]] = {
+    "alpha_bio_co2": (1, 2, 3),
+    "beta_bio_co2": (1, 2, 3, 4),
+    "theta_bio_co2": (2, 3),
+    "resp_a": (1, 2, 3, 4),
+    "resp_b": (1, 2, 3, 4),
+}
+# Defaulted biogenic parameters that must not be set to null where read.
+# The minimum respiration is checked on every active vegetated surface under
+# every family (gh#2087). The general model (3x) reads the enhancement
+# coefficients from the evergreen surface whenever any vegetation is present,
+# whatever the evergreen fraction, as the bridge requires; only when an absent
+# vegetated surface carries a -999 or non-finite sentinel coefficient does the
+# kernel read the first present vegetated surface instead (#2363), which is
+# not checked here. Omitting them keeps the default.
+BIOGENIC_CO2_NON_NULL_FAMILIES: dict[str, tuple[int, ...]] = {
+    "min_res_bioco2": (1, 2, 3, 4),
+}
+BIOGENIC_CO2_ENH_FIELDS: tuple[str, ...] = ("alpha_enh_bioco2", "beta_enh_bioco2")
+BIOGENIC_CO2_ENH_FAMILIES: tuple[int, ...] = (3,)
+BIOGENIC_CO2_ENH_SURFACE: str = "evetr"
+
+# Modelled-LAI power coefficients on each vegetated surface with ``sfr > 0``
+# (suews_phys_lai.f95). Omitted, each was dropped from the engine YAML and
+# refused only by the engine bridge at run time (gh#2309).
+LAI_POWER_REQUIRED: RequirementTable = {
+    "growth_lai": (
+        "LAI growth power coefficient is required for modelled LAI",
+        "Add the LAI growth power coefficient",
+    ),
+    "growth_gdd": (
+        "GDD growth power coefficient is required for modelled LAI",
+        "Add the GDD growth power coefficient in K-1 d-1",
+    ),
+    "senescence_lai": (
+        "LAI senescence power coefficient is required for modelled LAI",
+        "Add the LAI senescence power coefficient",
+    ),
+    "senescence_sdd": (
+        "SDD senescence power coefficient is required for modelled LAI",
+        "Add the SDD senescence power coefficient in K-1 d-1",
+    ),
+}
+
+# Storage-heat methods whose QS reads the land-cover OHM coefficients and the
+# thresholds that weight their regimes (suews_phys_ohm.f95): grid OHM (1), the
+# AnOHM spin-up fallback (3) and building-only DyOHM (8), which keeps grid OHM
+# for every surface before replacing the building term. Full DyOHM (6) and
+# DyOHM with STEBBS (7) compute QS from their own dynamic coefficients instead.
+# An unresolved method counts as reading them. The engine bridge
+# (``apply_ohm_overrides``) requires every season and term on all seven
+# surfaces under these methods, whatever their ``sfr``, because
+# ``OHM_coef_cal`` loops over every surface (gh#2309).
+OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 8)
+OHM_COEF_SEASONS: tuple[str, ...] = (
+    "summer_dry",
+    "summer_wet",
+    "winter_dry",
+    "winter_wet",
+)
+OHM_COEF_TERMS: tuple[str, ...] = ("a1", "a2", "a3")
+LAND_COVER_SURFACES: tuple[str, ...] = (
+    "paved",
+    "bldgs",
+    "evetr",
+    "dectr",
+    "grass",
+    "bsoil",
+    "water",
+)
+# The wet/dry threshold compares the soil store with its capacity, so
+# OHM_coef_surface reads it only for vegetated and bare-soil surfaces with a
+# positive soil store capacity (never paved, buildings or water).
+OHM_WET_DRY_SURFACES: tuple[str, ...] = ("evetr", "dectr", "grass", "bsoil")
+# AnOHM reads its thermal parameters only under storage-heat method 3.
+ANOHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (3,)
+ANOHM_FIELDS: tuple[str, ...] = ("ch_anohm", "k_anohm", "rho_cp_anohm")
+
+# Snow scalars with no default that the snow scheme reads whenever snow is
+# enabled (``snow_use != 0``): the rain/snow threshold and the density bounds
+# (suews_phys_snow.f95). Omitted or null, each was dropped from the engine
+# YAML and refused only by the engine bridge at run time (``suews_bridge``
+# ``yaml_config.rs`` ``apply_snow_overrides``; gh#1982, gh#2309).
+SNOW_ACTIVE_REQUIRED_FIELDS: tuple[str, ...] = (
+    "temperature_rain_snow_threshold",
+    "snow_density_min",
+    "snow_density_max",
+)
+# Snow storage heat reads the ``winter_wet`` OHM coefficients of the snow
+# surface when ``snow_use == 1`` and QS calls OHM: storage-heat methods 1, 6,
+# 7 and 8, and the AnOHM (3) spin-up (``snow_ohm_is_read`` in the bridge).
+SNOW_OHM_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 6, 7, 8)
+SNOW_OHM_SEASON: str = "winter_wet"
+SNOW_OHM_COEFFICIENTS: tuple[str, ...] = ("a1", "a2", "a3")
+
+# Water-use parameters, each with the condition under which the engine
+# bridge requires it (``apply_irrigation_overrides``) because the kernel reads
+# it (suews_phys_dailystate.f95, suews_phys_waterdist.f95). Omitted or null,
+# each was dropped from the engine YAML and refused only at run time (gh#2309):
+# - ``h_maintain``: modelled irrigation, i.e. ``water_use`` modelled (0) with
+#   at least one ``daywat == 1``;
+# - ``internalwateruse_h``: whenever water use can be non-zero, i.e. modelled
+#   irrigation or observed water use (``water_use`` 1);
+# - each surface's ``irrigation_fraction``: whenever ``water_use`` is
+#   modelled, whatever the ``daywat`` flags.
+IRRIGATION_MODELLED_REQUIRED_FIELDS: tuple[str, ...] = ("h_maintain",)
+IRRIGATION_WATER_USE_REQUIRED_FIELDS: tuple[str, ...] = ("internalwateruse_h",)
+WATER_USE_OBSERVED: int = 1
+WATER_USE_MODELLED: int = 0
+
+# ``DayProfile`` fields under ``anthropogenic_emissions``, each with the
+# emissions methods under which the engine bridge
+# (``apply_anthro_emis_overrides``) requires both day values because
+# suews_phys_anthro.f95 or the daily state reads them (gh#2309). A ``working_day``
+# or ``holiday`` set to null used to be dropped from the engine YAML and
+# refused only at run time; omitting it keeps the field's default.
+# - ``baset_cooling``/``baset_heating``: every method, 0 included
+#   (``update_DailyState_Day`` reads them for the degree days);
+# - ``qf0_beu``/``popdensdaytime``: every method except 0;
+# - the other heat fields: the units digit of the method selects the heat
+#   basis (``DAY_PROFILE_HEAT_DIGITS``);
+# - ``co2.emission_factor_co2_vehicle``: the CO2 methods (11 and above);
+# - ``co2.traffic_rate``: the detailed methods (units digit 4-6).
+# The irrigation ``WeeklyProfile`` flags follow the same pattern:
+# ``daywat.<day>`` is read whenever water use is modelled, ``daywatper.<day>``
+# only when that day's ``daywat`` is 1 (``apply_irrigation_overrides``).
+DAY_PROFILE_HEAT_ALWAYS: tuple[str, ...] = ("baset_cooling", "baset_heating")
+DAY_PROFILE_HEAT_EMISSIONS_ON: tuple[str, ...] = ("qf0_beu", "popdensdaytime")
+DAY_PROFILE_HEAT_DIGITS: dict[str, tuple[int, ...]] = {
+    "qf_a": (2, 5),
+    "qf_b": (2, 5),
+    "qf_c": (2, 5),
+    "ah_min": (1, 3, 4, 6),
+    "ah_slope_heating": (1, 3, 4, 6),
+    "ah_slope_cooling": (3, 6),
+}
+DAY_PROFILE_CO2_MIN_METHOD: dict[str, int] = {"emission_factor_co2_vehicle": 11}
+DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
+
+# Hourly profiles whose slots suews_phys_anthro.f95 reads only under some
+# emissions units digits, so that a null slot is rejected at load only there
+# (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
+# digit 4-6), and under emissions 1-3 the validator's science fixes null it
+# (``_CO2_BLOCK_QF_FIELDS_4_TO_6`` in ``pipeline/patches.py``). The engine
+# bridge still requires its slots whenever emissions is not 0, so a null slot
+# under units digit 1-3 (emissions 1-3, 11-13, ...) is refused there at run
+# time, not at load. Presence and hour coverage keep the owning scheme's wider
+# gate.
+HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
+    "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
+}
+DAY_PROFILE_DAYS: tuple[str, ...] = ("working_day", "holiday")
+
+# Thermal layers and initial temperatures, each with the condition under which
+# the engine bridge reads it (``apply_ehc_overrides`` and
+# ``apply_state_overrides`` in ``yaml_config.rs``; gh#2309):
+# - a land-cover ``thermal_layers`` array the scheme reads must hold one entry
+#   per material layer (``ThermalLayers`` holds five and
+#   ``vertical_layers.ndepth`` must be 5), because an omitted entry shifts the
+#   deeper layers up. EHC (5) reads every layer of ``dz``, ``k`` and
+#   ``rho_cp``; the DyOHM family (6, 7 outside the buildings, 8 on the
+#   buildings) reads the first; every other method reads the first ``k`` and
+#   ``rho_cp`` when they are given, for the diagnostic surface temperature
+#   (``suews_update_tsurf_dyohm``). Which surfaces each method reads is
+#   ``SUEWSConfig._surface_thermal_layer_contract``. A missing array is
+#   refused under EHC; under the DyOHM family only the building arrays are
+#   required so far (``DYOHM_BUILDING_LAYERS_REQUIRED``);
+# - the roof and wall ``thermal_layers`` when EHC resolves the facets (EHC
+#   with SPARTACUS), every layer;
+# - ``initial_states.<surface>.tsfc`` under every method (the surface energy
+#   balance starts from it), ``initial_states.<surface>.tin`` under EHC, the
+#   roof and wall ``tsfc`` under SPARTACUS and their ``tin`` when EHC resolves
+#   the facets. These have defaults, so only an explicit null is refused.
+THERMAL_LAYER_COUNT: int = 5
+THERMAL_LAYER_FIELDS: tuple[str, ...] = ("dz", "k", "rho_cp")
+THERMAL_LAYER_DIAGNOSTIC_FIELDS: tuple[str, ...] = ("k", "rho_cp")
+EHC_STORAGE_HEAT_METHOD: int = 5
+
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).
 # Checked by SUEWSConfig._iter_critical_null_site_param_issues (gh#2077, gh#2001).
@@ -376,9 +650,10 @@ def _dls_condition(other_end: str) -> str:
 def _irrigation_condition(other_end: str) -> str:
     """Describe when one end of the irrigation window must be supplied."""
     return (
-        f"``{other_end}`` is set to a day of year (not ``0`` or null): the "
-        "irrigation window "
-        "needs both ends, or neither"
+        f"modelled irrigation is active (``model.physics.water_use`` is ``0`` / "
+        f"``modelled`` and at least one weekday in ``irrigation.daywat`` is "
+        f"``1.0``) and ``{other_end}`` is set to a day of year (not ``0`` or "
+        "null): the irrigation window needs both ends, or neither"
     )
 
 

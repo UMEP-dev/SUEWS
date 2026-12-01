@@ -30,7 +30,7 @@ from supy.data_model.validation.pipeline.phase_a import (
 )
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.unit,
     pytest.mark.cfg,
     pytest.mark.contract("C-VALID", "C-API", "C-ERROR"),
 ]
@@ -250,8 +250,8 @@ def test_cli_phase_a_annotates_missing_optional_and_critical_params(
         Path(opt_env["data"]["updated_yaml"]).read_text(encoding="utf-8"),
         Loader=yaml.SafeLoader,
     )
-    assert "start_time" in opt_updated["model"]["control"]
-    assert opt_updated["model"]["control"]["start_time"] is None
+    # Omitted optional fields are reported as A.MISSING_PARAM but not padded with null.
+    assert "start_time" not in opt_updated["model"]["control"]
 
     # Critical missing physics parameter -> error, exit 1, annotated with null
     crit_dir = tmp_path / "crit"
@@ -314,8 +314,10 @@ def test_cli_phase_a_handles_text_renames_and_compatibility_folds(
 def test_cli_phase_a_detects_nlayer_mismatch_from_shared_parse(
     sample_yaml_dict: dict, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Shared-parse nlayer detection pads short vertical-layer arrays."""
+    """Shared-parse nlayer detection pads short vertical-layer arrays when SPARTACUS is active."""
     payload = copy.deepcopy(sample_yaml_dict)
+    payload["model"]["physics"]["storage_heat"] = {"value": 5}
+    payload["model"]["physics"]["net_radiation"] = {"value": 1001}
     vl = payload["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"] = {"value": 4}
     assert len(vl["veg_frac"]["value"]) == 3

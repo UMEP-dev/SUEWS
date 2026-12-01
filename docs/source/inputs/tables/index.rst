@@ -7,17 +7,9 @@
 Table-based Input Files (Legacy Format)
 ========================================
 
-.. warning::
+.. include:: /inputs/tables/legacy-banner.txt
 
-   **DEPRECATED FORMAT**: Table-based input files are deprecated as of 2025 and will be removed by end of 2025.
-
-   **For new users**: Please use the modern :doc:`YAML format <../yaml/index>` instead.
-
-   **For existing users**: Please migrate to the YAML format using the :doc:`Transition Guide <../transition_guide>`
-
-
-
-This documentation covers the legacy table-based input format used in SUEWS prior to 2025. These files allow you to specify detailed parameters to describe the characteristics of your site using multiple CSV/text files.
+This documentation covers the legacy table-based input format that SUEWS used before YAML configuration. These files allow you to specify detailed parameters to describe the characteristics of your site using multiple CSV/text files.
 
 Legacy Table-based Format
 --------------------------

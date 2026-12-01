@@ -27,7 +27,7 @@ Map each code change to the docs that must move:
 | Code change | Docs to check |
 |-------------|---------------|
 | Data-model field rename, removal or type change (`src/supy/data_model/core/`) | `docs/source/inputs/transition_guide.rst` (migration note with the exact `suews convert` / `suews schema migrate` call); grep `docs/` for the old dotted name and YAML leaf. Config reference regenerates. |
-| Schema bump (`CURRENT_SCHEMA_VERSION` moved) | `docs/source/contributing/schema/schema_versioning.rst`, `transition_guide.rst`, `schema.json`; for a formal release `docs/source/version-history/v<tag>.rst`. A bump without doc churn fails `schema-version-audit.yml`. |
+| Schema bump (`CURRENT_SCHEMA_VERSION` moved) | `docs/source/contributing/schema/schema_versioning.rst`, `transition_guide.rst`; for a formal release `docs/source/version-history/v<tag>.rst`. A bump without doc churn fails `schema-version-audit.yml`. |
 | Physics-option enum (`naming-convention.md` Rule 3 families, e.g. `net_radiation`, `storage_heat`) | Option docs and any tutorial that sets the old name or integer code. |
 | Scheme physics (`src/suews/src/suews_phys_<scheme>.f95`) | That scheme's section in `docs/source/parameterisations-and-sub-models.rst`: options, equations, defaults, units, citations. |
 | Output variable (`src/supy/data_model/output/*_vars.py`, `OUTPUT_REGISTRY`) | Generated `outputs/variables/`; hand-written pages in `docs/source/outputs/`. ESTM: the scheme is disabled (gh#1802) but its group stays in the output contract at -999; see `dev-ref/ESTM_REACTIVATION.md` before touching it. |
@@ -61,7 +61,7 @@ If you edited anything, run `make docs` or say why you could not and list the fi
 Mode: drift | standalone | release
 Drift found: <one-line list of code->doc gaps, or "none">
 Edits applied: <files changed + one-line each, or "none" / "findings-only">
-Generated artefacts needing regeneration: <e.g. config-reference RST, df_forcing.rst, schema.json, or "none">
+Generated artefacts needing regeneration: <e.g. config-reference RST, df_forcing.rst, or "none">
 Needs human/scientific judgement (NOT edited):
 - <ambiguous physics wording, a "since" version you could not pin, a claim you cannot ground in code/rules>
 Outward actions a maintainer must take: <e.g. run republish-docs for stable, or "none">

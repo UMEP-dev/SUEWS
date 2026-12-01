@@ -8,6 +8,8 @@
 Input Options
 ~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. NB: follow the rules to write items here:
 .. Description: concise information to describe the meaning of the option, always include unit if applicable
 .. this `Description` are synced by multiple places in the doc as the source info.
@@ -1098,7 +1100,7 @@ Input Options
 	:Configuration:
 		.. csv-table::
 			:class: longtable
-			:file: csv-table/FcEF_v_kgkmWD.csv
+			:file: csv-table/FcEF_v_kgkmWE.csv
 			:header-rows: 1
 			:widths: 44 18 38
 
@@ -3218,7 +3220,7 @@ Input Options
 	:Configuration:
 		.. csv-table::
 			:class: longtable
-			:file: csv-table/snowDensMax.csv
+			:file: csv-table/SnowDensMax.csv
 			:header-rows: 1
 			:widths: 44 18 38
 
@@ -3231,7 +3233,7 @@ Input Options
 	:Configuration:
 		.. csv-table::
 			:class: longtable
-			:file: csv-table/snowDensMin.csv
+			:file: csv-table/SnowDensMin.csv
 			:header-rows: 1
 			:widths: 44 18 38
 

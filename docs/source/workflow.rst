@@ -10,7 +10,7 @@ SUEWS is a powerful urban climate modelling tool delivered through **SuPy**, a c
 What is SUEWS?
 --------------
 
-SUEWS (Surface Urban Energy and Water balance Scheme) is a physics-based model that simulates urban surface energy and water balance through Python. The model helps researchers understand:
+SUEWS (Surface Urban Energy and Water Balance Scheme) is a physics-based model that simulates urban surface energy and water balance through Python. The model helps researchers understand:
 
 - **Urban heat islands** and energy flux dynamics
 - **Urban hydrology** and surface water balance  
@@ -25,7 +25,7 @@ Part I: Your First Simulation (Interactive Tutorial)
 The best way to understand SUEWS is to run it immediately. Follow this interactive tutorial to get hands-on experience.
 
 Installation and Setup
-^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~
 
 **Install SuPy:**
 
@@ -45,10 +45,10 @@ Installation and Setup
 
    # Verify installation
    print(f"SUEWS version: {sp.__version__}")
-   print("✅ SUEWS is ready to use!")
+   print("[OK] SUEWS is ready to use!")
 
 Quick Start: Sample Data Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Step 1: Load sample data and run your first simulation**
 
@@ -59,28 +59,28 @@ Quick Start: Sample Data Tutorial
    # Create simulation with built-in sample data
    sim = SUEWSSimulation.from_sample_data()
 
-   # Run simulation
-   sim.run()
+   # Run simulation and capture the SUEWSOutput object
+   output = sim.run()
 
-   print("🎉 Congratulations! You've run your first urban climate simulation.")
-   print(f"Generated {len(sim.results)} time steps of urban climate data")
+   print("Congratulations! You have run your first urban climate simulation.")
+   print(f"Generated {len(output.df)} time steps of urban climate data")
 
 **Step 2: Explore your results**
 
 .. code-block:: python
 
    # Quick overview of results structure
-   print("📈 Results structure:")
-   print(f"Time steps: {len(sim.results)}")
-   print(f"Output groups: {sim.results.columns.get_level_values('group').unique().tolist()}")
+   print("Results structure:")
+   print(f"Time steps: {len(output.df)}")
+   print(f"Output groups: {output.groups}")
 
    # Extract key variables using get_variable() helper
    # (Results use MultiIndex columns with levels 'group' and 'var')
    qn = sim.get_variable('QN', group='SUEWS')
    qh = sim.get_variable('QH', group='SUEWS')
    print("\nSample energy flux statistics:")
-   print(f"Net radiation (QN): {qn.mean().values[0]:.1f} W/m²")
-   print(f"Sensible heat (QH): {qh.mean().values[0]:.1f} W/m²")
+   print(f"Net radiation (QN): {qn.mean().values[0]:.1f} W m-2")
+   print(f"Sensible heat (QH): {qh.mean().values[0]:.1f} W m-2")
 
 **Step 3: Create your first urban climate visualisation**
 
@@ -107,13 +107,13 @@ Quick Start: Sample Data Tutorial
     daily_energy = df_energy.resample('D', level='datetime').mean()
 
     daily_energy.plot(ax=axes[0,0], title='Daily Mean Energy Fluxes')
-    axes[0,0].set_ylabel('Energy Flux (W/m²)')
+    axes[0,0].set_ylabel('Energy Flux (W m-2)')
     axes[0,0].legend(bbox_to_anchor=(1.05, 1), loc='upper left')
 
     # Monthly patterns
     monthly_energy = df_energy.groupby(df_energy.index.get_level_values("datetime").month).mean()
     monthly_energy.plot(kind='bar', ax=axes[0,1], title='Monthly Energy Balance')
-    axes[0,1].set_ylabel('Energy Flux (W/m²)')
+    axes[0,1].set_ylabel('Energy Flux (W m-2)')
     axes[0,1].set_xlabel('Month')
 
     # Diurnal patterns (summer months)
@@ -122,7 +122,7 @@ Quick Start: Sample Data Tutorial
     summer_temp = t2[summer_mask]
     hourly_temp = summer_temp.groupby(summer_temp.index.get_level_values("datetime").hour).mean()
     hourly_temp.iloc[:, 0].plot(ax=axes[1,0], title='Summer Diurnal Temperature Cycle', marker='o')
-    axes[1,0].set_ylabel('Air Temperature (°C)')
+    axes[1,0].set_ylabel('Air Temperature (degC)')
     axes[1,0].set_xlabel('Hour of Day')
     axes[1,0].grid(True, alpha=0.3)
 
@@ -142,7 +142,7 @@ Quick Start: Sample Data Tutorial
     plt.show()
 
 Understanding Your Results
-^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The simulation produces comprehensive urban climate data:
 
@@ -154,25 +154,25 @@ The simulation produces comprehensive urban climate data:
      - Units
      - Description
    * - **QN**
-     - W/m²
+     - W |m^-2|
      - Net all-wave radiation (incoming - outgoing)
    * - **QF**  
-     - W/m²
+     - W |m^-2|
      - Anthropogenic heat flux (human activities)
    * - **QS**
-     - W/m²
+     - W |m^-2|
      - Net storage heat flux (thermal mass)
    * - **QE**
-     - W/m²
+     - W |m^-2|
      - Latent heat flux (evaporation/transpiration)
    * - **QH**
-     - W/m²
+     - W |m^-2|
      - Sensible heat flux (air heating)
    * - **RO**
      - mm
      - Surface runoff from precipitation
    * - **T2**
-     - °C
+     - degC
      - Air temperature at 2m height
    * - **RH2**
      - %
@@ -186,11 +186,11 @@ The simulation produces comprehensive urban climate data:
 
 **Working with Results (Important!)**
 
-Results are stored with MultiIndex columns with levels ``group`` and ``var``. Always use ``sim.get_variable()`` to extract data:
+``output = sim.run()`` returns a ``SUEWSOutput`` object (also accessible later as ``sim.output``, with the full MultiIndex DataFrame at ``output.df``). Results are stored with MultiIndex columns with levels ``group`` and ``var``. Always use ``sim.get_variable()`` (or ``output.get_variable()``) to extract variables:
 
 .. code-block:: python
 
-   # ✅ Correct way to access results
+   # Recommended way to access results
    qh = sim.get_variable('QH', group='SUEWS')
    t2 = sim.get_variable('T2', group='SUEWS')
 
@@ -219,18 +219,18 @@ This notebook includes:
 - Troubleshooting tips
 
 Part II: Configure SUEWS for Your Site
----------------------------------------
+--------------------------------------
 
 Now that you understand how SUEWS works, let's configure it for your specific research site.
 
 Understanding YAML Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format:
+Modern SUEWS uses YAML configuration files that organise all model parameters in a clear, hierarchical structure. This replaces the legacy table-based approach with a more intuitive format. The abbreviated excerpt below illustrates the layout (use ``suews init`` in the next section to generate a complete starter file). Physics options accept an integer code or a readable form; the codes and names are listed in the generated :doc:`/inputs/yaml/index` reference:
 
 .. code-block:: yaml
 
-   # Complete SUEWS configuration example
+   # Illustrative SUEWS YAML configuration excerpt (abbreviated)
    model:
      control:
        tstep: 300  # 5-minute time steps
@@ -241,9 +241,9 @@ Modern SUEWS uses YAML configuration files that organise all model parameters in
        end_time: "2015-12-31"
      physics:
        net_radiation:
-         value: 3  # NARP method
+         value: 3  # NARP, longwave down modelled from air temperature and humidity
        storage_heat:
-         value: 1  # OHM method
+         value: 1  # OHM, without anthropogenic heat
 
    sites:
      - name: MyUrbanSite
@@ -283,30 +283,33 @@ Modern SUEWS uses YAML configuration files that organise all model parameters in
                value: 0.04
 
 Validate Your Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Before running simulations, validate your configuration and review any issues:
+Before running simulations, scaffold a starter case (or bring your own YAML configuration), validate it, and review any issues:
 
 .. code-block:: bash
 
-   # Validate your configuration and report suggested updates
-   suews validate config.yml
+   # Create a starter case directory with sample_config.yml and its sample forcing file
+   suews init my_case
 
-   # Output files:
-   # - updated_config.yml (updated configuration)
-   # - report_config.txt (detailed validation report)
-   # - report_config.json (machine-readable validation report)
+   # Validate the starter configuration and report suggested updates
+   suews validate my_case/sample_config.yml
 
-By default, the validator writes recognised parameter-name updates and may add null placeholders for missing parameters. It reports missing values and physics option conflicts for your attention; the output is not necessarily ready to run.
+   # Output files written in my_case/:
+   # - my_case/updated_sample_config.yml (updated configuration)
+   # - my_case/report_sample_config.txt (detailed validation report)
+   # - my_case/report_sample_config.json (machine-readable validation report)
 
-The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
+For any configuration ``<name>.yml``, ``suews validate`` writes ``updated_<name>.yml``, ``report_<name>.txt``, and ``report_<name>.json`` beside the input file. By default, the validator writes recognised parameter-name updates and may add ``null`` placeholders for missing critical parameters (omitted optional fields are not padded). It reports missing values and physics option conflicts for your attention; the output is not necessarily ready to run.
+
+The command prints "Validation failed" and exits with status 1 if any validation check reports an error; suggestions alone exit with status 0. By default the check includes the forcing file named in the configuration, so a missing forcing file is reported as an error. To check without writing any files, add ``--dry-run``; a dry run leaves out the forcing checks unless you also pass ``--forcing on``. Before running simulations, address the report's **ACTION NEEDED** section and replace any null placeholders listed there with real values.
 
 Scientific changes, such as initial temperatures and small surface-fraction corrections, are only suggested in the report, not written to the YAML. Use ``--science-fixes apply`` to write these changes, or ``--science-fixes off`` to suppress scientific suggestions while retaining validation checks.
 
-For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`.
+For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator (see :doc:`/api/python-cli-equivalents`).
 
 Setup Your Site Tutorial
-^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~
 
 For detailed guidance on configuring SUEWS for your specific site:
 
@@ -320,44 +323,46 @@ This comprehensive notebook covers:
 - Common configuration challenges
 
 Using Your Configuration
-^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-Once you have a YAML configuration file, use the `SUEWSSimulation` class:
+Once you have a YAML configuration file (for example, ``my_case/sample_config.yml`` created by ``suews init my_case`` above, or your own site configuration), load and run it with :class:`~supy.SUEWSSimulation`:
 
 .. code-block:: python
 
    from supy import SUEWSSimulation
 
-   # Create simulation from YAML configuration
-   sim = SUEWSSimulation("path/to/your/config_suews.yml")
+   # Create simulation from the starter YAML configuration
+   # (replace with the path to your own site YAML file)
+   sim = SUEWSSimulation("my_case/sample_config.yml")
 
    # Run simulation (forcing data loaded from config)
    output = sim.run()
 
-   # Access results
-   print(sim.results)
+   # Access results as a DataFrame
+   print(output.df.head())
 
-   # Save outputs
+   # Save outputs; for the starter case this also writes the typed restart
+   # artefact output_directory/KCL_SUEWS_checkpoint.json ("KCL" is the site name)
    sim.save("output_directory/")
 
-   # Save the typed restart artefact explicitly
+   # Or save the checkpoint explicitly to a path of your choice
    checkpoint_path = output.checkpoint.to_file(
-       "output_directory/{site}_SUEWS_checkpoint.json"
+       "output_directory/KCL_SUEWS_checkpoint.json"
    )
 
-To continue a simulation, pair the same YAML configuration with the checkpoint
-from the previous run and the next forcing period:
+To continue a simulation into a subsequent period, pair the same YAML configuration with the saved checkpoint, your own forcing file for the next contiguous period, and matching date bounds (because ``my_case/sample_config.yml`` sets ``start_time`` and ``end_time`` to 2012, pass ``start_date`` and ``end_date`` to ``run()`` or update those fields in the configuration). The snippet below is a template; replace ``forcing_next_period.txt`` and the date bounds with your next-period forcing file and period:
 
 .. code-block:: python
 
    from supy import SUEWSSimulation
 
+   # Template: supply your own forcing file and matching date bounds for the next period
    sim_next = SUEWSSimulation.from_checkpoint(
-       "path/to/your/config_suews.yml",
-       "output_directory/{site}_SUEWS_checkpoint.json",
+       "my_case/sample_config.yml",
+       "output_directory/KCL_SUEWS_checkpoint.json",
    )
    sim_next.update_forcing("forcing_next_period.txt")
-   output_next = sim_next.run()
+   output_next = sim_next.run(start_date="2013-01-01", end_date="2013-12-31")
 
 The checkpoint is intentionally only the typed runtime state. To continue a
 run, load the same YAML configuration, attach the next forcing period, and run
@@ -405,7 +410,7 @@ carry this run-provenance record; use ``sim.save()`` when it is required.
 For detailed examples, see :doc:`/sub-tutorials/suews-simulation-tutorial`.
 
 Data Requirements and Quality
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Essential Data for Your Site:**
 
@@ -429,63 +434,76 @@ For detailed guidance on obtaining and preparing surface characteristics data,
 see :doc:`/inputs/surface-data-preparation`.
 
 Part III: Advanced Applications and Research
----------------------------------------------
+--------------------------------------------
 
 SuPy enables sophisticated urban climate research through powerful analysis capabilities and model coupling options.
 
 Multi-Site and Comparative Studies
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Parallel Processing for Multiple Sites:**
 
+The template below illustrates parallel execution across multiple site configurations; supply your own YAML files in place of the placeholder filenames:
+
 .. code-block:: python
 
-   from supy import SUEWSSimulation
+   from pathlib import Path
    from multiprocessing import Pool
+
    import pandas as pd
+   from supy import SUEWSSimulation
 
    def run_site(config_file):
-       """Run SUEWS for a single site configuration"""
+       """Run SUEWS for a single site configuration.
+
+       A SUEWSOutput object cannot be sent back from a worker process, so
+       return plain data and write the checkpoint to a file instead.
+       """
        sim = SUEWSSimulation(config_file)
        output = sim.run()
-       return config_file, output
+       # One grid per simulation; otherwise apply .xs(grid_id, level="grid") to the result.
+       t2 = output.get_variable('T2', group='SUEWS')
+       dt = t2.index.get_level_values("datetime")
+       monthly_t2 = t2.iloc[:, 0].groupby(dt.month).mean()
+       checkpoint_file = output.checkpoint.to_file(
+           Path(config_file).with_suffix(".checkpoint.json")
+       )
+       return config_file, monthly_t2, checkpoint_file
 
-   # Configuration files for different sites
+   # Placeholder paths: supply your own site configuration YAML files
    site_configs = [
        "config_london.yml",
        "config_manchester.yml",
        "config_birmingham.yml"
    ]
 
-   # Parallel execution across all sites
-   with Pool() as pool:
-       results = pool.map(run_site, site_configs)
+   # The guard is required where multiprocessing starts workers by
+   # spawning a new interpreter (Windows and macOS)
+   if __name__ == "__main__":
+       # Parallel execution across all sites
+       with Pool() as pool:
+           results = pool.map(run_site, site_configs)
 
-   # Note: Each result tuple contains a SUEWSOutput object. Its checkpoint
-   # can be saved or passed to SUEWSSimulation.from_checkpoint(...) later.
+       # Each checkpoint file can be passed to SUEWSSimulation.from_checkpoint(...) later
+       monthly_temps = {name: monthly_t2 for name, monthly_t2, _ in results}
+       checkpoints = {name: checkpoint_file for name, _, checkpoint_file in results}
 
-   monthly_temps = {}
-   checkpoints = {}
-   for name, output in results:
-       # One grid per simulation; otherwise apply .xs(grid_id, level="grid") to each result.
-       t2 = output.get_variable('T2', group='SUEWS')
-       dt = t2.index.get_level_values("datetime")
-       monthly_temps[name] = t2.iloc[:, 0].groupby(dt.month).mean()
-       checkpoints[name] = output.checkpoint
-
-   temp_comparison = pd.DataFrame(monthly_temps)
-   temp_comparison.plot(kind='bar', title='Monthly Temperature Comparison')
+       temp_comparison = pd.DataFrame(monthly_temps)
+       temp_comparison.plot(kind='bar', title='Monthly Temperature Comparison')
 
 Climate Change Impact Studies
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Scenario-Based Analysis:**
 
+The template below compares climate scenarios; supply your own scenario YAML files (each pointing to its respective forcing data) in place of the placeholder filenames:
+
 .. code-block:: python
 
+   import pandas as pd
    from supy import SUEWSSimulation
 
-   # Define climate scenarios with different forcing files
+   # Placeholder paths: supply your own scenario configuration YAML files
    scenarios = {
        'baseline': 'config_baseline.yml',
        'rcp45_2050': 'config_rcp45.yml',
@@ -515,7 +533,7 @@ Climate Change Impact Studies
    temp_baseline = baseline.get_variable('T2', group='SUEWS').iloc[:, 0]
    temp_rcp85 = rcp85.get_variable('T2', group='SUEWS').iloc[:, 0]
    temp_change = temp_rcp85.mean() - temp_baseline.mean()
-   print(f"Projected temperature increase: {temp_change:.1f}°C")
+   print(f"Projected temperature increase: {temp_change:.1f} degC")
 
    # Energy flux changes
    baseline_fluxes = get_variables(baseline, ['QH', 'QE', 'QS'])
@@ -530,11 +548,13 @@ Climate Change Impact Studies
 **Complete Tutorial**: :doc:`Impact Studies </auto_examples/tutorial_04_impact_studies>`
 
 Model Coupling and Integration
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 SuPy enables integration with other atmospheric and urban models:
 
 .. code-block:: python
+
+   import pandas as pd
 
    # Example: Prepare SUEWS output for WRF coupling
    def prepare_wrf_coupling(sim, grid_config):
@@ -551,13 +571,13 @@ SuPy enables integration with other atmospheric and urban models:
        def get_var(name):
            return sim.get_variable(name, group='SUEWS').iloc[:, 0]
 
-       # Extract surface fluxes for WRF
+       # Extract surface fluxes and states for WRF
        wrf_fluxes = pd.DataFrame({
            'sensible_heat': get_var('QH'),
            'latent_heat': get_var('QE'),
            'ground_heat': get_var('QS'),
-           'momentum_flux': get_var('Tau'),
-           'surface_temp': get_var('TSurf')
+           'friction_velocity': get_var('UStar'),
+           'surface_temp': get_var('Tsurf')
        })
 
        return wrf_fluxes
@@ -565,7 +585,7 @@ SuPy enables integration with other atmospheric and urban models:
 **Complete Tutorial**: :doc:`External Model Integration </auto_examples/tutorial_06_external_coupling>`
 
 Advanced Analysis Patterns
-^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 **Urban Heat Island Analysis:**
 
@@ -601,6 +621,8 @@ Advanced Analysis Patterns
 **Energy Balance Analysis:**
 
 .. code-block:: python
+
+   import pandas as pd
 
    def analyse_energy_balance(sim):
        """Comprehensive energy balance analysis
@@ -643,7 +665,7 @@ Advanced Analysis Patterns
        }
 
 Migration from Legacy SUEWS
-----------------------------
+---------------------------
 
 **For users transitioning from table-based SUEWS:**
 
@@ -655,30 +677,33 @@ The modern SuPy interface offers significant advantages over legacy formats:
 - **Future development**: All new features use the SuPy interface
 
 Migration Process
-^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~
 
 **Automated Conversion:**
 
+Supply the path to your own legacy ``RunControl.nml`` in place of ``legacy_input_dir/RunControl.nml`` below (see :doc:`/inputs/transition_guide` for full migration instructions):
+
 .. code-block:: bash
 
-   # Convert legacy table inputs to modern YAML
-   suews convert -i legacy_input_dir/RunControl.nml -o modern_config.yml
+   # Convert your legacy table inputs to modern YAML
+   suews convert -i legacy_input_dir/RunControl.nml -o migrated_config.yml
 
 **Testing Your Migration:**
 
 .. code-block:: python
 
+   import pandas as pd
    from supy import SUEWSSimulation
 
-   # Test migrated configuration
+   # Test migrated configuration produced above
    sim = SUEWSSimulation("migrated_config.yml")
 
-   # Short validation run: the whole of the first day (a date-only bound
-   # runs through the end of that day)
+   # Short validation run: the whole of the first day (adjust end_date to match
+   # your forcing period; a date-only bound runs through the end of that day)
    sim.run(end_date="2012-01-01")
 
    # Check energy balance using get_variable()
-   print("✅ Migration validation:")
+   print("[OK] Migration validation:")
    energy_fluxes = pd.DataFrame({
        'QE': sim.get_variable('QE', group='SUEWS').iloc[:, 0],
        'QH': sim.get_variable('QH', group='SUEWS').iloc[:, 0],
@@ -694,7 +719,7 @@ Getting Support and Community
 
 - **GitHub Repository**: `SUEWS on GitHub <https://github.com/UMEP-dev/SUEWS>`__ for issues and contributions
 - **Community**: `Join the SUEWS community <https://community.suews.io>`__ for discussions
-- **Documentation**: :doc:`Complete API reference <inputs/yaml/index>` and parameter guides
+- **Documentation**: :doc:`YAML configuration reference </inputs/yaml/index>` and :doc:`Python API reference </api/simulation>`
 
 **Essential Reading:**
 
@@ -708,8 +733,8 @@ Getting Support and Community
 
 **Recent Applications:**
 
-See `Recent Publications <Recent_publications>`__ for the latest research using SUEWS and SuPy.
+See :ref:`Recent Publications <Recent_publications>` for the latest research using SUEWS and SuPy.
 
 **Training and Workshops:**
 
-The SUEWS community regularly organises training workshops and webinars. Check the mailing list for announcements of upcoming events.
+The SUEWS community regularly organises training workshops and webinars. Check the `SUEWS community forum <https://community.suews.io>`__ for announcements of upcoming events.

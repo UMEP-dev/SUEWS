@@ -1,14 +1,18 @@
-"""Unit tests for the ``validate_config`` MCP tool."""
+"""Unit tests for the ``validate_config`` MCP tool.
+
+Real-CLI integration coverage lives in ``test/mcp/test_tool_validate_cli.py``
+so it runs in the wheel-backed ``native`` lane with ``suews`` installed.
+"""
 
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
+import subprocess
 
 import pytest
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-API", "C-ERROR")]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-API", "C-ERROR")]
 
 
 def test_returns_envelope_from_subprocess(

@@ -7,6 +7,8 @@
 Scheme options
 ~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: CBLUse
 
 	:Requirement:
@@ -15,7 +17,7 @@ Scheme options
 		Determines whether a CBL slab model is used to calculate temperature and humidity.
 	:Configuration:
 		.. csv-table::
-			:file: csv-table/CBLUse.csv
+			:file: csv-table/CBLuse.csv
 			:header-rows: 1
 			:widths: 10 80
 

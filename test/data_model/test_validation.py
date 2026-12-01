@@ -627,7 +627,7 @@ def test_phase_b_validate_model_option_same_albedo_disabled(registry):
     yaml_data_wall = {
         "model": {
             "physics": {
-                "stebbs": {"same_albedo_wall": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_albedo_wall": {"value": 0}}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -642,7 +642,7 @@ def test_phase_b_validate_model_option_same_albedo_disabled(registry):
     yaml_data_roof = {
         "model": {
             "physics": {
-                "stebbs": {"same_albedo_roof": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_albedo_roof": {"value": 0}}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -660,7 +660,7 @@ def test_phase_b_validate_model_option_same_emissivity_disabled(registry):
     yaml_data_wall = {
         "model": {
             "physics": {
-                "stebbs": {"same_emissivity_wall": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_emissivity_wall": {"value": 0}}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -673,7 +673,7 @@ def test_phase_b_validate_model_option_same_emissivity_disabled(registry):
     yaml_data_roof = {
         "model": {
             "physics": {
-                "stebbs": {"same_emissivity_roof": {"value": 0}}
+                "stebbs": {"enabled": {"value": True}, "same_emissivity_roof": {"value": 0}}
             }
         },
         "sites": [{"name": "site1", "properties": {}}],
@@ -1029,7 +1029,7 @@ def test_phase_b_forcing_height_sfr_boundary(registry):
 
 def test_validate_model_option_rcmethod_missing_params(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 1}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1045,7 +1045,7 @@ def test_validate_model_option_rcmethod_missing_params(registry):
 
 def test_validate_model_option_rcmethod_enabled_invalid_values(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 1}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1062,7 +1062,7 @@ def test_validate_model_option_rcmethod_enabled_invalid_values(registry):
 
 def test_validate_model_option_rcmethod_enabled_valid_values(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 1}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1111,9 +1111,9 @@ def test_adjust_model_option_rcmethod_no_action_when_already_set():
     assert len(adjustments) == 0
 
 def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_0_or_1():
-    # setpoint == 0: should nullify all profile entries
+    # setpoint == 0: should nullify all profile entries (when STEBBS is active)
     yaml_data = {
-        "model": {"physics": {"stebbs": {"setpoint": {"value": 0}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 0}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1140,9 +1140,9 @@ def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_0_or_1():
     assert any(a.parameter == "building_archetype.profile_setpoint_temperature_cooling_air.holiday" for a in adjustments)
 
 def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_1():
-    # setpoint == 1: should nullify all profile entries
+    # setpoint == 1: should nullify all profile entries (when STEBBS is active)
     yaml_data = {
-        "model": {"physics": {"stebbs": {"setpoint": {"value": 1}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 1}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1170,7 +1170,7 @@ def test_adjust_model_option_setpointmethod_sets_profiles_to_null_when_1():
 def test_adjust_model_option_setpointmethod_sets_temps_to_null_when_2():
     # setpoint == 2: should nullify setpoint_temperature_heating_air and setpoint_temperature_cooling_air
     yaml_data = {
-        "model": {"physics": {"stebbs": {"setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1191,7 +1191,7 @@ def test_adjust_model_option_setpointmethod_sets_temps_to_null_when_2():
 def test_adjust_model_option_setpointmethod_no_action_when_already_null():
     # Should not add adjustments if already null
     yaml_data = {
-        "model": {"physics": {"stebbs": {"setpoint": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "setpoint": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1210,7 +1210,7 @@ def test_adjust_model_option_setpointmethod_no_action_when_already_null():
 
 def test_validate_model_option_rcmethod2_missing_params(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {"building_archetype": {}},
@@ -1229,7 +1229,7 @@ def test_validate_model_option_rcmethod2_missing_params(registry):
 
 def test_validate_model_option_rcmethod2_all_params_provided(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -1264,7 +1264,7 @@ def test_validate_model_option_rcmethod2_all_params_provided(registry):
 
 def test_validate_model_option_rcmethod2_some_params_missing(registry):
     yaml_data = {
-        "model": {"physics": {"stebbs": {"capacitance": {"value": 2}}}},
+        "model": {"physics": {"stebbs": {"enabled": {"value": True}, "capacitance": {"value": 2}}}},
         "sites": [{
             "name": "site1",
             "properties": {
@@ -2860,7 +2860,7 @@ def test_phase_b_dyohm_methods_do_not_require_spartacus(
 
 
 def test_phase_b_ohmincqf_include_requires_ohm_like_storage(registry):
-    """The QF inclusion switch is invalid outside OHM-like storage heat paths."""
+    """Under #2363, ohm_inc_qf is skipped when storage_heat=ehc (inactive OHM)."""
     yaml_data = {
         "model": {
             "physics": {
@@ -2877,13 +2877,13 @@ def test_phase_b_ohmincqf_include_requires_ohm_like_storage(registry):
         r for r in results if r.parameter == "storageheatmethod-ohmincqf"
     ]
     assert len(storage_results) == 1
-    assert storage_results[0].status == "ERROR"
-    assert "OhmIncQf=1 is only meaningful" in storage_results[0].message
+    assert storage_results[0].status == "PASS"
+    assert "does not use OHM" in storage_results[0].message
 
 
 def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
-    """Non-default STEBBS capacitance/RC choices require STEBBS enabled."""
-    yaml_data_incompatible = {
+    """Under #2363, STEBBS capacitance is skipped when STEBBS is disabled."""
+    yaml_data_disabled = {
         "model": {
             "physics": {
                 "stebbs": {
@@ -2895,13 +2895,11 @@ def test_phase_b_rcmethod_requires_stebbs_enabled(registry):
     }
 
     results = registry["option_dependencies"](
-        ValidationContext(yaml_data=yaml_data_incompatible)
+        ValidationContext(yaml_data=yaml_data_disabled)
     )
 
     rcmethod_results = [r for r in results if r.parameter == "rcmethod-stebbsmethod"]
-    assert len(rcmethod_results) == 1
-    assert rcmethod_results[0].status == "ERROR"
-    assert "only meaningful when STEBBS is enabled" in rcmethod_results[0].message
+    assert rcmethod_results == []
 
     yaml_data_compatible = {
         "model": {
@@ -3383,6 +3381,8 @@ def test_nlayer_height_array_dimension_error():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable EHC (storage_heat=5) so vertical_layers is active (gh#2363)
+    user_data["model"]["physics"]["storage_heat"] = {"value": 5}
     # Set nlayer=3 but truncate height array to 2 elements
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 3
@@ -3424,6 +3424,8 @@ def test_nlayer_veg_frac_array_dimension_error():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable SPARTACUS (net_radiation=1001) so veg_frac is active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer=5 but truncate veg_frac to 3 elements
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 5
@@ -3465,6 +3467,8 @@ def test_nlayer_multiple_arrays_dimension_errors():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable SPARTACUS (net_radiation=1001) so veg_frac and height are active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer=4 but truncate multiple arrays
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 4
@@ -3530,6 +3534,8 @@ def test_nlayer_roofs_walls_dimension_error_with_templates():
     with config_path.open("r", encoding="utf-8") as f:
         user_data = yaml.safe_load(f)
 
+    # Enable SPARTACUS (net_radiation=1001) so roofs/walls facets are active (gh#2363)
+    user_data["model"]["physics"]["net_radiation"] = {"value": 1001}
     # Set nlayer to 2 but keep only 1 roof and 1 wall element
     vl = user_data["sites"][0]["properties"]["vertical_layers"]
     vl["nlayer"]["value"] = 2
@@ -5176,18 +5182,6 @@ def test_phase_b_structured_result_and_rule_order():
     assert ordered_rule_names[: len(expected_prefix)] == expected_prefix
 
 
-def test_supy_validation_backward_compatibility_warns():
-    import supy.validation as legacy_validation
-
-    with pytest.warns(DeprecationWarning):
-        result = legacy_validation.validate_suews_config_conditional(
-            {"model": {"physics": {}}, "sites": []}
-        )
-
-    assert result["errors"] == result.errors
-    assert "errors" in result.to_dict()
-
-
 def test_suews_validate_help_exposes_science_fixes(cli_runner):
     from supy.cmd.validate_config import cli as validate_cli
 
@@ -5282,6 +5276,7 @@ class TestPhaseBRenameAwareLookups:
         )
 
         physics = self._build_physics()
+        physics["stebbs"]["enabled"] = {"value": True}
         del physics["stebbs"]["capacitance"]  # neither current nor legacy spelling present
         errors = [
             r
@@ -5328,14 +5323,16 @@ class TestPhaseBRenameAwareLookups:
 
     def test_empty_required_physics_mapping_flagged(self):
         # A present-but-value-less mapping (`capacitance: {}`) must be flagged
-        # empty — get_value_safe returns the bare mapping, so the rename-aware
-        # rewrite must not let it slip through (regression guard). gh#1456:
-        # capacitance is checked under the nested model.physics.stebbs block.
+        # empty when STEBBS is active — get_value_safe returns the bare mapping,
+        # so the rename-aware rewrite must not let it slip through (regression
+        # guard). gh#1456: capacitance is checked under model.physics.stebbs.
         physics = self._build_physics()
+        physics["stebbs"]["enabled"] = {"value": True}
         physics["stebbs"]["capacitance"] = {}
         assert "model.physics.stebbs.capacitance" in self._empty_param_errors(physics)
         # and via the legacy spelling
         physics = self._build_physics()
+        physics["stebbs"]["enabled"] = {"value": True}
         del physics["stebbs"]["capacitance"]
         physics["stebbs"]["outer_cap_fraction"] = {}
         assert "model.physics.stebbs.capacitance" in self._empty_param_errors(physics)

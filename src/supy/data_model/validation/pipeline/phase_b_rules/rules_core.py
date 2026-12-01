@@ -21,10 +21,17 @@ def function_name(context):
     return errors
 """
 
-from dataclasses import asdict, dataclass, fields
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, fields
 import logging
 from types import MappingProxyType
-from typing import Any, Mapping, Tuple, Optional
+from typing import Any, Literal, Optional
+
+from pydantic import BaseModel
+
+from ...rules.readonly_model import ReadOnlyModelProxy, freeze_model
+from ...rules.typed_view import TypedConfigView
+from ..document import deep_freeze, thaw_copy
 
 
 logger = logging.getLogger("supy.data_model")
@@ -38,6 +45,1219 @@ VALID_SEVERITIES = {
     "INFO",
     "PASS",
 }
+
+FixKind = Literal["none", "unique", "multiple"]
+RuleLevel = Literal["config_runnable", "run_ready"]
+EvaluationStatus = Literal["completed", "incomplete", "skipped"]
+RuleVerdict = Literal[
+    "auto_fix",
+    "suggest",
+    "choose",
+    "needs_input",
+    "notice",
+    "incomplete",
+]
+ConfigVerdict = Literal[
+    "cannot_run",
+    "incomplete",
+    "partial",
+    "config_runnable",
+    "run_ready",
+]
+BlockingClass = Literal[
+    "invariant",
+    "experimental_feature",
+    "inactive_scheme",
+    "advisory",
+]
+
+VALID_FIX_KINDS: frozenset[str] = frozenset({"none", "unique", "multiple"})
+VALID_RULE_LEVELS: frozenset[str] = frozenset({"config_runnable", "run_ready"})
+VALID_EVALUATION_STATUSES: frozenset[str] = frozenset({
+    "completed",
+    "incomplete",
+    "skipped",
+})
+VALID_RULE_VERDICTS: frozenset[str] = frozenset({
+    "auto_fix",
+    "suggest",
+    "choose",
+    "needs_input",
+    "notice",
+    "incomplete",
+})
+VALID_CONFIG_VERDICTS: frozenset[str] = frozenset({
+    "cannot_run",
+    "incomplete",
+    "partial",
+    "config_runnable",
+    "run_ready",
+})
+VALID_PROFILES: frozenset[str] = frozenset({"public", "dev"})
+VALID_BLOCKING_CLASSES: frozenset[str] = frozenset({
+    "invariant",
+    "experimental_feature",
+    "inactive_scheme",
+    "advisory",
+})
+
+# Single source of truth for blocking-vs-warning policy across profiles
+# (Decision 37 / #2348 Open Decision 5 / #2363):
+# - ``invariant``: engine-crashing or invalidating invariants block in all profiles.
+# - ``experimental_feature``: experimental schemes (STEBBS, snow) block in
+#   ``public`` and warn in ``dev``.
+# - ``inactive_scheme``: parameters belonging to inactive physical schemes are
+#   skipped across all profiles (#2363).
+# - ``advisory``: Tier-2 scientific guidance never blocks.
+CANONICAL_BLOCKING_TABLE: Mapping[str, Mapping[str, bool]] = MappingProxyType({
+    "invariant": MappingProxyType({"public": True, "dev": True}),
+    "experimental_feature": MappingProxyType({"public": True, "dev": False}),
+    "inactive_scheme": MappingProxyType({"public": False, "dev": False}),
+    "advisory": MappingProxyType({"public": False, "dev": False}),
+})
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationProfile:
+    """Validation profile controlling which rule classes block."""
+
+    mode: str = "public"
+    strict_initial_state_bounds: bool = True
+    check_forcing: bool = True
+    require_land_cover: bool = True
+
+    def __post_init__(self) -> None:
+        norm = str(self.mode).lower()
+        if norm not in VALID_PROFILES:
+            raise ValueError(
+                f"Unknown validation profile mode {self.mode!r}; "
+                f"expected one of {sorted(VALID_PROFILES)}"
+            )
+        object.__setattr__(self, "mode", norm)
+
+    def blocks_for_class(self, blocking_class: str) -> bool:
+        """Return whether *blocking_class* blocks under this profile."""
+        return blocking_for_profile(blocking_class, self.mode)
+
+
+def blocking_for_profile(
+    blocking_class: str,
+    profile: str | ValidationProfile = "public",
+) -> bool:
+    """Look up blocking policy in :data:`CANONICAL_BLOCKING_TABLE`."""
+    if blocking_class not in CANONICAL_BLOCKING_TABLE:
+        raise ValueError(
+            f"Unknown blocking_class {blocking_class!r}; "
+            f"expected one of {sorted(VALID_BLOCKING_CLASSES)}"
+        )
+    mode = profile.mode if isinstance(profile, ValidationProfile) else str(profile).lower()
+    if mode not in VALID_PROFILES:
+        raise ValueError(
+            f"Unknown validation profile {profile!r}; "
+            f"expected one of {sorted(VALID_PROFILES)}"
+        )
+    return CANONICAL_BLOCKING_TABLE[blocking_class][mode]
+
+
+@dataclass(frozen=True, slots=True)
+class RuleMetadata:
+    """Declarative metadata for one rule in the validator rule catalogue.
+
+    Every rule declares its blocking policy (backed by
+    :data:`CANONICAL_BLOCKING_TABLE`), fix cardinality, physics-changing and
+    destructive flags, field dependency footprint (``reads`` / ``writes`` /
+    ``depends_on``), applicability predicate (``when``), and readiness level.
+
+    ``description`` is the user-facing explanation rendered in the generated
+    validation rulebook (``docs/generate_rulebook_rst.py``). Rules registered
+    through ``RulesRegistry.add_rule`` may leave it empty, in which case
+    the rulebook uses the rule function's docstring instead; catalogue-only
+    entries without a rule function must set it.
+    """
+
+    rule_id: str
+    phase: str = "B"
+    category: str = "GENERAL"
+    blocking_class: BlockingClass = "invariant"
+    fix: FixKind = "none"
+    physics: bool = False
+    destructive: bool = False
+    reads: tuple[str, ...] = ()
+    writes: tuple[str, ...] = ()
+    depends_on: tuple[str, ...] = ()
+    when: Callable[[TypedConfigView], bool] | None = None
+    when_description: str = "always"
+    level: RuleLevel = "config_runnable"
+    description: str = ""
+
+    def __post_init__(self) -> None:
+        if self.blocking_class not in VALID_BLOCKING_CLASSES:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: invalid blocking_class {self.blocking_class!r}"
+            )
+        if self.fix not in VALID_FIX_KINDS:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: invalid fix kind {self.fix!r}; "
+                f"expected one of {sorted(VALID_FIX_KINDS)}"
+            )
+        if self.level not in VALID_RULE_LEVELS:
+            raise ValueError(
+                f"Rule {self.rule_id!r}: invalid level {self.level!r}; "
+                f"expected one of {sorted(VALID_RULE_LEVELS)}"
+            )
+        object.__setattr__(self, "reads", tuple(self.reads))
+        object.__setattr__(self, "writes", tuple(self.writes))
+        object.__setattr__(self, "depends_on", tuple(self.depends_on))
+
+    def blocks(self, profile: str | ValidationProfile = "public") -> bool:
+        """Return whether an issue emitted by this rule blocks under *profile*."""
+        return blocking_for_profile(self.blocking_class, profile)
+
+    def applies(self, view: TypedConfigView) -> bool:
+        """Evaluate ``when`` predicate against *view* (defaults to True)."""
+        if self.when is None:
+            return True
+        return bool(self.when(view))
+
+    def requires_consent(self) -> bool:
+        """Return True when a fix from this rule requires explicit user consent."""
+        return self.fix == "multiple" or (
+            self.fix == "unique" and (self.physics or self.destructive)
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class RuleEvaluationRecord:
+    """Execution status and verdict recorded for one evaluated rule."""
+
+    rule_id: str
+    status: EvaluationStatus
+    verdict: RuleVerdict | None = None
+    blocks: bool = False
+    issue_count: int = 0
+    error: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.status not in VALID_EVALUATION_STATUSES:
+            raise ValueError(
+                f"Invalid evaluation status {self.status!r}; "
+                f"expected one of {sorted(VALID_EVALUATION_STATUSES)}"
+            )
+        if self.verdict is not None and self.verdict not in VALID_RULE_VERDICTS:
+            raise ValueError(
+                f"Invalid rule verdict {self.verdict!r}; "
+                f"expected one of {sorted(VALID_RULE_VERDICTS)}"
+            )
+        if self.status == "incomplete":
+            object.__setattr__(self, "verdict", "incomplete")
+            object.__setattr__(self, "blocks", True)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serialisable dictionary representation."""
+        return {
+            "rule_id": self.rule_id,
+            "status": self.status,
+            "verdict": self.verdict,
+            "blocks": self.blocks,
+            "issue_count": self.issue_count,
+            "error": self.error,
+        }
+
+
+def compute_rule_verdict(
+    *,
+    status: str,
+    has_issue: bool,
+    fix: str = "none",
+    physics: bool = False,
+    destructive: bool = False,
+    blocks: bool = True,
+) -> RuleVerdict | None:
+    """Compute a rule's Tree-1 verdict separately from whether a fix was applied.
+
+    Decision tree (#2348 Tree 1):
+    1. Did the rule finish? If ``status == "incomplete"``, return ``"incomplete"``
+       (always blocks; never treated as a pass).
+    2. If skipped or no issue found, return ``None``.
+    3. Fix cardinality:
+       - ``"none"`` -> ``"needs_input"`` if blocking else ``"notice"``.
+       - ``"multiple"`` -> ``"choose"``.
+       - ``"unique"`` -> ``"suggest"`` if ``physics`` or ``destructive`` else
+         ``"auto_fix"``.
+    """
+    if status == "incomplete":
+        return "incomplete"
+    if status == "skipped" or not has_issue:
+        return None
+    if fix == "none":
+        return "needs_input" if blocks else "notice"
+    if fix == "multiple":
+        return "choose"
+    if fix == "unique":
+        return "suggest" if (physics or destructive) else "auto_fix"
+    raise ValueError(f"Unknown fix kind {fix!r}; expected one of {sorted(VALID_FIX_KINDS)}")
+
+
+_MANDATORY_COMPLETED_CONFIG_RULES: frozenset[str] = frozenset({
+    "experimental_features",
+    "schema_completeness",
+    "pydantic_model",
+    "critical_physics_nulls",
+    "land_cover_sum_kernel",
+})
+_MANDATORY_ACCOUNTED_CONFIG_RULES: frozenset[str] = frozenset({
+    "vertical_layer_dimensions",
+})
+_REQUIRED_RUN_READY_RULES: frozenset[str] = frozenset({
+    "forcing_data",
+    "run_period",
+    "restart_readiness",
+    "backend_readiness",
+})
+
+
+def _has_full_run_ready_evidence(
+    rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
+) -> bool:
+    """Return True when all four ``run_ready`` checks completed without blocking."""
+    completed_clean: set[str] = set()
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            rid = record.rule_id
+            status = record.status
+            blocks = record.blocks
+            verdict = record.verdict
+        else:
+            rid = record.get("rule_id")
+            status = record.get("status")
+            blocks = bool(record.get("blocks", False))
+            verdict = record.get("verdict")
+        if (
+            isinstance(rid, str)
+            and rid in _REQUIRED_RUN_READY_RULES
+            and status == "completed"
+            and not blocks
+            and verdict != "needs_input"
+        ):
+            completed_clean.add(rid)
+    return _REQUIRED_RUN_READY_RULES.issubset(completed_clean)
+
+
+def _snapshot_required_config_rules() -> tuple[frozenset[str], frozenset[str]]:
+    """Return ``(required_completed, required_accounted)`` rule IDs for ``config_runnable``."""
+    required_completed = set(_MANDATORY_COMPLETED_CONFIG_RULES)
+    required_accounted = set(_MANDATORY_ACCOUNTED_CONFIG_RULES)
+    for rid in RulesRegistry.rules:
+        meta = RulesRegistry.get_metadata(rid)
+        if meta.phase != "B" or meta.level != "config_runnable":
+            continue
+        if meta.when is None:
+            required_completed.add(rid)
+        else:
+            required_accounted.add(rid)
+    return frozenset(required_completed), frozenset(required_accounted)
+
+
+def _has_full_config_completion_evidence(
+    rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]],
+    *,
+    required_completed: frozenset[str] | None = None,
+    required_accounted: frozenset[str] | None = None,
+) -> bool:
+    """Return True when evaluations account for all mandatory ``config_runnable`` rules.
+
+    Unconditional checks (Phase A ``experimental_features`` and
+    ``schema_completeness``, Phase C ``pydantic_model``,
+    ``critical_physics_nulls``, and ``land_cover_sum_kernel``, plus all
+    unconditional Phase B validation rules registered on ``RulesRegistry``)
+    must have ``status == "completed"``. Conditional checks
+    (``vertical_layer_dimensions`` and predicate-gated Phase B validation rules
+    with ``when is not None``) must be explicitly accounted for with ``status``
+    in ``{"completed", "skipped"}``.
+    """
+    statuses: dict[str, set[str]] = {}
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            status = record.status
+            rid = record.rule_id
+        else:
+            status = record.get("status")
+            rid = record.get("rule_id")
+        if isinstance(rid, str) and isinstance(status, str):
+            statuses.setdefault(rid, set()).add(status)
+    if not statuses:
+        return False
+
+    if required_completed is None or required_accounted is None:
+        snap_completed, snap_accounted = _snapshot_required_config_rules()
+        if required_completed is None:
+            required_completed = snap_completed
+        if required_accounted is None:
+            required_accounted = snap_accounted
+
+    for rid in required_completed:
+        if "completed" not in statuses.get(rid, ()):
+            return False
+    for rid in required_accounted:
+        if not (statuses.get(rid, set()) & {"completed", "skipped"}):
+            return False
+    return True
+
+
+def compute_config_verdict(
+    *,
+    parse_failed: bool = False,
+    rule_evaluations: Sequence[RuleEvaluationRecord | Mapping[str, Any]] = (),
+    issues: Sequence[Any] = (),
+    config_checked: bool | None = None,
+    run_ready_checked: bool = False,
+    forcing_checked: bool = False,
+    period_checked: bool = False,
+    restart_checked: bool = False,
+    backend_checked: bool = False,
+) -> ConfigVerdict:
+    """Compute the whole-configuration Tree-2 verdict (#2348 Tree 2).
+
+    Outcomes in priority order:
+    1. Parsing fails -> ``"cannot_run"``.
+    2. Any rule failed to run to completion -> ``"incomplete"``.
+    3. Any blocking issue remains -> ``"cannot_run"``.
+    4. Required configuration phases (A, B, C) did not all run to completion
+       (when ``config_checked=False``, or ``config_checked=None`` without
+       completed evaluation evidence covering Phases A, B, and C) -> ``"partial"``.
+    5. Otherwise -> ``"run_ready"`` only when explicit completion evidence is
+       present for all four runtime-readiness checks (forcing, period, restart,
+       and backend) or ``run_ready_checked=True`` is explicitly attested by the
+       execution runtime; otherwise ``"config_runnable"``.
+    """
+    if parse_failed:
+        return "cannot_run"
+
+    for record in rule_evaluations:
+        rec_status = (
+            record.status
+            if isinstance(record, RuleEvaluationRecord)
+            else record.get("status")
+        )
+        if rec_status == "incomplete":
+            return "incomplete"
+
+    for issue in issues:
+        verdict = getattr(issue, "verdict", None)
+        code = str(getattr(issue, "code", "") or "")
+        if verdict == "incomplete" or code.startswith("VALIDATOR.RULE_FAILED."):
+            return "incomplete"
+
+    for record in rule_evaluations:
+        if isinstance(record, RuleEvaluationRecord):
+            rec_status = record.status
+            rec_blocks = record.blocks
+            rec_verdict = record.verdict
+        else:
+            rec_status = record.get("status")
+            rec_blocks = bool(record.get("blocks", False))
+            rec_verdict = record.get("verdict")
+        if rec_status == "completed" and (
+            rec_blocks or rec_verdict == "needs_input"
+        ):
+            return "cannot_run"
+
+    for issue in issues:
+        severity = str(getattr(issue, "severity", getattr(issue, "status", "")) or "").upper()
+        if severity == "ERROR":
+            return "cannot_run"
+
+    config_complete = (
+        _has_full_config_completion_evidence(rule_evaluations)
+        if config_checked is None
+        else bool(config_checked)
+    )
+    if not config_complete:
+        return "partial"
+
+    all_readiness_checked = (
+        run_ready_checked
+        or (forcing_checked and period_checked and restart_checked and backend_checked)
+        or _has_full_run_ready_evidence(rule_evaluations)
+    )
+    return "run_ready" if all_readiness_checked else "config_runnable"
+
+
+_COMPACT_SITE_ENTRY_FIELDS: frozenset[str] = frozenset({
+    "properties",
+    "initial_states",
+    "name",
+    "gridiv",
+})
+
+
+def _split_field_path_segments(path: str) -> tuple[str, ...]:
+    """Split a dotted/bracketed schema field pattern into non-empty segments.
+
+    Compact site-entry paths that omit the site-index wildcard (for example
+    ``sites.properties.land_cover`` or ``sites.initial_states``) are normalised
+    to include the ``*`` site wildcard (``sites.*.properties.land_cover``) so
+    they align consistently with indexed (``sites[0].properties.*``) and
+    explicit-wildcard (``sites.*.properties.*`` / ``sites[*].properties.*``)
+    footprints.
+    """
+    cleaned = path.strip().strip(".")
+    if not cleaned:
+        return ()
+    segments: list[str] = []
+    for raw_part in cleaned.split("."):
+        if not raw_part:
+            continue
+        idx = 0
+        while idx < len(raw_part):
+            open_pos = raw_part.find("[", idx)
+            if open_pos == -1:
+                tail = raw_part[idx:]
+                if tail:
+                    segments.append(tail)
+                break
+            head = raw_part[idx:open_pos]
+            if head:
+                segments.append(head)
+            close_pos = raw_part.find("]", open_pos + 1)
+            if close_pos == -1:
+                segments.append(raw_part[open_pos:])
+                break
+            inner = raw_part[open_pos + 1 : close_pos]
+            if inner:
+                segments.append(inner)
+            idx = close_pos + 1
+    if (
+        len(segments) >= 2
+        and segments[0] == "sites"
+        and segments[1] in _COMPACT_SITE_ENTRY_FIELDS
+    ):
+        segments.insert(1, "*")
+    return tuple(segments)
+
+
+def _field_paths_overlap(path_a: str, path_b: str) -> bool:
+    """Return True when two dotted schema field patterns overlap (segment- and wildcard-aware).
+
+    Supports exact segments, single-segment ``*`` wildcards (including ``[*]``
+    bracket wildcards), multi-segment ``**`` wildcards, compact ``sites.*``
+    aliases (e.g. ``sites.properties.*``), and ancestor/descendant prefix
+    containment.
+    """
+    segs_a = _split_field_path_segments(path_a)
+    segs_b = _split_field_path_segments(path_b)
+    if not segs_a or not segs_b:
+        return False
+
+    memo: dict[tuple[int, int], bool] = {}
+
+    def _match(i: int, j: int) -> bool:
+        key = (i, j)
+        if key in memo:
+            return memo[key]
+        if i == len(segs_a) or j == len(segs_b):
+            memo[key] = True
+            return True
+        sa = segs_a[i]
+        sb = segs_b[j]
+        if sa == "**":
+            res = _match(i + 1, j) or _match(i, j + 1)
+        elif sb == "**":
+            res = _match(i, j + 1) or _match(i + 1, j)
+        elif sa == "*" or sb == "*" or sa == sb:
+            res = _match(i + 1, j + 1)
+        else:
+            res = False
+        memo[key] = res
+        return res
+
+    return _match(0, 0)
+
+
+def _find_unknown_prerequisite_error(
+    catalogue: Mapping[str, RuleMetadata],
+    root_rid: str,
+) -> ValueError | None:
+    """Return a ``ValueError`` if *root_rid* (or any reachable prerequisite) references an unknown rule."""
+    visited: set[str] = set()
+    stack: list[str] = [root_rid]
+    while stack:
+        rid = stack.pop()
+        if rid in visited or rid not in catalogue:
+            continue
+        visited.add(rid)
+        unknown = [dep for dep in catalogue[rid].depends_on if dep not in catalogue]
+        if unknown:
+            unknown_str = ", ".join(repr(dep) for dep in unknown)
+            if rid == root_rid:
+                return ValueError(
+                    f"Rule {rid!r} declares unknown prerequisite(s) not in "
+                    f"catalogue: {unknown_str}"
+                )
+            return ValueError(
+                f"Rule {root_rid!r} depends on {rid!r}, which declares unknown "
+                f"prerequisite(s) not in catalogue: {unknown_str}"
+            )
+        for dep in catalogue[rid].depends_on:
+            if dep not in visited:
+                stack.append(dep)
+    return None
+
+
+def build_rule_dependency_graph(
+    catalogue: Mapping[str, RuleMetadata],
+    rule_ids: Sequence[str] | None = None,
+) -> dict[str, tuple[str, ...]]:
+    """Build explicit + read-after-write execution dependency edges for *catalogue*.
+
+    Rule ``B`` depends on rule ``A`` when:
+    - ``A`` is listed in ``B.depends_on``, OR
+    - ``A.writes`` overlaps ``B.reads`` (for ``A != B``) and ``B`` is not already
+      an explicit prerequisite (direct or transitive ``depends_on`` ancestor) of
+      ``A`` (those reverse edges belong to post-fix rechecking, see
+      :func:`build_recheck_dependency_graph`).
+
+    Raises
+    ------
+    ValueError
+        If any selected rule (or any of its transitive ``depends_on``
+        prerequisites) references a rule ID absent from *catalogue*.
+    """
+    selected = (
+        [rid for rid in rule_ids if rid in catalogue]
+        if rule_ids is not None
+        else list(catalogue.keys())
+    )
+    selected_set = set(selected)
+
+    for rid in selected:
+        err = _find_unknown_prerequisite_error(catalogue, rid)
+        if err is not None:
+            raise err
+
+    # Precompute transitive explicit depends_on ancestors across the full
+    # catalogue so post-fix recheck feedback edges never form cycles with
+    # execution dependencies (even when an intermediate rule is outside
+    # selected_set).
+    explicit_ancestors: dict[str, set[str]] = {}
+
+    def _ancestors_of(rid: str) -> set[str]:
+        if rid in explicit_ancestors:
+            return explicit_ancestors[rid]
+        visited: set[str] = set()
+        stack = [
+            dep
+            for dep in catalogue[rid].depends_on
+            if dep in catalogue and dep != rid
+        ]
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            stack.extend(
+                dep
+                for dep in catalogue[cur].depends_on
+                if dep in catalogue and dep != cur and dep not in visited
+            )
+        explicit_ancestors[rid] = visited
+        return visited
+
+    for rid in selected:
+        _ancestors_of(rid)
+
+    _PHASE_RANK = {"A": 0, "B": 1, "C": 2}
+    graph: dict[str, tuple[str, ...]] = {}
+    for rid in selected:
+        meta = catalogue[rid]
+        deps: list[str] = []
+        seen: set[str] = set()
+        for dep in meta.depends_on:
+            if dep in selected_set and dep not in seen:
+                deps.append(dep)
+                seen.add(dep)
+        if meta.reads:
+            reader_phase_rank = _PHASE_RANK.get(meta.phase, 1)
+            for other_id in selected:
+                if other_id == rid or other_id in seen:
+                    continue
+                if rid in explicit_ancestors[other_id]:
+                    continue
+                other_meta = catalogue[other_id]
+                if not other_meta.writes:
+                    continue
+                writer_phase_rank = _PHASE_RANK.get(other_meta.phase, 1)
+                # Never create backward cross-phase edges (e.g. Phase B fix -> Phase A check).
+                if writer_phase_rank > reader_phase_rank:
+                    continue
+                # Within the same phase, a post-check fix planner (one with
+                # explicit check prerequisites) feeds into recheck rather than
+                # preceding pure read-only check rules in initial execution order.
+                if (
+                    writer_phase_rank == reader_phase_rank
+                    and other_meta.depends_on
+                    and not meta.writes
+                ):
+                    continue
+                # Avoid inferring a mutual cycle when both rules write into the
+                # other's reads (those are independent planners sharing a subtree).
+                if meta.writes and any(
+                    _field_paths_overlap(w_path, r_path)
+                    for w_path in meta.writes
+                    for r_path in other_meta.reads
+                ):
+                    continue
+                if any(
+                    _field_paths_overlap(w_path, r_path)
+                    for w_path in other_meta.writes
+                    for r_path in meta.reads
+                ):
+                    deps.append(other_id)
+                    seen.add(other_id)
+        graph[rid] = tuple(deps)
+    return graph
+
+
+def build_recheck_dependency_graph(
+    catalogue: Mapping[str, RuleMetadata],
+    rule_ids: Sequence[str] | None = None,
+) -> dict[str, tuple[str, ...]]:
+    """Map each writing rule to the rules whose ``reads`` overlap its ``writes``.
+
+    Used after applying fixes to determine which validation rules must be
+    re-evaluated without introducing feedback cycles into execution ordering.
+    """
+    selected = (
+        [rid for rid in rule_ids if rid in catalogue]
+        if rule_ids is not None
+        else list(catalogue.keys())
+    )
+    rechecks: dict[str, tuple[str, ...]] = {}
+    for writer_id in selected:
+        writer_meta = catalogue[writer_id]
+        if not writer_meta.writes:
+            continue
+        impacted = tuple(
+            reader_id
+            for reader_id in selected
+            if reader_id != writer_id
+            and catalogue[reader_id].reads
+            and any(
+                _field_paths_overlap(w_path, r_path)
+                for w_path in writer_meta.writes
+                for r_path in catalogue[reader_id].reads
+            )
+        )
+        if impacted:
+            rechecks[writer_id] = impacted
+    return rechecks
+
+
+def resolve_rule_execution_order(
+    catalogue: Mapping[str, RuleMetadata],
+    preferred_order: Sequence[str] | None = None,
+    *,
+    rule_ids: Sequence[str] | None = None,
+) -> tuple[str, ...]:
+    """Topologically sort rules respecting dependency edges and *preferred_order* tie-breaks.
+
+    Parameters
+    ----------
+    catalogue : Mapping[str, RuleMetadata]
+        Full rule catalogue used to validate ``depends_on`` references and
+        derive execution edges.
+    preferred_order : Sequence[str], optional
+        Tie-breaking order for independent rules.
+    rule_ids : Sequence[str], optional
+        Optional subset of rule IDs from *catalogue* to order while validating
+        prerequisites against the full *catalogue*.
+
+    Raises
+    ------
+    ValueError
+        If any rule declares an unknown prerequisite or the dependency graph
+        contains a cycle.
+    """
+    allowed = (
+        {rid for rid in rule_ids if rid in catalogue}
+        if rule_ids is not None
+        else set(catalogue)
+    )
+    ordered_ids: list[str] = []
+    seen: set[str] = set()
+    for rid in preferred_order or ():
+        if rid in allowed and rid not in seen:
+            ordered_ids.append(rid)
+            seen.add(rid)
+    for rid in (rule_ids if rule_ids is not None else catalogue):
+        if rid in allowed and rid not in seen:
+            ordered_ids.append(rid)
+            seen.add(rid)
+
+    graph = build_rule_dependency_graph(catalogue, ordered_ids)
+    rank = {rid: idx for idx, rid in enumerate(ordered_ids)}
+    indegree = {rid: len(deps) for rid, deps in graph.items()}
+    dependents: dict[str, list[str]] = {rid: [] for rid in ordered_ids}
+    for rid, deps in graph.items():
+        for dep in deps:
+            dependents[dep].append(rid)
+
+    ready = sorted((rid for rid, deg in indegree.items() if deg == 0), key=rank.__getitem__)
+    result: list[str] = []
+    while ready:
+        current = ready.pop(0)
+        result.append(current)
+        for nxt in dependents[current]:
+            indegree[nxt] -= 1
+            if indegree[nxt] == 0:
+                ready.append(nxt)
+        ready.sort(key=rank.__getitem__)
+
+    if len(result) != len(ordered_ids):
+        cyclic = sorted(rid for rid, deg in indegree.items() if deg > 0)
+        raise ValueError(
+            f"Rule dependency graph contains a cycle involving: {', '.join(cyclic)}"
+        )
+    return tuple(result)
+
+
+def _when_stebbs_active(view: TypedConfigView) -> bool:
+    """Predicate: STEBBS is active (``stebbs_method != 0``)."""
+    return view.physics.stebbs_method != 0
+
+
+def _when_stebbs_default(view: TypedConfigView) -> bool:
+    """Predicate: STEBBS default/full mode (``stebbs_method == 1``)."""
+    return view.physics.stebbs_method == 1
+
+
+def _when_snow_active(view: TypedConfigView) -> bool:
+    """Predicate: snow scheme is enabled (``snow_use != 0``)."""
+    code = view.physics.code("snow_use", 0)
+    return code is None or code != 0
+
+
+def _when_spartacus_active(view: TypedConfigView) -> bool:
+    """Predicate: SPARTACUS radiation is enabled."""
+    return view.physics.is_spartacus_enabled
+
+
+# Canonical catalogue metadata for non-Phase-B rules and scientific fix rules
+# (#2348 Roadmap h / #600 carryover, strictly excluding #1973).
+STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
+    "experimental_features": RuleMetadata(
+        rule_id="experimental_features",
+        description=(
+            "Checks whether ``model.physics`` enables an experimental scheme "
+            "(STEBBS, or snow with ``snow_use`` not 0) or holds an unreadable "
+            "STEBBS selector. Each one is a blocking error in the ``public`` "
+            "profile and a non-blocking warning in the ``dev`` profile."
+        ),
+        phase="A",
+        category="POLICY",
+        blocking_class="experimental_feature",
+        fix="none",
+        reads=("model.physics.stebbs", "model.physics.snow_use"),
+        when_description="always",
+        level="config_runnable",
+    ),
+    "schema_completeness": RuleMetadata(
+        rule_id="schema_completeness",
+        description=(
+            "Compares the configuration with the ``SUEWSConfig`` schema, skipping "
+            "parameters of inactive schemes. Missing physics options are blocking "
+            "errors; other missing fields without a default, and keys that are not "
+            "in the schema, are warnings. Legacy parameter names are renamed to "
+            "their current names and reported as applied updates. Observed soil "
+            "moisture set the legacy way is a blocking error until the "
+            "configuration is converted."
+        ),
+        phase="A",
+        category="STRUCTURE",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model", "sites"),
+        when_description="always",
+        level="config_runnable",
+    ),
+    "vertical_layer_dimensions": RuleMetadata(
+        rule_id="vertical_layer_dimensions",
+        description=(
+            "Applies when vertical layers are in use (EHC storage heat or SPARTACUS "
+            "radiation). Each site's ``vertical_layers.nlayer`` must be an integer "
+            "from 1 to 15; ``building_frac`` and ``building_scale`` must have "
+            "``nlayer`` entries and ``height`` ``nlayer`` + 1. With SPARTACUS, "
+            "``veg_frac``, ``veg_scale``, ``veg_ext``, ``roofs``, ``walls`` and the "
+            "initial-state ``roofs`` and ``walls`` are checked too. Every length "
+            "mismatch is a blocking error; arrays that are too short are padded "
+            "with nulls for the user to fill in."
+        ),
+        phase="A",
+        category="STRUCTURE",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.physics", "sites.*.properties.vertical_layers", "sites.*.initial_states"),
+        when_description="vertical_layers active (EHC or SPARTACUS)",
+        level="config_runnable",
+    ),
+    "forcing_data": RuleMetadata(
+        rule_id="forcing_data",
+        description=(
+            "When forcing checks are enabled, each forcing file named in "
+            "``model.control.forcing`` must exist, load, and pass the forcing "
+            "checks for the selected physics, and the forcing must cover the run "
+            "from ``model.control.start_time`` to ``model.control.end_time``. "
+            "Failures are blocking errors. A null file entry means forcing is "
+            "supplied at run time; it is reported as a warning and the check is "
+            "skipped."
+        ),
+        phase="A",
+        category="FORCING",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.control.forcing", "model.control.start_time", "model.control.end_time"),
+        when_description="forcing validation enabled",
+        level="run_ready",
+    ),
+    "run_period": RuleMetadata(
+        rule_id="run_period",
+        description=(
+            "Loads the forcing as a run would (resampled to "
+            "``model.control.tstep``, with several files merged), cuts it to the "
+            "run period between ``model.control.start_time`` and "
+            "``model.control.end_time``, and repeats the forcing checks on that "
+            "period. Any failure is a blocking error. Runs only when forcing checks "
+            "are enabled and ``forcing_data`` passed."
+        ),
+        phase="A",
+        category="FORCING",
+        blocking_class="invariant",
+        fix="none",
+        reads=(
+            "model.control.forcing",
+            "model.control.start_time",
+            "model.control.end_time",
+            "model.control.tstep",
+        ),
+        when_description="forcing validation enabled",
+        level="run_ready",
+    ),
+    "restart_readiness": RuleMetadata(
+        rule_id="restart_readiness",
+        description=(
+            "Checks that site ``gridiv`` values are unique and that the "
+            "streaming-output settings under ``model.control.output`` are valid. "
+            "When a checkpoint is supplied, it must match the sites' grids, use the "
+            "timestep ``model.control.tstep``, continue from the start of the "
+            "forcing, and pass the simulation backend's preflight check. Each "
+            "failure is a blocking error."
+        ),
+        phase="C",
+        category="RUNTIME",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.control.output", "sites.*.initial_states"),
+        when_description="run-ready evaluation enabled",
+        level="run_ready",
+    ),
+    "backend_readiness": RuleMetadata(
+        rule_id="backend_readiness",
+        description=(
+            "Checks that the compiled simulation backend can be imported and that "
+            "its output layout is compatible. When validating a YAML file, a "
+            "missing backend marks the check as skipped; when assessing a loaded "
+            "simulation, it is a blocking error."
+        ),
+        phase="C",
+        category="RUNTIME",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.physics",),
+        when_description="run-ready evaluation enabled",
+        level="run_ready",
+    ),
+    "pydantic_model": RuleMetadata(
+        rule_id="pydantic_model",
+        description=(
+            "Builds a ``SUEWSConfig`` from the configuration and reports each "
+            "data-model validation error as a blocking error. An unknown key that "
+            "is a renamed legacy field is reported with its new name. Input "
+            "rejected while preparing the model, and failures of the final "
+            "engine-contract check, are blocking errors too."
+        ),
+        phase="C",
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model", "sites"),
+        when_description="always",
+        level="config_runnable",
+    ),
+    "critical_physics_nulls": RuleMetadata(
+        rule_id="critical_physics_nulls",
+        description=(
+            "Checks the required physics options in ``model.physics`` and, when "
+            "STEBBS is active, the STEBBS switches under ``model.physics.stebbs`` "
+            "(``ohm_inc_qf`` is skipped when OHM is not used). An option set "
+            "explicitly to null is a blocking error. Options missing altogether are "
+            "reported here only when the pipeline does not include Phase A, which "
+            "reports them otherwise."
+        ),
+        phase="C",
+        category="CONFIG_CONSISTENCY",
+        blocking_class="invariant",
+        fix="none",
+        reads=("model.physics",),
+        when_description="always",
+        level="config_runnable",
+    ),
+    "land_cover_sum_kernel": RuleMetadata(
+        rule_id="land_cover_sum_kernel",
+        description=(
+            "For each site, sums the surface fractions (``sfr``) under "
+            "``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total "
+            "within 1e-4 is a non-blocking warning, and a larger difference is a "
+            "blocking error. All-zero, non-finite or out-of-range fractions are "
+            "also blocking errors."
+        ),
+        phase="C",
+        category="LAND_COVER",
+        blocking_class="invariant",
+        fix="none",
+        reads=("sites.*.properties.land_cover",),
+        when_description="always",
+        level="config_runnable",
+    ),
+    # Scientific fix planners (consent-gated when physics=True or destructive=True)
+    "land_cover_fraction_fix": RuleMetadata(
+        rule_id="land_cover_fraction_fix",
+        description=(
+            "When a site's surface fractions sum to within 1e-4 of 1.0 but not "
+            "within 1e-6, proposes adding the remainder to the ``sfr`` of the "
+            "surface with the largest fraction, so that the fractions sum to "
+            "exactly 1.0."
+        ),
+        phase="B",
+        category="LAND_COVER",
+        blocking_class="advisory",
+        fix="unique",
+        physics=False,
+        destructive=False,
+        reads=("sites.*.properties.land_cover",),
+        writes=("sites.*.properties.land_cover",),
+        depends_on=("land_cover",),
+        when_description="land-cover sum drift within 1e-4",
+        level="config_runnable",
+    ),
+    "initial_state_temperatures": RuleMetadata(
+        rule_id="initial_state_temperatures",
+        description=(
+            "Using the CRU monthly mean air temperature for the site's ``lat`` and "
+            "``lng`` in the month of the start date, proposes initial surface "
+            "``temperature`` (all layers), ``tsfc`` and ``tin``, including those of "
+            "the initial-state ``roofs`` and ``walls``. With STEBBS enabled, also "
+            "proposes the initial indoor and outdoor air temperatures and the "
+            "monthly and annual air-temperature metrics. Only fields that are "
+            "present and differ from the target are changed."
+        ),
+        phase="B",
+        category="SEASONAL",
+        blocking_class="advisory",
+        fix="unique",
+        physics=True,
+        destructive=False,
+        reads=(
+            "model.control.start_time",
+            "model.physics.stebbs",
+            "sites.*.properties.lat",
+            "sites.*.properties.lng",
+            "sites.*.properties.stebbs",
+            "sites.*.initial_states",
+        ),
+        writes=("sites.*.initial_states", "sites.*.properties.stebbs"),
+        depends_on=("geographic",),
+        when_description="start_date and site coordinates available",
+        level="config_runnable",
+    ),
+    "seasonal_lai_albedo": RuleMetadata(
+        rule_id="seasonal_lai_albedo",
+        description=(
+            "Works out the season at the start date from the site latitude. For "
+            "active deciduous trees, proposes an initial leaf area index "
+            "``lai_id`` (``lai_min`` in winter, ``lai_max`` in summer, their mean "
+            "in spring and autumn). For active grass and tree surfaces, proposes "
+            "an initial albedo ``alb_id`` from ``alb_min`` and ``alb_max``: the "
+            "summer value (``alb_min`` for grass, ``alb_max`` for trees) in summer "
+            "and in the tropics, the opposite in winter, and their midpoint in "
+            "spring and autumn, where only an ``alb_id`` that is already set is "
+            "changed. In summer and in the tropics, proposes removing the initial "
+            "snow albedo ``snowalb``."
+        ),
+        phase="B",
+        category="SEASONAL",
+        blocking_class="advisory",
+        fix="unique",
+        physics=True,
+        destructive=False,
+        reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.land_cover", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
+        depends_on=("geographic", "land_cover"),
+        when_description="start_date and site latitude available",
+        level="config_runnable",
+    ),
+    "soilstore_initialisation": RuleMetadata(
+        rule_id="soilstore_initialisation",
+        description=(
+            "For each active non-water surface with a soil-store capacity of at "
+            "least 10 mm, inspects the initial ``soilstore``. A null value or one "
+            "below 10 mm gets a proposed value of half the capacity (at least 10 "
+            "mm); a value above capacity is reduced to the capacity. An omitted "
+            "value is reduced to the capacity only when the 150 mm default would "
+            "exceed it."
+        ),
+        phase="B",
+        category="INITIAL_STATES",
+        blocking_class="advisory",
+        fix="unique",
+        physics=True,
+        destructive=False,
+        reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
+        depends_on=("land_cover",),
+        when_description="active non-water surfaces with a null, low (< 10 mm) or over-capacity soilstore",
+        level="config_runnable",
+    ),
+    "hot_cold_run_switch": RuleMetadata(
+        rule_id="hot_cold_run_switch",
+        description=(
+            "Reserved catalogue entry for aligning initial states with a warm or "
+            "cold start. No check or fix implements it yet, so it is always "
+            "recorded as skipped and changes nothing."
+        ),
+        phase="B",
+        category="INITIAL_STATES",
+        blocking_class="advisory",
+        fix="multiple",
+        physics=True,
+        destructive=False,
+        reads=("model.control.start_time", "sites.*.initial_states"),
+        writes=("sites.*.initial_states",),
+        depends_on=("geographic",),
+        when_description="warm/cold start initial-state alignment",
+        level="config_runnable",
+    ),
+    "dls_timezone_fix": RuleMetadata(
+        rule_id="dls_timezone_fix",
+        description=(
+            "From the site's ``lat`` and ``lng`` and the model year, computes the "
+            "UTC offset and daylight-saving schedule. Proposes setting ``timezone`` "
+            "when it differs from the computed offset. When exactly one of "
+            "``startdls`` and ``enddls`` is set under ``anthropogenic_emissions``, "
+            "proposes the missing day; a complete pair is never overwritten. Needs "
+            "a start date."
+        ),
+        phase="B",
+        category="GEOGRAPHY",
+        blocking_class="advisory",
+        fix="unique",
+        physics=True,
+        destructive=False,
+        reads=("sites.*.properties.lat", "sites.*.properties.lng", "sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
+        writes=("sites.*.properties.timezone", "sites.*.properties.anthropogenic_emissions"),
+        depends_on=("geographic",),
+        when_description="start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)",
+        level="config_runnable",
+    ),
+    "rcmethod_capacity_fix": RuleMetadata(
+        rule_id="rcmethod_capacity_fix",
+        description=(
+            "When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, "
+            "proposes setting the archetype's external heat-capacity fractions of "
+            "roof and wall, ``fraction_heat_capacity_roof_external`` and "
+            "``fraction_heat_capacity_wall_external``, to 0.5."
+        ),
+        phase="B",
+        category="MODEL_OPTIONS",
+        blocking_class="advisory",
+        fix="unique",
+        physics=True,
+        destructive=False,
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        writes=("sites.*.properties.building_archetype",),
+        depends_on=("rcmethod",),
+        when=_when_stebbs_active,
+        when_description="STEBBS active and capacitance == 0",
+        level="config_runnable",
+    ),
+    "disabled_scheme_nullification": RuleMetadata(
+        rule_id="disabled_scheme_nullification",
+        description=(
+            "When STEBBS is switched off, proposes nulling each site's ``stebbs`` "
+            "and ``building_archetype`` blocks, keeping the fields other active "
+            "schemes still read. When CO2 emissions are disabled, proposes nulling "
+            "``anthropogenic_emissions.co2`` (keeping fields the anthropogenic-heat "
+            "calculation reads) and the biogenic CO2 parameters of the vegetated "
+            "surfaces."
+        ),
+        phase="B",
+        category="MODEL_OPTIONS",
+        blocking_class="advisory",
+        fix="unique",
+        physics=False,
+        destructive=True,
+        reads=("model.physics", "sites.*.properties"),
+        writes=("sites.*.properties.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.anthropogenic_emissions.co2", "sites.*.properties.land_cover"),
+        depends_on=("option_dependencies",),
+        when_description="disabled STEBBS or CO2 options with populated unused blocks",
+        level="config_runnable",
+    ),
+    "setpoint_cleanup": RuleMetadata(
+        rule_id="setpoint_cleanup",
+        description=(
+            "When STEBBS is active, removes the setpoint inputs the selected "
+            "``model.physics.stebbs.setpoint`` option does not use: with "
+            "``setpoint`` 2 it proposes nulling the scalar "
+            "``setpoint_temperature_heating_air`` and "
+            "``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling "
+            "the corresponding ``profile_setpoint_temperature_*`` profiles."
+        ),
+        phase="B",
+        category="MODEL_OPTIONS",
+        blocking_class="advisory",
+        fix="unique",
+        physics=False,
+        destructive=True,
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype"),
+        writes=("sites.*.properties.building_archetype",),
+        depends_on=("setpoint",),
+        when=_when_stebbs_active,
+        when_description="STEBBS active with unused setpoint scalars or profiles",
+        level="config_runnable",
+    ),
+    "wwr_wall_window_cleanup": RuleMetadata(
+        rule_id="wwr_wall_window_cleanup",
+        description=(
+            "When STEBBS is in its default mode, reads each site's "
+            "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
+            "the window properties; at 1 it proposes nulling the external-wall "
+            "properties. A ratio of 1 together with ``same_albedo_wall`` or "
+            "``same_emissivity_wall`` set to 1 is a blocking contradiction, and no "
+            "fixes are applied."
+        ),
+        phase="B",
+        category="MODEL_OPTIONS",
+        blocking_class="advisory",
+        fix="unique",
+        physics=False,
+        destructive=True,
+        reads=("model.physics.stebbs", "sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
+        writes=("sites.*.properties.building_archetype", "sites.*.properties.stebbs"),
+        depends_on=("archetype_properties", "same_albedo", "same_emissivity"),
+        when=_when_stebbs_default,
+        when_description="STEBBS default mode with WWR == 0 or WWR == 1",
+        level="config_runnable",
+    ),
+})
 
 
 @dataclass
@@ -56,33 +1276,87 @@ class ValidationResult:
     severity: Optional[str] = None
     path: Optional[str] = None
     source: str = "phase_b"
+    verdict: Optional[str] = None
+    rule_id: Optional[str] = None
 
     def __setattr__(self, name, value):
-        if name == "status" and isinstance(value, str):
-            value = value.upper()
-            object.__setattr__(self, name, value)
-            if "severity" in self.__dict__:
-                object.__setattr__(self, "severity", value)
+        if name in {"status", "severity"} and isinstance(value, str):
+            norm = value.upper()
+            if self.__dict__.get("_initialized", False) and norm not in VALID_SEVERITIES:
+                raise ValueError(
+                    f"Invalid validation {name} '{norm}'. "
+                    f"Expected one of {sorted(VALID_SEVERITIES)}."
+                )
+            object.__setattr__(self, name, norm)
+            if name == "status" and self.__dict__.get("_initialized", False):
+                object.__setattr__(self, "severity", norm)
             return
         object.__setattr__(self, name, value)
 
     def __post_init__(self):
-        self.status = (self.status or "INFO").upper()
-        self.severity = (self.severity or self.status).upper()
-        if self.severity not in VALID_SEVERITIES:
+        status_norm = (self.status or "INFO").upper()
+        severity_norm = (self.severity or status_norm).upper()
+        if status_norm not in VALID_SEVERITIES:
             raise ValueError(
-                f"Invalid validation severity '{self.severity}'. "
+                f"Invalid validation status '{status_norm}'. "
                 f"Expected one of {sorted(VALID_SEVERITIES)}."
             )
+        if severity_norm not in VALID_SEVERITIES:
+            raise ValueError(
+                f"Invalid validation severity '{severity_norm}'. "
+                f"Expected one of {sorted(VALID_SEVERITIES)}."
+            )
+        object.__setattr__(self, "status", status_norm)
+        object.__setattr__(self, "severity", severity_norm)
         if self.code is None:
             normalised_parameter = self.parameter.replace(".", "_").replace(" ", "_")
-            self.code = f"{self.category}.{normalised_parameter}".upper()
+            object.__setattr__(
+                self, "code", f"{self.category}.{normalised_parameter}".upper()
+            )
         if self.path is None:
-            self.path = self.parameter
+            object.__setattr__(self, "path", self.parameter)
+        if self.verdict is not None and self.verdict not in VALID_RULE_VERDICTS:
+            raise ValueError(
+                f"Invalid rule verdict {self.verdict!r}; "
+                f"expected one of {sorted(VALID_RULE_VERDICTS)}."
+            )
+        object.__setattr__(self, "_initialized", True)
 
     def to_dict(self) -> dict:
         """Return a stable serialisable representation for reports and JSON."""
-        return asdict(self)
+        return {
+            f.name: thaw_copy(getattr(self, f.name))
+            for f in fields(self)
+        }
+
+    @classmethod
+    def from_violation(cls, violation) -> "ValidationResult":
+        """Build a Phase B ERROR ``ValidationResult`` from a shared ``InvariantViolation``."""
+        return cls(
+            status="ERROR",
+            category=violation.category,
+            parameter=violation.parameter,
+            site_index=violation.site_index,
+            site_gridid=violation.site_gridid,
+            message=violation.message,
+            suggested_value=violation.suggested_value,
+            code=violation.code,
+            verdict="needs_input",
+        )
+
+    @classmethod
+    def from_advisory(cls, finding) -> "ValidationResult":
+        """Build a Phase B WARNING/INFO ``ValidationResult`` from an ``AdvisoryFinding``."""
+        return cls(
+            status=finding.status,
+            category=finding.category,
+            parameter=finding.parameter,
+            site_index=finding.site_index,
+            site_gridid=finding.site_gridid,
+            message=finding.message,
+            suggested_value=finding.suggested_value,
+            verdict="notice",
+        )
 
     def to_issue(self):
         """Adapt this Phase B result to the canonical ``Issue`` schema.
@@ -105,43 +1379,67 @@ class ValidationResult:
             category=self.category,
             suggested_value=self.suggested_value,
             applied_fix=bool(self.applied_fix),
+            verdict=self.verdict,
+            rule_id=self.rule_id,
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ValidationContext:
-    """Immutable context for validation rules"""
+    """Immutable context for validation rules carrying a pre-built read-only view."""
 
     yaml_data: dict
     start_date: Optional[str] = None
     model_year: Optional[int] = None
-
+    effective_fixes: str = "suggest"
+    typed_model: BaseModel | ReadOnlyModelProxy | None = None
+    profile: str = "public"
+    _cached_view: TypedConfigView = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):
         for f in fields(self):
+            if not f.init:
+                continue
             value = getattr(self, f.name)
-            object.__setattr__(self, f.name, self._deep_freeze(value))
+            if f.name == "typed_model":
+                if isinstance(value, (BaseModel, ReadOnlyModelProxy)):
+                    object.__setattr__(self, f.name, freeze_model(value))
+                elif value is not None:
+                    raise TypeError(
+                        "typed_model must be a Pydantic BaseModel, ReadOnlyModelProxy, or None"
+                    )
+            elif f.name == "profile":
+                norm = str(value or "public").lower()
+                if norm not in VALID_PROFILES:
+                    raise ValueError(
+                        f"Unknown validation profile {value!r}; "
+                        f"expected one of {sorted(VALID_PROFILES)}"
+                    )
+                object.__setattr__(self, f.name, norm)
+            else:
+                object.__setattr__(self, f.name, self._deep_freeze(value))
+        object.__setattr__(
+            self, "_cached_view", TypedConfigView.from_mapping(self.yaml_data)
+        )
 
     def _deep_freeze(self, value):
-        if isinstance(value, dict):
-            return MappingProxyType({
-                k: self._deep_freeze(v) for k, v in value.items()
-            })
-        elif isinstance(value, list):
-            return tuple(self._deep_freeze(v) for v in value)
-        elif isinstance(value, set):
-            return frozenset(self._deep_freeze(v) for v in value)
-        else:
-            return value
+        return deep_freeze(value)
+
+    @property
+    def view(self) -> TypedConfigView:
+        """Return the pre-built deeply immutable :class:`TypedConfigView`."""
+        return object.__getattribute__(self, "_cached_view")
 
 
 class RulesRegistry:
 
-    rules = {}
+    rules: dict[str, Callable[[ValidationContext], Sequence[ValidationResult]]] = {}
+    rule_metadata: dict[str, RuleMetadata] = {}
 
-    def __init__(self, context:ValidationContext=None, rule_order=None):
+    def __init__(self, context: ValidationContext = None, rule_order=None):
         self.context = context
         self.rule_order = tuple(rule_order) if rule_order is not None else None
+        self.last_evaluations: list[RuleEvaluationRecord] = []
 
     def __getitem__(self, item):
         return self.rules[item]
@@ -149,58 +1447,359 @@ class RulesRegistry:
     def get(self, key):
         return self.rules.get(key)
 
+    @classmethod
+    def get_metadata(cls, rule_id: str) -> RuleMetadata:
+        """Return declared :class:`RuleMetadata` for *rule_id* (or a safe default)."""
+        if rule_id in cls.rule_metadata:
+            return cls.rule_metadata[rule_id]
+        if rule_id in STATIC_RULE_CATALOGUE:
+            return STATIC_RULE_CATALOGUE[rule_id]
+        return RuleMetadata(rule_id=rule_id, phase="B")
+
+    @classmethod
+    def catalogue(cls) -> Mapping[str, RuleMetadata]:
+        """Return the unified rule catalogue (static + dynamically registered rules)."""
+        merged: dict[str, RuleMetadata] = dict(STATIC_RULE_CATALOGUE)
+        merged.update(cls.rule_metadata)
+        for rule_id in cls.rules:
+            merged.setdefault(rule_id, RuleMetadata(rule_id=rule_id, phase="B"))
+        return MappingProxyType(merged)
+
+    @classmethod
+    def dependency_graph(
+        cls, rule_ids: Sequence[str] | None = None
+    ) -> dict[str, tuple[str, ...]]:
+        """Return the resolved dependency graph over the rule catalogue."""
+        return build_rule_dependency_graph(cls.catalogue(), rule_ids=rule_ids)
+
     def ordered_rule_items(self):
         rule_order = self.rule_order
         if rule_order is None:
-            try:
-                from . import DEFAULT_RULE_ORDER
+            from . import DEFAULT_RULE_ORDER
 
-                rule_order = DEFAULT_RULE_ORDER
-            except ImportError:
-                rule_order = tuple(self.rules.keys())
+            rule_order = DEFAULT_RULE_ORDER
 
-        seen = set()
-        for rule_id in rule_order:
+        full_catalogue = self.catalogue()
+        topo_order = resolve_rule_execution_order(
+            full_catalogue,
+            preferred_order=rule_order,
+            rule_ids=tuple(self.rules),
+        )
+
+        for rule_id in topo_order:
             rule_fn = self.rules.get(rule_id)
-            if rule_fn is None:
-                continue
-            seen.add(rule_id)
-            yield rule_id, rule_fn
-
-        for rule_id, rule_fn in self.rules.items():
-            if rule_id not in seen:
+            if rule_fn is not None:
                 yield rule_id, rule_fn
 
-
     @classmethod
-    def add_rule(cls, rule_id):
+    def add_rule(
+        cls,
+        rule_id: str,
+        *,
+        metadata: RuleMetadata | None = None,
+        phase: str = "B",
+        category: str = "GENERAL",
+        blocking_class: BlockingClass = "invariant",
+        fix: FixKind = "none",
+        physics: bool = False,
+        destructive: bool = False,
+        reads: Sequence[str] = (),
+        writes: Sequence[str] = (),
+        depends_on: Sequence[str] = (),
+        when: Callable[[TypedConfigView], bool] | None = None,
+        when_description: str = "always",
+        level: RuleLevel = "config_runnable",
+    ):
+        meta = metadata or RuleMetadata(
+            rule_id=rule_id,
+            phase=phase,
+            category=category,
+            blocking_class=blocking_class,
+            fix=fix,
+            physics=physics,
+            destructive=destructive,
+            reads=tuple(reads),
+            writes=tuple(writes),
+            depends_on=tuple(depends_on),
+            when=when,
+            when_description=when_description,
+            level=level,
+        )
+
         def decorator(rule_fn):
             cls.rules[rule_id] = rule_fn
+            cls.rule_metadata[rule_id] = meta
             return rule_fn
+
         return decorator
 
-    def run_validation(self, context:ValidationContext=None):
-        validation_results = []
+    def run_validation_with_records(
+        self,
+        context: ValidationContext | None = None,
+        *,
+        profile: str | ValidationProfile | None = None,
+    ) -> tuple[list[ValidationResult], list[RuleEvaluationRecord]]:
+        """Execute all registered rules, returning ``(results, evaluation_records)``."""
+        validation_results: list[ValidationResult] = []
+        evaluation_records: list[RuleEvaluationRecord] = []
 
         if context is None:
             if self.context is None:
-                raise ValueError("Must provide context of type ValidationContext to run validation registry.")
+                raise ValueError(
+                    "Must provide context of type ValidationContext to run validation registry."
+                )
             context = self.context
 
-        for rule_id, rule_fn in self.ordered_rule_items():
+        active_profile = (
+            profile
+            if profile is not None
+            else getattr(context, "profile", "public")
+        )
+
+        view = getattr(context, "view", None)
+        if view is None:
+            view = TypedConfigView.from_mapping(context.yaml_data)
+
+        for site_idx, param, message in view.site_structure_errors:
+            validation_results.append(
+                ValidationResult(
+                    status="ERROR",
+                    category="STRUCTURE",
+                    parameter=param,
+                    site_index=site_idx,
+                    message=message,
+                    suggested_value=(
+                        "Provide a mapping of site properties for each entry in 'sites'."
+                    ),
+                    verdict="needs_input",
+                    rule_id="site_structure",
+                )
+            )
+
+        rule_order = self.rule_order
+        if rule_order is None:
+            from . import DEFAULT_RULE_ORDER
+
+            rule_order = DEFAULT_RULE_ORDER
+        full_catalogue = self.catalogue()
+        unresolved_rule_errors: list[tuple[str, ValueError]] = []
+        try:
+            ordered_items = list(self.ordered_rule_items())
+        except ValueError as exc:
+            # Surface any unknown prerequisite or dependency-graph cycle as
+            # blocking incomplete evaluations for the affected rules rather
+            # than silently running them out of order or crashing unrelated rules.
+            pref_rank = {rid: idx for idx, rid in enumerate(rule_order)}
+
+            def _rank(rid: str) -> tuple[int, str]:
+                return (pref_rank.get(rid, len(pref_rank)), rid)
+
+            unknown_errors: dict[str, ValueError] = {}
+            valid_rule_ids: list[str] = []
+            for rid in self.rules:
+                err = _find_unknown_prerequisite_error(full_catalogue, rid)
+                if err is not None:
+                    unknown_errors[rid] = err
+                else:
+                    valid_rule_ids.append(rid)
+
+            graph = build_rule_dependency_graph(full_catalogue, valid_rule_ids)
+            in_deg = {rid: len(deps) for rid, deps in graph.items()}
+            dependents: dict[str, list[str]] = {rid: [] for rid in graph}
+            for rid, deps in graph.items():
+                for dep in deps:
+                    dependents[dep].append(rid)
+            ready = sorted((rid for rid, deg in in_deg.items() if deg == 0), key=_rank)
+            acyclic_ids: list[str] = []
+            while ready:
+                cur = ready.pop(0)
+                acyclic_ids.append(cur)
+                for nxt in dependents[cur]:
+                    in_deg[nxt] -= 1
+                    if in_deg[nxt] == 0:
+                        ready.append(nxt)
+                        ready.sort(key=_rank)
+            cyclic_rule_ids = sorted(
+                (rid for rid in graph if rid not in set(acyclic_ids)), key=_rank
+            )
+            if cyclic_rule_ids:
+                cycle_exc = ValueError(
+                    "Rule dependency graph contains a cycle involving: "
+                    + ", ".join(sorted(cyclic_rule_ids))
+                )
+            else:
+                cycle_exc = exc
+            for rid in sorted(unknown_errors, key=_rank):
+                unresolved_rule_errors.append((rid, unknown_errors[rid]))
+            for rid in cyclic_rule_ids:
+                unresolved_rule_errors.append((rid, cycle_exc))
+            ordered_items = [
+                (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
+            ]
+
+        for rule_id, rule_fn in ordered_items:
+            meta = self.get_metadata(rule_id)
             try:
-                rule_results = list(rule_fn(context))
+                should_run = meta.applies(view)
             except Exception as exc:
-                # One faulty rule must not hide the findings of the others:
-                # report the crash as a single ERROR naming the rule and carry on.
+                logger.debug("Phase B rule %r predicate failed", rule_id, exc_info=True)
+                crash = rule_crash_result(f"rule '{rule_id}'", rule_id, exc)
+                validation_results.append(crash)
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="incomplete",
+                        verdict="incomplete",
+                        blocks=True,
+                        issue_count=1,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+                continue
+
+            if not should_run:
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="skipped",
+                        verdict=None,
+                        blocks=False,
+                        issue_count=0,
+                    )
+                )
+                continue
+
+            rule_outputs: list[ValidationResult] = []
+            rule_blocks_profile = meta.blocks(active_profile)
+            try:
+                for raw_result in rule_fn(context):
+                    result = ValidationResult(
+                        status=raw_result.status,
+                        category=raw_result.category,
+                        parameter=raw_result.parameter,
+                        site_index=raw_result.site_index,
+                        site_gridid=raw_result.site_gridid,
+                        message=raw_result.message,
+                        suggested_value=thaw_copy(raw_result.suggested_value),
+                        applied_fix=raw_result.applied_fix,
+                        code=raw_result.code,
+                        severity=raw_result.severity,
+                        path=raw_result.path,
+                        source=raw_result.source,
+                        verdict=raw_result.verdict,
+                        rule_id=(
+                            raw_result.rule_id
+                            if raw_result.rule_id is not None
+                            else rule_id
+                        ),
+                    )
+                    # Canonical blocking policy controls actual blocking across
+                    # records, issues, and reports (Decision 37): an ERROR or
+                    # needs_input verdict emitted by a rule whose blocking_class
+                    # does not block in active_profile (e.g. experimental_feature
+                    # in dev) is downgraded to WARNING / notice, while incomplete
+                    # stays unconditionally blocking.
+                    if result.status == "ERROR" and not rule_blocks_profile:
+                        result.status = "WARNING"
+                        result.severity = "WARNING"
+                    if not rule_blocks_profile and result.verdict == "needs_input":
+                        result.verdict = "notice"
+                    if result.verdict is None and result.status not in {"PASS"}:
+                        issue_blocks = result.status == "ERROR" and rule_blocks_profile
+                        result.verdict = compute_rule_verdict(
+                            status="completed",
+                            has_issue=True,
+                            fix=meta.fix,
+                            physics=meta.physics,
+                            destructive=meta.destructive,
+                            blocks=issue_blocks,
+                        )
+                    rule_outputs.append(result)
+                    validation_results.append(result)
+            except Exception as exc:
+                # One faulty rule must not hide the findings of the others (or
+                # items this rule already yielded): report the crash as a single
+                # blocking incomplete ERROR naming the rule and carry on.
                 logger.debug("Phase B rule %r failed", rule_id, exc_info=True)
-                rule_results = [rule_crash_result(f"rule '{rule_id}'", rule_id, exc)]
-            validation_results.extend(rule_results)
-        return validation_results
+                crash = rule_crash_result(f"rule '{rule_id}'", rule_id, exc)
+                validation_results.append(crash)
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="incomplete",
+                        verdict="incomplete",
+                        blocks=True,
+                        issue_count=len(rule_outputs) + 1,
+                        error=f"{type(exc).__name__}: {exc}",
+                    )
+                )
+                continue
+
+            non_pass = [r for r in rule_outputs if r.status != "PASS"]
+            has_blocking = any(
+                r.status == "ERROR" for r in non_pass
+            ) and rule_blocks_profile
+            _VERDICT_PRIORITY = {
+                "incomplete": 6,
+                "needs_input": 5,
+                "choose": 4,
+                "suggest": 3,
+                "auto_fix": 2,
+                "notice": 1,
+            }
+            explicit_verdicts = [
+                r.verdict for r in non_pass if r.verdict in _VERDICT_PRIORITY
+            ]
+            if explicit_verdicts:
+                rec_verdict = max(
+                    explicit_verdicts, key=lambda v: _VERDICT_PRIORITY[v]
+                )
+            else:
+                rec_verdict = compute_rule_verdict(
+                    status="completed",
+                    has_issue=bool(non_pass),
+                    fix=meta.fix,
+                    physics=meta.physics,
+                    destructive=meta.destructive,
+                    blocks=has_blocking,
+                )
+            evaluation_records.append(
+                RuleEvaluationRecord(
+                    rule_id=rule_id,
+                    status="completed",
+                    verdict=rec_verdict,
+                    blocks=has_blocking,
+                    issue_count=len(non_pass),
+                )
+            )
+
+        for rid, graph_exc in unresolved_rule_errors:
+            crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)
+            validation_results.append(crash)
+            evaluation_records.append(
+                RuleEvaluationRecord(
+                    rule_id=rid,
+                    status="incomplete",
+                    verdict="incomplete",
+                    blocks=True,
+                    issue_count=1,
+                    error=f"{type(graph_exc).__name__}: {graph_exc}",
+                )
+            )
+
+        self.last_evaluations = evaluation_records
+        return validation_results, evaluation_records
+
+    def run_validation(self, context: ValidationContext = None):
+        results, _ = self.run_validation_with_records(context=context)
+        return results
+
+
+_DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
 
 
 def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> ValidationResult:
-    """Build the ERROR result reported when a Phase B rule or adjustment crashes."""
+    """Build the blocking ``incomplete`` ERROR result reported when a rule crashes."""
     return ValidationResult(
         status="ERROR",
         category="VALIDATOR",
@@ -212,4 +1811,6 @@ def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> Validatio
             "than a configuration error; please report it with the YAML file."
         ),
         suggested_value=None,
+        verdict="incomplete",
+        rule_id=str(rule_id),
     )

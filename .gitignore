@@ -654,6 +654,7 @@ local-schema/
 # Temporary schema exports
 *.schema.json
 !src/supy/data_model/output/artefacts/*/catalogue.schema.json
+!src/supy/data_model/contract_artefacts/forcing/*/catalogue.schema.json
 
 # Temporary schema export directory
 public/
@@ -671,14 +672,15 @@ test/fixtures/gh846/*.zip
 # Conductor agent collaboration directory
 .context/
 
-# Auto-generated configuration-schema publisher artefacts
-# (produced by `python -m supy.data_model.configuration.exporter` /
-# `suews-schema publish`; the canonical committed copy lives at
-# docs/source/inputs/tables/schema.json)
+# Auto-generated configuration JSON Schema exports (docs/schema.json is ignored
+# above). None is tracked: the schema is derived from the Pydantic data model,
+# so regenerate it on demand with `suews schema export -o <path>` (one file) or
+# `python -m supy.data_model.configuration.exporter` (site/schemas/ bundle).
 site/schemas/
+docs/source/inputs/tables/schema.json
 
 # Generated plugin bundle: `make plugin` (scripts/build_plugin.py) copies the
-# single-source skill from .claude/skills/suews into the distributable plugin.
+# single-source skill from .agents/skills/suews into the distributable plugin.
 # It is a build artifact (regenerated locally / in CI before publishing), so the
 # duplicated skill copy is not committed; only the plugin manifests + assets are.
 plugins/suews/skills/

@@ -1,0 +1,5 @@
+{
+  "description": "Per-file counts of gated Python literal kinds; see scripts/lint/check_python_literals.py. Counts may only go down.",
+  "totals": {},
+  "files": {}
+}

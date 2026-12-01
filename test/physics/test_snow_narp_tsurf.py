@@ -116,33 +116,61 @@ def _implied_lup_snow(suews, snow, surface: str = "Paved"):
     )
 
 
+@pytest.fixture(scope="module")
+def snow_narp_results(short_sample_sim):
+    """Read-only results, computed once for each distinct snow scenario."""
+    cases = {}
+    for snowfrac in (1.0, 0.5):
+        for method in (0, 3):
+            cases[method, -5.0, snowfrac, 1, 0.99, None] = _run_snow_narp_day(
+                short_sample_sim,
+                net_radiation=method,
+                tair_c=-5.0,
+                snowfrac=snowfrac,
+                storage_heat=1,
+            )
+    for method in (3, *ITERATIVE_METHODS):
+        cases[method, -5.0, 1.0, 5, 0.99, None] = _run_snow_narp_day(
+            short_sample_sim,
+            net_radiation=method,
+            tair_c=-5.0,
+        )
+    for method in ITERATIVE_METHODS:
+        cases[method, 10.0, 1.0, 5, 0.99, None] = _run_snow_narp_day(
+            short_sample_sim,
+            net_radiation=method,
+            tair_c=10.0,
+            snowpack_mm=500.0,
+            ldown_wm2=320.0,
+        )
+    for method in (13, 1003):
+        for coupling in (0, None):
+            for emissivity in (0.99, 0.90):
+                key = (method, -5.0, 1.0, 5, emissivity, coupling)
+                if key not in cases:
+                    cases[key] = _run_snow_narp_day(
+                        short_sample_sim,
+                        net_radiation=method,
+                        tair_c=-5.0,
+                        snow_emissivity=emissivity,
+                        ehc_surface_coupling=coupling,
+                    )
+    return cases
+
+
 @pytest.mark.core
 @pytest.mark.parametrize("snowfrac", [1.0, 0.5], ids=["full-snow", "partial-snow"])
 def test_observed_qn_with_snow_routes_sentinel_3000_to_standard_narp(
-    short_sample_sim, snowfrac
+    snow_narp_results, snowfrac
 ):
     """NetRadiationMethod=0 + SnowUse=1 must keep QN=qn1_obs and standard NARP emission."""
     tair_c = -5.0
     emis = 0.99
 
-    forcing_obs, suews_obs, snow_obs, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=0,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=snowfrac,
-        storage_heat=1,
-        snow_emissivity=emis,
-    )
-    _, suews_ref, snow_ref, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=3,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=snowfrac,
-        storage_heat=1,
-        snow_emissivity=emis,
-    )
+    forcing_obs, suews_obs, snow_obs, _ = snow_narp_results[
+        0, tair_c, snowfrac, 1, emis, None
+    ]
+    _, suews_ref, snow_ref, _ = snow_narp_results[3, tair_c, snowfrac, 1, emis, None]
 
     # Preserve QSTARall = qn1_obs (line 506 sentinel 3000 contract).
     np.testing.assert_allclose(
@@ -191,20 +219,12 @@ def test_observed_qn_with_snow_routes_sentinel_3000_to_standard_narp(
 
 @pytest.mark.core
 @pytest.mark.parametrize("method", ITERATIVE_METHODS, ids=lambda m: f"netrad_{m}")
-def test_iterative_snow_longwave_tracks_cold_tsfc_surf(short_sample_sim, method):
+def test_iterative_snow_longwave_tracks_cold_tsfc_surf(snow_narp_results, method):
     """Iterative radiation schemes must emit sub-freezing snow LW using tsfc_surf_K."""
     tair_c = -5.0
     emis = 0.99
 
-    _, suews, snow, ehc = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=method,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=emis,
-    )
+    _, suews, snow, ehc = snow_narp_results[method, tair_c, 1.0, 5, emis, None]
 
     tsnow_k = snow["Tsnow_Paved"]
     tsfc_k = ehc["Ts_Paved"] + C2K
@@ -241,30 +261,14 @@ def test_iterative_snow_longwave_tracks_cold_tsfc_surf(short_sample_sim, method)
 @pytest.mark.core
 @pytest.mark.parametrize("method", (13, 1003), ids=lambda m: f"netrad_{m}")
 def test_iterative_snow_qn_no_longer_inflated_by_missing_emission(
-    short_sample_sim, method
+    snow_narp_results, method
 ):
     """Snow Qn under methods 13 and 1003 must align with method 3 instead of +290 W m-2."""
     tair_c = -5.0
     emis = 0.99
 
-    _, _, snow_ref, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=3,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=emis,
-    )
-    _, _, snow_iter, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=method,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=emis,
-    )
+    _, _, snow_ref, _ = snow_narp_results[3, tair_c, 1.0, 5, emis, None]
+    _, _, snow_iter, _ = snow_narp_results[method, tair_c, 1.0, 5, emis, None]
 
     delta_qn = (snow_iter["Qn_PavedSnow"] - snow_ref["Qn_PavedSnow"]).to_numpy()
     # Missing emission at -5 degC inflated Qn_PavedSnow by +290.2 W m-2.
@@ -276,21 +280,12 @@ def test_iterative_snow_qn_no_longer_inflated_by_missing_emission(
 @pytest.mark.core
 @pytest.mark.parametrize("method", ITERATIVE_METHODS, ids=lambda m: f"netrad_{m}")
 def test_iterative_snow_longwave_caps_warm_emission_at_melting_point(
-    short_sample_sim, method
+    snow_narp_results, method
 ):
     """When iterated tsfc_surf exceeds 0 degC over snow, emission caps at C2K (273.15 K)."""
     emis = 0.99
 
-    _, suews, snow, ehc = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=method,
-        tair_c=10.0,
-        snowpack_mm=500.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=emis,
-        ldown_wm2=320.0,
-    )
+    _, suews, snow, ehc = snow_narp_results[method, 10.0, 1.0, 5, emis, None]
 
     warm_snow_mask = (ehc["Ts_Paved"] > 0.5) & (snow["fr_Paved"] > 0.0)
     assert int(warm_snow_mask.sum()) >= 100
@@ -325,31 +320,17 @@ def test_iterative_snow_longwave_caps_warm_emission_at_melting_point(
     ],
 )
 def test_iterative_snow_longwave_responds_with_physical_sign_to_emissivity(
-    short_sample_sim, method, ehc_surface_coupling, min_excess_wm2
+    snow_narp_results, method, ehc_surface_coupling, min_excess_wm2
 ):
     """Lowering snow emissivity below 1 must reduce net outgoing LW when sigma*T^4 > Ldown."""
     tair_c = -5.0
 
-    _, suews_hi, snow_hi, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=method,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=0.99,
-        ehc_surface_coupling=ehc_surface_coupling,
-    )
-    _, suews_lo, snow_lo, _ = _run_snow_narp_day(
-        short_sample_sim,
-        net_radiation=method,
-        tair_c=tair_c,
-        snowpack_mm=50.0,
-        snowfrac=1.0,
-        storage_heat=5,
-        snow_emissivity=0.90,
-        ehc_surface_coupling=ehc_surface_coupling,
-    )
+    _, suews_hi, snow_hi, _ = snow_narp_results[
+        method, tair_c, 1.0, 5, 0.99, ehc_surface_coupling
+    ]
+    _, suews_lo, snow_lo, _ = snow_narp_results[
+        method, tair_c, 1.0, 5, 0.90, ehc_surface_coupling
+    ]
 
     lup_hi = _implied_lup_snow(suews_hi, snow_hi, "Paved")
     lup_lo = _implied_lup_snow(suews_lo, snow_lo, "Paved")

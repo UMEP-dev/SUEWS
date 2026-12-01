@@ -30,15 +30,18 @@ Class Reference
 .. _sim_core_properties:
 
 Core Properties
-^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~
 
 Access simulation configuration, forcing data, results, and status checks.
+``results`` is deprecated: use the ``SUEWSOutput`` returned by ``run()`` (also
+available as ``output``) and its ``df`` attribute instead.
 
 .. autosummary::
     :nosignatures:
 
     ~SUEWSSimulation.config
     ~SUEWSSimulation.forcing
+    ~SUEWSSimulation.output
     ~SUEWSSimulation.results
     ~SUEWSSimulation.is_ready
     ~SUEWSSimulation.is_complete
@@ -46,7 +49,7 @@ Access simulation configuration, forcing data, results, and status checks.
 .. _sim_advanced_properties:
 
 Advanced Properties
-^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~
 
 For spin-up runs, state continuation, and deep model inspection.
 
@@ -62,7 +65,7 @@ For spin-up runs, state continuation, and deep model inspection.
 .. _sim_setup_methods:
 
 Setup Methods
-^^^^^^^^^^^^^
+~~~~~~~~~~~~~
 
 Configure simulations, load forcing data, and initialise from various sources.
 
@@ -73,26 +76,29 @@ Configure simulations, load forcing data, and initialise from various sources.
     ~SUEWSSimulation.update_forcing
     ~SUEWSSimulation.from_sample_data
     ~SUEWSSimulation.from_checkpoint
+    ~SUEWSSimulation.from_output
     ~SUEWSSimulation.continue_from
     ~SUEWSSimulation.from_state
 
 .. _sim_execution_methods:
 
 Execution Methods
-^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~
 
-Run simulations and reset state for re-execution with different parameters.
+Check readiness, run simulations, and reset state for re-execution with
+different parameters.
 
 .. autosummary::
     :nosignatures:
 
+    ~SUEWSSimulation.check_readiness
     ~SUEWSSimulation.run
     ~SUEWSSimulation.reset
 
 .. _sim_output_methods:
 
 Output Methods
-^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~
 
 Save results to files and extract specific variables from output groups.
 
@@ -103,7 +109,7 @@ Save results to files and extract specific variables from output groups.
     ~SUEWSSimulation.get_variable
 
 Run Output
-^^^^^^^^^^
+~~~~~~~~~~
 
 ``run()`` returns a :class:`SUEWSOutput` object. Use its ``checkpoint`` property
 as the restart artefact for continuation runs; ``state_final`` is retained as a
@@ -119,7 +125,7 @@ legacy/developer DataFrame view.
 
 
 Full Class Reference
-^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~
 
 .. autoclass:: SUEWSSimulation
     :members:
@@ -131,13 +137,22 @@ Full Class Reference
 Quick Example
 -------------
 
+Replace ``config.yml``, ``forcing_data.txt`` and ``forcing_next_period.txt``
+with your configuration and forcing files; ``suews init`` writes a runnable
+starter configuration and forcing file (see :doc:`/workflow`).
+
 .. code-block:: python
 
     from supy import SUEWSSimulation
 
-    # Create and run simulation
+    # Create and run simulation (forcing comes from the configuration's
+    # model.control.forcing.file unless you attach another file)
     sim = SUEWSSimulation('config.yml')
     sim.update_forcing('forcing_data.txt')
+
+    # Optional: check the configuration, forcing and run period first
+    print(sim.check_readiness().verdict)  # "run_ready" when it can run
+
     output = sim.run()
 
     # Access results - use get_variable() for safe extraction
@@ -147,17 +162,18 @@ Quick Example
     # For variables in multiple groups, specify which one
     albedo = sim.get_variable('AlbSnow', group='SUEWS')
 
-    # Save results
+    # Save results; this also writes <site>_SUEWS_checkpoint.json
     sim.save('output_dir/')
 
     # Continue from the typed checkpoint and the next forcing period
-    output.checkpoint.to_file('output_dir/{site}_SUEWS_checkpoint.json')
+    output.checkpoint.to_file('output_dir/checkpoint.json')
     sim_next = SUEWSSimulation.from_checkpoint(
         'config.yml',
-        'output_dir/{site}_SUEWS_checkpoint.json',
+        'output_dir/checkpoint.json',
     )
+    # Pass the next period's dates: the configuration still holds the first period's
     sim_next.update_forcing('forcing_next_period.txt')
-    output_next = sim_next.run()
+    output_next = sim_next.run(start_date='2013-01-01', end_date='2013-12-31')
 
     # Update configuration and re-run
     sim.update_config({'model': {'control': {'tstep': 600}}})

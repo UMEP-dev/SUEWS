@@ -10,7 +10,11 @@
 ! - tstep_prev: Allows adaptive timesteps (in standalone: always equals tstep)
 ! - Additional atmospheric variables passed from WRF
 !========================================================================================
-MODULE SUEWS_Driver
+MODULE module_ctrl_driver
+   USE module_ctrl_const_options, ONLY: &
+      OHM_QF_EXCLUDE, OHM_QF_INCLUDE, SHM_ANOHM, SHM_DYOHM, &
+      SHM_DYOHM_BUILDING, SHM_EHC, SHM_OBSERVED, SHM_OHM, &
+      SHM_STEBBS, STEBBS_DEFAULT, STEBBS_PROVIDED
    ! only the following immutable objects are imported:
    ! 1. functions/subroutines
    ! 2. constant variables
@@ -19,19 +23,18 @@ MODULE SUEWS_Driver
                             IRRIGATION_PRM, anthroEMIS_PRM, SNOW_PRM, SPARTACUS_PRM, SPARTACUS_LAYER_PRM, &
                             SUEWS_SITE, LUMPS_PRM, EHC_PRM, LC_PAVED_PRM, LC_BLDG_PRM, LC_DECTR_PRM, LC_EVETR_PRM, &
                             LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, anthroEmis_STATE, &
-                            OHM_STATE, PHENOLOGY_STATE, SNOW_STATE, SUEWS_FORCING, SUEWS_TIMER, &
+                            OHM_STATE, PHENOLOGY_STATE, SNOW_STATE, SUEWS_FORCING, SUEWS_TIMER, SUEWS_CLOCK, &
                             HYDRO_STATE, HEAT_STATE, &
                             ROUGHNESS_STATE, solar_State, atm_state, flag_STATE, &
                             SUEWS_STATE, SUEWS_DEBUG, STEBBS_STATE, BUILDING_ARCHETYPE_PRM, STEBBS_PRM, STEBBS_BLDG, &
-                            SUEWS_STATE_BLOCK, &
-                            output_line, output_block
+                            output_line
    USE module_type_surface, ONLY: ANOHM_MAX_SAMPLES, ANOHM_MIN_VALID_SAMPLES
    USE module_phys_anohm, ONLY: AnOHM
-   USE meteo, ONLY: qsatf, RH2qa, qa2RH
+   USE module_util_meteo, ONLY: qsatf, RH2qa, qa2RH
    USE module_phys_atmmoiststab, ONLY: cal_AtmMoist, cal_Stab, stab_psi_heat, stab_psi_mom, &
                                      SUEWS_update_atmState, relax_zl, stability_scales, &
                                      free_convection_velocity, relax_free_convection
-   USE module_phys_narp, ONLY: NARP_cal_SunPosition, NARP_update_SunPosition
+   USE module_phys_narp, ONLY: NARP_update_SunPosition
    USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
    USE module_phys_resist, ONLY: AerodynamicResistance, BoundaryLayerResistance, SurfaceResistance, &
                             SUEWS_cal_RoughnessParameters
@@ -65,20 +68,23 @@ MODULE SUEWS_Driver
    USE module_phys_stebbs, ONLY: stebbsonlinecouple
    USE module_ctrl_version, ONLY: git_commit, compiler_ver ! these are automatically generated during compilation time
    USE module_util_time, ONLY: SUEWS_cal_dectime, SUEWS_cal_tstep, SUEWS_cal_weekday, &
-                          SUEWS_cal_DLS, SUEWS_cal_timer_reference, cal_weekday_index
+                          SUEWS_cal_DLS, SUEWS_cal_clock, cal_weekday_index
    ! Re-export error state accessors from module_ctrl_error_state
    USE module_ctrl_error_state, ONLY: supy_error_flag, get_supy_error, SUPY_ERROR_MESSAGE_LEN, &
                                        reset_supy_error, set_supy_error
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_const_mathconst, ONLY: pi
    USE module_ctrl_const_physconst, ONLY: C2K, SBConst, sec_per_day
+   USE module_ctrl_const_calendar, ONLY: &
+      NDAYS_WEEK, DOW_SUNDAY, DOW_MONDAY, DOW_TUESDAY, DOW_WEDNESDAY, &
+      DOW_THURSDAY, DOW_FRIDAY, DOW_SATURDAY
    IMPLICIT NONE
 
    ! Make error state accessors public for the C-ABI driver
    PUBLIC :: supy_error_flag, get_supy_error
    PUBLIC :: reset_supy_error, set_supy_error
    PRIVATE :: SUEWS_cal_Main_impl
-   PRIVATE :: store_output_line, SUEWS_load_forcing_row, run_multitsteps_block
+   PRIVATE :: store_output_line, SUEWS_load_forcing_row
 
    INTERFACE
       MODULE SUBROUTINE store_output_line(line_out, ir, dataOutBlockData, datetimeBlock)
@@ -92,23 +98,6 @@ MODULE SUEWS_Driver
          REAL(KIND(1D0)), DIMENSION(:, :), INTENT(IN) :: MetForcingBlock
          INTEGER, INTENT(IN) :: ir
       END SUBROUTINE SUEWS_load_forcing_row
-
-      MODULE SUBROUTINE run_multitsteps_block( &
-         timer, MetForcingBlock, len_sim, &
-         config, siteInfo, &
-         mod_state, &
-         output_block_suews, &
-         state_debug, block_mod_state)
-         TYPE(SUEWS_TIMER), INTENT(INOUT) :: timer
-         INTEGER, INTENT(IN) :: len_sim
-         REAL(KIND(1D0)), DIMENSION(len_sim, 24), INTENT(IN) :: MetForcingBlock
-         TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-         TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
-         TYPE(SUEWS_STATE), INTENT(INOUT) :: mod_state
-         TYPE(output_block), INTENT(OUT) :: output_block_suews
-         TYPE(SUEWS_DEBUG), INTENT(OUT), OPTIONAL :: state_debug
-         TYPE(SUEWS_STATE_BLOCK), INTENT(OUT), OPTIONAL :: block_mod_state
-      END SUBROUTINE run_multitsteps_block
    END INTERFACE
 
    ! Per-timestep EHC output diagnostics: recomputed every timestep and written
@@ -145,33 +134,31 @@ CONTAINS
       IMPLICIT NONE
 
       TYPE(SUEWS_TIMER), INTENT(IN) :: timer
-      TYPE(SUEWS_FORCING), INTENT(INOUT) :: forcing
+      TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
       TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
       TYPE(output_line), INTENT(OUT) :: outputLine
       TYPE(SUEWS_DEBUG), INTENT(OUT), OPTIONAL :: debugState
 
-      TYPE(SUEWS_TIMER) :: timer_internal
+      TYPE(SUEWS_CLOCK) :: clock
 
-      ! Coupled callers provide only the established public timer fields.
-      ! Derive the internal clock view without changing the public timer ABI.
-      timer_internal = timer
-      CALL SUEWS_cal_timer_reference( &
-         timer_internal, siteInfo, siteInfo%anthroemis, &
-         config%ForcingTimestampReference)
+      ! The caller's timer is input only; derive this step's clock from it.
+      CALL SUEWS_cal_clock( &
+         timer, siteInfo, siteInfo%anthroemis, &
+         config%ForcingTimestampReference, clock)
 
       IF (PRESENT(debugState)) THEN
          CALL SUEWS_cal_Main_impl( &
-            timer_internal, forcing, config, siteInfo, modState, outputLine, debugState)
+            clock, forcing, config, siteInfo, modState, outputLine, debugState)
       ELSE
          CALL SUEWS_cal_Main_impl( &
-            timer_internal, forcing, config, siteInfo, modState, outputLine)
+            clock, forcing, config, siteInfo, modState, outputLine)
       END IF
    END SUBROUTINE SUEWS_cal_Main
 
    SUBROUTINE SUEWS_cal_Main_impl( &
-      timer, forcing, config, siteInfo, &
+      clock, forcing, config, siteInfo, &
       modState, &
       outputLine, &
       debugState) ! output
@@ -182,8 +169,8 @@ CONTAINS
 
       ! ####################################################################################
       !  declaration for DTS variables
-      TYPE(SUEWS_TIMER), INTENT(INOUT) :: timer
-      TYPE(SUEWS_FORCING), INTENT(INOUT) :: forcing
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
+      TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
 
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -223,26 +210,32 @@ CONTAINS
       TYPE(dts_ehc_stability_iteration) :: ehc_stability
       INTEGER, PARAMETER :: ehc_stability_first_pass = 16
       LOGICAL :: use_ehc_stability, verify_ehc_stability, relax_ehc_stability
-      ! DyOHM guards its daily running averages and midnight coefficient updates via
-      ! timer%dt_since_start_prev and timer%new_day; save/restore them alongside ohmState.
-      INTEGER :: timer_dt_since_start_prev_start, timer_new_day_start
 
       ! Catch stale/mixed build artefacts early with a clear error instead of
       ! allowing downstream out-of-bounds writes.
       CALL validate_outputline_layout(outputLine)
       IF (supy_error_flag()) THEN
-         CALL sync_error_to_state(modState, timer)
+         CALL sync_error_to_state(modState, clock%timer)
          RETURN
       END IF
 
-      use_ehc_stability = config%StorageHeatMethod == 5 .AND. config%EHCSurfaceCoupling == 1 &
+      use_ehc_stability = config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
                           .AND. config%control_ehc_stability > 0
       verify_ehc_stability = .FALSE.
       relax_ehc_stability = .FALSE.
-      IF (config%StorageHeatMethod == 5 .AND. &
+      IF (config%StorageHeatMethod == SHM_EHC .AND. &
           (config%control_ehc_stability < 0 .OR. config%control_ehc_stability > 2)) THEN
          CALL set_supy_error(116, 'SUEWS_cal_Main: control_ehc_stability must be 0, 1 or 2')
-         CALL sync_error_to_state(modState, timer)
+         CALL sync_error_to_state(modState, clock%timer)
+         RETURN
+      END IF
+      IF (config%StorageHeatMethod == SHM_STEBBS .AND. &
+          config%stebbsmethod /= STEBBS_DEFAULT .AND. &
+          config%stebbsmethod /= STEBBS_PROVIDED) THEN
+         CALL set_supy_error( &
+            106, &
+            'SUEWS_cal_Main: StorageHeatMethod == SHM_STEBBS (7) requires an active STEBBSmethod (1 or 2)')
+         CALL sync_error_to_state(modState, clock%timer)
          RETURN
       END IF
       ehcDiag%ehc_dudt = -999.0D0
@@ -319,20 +312,18 @@ CONTAINS
             ! timestep-start snapshot that every nonlinear pass restores.
             ! Checkpoint entry disables the option in prepare_checkpoint_input;
             ! elapsed time also prevents reinitialisation on later timesteps.
-            IF (config%StorageHeatMethod == 5 .AND. config%EHCSurfaceCoupling == 1 &
+            IF (config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
                 .AND. config%control_ehc_initial_profile .AND. config%NetRadiationMethod > 1000 &
-                .AND. timer%dt_since_start == timer%tstep) THEN
-               CALL ehc_init_envelope(config, timer, forcing, siteInfo, modState)
+                .AND. clock%timer%dt_since_start == clock%timer%tstep) THEN
+               CALL ehc_init_envelope(config, clock, forcing, siteInfo, modState)
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
             END IF
 
             ! save initial values of model states
             modState_tstepstart = modState
-            timer_dt_since_start_prev_start = timer%dt_since_start_prev
-            timer_new_day_start = timer%new_day
 
             ! ########################################3
             ! set initial values for output arrays
@@ -378,7 +369,7 @@ CONTAINS
             ! save surface temperature at the beginning of the time step
             tsfc_surf_stepstart = tsfc_surf
             ! ! TODO: ESTM work: to allow heterogeneous surface temperatures
-            IF (config%StorageHeatMethod == 5 .OR. config%NetRadiationMethod > 1000) THEN
+            IF (config%StorageHeatMethod == SHM_EHC .OR. config%NetRadiationMethod > 1000) THEN
                tsfc_roof_stepstart = tsfc_roof
                tsfc_wall_stepstart = tsfc_wall
             END IF
@@ -386,10 +377,10 @@ CONTAINS
             !==============surface roughness calculation=======================
             IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_RoughnessParameters...'
             CALL SUEWS_cal_RoughnessParameters( &
-               timer, config, forcing, siteInfo, & !input
+               clock, config, forcing, siteInfo, & !input
                modState) ! input/output:
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
 
@@ -397,18 +388,18 @@ CONTAINS
             IF (Diagnose == 1) WRITE (*, *) 'Calling NARP_update_SunPosition...'
             ! print *, 'timer: azimuth, zenith_deg', timer%azimuth, timer%zenith_deg
             CALL NARP_update_SunPosition( &
-               timer, siteInfo, & !input
+               clock, siteInfo, & !input
                modState) ! input/output:
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
 
             !=================Calculation of density and other water related parameters=================
             IF (Diagnose == 1) WRITE (*, *) 'Calling LUMPS_cal_AtmMoist...'
-            CALL SUEWS_update_atmState(timer, forcing, modState)
+            CALL SUEWS_update_atmState(clock, forcing, modState)
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
 
@@ -429,11 +420,7 @@ CONTAINS
                ! IMPORTANT: restore some initial states as they SHOULD NOT be changed during iterations
                IF (((.NOT. flag_converge) .AND. i_iter > 1) .OR. (flag_converge .AND. i_iter == 2)) THEN
                   CALL modState%check_and_reset_states(modState_tstepstart)
-                  IF (.NOT. modState%ohmState%iter_safe) THEN
-                     timer%dt_since_start_prev = timer_dt_since_start_prev_start
-                     timer%new_day = timer_new_day_start
-                  END IF
-                  IF (config%StorageHeatMethod == 5) THEN
+                  IF (config%StorageHeatMethod == SHM_EHC) THEN
                      CALL reset_ehc_heat_state_for_tsurf_iteration( &
                         modState%heatState, modState_tstepstart%heatState)
                   END IF
@@ -479,10 +466,10 @@ CONTAINS
                !=================Call the SUEWS_cal_DailyState routine to get surface characteristics ready=================
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_DailyState...'
                CALL SUEWS_cal_DailyState( &
-                  timer, config, forcing, siteInfo, & !input
+                  clock, config, forcing, siteInfo, & !input
                   modState) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -491,10 +478,10 @@ CONTAINS
                !======== Calculate soil moisture =========
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_update_SoilMoist...'
                CALL SUEWS_update_SoilMoist( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -508,10 +495,10 @@ CONTAINS
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_WaterUse...'
                !=================Gives the external and internal water uses per timestep=================
                CALL SUEWS_cal_WaterUse( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -520,10 +507,10 @@ CONTAINS
 
                ! ===================ANTHROPOGENIC HEAT AND CO2 FLUX======================
                CALL SUEWS_cal_AnthropogenicEmission( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState, ehcDiag) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -537,11 +524,11 @@ CONTAINS
                   PRINT *, 'Tsfc_surf before QN', heatState%tsfc_surf
                END IF
                CALL SUEWS_cal_Qn( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState, & ! input/output:
                   dataOutLineSPARTACUS) ! output
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -550,11 +537,11 @@ CONTAINS
 
                IF (diagnose == 1) PRINT *, 'Tsfc_surf before QS', heatState%tsfc_surf
                CALL SUEWS_cal_Qs( &
-                  timer, config, forcing, siteInfo, datetimeLine, & !input
+                  clock, config, forcing, siteInfo, datetimeLine, & !input
                   modState, ehcDiag, & ! input/output:
                   dataOutLineESTM, dataOutLineSTEBBS)
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -567,10 +554,10 @@ CONTAINS
                !==========================Turbulent Fluxes================================
                IF (Diagnose == 1) WRITE (*, *) 'Calling LUMPS_cal_QHQE...'
                CALL LUMPS_cal_QHQE( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -580,10 +567,10 @@ CONTAINS
                !============= calculate water balance =============
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Water...'
                CALL SUEWS_cal_Water( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -599,15 +586,15 @@ CONTAINS
                   IF (i_iter == ehc_stability_first_pass) &
                      CALL ehc_stability_start(ehc_stability, heatState%qh_init)
                   CALL SUEWS_cal_Resistance( &
-                     timer, config, forcing, siteInfo, & ! input
+                     clock, config, forcing, siteInfo, & ! input
                      modState, w_f_pass_prev, qh_stability=ehc_stability%qh) ! input/output:
                ELSE
                   CALL SUEWS_cal_Resistance( &
-                     timer, config, forcing, siteInfo, & ! input
+                     clock, config, forcing, siteInfo, & ! input
                      modState, w_f_pass_prev) ! input/output:
                END IF
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -629,11 +616,11 @@ CONTAINS
                   ! #234 the snow parts needs more work to be done
                   ! TS 18 Oct 2023: snow is temporarily turned off for easier implementation of other functionalities
                   CALL SUEWS_cal_snow( &
-                     timer, config, forcing, siteInfo, & ! input
+                     clock, config, forcing, siteInfo, & ! input
                      modState, & ! input/output
                      dataOutLineSnow)
                   IF (supy_error_flag()) THEN
-                     CALL sync_error_to_state(modState, timer)
+                     CALL sync_error_to_state(modState, clock%timer)
                      RETURN
                   END IF
                   ! N.B.: snow-related calculations end here.
@@ -642,10 +629,10 @@ CONTAINS
                   IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_QE...'
                   !======== Evaporation and surface state_id for snow-free conditions ========
                   CALL SUEWS_cal_QE( &
-                     timer, config, forcing, siteInfo, & ! input
+                     clock, config, forcing, siteInfo, & ! input
                      modState) ! input/output:
                   IF (supy_error_flag()) THEN
-                     CALL sync_error_to_state(modState, timer)
+                     CALL sync_error_to_state(modState, clock%timer)
                      RETURN
                   END IF
                   IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -657,10 +644,10 @@ CONTAINS
                !============ Sensible heat flux ===============
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_QH...'
                CALL SUEWS_cal_QH( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState, ehcDiag) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -668,7 +655,7 @@ CONTAINS
                END IF
                !============ Sensible heat flux end ===============
 
-               IF (config%StorageHeatMethod == 5) THEN
+               IF (config%StorageHeatMethod == SHM_EHC) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Resistance with EHC residual QH...'
                   ! Relax once per pass: the residual-QH call relaxes against the values
                   ! accepted on the previous pass, not against the first call of this
@@ -678,25 +665,25 @@ CONTAINS
                   IF (relax_ehc_stability) THEN
                      CALL ehc_stability_update(config%control_ehc_stability, ehc_stability, heatState%qh_init)
                      CALL SUEWS_cal_Resistance( &
-                        timer, config, forcing, siteInfo, & ! input
+                        clock, config, forcing, siteInfo, & ! input
                         modState, w_f_pass_prev, qh_stability=ehc_stability%qh) ! input/output:
                   ELSE
                      CALL SUEWS_cal_Resistance( &
-                        timer, config, forcing, siteInfo, & ! input
+                        clock, config, forcing, siteInfo, & ! input
                         modState, w_f_pass_prev) ! input/output:
                   END IF
                   IF (supy_error_flag()) THEN
-                     CALL sync_error_to_state(modState, timer)
+                     CALL sync_error_to_state(modState, clock%timer)
                      RETURN
                   END IF
                END IF
 
                ! ============ update surface temperature of this iteration ===============
                CALL suews_update_tsurf( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState, ehcDiag) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
                ! The surface-temperature test alone can pass while the relaxed (z-d)/L
@@ -739,10 +726,10 @@ CONTAINS
             IF (modState%heatState%QH*modState%atmState%z_l > 0) THEN
                IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_cal_Resistance...'
                CALL SUEWS_cal_Resistance( &
-                  timer, config, forcing, siteInfo, & ! input
+                  clock, config, forcing, siteInfo, & ! input
                   modState, w_f_pass_prev, skip_relaxation=.TRUE.) ! input/output:
                IF (supy_error_flag()) THEN
-                  CALL sync_error_to_state(modState, timer)
+                  CALL sync_error_to_state(modState, clock%timer)
                   RETURN
                END IF
             END IF
@@ -753,11 +740,11 @@ CONTAINS
             !============ roughness sub-layer diagonostics ===============
             IF (Diagnose == 1) WRITE (*, *) 'Calling RSLProfile...'
             CALL RSLProfile( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState, & ! input/output:
                dataoutLineRSL) ! output
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
             IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -769,10 +756,10 @@ CONTAINS
             ! N.B.: Called after SUEWS_cal_Resistance and RSLProfile to use current local climate diagnostics
             ! ========================================================================
             CALL SUEWS_cal_BiogenCO2( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState) ! input/output:
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
             IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -791,11 +778,11 @@ CONTAINS
             ! TS 14 Jan 2021: BEERS is a modified version of SOLWEIG
             IF (Diagnose == 1) WRITE (*, *) 'Calling BEERS_cal_main...'
             CALL BEERS_cal_main( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState, & ! input/output:
                dataOutLineBEERS) ! output
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
             IF (config%flag_test .AND. PRESENT(debugState)) THEN
@@ -803,10 +790,10 @@ CONTAINS
             END IF
             !==============Use dyOHM storage heat flux to convert surface temperature
             CALL suews_update_tsurf_dyohm( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState) ! input/output:
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
 
@@ -814,18 +801,18 @@ CONTAINS
             !==============translation of  output variables into output array===========
             IF (Diagnose == 1) WRITE (*, *) 'Calling SUEWS_update_outputLine...'
             CALL SUEWS_update_outputLine( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState, & ! input/output:
                datetimeLine, dataOutLineSUEWS) !output
             IF (supy_error_flag()) THEN
-               CALL sync_error_to_state(modState, timer)
+               CALL sync_error_to_state(modState, clock%timer)
                RETURN
             END IF
 
-            IF (config%StorageHeatMethod == 5) THEN
+            IF (config%StorageHeatMethod == SHM_EHC) THEN
                IF (Diagnose == 1) WRITE (*, *) 'Calling EHC_update_outputLine...'
                CALL EHC_update_outputLine( &
-                  timer, & !input
+                  clock, & !input
                   modState, ehcDiag, & ! input/output:
                   datetimeLine, dataOutLineEHC) !output
             END IF
@@ -833,7 +820,7 @@ CONTAINS
             ! daily state_id:
             IF (Diagnose == 1) WRITE (*, *) 'Calling update_DailyStateLine...'
             CALL update_DailyStateLine( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState, & ! input/output:
                dataOutLineDailyState) !out
 
@@ -842,7 +829,7 @@ CONTAINS
             ! TODO: #233 debugging info will be collected into a derived type for model output when the debugging flag is on
             ! here we may still use the original output array but another derived type can be used for enriched debugging info
             CALL update_debug_info( &
-               timer, config, forcing, siteInfo, & ! input
+               clock, config, forcing, siteInfo, & ! input
                modState_tstepstart, & ! input
                modState, & ! inout
                dataoutlineDebug) ! output
@@ -866,7 +853,7 @@ CONTAINS
 
             ! Sync module-level error state to modState for thread-safe access
             ! This enables Python to read errors from modState%errorState
-            CALL sync_error_to_state(modState, timer)
+            CALL sync_error_to_state(modState, clock%timer)
 
          END ASSOCIATE
       END ASSOCIATE
@@ -874,7 +861,7 @@ CONTAINS
    END SUBROUTINE SUEWS_cal_Main_impl
 ! ================================================================================
 
-   ! Batch DTS execution subroutine - loops internally over timesteps for efficiency
+   ! Batch multi-timestep execution subroutine - loops internally over timesteps for efficiency
    ! This avoids Python->Fortran call overhead when processing multiple timesteps
    !
    ! Output layout: the data columns of all 11 output groups concatenated per row,
@@ -891,18 +878,21 @@ CONTAINS
    ! are INTENT(INOUT) because the rows outside this block belong to other
    ! grids, possibly written by other threads during this call, and must be
    ! left as they are.
-   SUBROUTINE SUEWS_cal_multitsteps_dts( &
+   SUBROUTINE SUEWS_cal_multitsteps( &
       timer, MetForcingBlock, len_sim, &
       config, siteInfo, &
       modState, &
       dataOutBlockData, datetimeBlock)
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_SITE, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_CLOCK, SUEWS_SITE, &
                                   SUEWS_STATE, output_line
 
       IMPLICIT NONE
 
       ! Input/Output arguments
+      ! The loop owns the run's timer: it fills the clock fields from the
+      ! forcing rows and advances dt_since_start. The physics see only the
+      ! per-step clock derived from it.
       TYPE(SUEWS_TIMER), INTENT(INOUT) :: timer
       INTEGER, INTENT(IN) :: len_sim
       REAL(KIND(1D0)), DIMENSION(len_sim, 32), INTENT(IN) :: MetForcingBlock
@@ -915,6 +905,7 @@ CONTAINS
       ! Local variables
       TYPE(SUEWS_FORCING) :: forcing
       TYPE(output_line) :: output_line_local
+      TYPE(SUEWS_CLOCK) :: clock
       INTEGER :: ir
 
       ! Loop over timesteps
@@ -926,15 +917,15 @@ CONTAINS
          timer%imin = INT(MetForcingBlock(ir, 4))
          timer%isec = 0
 
-         CALL SUEWS_cal_timer_reference( &
+         CALL SUEWS_cal_clock( &
             timer, siteInfo, siteInfo%anthroemis, &
-            config%ForcingTimestampReference)
+            config%ForcingTimestampReference, clock)
 
          CALL SUEWS_load_forcing_row(forcing, MetForcingBlock, ir)
 
          ! === Call main calculation ===
          CALL SUEWS_cal_Main_impl( &
-            timer, forcing, config, siteInfo, &
+            clock, forcing, config, siteInfo, &
             modState, &
             output_line_local)
 
@@ -945,27 +936,28 @@ CONTAINS
 
          CALL store_output_line(output_line_local, ir, dataOutBlockData, datetimeBlock)
 
-         ! === Update dt_since_start for next iteration ===
+         ! === Update dt_since_start and tstep_prev for next iteration ===
          timer%dt_since_start = timer%dt_since_start + timer%tstep
+         timer%tstep_prev = timer%tstep
 
       END DO
 
-   END SUBROUTINE SUEWS_cal_multitsteps_dts
+   END SUBROUTINE SUEWS_cal_multitsteps
 
 
 ! ================================================================================
 
    SUBROUTINE update_debug_info( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState_init, & ! input
       modState, & ! inout
       dataoutlineDebug) ! output
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_CLOCK, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
                                LC_BSOIL_PRM, LC_WATER_PRM, HEAT_STATE, flag_STATE
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -1049,15 +1041,15 @@ CONTAINS
    ! ================================================================================
 
    SUBROUTINE suews_update_tsurf( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, ehcDiag) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_CLOCK, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
                                LC_BSOIL_PRM, LC_WATER_PRM, HEAT_STATE, flag_STATE, &
                                SUEWS_STATE
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -1127,8 +1119,8 @@ CONTAINS
             temp_c => forcing%temp_c &
             )
 
-            use_building_facets_for_ehc = StorageHeatMethod == 5 .AND. NetRadiationMethod > 1000
-            use_implicit = StorageHeatMethod == 5 .AND. config%EHCSurfaceCoupling == 1
+            use_building_facets_for_ehc = StorageHeatMethod == SHM_EHC .AND. NetRadiationMethod > 1000
+            use_implicit = StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1
             IF (use_implicit) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             END IF
@@ -1147,7 +1139,7 @@ CONTAINS
                                          QN_surf(WaterSurf) + qf_surf_ehc(WaterSurf) - QS_surf(WaterSurf) &
                                          - QE_surf(WaterSurf), avdens, avcp, RA_h, temp_c)
                END IF
-            ELSE IF (StorageHeatMethod == 5) THEN
+            ELSE IF (StorageHeatMethod == SHM_EHC) THEN
                ! EHC solves QS from the current surface-temperature boundary.
                ! The next Tsurf iterate is therefore the temperature that would
                ! make aerodynamic sensible heat match the current surface energy
@@ -1188,7 +1180,10 @@ CONTAINS
                END DO
             END IF
 
-            IF (StorageHeatMethod /= 5) THEN
+            ! Initialise before the disjoint StorageHeatMethod / use_implicit
+            ! branches so every path defines dif_tsfc_iter manifestly for -Wmaybe-uninitialized.
+            dif_tsfc_iter = 0.0D0
+            IF (StorageHeatMethod /= SHM_EHC) THEN
                ! Exclude absent surfaces (sfr_surf == 0) from convergence
                ! stopping so their uncoupled temperatures cannot add
                ! iterations and leak into grid-scale fluxes.
@@ -1267,7 +1262,7 @@ CONTAINS
                   END IF
                END IF
                TSfc_C = DOT_PRODUCT(tsfc_surf, sfr_surf)
-            ELSE IF (StorageHeatMethod == 5) THEN
+            ELSE IF (StorageHeatMethod == SHM_EHC) THEN
                ! The EHC Tsurf update is a fixed-point iterate inferred from the
                ! residual sensible heat flux. Keep that numerical iterate within
                ! a physical envelope so a bad residual cannot pollute heat or
@@ -1343,7 +1338,7 @@ CONTAINS
                ! PRINT *, ' abs. dif_tsfc: ', dif_tsfc_iter
             END IF
 
-            IF (StorageHeatMethod == 5) THEN
+            IF (StorageHeatMethod == SHM_EHC) THEN
                ! EHC keeps the fixed-point iterate inside a symmetric physical
                ! envelope around air temperature.
                tsfc0_out_surf = MAX(MIN(tsfc_surf, Temp_C + tsfc_air_limit), Temp_C - tsfc_air_limit)
@@ -1361,15 +1356,15 @@ CONTAINS
    END SUBROUTINE suews_update_tsurf
 
    SUBROUTINE suews_update_tsurf_dyohm( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_CLOCK, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
                                LC_BSOIL_PRM, LC_WATER_PRM, HEAT_STATE, flag_STATE, &
                                SUEWS_STATE
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -1380,7 +1375,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(5) :: z
       REAL(KIND(1D0)), ALLOCATABLE :: prev_profile(:), next_profile(:)
       ASSOCIATE ( &
-         timestep => timer%tstep, &
+         timestep => clock%timer%tstep, &
          flagState => modState%flagState, &
          heatState => modState%heatState, &
          atmState => modState%atmState, &
@@ -1408,13 +1403,13 @@ CONTAINS
             ! to STEBBS and updates only its non-building DyOHM surfaces.
             ! Method 6 updates every surface. Other methods retain the
             ! pre-existing diagnostic update.
-            IF (StorageHeatMethod == 8) RETURN
+            IF (StorageHeatMethod == SHM_DYOHM_BUILDING) RETURN
 
             nz = 5
             z = (/ 0.0D0, 0.03D0, 0.1D0, 1.5D0, 3.0D0 /)
             ! Loop over surfaces
             DO i_surf = 1, nsurf
-               IF (StorageHeatMethod == 7 .AND. i_surf == BldgSurf) CYCLE
+               IF (StorageHeatMethod == SHM_STEBBS .AND. i_surf == BldgSurf) CYCLE
                ALLOCATE(prev_profile(nz), next_profile(nz))
                prev_profile = heatState%temp_surf_dyohm(i_surf, :)
 
@@ -1439,14 +1434,14 @@ CONTAINS
 
 ! ===================ANTHROPOGENIC HEAT + CO2 FLUX================================
    SUBROUTINE SUEWS_cal_AnthropogenicEmission( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, ehcDiag) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_TIMER, SUEWS_CONFIG, SUEWS_FORCING, &
+      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING, &
                                anthroEmis_STATE, atm_state, SUEWS_STATE
 
       IMPLICIT NONE
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -1486,6 +1481,17 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(0:23, 2) :: PopProf_24hr ! diurnal profile of population [-]
 
       REAL(KIND(1D0)) :: TrafficUnits ! traffic units choice [-]
+      REAL(KIND(1D0)) :: EF_umolCO2perJ
+      REAL(KIND(1D0)) :: EnEF_v_Jkm
+      REAL(KIND(1D0)), DIMENSION(2) :: FcEF_v_kgkm
+      REAL(KIND(1D0)) :: FrFossilFuel_Heat
+      REAL(KIND(1D0)) :: FrFossilFuel_NonHeat
+      REAL(KIND(1D0)) :: MaxFCMetab
+      REAL(KIND(1D0)) :: MinFCMetab
+      REAL(KIND(1D0)) :: CO2PointSource
+      INTEGER :: emissions_sub
+      LOGICAL :: calc_co2
+      LOGICAL :: use_detailed_qf
 
       INTEGER, PARAMETER :: notUsedI = -999
       REAL(KIND(1D0)), PARAMETER :: notUsed = -999
@@ -1498,29 +1504,21 @@ CONTAINS
          )
 
          ASSOCIATE ( &
-            dayofWeek_id => timer%dayofWeek_id_st, &
-            DLS => timer%DLS, &
+            dayofWeek_id => clock%dayofWeek_id_st, &
+            DLS => clock%DLS, &
             ahemisPrm => siteInfo%anthroemis &
          &)
 
             ASSOCIATE ( &
                EmissionsMethod => config%EmissionsMethod, &
                RSLLevel => config%RSLLevel, &
-               EF_umolCO2perJ => ahemisPrm%ef_umol_co2_per_j, &
-               EnEF_v_Jkm => ahemisPrm%en_ef_v_jkm, &
-               FcEF_v_kgkm => ahemisPrm%fc_ef_v_kgkm, &
-               FrFossilFuel_Heat => ahemisPrm%fr_fossil_fuel_heat, &
-               FrFossilFuel_NonHeat => ahemisPrm%fr_fossil_fuel_non_heat, &
-               MaxFCMetab => ahemisPrm%max_fc_metab, &
                MaxQFMetab => ahemisPrm%max_qf_metab, &
-               MinFCMetab => ahemisPrm%min_fc_metab, &
                MinQFMetab => ahemisPrm%min_qf_metab, &
                PopDensNighttime => ahemisPrm%anthro_heat%pop_density_nighttime, &
-               CO2PointSource => siteInfo%CO2PointSource, &
                SurfaceArea => siteInfo%SurfaceArea, &
                HDD_id => anthroEmisState%HDD_id, &
-               imin => timer%imin_st, &
-               it => timer%it_st, &
+               imin => clock%imin_st, &
+               it => clock%it_st, &
                Fc_anthro => anthroEmisState%Fc_anthro, &
                Fc_build => anthroEmisState%Fc_build, &
                Fc_metab => anthroEmisState%Fc_metab, &
@@ -1534,41 +1532,6 @@ CONTAINS
                QF_obs => forcing%QF_obs &
                )
 
-               AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
-               AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
-               AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
-               AH_SLOPE_Heating(2) = ahemisPrm%anthro_heat%ah_slope_heating_holiday
-               AH_SLOPE_Cooling(1) = ahemisPrm%anthro_heat%ah_slope_cooling_working
-               AH_SLOPE_Cooling(2) = ahemisPrm%anthro_heat%ah_slope_cooling_holiday
-
-               TrafficRate(1) = ahemisPrm%traffic_rate_working
-               TrafficRate(2) = ahemisPrm%traffic_rate_holiday
-
-               PopDensDaytime(1) = ahemisPrm%anthro_heat%pop_density_daytime_working
-               PopDensDaytime(2) = ahemisPrm%anthro_heat%pop_density_daytime_holiday
-               QF0_BEU(1) = ahemisPrm%anthro_heat%qf0_beu_working
-               QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
-               Qf_A(1) = ahemisPrm%anthro_heat%qf_a_working
-               Qf_A(2) = ahemisPrm%anthro_heat%qf_a_holiday
-               Qf_B(1) = ahemisPrm%anthro_heat%qf_b_working
-               Qf_B(2) = ahemisPrm%anthro_heat%qf_b_holiday
-               Qf_C(1) = ahemisPrm%anthro_heat%qf_c_working
-               Qf_C(2) = ahemisPrm%anthro_heat%qf_c_holiday
-               BaseT_Heating(1) = ahemisPrm%anthro_heat%baset_heating_working
-               BaseT_Heating(2) = ahemisPrm%anthro_heat%baset_heating_holiday
-               BaseT_Cooling(1) = ahemisPrm%anthro_heat%baset_cooling_working
-               BaseT_Cooling(2) = ahemisPrm%anthro_heat%baset_cooling_holiday
-
-               AHProf_24hr(:, 1) = ahemisPrm%anthro_heat%ahprof_24hr_working
-               AHProf_24hr(:, 2) = ahemisPrm%anthro_heat%ahprof_24hr_holiday
-               HumActivity_24hr(:, 1) = ahemisPrm%hum_activity_24hr_working
-               HumActivity_24hr(:, 2) = ahemisPrm%hum_activity_24hr_holiday
-               PopProf_24hr(:, 1) = ahemisPrm%anthro_heat%popprof_24hr_working
-               PopProf_24hr(:, 2) = ahemisPrm%anthro_heat%popprof_24hr_holiday
-               TraffProf_24hr(:, 1) = ahemisPrm%traff_prof_24hr_working
-               TraffProf_24hr(:, 2) = ahemisPrm%traff_prof_24hr_holiday
-               TrafficUnits = ahemisPrm%traffic_units
-
                IF (EmissionsMethod == 0) THEN ! use observed qf
                   qf = QF_obs
                   ! Observed QF carries no split by source. Fallback: the
@@ -1577,8 +1540,103 @@ CONTAINS
                   ! value; it omits the heating and cooling terms that the
                   ! modelled methods attribute to buildings, so it is likely
                   ! low in winter. Diagnostic only (EHC output group).
-                  ehcDiag%qf_build = QF0_BEU(cal_weekday_index(DayofWeek_id(1)))*qf
+                  IF (config%StorageHeatMethod == SHM_EHC) THEN
+                     QF0_BEU(1) = ahemisPrm%anthro_heat%qf0_beu_working
+                     QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
+                     ehcDiag%qf_build = QF0_BEU(cal_weekday_index(DayofWeek_id(1)))*qf
+                  END IF
                ELSEIF ((EmissionsMethod > 0 .AND. EmissionsMethod <= 6) .OR. EmissionsMethod >= 11) THEN
+                  emissions_sub = MOD(EmissionsMethod, 10)
+                  calc_co2 = (EmissionsMethod >= 11)
+                  use_detailed_qf = (emissions_sub >= 4 .AND. emissions_sub <= 6)
+
+                  ! Zero-initialise optional sub-method inputs so inactive
+                  ! fields are never read before entering AnthropogenicEmissions (#2363).
+                  AH_MIN = 0.0D0
+                  AH_SLOPE_Heating = 0.0D0
+                  AH_SLOPE_Cooling = 0.0D0
+                  BaseT_Heating = 0.0D0
+                  BaseT_Cooling = 0.0D0
+                  Qf_A = 0.0D0
+                  Qf_B = 0.0D0
+                  Qf_C = 0.0D0
+                  TrafficRate = 0.0D0
+                  TraffProf_24hr = 0.0D0
+                  TrafficUnits = 0.0D0
+                  EF_umolCO2perJ = 0.0D0
+                  EnEF_v_Jkm = 0.0D0
+                  FcEF_v_kgkm = 0.0D0
+                  FrFossilFuel_Heat = 0.0D0
+                  FrFossilFuel_NonHeat = 0.0D0
+                  MaxFCMetab = 0.0D0
+                  MinFCMetab = 0.0D0
+                  CO2PointSource = 0.0D0
+
+                  ! Parameters shared across all modelled emissions sub-methods (1..6, 11..46)
+                  PopDensDaytime(1) = ahemisPrm%anthro_heat%pop_density_daytime_working
+                  PopDensDaytime(2) = ahemisPrm%anthro_heat%pop_density_daytime_holiday
+                  QF0_BEU(1) = ahemisPrm%anthro_heat%qf0_beu_working
+                  QF0_BEU(2) = ahemisPrm%anthro_heat%qf0_beu_holiday
+                  AHProf_24hr(:, 1) = ahemisPrm%anthro_heat%ahprof_24hr_working
+                  AHProf_24hr(:, 2) = ahemisPrm%anthro_heat%ahprof_24hr_holiday
+                  HumActivity_24hr(:, 1) = ahemisPrm%hum_activity_24hr_working
+                  HumActivity_24hr(:, 2) = ahemisPrm%hum_activity_24hr_holiday
+                  PopProf_24hr(:, 1) = ahemisPrm%anthro_heat%popprof_24hr_working
+                  PopProf_24hr(:, 2) = ahemisPrm%anthro_heat%popprof_24hr_holiday
+
+                  ! Sub-method-specific QF temperature-response parameters
+                  IF (emissions_sub == 1 .OR. emissions_sub == 4) THEN
+                     AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
+                     AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
+                     AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
+                     AH_SLOPE_Heating(2) = ahemisPrm%anthro_heat%ah_slope_heating_holiday
+                     BaseT_Heating(1) = ahemisPrm%anthro_heat%baset_heating_working
+                     BaseT_Heating(2) = ahemisPrm%anthro_heat%baset_heating_holiday
+                  ELSEIF (emissions_sub == 2 .OR. emissions_sub == 5) THEN
+                     Qf_A(1) = ahemisPrm%anthro_heat%qf_a_working
+                     Qf_A(2) = ahemisPrm%anthro_heat%qf_a_holiday
+                     Qf_B(1) = ahemisPrm%anthro_heat%qf_b_working
+                     Qf_B(2) = ahemisPrm%anthro_heat%qf_b_holiday
+                     Qf_C(1) = ahemisPrm%anthro_heat%qf_c_working
+                     Qf_C(2) = ahemisPrm%anthro_heat%qf_c_holiday
+                  ELSEIF (emissions_sub == 3 .OR. emissions_sub == 6) THEN
+                     AH_MIN(1) = ahemisPrm%anthro_heat%ah_min_working
+                     AH_MIN(2) = ahemisPrm%anthro_heat%ah_min_holiday
+                     AH_SLOPE_Heating(1) = ahemisPrm%anthro_heat%ah_slope_heating_working
+                     AH_SLOPE_Heating(2) = ahemisPrm%anthro_heat%ah_slope_heating_holiday
+                     AH_SLOPE_Cooling(1) = ahemisPrm%anthro_heat%ah_slope_cooling_working
+                     AH_SLOPE_Cooling(2) = ahemisPrm%anthro_heat%ah_slope_cooling_holiday
+                     BaseT_Heating(1) = ahemisPrm%anthro_heat%baset_heating_working
+                     BaseT_Heating(2) = ahemisPrm%anthro_heat%baset_heating_holiday
+                     BaseT_Cooling(1) = ahemisPrm%anthro_heat%baset_cooling_working
+                     BaseT_Cooling(2) = ahemisPrm%anthro_heat%baset_cooling_holiday
+                  END IF
+
+                  ! Traffic statistics are only consumed by detailed QF sub-methods (4..6)
+                  IF (use_detailed_qf) THEN
+                     TrafficRate(1) = ahemisPrm%traffic_rate_working
+                     TrafficRate(2) = ahemisPrm%traffic_rate_holiday
+                     TraffProf_24hr(:, 1) = ahemisPrm%traff_prof_24hr_working
+                     TraffProf_24hr(:, 2) = ahemisPrm%traff_prof_24hr_holiday
+                     TrafficUnits = ahemisPrm%traffic_units
+                  END IF
+
+                  ! EnEF_v_Jkm is consumed by detailed QF (4..6) and by simple CO2 (11..43)
+                  IF (use_detailed_qf .OR. calc_co2) THEN
+                     EnEF_v_Jkm = ahemisPrm%en_ef_v_jkm
+                  END IF
+
+                  ! CO2-specific parameters are only consumed when EmissionsMethod >= 11
+                  IF (calc_co2) THEN
+                     EF_umolCO2perJ = ahemisPrm%ef_umol_co2_per_j
+                     FcEF_v_kgkm = ahemisPrm%fc_ef_v_kgkm
+                     FrFossilFuel_Heat = ahemisPrm%fr_fossil_fuel_heat
+                     FrFossilFuel_NonHeat = ahemisPrm%fr_fossil_fuel_non_heat
+                     MaxFCMetab = ahemisPrm%max_fc_metab
+                     MinFCMetab = ahemisPrm%min_fc_metab
+                     CO2PointSource = siteInfo%CO2PointSource
+                  END IF
+
                   ! choose temperature for anthropogenic heat flux calculation
                   Tair = MERGE(T_half_bldg_C, MERGE(T2_C, Temp_C, RSLLevel == 1), RSLLevel == 2)
 
@@ -1623,24 +1681,24 @@ CONTAINS
 
 !==============BIOGENIC CO2 flux==================================================
    SUBROUTINE SUEWS_cal_BiogenCO2( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
 
       USE module_ctrl_type, ONLY: SUEWS_SITE, LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
                                SUEWS_CONFIG, CONDUCTANCE_PRM, SUEWS_FORCING, &
-                               SUEWS_TIMER, PHENOLOGY_STATE, SNOW_STATE, atm_state, &
+                               SUEWS_CLOCK, PHENOLOGY_STATE, SNOW_STATE, atm_state, &
                                anthroEmis_STATE, HYDRO_STATE, SUEWS_STATE
       USE module_ctrl_const_allocate, ONLY: nsurf, NVegSurf, &
                                ivConif, ivDecid, ivGrass, &
                                ConifSurf, DecidSurf, GrassSurf, BSoilSurf
-      USE CO2_module, ONLY: CO2_biogen
-      USE resist_module, ONLY: SurfaceResistance
-      USE AtmMoistStab_module, ONLY: cal_AtmMoist
+      USE module_phys_biogenco2, ONLY: CO2_biogen, is_valid_bioco2_val
+      USE module_phys_resist, ONLY: SurfaceResistance
+      USE module_phys_atmmoiststab, ONLY: cal_AtmMoist
 
       IMPLICIT NONE
 
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -1668,6 +1726,17 @@ CONTAINS
       REAL(KIND(1D0)) :: unused_gc4     ! Conductance component 4 [mm s-1]
       REAL(KIND(1D0)) :: unused_gc5     ! Conductance component 5 [mm s-1]
       REAL(KIND(1D0)) :: unused_rs      ! Surface resistance [s m-1]
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: alpha_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: alpha_enh_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: beta_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: beta_enh_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: LAIMin
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: LAIMax
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: min_res_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: resp_a
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: resp_b
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: theta_bioCO2
+      REAL(KIND(1D0)), DIMENSION(NVegSurf) :: MaxConductance
 
       ASSOCIATE ( &
          atmState => modState%atmState, &
@@ -1697,9 +1766,9 @@ CONTAINS
             LAI_id => phenState%LAI_id, &
             gfunc => phenState%g_func, &
             vsmd => hydroState%vsmd, &
-            id => timer%id, &
-            it => timer%it, &
-            dectime => timer%dectime, &
+            id => clock%timer%id, &
+            it => clock%timer%it, &
+            dectime => clock%dectime, &
             Fc_anthro => anthroEmisState%Fc_anthro, &
             Fc => anthroEmisState%Fc, &
             Fc_biogen => anthroEmisState%Fc_biogen, &
@@ -1713,29 +1782,6 @@ CONTAINS
             )
 
             ASSOCIATE ( &
-               alpha_bioCO2 => [evetrPrm%bioco2%alpha_bioco2, &
-                                dectrPrm%bioco2%alpha_bioco2, &
-                                grassPrm%bioco2%alpha_bioco2], &
-               alpha_enh_bioCO2 => [evetrPrm%bioco2%alpha_enh_bioco2, &
-                                    dectrPrm%bioco2%alpha_enh_bioco2, &
-                                    grassPrm%bioco2%alpha_enh_bioco2], &
-               beta_bioCO2 => [evetrPrm%bioco2%beta_bioCO2, &
-                               dectrPrm%bioco2%beta_bioCO2, &
-                               grassPrm%bioco2%beta_bioCO2], &
-               beta_enh_bioCO2 => [evetrPrm%bioco2%beta_enh_bioco2, &
-                                   dectrPrm%bioco2%beta_enh_bioco2, &
-                                   grassPrm%bioco2%beta_enh_bioco2], &
-               LAIMin => [evetrPrm%lai%lai_min, dectrPrm%lai%lai_min, grassPrm%lai%lai_min], &
-               LAIMax => [evetrPrm%lai%lai_max, dectrPrm%lai%lai_max, grassPrm%lai%lai_max], &
-               min_res_bioCO2 => [evetrPrm%bioco2%min_res_bioCO2, &
-                                  dectrPrm%bioco2%min_res_bioCO2, &
-                                  grassPrm%bioco2%min_res_bioCO2], &
-               resp_a => [evetrPrm%bioco2%resp_a, dectrPrm%bioco2%resp_a, grassPrm%bioco2%resp_a], &
-               resp_b => [evetrPrm%bioco2%resp_b, dectrPrm%bioco2%resp_b, grassPrm%bioco2%resp_b], &
-               theta_bioCO2 => [evetrPrm%bioco2%theta_bioCO2, &
-                                dectrPrm%bioco2%theta_bioCO2, &
-                                grassPrm%bioco2%theta_bioco2], &
-               MaxConductance => [evetrPrm%max_conductance, dectrPrm%max_conductance, grassPrm%max_conductance], &
                G_max => conductancePrm%g_max, &
                G_k => conductancePrm%g_k, &
                G_q_base => conductancePrm%g_q_base, &
@@ -1751,6 +1797,106 @@ CONTAINS
                )
 
                IF (EmissionsMethod >= 11) THEN
+                  ! Copy biogenic CO2 and vegetation parameters only when CO2
+                  ! calculations are active and only for present vegetation
+                  ! surfaces (sfr_surf > 0) (#2363).
+                  alpha_bioCO2 = 0.0D0
+                  alpha_enh_bioCO2 = 0.0D0
+                  beta_bioCO2 = 0.0D0
+                  beta_enh_bioCO2 = 0.0D0
+                  LAIMin = 0.0D0
+                  LAIMax = 0.0D0
+                  min_res_bioCO2 = 0.0D0
+                  resp_a = 0.0D0
+                  resp_b = 0.0D0
+                  theta_bioCO2 = 0.0D0
+                  MaxConductance = 0.0D0
+
+                  IF (sfr_surf(ConifSurf) > 0.0D0) THEN
+                     alpha_bioCO2(ivConif) = evetrPrm%bioco2%alpha_bioco2
+                     alpha_enh_bioCO2(ivConif) = evetrPrm%bioco2%alpha_enh_bioco2
+                     beta_bioCO2(ivConif) = evetrPrm%bioco2%beta_bioCO2
+                     beta_enh_bioCO2(ivConif) = evetrPrm%bioco2%beta_enh_bioCO2
+                     LAIMin(ivConif) = evetrPrm%lai%lai_min
+                     LAIMax(ivConif) = evetrPrm%lai%lai_max
+                     min_res_bioCO2(ivConif) = evetrPrm%bioco2%min_res_bioCO2
+                     resp_a(ivConif) = evetrPrm%bioco2%resp_a
+                     resp_b(ivConif) = evetrPrm%bioco2%resp_b
+                     theta_bioCO2(ivConif) = evetrPrm%bioco2%theta_bioCO2
+                     MaxConductance(ivConif) = evetrPrm%max_conductance
+                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                     ! General Bellucco model (31..36): pass valid non-sentinel
+                     ! coefficients on absent surfaces to preserve legacy
+                     ! normalisation, or -999 sentinel when absent/poisoned.
+                     IF (is_valid_bioco2_val(evetrPrm%bioco2%alpha_bioco2) .AND. &
+                         is_valid_bioco2_val(evetrPrm%bioco2%beta_bioCO2) .AND. &
+                         is_valid_bioco2_val(evetrPrm%bioco2%theta_bioCO2) .AND. &
+                         is_valid_bioco2_val(evetrPrm%bioco2%alpha_enh_bioco2) .AND. &
+                         is_valid_bioco2_val(evetrPrm%bioco2%beta_enh_bioco2)) THEN
+                        alpha_bioCO2(ivConif) = evetrPrm%bioco2%alpha_bioco2
+                        alpha_enh_bioCO2(ivConif) = evetrPrm%bioco2%alpha_enh_bioco2
+                        beta_bioCO2(ivConif) = evetrPrm%bioco2%beta_bioCO2
+                        beta_enh_bioCO2(ivConif) = evetrPrm%bioco2%beta_enh_bioCO2
+                        theta_bioCO2(ivConif) = evetrPrm%bioco2%theta_bioCO2
+                     ELSE
+                        alpha_bioCO2(ivConif) = -999.0D0
+                        alpha_enh_bioCO2(ivConif) = -999.0D0
+                        beta_bioCO2(ivConif) = -999.0D0
+                        beta_enh_bioCO2(ivConif) = -999.0D0
+                        theta_bioCO2(ivConif) = -999.0D0
+                     END IF
+                  END IF
+                  IF (sfr_surf(DecidSurf) > 0.0D0) THEN
+                     alpha_bioCO2(ivDecid) = dectrPrm%bioco2%alpha_bioco2
+                     alpha_enh_bioCO2(ivDecid) = dectrPrm%bioco2%alpha_enh_bioco2
+                     beta_bioCO2(ivDecid) = dectrPrm%bioco2%beta_bioCO2
+                     beta_enh_bioCO2(ivDecid) = dectrPrm%bioco2%beta_enh_bioCO2
+                     LAIMin(ivDecid) = dectrPrm%lai%lai_min
+                     LAIMax(ivDecid) = dectrPrm%lai%lai_max
+                     min_res_bioCO2(ivDecid) = dectrPrm%bioco2%min_res_bioCO2
+                     resp_a(ivDecid) = dectrPrm%bioco2%resp_a
+                     resp_b(ivDecid) = dectrPrm%bioco2%resp_b
+                     theta_bioCO2(ivDecid) = dectrPrm%bioco2%theta_bioCO2
+                     MaxConductance(ivDecid) = dectrPrm%max_conductance
+                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                     IF (is_valid_bioco2_val(dectrPrm%bioco2%alpha_bioco2) .AND. &
+                         is_valid_bioco2_val(dectrPrm%bioco2%beta_bioCO2) .AND. &
+                         is_valid_bioco2_val(dectrPrm%bioco2%theta_bioCO2)) THEN
+                        alpha_bioCO2(ivDecid) = dectrPrm%bioco2%alpha_bioco2
+                        beta_bioCO2(ivDecid) = dectrPrm%bioco2%beta_bioCO2
+                        theta_bioCO2(ivDecid) = dectrPrm%bioco2%theta_bioCO2
+                     ELSE
+                        alpha_bioCO2(ivDecid) = -999.0D0
+                        beta_bioCO2(ivDecid) = -999.0D0
+                        theta_bioCO2(ivDecid) = -999.0D0
+                     END IF
+                  END IF
+                  IF (sfr_surf(GrassSurf) > 0.0D0) THEN
+                     alpha_bioCO2(ivGrass) = grassPrm%bioco2%alpha_bioco2
+                     alpha_enh_bioCO2(ivGrass) = grassPrm%bioco2%alpha_enh_bioco2
+                     beta_bioCO2(ivGrass) = grassPrm%bioco2%beta_bioCO2
+                     beta_enh_bioCO2(ivGrass) = grassPrm%bioco2%beta_enh_bioCO2
+                     LAIMin(ivGrass) = grassPrm%lai%lai_min
+                     LAIMax(ivGrass) = grassPrm%lai%lai_max
+                     min_res_bioCO2(ivGrass) = grassPrm%bioco2%min_res_bioCO2
+                     resp_a(ivGrass) = grassPrm%bioco2%resp_a
+                     resp_b(ivGrass) = grassPrm%bioco2%resp_b
+                     theta_bioCO2(ivGrass) = grassPrm%bioco2%theta_bioCO2
+                     MaxConductance(ivGrass) = grassPrm%max_conductance
+                  ELSE IF (EmissionsMethod >= 31 .AND. EmissionsMethod <= 36) THEN
+                     IF (is_valid_bioco2_val(grassPrm%bioco2%alpha_bioco2) .AND. &
+                         is_valid_bioco2_val(grassPrm%bioco2%beta_bioCO2) .AND. &
+                         is_valid_bioco2_val(grassPrm%bioco2%theta_bioCO2)) THEN
+                        alpha_bioCO2(ivGrass) = grassPrm%bioco2%alpha_bioco2
+                        beta_bioCO2(ivGrass) = grassPrm%bioco2%beta_bioCO2
+                        theta_bioCO2(ivGrass) = grassPrm%bioco2%theta_bioCO2
+                     ELSE
+                        alpha_bioCO2(ivGrass) = -999.0D0
+                        beta_bioCO2(ivGrass) = -999.0D0
+                        theta_bioCO2(ivGrass) = -999.0D0
+                     END IF
+                  END IF
+
                   ! Initialise conductance functions for biogenic CO2 calculations
                   gfunc_use = gfunc
                   gfunc2 = gfunc_use
@@ -1835,13 +1981,13 @@ CONTAINS
 !=============net all-wave radiation=====================================
 
    SUBROUTINE SUEWS_cal_Qn( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, & ! input/output:
       dataOutLineSPARTACUS) ! output
       USE module_phys_narp, ONLY: RadMethod, NARP
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
-      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_TIMER, SUEWS_CONFIG, SUEWS_FORCING
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_TIMER, SNOW_STATE, SNOW_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
                                SUEWS_FORCING, SUEWS_SITE, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, LC_DECTR_PRM, &
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
@@ -1849,7 +1995,7 @@ CONTAINS
                                SPARTACUS_LAYER_PRM, HEAT_STATE, SUEWS_STATE
 
       IMPLICIT NONE
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -1899,9 +2045,22 @@ CONTAINS
          stebbsState => modState%stebbsState &
          )
 
+         ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
+         ! consistently with SUEWS_cal_Qs before consuming STEBBS state (#2363).
+         IF (config%StorageHeatMethod == SHM_STEBBS .AND. &
+             config%stebbsmethod /= STEBBS_DEFAULT .AND. &
+             config%stebbsmethod /= STEBBS_PROVIDED) THEN
+            dataOutLineSPARTACUS = -999.0D0
+            CALL set_supy_error( &
+               106, &
+               'SUEWS_cal_Qn: StorageHeatMethod == SHM_STEBBS (7) requires an active STEBBSmethod (1 or 2)')
+            RETURN
+         END IF
+
          ! Safely resolve roof/wall surface temps without MERGE on
          ! possibly-unallocated or zero-length allocatable arrays.
-         IF (config%StorageHeatMethod == 7 &
+         IF (config%StorageHeatMethod == SHM_STEBBS &
+             .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) &
              .AND. ALLOCATED(stebbsState%buildings)) THEN
             IF (SIZE(stebbsState%buildings) >= 1) THEN
                IF (ALLOCATED(stebbsState%buildings(1)%Textroof_C)) THEN
@@ -1923,7 +2082,7 @@ CONTAINS
             tsfc_wall_local = heatState%tsfc_wall
          END IF
          tsfc_surf_storage = heatState%tsfc_surf
-         IF (config%StorageHeatMethod == 6 .OR. config%StorageHeatMethod == 7) THEN
+         IF (config%StorageHeatMethod == SHM_DYOHM .OR. config%StorageHeatMethod == SHM_STEBBS) THEN
             tsfc_surf_storage = heatState%tsfc_surf_dyohm
          END IF
 
@@ -1939,8 +2098,8 @@ CONTAINS
             SnowUse => config%SnowUse, &
             Diagnose => config%Diagnose, &
             use_sw_direct_albedo => config%use_sw_direct_albedo, &
-            id => timer%id, &
-            tstep => timer%tstep, &
+            id => clock%timer%id, &
+            tstep => clock%timer%tstep, &
             ldown_obs => forcing%l_down, &
             fcld_obs => forcing%f_cloud, &
             kdown => forcing%kdown, &
@@ -1956,7 +2115,7 @@ CONTAINS
             qn_ind_snow => snowState%qn_ind_snow, &
             kup_ind_snow => snowState%kup_ind_snow, &
             Tsurf_ind_snow => snowState%Tsurf_ind_snow, &
-            dectime => timer%dectime, &
+            dectime => clock%dectime, &
             ZENITH_deg => solarState%zenith_deg, &
             ea_hPa => atmState%ea_hPa, &
             fcld => atmState%f_cloud, &
@@ -2195,11 +2354,11 @@ CONTAINS
 !=============storage heat flux=========================================
 
    SUBROUTINE SUEWS_cal_Qs( &
-      timer, config, forcing, siteInfo, datetimeLine, & ! input
+      clock, config, forcing, siteInfo, datetimeLine, & ! input
       modState, ehcDiag, & ! input/output:
       dataOutLineESTM, dataOutLineSTEBBS)
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_SITE, SUEWS_TIMER, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_SITE, SUEWS_CLOCK, &
                                SNOW_STATE, EHC_PRM, &
                                anthroEmis_STATE, PHENOLOGY_STATE, OHM_STATE, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, LC_DECTR_PRM, &
@@ -2208,7 +2367,7 @@ CONTAINS
       USE module_ctrl_const_allocate, ONLY: ncolumnsDataOutSTEBBS
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(inout) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(in) :: config
       TYPE(SUEWS_FORCING), INTENT(in) :: forcing
       TYPE(SUEWS_SITE), INTENT(in) :: siteInfo
@@ -2329,9 +2488,9 @@ CONTAINS
             qn_rav => ohmState%qn_rav, &
             alb => phenState%alb, &
             StoreDrainPrm => phenState%storage_drain_params, &
-            id => timer%id, &
-            tstep => timer%tstep, &
-            dt_since_start => timer%dt_since_start &
+            id => clock%timer%id, &
+            tstep => clock%timer%tstep, &
+            dt_since_start => clock%timer%dt_since_start &
             )
             ASSOCIATE ( &
                tin_roof => ehcPrm%tin_roof, &
@@ -2349,7 +2508,7 @@ CONTAINS
                )
 
                ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
-               IF (storageheatmethod /= 6 .AND. storageheatmethod /= 7) THEN
+               IF (storageheatmethod /= SHM_DYOHM .AND. storageheatmethod /= SHM_STEBBS) THEN
                   OHM_coef(1, 1, 1) = pavedPrm%ohm%ohm_coef_lc(1)%summer_wet
                   OHM_coef(1, 2, 1) = pavedPrm%ohm%ohm_coef_lc(1)%summer_dry
                   OHM_coef(1, 3, 1) = pavedPrm%ohm%ohm_coef_lc(1)%winter_wet
@@ -2549,36 +2708,51 @@ CONTAINS
                a3 = -999
 
                ! calculate qn if qf should be included
-               IF (OHMIncQF == 1) THEN
+               IF (OHMIncQF == OHM_QF_INCLUDE) THEN
                   qn_use = qf + qn
-               ELSEIF (OHMIncQF == 0) THEN
+               ELSEIF (OHMIncQF == OHM_QF_EXCLUDE) THEN
                   qn_use = qn
+               END IF
+
+               ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
+               ! so stale or uninitialised QS_stebbs can never contaminate QS (#2363).
+               IF (StorageHeatMethod == SHM_STEBBS .AND. &
+                   config%stebbsmethod /= STEBBS_DEFAULT .AND. &
+                   config%stebbsmethod /= STEBBS_PROVIDED) THEN
+                  QS_surf = -999.0D0
+                  QS_roof = -999.0D0
+                  QS_wall = -999.0D0
+                  CALL set_supy_error( &
+                     106, &
+                     'SUEWS_cal_Qs: StorageHeatMethod == SHM_STEBBS (7) requires an active STEBBSmethod (1 or 2)')
+                  RETURN
                END IF
 
                !==============use STEBBS to get localised surface temperature and storage heat flux==================
                ! MP 12 Sep 2024: STEBBS is a simplified BEM
-               IF (config%stebbsmethod == 1 .OR. config%stebbsmethod == 2) THEN
+               IF (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling STEBBS...'
                   CALL stebbsonlinecouple( &
-                     timer, config, forcing, siteInfo, & ! input
+                     clock, config, forcing, siteInfo, & ! input
                      modState, & ! input/output:
                      datetimeLine, nlayer, & ! input
                      dataOutLineSTEBBS) ! output
+                  IF (supy_error_flag()) RETURN
                END IF
 
-               IF (StorageHeatMethod == 3) THEN
+               IF (StorageHeatMethod == SHM_ANOHM) THEN
                   ! Promote any completed calendar-day buffer before AnOHM dispatch so
                   ! day-rollover steps diagnose the new day's coefficients consistently
                   ! on every pass and leave live coefficients in checkpoints.
-                  CALL anohm_rollover_if_needed(timer, ohmState)
+                  CALL anohm_rollover_if_needed(clock, ohmState)
                END IF
 
-               IF (StorageHeatMethod == 0) THEN !Use observed QS
+               IF (StorageHeatMethod == SHM_OBSERVED) THEN !Use observed QS
                   qs = qs_obs
 
-               ELSEIF (StorageHeatMethod == 1 .OR. StorageHeatMethod == 6 .OR. StorageHeatMethod == 7 .OR. &
-                       StorageHeatMethod == 8 .OR. &
-                       (StorageHeatMethod == 3 .AND. .NOT. ohmState%anohm_coeff_ready)) THEN !OHM, or AnOHM spin-up fallback
+               ELSEIF (StorageHeatMethod == SHM_OHM .OR. StorageHeatMethod == SHM_DYOHM .OR. StorageHeatMethod == SHM_STEBBS .OR. &
+                       StorageHeatMethod == SHM_DYOHM_BUILDING .OR. &
+                       (StorageHeatMethod == SHM_ANOHM .AND. .NOT. ohmState%anohm_coeff_ready)) THEN !OHM, or AnOHM spin-up fallback
                   Tair_mav_5d = HDD_id(10)
                   IF (Diagnose == 1) WRITE (*, *) 'Calling OHM...'
                   qn_av_prev_ohm = ohmState%qn_av
@@ -2605,7 +2779,7 @@ CONTAINS
                            ws_rav, qn_rav, &
                            dz_surf, cp_surf, k_surf, &
                            lambda_c, &
-                           StorageHeatMethod, DiagQS, timer, &
+                           StorageHeatMethod, DiagQS, clock, &
                            a1_bldg, a2_bldg, a3_bldg, &
                            a1_paved, a2_paved, a3_paved, &
                            a1_evetr, a2_evetr, a3_evetr, &
@@ -2615,13 +2789,13 @@ CONTAINS
                            a1_water, a2_water, a3_water, &
                            a1, a2, a3, qs, qs_surf, deltaQi, &
                            modState)
-                  IF (StorageHeatMethod /= 6 .AND. StorageHeatMethod /= 7 .AND. StorageHeatMethod /= 8) THEN
+                  IF (StorageHeatMethod /= SHM_DYOHM .AND. StorageHeatMethod /= SHM_STEBBS .AND. StorageHeatMethod /= SHM_DYOHM_BUILDING) THEN
                      QS_surf = qs
                      QS_roof = qs
                      QS_wall = qs
                   ELSE
                      ! Methods 6, 7, and 8 preserve surface-specific storage heat fluxes.
-                     IF (StorageHeatMethod == 7) THEN !for method 7 when STEBBS is used for building
+                     IF (StorageHeatMethod == SHM_STEBBS) THEN !for method 7 when STEBBS is used for building
                         qs = qs + QS_stebbs * sfr_surf(2)
                         QS_surf(2) = QS_stebbs
                      END IF
@@ -2636,7 +2810,7 @@ CONTAINS
                   ! most recently completed day held in the calendar-day buffer, so no
                   ! future forcing data is required. During spin-up (buffer not
                   ! ready) the OHM branch above produces QS instead.
-               ELSEIF (StorageHeatMethod == 3) THEN
+               ELSEIF (StorageHeatMethod == SHM_ANOHM) THEN
                   DO is_anohm = 1, nsurf
                      IF (StoreDrainPrm(6, is_anohm) > 0.0D0) THEN
                         moist_surf(is_anohm) = MAX(0.0D0, MIN(1.0D0, state_id(is_anohm)/StoreDrainPrm(6, is_anohm)))
@@ -2669,7 +2843,7 @@ CONTAINS
                   QS_roof = qs
                   QS_wall = qs
 
-               ELSEIF (StorageHeatMethod == 5) THEN
+               ELSEIF (StorageHeatMethod == SHM_EHC) THEN
                   IF (Diagnose == 1) WRITE (*, *) 'Calling extended ESTM...'
                   ! facets: seven suews standard facets + extra for buildings [roof, wall] (can be extended for heterogeneous buildings)
                   !
@@ -2687,7 +2861,7 @@ CONTAINS
                         config, forcing, siteInfo, modState, & ! input
                         ehc_seb) ! inout: a, b
                      CALL ehc_implicit_boundaries( &
-                        config, timer, siteInfo, modState, & ! input
+                        config, clock, siteInfo, modState, & ! input
                         ehc_seb) ! inout: t_deep_surf, t_indoor
                      CALL EHC( &
                         tstep, & !input
@@ -2755,18 +2929,18 @@ CONTAINS
    END SUBROUTINE SUEWS_cal_Qs
 !=======================================================================
 
-   SUBROUTINE anohm_rollover_if_needed(timer, ohmState)
+   SUBROUTINE anohm_rollover_if_needed(clock, ohmState)
       ! AnOHM (StorageHeatMethod=3): at a day change, promote the just-completed
       ! working buffer into the coeff buffer and flag readiness once enough
       ! samples are present. Replaces the legacy future-data forcing dependency.
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
 
       IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = timer%id
+         ohmState%anohm_working_day = clock%timer%id
       END IF
 
-      IF (timer%id /= ohmState%anohm_working_day) THEN
+      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
          ! Coefficients belong to the previous coeff buffer. Invalidate them
          ! before promoting a different completed calendar day.
          ohmState%anohm_a1_surf = -999.0D0
@@ -2798,7 +2972,7 @@ CONTAINS
             ohmState%anohm_coeff_ah = -999.0D0
          END IF
 
-         ohmState%anohm_working_day = timer%id
+         ohmState%anohm_working_day = clock%timer%id
          ohmState%anohm_working_count = 0
          ohmState%anohm_working_tHr = -999.0D0
          ohmState%anohm_working_sd = -999.0D0
@@ -2812,10 +2986,10 @@ CONTAINS
    END SUBROUTINE anohm_rollover_if_needed
 !=======================================================================
 
-   SUBROUTINE anohm_append_sample(timer, forcing, qf, ohmState)
+   SUBROUTINE anohm_append_sample(clock, forcing, qf, ohmState)
       ! AnOHM (StorageHeatMethod=3): append one on-the-hour forcing sample to the
       ! working buffer for the day in progress.
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       REAL(KIND(1D0)), INTENT(IN) :: qf
       TYPE(OHM_STATE), INTENT(INOUT) :: ohmState
@@ -2823,15 +2997,15 @@ CONTAINS
       INTEGER :: idx
 
       IF (ohmState%anohm_working_day == -999) THEN
-         ohmState%anohm_working_day = timer%id
+         ohmState%anohm_working_day = clock%timer%id
       END IF
 
-      IF (timer%id /= ohmState%anohm_working_day) THEN
-         CALL anohm_rollover_if_needed(timer, ohmState)
+      IF (clock%timer%id /= ohmState%anohm_working_day) THEN
+         CALL anohm_rollover_if_needed(clock, ohmState)
       END IF
 
       ! only retain one sample per hour, on the hour
-      IF (timer%imin /= 0 .OR. timer%isec /= 0) RETURN
+      IF (clock%timer%imin /= 0 .OR. clock%timer%isec /= 0) RETURN
 
       ! SUEWS_cal_Water can run repeatedly during the surface-temperature
       ! iteration. Overwrite the current hour in that case; otherwise append
@@ -2839,13 +3013,13 @@ CONTAINS
       ! than the highest hour-of-day slot that happened to be populated.
       idx = ohmState%anohm_working_count + 1
       IF (ohmState%anohm_working_count > 0) THEN
-         IF (NINT(ohmState%anohm_working_tHr(ohmState%anohm_working_count)) == timer%it) THEN
+         IF (NINT(ohmState%anohm_working_tHr(ohmState%anohm_working_count)) == clock%timer%it) THEN
             idx = ohmState%anohm_working_count
          END IF
       END IF
       IF (idx > ANOHM_MAX_SAMPLES) RETURN
 
-      ohmState%anohm_working_tHr(idx) = REAL(timer%it, KIND(1D0))
+      ohmState%anohm_working_tHr(idx) = REAL(clock%timer%it, KIND(1D0))
       ohmState%anohm_working_sd(idx) = forcing%kdown
       ohmState%anohm_working_ta(idx) = forcing%temp_c
       ohmState%anohm_working_rh(idx) = forcing%RH
@@ -2860,7 +3034,7 @@ CONTAINS
 
 !==========================drainage and runoff================================
    SUBROUTINE SUEWS_cal_Water( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
 
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, PHENOLOGY_STATE, &
@@ -2869,7 +3043,7 @@ CONTAINS
                                SUEWS_STATE
 
       IMPLICIT NONE
-      TYPE(SUEWS_TIMER), INTENT(in) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(in) :: clock
       TYPE(SUEWS_CONFIG), INTENT(in) :: config
       TYPE(SUEWS_FORCING), INTENT(in) :: forcing
       TYPE(SUEWS_SITE), INTENT(in) :: siteInfo
@@ -2897,7 +3071,7 @@ CONTAINS
             waterPrm => siteInfo%lc_water, &
             sfr_surf => siteInfo%sfr_surf, &
             NonWaterFraction => siteInfo%NonWaterFraction, &
-            nsh_real => timer%nsh_real, &
+            nsh_real => clock%nsh_real, &
             Diagnose => config%Diagnose, &
             addPipes => hydroState%add_pipes, &
             addImpervious => hydroState%add_impervious, &
@@ -2921,10 +3095,10 @@ CONTAINS
 
             state_id = hydroState%state_surf
             StoreDrainPrm = phenState%storage_drain_params
-            IF (config%StorageHeatMethod == 3) THEN
+            IF (config%StorageHeatMethod == SHM_ANOHM) THEN
                ! AnOHM: accumulate the current calendar-day forcing buffer
-               CALL anohm_rollover_if_needed(timer, modState%ohmState)
-               CALL anohm_append_sample(timer, forcing, modState%heatState%qf, modState%ohmState)
+               CALL anohm_rollover_if_needed(clock, modState%ohmState)
+               CALL anohm_append_sample(clock, forcing, modState%heatState%qf, modState%ohmState)
             END IF
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
@@ -3004,17 +3178,20 @@ CONTAINS
 
             IF (NonWaterFraction /= 0) THEN !Soil states only calculated if soil exists. LJ June 2017
                DO is = 1, nsurf - 1
-
-                  CALL drainage( &
-                     is, & ! input:
-                     state_id(is), &
-                     StoreDrainPrm(6, is), &
-                     StoreDrainPrm(2, is), &
-                     StoreDrainPrm(3, is), &
-                     StoreDrainPrm(4, is), &
-                     nsh_real, &
-                     drain_surf(is), & ! output
-                     modState)
+                  IF (sfr_surf(is) > 0.0D0) THEN
+                     CALL drainage( &
+                        is, & ! input:
+                        state_id(is), &
+                        StoreDrainPrm(6, is), &
+                        StoreDrainPrm(2, is), &
+                        StoreDrainPrm(3, is), &
+                        StoreDrainPrm(4, is), &
+                        nsh_real, &
+                        drain_surf(is), & ! output
+                        modState)
+                  ELSE
+                     drain_surf(is) = 0.0D0
+                  END IF
 
                   ! !HCW added and changed to StoreDrainPrm(6,is) here 20 Feb 2015
                   ! drain_per_tstep=drain_per_tstep+(drain(is)*sfr_surf(is)/NonWaterFraction)   !No water body included
@@ -3044,11 +3221,11 @@ CONTAINS
 !========================================================================
 
    SUBROUTINE SUEWS_cal_snow( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, &
       dataOutLineSnow)
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_TIMER, SNOW_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_PRM, &
                                SUEWS_FORCING, PHENOLOGY_STATE, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, &
                                LC_DECTR_PRM, LC_GRASS_PRM, LC_BSOIL_PRM, &
@@ -3057,7 +3234,7 @@ CONTAINS
 
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -3112,7 +3289,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf) :: SnowDens !snow density [kg m-3]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: qn_e_surf !net available energy for evaporation for each surfaces [W m-2]
 
-      REAL(KIND(1D0)), DIMENSION(2) :: SurplusEvap !surface evaporation in 5 min timestep [mm]
+      REAL(KIND(1D0)), DIMENSION(2) :: ev_shortfall_imperv !Evaporation shortfall that impervious surfaces could not supply [mm]
       REAL(KIND(1D0)) :: surplusWaterBody !Extra runoff that goes to water body [mm] as specified by RunoffToWater
       REAL(KIND(1D0)) :: pin !Rain per time interval [mm]
       REAL(KIND(1D0)) :: qn_e !net available energy for evaporation [W m-2]
@@ -3164,12 +3341,12 @@ CONTAINS
          Press_hPa => forcing%Pres, &
          Temp_C => forcing%Temp_C, &
          precip => forcing%rain, &
-         imin => timer%imin_st, &
-         it => timer%it_st, &
-         dectime => timer%dectime, &
-         tstep => timer%tstep, &
-         dayofWeek_id => timer%dayofWeek_id_st, &
-         nsh_real => timer%nsh_real, &
+         imin => clock%imin_st, &
+         it => clock%it_st, &
+         dectime => clock%dectime, &
+         tstep => clock%timer%tstep, &
+         dayofWeek_id => clock%dayofWeek_id_st, &
+         nsh_real => clock%nsh_real, &
          atmState => modState%atmState, &
          heatState => modState%heatState, &
          hydroState => modState%hydroState, &
@@ -3305,7 +3482,7 @@ CONTAINS
                surplusWaterBody = 0
                runoff_surf = 0
                chang = 0
-               SurplusEvap = 0
+               ev_shortfall_imperv = 0.0D0
 
                ! force these facets to be totally dry
                ! TODO: need to consider their hydrologic dynamics
@@ -3371,7 +3548,7 @@ CONTAINS
                         freezmelt, freezstate, freezstatevol, &
                         Qm_Melt, Qm_rain, Tsurf_ind, sfr_surf, dayofWeek_id, StoreDrainPrm, SnowPackLimit, &
                         AddWater, frac_water2runoff, &
-                        soilstore_id, SnowPack, SurplusEvap, & !inout
+                        soilstore_id, SnowPack, ev_shortfall_imperv, & !inout
                         SnowFrac, SnowWater, iceFrac, SnowDens, &
                         runoffAGimpervious, runoffAGveg, surplusWaterBody, &
                         ev_tot, qe_tot, runoff_tot, surf_chang_tot, chSnow_tot, & ! output
@@ -3393,9 +3570,9 @@ CONTAINS
                         is, sfr_surf, PipeCapacity, RunoffToWater, pin, & ! input:
                         WU_surf, &
                         drain, AddWater, addimpervious, nsh_real, state_id_in, frac_water2runoff, &
-                        PervFraction, addVeg, SoilStoreCap, addWaterBody, FlowChange, StateLimit_surf, &
+                        addVeg, SoilStoreCap, addWaterBody, FlowChange, StateLimit_surf, &
                         runoffAGimpervious, runoffAGveg, runoffPipes, ev_free, soilstore_id, & ! inout:
-                        surplusWaterBody, SurplusEvap, runoffwaterbody, & ! inout:
+                        surplusWaterBody, ev_shortfall_imperv, runoffwaterbody, & ! inout:
                         runoff_free, state_free, & !output:
                         modState)
                      ! kept aside: SnowCalc, called for later surfaces on the same array,
@@ -3487,10 +3664,10 @@ CONTAINS
 ! TODO: optimise the structure of this function
 
    SUBROUTINE SUEWS_cal_QE( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_TIMER, SUEWS_FORCING, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SUEWS_FORCING, &
                                SUEWS_SITE, EHC_PRM, &
                                LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
@@ -3501,7 +3678,7 @@ CONTAINS
       IMPLICIT NONE
 
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -3534,6 +3711,7 @@ CONTAINS
       REAL(KIND(1D0)) :: capStore_builing ! aggregated storage capacity of building facets[mm]
       REAL(KIND(1D0)) :: runoff_building !aggregated Runoff of building facets [mm]
       REAL(KIND(1D0)) :: qe_building !aggregated qe of building facets[W m-2]
+      REAL(KIND(1D0)) :: ev_building !aggregated evaporation of building facets [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: drain
       REAL(KIND(1D0)), DIMENSION(7) :: capStore_surf ! current storage capacity [mm]
       LOGICAL :: use_building_facets_for_ehc
@@ -3546,7 +3724,7 @@ CONTAINS
 
       ! load dim constants
       nlayer = siteInfo%nlayer
-      use_building_facets_for_ehc = config%StorageHeatMethod == 5 &
+      use_building_facets_for_ehc = config%StorageHeatMethod == SHM_EHC &
                                     .AND. config%NetRadiationMethod > 1000 &
                                     .AND. siteInfo%sfr_surf(BldgSurf) > 0.0D0
       state_building = 0.0D0
@@ -3554,6 +3732,7 @@ CONTAINS
       capStore_builing = 0.0D0
       runoff_building = 0.0D0
       qe_building = 0.0D0
+      ev_building = 0.0D0
 
       ALLOCATE (rss_roof(nlayer))
       ALLOCATE (runoff_roof(nlayer))
@@ -3588,7 +3767,6 @@ CONTAINS
             PipeCapacity => siteInfo%PipeCapacity, &
             RunoffToWater => siteInfo%RunoffToWater, &
             FlowChange => siteInfo%flow_change, &
-            PervFraction => siteInfo%PervFraction, &
             vegfraction => siteInfo%vegfraction, &
             NonWaterFraction => siteInfo%NonWaterFraction, &
             SurfaceArea => siteInfo%SurfaceArea, &
@@ -3597,13 +3775,13 @@ CONTAINS
             Temp_C => forcing%Temp_C, &
             precip => forcing%rain, &
             xsmd => forcing%xsmd, &
-            imin => timer%imin, &
-            it => timer%it, &
-            dectime => timer%dectime, &
-            tstep => timer%tstep, &
-            tstep_real => timer%tstep_real, &
-            dayofWeek_id => timer%dayofWeek_id, &
-            nsh_real => timer%nsh_real, &
+            imin => clock%timer%imin, &
+            it => clock%timer%it, &
+            dectime => clock%dectime, &
+            tstep => clock%timer%tstep, &
+            tstep_real => clock%tstep_real, &
+            dayofWeek_id => clock%dayofWeek_id, &
+            nsh_real => clock%nsh_real, &
             avdens => atmState%av_density, &
             avcp => atmState%av_cp, &
             lv_J_kg => atmState%lv_J_kg, &
@@ -3723,7 +3901,7 @@ CONTAINS
                   rss_surf, ev0_surf, qe0_surf) !output
 
                ! MP: Use EHC
-               IF (storageheatmethod == 5 .AND. use_building_facets_for_ehc) THEN
+               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
                      ! --- roofs ---
                      ! net available energy for evaporation
                      qn_e_roof = qn_roof - qs_roof ! qn1 changed to qn1_snowfree, lj in May 2013
@@ -3761,9 +3939,11 @@ CONTAINS
                   qe_wall = tlv*ev_wall
 
                   IF (sfr_surf(BldgSurf) < 1.0E-8) THEN
-                     qe_building = 0.0
+                     qe_building = 0.0D0
+                     ev_building = 0.0D0
                   ELSE
                      qe_building = (DOT_PRODUCT(qe_roof, sfr_roof) + DOT_PRODUCT(qe_wall, sfr_wall))/sfr_surf(BldgSurf)
+                     ev_building = (DOT_PRODUCT(ev_roof, sfr_roof) + DOT_PRODUCT(ev_wall, sfr_wall))/sfr_surf(BldgSurf)
                   END IF
                END IF
                ! --- general suews surfaces ---
@@ -3772,7 +3952,6 @@ CONTAINS
                   PipeCapacity, RunoffToWater, & ! input:
                   addImpervious, addVeg, addWaterBody, FlowChange, &
                   SoilStoreCap_surf, StateLimit_surf, &
-                  PervFraction, &
                   sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
                   ev0_surf, state_surf_in, soilstore_surf_in, &
                   runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
@@ -3783,9 +3962,10 @@ CONTAINS
                qe_surf = tlv*ev_surf
 
                ! --- update building related ---
-               IF (storageheatmethod == 5 .AND. use_building_facets_for_ehc) THEN
+               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
                   ! update building specific values
                   qe_surf(BldgSurf) = qe_building
+                  ev_surf(BldgSurf) = ev_building
                   state_surf(BldgSurf) = state_building
                   IF (capStore_builing > 0.0D0) THEN
                      soilstore_surf(BldgSurf) = soilstore_building/capStore_builing*capStore_surf(BldgSurf)
@@ -3821,7 +4001,7 @@ CONTAINS
 
                ! state_id_out = state_id_out
                ! soilstore_id_out = soilstore_id
-               IF (storageheatmethod == 5) THEN
+               IF (storageheatmethod == SHM_EHC) THEN
                   IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE soilstore_building = ', soilstore_building
                   IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_builing = ', capStore_builing
                   IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_surf(BldgSurf) = ', capStore_surf(BldgSurf)
@@ -3859,9 +4039,9 @@ CONTAINS
 !===============sensible heat flux======================================
 
    SUBROUTINE SUEWS_cal_QH( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, ehcDiag) ! input/output:
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_TIMER, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_FORCING, SUEWS_CLOCK, SUEWS_SITE, LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
                                LC_BSOIL_PRM, LC_WATER_PRM, HEAT_STATE, &
                                SUEWS_STATE
@@ -3869,7 +4049,7 @@ CONTAINS
       IMPLICIT NONE
 
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
 
@@ -3907,7 +4087,7 @@ CONTAINS
             PervFraction => siteInfo%PervFraction, &
             vegfraction => siteInfo%vegfraction, &
             NonWaterFraction => siteInfo%NonWaterFraction, &
-            tstep_real => timer%tstep_real, &
+            tstep_real => clock%tstep_real, &
             tsfc_surf => heatState%tsfc_surf, &
             tsfc_roof => heatState%tsfc_roof, &
             tsfc_wall => heatState%tsfc_wall, &
@@ -3952,13 +4132,13 @@ CONTAINS
             ! tsfc_wall = heatState_out%tsfc_wall
 
             ! sfr_surf = [pavedPrm%sfr, bldgPrm%sfr, evetrPrm%sfr, dectrPrm%sfr, grassPrm%sfr, bsoilPrm%sfr, waterPrm%sfr]
-            use_building_facets_for_ehc = storageheatmethod == 5 .AND. NetRadiationMethod > 1000
-            IF (storageheatmethod == 5 .AND. config%EHCSurfaceCoupling == 1) THEN
+            use_building_facets_for_ehc = storageheatmethod == SHM_EHC .AND. NetRadiationMethod > 1000
+            IF (storageheatmethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1) THEN
                CALL ehc_implicit_qf_surface(sfr_surf, ehcDiag%ehc_q_indoor, qf_surf_ehc)
             ELSE
                qf_surf_ehc = qf
             END IF
-            IF (storageheatmethod == 5) THEN
+            IF (storageheatmethod == SHM_EHC) THEN
                ! QF that enters no surface energy balance: on the explicit
                ! facet route the building tile's share, in the implicit
                ! coupling everything but the indoor input to the envelope
@@ -4094,10 +4274,10 @@ CONTAINS
    END SUBROUTINE ehc_stability_update
 
    SUBROUTINE SUEWS_cal_Resistance( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, w_f_pass_prev, skip_relaxation, qh_stability) ! input/output:
 
-      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_TIMER, CONDUCTANCE_PRM, &
+      USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, CONDUCTANCE_PRM, &
                                SUEWS_FORCING, &
                                LC_PAVED_PRM, LC_BLDG_PRM, &
                                LC_EVETR_PRM, LC_DECTR_PRM, LC_GRASS_PRM, &
@@ -4107,7 +4287,7 @@ CONTAINS
 
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -4156,9 +4336,9 @@ CONTAINS
             conductancePrm => siteInfo%conductance, &
             NonWaterFraction => siteInfo%NonWaterFraction, &
             VegFraction => siteInfo%VegFraction, &
-            nsh_real => timer%nsh_real, &
-            id => timer%id, &
-            it => timer%it, &
+            nsh_real => clock%nsh_real, &
+            id => clock%timer%id, &
+            it => clock%timer%it, &
             avU1 => forcing%U, &
             Temp_C => forcing%Temp_C, &
             avkdn => forcing%kdown, &
@@ -4282,7 +4462,7 @@ CONTAINS
                ! iteration; the remaining Tsfc -> QH -> L -> r_a feedback
                ! can oscillate in stable conditions. Retain the 0.5 r_a
                ! damping on relaxed passes from outer pass 2 onwards.
-               IF (apply_relaxation .AND. config%StorageHeatMethod == 5 .AND. config%EHCSurfaceCoupling == 1 &
+               IF (apply_relaxation .AND. config%StorageHeatMethod == SHM_EHC .AND. config%EHCSurfaceCoupling == 1 &
                    .AND. modState%flagState%i_iter > 1 .AND. ra_prev_iter > 0.0D0) THEN
                   RA = ra_prev_iter + ehc_implicit_ra_relax*(RA - ra_prev_iter)
                END IF
@@ -4333,18 +4513,18 @@ CONTAINS
 
 !==============Update output arrays=========================
    SUBROUTINE SUEWS_update_outputLine( &
-      timer, config, forcing, siteInfo, & ! input
+      clock, config, forcing, siteInfo, & ! input
       modState, & ! input/output:
       datetimeLine, dataOutLineSUEWS) !output
 
-      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_TIMER, SUEWS_CONFIG, SUEWS_FORCING, &
+      USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING, &
                                LC_PAVED_PRM, LC_BLDG_PRM, LC_EVETR_PRM, LC_DECTR_PRM, &
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
                                HYDRO_STATE, SUEWS_STATE
 
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
@@ -4388,16 +4568,16 @@ CONTAINS
             LAI_id => phenState%LAI_id, &
             FlowChange => siteInfo%flow_change, &
             sfr_surf => siteInfo%sfr_surf, &
-            id => timer%id, &
-            imin => timer%imin, &
-            it => timer%it, &
-            iy => timer%iy, &
+            id => clock%timer%id, &
+            imin => clock%timer%imin, &
+            it => clock%timer%it, &
+            iy => clock%timer%iy, &
             AdditionalWater => hydroState%additional_water, &
             avU10_ms => atmState%U10_ms, &
             azimuth => solarState%azimuth_deg, &
             SnowAlb => snowState%snow_albedo, &
             chSnow_per_interval => snowState%chSnow_per_interval, &
-            dectime => timer%dectime, &
+            dectime => clock%dectime, &
             drain_per_tstep => hydroState%drain_per_tstep, &
             QE_LUMPS => heatState%QE_LUMPS, &
             ev_per_tstep => hydroState%ev_per_tstep, &
@@ -4418,7 +4598,7 @@ CONTAINS
             lup => heatState%l_up, &
             mwh => snowState%mwh, &
             MwStore => snowState%melt_water_store, &
-            nsh_real => timer%nsh_real, &
+            nsh_real => clock%nsh_real, &
             NWstate_per_tstep => hydroState%nw_state_per_tstep, &
             q2_gkg => atmState%q2_gkg, &
             qe => heatState%qe, &
@@ -4497,7 +4677,7 @@ CONTAINS
             ! date & time:
             datetimeLine = [ &
                            REAL(iy, KIND(1D0)), REAL(id, KIND(1D0)), &
-                           REAL(it, KIND(1D0)), REAL(imin, KIND(1D0)), timer%dectime]
+                           REAL(it, KIND(1D0)), REAL(imin, KIND(1D0)), clock%dectime]
             ! Define output values with explicit bounds checks so column
             ! mismatches raise a controlled error instead of memory corruption.
             dataOutLineSUEWS = NAN
@@ -4649,15 +4829,15 @@ CONTAINS
 
 !==============Update output arrays=========================
    SUBROUTINE EHC_update_outputLine( &
-      timer, & !input
+      clock, & !input
       modState, ehcDiag, & ! input/output:
       datetimeLine, dataOutLineEHC) !output
 
-      USE module_ctrl_type, ONLY: SUEWS_TIMER, HEAT_STATE, HYDRO_STATE, SUEWS_STATE
+      USE module_ctrl_type, ONLY: SUEWS_CLOCK, HEAT_STATE, HYDRO_STATE, SUEWS_STATE
 
       IMPLICIT NONE
 
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_STATE), INTENT(inout) :: modState
       TYPE(dts_ehc_diagnostics), INTENT(IN) :: ehcDiag
 
@@ -4675,11 +4855,11 @@ CONTAINS
          hydroState => modState%hydroState &
          )
          ASSOCIATE ( &
-            iy => timer%iy, &
-            id => timer%id, &
-            it => timer%it, &
-            imin => timer%imin, &
-            dectime => timer%dectime, &
+            iy => clock%timer%iy, &
+            id => clock%timer%id, &
+            it => clock%timer%it, &
+            imin => clock%timer%imin, &
+            dectime => clock%dectime, &
             tsfc_out_surf => heatState%tsfc_surf, &
             qs_surf => heatState%qs_surf, &
             tsfc_out_roof => heatState%tsfc_roof, &
@@ -4751,173 +4931,6 @@ CONTAINS
       res_filled = RESHAPE(res_valid, [n_fill], pad=[NAN])
    END FUNCTION fill_sim_res
 
-!==============Update output arrays=========================
-   SUBROUTINE SUEWS_update_output( &
-      SnowUse, storageheatmethod, & !input
-      ReadLinesMetdata, NumberOfGrids, &
-      ir, gridiv, &
-      dataOutLineSUEWS, dataOutLineSnow, dataOutLineESTM, dataoutLineRSL, dataOutLineBEERS, &
-      dataoutlineDebug, dataoutlineSPARTACUS, dataOutLineEHC, &
-      dataOutLineSTEBBS, &
-      dataOutLineNHood, & !input
-      dataOutSUEWS, dataOutSnow, dataOutESTM, dataOutRSL, dataOutBEERS, dataOutDebug, dataOutSPARTACUS, &
-      dataOutEHC, &
-      dataOutSTEBBS, &
-      dataOutNHood &
-      ) !inout
-      IMPLICIT NONE
-
-      INTEGER, INTENT(in) :: ReadLinesMetdata
-      INTEGER, INTENT(in) :: NumberOfGrids
-      INTEGER, INTENT(in) :: Gridiv
-      INTEGER, INTENT(in) :: SnowUse
-      INTEGER, INTENT(in) :: storageheatmethod
-      INTEGER, INTENT(in) :: ir
-
-      ! REAL(KIND(1D0)), DIMENSION(5), INTENT(in) :: datetimeLine
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSUEWS), INTENT(in) :: dataOutLineSUEWS
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutESTM), INTENT(in) :: dataOutLineESTM
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutEHC), INTENT(in) :: dataOutLineEHC
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSnow), INTENT(in) :: dataOutLineSnow
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutRSL), INTENT(in) :: dataoutLineRSL
-      REAL(KIND(1D0)), DIMENSION(ncolumnsdataOutBEERS), INTENT(in) :: dataOutLineBEERS
-      REAL(KIND(1D0)), DIMENSION(ncolumnsdataOutDebug), INTENT(in) :: dataOutLineDebug
-      REAL(KIND(1D0)), DIMENSION(ncolumnsdataOutSPARTACUS), INTENT(in) :: dataOutLineSPARTACUS
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutSTEBBS), INTENT(in) :: dataOutLineSTEBBS
-      REAL(KIND(1D0)), DIMENSION(ncolumnsDataOutNHood), INTENT(in) :: dataOutLineNHood
-
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutSUEWS(ReadLinesMetdata, ncolumnsDataOutSUEWS, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutSnow(ReadLinesMetdata, ncolumnsDataOutSnow, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutESTM(ReadLinesMetdata, ncolumnsDataOutESTM, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutEHC(ReadLinesMetdata, ncolumnsDataOutEHC, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutRSL(ReadLinesMetdata, ncolumnsDataOutRSL, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutBEERS(ReadLinesMetdata, ncolumnsdataOutBEERS, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutDebug(ReadLinesMetdata, ncolumnsDataOutDebug, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutSPARTACUS(ReadLinesMetdata, ncolumnsDataOutSPARTACUS, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutSTEBBS(ReadLinesMetdata, ncolumnsDataOutSTEBBS, NumberOfGrids)
-      REAL(KIND(1D0)), INTENT(inout) :: dataOutNHood(ReadLinesMetdata, ncolumnsDataOutNHood, NumberOfGrids)
-
-      !====================== update output arrays ==============================
-      !Define the overall output matrix to be printed out step by step
-      dataOutSUEWS(ir, 1:ncolumnsDataOutSUEWS, Gridiv) = [(dataOutLineSUEWS)]
-      ! dataOutSUEWS(ir, 1:ncolumnsDataOutSUEWS, Gridiv) = [ set_nan(dataOutLineSUEWS)]
-      dataOutRSL(ir, 1:ncolumnsDataOutRSL, Gridiv) = [(dataoutLineRSL)]
-      dataOutDebug(ir, 1:ncolumnsDataOutDebug, Gridiv) = [(dataOutLineDebug)]
-      dataOutSPARTACUS(ir, 1:ncolumnsDataOutSPARTACUS, Gridiv) = [(dataOutLineSPARTACUS)]
-      ! dataOutRSL(ir, 1:ncolumnsDataOutRSL, Gridiv) = [ set_nan(dataoutLineRSL)]
-      dataOutBEERS(ir, 1:ncolumnsdataOutBEERS, Gridiv) = [set_nan(dataOutLineBEERS)]
-      ! ! set invalid values to NAN
-      ! dataOutSUEWS(ir,6:ncolumnsDataOutSUEWS,Gridiv)=set_nan(dataOutSUEWS(ir,6:ncolumnsDataOutSUEWS,Gridiv))
-      dataOutSTEBBS(ir, 1:ncolumnsDataOutSTEBBS, Gridiv) = [(dataOutLineSTEBBS)]
-
-      IF (SnowUse == 1) THEN
-         dataOutSnow(ir, 1:ncolumnsDataOutSnow, Gridiv) = [set_nan(dataOutLineSnow)]
-      END IF
-
-      IF (storageheatmethod == 5) THEN
-         dataOutEHC(ir, 1:ncolumnsDataOutEHC, Gridiv) = [set_nan(dataOutLineEHC)]
-      END IF
-
-      dataOutNHood(ir, 1:ncolumnsDataOutNHood, Gridiv) = [set_nan(dataOutLineNHood)]
-      !====================update output arrays end==============================
-
-   END SUBROUTINE SUEWS_update_output
-
-! calculate several surface fraction related parameters
-   SUBROUTINE SUEWS_cal_surf( &
-      StorageHeatMethod, NetRadiationMethod, & !input
-      nlayer, &
-      sfr_paved, sfr_bldg, sfr_evetr, sfr_dectr, sfr_grass, sfr_bsoil, sfr_water, & !input
-      building_frac, building_scale, height, & !input
-      vegfraction, ImpervFraction, PervFraction, NonWaterFraction, & ! output
-      sfr_roof, sfr_wall) ! output
-      IMPLICIT NONE
-
-      INTEGER, INTENT(IN) :: StorageHeatMethod ! method for storage heat calculations [-]
-      INTEGER, INTENT(IN) :: NetRadiationMethod ! method for net radiation calculations [-]
-      INTEGER, INTENT(IN) :: nlayer !number of vertical layers[-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_paved
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_bldg
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_evetr
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_dectr
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_grass
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_bsoil
-      REAL(KIND(1D0)), INTENT(IN) :: sfr_water
-      REAL(KIND(1D0)), DIMENSION(NSURF) :: sfr_surf !surface fraction [-]
-
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: building_frac !cumulative surface fraction of buildings across vertical layers [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: building_scale !building scales of each vertical layer  [m]
-      REAL(KIND(1D0)), DIMENSION(nlayer + 1), INTENT(IN) :: height !building height of each layer[-]
-      REAL(KIND(1D0)), INTENT(OUT) :: VegFraction ! fraction of vegetation [-]
-      REAL(KIND(1D0)), INTENT(OUT) :: ImpervFraction !fractioin of impervious surface [-]
-      REAL(KIND(1D0)), INTENT(OUT) :: PervFraction !fraction of pervious surfaces [-]
-      REAL(KIND(1D0)), INTENT(OUT) :: NonWaterFraction !fraction of non-water [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(OUT) :: sfr_roof !fraction of roof facets [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(OUT) :: sfr_wall !fraction of wall facets [-]
-
-      ! REAL(KIND(1D0)), DIMENSION(nlayer) :: sfr_roof ! individual building fraction at each layer
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: dz_ind ! individual net building height at each layer
-      ! REAL(KIND(1D0)), DIMENSION(nlayer) :: sfr_wall ! individual net building height at each layer
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: perimeter_ind ! individual building perimeter at each layer
-
-      sfr_surf = [sfr_paved, sfr_bldg, sfr_evetr, sfr_dectr, sfr_grass, sfr_bsoil, sfr_water]
-
-      VegFraction = sfr_surf(ConifSurf) + sfr_surf(DecidSurf) + sfr_surf(GrassSurf)
-      ImpervFraction = sfr_surf(PavSurf) + sfr_surf(BldgSurf)
-      PervFraction = 1 - ImpervFraction
-      NonWaterFraction = 1 - sfr_surf(WaterSurf)
-
-      IF (StorageHeatMethod == 5 .OR. NetRadiationMethod > 1000) THEN
-         ! get individual building fractions of each layer
-         ! NB.: sum(sfr_roof) = building_frac(1)
-         sfr_roof = 0.
-         IF (nlayer > 1) sfr_roof(1:nlayer - 1) = &
-            MAX( &
-            building_frac(1:nlayer - 1) - building_frac(2:nlayer), &
-            0.01) ! minimum value for sfr_roof to avoid zero fractions when adjacent layers have the same building fraction
-         sfr_roof(nlayer) = building_frac(nlayer)
-
-         ! get individual net building height of each layer
-         dz_ind = 0.
-         dz_ind(1:nlayer) = height(2:nlayer + 1) - height(1:nlayer)
-
-         ! get individual building perimeter of each layer
-         ! this is from eq. 8 in SS documentation:
-         ! https://github.com/ecmwf/spartacus-surface/blob/master/doc/spartacus_surface_documentation.pdf
-         perimeter_ind = 0.
-         perimeter_ind(1:nlayer) = 4.*building_frac(1:nlayer)/building_scale(1:nlayer)
-
-         ! sfr_wall stands for individual wall area
-         ! get individual wall area at each layer
-         sfr_wall = 0.
-         ! this is from eq. 1 in SS documentation:
-         ! https://github.com/ecmwf/spartacus-surface/blob/master/doc/spartacus_surface_documentation.pdf
-         sfr_wall(1:nlayer) = perimeter_ind(1:nlayer)*dz_ind(1:nlayer)
-      END IF
-
-   END SUBROUTINE SUEWS_cal_surf
-
-!===============set variable of invalid value to NAN=====================
-   ELEMENTAL FUNCTION set_nan(x) RESULT(xx)
-      IMPLICIT NONE
-      REAL(KIND(1D0)), PARAMETER :: pNAN = 30000 ! 30000 to prevent water_state being filtered out as it can be large
-      REAL(KIND(1D0)), PARAMETER :: pZERO = 1E-8 ! to prevent inconsistency caused by positive or negative zero
-      REAL(KIND(1D0)), PARAMETER :: NAN = -999
-      REAL(KIND(1D0)), INTENT(in) :: x
-      REAL(KIND(1D0)) :: xx
-
-      IF (ABS(x) > pNAN) THEN
-         xx = NAN
-      ELSEIF (ABS(x) < pZERO) THEN
-         xx = 0
-      ELSE
-         xx = x
-      END IF
-
-   END FUNCTION set_nan
-!========================================================================
-
    SUBROUTINE validate_outputline_layout(outputLine)
       ! Validate output_line storage against compile-time column constants.
       ! This detects stale/mixed compilation units (e.g., partial rebuilds)
@@ -4964,1643 +4977,6 @@ CONTAINS
       END SUBROUTINE check_size
 
    END SUBROUTINE validate_outputline_layout
-
-   SUBROUTINE output_ncolumns(group_name, ncols)
-      ! Returns the number of data columns (excluding datetime) for a given output group.
-      ! Used by Python tests to verify OUTPUT_REGISTRY matches Fortran array sizes.
-      USE module_ctrl_const_allocate
-      IMPLICIT NONE
-      CHARACTER(len=*), INTENT(IN) :: group_name
-      INTEGER, INTENT(OUT) :: ncols
-
-      SELECT CASE (TRIM(group_name))
-      CASE ('datetime')
-         ncols = 5  ! Year, DOY, Hour, Min, Dectime
-      CASE ('SUEWS')
-         ncols = ncolumnsDataOutSUEWS - 5
-      CASE ('snow')
-         ncols = ncolumnsDataOutSnow - 5
-      CASE ('ESTM')
-         ncols = ncolumnsDataOutESTM - 5
-      CASE ('EHC')
-         ncols = ncolumnsDataOutEHC - 5
-      CASE ('RSL')
-         ncols = ncolumnsDataOutRSL - 5
-      CASE ('BL')
-         ncols = ncolumnsdataOutBL - 5
-      CASE ('debug')
-         ncols = ncolumnsDataOutDebug - 5
-      CASE ('BEERS')
-         ncols = ncolumnsDataOutBEERS - 5
-      CASE ('DailyState')
-         ncols = ncolumnsDataOutDailyState - 5
-      CASE ('SPARTACUS')
-         ncols = ncolumnsDataOutSPARTACUS - 5
-      CASE ('STEBBS')
-         ncols = ncolumnsDataOutSTEBBS - 5
-      CASE ('NHood')
-         ncols = ncolumnsDataOutNHood - 5
-      CASE DEFAULT
-         ncols = -1  ! Unknown group
-      END SELECT
-
-   END SUBROUTINE output_ncolumns
-
-   SUBROUTINE SUEWS_cal_multitsteps( &
-      n_buildings, h_std, &
-      flag_test, &
-      MetForcingBlock, len_sim, &
-      AH_MIN, AHProf_24hr, AH_SLOPE_Cooling, & ! input&inout in alphabetical order
-      AH_SLOPE_Heating, &
-      alb, AlbMax_DecTr, AlbMax_EveTr, AlbMax_Grass, &
-      AlbMin_DecTr, AlbMin_EveTr, AlbMin_Grass, &
-      alpha_bioCO2, alpha_enh_bioCO2, alt, BaseT, BaseTe, &
-      beta_bioCO2, beta_enh_bioCO2, bldgH, CapMax_dec, CapMin_dec, &
-      chAnOHM, CO2PointSource, cpAnOHM, CRWmax, CRWmin, DayWat, DayWatPer, &
-      DecTreeH, RSLMethod, Diagnose, DRAINRT, &
-      dt_since_start, dqndt, qn_av, dqndt_surf, qn_surfs, dqnsdt, qn_s_av, &
-      EF_umolCO2perJ, emis, EmissionsMethod, EnEF_v_Jkm, endDLS, EveTreeH, FAIBldg, &
-      FAIDecTree, FAIEveTree, FAIMethod, Faut, FcEF_v_kgkm, FlowChange, &
-      FrFossilFuel_Heat, FrFossilFuel_NonHeat, G_max, G_k, G_q_base, G_q_shape, G_t, G_sm, GDD_id, &
-      GDDFull, Gridiv, gsModel, H_maintain, HDD_id, HumActivity_24hr, &
-      IceFrac, Ie_a, Ie_end, Ie_m, Ie_start, &
-      InternalWaterUse_h, &
-      IrrFracPaved, IrrFracBldgs, &
-      IrrFracEveTr, IrrFracDecTr, IrrFracGrass, &
-      IrrFracBSoil, IrrFracWater, &
-      kkAnOHM, Kmax, LAI_id, LAIMax, LAIMin, &
-      LAIPower, LAIType, lat, lng, RSLLevel, MaxConductance, MaxFCMetab, MaxQFMetab, &
-      SnowWater, MinFCMetab, MinQFMetab, min_res_bioCO2, &
-      NARP_EMIS_SNOW, NARP_TRANS_SITE, NetRadiationMethod, KdownSplitMethod, &
-      OHM_coef, OHMIncQF, OHM_threshSW, &
-      OHM_threshWD, PipeCapacity, PopDensDaytime, &
-      PopDensNighttime, PopProf_24hr, PorMax_dec, PorMin_dec, &
-      PrecipLimit, PrecipLimitAlb, &
-      QF0_BEU, Qf_A, Qf_B, Qf_C, &
-      nlayer, &
-      n_vegetation_region_urban, n_vegetation_region_forest, &
-      n_stream_sw_urban, n_stream_sw_forest, n_stream_lw_urban, &
-      n_stream_lw_forest, sw_dn_direct_frac, air_ext_sw, air_ssa_sw, &
-      veg_ssa_sw, air_ext_lw, air_ssa_lw, veg_ssa_lw, &
-      veg_fsd_const, veg_contact_fraction_const, &
-      ground_albedo_dir_mult_fact, use_sw_direct_albedo, &
-      lambda_c, & !input
-      stebbsmethod, rcmethod, setpointmethod, & ! stebbs method option input
-      buildingname, buildingtype, &
-      BuildingCount, Occupants, &
-      ! hhs0, age_0_4, age_5_11, age_12_18, age_19_64, age_65plus, ! NOT USED
-      stebbs_Height, &
-      FootprintArea, WallExternalArea, RatioInternalVolume, InternalMassArea, WWR, WallThickness, WallEffectiveConductivity, &
-      WallDensity, WallCp, WallextThickness, WallextEffectiveConductivity, WallextDensity, WallextCp, WallOuterCapFrac, WallExternalEmissivity, WallInternalEmissivity, WallTransmissivity, &
-      WallAbsorbtivity, WallReflectivity, &
-      RoofThickness, RoofEffectiveConductivity, RoofDensity, RoofCp, RoofextThickness, RoofextEffectiveConductivity, RoofextDensity, RoofextCp,&
-      RoofOuterCapFrac, RoofExternalEmissivity, RoofInternalEmissivity, RoofTransmissivity, &
-      RoofAbsorbtivity, RoofReflectivity, &
-      FloorThickness, GroundFloorEffectiveConductivity, &
-      GroundFloorDensity, GroundFloorCp, WindowThickness, WindowEffectiveConductivity, &
-      WindowDensity, WindowCp, WindowExternalEmissivity, WindowInternalEmissivity, WindowTransmissivity, &
-      WindowAbsorbtivity, WindowReflectivity, InternalMassDensity, InternalMassCp, InternalMassEmissivity, &
-      MaxHeatingPower, WaterTankWaterVolume, MaximumHotWaterHeatingPower, HeatingSetpointTemperature, &
-      CoolingSetpointTemperature, HeatingSetpointTemperatureProfile, &
-      CoolingSetpointTemperatureProfile, MetabolismProfile, &
-      WallInternalConvectionCoefficient, RoofInternalConvectionCoefficient, InternalMassConvectionCoefficient, & ! stebbs general input
-      FloorInternalConvectionCoefficient, WindowInternalConvectionCoefficient, &
-      WallExternalConvectionCoefficient, RoofExternalConvectionCoefficient, WindowExternalConvectionCoefficient, &
-      GroundDepth, ExternalGroundConductivity, &
-      MetabolismThreshold, LatentSensibleRatio, DaylightControl, LightingIlluminanceThreshold, &
-      InternalShading, ReductionFactorShading, TemperatureThresholdShading, RadiationThresholdShading, &
-      ApplianceProfile, LightingPowerDensity, &
-      HeatingSystemEfficiency, DestinationWasteHeat, FractionConvectiveHeating, &
-      MaxCoolingPower, CoolingSystemCOP, VentilationRate, &
-      AnnualMeanAirTemperature, MonthMeanAirTemperature_diffmax, &
-      InitialOutdoorTemperature, InitialIndoorTemperature, &
-      WaterTankWallThickness, MainsWaterTemperature, WaterTankSurfaceArea, &
-      HotWaterHeatingSetpointTemperature, HotWaterTankWallEmissivity, &
-      DHWVesselWallThickness, DHWWaterVolume, &
-      DHWSurfaceArea, HotWaterFlowRate, HotWaterFlowProfile, &
-      DHWSpecificHeatCapacity, HotWaterTankSpecificHeatCapacity, DHWVesselSpecificHeatCapacity, &
-      DHWDensity, HotWaterTankWallDensity, DHWVesselDensity, &
-      HotWaterTankWallConductivity, HotWaterTankInternalWallConvectionCoefficient, &
-      HotWaterTankExternalWallConvectionCoefficient, DHWVesselWallConductivity, DHWVesselInternalWallConvectionCoefficient, &
-      DHWVesselExternalWallConvectionCoefficient, DHWVesselWallEmissivity, HotWaterHeatingEfficiency, &
-      height, building_frac, veg_frac, building_scale, veg_scale, veg_ext, & !input: SPARTACUS
-      alb_roof, emis_roof, alb_wall, emis_wall, &
-      roof_albedo_dir_mult_fact, wall_specular_frac, &
-      RadMeltFact, RAINCOVER, RainMaxRes, resp_a, resp_b, &
-      RoughLenHeatMethod, RoughLenMomMethod, RunoffToWater, S1, S2, &
-      SatHydraulicConduct, SDDFull, SDD_id, SMDMethod, SnowAlb, SnowAlbMax, &
-      SnowAlbMin, SnowPackLimit, SnowDens, SnowDensMax, SnowDensMin, SnowfallCum, SnowFrac, &
-      SnowLimBldg, SnowLimPaved, SnowPack, SnowProf_24hr, SnowUse, SoilDepth, &
-      StabilityMethod, startDLS, &
-      soilstore_surf, SoilStoreCap_surf, state_surf, StateLimit_surf, WetThresh_surf, &
-      soilstore_roof, SoilStoreCap_roof, state_roof, StateLimit_roof, WetThresh_roof, &
-      soilstore_wall, SoilStoreCap_wall, state_wall, StateLimit_wall, WetThresh_wall, &
-      StorageHeatMethod, StoreDrainPrm, SurfaceArea, Tair_av, tau_a, tau_f, tau_r, &
-      BaseT_Cooling, BaseT_Heating, TempMeltFact, TH, &
-      theta_bioCO2, timezone, TL, TrafficRate, TrafficUnits, &
-      sfr_surf, &
-      tsfc_roof, tsfc_wall, tsfc_surf, &
-      temp_roof, temp_wall, temp_surf, &
-      tin_roof, tin_wall, tin_surf, &
-      k_wall, k_roof, k_surf, &
-      cp_wall, cp_roof, cp_surf, &
-      dz_wall, dz_roof, dz_surf, &
-      Tmin_id, Tmax_id, lenday_id, &
-      TraffProf_24hr, Ts5mindata_ir, tstep, tstep_prev, veg_type, &
-      WaterDist, WaterUseMethod, &
-      WUDay_id, DecidCap_id, albDecTr_id, albEveTr_id, albGrass_id, porosity_id, &
-      WUProfA_24hr, WUProfM_24hr, Z, z0m_in, zdm_in, &
-      output_block_suews, state_debug, block_mod_state) !output
-
-      IMPLICIT NONE
-      LOGICAL, INTENT(IN) :: flag_test
-
-      ! ############# DTS variables (start) #############
-      ! ---anthropogenic heat-related variables
-      ! ---siteInfo-related variables
-      TYPE(SUEWS_SITE) :: siteInfo
-      REAL(KIND(1D0)), INTENT(IN) :: lat !latitude [deg]
-      REAL(KIND(1D0)), INTENT(IN) :: lng !longitude [deg]
-      REAL(KIND(1D0)), INTENT(IN) :: alt !solar altitude [deg]
-      INTEGER, INTENT(IN) :: Gridiv ! grid id [-]
-      REAL(KIND(1D0)), INTENT(IN) :: timezone !time zone, for site relative to UTC (east is positive) [h]
-      REAL(KIND(1D0)), INTENT(IN) :: SurfaceArea !area of the grid [ha]
-      REAL(KIND(1D0)), INTENT(IN) :: Z ! measurement height [m]
-      REAL(KIND(1D0)), INTENT(IN) :: z0m_in !roughness length for momentum [m]
-      REAL(KIND(1D0)), INTENT(IN) :: zdm_in !zero-plane displacement [m]
-      REAL(KIND(1D0)), INTENT(IN) :: PipeCapacity !capacity of pipes to transfer water [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: RunoffToWater !fraction of above-ground runoff flowing to water surface during flooding [-]
-      REAL(KIND(1D0)), INTENT(IN) :: NARP_TRANS_SITE !atmospheric transmissivity for NARP [-]
-      REAL(KIND(1D0)), INTENT(IN) :: CO2PointSource ! point source [kgC day-1]
-      REAL(KIND(1D0)), INTENT(IN) :: FlowChange !Difference between the input and output flow in the water body [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: n_buildings !Number of buildings [-]
-      REAL(KIND(1D0)), INTENT(IN) :: h_std ! Standard deviation of buildins [m]
-      REAL(KIND(1D0)), INTENT(IN) :: lambda_c ! Building surface to plan area ratio [-]
-
-      ! ---forcing-related variables
-      ! (timestep forcing rows are unpacked inside run_multitsteps_block)
-
-      ! ESTM related:
-      REAL(KIND(1D0)), INTENT(INOUT) :: Tair_av !average air temperature [degC]
-
-      ! ---timer-related variables
-      TYPE(SUEWS_TIMER) :: timer
-
-      INTEGER, INTENT(IN) :: tstep !timestep [s]
-      INTEGER, INTENT(IN) :: tstep_prev ! tstep size of the previous step [s]
-      INTEGER, INTENT(in) :: dt_since_start ! time since simulation starts [s]
-
-      ! ---method-related variables
-      TYPE(SUEWS_CONFIG) :: config
-      INTEGER, INTENT(INOUT) :: Diagnose ! flag for printing diagnostic info during runtime [N/A]C
-      INTEGER, INTENT(in) :: RSLMethod !Defines how near surface diagnostics are calculated
-      INTEGER, INTENT(IN) :: EmissionsMethod !method to calculate anthropogenic heat [-]
-      INTEGER, INTENT(IN) :: RoughLenHeatMethod ! method to calculate heat roughness length [-]
-      INTEGER, INTENT(IN) :: RoughLenMomMethod ! Determines how aerodynamic roughness length (z0m) and zero displacement height (zdm) are calculated [-]
-      INTEGER, INTENT(IN) :: FAIMethod !Determines how FAI is calculated [-]
-      INTEGER, INTENT(IN) :: SMDMethod ! Determines method for calculating soil moisture deficit [-]
-      INTEGER, INTENT(IN) :: WaterUseMethod !Defines how external water use is calculated[-]
-      INTEGER, INTENT(IN) :: RSLLevel !
-      INTEGER, INTENT(IN) :: NetRadiationMethod ! method for calculation of radiation fluxes [-]
-      INTEGER, INTENT(IN) :: KdownSplitMethod ! method to partition Kdown into direct and diffuse radiation [-]
-      INTEGER, INTENT(IN) :: StabilityMethod !method to calculate atmospheric stability [-]
-      INTEGER, INTENT(IN) :: StorageHeatMethod
-      INTEGER, INTENT(IN) :: SnowUse ! Determines whether the snow part of the model runs[-]
-      LOGICAL, INTENT(IN) :: use_sw_direct_albedo !boolean, Specify ground and roof albedos separately for direct solar radiation [-]
-      INTEGER, INTENT(IN) :: OHMIncQF ! Determines whether the storage heat flux calculation uses Q* or ( Q* +QF) [-]
-      ! INTEGER, INTENT(IN) :: nbtype ! number of building types [-] STEBBS
-      INTEGER, INTENT(IN) :: stebbsmethod ! method to calculate building energy use [-] STEBBS
-      INTEGER, INTENT(IN) :: rcmethod ! method to split building envelope heat capacity in STEBBS [-] STEBBS
-      INTEGER, INTENT(IN) :: setpointmethod ! method to determine heating/cooling setpoints in STEBBS [-]
-
-      ! ---lumps-related variables
-      TYPE(LUMPS_PRM) :: lumpsPrm
-      REAL(KIND(1D0)), INTENT(IN) :: RAINCOVER !limit when surface totally covered with water for LUMPS [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: RainMaxRes !maximum water bucket reservoir. Used for LUMPS surface wetness control. [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: DRAINRT !Drainage rate of the water bucket [mm hr-1]
-      INTEGER, INTENT(IN) :: veg_type !Defines how vegetation is calculated for LUMPS [-]
-
-      ! ---ehc-related variables
-      TYPE(EHC_PRM) :: ehcPrm
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: SoilStoreCap_roof !Capacity of soil store for roof [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: StateLimit_roof !Limit for state_id of roof [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: wetthresh_roof ! wetness threshold  of roof[mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: SoilStoreCap_wall !Capacity of soil store for wall [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: StateLimit_wall !Limit for state_id of wall [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: wetthresh_wall ! wetness threshold  of wall[mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: tin_roof ! indoor temperature for roof [degC]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: k_roof ! thermal conductivity of roof [W m-1 K]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: cp_roof ! Heat capacity of roof [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: dz_roof ! thickness of each layer in roof [m]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: tin_wall ! indoor temperature for wall [degC]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: k_wall ! thermal conductivity of wall [W m-1 K]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: cp_wall ! Heat capacity of wall [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(in) :: dz_wall ! thickness of each layer in wall [m]
-      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: tin_surf !deep bottom temperature for each surface [degC]
-      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth), INTENT(in) :: k_surf ! thermal conductivity of v [W m-1 K]
-      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth), INTENT(in) :: cp_surf ! Heat capacity of each surface [J m-3 K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth), INTENT(in) :: dz_surf ! thickness of each layer in each surface [m]
-
-      ! ---spartacus-related variables
-      TYPE(SPARTACUS_PRM) :: spartacusPrm
-      REAL(KIND(1D0)), INTENT(IN) :: air_ext_lw
-      REAL(KIND(1D0)), INTENT(IN) :: air_ext_sw
-      REAL(KIND(1D0)), INTENT(IN) :: air_ssa_lw
-      REAL(KIND(1D0)), INTENT(IN) :: air_ssa_sw
-      REAL(KIND(1D0)), INTENT(IN) :: veg_ssa_lw
-      REAL(KIND(1D0)), INTENT(IN) :: veg_ssa_sw
-      REAL(KIND(1D0)), DIMENSION(nlayer + 1), INTENT(IN) :: height ! height in spartacus [m]
-      REAL(KIND(1D0)), INTENT(IN) :: ground_albedo_dir_mult_fact
-      INTEGER, INTENT(IN) :: n_stream_lw_urban ! LW streams per hemisphere [-]
-      INTEGER, INTENT(IN) :: n_stream_sw_urban ! shortwave diffuse streams per hemisphere [-]
-      INTEGER, INTENT(IN) :: n_stream_lw_forest ! longwave streams per hemisphere for forest columns [-]
-      INTEGER, INTENT(IN) :: n_stream_sw_forest ! shortwave diffuse streams per hemisphere for forest columns [-]
-      INTEGER, INTENT(IN) :: n_vegetation_region_urban !Number of regions used to describe vegetation [-]
-      INTEGER, INTENT(IN) :: n_vegetation_region_forest !Number of regions used to describe forest vegetation [-]
-      REAL(KIND(1D0)), INTENT(IN) :: sw_dn_direct_frac
-      REAL(KIND(1D0)), INTENT(IN) :: veg_contact_fraction_const
-      REAL(KIND(1D0)), INTENT(IN) :: veg_fsd_const
-
-      ! ---spartacusLayer-related variables
-      TYPE(SPARTACUS_LAYER_PRM) :: spartacusLayerPrm
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: building_frac !building fraction [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: building_scale ! diameter of buildings [[m]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: veg_frac !vegetation fraction [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: veg_scale ! scale of tree crowns [m]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: veg_ext ! vegetation extinction coefficient override [m-1]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: alb_roof !albedo of roof [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: emis_roof ! emissivity of roof [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: alb_wall !albedo of wall [-]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(IN) :: emis_wall ! emissivity of wall [-]
-      REAL(KIND(1D0)), DIMENSION(nspec, nlayer), INTENT(IN) :: roof_albedo_dir_mult_fact !Ratio of the direct and diffuse albedo of the roof[-]
-      REAL(KIND(1D0)), DIMENSION(nspec, nlayer), INTENT(IN) :: wall_specular_frac ! Fraction of wall reflection that is specular [-]
-
-      ! ---anthropogenic heat-related variables
-      TYPE(anthroEMIS_PRM) :: ahemisPrm
-      INTEGER, INTENT(IN) :: startDLS !start of daylight saving  [DOY]
-      INTEGER, INTENT(IN) :: endDLS !end of daylight saving [DOY]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: QF0_BEU ! Fraction of base value coming from buildings [-]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: Qf_A ! Base value for QF per unit population density [W m-2 (Cap ha-1)-1]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: Qf_B ! Parameter related to cooling degree days [W m-2 K-1 (Cap ha-1 )-1]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: Qf_C ! Parameter related to heating degree days [W m-2 K-1 (Cap ha-1 )-1]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: BaseT_Cooling ! base temperature for cooling degree day [degC]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: BaseT_Heating ! base temperatrue for heating degree day [degC]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: PopDensDaytime ! Daytime population density [people ha-1] (i.e. workers)
-      REAL(KIND(1D0)), INTENT(IN) :: PopDensNighttime ! nighttime population density (i.e. residents) [ha-1]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: PopProf_24hr !Hourly profile values used in dynamic population estimation[-]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: AH_MIN ! [x] base (temperature-independent) QF, daily mean, L11 methods [W m-2]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: AHProf_24hr ! [x] Hourly profile values used in energy use calculation [-]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: AH_SLOPE_Cooling ! [x] cooling slope for the anthropogenic heat flux calculation [W m-2 K-1]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: AH_SLOPE_Heating ! [x] heating slope for the anthropogenic heat flux calculation [W m-2 K-1]
-      REAL(KIND(1D0)), INTENT(IN) :: EF_umolCO2perJ !co2 emission factor [umol J-1]
-      REAL(KIND(1D0)), INTENT(IN) :: EnEF_v_Jkm ! energy emission factor [J K m-1]
-      REAL(KIND(1D0)), INTENT(IN) :: FrFossilFuel_Heat ! fraction of fossil fuel heat [-]
-      REAL(KIND(1D0)), INTENT(IN) :: FrFossilFuel_NonHeat ! fraction of fossil fuel non heat [-]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: FcEF_v_kgkm ! CO2 Emission factor [kg km-1]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: HumActivity_24hr !Hourly profile values used in human activity calculation[-]
-      REAL(KIND(1D0)), INTENT(IN) :: MaxFCMetab ! maximum FC metabolism [umol m-2 s-1]
-      REAL(KIND(1D0)), INTENT(IN) :: MaxQFMetab ! maximum QF Metabolism [W m-2]
-      REAL(KIND(1D0)), INTENT(IN) :: MinFCMetab ! minimum QF metabolism [umol m-2 s-1]
-      REAL(KIND(1D0)), INTENT(IN) :: MinQFMetab ! minimum FC metabolism [W m-2]
-      REAL(KIND(1D0)), DIMENSION(2), INTENT(IN) :: TrafficRate ! Traffic rate [veh km m-2 s-1]
-      REAL(KIND(1D0)), INTENT(IN) :: TrafficUnits ! traffic units choice [-]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: TraffProf_24hr !Hourly profile values used in traffic activity calculation[-]
-
-      ! ---irrigation-related variables
-      TYPE(IRRIGATION_PRM) :: irrPrm
-      REAL(KIND(1D0)), INTENT(IN) :: H_maintain ! ponding water depth to maintain [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: Faut !Fraction of irrigated area using automatic irrigation [-]
-      REAL(KIND(1D0)), DIMENSION(3), INTENT(IN) :: Ie_a !Coefficient for automatic irrigation model
-      REAL(KIND(1D0)), DIMENSION(3), INTENT(IN) :: Ie_m !Coefficients for manual irrigation models
-      INTEGER, INTENT(IN) :: Ie_end !ending time of water use [DOY]
-      INTEGER, INTENT(IN) :: Ie_start !starting time of water use [DOY]
-      REAL(KIND(1D0)), INTENT(IN) :: InternalWaterUse_h !Internal water use [mm h-1]
-      REAL(KIND(1D0)), DIMENSION(7), INTENT(IN) :: DayWat !Irrigation flag: 1 for on and 0 for off [-]
-      REAL(KIND(1D0)), DIMENSION(7), INTENT(IN) :: DayWatPer !Fraction of properties using irrigation for each day of a week [-]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: WUProfA_24hr !Hourly profile values used in automatic irrigation[-]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: WUProfM_24hr !Hourly profile values used in manual irrigation[-]
-
-      ! ---snow-related variables
-      TYPE(SNOW_PRM) :: snowPrm
-      REAL(KIND(1D0)), INTENT(IN) :: CRWmax !maximum water holding capacity of snow [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: CRWmin !minimum water holding capacity of snow [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: NARP_EMIS_SNOW ! snow emissivity in NARP model [-]
-      REAL(KIND(1D0)), INTENT(IN) :: PrecipLimit !temperature limit when precipitation falls as snow [degC]
-      REAL(KIND(1D0)), INTENT(IN) :: PrecipLimitAlb !Limit for hourly precipitation when the ground is fully covered with snow [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowAlbMax !effective surface albedo (middle of the day value) for summertime [-]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowAlbMin !effective surface albedo (middle of the day value) for wintertime (not including snow) [-]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowDensMax !maximum snow density [kg m-3]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowDensMin !fresh snow density [kg m-3]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowLimBldg !Limit of the snow water equivalent for snow removal from building roofs [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: SnowLimPaved !limit of the snow water equivalent for snow removal from roads[mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: SnowPackLimit !Limit for the snow water equivalent when snow cover starts to be patchy [mm]
-      REAL(KIND(1D0)), DIMENSION(0:23, 2), INTENT(IN) :: SnowProf_24hr !Hourly profile values used in snow clearing [-]
-      REAL(KIND(1D0)), INTENT(IN) :: tau_a !time constant for snow albedo aging in cold snow [-]
-      REAL(KIND(1D0)), INTENT(IN) :: tau_f !time constant for snow albedo aging in melting snow [-]
-      REAL(KIND(1D0)), INTENT(IN) :: tau_r !time constant for snow density ageing [-]
-      REAL(KIND(1D0)), INTENT(IN) :: TempMeltFact !hourly temperature melt factor of snow [mm K-1 h-1]
-      REAL(KIND(1D0)), INTENT(IN) :: RadMeltFact !hourly radiation melt factor of snow [mm W-1 h-1]
-
-      ! ---conductance-related variables
-      TYPE(CONDUCTANCE_PRM) :: conductancePrm
-      REAL(KIND(1D0)), INTENT(IN) :: g_max !Dimensionless fitted coefficient: scales LAI-weighted max conductance to surface conductance [-]
-      REAL(KIND(1D0)), INTENT(IN) :: g_k !Fitted parameters related to surface res. calculations
-      REAL(KIND(1D0)), INTENT(IN) :: g_q_base !Fitted parameters related to surface res. calculations
-      REAL(KIND(1D0)), INTENT(IN) :: g_q_shape !Fitted parameters related to surface res. calculations
-      REAL(KIND(1D0)), INTENT(IN) :: g_t !Fitted parameters related to surface res. calculations
-      REAL(KIND(1D0)), INTENT(IN) :: g_sm !Fitted parameters related to surface res. calculations
-      REAL(KIND(1D0)), INTENT(IN) :: Kmax !annual maximum hourly solar radiation [W m-2]
-      INTEGER, INTENT(IN) :: gsModel !choice of gs parameterisation (1 = Ja11, 2 = Wa16) [-]
-      REAL(KIND(1D0)), INTENT(IN) :: S1 !a parameter related to soil moisture dependence [-]
-      REAL(KIND(1D0)), INTENT(IN) :: S2 !a parameter related to soil moisture dependence [mm]
-      REAL(KIND(1D0)), INTENT(IN) :: TH !upper air temperature limit [degC]
-      REAL(KIND(1D0)), INTENT(IN) :: TL !lower air temperature limit [degC]
-
-      ! ---land cover related variables
-      TYPE(LC_PAVED_PRM) :: pavedPrm
-      TYPE(LC_BLDG_PRM) :: bldgPrm
-      TYPE(LC_DECTR_PRM) :: dectrPrm
-      TYPE(LC_EVETR_PRM) :: evetrPrm
-      TYPE(LC_GRASS_PRM) :: grassPrm
-      TYPE(LC_BSOIL_PRM) :: bsoilPrm
-      TYPE(LC_WATER_PRM) :: waterPrm
-
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: sfr_surf !surface cover fraction[-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: emis !Effective surface emissivity[-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: chAnOHM !Bulk transfer coefficient for this surface to use in AnOHM [-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: cpAnOHM !Volumetric heat capacity for this surface to use in AnOHM [J m-3]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: kkAnOHM !Thermal conductivity for this surface to use in AnOHM [W m K-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf + 1), INTENT(IN) :: OHM_threshSW !Temperature threshold determining whether summer/winter OHM coefficients are applied [degC]
-      REAL(KIND(1D0)), DIMENSION(nsurf + 1), INTENT(IN) :: OHM_threshWD !Soil moisture threshold determining whether wet/dry OHM coefficients are applied [-]
-      REAL(KIND(1D0)), DIMENSION(nsurf + 1, 4, 3), INTENT(IN) :: OHM_coef !Coefficients for OHM calculation
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: SoilDepth !Depth of soil beneath the surface [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: SoilStoreCap_surf !Capacity of soil store for each surface [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: SatHydraulicConduct !Hydraulic conductivity for saturated soil [mm s-1]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: StateLimit_surf !Upper limit to the surface state [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(IN) :: WetThresh_surf ! !surface wetness threshold [mm], When State > WetThresh, RS=0 limit in SUEWS_evap [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF + 1, NSURF - 1), INTENT(IN) :: WaterDist !Fraction of water redistribution [-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracPaved !fraction of paved which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracBldgs !fraction of buildings (e.g., green roofs) which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracDecTr !fraction of deciduous trees which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracEveTr !fraction of evergreen trees which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracGrass !fraction of grass which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracBSoil !fraction of bare soil trees which are irrigated [-]
-      REAL(KIND(1D0)), INTENT(IN) :: IrrFracWater !fraction of water which are irrigated [-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: bldgH !average building height [m]
-      REAL(KIND(1D0)), INTENT(IN) :: FAIBldg ! frontal area index for buildings [-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: DecTreeH !average height of deciduous tree and shrub [-]
-      REAL(KIND(1D0)), INTENT(IN) :: FAIDecTree ! frontal area index for deciduous tree [-]
-      REAL(KIND(1D0)), INTENT(IN) :: CapMax_dec !maximum water storage capacity for upper surfaces (i.e. canopy)
-      REAL(KIND(1D0)), INTENT(IN) :: CapMin_dec !minimum water storage capacity for upper surfaces (i.e. canopy)
-      REAL(KIND(1D0)), INTENT(IN) :: PorMax_dec !full leaf-on summertime value used only for DecTr
-      REAL(KIND(1D0)), INTENT(IN) :: PorMin_dec !leaf-off wintertime value used only for DecTr
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMax_DecTr !maximum albedo for deciduous tree and shrub [-]
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMin_DecTr !minimum albedo for deciduous tree and shrub [-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: EveTreeH !height of evergreen tree [m]
-      REAL(KIND(1D0)), INTENT(IN) :: FAIEveTree ! frontal area index for evergreen tree [-]
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMax_EveTr !maximum albedo for evergreen tree and shrub [-]
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMin_EveTr !minimum albedo for evergreen tree and shrub [-]
-
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMax_Grass !maximum albedo for grass [-]
-      REAL(KIND(1D0)), INTENT(IN) :: AlbMin_Grass !minimum albedo for grass [-]
-
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: beta_bioCO2 !The light-saturated gross photosynthesis of the canopy [umol m-2 s-1 ]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: beta_enh_bioCO2 !Part of the beta coefficient related to the fraction of vegetation [umol m-2 s-1 ]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: alpha_bioCO2 !The mean apparent ecosystem quantum. Represents the initial slope of the light-response curve [-]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: alpha_enh_bioCO2 !Part of the alpha coefficient related to the fraction of vegetation[-]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: resp_a !Respiration coefficient a
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: resp_b !Respiration coefficient b - related to air temperature dependency
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: min_res_bioCO2 !Minimum soil respiration rate (for cold-temperature limit) [umol m-2 s-1]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: theta_bioCO2 !The convexity of the curve at light saturation [-]
-
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: BaseT !Base Temperature for initiating growing degree days (GDD) for leaf growth [degC]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: BaseTe !Base temperature for initiating sensesance degree days (SDD) for leaf off [degC]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: SDDFull !the sensesence degree days (SDD) needed to initiate leaf off [degC]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: GDDFull !the growing degree days (GDD) needed for full capacity of the leaf area index [degC]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: LAIMax !full leaf-on summertime value [m2 m-2]
-      REAL(KIND(1D0)), DIMENSION(NVEGSURF), INTENT(IN) :: LAIMin !leaf-off wintertime value [m2 m-2]
-      REAL(KIND(1D0)), DIMENSION(4, NVEGSURF), INTENT(IN) :: LAIPower !parameters required by LAI calculation
-      INTEGER, DIMENSION(NVEGSURF), INTENT(IN) :: LAIType !LAI calculation choice[-]
-
-      REAL(KIND(1D0)), DIMENSION(3), INTENT(IN) :: MaxConductance !the maximum conductance of each vegetation or surface type. [mm s-1]
-
-      ! ********** SUEWS_stateVariables **********
-      ! ---anthropogenic heat-related states
-      TYPE(anthroEmis_STATE) :: anthroEmisState
-      TYPE(atm_STATE) :: atmState
-      REAL(KIND(1D0)), DIMENSION(12), INTENT(INOUT) :: HDD_id !Heating Degree Days [degC d]
-
-      ! ---water balance related states
-      TYPE(HYDRO_STATE) :: hydroState
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: soilstore_roof !Soil moisture of roof [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: state_roof !wetness status of roof [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: soilstore_wall !Soil moisture of wall [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: state_wall !wetness status of wall [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: soilstore_surf !soil moisture of each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: state_surf !wetness status of each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF) :: smd_surf !soil moisture deficit for each surface
-      REAL(KIND(1D0)), DIMENSION(9), INTENT(INOUT) :: WUDay_id !Daily water use for EveTr, DecTr, Grass [mm]
-
-      ! ---heat storage related states
-      TYPE(HEAT_STATE) :: heatState
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(INOUT) :: temp_roof !interface temperature between depth layers in roof [degC]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: tsfc_roof !roof surface temperature [degC]
-      REAL(KIND(1D0)), DIMENSION(nlayer, ndepth), INTENT(INOUT) :: temp_wall !interface temperature between depth layers in wall [degC]
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(INOUT) :: tsfc_wall !wall surface temperature [degC]
-      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(INOUT) :: tsfc_surf !surface temperature [degC]
-      !REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(OUT) :: tsfc_surf_dyohm !surface temperature [degC]
-      REAL(KIND(1D0)), DIMENSION(nsurf, ndepth), INTENT(INOUT) :: temp_surf !interface temperature between depth layers [degC]
-      !REAL(KIND(1D0)), DIMENSION(nsurf, ndepth), INTENT(OUT) :: temp_surf_dyohm !interface temperature between depth layers [degC]
-      ! ---OHM related states
-      TYPE(OHM_STATE) :: ohmState
-      REAL(KIND(1D0)), INTENT(INOUT) :: qn_av ! weighted average of net all-wave radiation [W m-2]
-      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(INOUT) :: qn_surfs ! weighted average of net all-wave radiation [W m-2]
-      REAL(KIND(1D0)), INTENT(INOUT) :: dqndt ! rate of change of net radiation [W m-2 h-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(INOUT) :: dqndt_surf ! rate of change of net radiation [W m-2 h-1]
-      REAL(KIND(1D0)), INTENT(INOUT) :: qn_s_av ! weighted average of qn over snow [W m-2]
-      REAL(KIND(1D0)), INTENT(INOUT) :: dqnsdt ! Rate of change of net radiation [W m-2 h-1]
-
-      ! Used in OHM calcs - need to be reset between supy calls - TODO: Should allow passing initial values
-      REAL(KIND(1D0)) :: t2_prev ! previous day midnight air temperature [degC]
-      REAL(KIND(1D0)) :: ws_rav ! running average of wind speed [m s-1]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: qn_rav ! running average of net radiation of each surface [W m-2]
-      REAL(KIND(1D0)) :: a1_bldg ! Dynamic OHM coefficients of buildings
-      REAL(KIND(1D0)) :: a2_bldg ! Dynamic OHM coefficients of buildings
-      REAL(KIND(1D0)) :: a3_bldg ! Dynamic OHM coefficients of buildings
-      REAL(KIND(1D0)) :: a1_paved ! Dynamic OHM coefficients of paved
-      REAL(KIND(1D0)) :: a2_paved ! Dynamic OHM coefficients of paved
-      REAL(KIND(1D0)) :: a3_paved ! Dynamic OHM coefficients of paved
-      REAL(KIND(1D0)) :: a1_evetr ! Dynamic OHM coefficients of evetree
-      REAL(KIND(1D0)) :: a2_evetr ! Dynamic OHM coefficients of evetree
-      REAL(KIND(1D0)) :: a3_evetr ! Dynamic OHM coefficients of evetree
-      REAL(KIND(1D0)) :: a1_dectr ! Dynamic OHM coefficients of dectree
-      REAL(KIND(1D0)) :: a2_dectr ! Dynamic OHM coefficients of dectree
-      REAL(KIND(1D0)) :: a3_dectr ! Dynamic OHM coefficients of dectree
-      REAL(KIND(1D0)) :: a1_grass ! Dynamic OHM coefficients of grass
-      REAL(KIND(1D0)) :: a2_grass ! Dynamic OHM coefficients of grass
-      REAL(KIND(1D0)) :: a3_grass ! Dynamic OHM coefficients of grass
-      REAL(KIND(1D0)) :: a1_bsoil ! Dynamic OHM coefficients of bare soil
-      REAL(KIND(1D0)) :: a2_bsoil ! Dynamic OHM coefficients of bare soil
-      REAL(KIND(1D0)) :: a3_bsoil ! Dynamic OHM coefficients of bare soil
-      REAL(KIND(1D0)) :: a1_water ! Dynamic OHM coefficients of water
-      REAL(KIND(1D0)) :: a2_water ! Dynamic OHM coefficients of water
-      REAL(KIND(1D0)) :: a3_water ! Dynamic OHM coefficients of water
-      ! ---snow related states
-      TYPE(SNOW_STATE) :: snowState
-      REAL(KIND(1D0)), INTENT(INOUT) :: SnowfallCum !cumulated snow falling [mm]
-      REAL(KIND(1D0)), INTENT(INOUT) :: SnowAlb !albedo of know [-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: IceFrac !fraction of ice in snowpack [-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: SnowWater ! snow water[mm]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: SnowDens !snow density [kg m-3]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: SnowFrac !snow fraction [-]
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: SnowPack !snow water equivalent on each land cover [mm]
-
-      ! ---phenology related states
-      TYPE(PHENOLOGY_STATE) :: phenState
-      REAL(KIND(1D0)), DIMENSION(NSURF), INTENT(INOUT) :: alb !albedo [-]
-      REAL(KIND(1D0)), DIMENSION(nvegsurf), INTENT(INOUT) :: GDD_id !Growing Degree Days [degC d]
-      REAL(KIND(1D0)), DIMENSION(nvegsurf), INTENT(INout) :: SDD_id !Senescence Degree Days[degC d]
-      REAL(KIND(1D0)), DIMENSION(nvegsurf), INTENT(INOUT) :: LAI_id !LAI for each veg surface [m2 m-2]
-      REAL(KIND(1D0)), INTENT(INout) :: Tmin_id !Daily minimum temperature [degC]
-      REAL(KIND(1D0)), INTENT(INout) :: Tmax_id !Daily maximum temperature [degC]
-      REAL(KIND(1D0)), INTENT(INout) :: lenDay_id !daytime length [h]
-      REAL(KIND(1D0)), INTENT(INOUT) :: DecidCap_id !Moisture storage capacity of deciduous trees [mm]
-      REAL(KIND(1D0)), INTENT(INOUT) :: albDecTr_id !Albedo of deciduous trees [-]
-      REAL(KIND(1D0)), INTENT(INOUT) :: albEveTr_id !Albedo of evergreen trees [-]
-      REAL(KIND(1D0)), INTENT(INOUT) :: albGrass_id !Albedo of grass  [-]
-      REAL(KIND(1D0)), INTENT(INOUT) :: porosity_id !Porosity of deciduous trees [-]
-      REAL(KIND(1D0)), DIMENSION(6, NSURF), INTENT(INOUT) :: StoreDrainPrm !coefficients used in drainage calculation [-]
-
-      ! ---stebbs related states
-      TYPE(STEBBS_STATE) :: stebbsState
-      REAL(KIND(1D0)) :: WallInternalConvectionCoefficient
-      REAL(KIND(1D0)) :: RoofInternalConvectionCoefficient
-      REAL(KIND(1D0)) :: InternalMassConvectionCoefficient
-      REAL(KIND(1D0)) :: FloorInternalConvectionCoefficient
-      REAL(KIND(1D0)) :: WindowInternalConvectionCoefficient
-      REAL(KIND(1D0)) :: WallExternalConvectionCoefficient
-      REAL(KIND(1D0)) :: RoofExternalConvectionCoefficient
-      REAL(KIND(1D0)) :: WindowExternalConvectionCoefficient
-      REAL(KIND(1D0)) :: GroundDepth
-      REAL(KIND(1D0)) :: ExternalGroundConductivity
-      REAL(KIND(1D0)) :: MetabolismThreshold
-      REAL(KIND(1D0)) :: LatentSensibleRatio
-      INTEGER :: DaylightControl
-      REAL(KIND(1D0)) :: LightingIlluminanceThreshold
-      INTEGER :: InternalShading
-      REAL(KIND(1D0)) :: ReductionFactorShading
-      REAL(KIND(1D0)) :: TemperatureThresholdShading
-      REAL(KIND(1D0)) :: RadiationThresholdShading
-      REAL(KIND(1D0)) :: HeatingSystemEfficiency
-      INTEGER :: DestinationWasteHeat
-      REAL(KIND(1D0)) :: FractionConvectiveHeating
-      REAL(KIND(1D0)) :: MaxCoolingPower
-      REAL(KIND(1D0)) :: CoolingSystemCOP
-      REAL(KIND(1D0)) :: VentilationRate
-      REAL(KIND(1D0)) :: AnnualMeanAirTemperature
-      REAL(KIND(1D0)) :: MonthMeanAirTemperature_diffmax
-      REAL(KIND(1D0)) :: InitialOutdoorTemperature
-      REAL(KIND(1D0)) :: InitialIndoorTemperature
-      REAL(KIND(1D0)) :: WaterTankWallThickness
-      REAL(KIND(1D0)) :: MainsWaterTemperature
-      REAL(KIND(1D0)) :: WaterTankSurfaceArea
-      REAL(KIND(1D0)) :: HotWaterHeatingSetpointTemperature
-      REAL(KIND(1D0)) :: HotWaterTankWallEmissivity
-      REAL(KIND(1D0)) :: DHWVesselWallThickness
-      REAL(KIND(1D0)) :: DHWWaterVolume
-      REAL(KIND(1D0)) :: DHWSurfaceArea
-      REAL(KIND(1D0)) :: HotWaterFlowRate
-      REAL(KIND(1D0)), DIMENSION(0:143, 2) :: HotWaterFlowProfile
-      REAL(KIND(1D0)) :: DHWSpecificHeatCapacity
-      REAL(KIND(1D0)) :: HotWaterTankSpecificHeatCapacity
-      REAL(KIND(1D0)) :: DHWVesselSpecificHeatCapacity
-      REAL(KIND(1D0)) :: DHWDensity
-      REAL(KIND(1D0)) :: HotWaterTankWallDensity
-      REAL(KIND(1D0)) :: DHWVesselDensity
-      REAL(KIND(1D0)) :: HotWaterTankWallConductivity
-      REAL(KIND(1D0)) :: HotWaterTankInternalWallConvectionCoefficient
-      REAL(KIND(1D0)) :: HotWaterTankExternalWallConvectionCoefficient
-      REAL(KIND(1D0)) :: DHWVesselWallConductivity
-      REAL(KIND(1D0)) :: DHWVesselInternalWallConvectionCoefficient
-      REAL(KIND(1D0)) :: DHWVesselExternalWallConvectionCoefficient
-      REAL(KIND(1D0)) :: DHWVesselWallEmissivity
-      REAL(KIND(1D0)) :: HotWaterHeatingEfficiency
-      !REAL(KIND(1D0)), DIMENSION(nlayer) :: Textroof_C !roof surface temperature from STEBBS[degC]
-      !REAL(KIND(1D0)), DIMENSION(nlayer) :: Textwall_C !wall surface temperature from STEBBS[degC]
-
-      ! ---stebbs building related states
-      TYPE(BUILDING_ARCHETYPE_PRM) :: building_archtype
-      CHARACTER(LEN=10) :: buildingname
-      CHARACTER(LEN=10) :: buildingtype
-      REAL(KIND(1D0)) :: BuildingCount
-      REAL(KIND(1D0)) :: Occupants
-      ! REAL(KIND(1D0)) :: hhs0
-      ! REAL(KIND(1D0)) :: age_0_4
-      ! REAL(KIND(1D0)) :: age_5_11
-      ! REAL(KIND(1D0)) :: age_12_18
-      ! REAL(KIND(1D0)) :: age_19_64
-      ! REAL(KIND(1D0)) :: age_65plus
-      REAL(KIND(1D0)) :: stebbs_Height
-      REAL(KIND(1D0)) :: Ta_annual
-      REAL(KIND(1D0)) :: FootprintArea
-      REAL(KIND(1D0)) :: WallExternalArea
-      REAL(KIND(1D0)) :: RatioInternalVolume
-      REAL(KIND(1D0)) :: InternalMassArea
-      REAL(KIND(1D0)) :: WWR
-      REAL(KIND(1D0)) :: WallThickness
-      REAL(KIND(1D0)) :: WallEffectiveConductivity
-      REAL(KIND(1D0)) :: WallDensity
-      REAL(KIND(1D0)) :: WallCp
-      REAL(KIND(1D0)) :: WallextThickness
-      REAL(KIND(1D0)) :: WallextEffectiveConductivity
-      REAL(KIND(1D0)) :: WallextDensity
-      REAL(KIND(1D0)) :: WallextCp
-      REAL(KIND(1D0)) :: WallOuterCapFrac
-      REAL(KIND(1D0)) :: WallExternalEmissivity
-      REAL(KIND(1D0)) :: WallInternalEmissivity
-      REAL(KIND(1D0)) :: WallTransmissivity
-      REAL(KIND(1D0)) :: WallAbsorbtivity
-      REAL(KIND(1D0)) :: WallReflectivity
-      REAL(KIND(1D0)) :: RoofThickness
-      REAL(KIND(1D0)) :: RoofEffectiveConductivity
-      REAL(KIND(1D0)) :: RoofDensity
-      REAL(KIND(1D0)) :: RoofCp
-      REAL(KIND(1D0)) :: RoofextThickness
-      REAL(KIND(1D0)) :: RoofextEffectiveConductivity
-      REAL(KIND(1D0)) :: RoofextDensity
-      REAL(KIND(1D0)) :: RoofextCp
-      REAL(KIND(1D0)) :: RoofOuterCapFrac
-      REAL(KIND(1D0)) :: RoofExternalEmissivity
-      REAL(KIND(1D0)) :: RoofInternalEmissivity
-      REAL(KIND(1D0)) :: RoofTransmissivity
-      REAL(KIND(1D0)) :: RoofAbsorbtivity
-      REAL(KIND(1D0)) :: RoofReflectivity
-      REAL(KIND(1D0)) :: FloorThickness
-      REAL(KIND(1D0)) :: GroundFloorEffectiveConductivity
-      REAL(KIND(1D0)) :: GroundFloorDensity
-      REAL(KIND(1D0)) :: GroundFloorCp
-      REAL(KIND(1D0)) :: WindowThickness
-      REAL(KIND(1D0)) :: WindowEffectiveConductivity
-      REAL(KIND(1D0)) :: WindowDensity
-      REAL(KIND(1D0)) :: WindowCp
-      REAL(KIND(1D0)) :: WindowExternalEmissivity
-      REAL(KIND(1D0)) :: WindowInternalEmissivity
-      REAL(KIND(1D0)) :: WindowTransmissivity
-      REAL(KIND(1D0)) :: WindowAbsorbtivity
-      REAL(KIND(1D0)) :: WindowReflectivity
-      REAL(KIND(1D0)) :: InternalMassDensity
-      REAL(KIND(1D0)) :: InternalMassCp
-      REAL(KIND(1D0)) :: InternalMassEmissivity
-      REAL(KIND(1D0)) :: MaxHeatingPower
-      REAL(KIND(1D0)) :: WaterTankWaterVolume
-      REAL(KIND(1D0)) :: MaximumHotWaterHeatingPower
-      REAL(KIND(1D0)) :: HeatingSetpointTemperature 
-      REAL(KIND(1D0)) :: CoolingSetpointTemperature
-      REAL(KIND(1D0)), DIMENSION(0:143, 2) :: HeatingSetpointTemperatureProfile
-      REAL(KIND(1D0)), DIMENSION(0:143, 2) :: CoolingSetpointTemperatureProfile
-      REAL(KIND(1D0)) :: LightingPowerDensity
-      REAL(KIND(1D0)), DIMENSION(0:143, 2) :: MetabolismProfile
-      REAL(KIND(1D0)), DIMENSION(0:143, 2) :: ApplianceProfile
-      TYPE(STEBBS_PRM) :: stebbsPrm
-
-      ! lumped states
-      TYPE(SUEWS_DEBUG), INTENT(OUT), OPTIONAL :: state_debug
-      TYPE(SUEWS_STATE_BLOCK), INTENT(OUT), OPTIONAL :: block_mod_state
-      TYPE(SUEWS_STATE) :: mod_state
-      ! ############# DTS variables (end) #############
-
-      ! input:
-      ! met forcing block
-      REAL(KIND(1D0)), DIMENSION(len_sim, 24), INTENT(IN) :: MetForcingBlock
-      INTEGER, INTENT(IN) :: len_sim
-      ! input variables
-      INTEGER, INTENT(IN) :: nlayer ! number of vertical layers in urban canyon
-      REAL(KIND(1D0)), DIMENSION(:), INTENT(IN) :: Ts5mindata_ir !surface temperature input data[degC]
-      ! ########################################################################################
-
-      ! ########################################################################################
-      ! inout variables
-      ! ########################################################################################
-      ! output variables
-      TYPE(output_block), INTENT(OUT) :: output_block_suews
-      ! ########################################################################################
-
-      ! local variables
-      INTEGER :: i_bldg
-
-      ! ############# evaluation for DTS variables (start) #############
-      siteInfo%lat = lat
-      siteInfo%lon = lng
-      siteInfo%alt = alt
-      siteInfo%gridiv = Gridiv
-      siteInfo%timezone = timezone
-      siteInfo%surfacearea = SurfaceArea
-      siteInfo%z = Z
-      siteInfo%z0m_in = z0m_in
-      siteInfo%zdm_in = zdm_in
-      siteInfo%pipecapacity = PipeCapacity
-      siteInfo%runofftowater = RunoffToWater
-      siteInfo%narp_trans_site = NARP_TRANS_SITE
-      siteInfo%CO2PointSource = CO2PointSource
-      siteInfo%flow_change = FlowChange
-      siteInfo%sfr_surf = sfr_surf
-      siteInfo%nlayer = nlayer
-      siteInfo%n_buildings = n_buildings
-      siteInfo%h_std = h_std
-      siteInfo%lambda_c = lambda_c
-
-      timer%tstep = tstep
-      timer%tstep_prev = tstep_prev
-      timer%dt_since_start = dt_since_start
-
-      ! For dynamic OHM
-      timer%new_day = 0
-      timer%dt_since_start_prev = 0
-
-      config%Diagnose = Diagnose
-      config%RSLMethod = RSLMethod
-      config%EmissionsMethod = EmissionsMethod
-      config%RoughLenHeatMethod = RoughLenHeatMethod
-      config%RoughLenMomMethod = RoughLenMomMethod
-      config%FAIMethod = FAIMethod
-      config%SMDMethod = SMDMethod
-      config%WaterUseMethod = WaterUseMethod
-      config%NetRadiationMethod = NetRadiationMethod
-      config%KdownSplitMethod = KdownSplitMethod
-      config%StabilityMethod = StabilityMethod
-      config%StorageHeatMethod = StorageHeatMethod
-      config%SnowUse = SnowUse
-      config%use_sw_direct_albedo = use_sw_direct_albedo
-      config%ohmIncQF = OHMIncQF
-      config%RSLLevel = RSLLevel
-      ! these options are fixed
-      config%DiagQS = 0
-      config%EvapMethod = 2
-      config%LAImethod = 1
-      config%stebbsmethod = stebbsmethod
-      config%rcmethod = rcmethod
-      config%setpointmethod = setpointmethod
-
-      ! testing flag
-      config%flag_test = flag_test
-
-      ! lumps parameters
-      lumpsPrm%rain_cover = RAINCOVER
-      lumpsPrm%rain_max_res = RainMaxRes
-      lumpsPrm%drain_rate = DRAINRT
-      lumpsPrm%veg_type = veg_type
-
-      ! ESTM_ehc
-      CALL ehcPrm%ALLOCATE(nlayer, ndepth)
-      ehcPrm%soil_store_capacity_roof = SoilStoreCap_roof
-      ehcPrm%soil_store_capacity_wall = SoilStoreCap_wall
-      ehcPrm%state_limit_roof = StateLimit_roof
-      ehcPrm%state_limit_wall = StateLimit_wall
-      ehcPrm%wet_thresh_roof = WetThresh_roof
-      ehcPrm%wet_thresh_wall = WetThresh_wall
-      ehcPrm%tin_roof = tin_roof
-      ehcPrm%tin_wall = tin_wall
-      ehcPrm%tin_surf = tin_surf
-      ehcPrm%k_roof = k_roof
-      ehcPrm%k_wall = k_wall
-      ehcPrm%k_surf = k_surf
-      ehcPrm%cp_roof = cp_roof
-      ehcPrm%cp_wall = cp_wall
-      ehcPrm%cp_surf = cp_surf
-      ehcPrm%dz_roof = dz_roof
-      ehcPrm%dz_wall = dz_wall
-      ehcPrm%dz_surf = dz_surf
-
-      ALLOCATE (spartacusPrm%height(nlayer + 1))
-      spartacusPrm%air_ext_lw = air_ext_lw
-      spartacusPrm%air_ext_sw = air_ext_sw
-      spartacusPrm%air_ssa_lw = air_ssa_lw
-      spartacusPrm%air_ssa_sw = air_ssa_sw
-      spartacusPrm%veg_ssa_lw = veg_ssa_lw
-      spartacusPrm%veg_ssa_sw = veg_ssa_sw
-      spartacusPrm%height = height
-      spartacusPrm%ground_albedo_dir_mult_fact = ground_albedo_dir_mult_fact
-      spartacusPrm%n_stream_lw_urban = n_stream_lw_urban
-      spartacusPrm%n_stream_sw_urban = n_stream_sw_urban
-      spartacusPrm%n_stream_lw_forest = n_stream_lw_forest
-      spartacusPrm%n_stream_sw_forest = n_stream_sw_forest
-      spartacusPrm%n_vegetation_region_urban = n_vegetation_region_urban
-      spartacusPrm%n_vegetation_region_forest = n_vegetation_region_forest
-      spartacusPrm%sw_dn_direct_frac = sw_dn_direct_frac
-      spartacusPrm%veg_contact_fraction_const = veg_contact_fraction_const
-      spartacusPrm%veg_fsd_const = veg_fsd_const
-
-      CALL spartacusLayerPrm%ALLOCATE(nlayer)
-
-      spartacusLayerPrm%building_frac = building_frac
-      spartacusLayerPrm%building_scale = building_scale
-      spartacusLayerPrm%veg_frac = veg_frac
-      spartacusLayerPrm%veg_scale = veg_scale
-      spartacusLayerPrm%veg_ext = veg_ext
-      spartacusLayerPrm%alb_roof = alb_roof
-      spartacusLayerPrm%emis_roof = emis_roof
-      spartacusLayerPrm%alb_wall = alb_wall
-      spartacusLayerPrm%emis_wall = emis_wall
-      spartacusLayerPrm%roof_albedo_dir_mult_fact = roof_albedo_dir_mult_fact
-      spartacusLayerPrm%wall_specular_frac = wall_specular_frac
-
-      ahemisPrm%start_dls = startDLS
-      ahemisPrm%end_dls = endDLS
-      ahemisPrm%anthro_heat%qf0_beu_working = QF0_BEU(1)
-      ahemisPrm%anthro_heat%qf0_beu_holiday = QF0_BEU(2)
-      ahemisPrm%anthro_heat%qf_a_working = Qf_A(1)
-      ahemisPrm%anthro_heat%qf_a_holiday = Qf_A(2)
-      ahemisPrm%anthro_heat%qf_b_working = Qf_B(1)
-      ahemisPrm%anthro_heat%qf_b_holiday = Qf_B(2)
-      ahemisPrm%anthro_heat%qf_c_working = Qf_C(1)
-      ahemisPrm%anthro_heat%qf_c_holiday = Qf_C(2)
-      ahemisPrm%anthro_heat%baset_cooling_working = BaseT_Cooling(1)
-      ahemisPrm%anthro_heat%baset_cooling_holiday = BaseT_Cooling(2)
-      ahemisPrm%anthro_heat%baset_heating_working = BaseT_Heating(1)
-      ahemisPrm%anthro_heat%baset_heating_holiday = BaseT_Heating(2)
-      ahemisPrm%anthro_heat%pop_density_daytime_working = PopDensDaytime(1)
-      ahemisPrm%anthro_heat%pop_density_daytime_holiday = PopDensDaytime(2)
-      ahemisPrm%anthro_heat%pop_density_nighttime = PopDensNighttime
-      ahemisPrm%anthro_heat%popprof_24hr_working = PopProf_24hr(:, 1)
-      ahemisPrm%anthro_heat%popprof_24hr_holiday = PopProf_24hr(:, 2)
-      ahemisPrm%anthro_heat%ah_min_working = AH_MIN(1)
-      ahemisPrm%anthro_heat%ah_min_holiday = AH_MIN(2)
-      ahemisPrm%anthro_heat%ahprof_24hr_working = AHProf_24hr(:, 1)
-      ahemisPrm%anthro_heat%ahprof_24hr_holiday = AHProf_24hr(:, 2)
-      ahemisPrm%anthro_heat%ah_slope_cooling_working = AH_SLOPE_Cooling(1)
-      ahemisPrm%anthro_heat%ah_slope_cooling_holiday = AH_SLOPE_Cooling(2)
-      ahemisPrm%anthro_heat%ah_slope_heating_working = AH_SLOPE_Heating(1)
-      ahemisPrm%anthro_heat%ah_slope_heating_holiday = AH_SLOPE_Heating(2)
-      ahemisPrm%ef_umol_co2_per_j = EF_umolCO2perJ
-      ahemisPrm%en_ef_v_jkm = EnEF_v_Jkm
-      ahemisPrm%fr_fossil_fuel_heat = FrFossilFuel_Heat
-      ahemisPrm%fr_fossil_fuel_non_heat = FrFossilFuel_NonHeat
-      ahemisPrm%fc_ef_v_kgkm = FcEF_v_kgkm
-      ahemisPrm%hum_activity_24hr_working = HumActivity_24hr(:, 1)
-      ahemisPrm%hum_activity_24hr_holiday = HumActivity_24hr(:, 2)
-      ahemisPrm%max_fc_metab = MaxFCMetab
-      ahemisPrm%max_qf_metab = MaxQFMetab
-      ahemisPrm%min_fc_metab = MinFCMetab
-      ahemisPrm%min_qf_metab = MinQFMetab
-      ahemisPrm%traffic_rate_working = TrafficRate(1)
-      ahemisPrm%traffic_rate_holiday = TrafficRate(2)
-      ahemisPrm%traffic_units = TrafficUnits
-      ahemisPrm%traff_prof_24hr_working = TraffProf_24hr(:, 1)
-      ahemisPrm%traff_prof_24hr_holiday = TraffProf_24hr(:, 2)
-
-      irrPrm%h_maintain = H_maintain
-      irrPrm%f_aut = Faut
-      irrPrm%ie_a = Ie_a
-      irrPrm%ie_m = Ie_m
-      irrPrm%ie_start = Ie_start
-      irrPrm%ie_end = Ie_end
-      irrPrm%internalwateruse_h = InternalWaterUse_h
-      irrPrm%irr_daywater%monday_flag = DayWat(1)
-      irrPrm%irr_daywater%monday_percent = DayWatPer(1)
-      irrPrm%irr_daywater%tuesday_flag = DayWat(2)
-      irrPrm%irr_daywater%tuesday_percent = DayWatPer(2)
-      irrPrm%irr_daywater%wednesday_flag = DayWat(3)
-      irrPrm%irr_daywater%wednesday_percent = DayWatPer(3)
-      irrPrm%irr_daywater%thursday_flag = DayWat(4)
-      irrPrm%irr_daywater%thursday_percent = DayWatPer(4)
-      irrPrm%irr_daywater%friday_flag = DayWat(5)
-      irrPrm%irr_daywater%friday_percent = DayWatPer(5)
-      irrPrm%irr_daywater%saturday_flag = DayWat(6)
-      irrPrm%irr_daywater%saturday_percent = DayWatPer(6)
-      irrPrm%irr_daywater%sunday_flag = DayWat(7)
-      irrPrm%irr_daywater%sunday_percent = DayWatPer(7)
-      irrPrm%wuprofa_24hr_working = WUProfA_24hr(:, 1)
-      irrPrm%wuprofa_24hr_holiday = WUProfA_24hr(:, 2)
-      irrPrm%wuprofm_24hr_working = WUProfM_24hr(:, 1)
-      irrPrm%wuprofm_24hr_holiday = WUProfM_24hr(:, 2)
-
-      snowPrm%water_holding_capacity_max = CRWmax
-      snowPrm%water_holding_capacity_min = CRWmin
-      snowPrm%narp_emis_snow = NARP_EMIS_SNOW
-      snowPrm%temperature_rain_snow_threshold = PrecipLimit
-      snowPrm%precipitation_threshold_albedo_reset = PrecipLimitAlb
-      snowPrm%snow_albedo_max = SnowAlbMax
-      snowPrm%snow_albedo_min = SnowAlbMin
-      snowPrm%snow_density_max = SnowDensMax
-      snowPrm%snow_density_min = SnowDensMin
-      snowPrm%snow_depth_limit_building = SnowLimBldg
-      snowPrm%snow_depth_limit_paved = SnowLimPaved
-      snowPrm%snowpack_limit = SnowPackLimit
-      snowPrm%snowprof_24hr_working = SnowProf_24hr(:, 1)
-      snowPrm%snowprof_24hr_holiday = SnowProf_24hr(:, 2)
-      snowPrm%tau_a = tau_a
-      snowPrm%tau_f = tau_f
-      snowPrm%tau_r = tau_r
-      snowPrm%temperature_melt_factor = TempMeltFact
-      snowPrm%radiation_melt_factor = RadMeltFact
-
-      conductancePrm%g_max = g_max
-      conductancePrm%g_k = g_k
-      conductancePrm%g_q_base = g_q_base
-      conductancePrm%g_q_shape = g_q_shape
-      conductancePrm%g_t = g_t
-      conductancePrm%g_sm = g_sm
-      conductancePrm%k_max = Kmax
-      conductancePrm%gs_model = gsModel
-      conductancePrm%s1 = S1
-      conductancePrm%s2 = S2
-      conductancePrm%TH = TH
-      conductancePrm%TL = TL
-
-      pavedPrm%sfr = sfr_surf(PavSurf)
-      pavedPrm%emis = emis(PavSurf)
-      pavedPrm%ohm%ch_anohm = chAnOHM(PavSurf)
-      pavedPrm%ohm%cp_anohm = cpAnOHM(PavSurf)
-      pavedPrm%ohm%kk_anohm = kkAnOHM(PavSurf)
-      pavedPrm%ohm%ohm_threshsw = OHM_threshSW(PavSurf)
-      pavedPrm%ohm%ohm_threshwd = OHM_threshWD(PavSurf)
-
-      !WRITE(*, *) 'OHM_COEF_pav', OHM_coef
-
-      pavedPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(PavSurf, 1, 1)
-      pavedPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(PavSurf, 2, 1)
-      pavedPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(PavSurf, 3, 1)
-      pavedPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(PavSurf, 4, 1)
-
-      pavedPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(PavSurf, 1, 2)
-      pavedPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(PavSurf, 2, 2)
-      pavedPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(PavSurf, 3, 2)
-      pavedPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(PavSurf, 4, 2)
-
-      pavedPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(PavSurf, 1, 3)
-      pavedPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(PavSurf, 2, 3)
-      pavedPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(PavSurf, 3, 3)
-      pavedPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(PavSurf, 4, 3)
-      ! WRITE(*,*) 'PavSurf_OHM_COEF_A3', pavedPrm%ohm%ohm_coef_lc(3)
-
-      pavedPrm%soil%soil_depth = SoilDepth(PavSurf)
-      pavedPrm%soil%soil_store_capacity = SoilStoreCap_surf(PavSurf)
-      pavedPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(PavSurf)
-      pavedPrm%state_limit = StateLimit_surf(PavSurf)
-      pavedPrm%irrigation_fraction_paved = IrrFracPaved
-      pavedPrm%wet_threshold = WetThresh_surf(PavSurf)
-      pavedPrm%waterdist%to_paved = WaterDist(1, PavSurf)
-      pavedPrm%waterdist%to_bldg = WaterDist(2, PavSurf)
-      pavedPrm%waterdist%to_evetr = WaterDist(3, PavSurf)
-      pavedPrm%waterdist%to_dectr = WaterDist(4, PavSurf)
-      pavedPrm%waterdist%to_grass = WaterDist(5, PavSurf)
-      pavedPrm%waterdist%to_bsoil = WaterDist(6, PavSurf)
-      pavedPrm%waterdist%to_water = WaterDist(7, PavSurf)
-      pavedPrm%waterdist%to_soilstore = WaterDist(8, PavSurf)
-
-      bldgPrm%sfr = sfr_surf(BldgSurf)
-      bldgPrm%fai_building = FAIBldg
-      bldgPrm%height_building = bldgH
-      bldgPrm%emis = emis(BldgSurf)
-      bldgPrm%ohm%ch_anohm = chAnOHM(BldgSurf)
-      bldgPrm%ohm%cp_anohm = cpAnOHM(BldgSurf)
-      bldgPrm%ohm%kk_anohm = kkAnOHM(BldgSurf)
-      bldgPrm%ohm%ohm_threshsw = OHM_threshSW(BldgSurf)
-      bldgPrm%ohm%ohm_threshwd = OHM_threshWD(BldgSurf)
-      bldgPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(BldgSurf, 1, 1)
-      bldgPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(BldgSurf, 2, 1)
-      bldgPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(BldgSurf, 3, 1)
-      bldgPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(BldgSurf, 4, 1)
-
-      bldgPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(BldgSurf, 1, 2)
-      bldgPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(BldgSurf, 2, 2)
-      bldgPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(BldgSurf, 3, 2)
-      bldgPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(BldgSurf, 4, 2)
-
-      bldgPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(BldgSurf, 1, 3)
-      bldgPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(BldgSurf, 2, 3)
-      bldgPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(BldgSurf, 3, 3)
-      bldgPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(BldgSurf, 4, 3)
-
-      bldgPrm%soil%soil_depth = SoilDepth(BldgSurf)
-      bldgPrm%soil%soil_store_capacity = SoilStoreCap_surf(BldgSurf)
-      bldgPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(BldgSurf)
-      bldgPrm%state_limit = StateLimit_surf(BldgSurf)
-      bldgPrm%irrigation_fraction_bldgs = IrrFracBldgs
-      bldgPrm%wet_threshold = WetThresh_surf(BldgSurf)
-      bldgPrm%waterdist%to_paved = WaterDist(1, BldgSurf)
-      bldgPrm%waterdist%to_bldg = WaterDist(2, BldgSurf)
-      bldgPrm%waterdist%to_evetr = WaterDist(3, BldgSurf)
-      bldgPrm%waterdist%to_dectr = WaterDist(4, BldgSurf)
-      bldgPrm%waterdist%to_grass = WaterDist(5, BldgSurf)
-      bldgPrm%waterdist%to_bsoil = WaterDist(6, BldgSurf)
-      bldgPrm%waterdist%to_water = WaterDist(7, BldgSurf)
-      bldgPrm%waterdist%to_soilstore = WaterDist(8, BldgSurf)
-
-      dectrPrm%sfr = sfr_surf(DecidSurf)
-      dectrPrm%emis = emis(DecidSurf)
-      dectrPrm%fai_deciduous_tree = FAIDecTree
-      dectrPrm%height_deciduous_tree = DecTreeH
-      dectrPrm%porosity_min_deciduous = PorMin_dec
-      dectrPrm%porosity_max_deciduous = PorMax_dec
-      dectrPrm%alb_min = AlbMin_DecTr
-      dectrPrm%alb_max = AlbMax_DecTr
-      dectrPrm%ohm%ch_anohm = chAnOHM(DecidSurf)
-      dectrPrm%ohm%cp_anohm = cpAnOHM(DecidSurf)
-      dectrPrm%ohm%kk_anohm = kkAnOHM(DecidSurf)
-      dectrPrm%ohm%ohm_threshsw = OHM_threshSW(DecidSurf)
-      dectrPrm%ohm%ohm_threshwd = OHM_threshWD(DecidSurf)
-
-      dectrPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(DecidSurf, 1, 1)
-      dectrPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(DecidSurf, 2, 1)
-      dectrPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(DecidSurf, 3, 1)
-      dectrPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(DecidSurf, 4, 1)
-      ! WRITE(*,*) 'dectrPrm_OHM_COEF_A1', dectrPrm%ohm%ohm_coef_lc(1)
-
-      dectrPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(DecidSurf, 1, 2)
-      dectrPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(DecidSurf, 2, 2)
-      dectrPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(DecidSurf, 3, 2)
-      dectrPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(DecidSurf, 4, 2)
-      ! WRITE(*,*) 'dectrPrm_OHM_COEF_A2', dectrPrm%ohm%ohm_coef_lc(2)
-
-      dectrPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(DecidSurf, 1, 3)
-      dectrPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(DecidSurf, 2, 3)
-      dectrPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(DecidSurf, 3, 3)
-      dectrPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(DecidSurf, 4, 3)
-      ! WRITE(*,*) 'dectrPrm_OHM_COEF_A3', dectrPrm%ohm%ohm_coef_lc(3)
-
-      dectrPrm%soil%soil_depth = SoilDepth(DecidSurf)
-      dectrPrm%soil%soil_store_capacity = SoilStoreCap_surf(DecidSurf)
-      dectrPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(DecidSurf)
-      ! dectrPrm%state_limit = StateLimit_surf(DecidSurf)
-      dectrPrm%capacity_max_deciduous = CapMax_dec
-      dectrPrm%capacity_min_deciduous = CapMin_dec
-      dectrPrm%irrigation_fraction_dectr = IrrFracDecTr
-      dectrPrm%wet_threshold = WetThresh_surf(DecidSurf)
-      dectrPrm%bioco2%beta_bioco2 = beta_bioCO2(ivDecid)
-      dectrPrm%bioco2%beta_enh_bioco2 = beta_enh_bioCO2(ivDecid)
-      dectrPrm%bioco2%alpha_bioco2 = alpha_bioCO2(ivDecid)
-      dectrPrm%bioco2%alpha_enh_bioco2 = alpha_enh_bioCO2(ivDecid)
-      dectrPrm%bioco2%resp_a = resp_a(ivDecid)
-      dectrPrm%bioco2%resp_b = resp_b(ivDecid)
-      dectrPrm%bioco2%min_res_bioCO2 = min_res_bioCO2(ivDecid)
-      dectrPrm%bioco2%theta_bioco2 = theta_bioCO2(ivDecid)
-      dectrPrm%max_conductance = MaxConductance(ivDecid)
-      dectrPrm%lai%base_temperature = BaseT(ivDecid)
-      dectrPrm%lai%gdd_full = GDDFull(ivDecid)
-      dectrPrm%lai%base_temperature_senescence = BaseTe(ivDecid)
-      dectrPrm%lai%sdd_full = SDDFull(ivDecid)
-      dectrPrm%lai%lai_min = LAIMin(ivDecid)
-      dectrPrm%lai%lai_max = LAIMax(ivDecid)
-      dectrPrm%lai%lai_power = LAIPower(:, ivDecid)
-      dectrPrm%lai%lai_type = LAIType(ivDecid)
-      dectrPrm%waterdist%to_paved = WaterDist(1, DecidSurf)
-      dectrPrm%waterdist%to_bldg = WaterDist(2, DecidSurf)
-      dectrPrm%waterdist%to_evetr = WaterDist(3, DecidSurf)
-      dectrPrm%waterdist%to_dectr = WaterDist(4, DecidSurf)
-      dectrPrm%waterdist%to_grass = WaterDist(5, DecidSurf)
-      dectrPrm%waterdist%to_bsoil = WaterDist(6, DecidSurf)
-      dectrPrm%waterdist%to_water = WaterDist(7, DecidSurf)
-      dectrPrm%waterdist%to_soilstore = WaterDist(8, DecidSurf)
-
-      evetrPrm%sfr = sfr_surf(ConifSurf)
-      evetrPrm%emis = emis(ConifSurf)
-      evetrPrm%fai_evergreen_tree = FAIEveTree
-      evetrPrm%height_evergreen_tree = EveTreeH
-      evetrPrm%alb_min = AlbMin_EveTr
-      evetrPrm%alb_max = AlbMax_EveTr
-      evetrPrm%ohm%ch_anohm = chAnOHM(ConifSurf)
-      evetrPrm%ohm%cp_anohm = cpAnOHM(ConifSurf)
-      evetrPrm%ohm%kk_anohm = kkAnOHM(ConifSurf)
-      evetrPrm%ohm%ohm_threshsw = OHM_threshSW(ConifSurf)
-      evetrPrm%ohm%ohm_threshwd = OHM_threshWD(ConifSurf)
-      evetrPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(ConifSurf, 1, 1)
-      evetrPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(ConifSurf, 2, 1)
-      evetrPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(ConifSurf, 3, 1)
-      evetrPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(ConifSurf, 4, 1)
-      ! WRITE(*,*) 'evetrPrm_OHM_COEF_A1', evetrPrm%ohm%ohm_coef_lc(1)
-
-      evetrPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(ConifSurf, 1, 2)
-      evetrPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(ConifSurf, 2, 2)
-      evetrPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(ConifSurf, 3, 2)
-      evetrPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(ConifSurf, 4, 2)
-      ! WRITE(*,*) 'evetrPrm_OHM_COEF_A2', evetrPrm%ohm%ohm_coef_lc(2)
-
-      evetrPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(ConifSurf, 1, 3)
-      evetrPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(ConifSurf, 2, 3)
-      evetrPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(ConifSurf, 3, 3)
-      evetrPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(ConifSurf, 4, 3)
-      ! WRITE(*,*) 'evetrPrm_OHM_COEF_A3', evetrPrm%ohm%ohm_coef_lc(3)
-
-      evetrPrm%soil%soil_depth = SoilDepth(ConifSurf)
-      evetrPrm%soil%soil_store_capacity = SoilStoreCap_surf(ConifSurf)
-      evetrPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(ConifSurf)
-      evetrPrm%state_limit = StateLimit_surf(ConifSurf)
-      evetrPrm%irrigation_fraction_evetr = IrrFracEveTr
-      evetrPrm%wet_threshold = WetThresh_surf(ConifSurf)
-      evetrPrm%bioco2%beta_bioco2 = beta_bioCO2(ivConif)
-      evetrPrm%bioco2%beta_enh_bioco2 = beta_enh_bioCO2(ivConif)
-      evetrPrm%bioco2%alpha_bioco2 = alpha_bioCO2(ivConif)
-      evetrPrm%bioco2%alpha_enh_bioco2 = alpha_enh_bioCO2(ivConif)
-      evetrPrm%bioco2%resp_a = resp_a(ivConif)
-      evetrPrm%bioco2%resp_b = resp_b(ivConif)
-      evetrPrm%bioco2%min_res_bioCO2 = min_res_bioCO2(ivConif)
-      evetrPrm%bioco2%theta_bioco2 = theta_bioCO2(ivConif)
-      evetrPrm%max_conductance = MaxConductance(ivConif)
-      evetrPrm%lai%base_temperature = BaseT(ivConif)
-      evetrPrm%lai%gdd_full = GDDFull(ivConif)
-      evetrPrm%lai%base_temperature_senescence = BaseTe(ivConif)
-      evetrPrm%lai%sdd_full = SDDFull(ivConif)
-      evetrPrm%lai%lai_min = LAIMin(ivConif)
-      evetrPrm%lai%lai_max = LAIMax(ivConif)
-      evetrPrm%lai%lai_power = LAIPower(:, ivConif)
-      evetrPrm%lai%lai_type = LAIType(ivConif)
-      evetrPrm%waterdist%to_paved = WaterDist(1, ConifSurf)
-      evetrPrm%waterdist%to_bldg = WaterDist(2, ConifSurf)
-      evetrPrm%waterdist%to_evetr = WaterDist(3, ConifSurf)
-      evetrPrm%waterdist%to_dectr = WaterDist(4, ConifSurf)
-      evetrPrm%waterdist%to_grass = WaterDist(5, ConifSurf)
-      evetrPrm%waterdist%to_bsoil = WaterDist(6, ConifSurf)
-      evetrPrm%waterdist%to_water = WaterDist(7, ConifSurf)
-      evetrPrm%waterdist%to_soilstore = WaterDist(8, ConifSurf)
-
-      grassPrm%sfr = sfr_surf(GrassSurf)
-      grassPrm%emis = emis(GrassSurf)
-      grassPrm%alb_min = AlbMin_Grass
-      grassPrm%alb_max = AlbMax_Grass
-      grassPrm%ohm%ch_anohm = chAnOHM(GrassSurf)
-      grassPrm%ohm%cp_anohm = cpAnOHM(GrassSurf)
-      grassPrm%ohm%kk_anohm = kkAnOHM(GrassSurf)
-      grassPrm%ohm%ohm_threshsw = OHM_threshSW(GrassSurf)
-      grassPrm%ohm%ohm_threshwd = OHM_threshWD(GrassSurf)
-      grassPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(GrassSurf, 1, 1)
-      grassPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(GrassSurf, 2, 1)
-      grassPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(GrassSurf, 3, 1)
-      grassPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(GrassSurf, 4, 1)
-      !WRITE(*,*) 'grassPrm_OHM_COEF_A1', grassPrm%ohm%ohm_coef_lc(1)
-
-      grassPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(GrassSurf, 1, 2)
-      grassPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(GrassSurf, 2, 2)
-      grassPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(GrassSurf, 3, 2)
-      grassPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(GrassSurf, 4, 2)
-      !WRITE(*,*) 'grassPrm_OHM_COEF_A2', grassPrm%ohm%ohm_coef_lc(2)
-
-      grassPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(GrassSurf, 1, 3)
-      grassPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(GrassSurf, 2, 3)
-      grassPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(GrassSurf, 3, 3)
-      grassPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(GrassSurf, 4, 3)
-      !WRITE(*,*) 'grassPrm_OHM_COEF_A3', grassPrm%ohm%ohm_coef_lc(3)
-
-      grassPrm%soil%soil_depth = SoilDepth(GrassSurf)
-      grassPrm%soil%soil_store_capacity = SoilStoreCap_surf(GrassSurf)
-      grassPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(GrassSurf)
-      grassPrm%state_limit = StateLimit_surf(GrassSurf)
-      grassPrm%irrigation_fraction_grass = IrrFracGrass
-      grassPrm%wet_threshold = WetThresh_surf(GrassSurf)
-      grassPrm%bioco2%beta_bioco2 = beta_bioCO2(ivGrass)
-      grassPrm%bioco2%beta_enh_bioco2 = beta_enh_bioCO2(ivGrass)
-      grassPrm%bioco2%alpha_bioco2 = alpha_bioCO2(ivGrass)
-      grassPrm%bioco2%alpha_enh_bioco2 = alpha_enh_bioCO2(ivGrass)
-      grassPrm%bioco2%resp_a = resp_a(ivGrass)
-      grassPrm%bioco2%resp_b = resp_b(ivGrass)
-      grassPrm%bioco2%min_res_bioCO2 = min_res_bioCO2(ivGrass)
-      grassPrm%bioco2%theta_bioco2 = theta_bioCO2(ivGrass)
-      grassPrm%max_conductance = MaxConductance(ivGrass)
-      grassPrm%lai%base_temperature = BaseT(ivGrass)
-      grassPrm%lai%gdd_full = GDDFull(ivGrass)
-      grassPrm%lai%base_temperature_senescence = BaseTe(ivGrass)
-      grassPrm%lai%sdd_full = SDDFull(ivGrass)
-      grassPrm%lai%lai_min = LAIMin(ivGrass)
-      grassPrm%lai%lai_max = LAIMax(ivGrass)
-      grassPrm%lai%lai_power = LAIPower(:, ivGrass)
-      grassPrm%lai%lai_type = LAIType(ivGrass)
-      grassPrm%waterdist%to_paved = WaterDist(1, GrassSurf)
-      grassPrm%waterdist%to_bldg = WaterDist(2, GrassSurf)
-      grassPrm%waterdist%to_evetr = WaterDist(3, GrassSurf)
-      grassPrm%waterdist%to_dectr = WaterDist(4, GrassSurf)
-      grassPrm%waterdist%to_grass = WaterDist(5, GrassSurf)
-      grassPrm%waterdist%to_bsoil = WaterDist(6, GrassSurf)
-      grassPrm%waterdist%to_water = WaterDist(7, GrassSurf)
-      grassPrm%waterdist%to_soilstore = WaterDist(8, GrassSurf)
-
-      bsoilPrm%sfr = sfr_surf(BSoilSurf)
-      bsoilPrm%emis = emis(BSoilSurf)
-      bsoilPrm%ohm%ch_anohm = chAnOHM(BSoilSurf)
-      bsoilPrm%ohm%cp_anohm = cpAnOHM(BSoilSurf)
-      bsoilPrm%ohm%kk_anohm = kkAnOHM(BSoilSurf)
-      bsoilPrm%ohm%ohm_threshsw = OHM_threshSW(BSoilSurf)
-      bsoilPrm%ohm%ohm_threshwd = OHM_threshWD(BSoilSurf)
-      bsoilPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(BSoilSurf, 1, 1)
-      bsoilPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(BSoilSurf, 2, 1)
-      bsoilPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(BSoilSurf, 3, 1)
-      bsoilPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(BSoilSurf, 4, 1)
-      !WRITE(*,*) 'bsoilPrm_OHM_COEF_A1', bsoilPrm%ohm%ohm_coef_lc(1)
-
-      bsoilPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(BSoilSurf, 1, 2)
-      bsoilPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(BSoilSurf, 2, 2)
-      bsoilPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(BSoilSurf, 3, 2)
-      bsoilPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(BSoilSurf, 4, 2)
-      !WRITE(*,*) 'bsoilPrm_OHM_COEF_A2', bsoilPrm%ohm%ohm_coef_lc(2)
-
-      bsoilPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(BSoilSurf, 1, 3)
-      bsoilPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(BSoilSurf, 2, 3)
-      bsoilPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(BSoilSurf, 3, 3)
-      bsoilPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(BSoilSurf, 4, 3)
-      !WRITE(*,*) 'bsoilPrm_OHM_COEF_A3', bsoilPrm%ohm%ohm_coef_lc(3)
-
-      bsoilPrm%soil%soil_depth = SoilDepth(BSoilSurf)
-      bsoilPrm%soil%soil_store_capacity = SoilStoreCap_surf(BSoilSurf)
-      bsoilPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(BSoilSurf)
-      bsoilPrm%state_limit = StateLimit_surf(BSoilSurf)
-      bsoilPrm%irrigation_fraction_bsoil = IrrFracBSoil
-      bsoilPrm%wet_threshold = WetThresh_surf(BSoilSurf)
-      ! bsoilPrm%storage_drain_params%store_min = StoreDrainPrm(1, BSoilSurf)
-      ! bsoilPrm%storage_drain_params%drain_eq = StoreDrainPrm(2, BSoilSurf)
-      ! bsoilPrm%storage_drain_params%drain_coef_1 = StoreDrainPrm(3, BSoilSurf)
-      ! bsoilPrm%storage_drain_params%drain_coef_2 = StoreDrainPrm(4, BSoilSurf)
-      ! bsoilPrm%storage_drain_params%store_max = StoreDrainPrm(5, BSoilSurf)
-      ! bsoilPrm%storage_drain_params%store_cap = StoreDrainPrm(6, BSoilSurf)
-      bsoilPrm%waterdist%to_paved = WaterDist(1, BSoilSurf)
-      bsoilPrm%waterdist%to_bldg = WaterDist(2, BSoilSurf)
-      bsoilPrm%waterdist%to_evetr = WaterDist(3, BSoilSurf)
-      bsoilPrm%waterdist%to_dectr = WaterDist(4, BSoilSurf)
-      bsoilPrm%waterdist%to_grass = WaterDist(5, BSoilSurf)
-      bsoilPrm%waterdist%to_bsoil = WaterDist(6, BSoilSurf)
-      bsoilPrm%waterdist%to_water = WaterDist(7, BSoilSurf)
-      bsoilPrm%waterdist%to_soilstore = WaterDist(8, BSoilSurf)
-
-      waterPrm%sfr = sfr_surf(WaterSurf)
-      waterPrm%emis = emis(WaterSurf)
-      waterPrm%ohm%ch_anohm = chAnOHM(WaterSurf)
-      waterPrm%ohm%cp_anohm = cpAnOHM(WaterSurf)
-      waterPrm%ohm%kk_anohm = kkAnOHM(WaterSurf)
-      waterPrm%ohm%ohm_threshsw = OHM_threshSW(WaterSurf)
-      waterPrm%ohm%ohm_threshwd = OHM_threshWD(WaterSurf)
-      waterPrm%ohm%ohm_coef_lc(1)%summer_wet = OHM_coef(WaterSurf, 1, 1)
-      waterPrm%ohm%ohm_coef_lc(1)%summer_dry = OHM_coef(WaterSurf, 2, 1)
-      waterPrm%ohm%ohm_coef_lc(1)%winter_wet = OHM_coef(WaterSurf, 3, 1)
-      waterPrm%ohm%ohm_coef_lc(1)%winter_dry = OHM_coef(WaterSurf, 4, 1)
-      !WRITE(*,*) 'waterPrm_OHM_COEF_A1', waterPrm%ohm%ohm_coef_lc(1)
-
-      waterPrm%ohm%ohm_coef_lc(2)%summer_wet = OHM_coef(WaterSurf, 1, 2)
-      waterPrm%ohm%ohm_coef_lc(2)%summer_dry = OHM_coef(WaterSurf, 2, 2)
-      waterPrm%ohm%ohm_coef_lc(2)%winter_wet = OHM_coef(WaterSurf, 3, 2)
-      waterPrm%ohm%ohm_coef_lc(2)%winter_dry = OHM_coef(WaterSurf, 4, 2)
-      !WRITE(*,*) 'waterPrm_OHM_COEF_A2', waterPrm%ohm%ohm_coef_lc(2)
-
-      waterPrm%ohm%ohm_coef_lc(3)%summer_wet = OHM_coef(WaterSurf, 1, 3)
-      waterPrm%ohm%ohm_coef_lc(3)%summer_dry = OHM_coef(WaterSurf, 2, 3)
-      waterPrm%ohm%ohm_coef_lc(3)%winter_wet = OHM_coef(WaterSurf, 3, 3)
-      waterPrm%ohm%ohm_coef_lc(3)%winter_dry = OHM_coef(WaterSurf, 4, 3)
-      !WRITE(*,*) 'waterPrm_OHM_COEF_A3', waterPrm%ohm%ohm_coef_lc(3)
-
-      waterPrm%soil%soil_depth = SoilDepth(WaterSurf)
-      waterPrm%soil%soil_store_capacity = SoilStoreCap_surf(WaterSurf)
-      waterPrm%soil%saturated_hydraulic_conductivity = SatHydraulicConduct(WaterSurf)
-      waterPrm%state_limit = StateLimit_surf(WaterSurf)
-      waterPrm%irrigation_fraction_water = IrrFracWater
-      ! waterPrm%wet_threshold = WetThresh_surf(WaterSurf)
-      ! waterPrm%storage_drain_params%store_min = StoreDrainPrm(1, WaterSurf)
-      ! waterPrm%storage_drain_params%drain_eq = StoreDrainPrm(2, WaterSurf)
-      ! waterPrm%storage_drain_params%drain_coef_1 = StoreDrainPrm(3, WaterSurf)
-      ! waterPrm%storage_drain_params%drain_coef_2 = StoreDrainPrm(4, WaterSurf)
-      ! waterPrm%storage_drain_params%store_max = StoreDrainPrm(5, WaterSurf)
-      ! waterPrm%storage_drain_params%store_cap = StoreDrainPrm(6, WaterSurf)
-
-      ! ********** SUEWS_stateVariables **********
-      atmState%Tair_av = Tair_av
-      anthroEmisState%HDD_id = HDD_id
-
-      ! ESTM_ehc related:
-      ! water balance related:
-      CALL hydroState%ALLOCATE(nlayer)
-      ! Remove non-existing surface type from surface and soil outputs   ! Added back in with NANs by HCW 24 Aug 2016
-      state_surf = UNPACK(SPREAD(0.0D0, dim=1, ncopies=SIZE(sfr_surf)), mask=(sfr_surf < 0.00001), field=state_surf)
-      smd_surf = UNPACK(SPREAD(0.0D0, dim=1, ncopies=SIZE(sfr_surf)), mask=(sfr_surf < 0.00001), field=smd_surf)
-      hydroState%soil_store_roof = soilstore_roof
-      hydroState%state_roof = state_roof
-      hydroState%soil_store_wall = soilstore_wall
-      hydroState%state_wall = state_wall
-      hydroState%soil_store_surf = soilstore_surf
-      hydroState%state_surf = state_surf
-      hydroState%smd_surf = smd_surf
-      hydroState%WUDay_id = WUDay_id
-
-      CALL heatState%ALLOCATE(nsurf, nlayer, ndepth)
-      heatState%temp_roof = temp_roof
-      heatState%temp_wall = temp_wall
-      heatState%temp_surf = temp_surf
-      heatState%temp_surf_dyohm = MetForcingBlock(1, 12) !initialised temperature
-      heatState%tsfc_roof = tsfc_roof
-      heatState%tsfc_wall = tsfc_wall
-      heatState%tsfc_surf = tsfc_surf
-      heatState%tsfc_surf_dyohm = MetForcingBlock(1, 12) !initialised temperature
-
-      ! OHM related:
-      ohmState%qn_av = qn_av
-      ohmState%qn_surfs = qn_surfs
-      ohmState%dqndt = dqndt
-      ohmState%dqndt_surf = dqndt_surf
-      ohmState%qn_s_av = qn_s_av
-      ohmState%dqnsdt = dqnsdt
-
-      ohmState%t2_prev = 0.0 ! previous day midnight air temperature [degC]
-      ohmState%ws_rav = 2.0 ! running average of wind speed [m s-1]
-      ohmState%qn_rav = 0.0 ! running average of net radiation [W m-2]
-      ohmState%a1_bldg = 0.0 ! Dynamic OHM coefficients of buildings
-      ohmState%a2_bldg = 0.0 ! Dynamic OHM coefficients of buildings
-      ohmState%a3_bldg = 0.0 ! Dynamic OHM coefficients of buildings
-      ohmState%a1_paved = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_paved = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_paved = 0.0 ! Dynamic OHM coefficients
-      ohmState%a1_evetr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_evetr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_evetr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a1_dectr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_dectr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_dectr = 0.0 ! Dynamic OHM coefficients
-      ohmState%a1_grass = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_grass = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_grass = 0.0 ! Dynamic OHM coefficients
-      ohmState%a1_bsoil = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_bsoil = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_bsoil = 0.0 ! Dynamic OHM coefficients
-      ohmState%a1_water = 0.0 ! Dynamic OHM coefficients
-      ohmState%a2_water = 0.0 ! Dynamic OHM coefficients
-      ohmState%a3_water = 0.0 ! Dynamic OHM coefficients
-
-      ! snow related:
-      snowState%snowfall_cum = SnowfallCum
-      snowState%snow_albedo = SnowAlb
-      snowState%ice_frac = IceFrac
-      snowState%snow_density = SnowDens
-      snowState%snow_fraction = SnowFrac
-      snowState%snow_pack = SnowPack
-      snowState%snow_water = SnowWater
-
-      ! phenology related:
-      phenState%alb = alb
-      phenState%lai_id = LAI_id
-      phenState%SDD_id = SDD_id
-      phenState%GDD_id = GDD_id
-      phenState%porosity_id = porosity_id
-      phenState%decidcap_id = DecidCap_id
-      phenState%albDecTr_id = albDecTr_id
-      phenState%albEveTr_id = albEveTr_id
-      phenState%albGrass_id = albGrass_id
-      phenState%Tmin_id = Tmin_id
-      phenState%Tmax_id = Tmax_id
-      phenState%lenDay_id = lenDay_id
-      phenState%storage_drain_params = StoreDrainPrm
-
-      ! assign stebbs values
-      ! parameters - invariant during the simulation
-      stebbsPrm%wall_internal_convection_coefficient = WallInternalConvectionCoefficient
-      stebbsPrm%roof_internal_convection_coefficient = RoofInternalConvectionCoefficient
-      stebbsPrm%internal_mass_convection_coefficient = InternalMassConvectionCoefficient
-      stebbsPrm%floor_internal_convection_coefficient = FloorInternalConvectionCoefficient
-      stebbsPrm%window_internal_convection_coefficient = WindowInternalConvectionCoefficient
-      stebbsPrm%wall_external_convection_coefficient = WallExternalConvectionCoefficient
-      stebbsPrm%roof_external_convection_coefficient = RoofExternalConvectionCoefficient
-      stebbsPrm%window_external_convection_coefficient = WindowExternalConvectionCoefficient
-      stebbsPrm%ground_depth = GroundDepth
-      stebbsPrm%external_ground_conductivity = ExternalGroundConductivity
-      stebbsPrm%metabolism_threshold = MetabolismThreshold
-      stebbsPrm%latent_sensible_ratio = LatentSensibleRatio
-      stebbsPrm%daylight_control = DaylightControl
-      stebbsPrm%lighting_illuminance_threshold = LightingIlluminanceThreshold
-      stebbsPrm%internal_shading = InternalShading
-      stebbsPrm%reduction_factor_shading = ReductionFactorShading
-      stebbsPrm%temperature_threshold_shading = TemperatureThresholdShading
-      stebbsPrm%radiation_threshold_shading = RadiationThresholdShading
-      stebbsPrm%heating_system_efficiency = HeatingSystemEfficiency
-      stebbsPrm%destination_waste_heat = DestinationWasteHeat
-      stebbsPrm%fraction_convective_heating = FractionConvectiveHeating
-      stebbsPrm%max_cooling_power = MaxCoolingPower
-      stebbsPrm%cooling_system_cop = CoolingSystemCOP
-      stebbsPrm%ventilation_rate = VentilationRate
-      stebbsPrm%hot_water_tank_wall_thickness = WaterTankWallThickness
-      stebbsPrm%hot_water_tank_surface_area = WaterTankSurfaceArea
-      stebbsPrm%hot_water_heating_setpoint_temperature = HotWaterHeatingSetpointTemperature
-      stebbsPrm%hot_water_tank_wall_emissivity = HotWaterTankWallEmissivity
-      stebbsPrm%hot_water_vessel_wall_thickness = DHWVesselWallThickness
-      stebbsPrm%hot_water_volume = DHWWaterVolume
-      stebbsPrm%hot_water_surface_area = DHWSurfaceArea
-      stebbsPrm%hot_water_flow_rate = HotWaterFlowRate
-      stebbsPrm%hot_water_flow_profile = HotWaterFlowProfile
-      stebbsPrm%hot_water_specific_heat_capacity = DHWSpecificHeatCapacity
-      stebbsPrm%hot_water_tank_specific_heat_capacity = HotWaterTankSpecificHeatCapacity
-      stebbsPrm%hot_water_vessel_specific_heat_capacity = DHWVesselSpecificHeatCapacity
-      stebbsPrm%hot_water_density = DHWDensity
-      stebbsPrm%hot_water_tank_wall_density = HotWaterTankWallDensity
-      stebbsPrm%hot_water_vessel_density = DHWVesselDensity
-      stebbsPrm%hot_water_tank_wall_conductivity = HotWaterTankWallConductivity
-      stebbsPrm%hot_water_tank_internal_wall_convection_coefficient = HotWaterTankInternalWallConvectionCoefficient
-      stebbsPrm%hot_water_tank_external_wall_convection_coefficient = HotWaterTankExternalWallConvectionCoefficient
-      stebbsPrm%hot_water_vessel_wall_conductivity = DHWVesselWallConductivity
-      stebbsPrm%hot_water_vessel_internal_wall_convection_coefficient = DHWVesselInternalWallConvectionCoefficient
-      stebbsPrm%hot_water_vessel_external_wall_convection_coefficient = DHWVesselExternalWallConvectionCoefficient
-      stebbsPrm%hot_water_vessel_wall_emissivity = DHWVesselWallEmissivity
-      stebbsPrm%hot_water_heating_efficiency = HotWaterHeatingEfficiency
-
-      ! states - updated during the simulation
-      ! TODO: STEBBS States act as parameters for building generation (move all but allocation?)
-      CALL stebbsState%ALLOCATE(nbtypes, nlayer)
-      stebbsState%deep_soil_temperature = AnnualMeanAirTemperature
-      stebbsState%MonthMeanAirTemperature_diffmax = MonthMeanAirTemperature_diffmax
-      stebbsState%outdoor_air_start_temperature = InitialOutdoorTemperature
-      stebbsState%indoor_air_start_temperature = InitialIndoorTemperature
-      stebbsState%indoor_mass_start_temperature = InitialIndoorTemperature
-      stebbsState%wall_indoor_surface_temperature = InitialIndoorTemperature
-      stebbsState%wall_outdoor_surface_temperature = InitialOutdoorTemperature
-      stebbsState%roof_indoor_surface_temperature = InitialIndoorTemperature
-      stebbsState%roof_outdoor_surface_temperature = InitialOutdoorTemperature
-      stebbsState%window_indoor_surface_temperature = InitialIndoorTemperature
-      stebbsState%window_outdoor_surface_temperature = InitialOutdoorTemperature
-      stebbsState%ground_floor_indoor_surface_temperature = InitialIndoorTemperature
-      stebbsState%ground_floor_outdoor_surface_temperature = AnnualMeanAirTemperature
-      ! SUEWS_cal_Qn runs before the first STEBBS calculation and reads these
-      ! layer-resolved temperatures. Seed them from the YAML-derived initial
-      ! outdoor temperature rather than leaving the allocated arrays undefined.
-      DO i_bldg = 1, SIZE(stebbsState%buildings)
-         stebbsState%buildings(i_bldg)%Textwall_C = InitialOutdoorTemperature
-         stebbsState%buildings(i_bldg)%Textroof_C = InitialOutdoorTemperature
-      END DO
-      stebbsState%water_tank_temperature_state = HotWaterHeatingSetpointTemperature
-      stebbsState%internal_wall_water_tank_temperature = HotWaterHeatingSetpointTemperature
-      stebbsState%external_wall_water_tank_temperature = InitialIndoorTemperature
-      stebbsState%mains_water_temperature = MainsWaterTemperature
-      stebbsState%domestic_hot_water_temperature_in_use_in_building = HotWaterHeatingSetpointTemperature
-      stebbsState%internal_wall_dhw_vessel_temperature = HotWaterHeatingSetpointTemperature
-      stebbsState%external_wall_dhw_vessel_temperature = InitialIndoorTemperature
-
-      ! ! transfer states into modState
-      mod_State%anthroemisState = anthroEmisState
-      mod_State%hydroState = hydroState
-      mod_State%heatState = heatState
-      mod_State%ohmState = ohmState
-      mod_State%snowState = snowState
-      mod_State%phenState = phenState
-      mod_State%stebbsState = stebbsState
-
-      ! ############# evaluation for DTS variables (end) #############
-      CALL siteInfo%ALLOCATE(nlayer)
-      siteInfo%lumps = lumpsPrm
-      siteInfo%ehc = ehcPrm
-      siteInfo%spartacus = spartacusPrm
-      siteInfo%spartacus_Layer = spartacusLayerPrm
-      siteInfo%anthroemis = ahemisPrm
-      siteInfo%irrigation = irrPrm
-      siteInfo%snow = snowPrm
-      siteInfo%conductance = conductancePrm
-      siteInfo%lc_paved = pavedPrm
-      siteInfo%lc_bldg = bldgPrm
-      siteInfo%lc_dectr = dectrPrm
-      siteInfo%lc_evetr = evetrPrm
-      siteInfo%lc_grass = grassPrm
-      siteInfo%lc_bsoil = bsoilPrm
-      siteInfo%lc_water = waterPrm
-      CALL siteInfo%cal_surf(config)
-
-      ! assign stebbs parameters
-      siteInfo%stebbs = stebbsPrm
-
-      ! assign stebbs building parameters
-      building_archtype%building_count = BuildingCount
-      building_archtype%occupants_state = Occupants
-      building_archtype%stebbs_Height = stebbs_Height
-      building_archtype%footprint_area = FootprintArea
-      building_archtype%wall_external_area = WallExternalArea
-      building_archtype%internal_volume_ratio = RatioInternalVolume
-      building_archtype%internal_mass_area = InternalMassArea
-      building_archtype%WWR = WWR
-      building_archtype%wall_thickness = WallThickness
-      building_archtype%wall_effective_conductivity = WallEffectiveConductivity
-      building_archtype%wall_density = WallDensity
-      building_archtype%wall_specific_heat_capacity = WallCp
-      building_archtype%wall_external_thickness = WallextThickness
-      building_archtype%wall_external_effective_conductivity = WallextEffectiveConductivity
-      building_archtype%wall_external_density = WallextDensity
-      building_archtype%wall_external_specific_heat_capacity = WallextCp
-      building_archtype%wall_outer_heat_capacity_fraction = WallOuterCapFrac
-      building_archtype%wall_external_emissivity = WallExternalEmissivity
-      building_archtype%wall_internal_emissivity = WallInternalEmissivity
-      building_archtype%wall_transmissivity = WallTransmissivity
-      building_archtype%wall_absorptivity = WallAbsorbtivity
-      building_archtype%wall_reflectivity = WallReflectivity
-      building_archtype%roof_thickness = RoofThickness
-      building_archtype%roof_effective_conductivity = RoofEffectiveConductivity
-      building_archtype%roof_density = RoofDensity
-      building_archtype%roof_specific_heat_capacity = RoofCp
-      building_archtype%roof_external_thickness = RoofextThickness
-      building_archtype%roof_external_effective_conductivity = RoofextEffectiveConductivity
-      building_archtype%roof_external_density = RoofextDensity
-      building_archtype%roof_external_specific_heat_capacity = RoofextCp
-      building_archtype%roof_outer_heat_capacity_fraction = RoofOuterCapFrac
-      building_archtype%roof_external_emissivity = RoofExternalEmissivity
-      building_archtype%roof_internal_emissivity = RoofInternalEmissivity
-      building_archtype%roof_transmissivity = RoofTransmissivity
-      building_archtype%roof_absorptivity = RoofAbsorbtivity
-      building_archtype%roof_reflectivity = RoofReflectivity
-      building_archtype%ground_floor_thickness = FloorThickness
-      building_archtype%ground_floor_effective_conductivity = GroundFloorEffectiveConductivity
-      building_archtype%ground_floor_density = GroundFloorDensity
-      building_archtype%ground_floor_specific_heat_capacity = GroundFloorCp
-      building_archtype%window_thickness = WindowThickness
-      building_archtype%window_effective_conductivity = WindowEffectiveConductivity
-      building_archtype%window_density = WindowDensity
-      building_archtype%window_specific_heat_capacity = WindowCp
-      building_archtype%window_external_emissivity = WindowExternalEmissivity
-      building_archtype%window_internal_emissivity = WindowInternalEmissivity
-      building_archtype%window_transmissivity = WindowTransmissivity
-      building_archtype%window_absorptivity = WindowAbsorbtivity
-      building_archtype%window_reflectivity = WindowReflectivity
-      building_archtype%internal_mass_density = InternalMassDensity
-      building_archtype%internal_mass_specific_heat_capacity = InternalMassCp
-      building_archtype%internal_mass_emissivity = InternalMassEmissivity
-      building_archtype%max_heating_power = MaxHeatingPower
-      building_archtype%hot_water_tank_volume = WaterTankWaterVolume
-      building_archtype%maximum_hot_water_heating_power = MaximumHotWaterHeatingPower
-      building_archtype%heating_setpoint_temperature = HeatingSetpointTemperature
-      building_archtype%cooling_setpoint_temperature = CoolingSetpointTemperature
-      building_archtype%heating_setpoint_temperature_profile = HeatingSetpointTemperatureProfile
-      building_archtype%cooling_setpoint_temperature_profile = CoolingSetpointTemperatureProfile
-      building_archtype%metabolism_profile = MetabolismProfile
-      building_archtype%appliance_profile = ApplianceProfile
-      building_archtype%lighting_power_density = LightingPowerDensity
-      siteInfo%building_archtype = building_archtype
-
-      IF (mod_state%flagState%stebbs_bldg_init == 0) THEN
-         CALL gen_building(mod_state%stebbsState, siteInfo%stebbs, siteInfo%building_archtype, config, mod_state%stebbsState%buildings(1), nlayer, mod_state%errorState)
-         mod_state%flagState%stebbs_bldg_init = 1
-      END IF
-
-      !   allocate output arrays
-
-      Diagnose = 0
-      IF (PRESENT(state_debug) .AND. PRESENT(block_mod_state)) THEN
-         CALL run_multitsteps_block( &
-            timer, MetForcingBlock, len_sim, &
-            config, siteInfo, mod_State, output_block_suews, &
-            state_debug=state_debug, block_mod_state=block_mod_state)
-      ELSE IF (PRESENT(state_debug)) THEN
-         CALL run_multitsteps_block( &
-            timer, MetForcingBlock, len_sim, &
-            config, siteInfo, mod_State, output_block_suews, &
-            state_debug=state_debug)
-      ELSE IF (PRESENT(block_mod_state)) THEN
-         CALL run_multitsteps_block( &
-            timer, MetForcingBlock, len_sim, &
-            config, siteInfo, mod_State, output_block_suews, &
-            block_mod_state=block_mod_state)
-      ELSE
-         CALL run_multitsteps_block( &
-            timer, MetForcingBlock, len_sim, &
-            config, siteInfo, mod_State, output_block_suews)
-      END IF
-
-      ! update INOUT variables
-      ! Tair_av = forcing%Tair_av_5d
-      Tair_av = atmState%Tair_av
-
-      ! ! transfer modState back into individual states
-      anthroEmisState = mod_State%anthroemisState
-      hydroState = mod_State%hydrostate
-      heatState = mod_State%heatstate
-      ohmState = mod_State%ohmstate
-      snowState = mod_State%snowstate
-      phenState = mod_State%phenstate
-
-      ! mod_state_out = mod_State
-
-      HDD_id = anthroEmisState%HDD_id
-
-      qn_av = ohmState%qn_av
-      dqndt = ohmState%dqndt
-      qn_surfs = ohmState%qn_surfs
-      dqndt_surf = ohmState%dqndt_surf
-      qn_s_av = ohmState%qn_s_av
-      dqnsdt = ohmState%dqnsdt
-
-      SnowfallCum = snowState%snowfall_cum
-      SnowAlb = snowState%snow_albedo
-      IceFrac = snowState%ice_frac
-      SnowWater = snowState%snow_water
-      SnowDens = snowState%snow_density
-      SnowFrac = snowState%snow_fraction
-      SnowPack = snowState%snow_pack
-
-      soilstore_surf = hydroState%soil_store_surf
-      state_surf = hydroState%state_surf
-      temp_surf = heatState%temp_surf
-      tsfc_surf = heatState%tsfc_surf
-      WUDay_id = hydroState%WUDay_id
-
-      alb = phenState%alb
-      GDD_id = phenState%GDD_id
-      SDD_id = phenState%SDD_id
-      LAI_id = phenState%LAI_id
-      Tmin_id = phenState%Tmin_id
-      Tmax_id = phenState%Tmax_id
-      lenday_id = phenState%lenday_id
-      DecidCap_id = phenState%DecidCap_id
-      albDecTr_id = phenState%albDecTr_id
-      albEveTr_id = phenState%albEveTr_id
-      albGrass_id = phenState%albGrass_id
-      porosity_id = phenState%porosity_id
-      StoreDrainPrm = phenState%storage_drain_params
-
-      IF (config%StorageHeatMethod == 5) THEN
-         ! ESTM_ehc related
-         temp_roof = heatState%temp_roof
-         temp_wall = heatState%temp_wall
-         tsfc_roof = heatState%tsfc_roof
-         tsfc_wall = heatState%tsfc_wall
-
-         soilstore_roof = hydroState%soil_store_roof
-         state_roof = hydroState%state_roof
-         soilstore_wall = hydroState%soil_store_wall
-         state_wall = hydroState%state_wall
-      END IF
-
-   END SUBROUTINE SUEWS_cal_multitsteps
-
-! a wrapper of NARP_cal_SunPosition used by supy
-   SUBROUTINE SUEWS_cal_sunposition( &
-      year, idectime, UTC, locationlatitude, locationlongitude, locationaltitude, & !input
-      sunazimuth, sunzenith) !output
-      IMPLICIT NONE
-
-      REAL(KIND(1D0)), INTENT(in) :: year, idectime, UTC, &
-                                     locationlatitude, locationlongitude, locationaltitude
-      REAL(KIND(1D0)), INTENT(out) :: sunazimuth, sunzenith
-
-      CALL NARP_cal_SunPosition( &
-         year, idectime, UTC, locationlatitude, locationlongitude, locationaltitude, &
-         sunazimuth, sunzenith)
-
-   END SUBROUTINE SUEWS_cal_sunposition
-
-   FUNCTION cal_tair_av(tair_av_prev, dt_since_start, tstep, temp_c) RESULT(tair_av_next)
-      ! calculate mean air temperature of past 24 hours
-      ! TS, 17 Sep 2019
-      IMPLICIT NONE
-      REAL(KIND(1D0)), INTENT(in) :: tair_av_prev
-      REAL(KIND(1D0)), INTENT(in) :: temp_c
-      INTEGER, INTENT(in) :: dt_since_start
-      INTEGER, INTENT(in) :: tstep
-
-      REAL(KIND(1D0)) :: tair_av_next
-
-      REAL(KIND(1D0)) :: len_cal_s ! length of average period in seconds
-      REAL(KIND(1D0)) :: temp_k ! temp in K
-
-      ! determine the average period
-      IF (dt_since_start > sec_per_day) THEN
-         ! if simulation has been running over one day
-         len_cal_s = sec_per_day
-      ELSE
-         ! if simulation has been running less than one day
-         len_cal_s = dt_since_start + tstep
-      END IF
-      temp_k = temp_c + C2K
-      tair_av_next = tair_av_prev*(len_cal_s - tstep*1.)/len_cal_s + temp_k*tstep/len_cal_s
-
-   END FUNCTION cal_tair_av
 
    FUNCTION cal_tsfc(qh, dens_air, vcp_air, RA, temp_c) RESULT(tsfc_C)
       ! calculate surface/skin temperature
@@ -6689,21 +5065,21 @@ CONTAINS
       END ASSOCIATE
    END SUBROUTINE ehc_seb_linearisation
 
-   SUBROUTINE ehc_init_envelope(config, timer, forcing, siteInfo, modState)
+   SUBROUTINE ehc_init_envelope(config, clock, forcing, siteInfo, modState)
       ! EHC roof/wall outer faces contact outdoor air; no ground-floor
       ! envelope column exists on this route. Deep-soil ground columns and
       ! the shared slab retain their configured initial temperatures.
       ! This optional initial approximation balances conduction, not the full
       ! radiative/convective SEB; subsequent timesteps solve that SEB normally.
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_FORCING), INTENT(IN) :: forcing
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
       TYPE(SUEWS_STATE), INTENT(INOUT) :: modState
       TYPE(dts_ehc_implicit) :: seb
       INTEGER :: i
 
-      CALL ehc_implicit_boundaries(config, timer, siteInfo, modState, seb)
+      CALL ehc_implicit_boundaries(config, clock, siteInfo, modState, seb)
       DO i = 1, siteInfo%nlayer
          CALL ehc_init_profile(siteInfo%ehc%dz_roof(i, :), siteInfo%ehc%k_roof(i, :), &
                                forcing%temp_c, seb%t_indoor, seb%r_indoor_roof, modState%heatState%temp_roof(i, :))
@@ -6713,7 +5089,7 @@ CONTAINS
    END SUBROUTINE ehc_init_envelope
 
    SUBROUTINE ehc_implicit_boundaries( &
-      config, timer, siteInfo, modState, &
+      config, clock, siteInfo, modState, &
       seb)
       ! Lower-boundary temperatures of the implicit EHC columns.
       !
@@ -6741,7 +5117,7 @@ CONTAINS
       ! otherwise properties.stebbs.temperature_air_indoor_initial, or
       ! 20 degC where that is unset (zero).
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
-      TYPE(SUEWS_TIMER), INTENT(IN) :: timer
+      TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_SITE), INTENT(IN) :: siteInfo
       TYPE(SUEWS_STATE), INTENT(IN) :: modState
       TYPE(dts_ehc_implicit), INTENT(INOUT) :: seb
@@ -6764,7 +5140,7 @@ CONTAINS
          IF (siteInfo%lat < 0.0D0) t0 = t0 + 0.5D0*days_per_year
          ! timer%dectime counts days from the start of the year (0 at
          ! 1 January 00:00)
-         phase = w_day*(timer%dectime + 1.0D0 - t0)
+         phase = w_day*(clock%dectime + 1.0D0 - t0)
 
          seb%t_deep_surf = ehcPrm%tin_surf
          IF (t_mean /= 0.0D0 .OR. t_amp /= 0.0D0) THEN
@@ -6786,7 +5162,7 @@ CONTAINS
          seb%t_indoor = t_indoor_default
          IF (stebbsState%indoor_air_start_temperature /= 0.0D0) &
             seb%t_indoor = stebbsState%indoor_air_start_temperature
-         IF (config%stebbsmethod == 1 .OR. config%stebbsmethod == 2) THEN
+         IF (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) THEN
             IF (ALLOCATED(stebbsState%buildings) .AND. modState%flagState%stebbs_bldg_init == 1) THEN
                IF (SIZE(stebbsState%buildings) >= 1) seb%t_indoor = stebbsState%buildings(1)%Tair_ind - C2K
             END IF
@@ -6938,59 +5314,6 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
 
 END FUNCTION cal_tsfc_dyohm
 
-   SUBROUTINE restore_state(mod_state, mod_state_stepstart)
-      ! restore model state from the beginning of the time step while keeping the surface temperature updated from last iteration
-      ! TS, 03 Mar 2025
-      IMPLICIT NONE
-      TYPE(SUEWS_STATE), INTENT(INOUT) :: mod_state ! model state being updated during the time step
-      TYPE(SUEWS_STATE), INTENT(IN) :: mod_state_stepstart ! model state saved at the beginning of the time step
-
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof_tmp ! temporary surface temperature of roof saved at the beginning of the time step
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_wall_tmp ! temporary surface temperature of wall saved at the beginning of the time step
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_surf_tmp ! temporary surface temperature saved at the beginning of the time step
-      TYPE(HEAT_STATE) :: heatstate_tmp ! temporary heat state saved at the beginning of the time step
-      TYPE(ATM_STATE) :: atmstate_tmp ! temporary atmosphere state saved at the beginning of the time step
-      TYPE(ROUGHNESS_STATE) :: roughnessstate_tmp ! temporary roughness state saved at the beginning of the time step
-      INTEGER :: nlayer ! number of vertical layers
-      INTEGER :: nsurf ! number of surfaces
-
-      ! get dimension information from surface temperature variables
-      nlayer = SIZE(mod_state%heatstate%tsfc_roof)
-      nsurf = SIZE(mod_state%heatstate%tsfc_surf)
-
-      ! allocate temporary surface temperature arrays
-      ALLOCATE (tsfc_roof_tmp(nlayer))
-      ALLOCATE (tsfc_wall_tmp(nlayer))
-      ALLOCATE (tsfc_surf_tmp(nsurf))
-
-      ! save surface temperature updated from last iteration and use it as initial surface temperature for the next iteration
-      tsfc_roof_tmp = mod_state%heatstate%tsfc_roof
-      tsfc_wall_tmp = mod_state%heatstate%tsfc_wall
-      tsfc_surf_tmp = mod_state%heatstate%tsfc_surf
-
-      heatstate_tmp = mod_state%heatstate
-      atmstate_tmp = mod_state%atmstate
-      roughnessstate_tmp = mod_state%roughnessstate
-
-      ! restore model state from the beginning of the time step
-      mod_state = mod_state_stepstart
-
-      ! restore surface temperature
-      mod_state%heatstate%tsfc_roof = tsfc_roof_tmp
-      mod_state%heatstate%tsfc_wall = tsfc_wall_tmp
-      mod_state%heatstate%tsfc_surf = tsfc_surf_tmp
-
-      mod_state%heatstate = heatstate_tmp
-      mod_state%atmstate = atmstate_tmp
-      mod_state%roughnessstate = roughnessstate_tmp
-
-      ! deallocate temporary surface temperature arrays
-      DEALLOCATE (tsfc_roof_tmp)
-      DEALLOCATE (tsfc_wall_tmp)
-      DEALLOCATE (tsfc_surf_tmp)
-
-   END SUBROUTINE restore_state
-
    !==============================================================================
    ! Synchronise the thread-local fatal error state to modState%errorState
    ! The fatal store is per OS thread (suews_ctrl_error_tls.c, GH#1736), and a
@@ -7022,9 +5345,9 @@ END FUNCTION cal_tsfc_dyohm
 
    END SUBROUTINE sync_error_to_state
 
-END MODULE SUEWS_Driver
+END MODULE module_ctrl_driver
 
-SUBMODULE (SUEWS_Driver) SUEWS_driver_io
+SUBMODULE (module_ctrl_driver) SUEWS_driver_io
    IMPLICIT NONE
 CONTAINS
    ! Transfer this timestep's measured inputs to the object passed to SUEWS_cal_Main_impl.
@@ -7092,131 +5415,4 @@ CONTAINS
       END SUBROUTINE store_group
 
    END PROCEDURE store_output_line
-
-   ! Shared legacy multiline execution and block-capture body used by
-   ! SUEWS_cal_multitsteps and the opt-in native receiver tests. Preserves the
-   ! exact legacy row capture, optional state_debug / block_mod_state semantics,
-   ! and output_block_suews population (including leaving dataOutBlockNHood at
-   ! its output_block%init sentinel and dataOutBlockESTM at zero).
-   MODULE PROCEDURE run_multitsteps_block
-      INTEGER, PARAMETER :: gridiv_x = 1
-      INTEGER :: ir
-      TYPE(SUEWS_FORCING) :: forcing
-      TYPE(output_line) :: output_line_suews
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutDailyState) :: dataOutBlockDailyState
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutSUEWS, 1) :: dataOutBlockSUEWS_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutSnow, 1) :: dataOutBlockSnow_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutESTM, 1) :: dataOutBlockESTM_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutEHC, 1) :: dataOutBlockEHC_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutRSL, 1) :: dataOutBlockRSL_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsdataOutBEERS, 1) :: dataOutBlockBEERS_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutDebug, 1) :: dataOutBlockDebug_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutSPARTACUS, 1) :: dataOutBlockSPARTACUS_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutSTEBBS, 1) :: dataOutBlockSTEBBS_X
-      REAL(KIND(1D0)), DIMENSION(len_sim, ncolumnsDataOutNHood, 1) :: dataOutBlockNHood_X
-
-      dataOutBlockDailyState = 0.0D0
-      dataOutBlockSUEWS_X = 0.0D0
-      dataOutBlockSnow_X = 0.0D0
-      dataOutBlockESTM_X = 0.0D0
-      dataOutBlockEHC_X = 0.0D0
-      dataOutBlockRSL_X = 0.0D0
-      dataOutBlockBEERS_X = 0.0D0
-      dataOutBlockDebug_X = 0.0D0
-      dataOutBlockSPARTACUS_X = 0.0D0
-      dataOutBlockSTEBBS_X = 0.0D0
-      dataOutBlockNHood_X = 0.0D0
-
-      IF (PRESENT(block_mod_state)) THEN
-         IF (.NOT. ALLOCATED(block_mod_state%BLOCK)) THEN
-            CALL block_mod_state%init(siteInfo%nlayer, ndepth, len_sim)
-         END IF
-      END IF
-
-      DO ir = 1, len_sim, 1
-         timer%iy = INT(MetForcingBlock(ir, 1))
-         timer%id = INT(MetForcingBlock(ir, 2))
-         timer%it = INT(MetForcingBlock(ir, 3))
-         timer%imin = INT(MetForcingBlock(ir, 4))
-         timer%isec = 0
-
-         CALL SUEWS_cal_timer_reference( &
-            timer, siteInfo, siteInfo%anthroemis, &
-            config%ForcingTimestampReference)
-
-         forcing%qn1_obs = MetForcingBlock(ir, 5)
-         forcing%qs_obs = MetForcingBlock(ir, 8)
-         forcing%qf_obs = MetForcingBlock(ir, 9)
-         forcing%U = MetForcingBlock(ir, 10)
-         forcing%RH = MetForcingBlock(ir, 11)
-         forcing%temp_c = MetForcingBlock(ir, 12)
-         forcing%pres = MetForcingBlock(ir, 13)
-         forcing%rain = MetForcingBlock(ir, 14)
-         forcing%kdown = MetForcingBlock(ir, 15)
-         forcing%snow_fraction = MetForcingBlock(ir, 16)
-         forcing%l_down = MetForcingBlock(ir, 17)
-         forcing%f_cloud = MetForcingBlock(ir, 18)
-         forcing%xsmd = MetForcingBlock(ir, 20)
-         forcing%LAI_evetr = MetForcingBlock(ir, 21)
-         forcing%LAI_dectr = MetForcingBlock(ir, 22)
-         forcing%LAI_grass = MetForcingBlock(ir, 23)
-
-         IF (config%flag_test .AND. PRESENT(state_debug)) THEN
-            CALL SUEWS_cal_Main_impl( &
-               timer, forcing, config, siteInfo, &
-               mod_state, &
-               output_line_suews, &
-               state_debug)
-         ELSE
-            CALL SUEWS_cal_Main_impl( &
-               timer, forcing, config, siteInfo, &
-               mod_state, &
-               output_line_suews)
-         END IF
-         IF (supy_error_flag()) THEN
-            CALL sync_error_to_state(mod_state, timer)
-            EXIT
-         END IF
-         timer%dt_since_start = timer%dt_since_start + timer%tstep
-
-         dataOutBlockDailyState(ir, :) = [output_line_suews%dataOutLineDailyState]
-
-         IF (PRESENT(block_mod_state)) THEN
-            block_mod_state%BLOCK(ir) = mod_state
-         END IF
-
-         CALL SUEWS_update_output( &
-            config%SnowUse, config%StorageHeatMethod, &
-            len_sim, 1, &
-            ir, gridiv_x, &
-            output_line_suews%dataOutLineSUEWS, &
-            output_line_suews%dataOutLineSnow, &
-            output_line_suews%dataOutLineESTM, &
-            output_line_suews%dataoutLineRSL, &
-            output_line_suews%dataOutLineBEERS, &
-            output_line_suews%dataOutLinedebug, &
-            output_line_suews%dataOutLineSPARTACUS, &
-            output_line_suews%dataOutLineEHC, &
-            output_line_suews%dataOutLineSTEBBS, &
-            output_line_suews%dataOutLineNHood, &
-            dataOutBlockSUEWS_X, dataOutBlockSnow_X, dataOutBlockESTM_X, &
-            dataOutBlockRSL_X, dataOutBlockBEERS_X, dataOutBlockDebug_X, dataOutBlockSPARTACUS_X, dataOutBlockEHC_X, &
-            dataOutBlockSTEBBS_X, &
-            dataOutBlockNHood_X &
-            )
-      END DO
-
-      CALL output_block_suews%cleanup()
-      CALL output_block_suews%init(len_sim)
-      output_block_suews%dataOutBlockSUEWS = dataOutBlockSUEWS_X(:, :, 1)
-      output_block_suews%dataOutBlockSnow = dataOutBlockSnow_X(:, :, 1)
-      output_block_suews%dataOutBlockESTM = dataOutBlockESTM_X(:, :, 1)
-      output_block_suews%dataOutBlockEHC = dataOutBlockEHC_X(:, :, 1)
-      output_block_suews%dataOutBlockRSL = dataOutBlockRSL_X(:, :, 1)
-      output_block_suews%dataOutBlockBEERS = dataOutBlockBEERS_X(:, :, 1)
-      output_block_suews%dataOutBlockDebug = dataOutBlockDebug_X(:, :, 1)
-      output_block_suews%dataOutBlockSPARTACUS = dataOutBlockSPARTACUS_X(:, :, 1)
-      output_block_suews%dataOutBlockDailyState = dataOutBlockDailyState
-      output_block_suews%dataOutBlockSTEBBS = dataOutBlockSTEBBS_X(:, :, 1)
-   END PROCEDURE run_multitsteps_block
 END SUBMODULE SUEWS_driver_io

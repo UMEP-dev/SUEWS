@@ -4,6 +4,8 @@
 SUEWS Site Information
 -----------------------
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. note::
 
    #. We use the following codes for denoting the requirement level of various input variables/parameters for SUEWS throughout this section:
@@ -18,7 +20,7 @@ SUEWS Site Information
 
       .. option:: O
 
-         Parameters that are optional, depending on the model settings in `RunControl.nml`. Set any parameters that are not used/not known to ‘-999’.
+         Parameters that are optional, depending on the model settings in :ref:`RunControl.nml <RunControl>`. Set any parameters that are not used/not known to ‘-999’.
 
       .. option:: L
 

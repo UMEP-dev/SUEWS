@@ -1,13 +1,13 @@
 """Regression tests for OHM_STATE iteration reset, unaliasing, AnOHM, and DyOHM.
 
 Setting ``OHM_STATE%iter_safe = .FALSE.`` ensures running-mean net radiation
-histories (``OHM_dqndt_cal_X``) and daily running averages/coefficients in
+histories (``OHM_dqndt_cal``) and daily running averages/coefficients in
 AnOHM and DyOHM advance once per converged timestep rather than once per inner
 surface-temperature pass. Companion fixes remove illegal Fortran 2018
 ``INTENT(IN)``/``INTENT(OUT)`` aliasing at ``CALL OHM`` and ``CALL AnOHM``,
-pass ``dqndt_next`` into ``OHM_QS_cal`` inside ``AnOHM``, and restore
-``timer%dt_since_start_prev`` and ``timer%new_day`` alongside ``ohmState`` on
-inner retry passes.
+and pass ``dqndt_next`` into ``OHM_QS_cal`` inside ``AnOHM``. DyOHM derives
+its midnight update from the timer and keeps no step-to-step flag of its own
+(gh#2333).
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ def _ohm_dqndt_single_pass_series(
     qn_av_init: float = 0.0,
     dqndt_init: float = 0.0,
 ) -> tuple[np.ndarray, np.ndarray, float, float]:
-    """Evaluate ``OHM_dqndt_cal_X`` once per timestep on a converged ``QN`` series."""
+    """Evaluate ``OHM_dqndt_cal`` once per timestep on a converged ``QN`` series."""
     dt_s = float(tstep)
     dt_hr = dt_s / SECONDS_PER_HOUR
     w2 = math.exp(-dt_s / OHM_TAU2_S)
@@ -257,7 +257,7 @@ def test_ohm_dqndt_single_pass_consistency(short_sample_yaml_path):
         dqndt_single,
         rtol=1.0e-10,
         atol=1.0e-9,
-        err_msg="OHM dqndt diverges from single-pass OHM_dqndt_cal_X recurrence",
+        err_msg="OHM dqndt diverges from single-pass OHM_dqndt_cal recurrence",
     )
     np.testing.assert_allclose(
         df_out.loc[1, ("SUEWS", "QS")].to_numpy(dtype=float),
@@ -298,7 +298,7 @@ def test_anohm_uses_updated_dqndt_next_and_commits_cleanly():
         dqndt_single,
         rtol=1.0e-10,
         atol=1.0e-9,
-        err_msg="AnOHM dqndt diverges from single-pass OHM_dqndt_cal_X recurrence",
+        err_msg="AnOHM dqndt diverges from single-pass OHM_dqndt_cal recurrence",
     )
 
     ohm_state = _decode_ohm_checkpoint(sim)
@@ -338,7 +338,9 @@ def test_anohm_uses_updated_dqndt_next_and_commits_cleanly():
 
 
 @pytest.mark.core
-@pytest.mark.parametrize("storage_method", [6, 7, 8])
+@pytest.mark.parametrize(
+    "storage_method", [6, pytest.param(7, marks=pytest.mark.medium), 8]
+)
 def test_dyohm_updates_daily_coefficients_under_iter_reset(storage_method):
     """DyOHM (methods 6, 7, 8) must keep updating daily running averages and coefficients."""
     if storage_method == 7:
@@ -467,3 +469,54 @@ def test_resume_from_old_style_checkpoint_ignores_stored_ohm_iter_safe():
     )
     pd.testing.assert_frame_equal(df_old, df_current)
     assert _decode_ohm_checkpoint(sim_old)["iter_safe"] == pytest.approx(0.0)
+
+
+
+DYOHM_BLDG_COEFFS = ("dyn_a1.bldg", "dyn_a2.bldg", "dyn_a3.bldg")
+
+
+@pytest.mark.core
+def test_dyohm_midnight_update_survives_restart_at_midnight():
+    """DyOHM recomputes its daily coefficients at a midnight that starts a resumed run.
+
+    The run is split so that the last step of a day ends the first segment and
+    the following midnight starts the second. The update reads the day boundary
+    from the elapsed timer alone (gh#2333), so the resumed run recomputes the
+    building coefficients and matches an uninterrupted run.
+    """
+    sim_template = sp.SUEWSSimulation.from_sample_data()
+    cfg = copy.deepcopy(sim_template.config)
+    cfg.model.physics.storage_heat = StorageHeatMethod.DyOHM
+    df_forcing = sim_template.forcing.df.iloc[: TIMESTEPS_PER_DAY * 3].copy()
+    midnights = np.flatnonzero(
+        (df_forcing.index.hour == 0) & (df_forcing.index.minute == 0)
+    )
+    # Split at the second midnight so the first segment holds a full day.
+    cut = int(midnights[1])
+    df_first = df_forcing.iloc[:cut]
+    df_second = df_forcing.iloc[cut : cut + 2]
+
+    sim_first, _ = _run_config(cfg, df_first)
+    ohm_before = _decode_ohm_checkpoint(sim_first)
+
+    sim_resumed = sp.SUEWSSimulation.from_checkpoint(cfg, sim_first.checkpoint)
+    sim_resumed.update_forcing(df_second)
+    df_resumed = sim_resumed.run(
+        start_date=df_second.index[0], end_date=df_second.index[-1], n_jobs=1
+    ).df
+    ohm_resumed = _decode_ohm_checkpoint(sim_resumed)
+    sim_whole, df_whole = _run_config(cfg, df_forcing.iloc[: cut + 2])
+    ohm_whole = _decode_ohm_checkpoint(sim_whole)
+
+    for name in (*DYOHM_BLDG_COEFFS, "ws_rav", "qn_rav.bldg"):
+        assert ohm_resumed[name] == pytest.approx(
+            ohm_whole[name], rel=1.0e-12, abs=1.0e-12
+        ), name
+    for name in DYOHM_BLDG_COEFFS:
+        assert ohm_resumed[name] != pytest.approx(ohm_before[name]), name
+    np.testing.assert_allclose(
+        df_resumed.loc[1, ("SUEWS", "QS")].to_numpy(dtype=float),
+        df_whole.loc[1, ("SUEWS", "QS")].to_numpy(dtype=float)[-len(df_second) :],
+        rtol=1.0e-12,
+        atol=1.0e-12,
+    )

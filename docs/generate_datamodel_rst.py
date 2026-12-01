@@ -1131,10 +1131,12 @@ class RSTGenerator:
             "pattern": "Must match regex pattern",
         }
 
+        numeric_bounds = {"gt", "ge", "lt", "le"}
         for key, desc in constraint_map.items():
             if key in constraints:
                 value = constraints[key]
-                parts.append(f"{desc}: ``{value!r}``")
+                separator = " " if key in numeric_bounds else ": "
+                parts.append(f"{desc}{separator}``{value!r}``")
 
         # Allowed values
         if "allowed_values" in constraints:

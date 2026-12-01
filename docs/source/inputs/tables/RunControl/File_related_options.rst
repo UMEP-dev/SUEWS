@@ -7,6 +7,8 @@
 File related options
 ~~~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: FileCode
 
 	:Requirement:
@@ -26,7 +28,7 @@ File related options
 	:Description:
 		Input directory.
 	:Configuration:
-		This can be set either as `an absolute path <path_setting>`_ or `a relative path <path_setting>`_ where the program is initiated.
+		This can be set either as `an absolute path <path_setting_>`_ or `a relative path <path_setting_>`_ where the program is initiated.
 
 
 .. option:: FileOutputPath
@@ -37,7 +39,7 @@ File related options
 	:Description:
 		Output directory.
 	:Configuration:
-		This can be set either as `an absolute path <path_setting>`_ or `a relative path <path_setting>`_ where the program is initiated.
+		This can be set either as `an absolute path <path_setting_>`_ or `a relative path <path_setting_>`_ where the program is initiated.
 
 
 .. option:: MultipleMetFiles

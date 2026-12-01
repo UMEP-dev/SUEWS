@@ -7,6 +7,8 @@
 RunControl.nml
 --------------
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 The file **RunControl.nml** is a namelist that specifies the options for the model run.
 It must be located in the same directory as the executable file.
 

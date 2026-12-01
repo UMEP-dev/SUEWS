@@ -6,7 +6,7 @@ designed for easy parsing by CI tools and command-line utilities.
 
 import json
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from enum import Enum
@@ -91,7 +91,7 @@ class JSONOutput:
         """
         self.command = command
         self.version = version
-        self.start_time = datetime.utcnow()
+        self.start_time = datetime.now(timezone.utc).replace(tzinfo=None)
 
     @staticmethod
     def _normalise_issue(issue: Any, severity: str) -> Dict[str, Any]:
@@ -166,7 +166,9 @@ class JSONOutput:
             "status": "success" if valid_files == total_files else "failure",
             "command": self.command,
             "timestamp": self.start_time.isoformat() + "Z",
-            "duration": (datetime.utcnow() - self.start_time).total_seconds(),
+            "duration": (
+                datetime.now(timezone.utc).replace(tzinfo=None) - self.start_time
+            ).total_seconds(),
             "metadata": {
                 "suews_version": self.version,
                 "schema_version": schema_version,
@@ -197,8 +199,15 @@ class JSONOutput:
         suggestions: Optional[List[Any]] = None,
         applied_fixes: Optional[List[Any]] = None,
         info: Optional[List[Any]] = None,
+        *,
+        _internal: bool = False,
     ) -> Dict[str, Any]:
         """Format phase processing results for JSON output.
+
+        .. deprecated::
+            Phase-shaped JSON outputs are deprecated and will be removed in the
+            next formal release. Use ``ValidationReport.to_dict()`` and its
+            ``verdict`` field instead.
 
         Args:
             phase: Phase identifier (A, B, C, AB, AC, BC, ABC)
@@ -212,6 +221,12 @@ class JSONOutput:
         Returns:
             Structured JSON-serializable dictionary
         """
+        if not _internal:
+            from ..data_model.validation.pipeline.renderers import (  # noqa: PLC0415
+                warn_legacy_phase_deprecation,
+            )
+
+            warn_legacy_phase_deprecation("JSONOutput.phase_result()", stacklevel=2)
         structured_errors = [
             self._normalise_issue(error, "ERROR") for error in (errors or [])
         ]
@@ -234,7 +249,9 @@ class JSONOutput:
             "status": "success" if success else "failure",
             "command": f"{self.command}_phase_{phase}",
             "timestamp": self.start_time.isoformat() + "Z",
-            "duration": (datetime.utcnow() - self.start_time).total_seconds(),
+            "duration": (
+                datetime.now(timezone.utc).replace(tzinfo=None) - self.start_time
+            ).total_seconds(),
             "metadata": {"suews_version": self.version, "phase": phase},
             "summary": {
                 "success": success,
@@ -292,7 +309,9 @@ class JSONOutput:
             "status": "success" if success else "failure",
             "command": f"schema_{operation}",
             "timestamp": self.start_time.isoformat() + "Z",
-            "duration": (datetime.utcnow() - self.start_time).total_seconds(),
+            "duration": (
+                datetime.now(timezone.utc).replace(tzinfo=None) - self.start_time
+            ).total_seconds(),
             "metadata": {"suews_version": self.version, "operation": operation},
             "result": details,
             "errors": structured_errors if structured_errors else [],

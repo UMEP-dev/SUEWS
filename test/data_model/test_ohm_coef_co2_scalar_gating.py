@@ -1,0 +1,407 @@
+"""Land-cover OHM coefficients and anthropogenic CO2 scalars where schemes read them.
+
+gh#2309: the land-cover OHM coefficients ``a1``-``a3`` and the eight
+anthropogenic CO2 scalars default to None, so an omitted or null value fell
+out of the engine YAML; the configuration loaded and only the engine bridge
+refused the run. Where the selected method reads them (storage heat 1, 3 and 8
+for the coefficients, on all seven surfaces; for the scalars, the heat
+metabolism bounds under every emissions method except 0, the vehicle energy
+factor under the CO2 and statistical heat methods, and the other five under
+the CO2 methods), an explicit null is now refused when the configuration loads and an omission at
+the engine handoff (``validate_for_engine``), which every run and engine export
+passes through. Omission is not refused at load, so older sparse
+configurations that the schema migrations carry forward still load. Where the
+method does not read them, both are still accepted (gh#2363), as recorded in
+``known_mutation_gaps.json``.
+
+Each case perturbs one of the physics anchors used by the adversarial mutation
+harness through ``SUEWSConfig.from_dict``; one case per family also goes
+through ``from_yaml``, and one through a live edit checked at the handoff.
+The ``df_state`` export, which would write an omitted value as 0, refuses it
+on sites that declared the owning block, so ``SUEWSSimulation`` built from a
+path, a mapping or a loaded configuration refuses it alike.
+"""
+
+import copy
+from importlib import import_module
+from pathlib import Path
+import re
+import sys
+
+import pytest
+import yaml
+
+from supy import SUEWSSimulation
+from supy.data_model.core import SUEWSConfig
+
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
+
+_DATA_MODEL_DIR = Path(__file__).resolve().parent
+if str(_DATA_MODEL_DIR) not in sys.path:
+    sys.path.insert(0, str(_DATA_MODEL_DIR))
+build_anchor_dict = import_module("_physics_anchors").build_anchor_dict
+
+LC = "sites.0.properties.land_cover"
+CO2 = "sites.0.properties.anthropogenic_emissions.co2"
+OMIT = object()
+BARE_NULL = object()
+
+BASELINE = "all_surfaces_baseline"
+CO2_ANCHOR = "co2_methods"
+EHC = "spartacus_ehc_stebbs"
+DYOHM = "observed_and_dyohm"
+
+CO2_ONLY = (
+    "emission_factor_co2_fuel",
+    "fraction_fossil_fuel_heating",
+    "fraction_fossil_fuel_non_heating",
+    "emission_co2_metabolism_max",
+    "emission_co2_metabolism_min",
+)
+VEHICLE = "emission_factor_energy_vehicle"
+HEAT_METAB = ("emission_heat_metabolism_max", "emission_heat_metabolism_min")
+CO2_SCALARS = (*CO2_ONLY, VEHICLE, *HEAT_METAB)
+OHM_CASES = (
+    ("paved", "summer_dry", "a1"),
+    ("bldgs", "summer_wet", "a2"),
+    ("water", "winter_wet", "a3"),
+)
+
+
+@pytest.fixture(scope="module")
+def anchors():
+    return {
+        name: build_anchor_dict(name) for name in (BASELINE, CO2_ANCHOR, EHC, DYOHM)
+    }
+
+
+def _node(data, dotted):
+    node = data
+    for key in dotted.split("."):
+        node = node[int(key)] if isinstance(node, list) else node[key]
+    return node
+
+
+def _edit(anchors, anchor, path, value, physics=None):
+    """Copy *anchor*, update *physics*, then omit, bare-null or wrap-null *path*."""
+    data = copy.deepcopy(anchors[anchor])
+    data["model"]["physics"].update(physics or {})
+    parent_path, key = path.rsplit(".", 1)
+    parent = _node(data, parent_path)
+    if value is OMIT:
+        parent.pop(key)
+    elif value is BARE_NULL:
+        parent[key] = None
+    else:
+        parent[key] = {"value": None}
+    return data
+
+
+def _ohm_path(surface, season, term):
+    return f"{LC}.{surface}.ohm_coef.{season}.{term}"
+
+
+def _ohm_label(surface, season, term):
+    return re.escape(f"land_cover.{surface}.ohm_coef.{season}.{term} needs a number")
+
+
+def _co2_label(field):
+    return re.escape(f"anthropogenic_emissions.co2.{field} needs a number")
+
+
+# --- OHM coefficients -------------------------------------------------------
+
+
+@pytest.mark.parametrize("storage_heat", [1, 3, 8])
+@pytest.mark.parametrize(("surface", "season", "term"), OHM_CASES)
+@pytest.mark.parametrize("null", [None, BARE_NULL], ids=["wrapped", "bare"])
+def test_read_ohm_coef_rejects_null_at_load(
+    anchors, storage_heat, surface, season, term, null
+):
+    data = _edit(
+        anchors,
+        BASELINE,
+        _ohm_path(surface, season, term),
+        null,
+        {"storage_heat": {"value": storage_heat}},
+    )
+    with pytest.raises(ValueError, match=_ohm_label(surface, season, term)):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize("storage_heat", [1, 3])
+@pytest.mark.parametrize(("surface", "season", "term"), OHM_CASES)
+def test_read_ohm_coef_omission_loads_but_engine_handoff_rejects(
+    anchors, storage_heat, surface, season, term
+):
+    """Older sparse configurations still load; the run is refused before the engine."""
+    config = SUEWSConfig.from_dict(
+        _edit(
+            anchors,
+            BASELINE,
+            _ohm_path(surface, season, term),
+            OMIT,
+            {"storage_heat": {"value": storage_heat}},
+        )
+    )
+    with pytest.raises(ValueError, match=_ohm_label(surface, season, term)):
+        config.validate_for_engine()
+
+
+def test_omitted_ohm_coef_block_rejected_at_engine_handoff(anchors):
+    """An omitted block is filled with empty seasons, each term then reported."""
+    config = SUEWSConfig.from_dict(
+        _edit(anchors, BASELINE, f"{LC}.paved.ohm_coef", OMIT)
+    )
+    with pytest.raises(ValueError) as excinfo:
+        config.validate_for_engine()
+    for season in ("summer_dry", "summer_wet", "winter_dry", "winter_wet"):
+        for term in ("a1", "a2", "a3"):
+            assert f"land_cover.paved.ohm_coef.{season}.{term} needs" in str(
+                excinfo.value
+            )
+
+
+@pytest.mark.parametrize(
+    ("anchor", "storage_heat"),
+    [(BASELINE, 0), (EHC, 5), (DYOHM, 6), (EHC, 7)],
+    ids=["observed", "ehc", "dyohm", "dyohm-stebbs"],
+)
+@pytest.mark.parametrize(
+    "value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"]
+)
+def test_unread_ohm_coef_accepted(anchors, anchor, storage_heat, value):
+    """Storage heat 0, 5, 6 and 7 do not read the land-cover coefficients."""
+    data = _edit(
+        anchors,
+        anchor,
+        _ohm_path("paved", "summer_dry", "a1"),
+        value,
+        {"storage_heat": {"value": storage_heat}},
+    )
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+def test_explicit_null_ohm_coef_block_rejected_at_load(anchors):
+    data = _edit(anchors, BASELINE, f"{LC}.paved.ohm_coef", BARE_NULL)
+    with pytest.raises(ValueError, match=re.escape("land_cover.paved.ohm_coef")):
+        SUEWSConfig.from_dict(data)
+
+
+def test_omission_survives_dump_and_reload(anchors):
+    """Re-loading a dumped configuration does not turn an omission into a null."""
+    config = SUEWSConfig.from_dict(
+        _edit(anchors, CO2_ANCHOR, _ohm_path("paved", "summer_dry", "a1"), OMIT)
+    )
+    reloaded = SUEWSConfig.from_dict(config.model_dump(exclude_none=True))
+    with pytest.raises(ValueError, match=_ohm_label("paved", "summer_dry", "a1")):
+        reloaded.validate_for_engine()
+
+
+def test_ohm_coef_live_edit_rejected_by_engine_handoff(anchors):
+    config = SUEWSConfig.from_dict(copy.deepcopy(anchors[BASELINE]))
+    config.sites[0].properties.land_cover.grass.ohm_coef.winter_dry.a2 = None
+    with pytest.raises(ValueError, match=_ohm_label("grass", "winter_dry", "a2")):
+        config.validate_for_engine()
+
+
+# --- Anthropogenic CO2 scalars ----------------------------------------------
+
+
+@pytest.mark.parametrize("field", CO2_SCALARS)
+@pytest.mark.parametrize("null", [None, BARE_NULL], ids=["wrapped", "bare"])
+def test_co2_method_rejects_null_scalar_at_load(anchors, field, null):
+    data = _edit(anchors, CO2_ANCHOR, f"{CO2}.{field}", null)
+    with pytest.raises(ValueError, match=_co2_label(field)):
+        SUEWSConfig.from_dict(data)
+
+
+@pytest.mark.parametrize("field", CO2_SCALARS)
+def test_co2_method_omitted_scalar_rejected_at_engine_handoff(anchors, field):
+    config = SUEWSConfig.from_dict(_edit(anchors, CO2_ANCHOR, f"{CO2}.{field}", OMIT))
+    with pytest.raises(ValueError, match=_co2_label(field)):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize("field", (*CO2_ONLY, VEHICLE))
+@pytest.mark.parametrize(
+    "value", [OMIT, None, BARE_NULL], ids=["omit", "wrapped", "bare"]
+)
+def test_non_co2_method_accepts_missing_co2_scalar(anchors, field, value):
+    """Under J11 heat without CO2 (emissions 2) these stay optional (gh#2363)."""
+    data = _edit(anchors, BASELINE, f"{CO2}.{field}", value)
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+@pytest.mark.parametrize("field", HEAT_METAB)
+def test_heat_method_reads_heat_metabolism(anchors, field):
+    """QF_metab uses the heat metabolism bounds under every method but 0."""
+    null = _edit(anchors, BASELINE, f"{CO2}.{field}", None)
+    with pytest.raises(ValueError, match=_co2_label(field)):
+        SUEWSConfig.from_dict(null)
+    config = SUEWSConfig.from_dict(_edit(anchors, BASELINE, f"{CO2}.{field}", OMIT))
+    with pytest.raises(ValueError, match=_co2_label(field)):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize("field", CO2_SCALARS)
+def test_no_emissions_accepts_missing_scalar(anchors, field):
+    """With emissions 0 none of the scalars is read."""
+    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"value": 0}})
+    SUEWSConfig.from_dict(data).validate_for_engine()
+
+
+@pytest.mark.parametrize("field", (VEHICLE, *HEAT_METAB))
+def test_statistical_heat_method_rejects_null_qf_scalar(anchors, field):
+    """Heat digit 4-6 builds QF from the vehicle energy factor and heat metabolism."""
+    data = _edit(anchors, BASELINE, f"{CO2}.{field}", None, {"emissions": {"value": 4}})
+    with pytest.raises(ValueError, match=_co2_label(field)):
+        SUEWSConfig.from_dict(data)
+
+
+def test_statistical_heat_method_does_not_check_co2_only_scalar(anchors):
+    """A CO2-only scalar is not read without CO2 and so may be null."""
+    data = _edit(
+        anchors,
+        BASELINE,
+        f"{CO2}.emission_factor_co2_fuel",
+        None,
+        {"emissions": {"value": 4}},
+    )
+    SUEWSConfig.from_dict(data)
+
+
+def test_nested_emissions_selector_is_resolved(anchors):
+    """The readable nested selector (12 = j11 + rectangular) reaches the same check."""
+    data = _edit(anchors, CO2_ANCHOR, f"{CO2}.emission_factor_co2_fuel", None)
+    data["model"]["physics"]["emissions"] = {
+        "heat": "j11",
+        "co2": {"anthropogenic": "qf_linked", "biogenic": "rectangular"},
+    }
+    with pytest.raises(ValueError, match=_co2_label("emission_factor_co2_fuel")):
+        SUEWSConfig.from_dict(data)
+
+
+# --- df_state export and SUEWSSimulation ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("anchor", "path", "fragment"),
+    [
+        (
+            BASELINE,
+            _ohm_path("paved", "summer_dry", "a1"),
+            _ohm_label("paved", "summer_dry", "a1"),
+        ),
+        (
+            CO2_ANCHOR,
+            f"{CO2}.emission_factor_co2_fuel",
+            _co2_label("emission_factor_co2_fuel"),
+        ),
+    ],
+)
+def test_df_state_export_rejects_omission(anchors, anchor, path, fragment):
+    """``to_df_state`` would write the omitted value as 0; it is refused instead."""
+    config = SUEWSConfig.from_dict(_edit(anchors, anchor, path, OMIT))
+    with pytest.raises(ValueError, match=fragment):
+        config.to_df_state()
+
+
+def test_df_state_export_skips_undeclared_block(anchors):
+    """A site without ``anthropogenic_emissions`` keeps the sparse ``df_state`` export.
+
+    ``validate_for_engine(require_land_cover=False)`` checks omissions only in
+    declared blocks; the engine handoff still refuses them.
+    """
+    data = copy.deepcopy(anchors[BASELINE])
+    del data["sites"][0]["properties"]["anthropogenic_emissions"]
+    config = SUEWSConfig.from_dict(data)
+    assert not config.to_df_state().empty
+    with pytest.raises(ValueError, match=_co2_label("emission_heat_metabolism_max")):
+        config.validate_for_engine()
+
+
+@pytest.mark.parametrize("form", ["path", "mapping", "config"])
+def test_simulation_refuses_omission_from_any_input(anchors, tmp_path, form):
+    data = _edit(anchors, BASELINE, _ohm_path("paved", "summer_dry", "a1"), OMIT)
+    if form == "path":
+        source = tmp_path / "config.yml"
+        source.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        source = str(source)
+    else:
+        source = SUEWSConfig.from_dict(data) if form == "config" else data
+    with pytest.raises(ValueError, match=_ohm_label("paved", "summer_dry", "a1")):
+        SUEWSSimulation(source)
+
+
+@pytest.mark.parametrize(
+    ("update", "fragment"),
+    [
+        (
+            {"land_cover": {"paved": {"ohm_coef": {"summer_dry": {"a1": None}}}}},
+            _ohm_label("paved", "summer_dry", "a1"),
+        ),
+        (
+            {
+                "anthropogenic_emissions": {
+                    "co2": {"emission_heat_metabolism_min": None}
+                }
+            },
+            _co2_label("emission_heat_metabolism_min"),
+        ),
+    ],
+    ids=["ohm_coef", "co2"],
+)
+def test_partial_update_rejects_null_and_keeps_config(anchors, update, fragment):
+    """A partial update that nulls a read value is refused; the simulation keeps its config."""
+    sim = SUEWSSimulation(copy.deepcopy(anchors[BASELINE]))
+    before = sim.config.model_dump(exclude_none=True, mode="json")
+    with pytest.raises(ValueError, match=fragment):
+        sim.update_config({"sites": [{"properties": update}]})
+    assert sim.config.model_dump(exclude_none=True, mode="json") == before
+
+
+def test_partial_update_preserves_omission_until_handoff(anchors):
+    """An unrelated partial update neither fills nor nulls an omitted value."""
+    data = copy.deepcopy(anchors[BASELINE])
+    del data["sites"][0]["properties"]["anthropogenic_emissions"]
+    sim = SUEWSSimulation(data)
+    sim.update_config({"model": {"control": {"tstep": 300}}})
+    co2 = sim.config.sites[0].properties.anthropogenic_emissions.co2
+    assert co2.emission_heat_metabolism_max is None
+    with pytest.raises(ValueError, match=_co2_label("emission_heat_metabolism_max")):
+        sim.config.validate_for_engine()
+
+
+# --- Public YAML path and anchors -------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("anchor", "path", "fragment"),
+    [
+        (
+            BASELINE,
+            _ohm_path("bsoil", "winter_dry", "a1"),
+            _ohm_label("bsoil", "winter_dry", "a1"),
+        ),
+        (
+            CO2_ANCHOR,
+            f"{CO2}.fraction_fossil_fuel_heating",
+            _co2_label("fraction_fossil_fuel_heating"),
+        ),
+    ],
+)
+def test_from_yaml_rejects_null(anchors, tmp_path, anchor, path, fragment):
+    path_yaml = tmp_path / "config.yml"
+    path_yaml.write_text(
+        yaml.safe_dump(_edit(anchors, anchor, path, None), sort_keys=False),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=fragment):
+        SUEWSConfig.from_yaml(str(path_yaml))
+
+
+def test_anchors_still_load(anchors):
+    """Every anchor supplies the newly checked values."""
+    for name in (BASELINE, CO2_ANCHOR, EHC, DYOHM):
+        SUEWSConfig.from_dict(copy.deepcopy(anchors[name])).validate_for_engine()

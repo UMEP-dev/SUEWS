@@ -5,11 +5,32 @@
 Output Files
 ============
 
-SUEWS produces comprehensive output data documenting the simulation results, including
-energy balance, water balance, meteorological variables, and model diagnostics.
+SUEWS (Surface Urban Energy and Water Balance Scheme) produces output data
+documenting the simulation results, including energy balance, water balance,
+meteorological variables, and model diagnostics.
 
-The output format is configured in the YAML configuration file.
-See :doc:`../inputs/yaml/index` for configuration details.
+Output is configured in the ``model.control.output`` block of the YAML
+configuration: format, frequency, groups, directory, timestamp reference and
+streaming. The generated :ref:`OutputControl reference <outputcontrol>` lists
+every field with its allowed values and default; this page explains how the
+settings behave.
+
+Output variables are organised in groups. For text output and streamed
+Parquet output, ``SUEWS`` and ``DailyState`` are saved by default; ``snow``,
+``RSL``, ``BL``, ``ESTM`` and ``debug`` can be added to ``groups``. ``BEERS``,
+``EHC``, ``NHood``, ``SPARTACUS`` and ``STEBBS`` are provisional: their
+variables may change between releases, and naming one in ``groups`` stops the
+save with an error unless ``include_provisional: true`` is also set. The
+deprecated non-streaming Parquet output ignores ``groups`` and holds every
+group. Every variable in every group is listed in the generated
+:doc:`variables/index`.
+
+For automated tooling, machine-readable output contract artefacts can be
+inspected or exported locally with ``suews contracts info output`` and
+``suews contracts export output``, or retrieved from the published static
+artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/output/>`_
+(build packaged releases locally with ``make contracts-site``; see
+:ref:`data_interface_versioning`).
 
 .. toctree::
    :maxdepth: 1
@@ -71,7 +92,7 @@ Restart Checkpoint
 ------------------
 
 {site}_SUEWS_checkpoint.json
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Object-oriented SUEWS runs save ``{site}_SUEWS_checkpoint.json`` as the
 preferred restart artefact. It contains typed runtime state from the backend,
@@ -79,9 +100,10 @@ elapsed model-time metadata, and schema versions, keyed by grid ID.
 
 The checkpoint does not contain the YAML configuration or forcing data. To
 continue a run, load the same YAML configuration, attach the next forcing
-period, and run from ``SUEWSSimulation.from_checkpoint(...)``. State-only
-checkpoint schema version 1 must be regenerated with schema version 2 before it
-can provide timer continuity. Chunked and restarted outputs are expected to match
+period, and run from :meth:`~supy.SUEWSSimulation.from_checkpoint`. The
+current checkpoint schema version is 4; checkpoints written with schema
+version 1 (state only), 2 (legacy ``DailyState`` window) or 3 (older timer
+layout) must be regenerated before they can be continued. Chunked and restarted outputs are expected to match
 uninterrupted outputs within relative and absolute tolerances of ``1e-12``.
 
 Legacy ``df_state_SSss.csv`` and state parquet files remain documented for
@@ -114,7 +136,8 @@ calendar year in consecutive chunks of up to that many days, each starting at
 same code as :meth:`~supy.SUEWSSimulation.save`, into the usual files (one per
 grid, group and year, which later chunks extend), and the chunk is dropped
 before the next one runs. Only the groups listed in ``groups`` (default
-``SUEWS`` and ``DailyState``) are kept from each chunk. The files are
+``SUEWS`` and ``DailyState``) are kept from each chunk; provisional groups
+also need ``include_provisional: true``. The files are
 byte-identical to those of a run saved whole, for any chunk length. Streaming
 needs an output frequency that divides one day and output timestamps on the
 forcing clock (``timestamp_reference`` of ``follow`` or the forcing's own
@@ -144,11 +167,11 @@ Compared with ``run()`` followed by ``save(format="parquet")``:
   ``DailyState`` labelled ``D+1 00:00`` at hourly and daily frequencies and
   aligned on the same row as ``SUEWS``. At the native model timestep
   (``freq == tstep``), neither streamed nor unstreamed Parquet resamples
-  ``DailyState``, so both retain the kernel's native ``D 23:55`` emission row
-  (whereas text output always writes ``DailyState`` as a daily ``86400 s`` file
-  labelled ``D+1 00:00``).
+  ``DailyState``; on midnight-aligned grids the kernel emits day ``D``'s row
+  directly on ``D+1 00:00`` (matching the daily ``86400 s`` text file).
 - The values keep full double (float64) precision, where text files carry four
-  decimal places. Prefer Parquet for streamed runs whose output will be read
+  decimal places (water-rate columns are written in exponent notation with ten
+  decimal places). Prefer Parquet for streamed runs whose output will be read
   back for analysis.
 
 The output returned to Python holds no rows: read the written files back, for
@@ -181,7 +204,8 @@ Limitations:
   group included, because the model computes all groups for the chunk before
   the unsaved ones are dropped. A run no longer than one chunk therefore gains
   nothing and can peak slightly higher than a run saved whole; the gain grows
-  with run length and grid count. A ten-year run of eight grids at a 5-minute
+  with run length and grid count. As an indication only (peaks depend on the
+  machine and the SuPy version), a ten-year run of eight grids at a 5-minute
   timestep saving ``SUEWS`` and ``DailyState`` hourly peaked at about 2.3 GB
   with ``stream_chunk: 30`` and 11 GB with ``stream_chunk: 366``, against
   92 GB for a run saved whole. A one-year single-grid run peaked at 1.5 GB with
@@ -191,8 +215,8 @@ Limitations:
   whole as Parquet (224 s and 191 s against 587 s); with one grid, at 1.0 GB
   and 2.1 GB against 15 GB.
 - The output exists only on disk. Values read back from the text files carry
-  the saved text precision, four decimal places, not the full double precision
-  a run kept in memory holds; Parquet keeps it.
+  the saved text precision, not the full double precision a run kept in memory
+  holds; Parquet keeps it.
 - Groups not listed in ``groups`` are not kept at all; to analyse another group,
   list it in ``groups`` before the run.
 
@@ -201,10 +225,11 @@ Run Provenance
 --------------
 
 provenance.json
-^^^^^^^^^^^^^^^
+~~~~~~~~~~~~~~~
 
-Every save (``suews run <config.yml>`` or ``SUEWSSimulation.save()``) writes a
-small ``provenance.json`` next to the output files. It records what a saved
+A save through ``suews run <config.yml>`` or
+:meth:`~supy.SUEWSSimulation.save` writes a small ``provenance.json`` next to
+the output files (``SUEWSOutput.save`` on its own does not). It records what a saved
 run directory was produced from, so the run can be audited or compared later
 without the original session:
 
@@ -240,6 +265,8 @@ resource ``suews://runs/{run_id}/provenance`` returns its content. A
 top-level ``format_version`` (currently ``1``) identifies the layout.
 
 
+.. _output_temporal_information:
+
 Temporal Information
 --------------------
 
@@ -249,21 +276,25 @@ Temporal Information
    follows the configured forcing timestamp reference (see :ref:`met_forcing`):
    local standard time by default, or UTC when ``timestamp_reference: utc``.
    It indicates the **ending timestamp** of each period.
+   ``model.control.output.timestamp_reference`` can relabel saved output on
+   another clock (see :ref:`output_saved_timestamp_reference`).
 
    For example, for hourly data, ``2021-09-12 13:00`` indicates a record for
    the left-open, right-closed period ``(2021-09-12 12:00, 2021-09-12 13:00]``,
    covering model steps ending after 12:00 and up to and including 13:00.
 
-   ``DailyState`` follows the same end-of-period rule (day ``D`` is labelled
-   ``D+1 00:00`` at hourly and daily frequencies, matching ``SUEWS``); note
-   that the Fortran kernel still accumulates daily values across the
-   calendar-day steps ``00:00`` to ``23:55`` (at a 5-minute timestep). See
+   ``DailyState`` follows the same end-of-period rule (day ``D`` accumulates
+   over ``(D 00:00, D+1 00:00]`` and is labelled ``D+1 00:00`` at native
+   midnight-aligned, hourly, and daily frequencies, matching ``SUEWS``). See
    :ref:`timestamp_convention` and :ref:`output-dailystate` for details.
+
+.. _output_saved_timestamp_reference:
 
 Saved Timestamp Reference
 -------------------------
 
-Saved output follows the configured forcing clock by default. To relabel the
+Saved output follows the configured forcing clock by default (see
+:ref:`Temporal Information <output_temporal_information>` above). To relabel the
 saved timestamps without changing simulated values, set
 ``model.control.output.timestamp_reference``:
 

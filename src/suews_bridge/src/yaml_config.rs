@@ -60,6 +60,7 @@ use crate::building_archetype_prm::{
 use crate::config::{suews_config_default_from_fortran, SuewsConfig};
 use crate::core::NSURF;
 use crate::field_renames::{normalize_field_names, FIELD_RENAMES};
+use crate::option_codes::{is_dyohm, StebbsMethod, StorageHeatMethod};
 use crate::run_period::{parse_run_period, RunPeriod};
 use crate::sim::SiteScalars;
 use crate::stebbs_prm::{stebbs_prm_from_map, stebbs_prm_to_map};
@@ -108,6 +109,10 @@ const SURFACE_YAML_ORDER: [(&str, usize); 7] = [
 ];
 
 const VEG_SURFACE_YAML_ORDER: [(&str, usize); 3] = [("evetr", 0), ("dectr", 1), ("grass", 2)];
+
+/// Hard-invariant tolerance for the sum of the seven land-cover area fractions,
+/// matching `LAND_COVER_SUM_AUTO_FIX_TOL` in `hard_invariants.py`.
+const LAND_COVER_SUM_AUTO_FIX_TOL: f64 = 1.0e-4;
 
 const OHM_SEASONS: [&str; 4] = ["summer_dry", "summer_wet", "winter_dry", "winter_wet"];
 
@@ -423,24 +428,36 @@ fn validate_optional_mapping(root: &Value, path: &[&str], at: &str) -> Result<()
 }
 
 /// Read a finite numeric field that is required when `required` is true.
-/// When inactive (`!required`), an omitted or explicit `null` value returns
-/// `Ok(None)` so the caller keeps the inactive Fortran default, while any
-/// explicit non-null value is still validated via `require_numeric` so
-/// malformed input never passes silently (BR-02 / BR-03).
+/// When inactive (`!required`):
+/// - An omitted, `null`, `{value: null}`, or `{ref: ...}` entry returns
+///   `Ok(None)` so the caller keeps the inactive Fortran default.
+/// - A valid finite number returns `Ok(Some(v))`.
+/// - A non-finite number (`NaN`/`Inf`) still returns an error naming the
+///   canonical YAML path, preserving Python/Rust lockstep (#2363, #2426) and
+///   preventing non-finite leakage into codecs/checkpoints.
+/// - Any other non-numeric placeholder or malformed value (string, boolean,
+///   sequence, or non-RefValue mapping) returns `Ok(None)` so inactive-scheme
+///   placeholders do not fail a run when the owning physics scheme is off
+///   (#2363, BR-03).
 fn require_if_active_numeric(
     root: &Value,
     path: &[&str],
     at: &str,
     required: bool,
 ) -> Result<Option<f64>, String> {
-    if required
-        || get_path(root, path)
-            .and_then(given_value)
-            .is_some_and(|v| !v.is_null())
-    {
-        require_numeric(root, path, at).map(Some)
-    } else {
-        Ok(None)
+    if required {
+        return require_numeric(root, path, at).map(Some);
+    }
+    match get_path(root, path).and_then(given_value) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v.is_finite() => Ok(Some(v)),
+            _ => Err(format!(
+                "`{}` is non-finite; it must be a finite number",
+                yaml_path_display(at, path)
+            )),
+        },
+        Some(_) => Ok(None),
     }
 }
 
@@ -781,35 +798,28 @@ fn apply_day_profile_overrides(
             ));
         };
 
-        let mut seen_steps = vec![false; n_steps];
+        let path_display = format!("{profile_name}.{day_key}");
+        let mut seen_steps: Vec<Option<String>> = vec![None; n_steps];
         for (step_key, step_value) in day_map {
-            let Value::String(step_label) = step_key else {
+            let step_1based =
+                parse_ten_minute_profile_key(step_key, &path_display, n_steps)?;
+            let idx = step_1based - 1;
+            let raw_label = format_yaml_key(step_key);
+            if let Some(prev_label) = &seen_steps[idx] {
                 return Err(format!(
-                    "{profile_name}.{day_key} has a non-string step key; only `1`-`{n_steps}` are valid."
-                ));
-            };
-
-            let Ok(step_1based) = step_label.parse::<usize>() else {
-                return Err(format!(
-                    "{profile_name}.{day_key} has invalid step `{step_label}`; only `1`-`{n_steps}` are valid."
-                ));
-            };
-
-            if step_1based == 0 || step_1based > n_steps {
-                return Err(format!(
-                    "{profile_name}.{day_key} has invalid step `{step_label}`; only `1`-`{n_steps}` are valid."
+                    "{path_display} has duplicate step `{step_1based}` (colliding keys {prev_label} and {raw_label})."
                 ));
             }
 
             let Some(v) = read_numeric_value(step_value) else {
                 return Err(format!(
-                    "{profile_name}.{day_key}.{step_label} must be numeric."
+                    "{path_display}.{step_1based} must be numeric."
                 ));
             };
 
-            seen_steps[step_1based - 1] = true;
+            seen_steps[idx] = Some(raw_label);
             mapped.insert(
-                format!("{field_prefix}.{:03}.{}", step_1based - 1, day_type),
+                format!("{field_prefix}.{:03}.{}", idx, day_type),
                 v,
             );
         }
@@ -817,12 +827,12 @@ fn apply_day_profile_overrides(
         let missing_steps: Vec<String> = seen_steps
             .iter()
             .enumerate()
-            .filter_map(|(idx, seen)| (!seen).then_some((idx + 1).to_string()))
+            .filter_map(|(idx, seen)| seen.is_none().then_some((idx + 1).to_string()))
             .collect();
 
         if !missing_steps.is_empty() {
             return Err(format!(
-                "{profile_name}.{day_key} is missing {} entries: {}. Must define all {n_steps} ten-minute slices.",
+                "{path_display} is missing {} entries: {}. Must define all {n_steps} ten-minute slices.",
                 missing_steps.len(),
                 missing_steps.join(", ")
             ));
@@ -838,6 +848,65 @@ fn format_yaml_key(key: &Value) -> String {
         Value::Number(n) => format!("`{n}`"),
         Value::Bool(b) => format!("`{b}`"),
         other => yaml_kind(other).to_string(),
+    }
+}
+
+/// Parse a single 10-minute (or general `1..=n_steps`) profile key.
+///
+/// Accepts canonical `"1"`..`"{n_steps}"`, unsigned integers `1..=n_steps`
+/// (excluding floats, negative integers, and booleans), and zero-padded ASCII
+/// digit strings (`"01"`, `"001"`, `"0144"`). Rejects signed strings (`"+1"`,
+/// `"-1"`), whitespace, decimals, underscores, non-ASCII digits, booleans,
+/// and out-of-range steps (`"0"`, `"00"`, `"{n_steps+1}"`).
+fn parse_ten_minute_profile_key(
+    key: &Value,
+    path_display: &str,
+    n_steps: usize,
+) -> Result<usize, String> {
+    match key {
+        Value::String(raw) => {
+            if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(format!(
+                    "{path_display} has invalid step `{raw}`; expected ASCII digits `1`-`{n_steps}` \
+                     (optional leading zeros allowed; no signs, whitespace, decimals, underscores, \
+                     or non-ASCII digits)."
+                ));
+            }
+            let stripped = raw.trim_start_matches('0');
+            if stripped.is_empty() {
+                return Err(format!(
+                    "{path_display} has invalid step `{raw}`; only `1`-`{n_steps}` are valid."
+                ));
+            }
+            match stripped
+                .parse::<usize>()
+                .ok()
+                .filter(|&step| (1..=n_steps).contains(&step))
+            {
+                Some(step) => Ok(step),
+                None => Err(format!(
+                    "{path_display} has invalid step `{raw}`; only `1`-`{n_steps}` are valid."
+                )),
+            }
+        }
+        Value::Number(num) => {
+            let Some(step_u64) = num.as_u64() else {
+                return Err(format!(
+                    "{path_display} has invalid step `{num}`; expected integer `1`-`{n_steps}` \
+                     (no floats or negative numbers)."
+                ));
+            };
+            if !(1..=n_steps as u64).contains(&step_u64) {
+                return Err(format!(
+                    "{path_display} has invalid step `{step_u64}`; only `1`-`{n_steps}` are valid."
+                ));
+            }
+            Ok(step_u64 as usize)
+        }
+        other => Err(format!(
+            "{path_display} has invalid step ({}); expected ASCII digits `1`-`{n_steps}` or integer `1`-`{n_steps}`.",
+            yaml_kind(other)
+        )),
     }
 }
 
@@ -904,6 +973,7 @@ fn apply_hourly_day_profile(
     day_value: &Value,
     path_display: &str,
     required: bool,
+    bounds: Option<(f64, f64)>,
 ) -> Result<(), String> {
     if matches!(day_value, Value::Null) {
         if required {
@@ -937,6 +1007,13 @@ fn apply_hourly_day_profile(
         match given_value(raw_val) {
             Some(Value::Number(n)) => match n.as_f64() {
                 Some(v) if v.is_finite() => {
+                    if let Some((min_val, max_val)) = bounds {
+                        if !(min_val..=max_val).contains(&v) {
+                            return Err(format!(
+                                "`{path_display}.{hour}` is {v}; must be in [{min_val:.1}, {max_val:.1}] (1.0 = night, 2.0 = day)."
+                            ));
+                        }
+                    }
                     parsed_values[idx] = Some(v);
                 }
                 _ => {
@@ -991,6 +1068,26 @@ fn apply_hourly_profile_overrides(
     holiday: &mut [f64; 24],
     required: bool,
 ) -> Result<(), String> {
+    apply_hourly_profile_overrides_with_bounds(
+        site_root,
+        profile_path,
+        site_at,
+        working,
+        holiday,
+        required,
+        None,
+    )
+}
+
+fn apply_hourly_profile_overrides_with_bounds(
+    site_root: &Value,
+    profile_path: &[&str],
+    site_at: &str,
+    working: &mut [f64; 24],
+    holiday: &mut [f64; 24],
+    required: bool,
+    bounds: Option<(f64, f64)>,
+) -> Result<(), String> {
     let profile_display = yaml_path_display(site_at, profile_path);
     let Some(profile_root) = get_path(site_root, profile_path) else {
         if required {
@@ -1030,6 +1127,7 @@ fn apply_hourly_profile_overrides(
                 wd,
                 &format!("{profile_display}.working_day"),
                 required,
+                bounds,
             )?;
         }
         None if required => {
@@ -1046,6 +1144,7 @@ fn apply_hourly_profile_overrides(
                 hol,
                 &format!("{profile_display}.holiday"),
                 required,
+                bounds,
             )?;
         }
         None if required => {
@@ -1233,8 +1332,10 @@ fn set_ohm_coef_for_season(target: &mut crate::ohm_coef_lc::OhmCoefLc, season: &
 ///   7 surfaces under `StorageHeatMethod` in `{1, 3, 8}` (`6` and `7` overwrite
 ///   `OHM_coef(1..7, :, :)` with DyOHM/zero values before calling `OHM_coef_cal`,
 ///   and `0` / `5` never call `OHM`).
-/// - Explicit non-null values are still validated when inactive so malformed
-///   input never passes silently (#2002).
+/// - When inactive, non-numeric scalar placeholders are ignored (leaving
+///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
+///   malformed structural parent mappings (`ohm_coef`, season blocks) still
+///   fail cleanly.
 fn apply_ohm_overrides(
     ohm: &mut crate::ohm_prm::OhmPrm,
     lc_root: &Value,
@@ -1243,12 +1344,22 @@ fn apply_ohm_overrides(
     storage_heat_method: i32,
     soil_store_capacity: f64,
 ) -> Result<(), String> {
-    let anohm_required = storage_heat_method == 3;
-    let ohm_thresh_required = matches!(storage_heat_method, 1 | 3 | 6 | 7 | 8);
+    let anohm_required = storage_heat_method == StorageHeatMethod::Anohm.as_i32();
+    let ohm_thresh_required = matches!(
+        StorageHeatMethod::try_from(storage_heat_method),
+        Ok(StorageHeatMethod::Ohm
+            | StorageHeatMethod::Anohm
+            | StorageHeatMethod::Dyohm
+            | StorageHeatMethod::Stebbs
+            | StorageHeatMethod::DyohmBuilding)
+    );
     let wet_dry_thresh_required = ohm_thresh_required
         && matches!(surface_name, "evetr" | "dectr" | "grass" | "bsoil")
         && soil_store_capacity > 0.0;
-    let static_coef_required = matches!(storage_heat_method, 1 | 3 | 8);
+    let static_coef_required = matches!(
+        StorageHeatMethod::try_from(storage_heat_method),
+        Ok(StorageHeatMethod::Ohm | StorageHeatMethod::Anohm | StorageHeatMethod::DyohmBuilding)
+    );
 
     if let Some(v) = require_anohm_field(lc_root, "ch_anohm", "chanohm", at, anohm_required)? {
         ohm.chanohm = v;
@@ -1297,9 +1408,9 @@ fn apply_ohm_overrides(
 /// `OHM_coef(nsurf + 1, 3, 1:3)` (`winter_wet` `a1`/`a2`/`a3`) when
 /// `SnowUse == 1`. Those three active coefficients must therefore be finite
 /// numbers whenever `snow_ohm_is_read(snow_use, storage_heat_method)` holds
-/// (BR-02). Unused snow OHM keys may be absent or null (BR-03), while any
-/// explicitly supplied non-null value is still validated strictly as a finite
-/// number so malformed or non-finite inputs are never silently dropped.
+/// (BR-02). Unused snow OHM keys may be absent, null, or carry non-numeric
+/// placeholders (BR-03, #2363), while non-finite IEEE inputs (`NaN`/`Inf`)
+/// and malformed structural parent mappings still fail cleanly.
 fn apply_snow_ohm_overrides(
     ohm: &mut crate::ohm_prm::OhmPrm,
     site_root: &Value,
@@ -1656,11 +1767,15 @@ fn apply_waterdist_overrides(
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
 /// `suews_phys_dailystate.f95::update_Veg`:
-/// - `update_gddlai` loops over all three vegetation slots (`1..NVegSurf`)
-///   regardless of `sfr` and runs degree-day accumulation even when
-///   `laimethod == 0`, so `base_temperature`, `gdd_full`,
-///   `base_temperature_senescence`, and `sdd_full` are required for all three
-///   vegetated surfaces.
+/// - `base_temperature`, `gdd_full`, `base_temperature_senescence` and
+///   `sdd_full` are required for all three vegetated surfaces when
+///   `laimethod != 0`. When `laimethod == 0` (observed LAI) the kernel does not
+///   read them: `update_gddlai` returns straight after `observed_lai`, and
+///   `SUEWS_cal_DailyState` copies the phenology parameters only inside
+///   `IF (LAICalcYes /= 0)`, so omission and null are accepted there and the
+///   Fortran defaults stay unread (#2363, BR-03). `gdd_full` and `sdd_full` are
+///   carried in the parameter type but read by no kernel routine; they follow
+///   the same gate so the bridge and the Python data model agree.
 /// - `update_Veg` reads `lai_min` and `lai_max` for all three vegetation slots
 ///   whenever daily LAI changes (without an `sfr` guard), and `calculate_lai`
 ///   reads both for all three slots when `laimethod != 0`, so `lai_min` and
@@ -1669,8 +1784,15 @@ fn apply_waterdist_overrides(
 ///   while explicit `lai_max == 0.0` on `sfr == 0.0` remains permitted.
 /// - `lai_power` (all four entries) and integer `lai_type` are only read inside
 ///   `calculate_lai` when `laimethod != 0`, across all three vegetated surfaces
-///   regardless of `sfr`; they may be omitted/null only when `laimethod == 0`,
-///   while explicit non-null malformed values still fail cleanly (#2002).
+///   regardless of `sfr`; when `laimethod == 0`, omission, null, and
+///   non-numeric scalar placeholders are accepted (leaving defaults; #2363),
+///   while non-finite IEEE inputs (`NaN`/`Inf`) and malformed structural
+///   parent mappings still fail cleanly.
+/// - `gdd_base` and `sdd_base` (the degree-day thresholds for the onset of
+///   leaf growth and leaf off) follow the same `laimethod != 0` gate as
+///   `lai_power` in resolved YAML (Python `config_to_engine_yaml` supplies the
+///   `0.0` default for older user YAMLs), and enforce `gdd_base >= 0.0` and
+///   `sdd_base <= 0.0` whenever provided (BR-02 / BR-03).
 fn apply_lai_overrides(
     lai: &mut crate::lai::LaiPrm,
     lc_root: &Value,
@@ -1684,10 +1806,24 @@ fn apply_lai_overrides(
     validate_optional_mapping(lc_root, &["lai"], at)?;
     validate_optional_mapping(lc_root, &["lai", "laipower"], at)?;
 
-    lai.base_temperature = require_numeric(lc_root, &["lai", "baset"], at)?;
-    lai.gdd_full = require_numeric(lc_root, &["lai", "gddfull"], at)?;
-    lai.base_temperature_senescence = require_numeric(lc_root, &["lai", "basete"], at)?;
-    lai.sdd_full = require_numeric(lc_root, &["lai", "sddfull"], at)?;
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "baset"], at, phenology_required)?
+    {
+        lai.base_temperature = v;
+    }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "gddfull"], at, phenology_required)?
+    {
+        lai.gdd_full = v;
+    }
+    if let Some(v) = require_if_active_numeric(lc_root, &["lai", "basete"], at, phenology_required)?
+    {
+        lai.base_temperature_senescence = v;
+    }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "sddfull"], at, phenology_required)?
+    {
+        lai.sdd_full = v;
+    }
     lai.lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
     let lai_max = require_numeric(lc_root, &["lai", "laimax"], at)?;
     if active && lai_max <= 0.0 {
@@ -1734,6 +1870,28 @@ fn apply_lai_overrides(
     if let Some(v) = require_if_active_i32(lc_root, &["lai", "laitype"], at, phenology_required)? {
         lai.lai_type = v;
     }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "gdd_base"], at, phenology_required)?
+    {
+        if v < 0.0 {
+            return Err(format!(
+                "`{}` must be non-negative (>= 0), got {v}",
+                yaml_path_display(at, &["lai", "gdd_base"]),
+            ));
+        }
+        lai.gdd_base = v;
+    }
+    if let Some(v) =
+        require_if_active_numeric(lc_root, &["lai", "sdd_base"], at, phenology_required)?
+    {
+        if v > 0.0 {
+            return Err(format!(
+                "`{}` must be non-positive (<= 0), got {v}",
+                yaml_path_display(at, &["lai", "sdd_base"]),
+            ));
+        }
+        lai.sdd_base = v;
+    }
     Ok(())
 }
 
@@ -1758,8 +1916,9 @@ fn apply_lai_overrides(
 ///   `EmissionsMethod >= 11`, required when `veg_frac_sum > REAL(0.01)` and
 ///   `sfr > REAL(0.005)` (matching Fortran's promoted single-precision literals
 ///   `0.01` and `0.005` in `suews_phys_biogenco2.f95`).
-/// - Explicit non-null values are still validated when inactive so malformed
-///   input never passes silently (#2002).
+/// - When inactive, non-numeric scalar placeholders are ignored (leaving
+///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) still fail
+///   cleanly.
 fn apply_bioco2_overrides(
     bioco2: &mut crate::bioco2::BioCo2Prm,
     lc_root: &Value,
@@ -1966,7 +2125,7 @@ fn vegetation_layers_are_read(spartacus_on: bool) -> bool {
 /// surfaces and of the nlayer roofs and walls (copied to its output arrays in
 /// both of its branches), and the surface inner boundary temperatures.
 pub(crate) fn ehc_is_on(storage_heat_method: i32) -> bool {
-    storage_heat_method == 5
+    storage_heat_method == StorageHeatMethod::Ehc.as_i32()
 }
 
 /// Whether EHC resolves the roof and wall facets: storage heat method 5 with
@@ -1985,7 +2144,15 @@ fn facet_layers_are_read(storage_heat_method: i32, spartacus_on: bool) -> bool {
 /// (AnOHM) spin-up, and `OHM` (`suews_phys_ohm.f95`) evaluates snow storage
 /// heat `deltaQi` from `OHM_coef(nsurf + 1, 3, 1:3)` when `SnowUse == 1`.
 fn snow_ohm_is_read(snow_use: i32, storage_heat_method: i32) -> bool {
-    snow_use == 1 && matches!(storage_heat_method, 1 | 3 | 6 | 7 | 8)
+    snow_use == 1
+        && matches!(
+            StorageHeatMethod::try_from(storage_heat_method),
+            Ok(StorageHeatMethod::Ohm
+                | StorageHeatMethod::Anohm
+                | StorageHeatMethod::Dyohm
+                | StorageHeatMethod::Stebbs
+                | StorageHeatMethod::DyohmBuilding)
+        )
 }
 
 /// Read `properties.vertical_layers`. Where the kernel reads the building
@@ -2262,20 +2429,41 @@ fn read_lumps(site_root: &Value) -> Result<crate::lumps::LumpsPrm, String> {
 }
 
 /// Integer counterpart of `require_if_active_numeric`.
+///
+/// When `required` is true, enforces an exact `i32` via `require_i32`.
+/// When inactive (`!required`):
+/// - Omitted, `null`, `{value: null}`, or `{ref: ...}` returns `Ok(None)`.
+/// - An exact finite `i32` returns `Ok(Some(v))`.
+/// - A non-finite number (`NaN`/`Inf`) still returns an error naming the
+///   canonical YAML path.
+/// - Any other placeholder or malformed value (string, boolean, sequence,
+///   mapping, fractional float, or out-of-range finite number) returns
+///   `Ok(None)` so inactive-scheme placeholders do not fail a run (#2363).
 fn require_if_active_i32(
     root: &Value,
     path: &[&str],
     at: &str,
     required: bool,
 ) -> Result<Option<i32>, String> {
-    if required
-        || get_path(root, path)
-            .and_then(given_value)
-            .is_some_and(|v| !v.is_null())
-    {
-        require_i32(root, path, at).map(Some)
-    } else {
-        Ok(None)
+    if required {
+        return require_i32(root, path, at).map(Some);
+    }
+    match get_path(root, path).and_then(given_value) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(n)) => match n.as_f64() {
+            Some(v) if v.is_finite() => {
+                if v.fract() == 0.0 && v >= i32::MIN as f64 && v <= i32::MAX as f64 {
+                    Ok(Some(v as i32))
+                } else {
+                    Ok(None)
+                }
+            }
+            _ => Err(format!(
+                "`{}` is non-finite; it must be a finite number",
+                yaml_path_display(at, path)
+            )),
+        },
+        Some(_) => Ok(None),
     }
 }
 
@@ -2301,8 +2489,9 @@ fn require_if_active_i32(
 ///   required when `paved.sfr > 0` and `bldgs.sfr > 0` respectively
 ///   (`suews_phys_snow.f95::snow_removal`), and `snowpack_limit` is required on
 ///   active non-water surfaces (`sfr > 0`, skipping `water`).
-/// - Explicit non-null values and parent mappings are still validated when
-///   inactive so malformed input never passes silently (#2002).
+/// - When inactive, non-numeric scalar placeholders are ignored (leaving
+///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
+///   malformed structural parent mappings still fail cleanly.
 fn apply_snow_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -2601,17 +2790,39 @@ fn apply_irrigation_overrides(
     )? {
         site.irrigation.faut = v;
     }
-    if let Some(v) = require_optional_doy_i32(
-        site_root,
-        &["properties", "irrigation", "ie_start"],
-        &site_at,
-    )? {
-        site.irrigation.ie_start = v;
-    }
-    if let Some(v) =
-        require_optional_doy_i32(site_root, &["properties", "irrigation", "ie_end"], &site_at)?
-    {
-        site.irrigation.ie_end = v;
+    if modelled_irrigation_active {
+        let ie_start = require_optional_doy_i32(
+            site_root,
+            &["properties", "irrigation", "ie_start"],
+            &site_at,
+        )?;
+        let ie_end =
+            require_optional_doy_i32(site_root, &["properties", "irrigation", "ie_end"], &site_at)?;
+        match (ie_start, ie_end) {
+            (Some(start), Some(end)) => {
+                site.irrigation.ie_start = start;
+                site.irrigation.ie_end = end;
+            }
+            (None, None) => {
+                site.irrigation.ie_start = 0;
+                site.irrigation.ie_end = 0;
+            }
+            (Some(_), None) => {
+                let shown = yaml_path_display(&site_at, &["properties", "irrigation", "ie_end"]);
+                return Err(format!(
+                    "`{shown}` must be set when `ie_start` is set and modelled irrigation is active (set both or omit both)"
+                ));
+            }
+            (None, Some(_)) => {
+                let shown = yaml_path_display(&site_at, &["properties", "irrigation", "ie_start"]);
+                return Err(format!(
+                    "`{shown}` must be set when `ie_end` is set and modelled irrigation is active (set both or omit both)"
+                ));
+            }
+        }
+    } else {
+        site.irrigation.ie_start = 0;
+        site.irrigation.ie_end = 0;
     }
     if let Some(v) = require_if_active_numeric(
         site_root,
@@ -2678,8 +2889,10 @@ fn apply_irrigation_overrides(
 /// Surface area fractions (`sfr`) are copied from the already-validated
 /// `sfr_surf` slice ("one read, one source"). Every other scalar is required
 /// whenever the selected physics options and surface fractions make the
-/// Fortran kernel consume it, and otherwise permits omission/null while
-/// rejecting malformed or non-finite values with the canonical YAML path:
+/// Fortran kernel consume it, and otherwise permits omission, null, or
+/// non-numeric scalar placeholders (#2363) while rejecting non-finite IEEE
+/// inputs (`NaN`/`Inf`) and malformed parent mappings with the canonical YAML
+/// path:
 /// - `emis`: active across all 7 surfaces when `net_radiation_method > 0`
 ///   (`NARP`), `snow_use != 0` (`NARP` snow branch), or `storage_heat_method == 3`
 ///   (`AnOHM`); `paved.emis` and `bldgs.emis` are also read by `BEERS_cal_main`
@@ -2714,8 +2927,9 @@ fn apply_land_cover_overrides(
     sfr_surf: &[f64; NSURF],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
-    let emis_all =
-        config.net_radiation_method > 0 || config.snow_use != 0 || config.storage_heat_method == 3;
+    let emis_all = config.net_radiation_method > 0
+        || config.snow_use != 0
+        || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32();
     let bldg_sfr = sfr_surf[1];
     let evetr_sfr = sfr_surf[2];
     let dectr_sfr = sfr_surf[3];
@@ -3130,15 +3344,19 @@ fn apply_conductance_overrides(
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
 ///     `{2, 5}`); `ah_min`/`ah_slope_heating` for L11 and L11_UPDATED (`sub` in
 ///     `{1, 3, 4, 6}`); `ah_slope_cooling` for L11_UPDATED (`sub` in `{3, 6}`).
-///   - `AnthropogenicEmissions` (`suews_phys_anthro.f95`) unconditionally
-///     computes metabolism (`MinQFMetab`, `MaxQFMetab`, `MinFCMetab`,
-///     `MaxFCMetab`), building CO2 (`EF_umolCO2perJ`, `FrFossilFuel_Heat`,
-///     `FrFossilFuel_NonHeat`), and vehicle CO2 (`EnEF_v_Jkm` — including
-///     dividing `QF_traff / EnEF_v_Jkm` on `sub` in `1..=3` — and `FcEF_v_kgkm`)
-///     for every `EmissionsMethod != 0` before the driver zeroes `Fc_*` for
-///     `1..=6`, and `QF_metab` also feeds the `ErrorHint(69)` check on
-///     `sub` in `1..=3`. All nine `co2.*` parameters are therefore required
-///     whenever `EmissionsMethod != 0`.
+///   - Metabolic heat (`MinQFMetab`, `MaxQFMetab`) is read for every
+///     `EmissionsMethod != 0`: `QF_metab` enters `QF_build` (and the EHC
+///     `qf_build` diagnostic) and the `ErrorHint(69)` check on `sub` in
+///     `1..=3`, and the QF sum on `sub` in `4..=6`. Both stay required.
+///   - The CO2-only parameters (`EF_umolCO2perJ`, `FrFossilFuel_Heat`,
+///     `FrFossilFuel_NonHeat`, `MinFCMetab`, `MaxFCMetab`, `FcEF_v_kgkm`) are
+///     copied into the kernel by `SUEWS_cal_AnthropogenicEmission` only under
+///     `calc_co2` (`EmissionsMethod >= 11`) and used in
+///     `AnthropogenicEmissions` only inside `IF (calc_co2)`, so they are
+///     required for `EmissionsMethod >= 11` and may be omitted or null below
+///     it (#2363, BR-03).
+///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
+///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
 ///   - Hourly profiles: `AnthropogenicEmissions` unconditionally reads all four
 ///     24-hour profiles (`heat.ahprof_24hr`, `heat.popprof_24hr`,
 ///     `co2.profile_traffic_24hr`, `co2.profile_human_activity_24hr`) whenever
@@ -3147,8 +3365,9 @@ fn apply_conductance_overrides(
 ///   - Detailed methods (`sub` in `{4, 5, 6}`): additionally require
 ///     `co2.traffic_rate` and `co2.type_traffic_rate` (unused on `sub` in
 ///     `{1, 2, 3}`).
-/// - Explicit non-null values and parent mappings are still validated when
-///   inactive so malformed input never passes silently (#2002).
+/// - When inactive, non-numeric scalar placeholders are ignored (leaving
+///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
+///   malformed structural parent mappings still fail cleanly.
 fn apply_anthro_emis_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
@@ -3166,6 +3385,9 @@ fn apply_anthro_emis_overrides(
     let l11_or_updated = anthro_on && matches!(sub, 1 | 3 | 4 | 6);
     let l11_updated = anthro_on && matches!(sub, 3 | 6);
     let detailed_method = anthro_on && matches!(sub, 4..=6);
+    // Mirrors `calc_co2` and `use_detailed_qf` in `AnthropogenicEmissions`.
+    let co2_on = emissions_method >= 11;
+    let enef_on = detailed_method || co2_on;
 
     // --- top-level DLS pair ---
     let startdls = require_optional_doy_i32(site_root, &[base[0], base[1], "startdls"], &site_at)?;
@@ -3309,13 +3531,14 @@ fn apply_anthro_emis_overrides(
         &mut h.ahprof_24hr_holiday,
         anthro_on,
     )?;
-    apply_hourly_profile_overrides(
+    apply_hourly_profile_overrides_with_bounds(
         site_root,
         &[base[0], base[1], "heat", "popprof_24hr"],
         &site_at,
         &mut h.popprof_24hr_working,
         &mut h.popprof_24hr_holiday,
         anthro_on,
+        Some((1.0, 2.0)),
     )?;
 
     // --- co2 sub-section ---
@@ -3324,7 +3547,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "ef_umolco2perj"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.ef_umolco2perj = v;
     }
@@ -3332,14 +3555,14 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "enef_v_jkm"],
         &site_at,
-        anthro_on,
+        enef_on,
     )? {
         e.enef_v_jkm = v;
     }
     {
         let mut wd = e.fcef_v_kgkm[0];
         let mut hol = e.fcef_v_kgkm[1];
-        read_day_profile("co2", "fcef_v_kgkm", anthro_on, &mut wd, &mut hol)?;
+        read_day_profile("co2", "fcef_v_kgkm", co2_on, &mut wd, &mut hol)?;
         e.fcef_v_kgkm[0] = wd;
         e.fcef_v_kgkm[1] = hol;
     }
@@ -3347,7 +3570,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "frfossilfuel_heat"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.frfossilfuel_heat = v;
     }
@@ -3355,7 +3578,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "frfossilfuel_nonheat"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.frfossilfuel_nonheat = v;
     }
@@ -3363,7 +3586,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "maxfcmetab"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.maxfcmetab = v;
     }
@@ -3379,7 +3602,7 @@ fn apply_anthro_emis_overrides(
         site_root,
         &[base[0], base[1], "co2", "minfcmetab"],
         &site_at,
-        anthro_on,
+        co2_on,
     )? {
         e.minfcmetab = v;
     }
@@ -3415,13 +3638,14 @@ fn apply_anthro_emis_overrides(
         &mut e.traffprof_24hr_holiday,
         anthro_on,
     )?;
-    apply_hourly_profile_overrides(
+    apply_hourly_profile_overrides_with_bounds(
         site_root,
         &[base[0], base[1], "co2", "humactivity_24hr"],
         &site_at,
         &mut e.humactivity_24hr_working,
         &mut e.humactivity_24hr_holiday,
         anthro_on,
+        Some((1.0, 2.0)),
     )?;
     Ok(())
 }
@@ -3467,27 +3691,40 @@ fn apply_config_overrides(
     config.storage_heat_method = require_i32(root, &["model", "physics", "storageheatmethod"], "")?;
     config.diagnose = require_i32(root, &["model", "control", "diagnose"], "")?;
     config.snow_use = require_i32(root, &["model", "physics", "snowuse"], "")?;
-    config.ohm_inc_qf = require_i32(root, &["model", "physics", "ohmincqf"], "")?;
+    // `OHMIncQF` is consumed by OHM/AnOHM/DyOHM (`StorageHeatMethod` 1, 3, 6, 7, 8),
+    // and never read when `StorageHeatMethod` is Observed (0) or EHC (5) (#2363).
+    let ohm_inc_qf_active = !matches!(
+        StorageHeatMethod::try_from(config.storage_heat_method),
+        Ok(StorageHeatMethod::Observed | StorageHeatMethod::Ehc)
+    );
+    if let Some(v) = require_if_active_i32(
+        root,
+        &["model", "physics", "ohmincqf"],
+        "",
+        ohm_inc_qf_active,
+    )? {
+        config.ohm_inc_qf = v;
+    }
     config.evap_method = require_i32(root, &["model", "physics", "evapmethod"], "")?;
     config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
     config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
-    if config.stebbs_method != 0 {
-        config.rc_method = require_i32(root, &["model", "physics", "rcmethod"], "")
-            .map_err(&map_stebbs_err)?;
-        config.setpoint_method = require_i32(root, &["model", "physics", "setpointmethod"], "")
-            .map_err(&map_stebbs_err)?;
-    } else {
-        if let Some(v) = parse_optional_i32(root, &["model", "physics", "rcmethod"], "")
+    let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
+    if let Some(v) =
+        require_if_active_i32(root, &["model", "physics", "rcmethod"], "", stebbs_active)
             .map_err(&map_stebbs_err)?
-        {
-            config.rc_method = v;
-        }
-        if let Some(v) = parse_optional_i32(root, &["model", "physics", "setpointmethod"], "")
-            .map_err(&map_stebbs_err)?
-        {
-            config.setpoint_method = v;
-        }
+    {
+        config.rc_method = v;
+    }
+    if let Some(v) = require_if_active_i32(
+        root,
+        &["model", "physics", "setpointmethod"],
+        "",
+        stebbs_active,
+    )
+    .map_err(&map_stebbs_err)?
+    {
+        config.setpoint_method = v;
     }
     config.flag_test = require_i32(root, &["model", "control", "flag_test"], "")? != 0;
     config.diag_qs = require_i32(root, &["model", "control", "diag_qs"], "")?;
@@ -3663,19 +3900,21 @@ fn apply_ehc_overrides(
         // Populate k_surf, cp_surf, dz_surf from each surface type's thermal_layers.
         // Row-major layout: element [surf_idx * ndepth + depth_idx].
         for &(surface_name, surface_idx) in &SURFACE_YAML_ORDER {
-            let surface_depth = match storage_heat_method {
-                5 => ndepth,
-                7 if surface_name == "bldgs" => 0,
-                8 if surface_name != "bldgs" => 0,
+            let surface_depth = match StorageHeatMethod::try_from(storage_heat_method) {
+                Ok(StorageHeatMethod::Ehc) => ndepth,
+                Ok(StorageHeatMethod::Stebbs) if surface_name == "bldgs" => 0,
+                Ok(StorageHeatMethod::DyohmBuilding) if surface_name != "bldgs" => 0,
                 _ => 1,
             };
             // The diagnostic DyOHM temperature update reads k and cp outside
             // methods 5-8 when thermal_layers are supplied, but OHM/AnOHM/LUMPS
             // configurations do not require thermal_layers to be present; dz is
             // only used by the thermal storage schemes (methods 5-8).
-            let require_surface_thermal =
-                (5..=8).contains(&storage_heat_method) && surface_depth > 0;
-            let thickness_depth = if (5..=8).contains(&storage_heat_method) {
+            let require_surface_thermal = (ehc_is_on(storage_heat_method)
+                || is_dyohm(storage_heat_method))
+                && surface_depth > 0;
+            let thickness_depth = if ehc_is_on(storage_heat_method) || is_dyohm(storage_heat_method)
+            {
                 surface_depth
             } else {
                 0
@@ -4018,10 +4257,22 @@ fn apply_ehc_overrides(
     Ok(())
 }
 
+/// Apply `properties.building_archetype` parameter and 10-minute profile
+/// overrides to `site.building_archtype` when STEBBS is active
+/// (`STEBBSmethod != 0`).
+///
+/// When STEBBS is inactive (`!stebbs_active`), the Fortran kernel does not
+/// invoke `stebbsonlinecouple` or `gen_building`, so inactive archetype
+/// overrides are skipped without rejecting missing, null, partial, or
+/// placeholder entries (#2363, BR-03).
 fn apply_building_archetype_overrides(
     site: &mut SuewsSite,
     site_root: &Value,
+    stebbs_active: bool,
 ) -> Result<(), String> {
+    if !stebbs_active {
+        return Ok(());
+    }
     let Some(archetype_root) = get_path(site_root, &["properties", "building_archetype"]) else {
         return Ok(());
     };
@@ -4083,7 +4334,22 @@ fn apply_building_archetype_overrides(
     Ok(())
 }
 
-fn apply_stebbs_overrides(site: &mut SuewsSite, site_root: &Value) -> Result<(), String> {
+/// Apply `properties.stebbs` parameter and 10-minute profile overrides to
+/// `site.stebbs` (and `lighting_power_density` / `appliance_profile` onto
+/// `site.building_archtype`) when STEBBS is active (`STEBBSmethod != 0`).
+///
+/// When STEBBS is inactive (`!stebbs_active`), the Fortran kernel does not
+/// invoke `stebbsonlinecouple` or `gen_building`, so inactive STEBBS
+/// parameter overrides are skipped without rejecting missing, null, partial,
+/// or placeholder entries (#2363, BR-03).
+fn apply_stebbs_overrides(
+    site: &mut SuewsSite,
+    site_root: &Value,
+    stebbs_active: bool,
+) -> Result<(), String> {
+    if !stebbs_active {
+        return Ok(());
+    }
     let Some(stebbs_root) = get_path(site_root, &["properties", "stebbs"]) else {
         return Ok(());
     };
@@ -4202,9 +4468,10 @@ fn apply_site_overrides(
         spartacus_on,
         use_sw_direct_albedo,
     )?;
+    let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
     apply_anthro_emis_overrides(site, site_root, config.emissions_method)?;
-    apply_building_archetype_overrides(site, site_root)?;
-    apply_stebbs_overrides(site, site_root)?;
+    apply_building_archetype_overrides(site, site_root, stebbs_active)?;
+    apply_stebbs_overrides(site, site_root, stebbs_active)?;
     apply_ehc_overrides(
         site,
         site_root,
@@ -4221,19 +4488,35 @@ fn apply_site_overrides(
 //
 // Active-consumer gating (matches Fortran `StoreDrainPrm(6, nsurf)` reads):
 // - `[0]` (`store_min`) and `[4]` (`store_max`): unread in Fortran; optional
-//   when absent/null, validated as finite numbers when present. `store_min`
-//   retains the legacy fallback to `state_limit` when still `0.0`.
-// - `[1]` (`drain_eq`): integer selector when given on an active non-water
-//   surface (`require_i32`); optional finite number otherwise.
-// - `[2]` (`drain_coef_1`) and `[3]` (`drain_coef_2`): required on active
-//   non-water surfaces using drainage equations 1, 2 or 3; optional finite
-//   numbers otherwise (preserving ignored inputs and explicit zero).
-// - `[5]` (`store_cap`): required whenever Fortran reads `StoreDrainPrm(6, is)`
-//   on a contributing surface — `drainage` (`active && drain_eq == 1`),
-//   Rutter evaporation (`sfr > 0 && evap_method == 1`), AnOHM
-//   (`sfr > 0 && storage_heat_method == 3`), or EHC building soil-store
-//   scaling (`bldgs` with `sfr > 0 && storage_heat_method == 5 &&
-//   net_radiation_method > 1000`); optional finite number otherwise.
+//   when absent/null/non-numeric placeholder (#2363), validated as finite
+//   numbers when numeric (rejecting NaN/Inf). `store_min` retains the legacy
+//   fallback to `state_limit` when still `0.0`.
+// - `[1]` (`drain_eq`), `[2]` (`drain_coef_1`), `[3]` (`drain_coef_2`), and
+//   `[5]` (`store_cap`): `SUEWS_cal_Water` (`suews_ctrl_driver.f95`) enters the
+//   non-water drainage loop whenever `NonWaterFraction /= 0`, where
+//   `suews_ctrl_type.f95` defines `NonWaterFraction = 1 - sfr_surf(WaterSurf)`,
+//   and guards `CALL drainage` on `sfr_surf(is) > 0.0D0` (#2441, with
+//   `drainage` in `suews_phys_waterdist.f95` deterministically initialising
+//   `drain_is = 0.0D0`). Any explicitly supplied non-null value on a non-water
+//   surface while `(1.0 - water.sfr) != 0.0` (including zero-area non-water
+//   surfaces and `water.sfr` drift within the sum tolerance, e.g. `0.99995`)
+//   is still validated conservatively (`parse_optional_i32` for `drain_eq`,
+//   `parse_optional_numeric` for coefficients and `store_cap`), while omitted
+//   or `null` leaves on zero-area surfaces remain permitted. Non-numeric
+//   placeholders on these four leaves relax only on `water` or exact
+//   `water.sfr == 1.0` (where `NaN`/`Inf` remain rejected).
+//   - `[1]` (`drain_eq`): required explicit integer selector on every active
+//     non-water surface (`sfr > 0`, `require_i32`) so placeholder-only blocks
+//     cannot silently retain selector 0.
+//   - `[2]` (`drain_coef_1`) and `[3]` (`drain_coef_2`): required on active
+//     non-water surfaces using drainage equations 1, 2 or 3.
+//   - `[5]` (`store_cap`): required whenever Fortran reads
+//     `StoreDrainPrm(6, is)` on a contributing surface — `drainage`
+//     (`active && drain_eq == 1`), Rutter evaporation
+//     (`sfr > 0 && evap_method == 1`), AnOHM
+//     (`sfr > 0 && storage_heat_method == 3`), or EHC building soil-store
+//     scaling (`bldgs` with `sfr > 0 && storage_heat_method == 5 &&
+//     net_radiation_method > 1000`).
 fn apply_drainage_overrides(
     state: &mut SuewsState,
     site_root: &Value,
@@ -4241,6 +4524,9 @@ fn apply_drainage_overrides(
     fractions: &[f64],
 ) -> Result<(), String> {
     let site_at = site_yaml_at(site_root);
+    // Match `suews_ctrl_type.f95` (`NonWaterFraction = 1 - sfr_surf(WaterSurf)`)
+    // and `suews_ctrl_driver.f95` (`IF (NonWaterFraction /= 0)`).
+    let non_water_fraction_active = (1.0 - fractions[6]) != 0.0;
     for (surface_name, surface_idx) in SURFACE_YAML_ORDER {
         let surface_at = format!("{site_at}.properties.land_cover.{surface_name}");
         let sdp_at = format!("{surface_at}.storage_drain_params");
@@ -4253,6 +4539,7 @@ fn apply_drainage_overrides(
             }
         }
         let active = surface_name != "water" && fractions[surface_idx] > 0.0;
+        let strict_non_water_drainage = surface_name != "water" && non_water_fraction_active;
         let sdp_path = ["properties", "land_cover", surface_name, "storedrainprm"];
         let drainage = get_path(site_root, &sdp_path);
         if active
@@ -4292,12 +4579,24 @@ fn apply_drainage_overrides(
             if let Some(v) = require_if_active_numeric(sdp_root, &["store_min"], &sdp_at, false)? {
                 state.phenology_state.store_drain_prm[surface_idx][0] = v;
             }
-            if active && get_path(sdp_root, &["drain_eq"]).is_some() {
-                // Python declares an integer selector. Do not let native-only
-                // fractional input evade the coefficient check and then be
-                // truncated by Fortran INT(DrainEq). Whole floats remain valid.
+            if active {
+                // Python declares an integer selector. Every active non-water
+                // surface must supply an explicit integer `drain_eq` so neither
+                // a fractional input nor a placeholder-only block (e.g.
+                // `{store_min: TBD}`) can silently retain selector 0 and bypass
+                // coefficient checks. Whole floats remain valid.
                 state.phenology_state.store_drain_prm[surface_idx][1] =
                     require_i32(sdp_root, &["drain_eq"], &sdp_at)? as f64;
+            } else if strict_non_water_drainage {
+                // While `NonWaterFraction = 1 - sfr_surf(WaterSurf) /= 0`,
+                // reject malformed supplied selectors on zero-area non-water
+                // surfaces instead of silently retaining selector 0 (omitted
+                // or `null` selectors remain allowed; `SUEWS_cal_Water` skips
+                // `sfr_surf(is) <= 0` and `drainage` initialises `drain_is = 0`
+                // per #2441).
+                if let Some(v) = parse_optional_i32(sdp_root, &["drain_eq"], &sdp_at)? {
+                    state.phenology_state.store_drain_prm[surface_idx][1] = v as f64;
+                }
             } else if let Some(v) =
                 require_if_active_numeric(sdp_root, &["drain_eq"], &sdp_at, false)?
             {
@@ -4309,7 +4608,14 @@ fn apply_drainage_overrides(
                     1.0 | 2.0 | 3.0
                 );
             for (key, slot) in [("drain_coef_1", 2), ("drain_coef_2", 3)] {
-                if let Some(v) = require_if_active_numeric(sdp_root, &[key], &sdp_at, required)? {
+                let value = if required {
+                    Some(require_numeric(sdp_root, &[key], &sdp_at)?)
+                } else if strict_non_water_drainage {
+                    parse_optional_numeric(sdp_root, &[key], &sdp_at)?
+                } else {
+                    require_if_active_numeric(sdp_root, &[key], &sdp_at, false)?
+                };
+                if let Some(v) = value {
                     state.phenology_state.store_drain_prm[surface_idx][slot] = v;
                 }
             }
@@ -4324,20 +4630,24 @@ fn apply_drainage_overrides(
         let store_cap_required = (active
             && state.phenology_state.store_drain_prm[surface_idx][1] == 1.0)
             || (fractions[surface_idx] > 0.0
-                && (config.evap_method == 1 || config.storage_heat_method == 3))
+                && (config.evap_method == 1
+                    || config.storage_heat_method == StorageHeatMethod::Anohm.as_i32()))
             || ehc_bldg_scaling;
-        if let Some(v) = require_if_active_numeric(
-            site_root,
-            &[
-                "properties",
-                "land_cover",
-                surface_name,
-                "storedrainprm",
-                "store_cap",
-            ],
-            &site_at,
-            store_cap_required,
-        )? {
+        let store_cap_path = [
+            "properties",
+            "land_cover",
+            surface_name,
+            "storedrainprm",
+            "store_cap",
+        ];
+        let store_cap = if store_cap_required {
+            Some(require_numeric(site_root, &store_cap_path, &site_at)?)
+        } else if strict_non_water_drainage {
+            parse_optional_numeric(site_root, &store_cap_path, &site_at)?
+        } else {
+            require_if_active_numeric(site_root, &store_cap_path, &site_at, false)?
+        };
+        if let Some(v) = store_cap {
             state.phenology_state.store_drain_prm[surface_idx][5] = v;
         }
         // Fallback: use statelimit for store_min if not yet populated
@@ -4911,6 +5221,12 @@ fn apply_site_scalar_overrides(
         require_mapping(site_root, &["properties", "land_cover", surface_name], &at)?;
         site_scalars.sfr_surf[idx] = require_surface_sfr(site_root, surface_name, &at)?;
     }
+    let sfr_total: f64 = site_scalars.sfr_surf.iter().sum();
+    if !sfr_total.is_finite() || (sfr_total - 1.0).abs() > LAND_COVER_SUM_AUTO_FIX_TOL {
+        return Err(format!(
+            "`{at}.properties.land_cover.*.sfr` sum to {sfr_total:.6}, which differs from 1.0 by more than {LAND_COVER_SUM_AUTO_FIX_TOL:.1e}; adjust surface fractions to sum to 1.0"
+        ));
+    }
 
     let non_water_active = site_scalars.sfr_surf[..6].iter().any(|&s| s > 0.0);
     let bldg_sfr = site_scalars.sfr_surf[1];
@@ -4965,9 +5281,10 @@ fn apply_site_scalar_overrides(
 
     // `narp_trans_site` is only read in `suews_phys_narp.f95` under
     // `ldown_option == 4 || 5`, which `RadMethod` does not currently emit.
-    // Validate finiteness when supplied and forward verbatim.
+    // Permit omission/null while preserving the BR-02 malformed-input witness
+    // (`test_engine_landcover_sitescalars_guards.py`, `br02_guard_matrix.rs`).
     if let Some(v) =
-        require_if_active_numeric(site_root, &["properties", "narp_trans_site"], &at, false)?
+        parse_optional_numeric(site_root, &["properties", "narp_trans_site"], &at)?
     {
         site_scalars.narp_trans_site = v;
     }
@@ -5045,7 +5362,10 @@ fn apply_site_scalar_overrides(
 
     // `lambda_c` is consumed only by building DyOHM (`StorageHeatMethod` 6 or 8);
     // non-building surfaces use the constant `lambda_c1 = 1.0`.
-    let lambda_c_active = matches!(config.storage_heat_method, 6 | 8);
+    let lambda_c_active = matches!(
+        StorageHeatMethod::try_from(config.storage_heat_method),
+        Ok(StorageHeatMethod::Dyohm | StorageHeatMethod::DyohmBuilding)
+    );
     if let Some(v) =
         require_if_active_numeric(site_root, &["properties", "lambda_c"], &at, lambda_c_active)?
     {
@@ -5165,13 +5485,29 @@ pub fn load_run_config_from_value(root: &mut Value) -> Result<RunConfig, String>
     apply_config_overrides(&mut config, root, site_root, stebbs_nested)?;
 
     let site_at = site_yaml_at(site_root);
-    let nlayer = require_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?;
+    let spartacus_on = config.net_radiation_method > 1000;
+    let layers_read = vertical_layers_are_read(config.storage_heat_method, spartacus_on);
+    let nlayer = if layers_read {
+        require_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?
+    } else {
+        // When neither SPARTACUS nor EHC is active, `properties.vertical_layers`
+        // may be omitted or null (#2363); default `nlayer = 1` so `apply_ehc_overrides`
+        // still allocates `NSURF * ndepth` for DyOHM and diagnostic `Ts_*_dyohm`.
+        validate_optional_mapping(site_root, &["properties", "vertical_layers"], &site_at)?;
+        parse_optional_i32(site_root, &["properties", "vertical_layers", "nlayer"], &site_at)?
+            .unwrap_or(1)
+    };
     if nlayer < 0 {
         return Err(format!(
             "`{site_at}.properties.vertical_layers.nlayer` must be non-negative (got {nlayer})"
         ));
     }
-    let ndepth = require_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?;
+    let ndepth = if layers_read {
+        require_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?
+    } else {
+        parse_optional_i32(site_root, &["properties", "vertical_layers", "ndepth"], &site_at)?
+            .unwrap_or(5)
+    };
     if ndepth < 0 {
         return Err(format!(
             "`{site_at}.properties.vertical_layers.ndepth` must be non-negative (got {ndepth})"
@@ -6203,6 +6539,131 @@ mod tests {
         assert!(err.contains("CoolingSetpointTemperatureProfile.working_day has invalid step `0`"));
     }
 
+    #[test]
+    fn ten_minute_profile_accepts_integers_and_zero_padded_keys() {
+        let mut root: Value =
+            serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");
+        let site = first_site_mut(&mut root).expect("fixture should contain a first site");
+        for (day_name, base) in [("working_day", 20.0_f64), ("holiday", 30.0_f64)] {
+            let day_node = get_path_mut(
+                site,
+                &[
+                    "properties",
+                    "building_archetype",
+                    "profile_setpoint_temperature_cooling_air",
+                    day_name,
+                ],
+            )
+            .expect("fixture should contain cooling day profile");
+            let Value::Mapping(day_map) = day_node else {
+                panic!("cooling day profile should be a mapping");
+            };
+            let mut rewritten = serde_yaml::Mapping::new();
+            for step in 1..=144_u64 {
+                let distinct_val = base + (step as f64) * 0.05;
+                let new_key = match step {
+                    1 => Value::String("001".to_string()),
+                    2..=9 => Value::String(format!("{step:02}")),
+                    10..=20 => Value::Number(step.into()),
+                    144 => Value::String("0144".to_string()),
+                    _ => Value::String(step.to_string()),
+                };
+                rewritten.insert(new_key, Value::Number(serde_yaml::Number::from(distinct_val)));
+            }
+            *day_map = rewritten;
+        }
+
+        let run_cfg = load_run_config_from_value(&mut root)
+            .expect("zero-padded and integer 1..144 step keys should be accepted");
+        let cooling = &run_cfg.site
+            .building_archtype
+            .coolingsetpointtemperatureprofile;
+        for (day_idx, base) in [(0_usize, 20.0_f64), (1_usize, 30.0_f64)] {
+            for step in 1..=144_usize {
+                let expected = base + (step as f64) * 0.05;
+                let actual = cooling[day_idx][step - 1];
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "day_idx={day_idx} step={step}: expected {expected}, got {actual}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ten_minute_profile_rejects_malformed_and_colliding_keys() {
+        for bad_key in [
+            Value::String("+1".to_string()),
+            Value::String("-1".to_string()),
+            Value::String(" 1".to_string()),
+            Value::String("1.0".to_string()),
+            Value::String("0_1".to_string()),
+            Value::String("00".to_string()),
+            Value::String("145".to_string()),
+            Value::String("\u{0661}".to_string()),
+            Value::Bool(true),
+            Value::Number(serde_yaml::Number::from(1.0_f64)),
+        ] {
+            let mut root: Value =
+                serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");
+            let site = first_site_mut(&mut root).expect("fixture should contain a first site");
+            let Value::Mapping(day_map) = get_path_mut(
+                site,
+                &[
+                    "properties",
+                    "building_archetype",
+                    "profile_setpoint_temperature_cooling_air",
+                    "working_day",
+                ],
+            )
+            .expect("fixture should contain cooling working-day profile")
+            else {
+                panic!("cooling working-day profile should be a mapping");
+            };
+            let val = day_map
+                .remove(Value::String("1".to_string()))
+                .expect("fixture should contain slice 1");
+            day_map.insert(bad_key.clone(), val);
+
+            let err = load_run_config_from_value(&mut root)
+                .expect_err(&format!("malformed key {bad_key:?} must be rejected"));
+            assert!(
+                err.contains("CoolingSetpointTemperatureProfile.working_day has invalid step"),
+                "unexpected error for {bad_key:?}: {err}"
+            );
+        }
+
+        // Colliding keys ("1" and "01") must fail instead of silently overwriting.
+        let mut root: Value =
+            serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture YAML should parse");
+        let site = first_site_mut(&mut root).expect("fixture should contain a first site");
+        let Value::Mapping(day_map) = get_path_mut(
+            site,
+            &[
+                "properties",
+                "building_archetype",
+                "profile_setpoint_temperature_cooling_air",
+                "working_day",
+            ],
+        )
+        .expect("fixture should contain cooling working-day profile")
+        else {
+            panic!("cooling working-day profile should be a mapping");
+        };
+        let val = day_map
+            .get(Value::String("1".to_string()))
+            .cloned()
+            .expect("fixture should contain slice 1");
+        day_map.insert(Value::String("01".to_string()), val);
+
+        let err = load_run_config_from_value(&mut root)
+            .expect_err("colliding 10-minute step keys must fail");
+        assert!(
+            err.contains("CoolingSetpointTemperatureProfile.working_day has duplicate step `1`"),
+            "unexpected collision error: {err}"
+        );
+    }
+
     // --- Integration tests for YAML key preprocessor (gh#1322) --------------
     //
     // The four tests below exercise the end-to-end CLI load path
@@ -6663,6 +7124,24 @@ mod tests {
         }
     }
 
+    /// Adjust `compensator`'s `sfr` so all seven surface fractions sum to `1.0`.
+    fn rebalance_sfr(site: &mut Value, compensator: &str) {
+        let other_sum: f64 = SURFACE_YAML_ORDER
+            .iter()
+            .filter(|(name, _)| *name != compensator)
+            .map(|(name, _)| {
+                read_numeric(site, &["properties", "land_cover", name, "sfr"]).expect("surface sfr")
+            })
+            .sum();
+        let comp_val = 1.0 - other_sum;
+        assert!(
+            (0.0..=1.0).contains(&comp_val),
+            "cannot rebalance {compensator} to {comp_val} (other_sum={other_sum})"
+        );
+        *get_path_mut(site, &["properties", "land_cover", compensator, "sfr"]).unwrap() =
+            Value::from(comp_val);
+    }
+
     #[test]
     fn zero_area_and_water_may_omit_the_whole_drainage_block() {
         let mut root = stebbs_fixture_root();
@@ -6680,6 +7159,7 @@ mod tests {
             }
             lc.remove(Value::String("storage_drain_params".into()));
         }
+        rebalance_sfr(site, "paved");
         load_run_config_from_value(&mut root).unwrap();
     }
 
@@ -6853,6 +7333,7 @@ mod tests {
                 sdp.remove(Value::String("drain_coef_1".into()));
                 sdp.insert(Value::String("drain_coef_2".into()), Value::Null);
             }
+            rebalance_sfr(site, "bldgs");
             let cfg = load_run_config_from_value(&mut root).unwrap();
             assert_eq!(cfg.state.phenology_state.store_drain_prm[0][2], 0.0);
             assert_eq!(cfg.state.phenology_state.store_drain_prm[0][3], 2.75);
@@ -6985,6 +7466,7 @@ mod tests {
                 serde_yaml::from_str("0.05").unwrap(),
             );
             water.remove(Value::String("storage_drain_params".into()));
+            rebalance_sfr(site, "paved");
             let err = load_run_config_from_value(&mut root).unwrap_err();
             assert!(
                 err.contains(
@@ -7126,6 +7608,7 @@ mod tests {
                 serde_yaml::from_str("0.0").unwrap(),
             );
             bldgs.remove(Value::String("storage_drain_params".into()));
+            rebalance_sfr(site, "paved");
             let cfg = load_run_config_from_value(&mut root).unwrap();
             assert_eq!(cfg.state.phenology_state.store_drain_prm[1][5], 0.0);
         }
@@ -7170,6 +7653,9 @@ mod tests {
                 Value::String("storage_drain_params".into()),
                 Value::String("bad".into()),
             );
+            if surface == "evetr" {
+                rebalance_sfr(site, "paved");
+            }
             let err = load_run_config_from_value(&mut root).unwrap_err();
             assert!(
                 err.contains(&format!(
@@ -7180,16 +7666,88 @@ mod tests {
             assert!(err.contains("mapping"), "{err}");
         }
 
-        // Malformed/non-finite optional or inactive leaf values fail with canonical paths.
-        for field in [
-            "store_min",
-            "drain_eq",
-            "drain_coef_1",
-            "drain_coef_2",
-            "store_max",
-            "store_cap",
+        // While `NonWaterFraction /= 0`, explicitly supplied malformed
+        // kernel-read drainage leaves (`drain_eq`, `drain_coef_1`,
+        // `drain_coef_2`, `store_cap`) on a zero-area non-water surface are
+        // still rejected conservatively, while unread `store_min`/`store_max`
+        // relax placeholders (#2363) and all leaves reject non-finite IEEE inputs.
+        for (slot_idx, field, kernel_read) in [
+            (0, "store_min", false),
+            (1, "drain_eq", true),
+            (2, "drain_coef_1", true),
+            (3, "drain_coef_2", true),
+            (4, "store_max", false),
+            (5, "store_cap", true),
         ] {
-            for bad in ["\"bad\"", ".nan", ".inf"] {
+            let mut placeholder = stebbs_fixture_root();
+            let site = first_site_mut(&mut placeholder).unwrap();
+            let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            evetr.insert(
+                Value::String("sfr".into()),
+                serde_yaml::from_str("0.0").unwrap(),
+            );
+            evetr
+                .get_mut(Value::String("storage_drain_params".into()))
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap()
+                .insert(
+                    Value::String(field.into()),
+                    serde_yaml::from_str("\"bad\"").unwrap(),
+                );
+            rebalance_sfr(site, "paved");
+            if kernel_read {
+                let err = load_run_config_from_value(&mut placeholder).expect_err(&format!(
+                    "malformed kernel-read non-water drainage field {field} must fail even on sfr=0"
+                ));
+                assert!(
+                    err.contains(&format!(
+                        "`sites[gridiv=1].properties.land_cover.evetr.storage_drain_params.{field}`"
+                    )),
+                    "{field}: {err}"
+                );
+            } else {
+                let parsed = load_run_config_from_value(&mut placeholder).unwrap_or_else(|e| {
+                    panic!("unread drainage field {field} placeholder must not fail (#2363): {e}")
+                });
+                if field != "store_min" {
+                    assert_eq!(
+                        parsed.state.phenology_state.store_drain_prm[2][slot_idx], 0.0,
+                        "placeholder unread {field} should keep default 0.0"
+                    );
+                }
+            }
+
+            // On `water` (never passed to `drainage`), placeholder strings on
+            // all six leaves are accepted while non-finite values still fail.
+            let mut water_placeholder: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let water_site = first_site_mut(&mut water_placeholder).unwrap();
+            get_path_mut(
+                water_site,
+                &["properties", "land_cover", "water", "storage_drain_params"],
+            )
+            .unwrap()
+            .as_mapping_mut()
+            .unwrap()
+            .insert(
+                Value::String(field.into()),
+                serde_yaml::from_str("\"TBD\"").unwrap(),
+            );
+            let parsed_water =
+                load_run_config_from_value(&mut water_placeholder).unwrap_or_else(|e| {
+                    panic!("water placeholder {field} must not fail (#2363): {e}")
+                });
+            if field != "store_min" {
+                assert_eq!(
+                    parsed_water.state.phenology_state.store_drain_prm[6][slot_idx], 0.0,
+                    "water placeholder {field} should keep default 0.0"
+                );
+            }
+
+            for bad in [".nan", ".inf"] {
                 let mut root = stebbs_fixture_root();
                 let site = first_site_mut(&mut root).unwrap();
                 let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"])
@@ -7209,6 +7767,7 @@ mod tests {
                         Value::String(field.into()),
                         serde_yaml::from_str(bad).unwrap(),
                     );
+                rebalance_sfr(site, "paved");
                 let err = load_run_config_from_value(&mut root).unwrap_err();
                 assert!(
                     err.contains(&format!(
@@ -7217,6 +7776,176 @@ mod tests {
                     "{field}={bad}: {err}"
                 );
             }
+        }
+
+        // Wet zero-area non-water surface regressions: explicit initial wetness
+        // (`state: 1.0`) with malformed `drain_eq: TBD` or `drain_coef_1: TBD`
+        // under `NonWaterFraction /= 0` is conservatively rejected rather than
+        // silently retaining selector 0.
+        for (block_yaml, expected_field) in [
+            ("{drain_eq: TBD}", "drain_eq"),
+            (
+                "{drain_eq: 2, drain_coef_1: TBD, drain_coef_2: 1000}",
+                "drain_coef_1",
+            ),
+        ] {
+            let mut wet_zero: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let site = first_site_mut(&mut wet_zero).unwrap();
+            let evetr = get_path_mut(site, &["properties", "land_cover", "evetr"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            evetr.insert(
+                Value::String("sfr".into()),
+                serde_yaml::from_str("0.0").unwrap(),
+            );
+            evetr.insert(
+                Value::String("storage_drain_params".into()),
+                serde_yaml::from_str(block_yaml).unwrap(),
+            );
+            *get_path_mut(site, &["initial_states", "evetr", "state"]).unwrap() =
+                serde_yaml::from_str("{value: 1.0}").unwrap();
+            rebalance_sfr(site, "paved");
+            let err = load_run_config_from_value(&mut wet_zero)
+                .expect_err(&format!("wet zero-area evetr {block_yaml} must fail"));
+            assert!(
+                err.contains(&format!(
+                    "`sites[gridiv=1].properties.land_cover.evetr.storage_drain_params.{expected_field}`"
+                )),
+                "{block_yaml}: {err}"
+            );
+        }
+
+        // Fraction-sum drift regression: all six non-water fractions 0.0 with
+        // `water.sfr = 0.99995` passes the 1e-4 sum check without normalising,
+        // so `NonWaterFraction = 1 - 0.99995 != 0` remains active and malformed
+        // supplied selectors/coefficients on zero-area non-water surfaces are
+        // still rejected.
+        for (block_yaml, expected_field) in [
+            ("{drain_eq: TBD}", "drain_eq"),
+            (
+                "{drain_eq: 2, drain_coef_1: TBD, drain_coef_2: 1}",
+                "drain_coef_1",
+            ),
+        ] {
+            let mut drift_water: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let site = first_site_mut(&mut drift_water).unwrap();
+            for (surface_name, _) in SURFACE_YAML_ORDER {
+                let lc = get_path_mut(site, &["properties", "land_cover", surface_name])
+                    .unwrap()
+                    .as_mapping_mut()
+                    .unwrap();
+                let sfr = if surface_name == "water" {
+                    "0.99995"
+                } else {
+                    "0.0"
+                };
+                lc.insert(
+                    Value::String("sfr".into()),
+                    serde_yaml::from_str(sfr).unwrap(),
+                );
+            }
+            *get_path_mut(
+                site,
+                &["properties", "land_cover", "evetr", "storage_drain_params"],
+            )
+            .unwrap() = serde_yaml::from_str(block_yaml).unwrap();
+            *get_path_mut(site, &["initial_states", "evetr", "state"]).unwrap() =
+                serde_yaml::from_str("{value: 1.0}").unwrap();
+            let err = load_run_config_from_value(&mut drift_water).expect_err(&format!(
+                "drifted water.sfr=0.99995 with wet zero-area evetr {block_yaml} must fail"
+            ));
+            assert!(
+                err.contains(&format!(
+                    "`sites[gridiv=1].properties.land_cover.evetr.storage_drain_params.{expected_field}`"
+                )),
+                "{block_yaml}: {err}"
+            );
+        }
+
+        // Exact all-water site (`water.sfr == 1.0`, `NonWaterFraction == 0.0`,
+        // where Fortran skips the `drainage` loop completely) allows non-numeric
+        // placeholders on all non-water drainage leaves while keeping `.nan`/`.inf`
+        // rejected.
+        {
+            let mut all_water: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let site = first_site_mut(&mut all_water).unwrap();
+            for (surface_name, _) in SURFACE_YAML_ORDER {
+                let lc = get_path_mut(site, &["properties", "land_cover", surface_name])
+                    .unwrap()
+                    .as_mapping_mut()
+                    .unwrap();
+                let sfr = if surface_name == "water" { "1.0" } else { "0.0" };
+                lc.insert(
+                    Value::String("sfr".into()),
+                    serde_yaml::from_str(sfr).unwrap(),
+                );
+            }
+            *get_path_mut(
+                site,
+                &["properties", "land_cover", "evetr", "storage_drain_params"],
+            )
+            .unwrap() = serde_yaml::from_str(
+                "{store_min: TBD, drain_eq: TBD, drain_coef_1: TBD, drain_coef_2: TBD, store_max: TBD, store_cap: TBD}",
+            )
+            .unwrap();
+            load_run_config_from_value(&mut all_water)
+                .expect("all-water site (NonWaterFraction=0) must accept non-water drainage placeholders");
+        }
+
+        // Active non-water surface with a placeholder-only or selector-less
+        // `storage_drain_params` block must fail loudly on `drain_eq` rather
+        // than retaining selector 0 and bypassing drainage coefficient checks,
+        // while zero-area surfaces and water remain accepted.
+        for block_yaml in [
+            "{store_min: TBD}",
+            "{store_min: 0.5}",
+            "{store_min: TBD, drain_eq: null}",
+            "{store_min: TBD, drain_eq: TBD}",
+        ] {
+            let mut active_root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let site = first_site_mut(&mut active_root).unwrap();
+            let paved = get_path_mut(site, &["properties", "land_cover", "paved"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            paved.insert(
+                Value::String("storage_drain_params".into()),
+                serde_yaml::from_str(block_yaml).unwrap(),
+            );
+            let err = load_run_config_from_value(&mut active_root)
+                .expect_err(&format!("active paved {block_yaml} must reject missing/invalid drain_eq"));
+            assert!(
+                err.contains(
+                    "`sites[gridiv=1].properties.land_cover.paved.storage_drain_params.drain_eq`"
+                ),
+                "block={block_yaml}: {err}"
+            );
+        }
+
+        for inactive_surface in ["evetr", "water"] {
+            let mut inactive_root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            let site = first_site_mut(&mut inactive_root).unwrap();
+            let lc = get_path_mut(site, &["properties", "land_cover", inactive_surface])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            if inactive_surface == "evetr" {
+                lc.insert(
+                    Value::String("sfr".into()),
+                    serde_yaml::from_str("0.0").unwrap(),
+                );
+            }
+            lc.insert(
+                Value::String("storage_drain_params".into()),
+                serde_yaml::from_str("{store_min: TBD}").unwrap(),
+            );
+            if inactive_surface == "evetr" {
+                rebalance_sfr(site, "paved");
+            }
+            load_run_config_from_value(&mut inactive_root).unwrap_or_else(|e| {
+                panic!("inactive {inactive_surface} placeholder-only drainage block must succeed: {e}")
+            });
         }
 
         // Fallback: omitting store_min falls back to state_limit.
@@ -8620,6 +9349,7 @@ mod tests {
                     serde_yaml::from_str("{value: 150.0}").unwrap();
                 *get_path_mut(lc, &["soil_depth"]).unwrap() =
                     serde_yaml::from_str(literal).unwrap();
+                rebalance_sfr(site, if surface == "paved" { "bldgs" } else { "paved" });
                 let err = load_run_config_from_value(&mut root)
                     .expect_err("zero soil_depth on active positive-capacity surface must fail");
                 assert!(
@@ -8693,6 +9423,7 @@ mod tests {
             serde_yaml::from_str("{value: 150.0}").unwrap();
         *get_path_mut(water, &["soil_depth"]).unwrap() =
             serde_yaml::from_str("{value: 0.0}").unwrap();
+        rebalance_sfr(site, "bldgs");
 
         let run_cfg = load_run_config_from_value(&mut root)
             .expect("zero capacity, inactive, and water surfaces must allow zero soil_depth");
@@ -8780,6 +9511,7 @@ mod tests {
                     serde_yaml::from_str("{value: 0.1}").unwrap();
                 *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
                     serde_yaml::from_str(literal).unwrap();
+                rebalance_sfr(site, "paved");
                 let err = load_run_config_from_value(&mut root).expect_err(
                     "non-positive lai_max on active vegetated surface must be rejected",
                 );
@@ -8807,6 +9539,7 @@ mod tests {
                     serde_yaml::from_str("{value: 0.1}").unwrap();
                 *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
                     serde_yaml::from_str(malformed).unwrap();
+                rebalance_sfr(site, "paved");
                 let err = load_run_config_from_value(&mut root)
                     .expect_err("malformed lai_max on active vegetated surface must be rejected");
                 assert!(
@@ -8826,6 +9559,7 @@ mod tests {
             *get_path_mut(lc, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.1}").unwrap();
             let lai = get_path_mut(lc, &["lai"]).expect("lai block exists");
             remove_key(lai, "lai_max");
+            rebalance_sfr(site, "paved");
             let err = load_run_config_from_value(&mut root)
                 .expect_err("omitted lai_max on active vegetated surface must be rejected");
             assert!(
@@ -8850,6 +9584,7 @@ mod tests {
                 serde_yaml::from_str("{value: 0.0}").unwrap(),
             );
         }
+        rebalance_sfr(site, "paved");
         let err = load_run_config_from_value(&mut root)
             .expect_err("legacy zero laimax on active grass must fail");
         assert!(
@@ -8875,6 +9610,7 @@ mod tests {
             *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
                 serde_yaml::from_str("{value: 0.0}").unwrap();
         }
+        rebalance_sfr(site, "paved");
         let run_cfg = load_run_config_from_value(&mut root.clone())
             .expect("inactive vegetated surfaces with explicit zero lai_max must parse");
         assert_eq!(run_cfg.site.lc_evetr.lai.lai_max, 0.0);
@@ -8904,6 +9640,7 @@ mod tests {
             *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
                 serde_yaml::from_str(&format!("{{value: {val}}}")).unwrap();
         }
+        rebalance_sfr(site_pos, "paved");
         let run_cfg_pos = load_run_config_from_value(&mut root_pos)
             .expect("active vegetated surfaces with small positive lai_max must parse");
         assert!((run_cfg_pos.site.lc_evetr.lai.lai_max - 1.0e-6).abs() < 1.0e-12);
@@ -8952,7 +9689,7 @@ mod tests {
                     "heat",
                     "popprof_24hr",
                 ],
-                5.0,
+                1.1,
             ),
             (
                 &[
@@ -8970,7 +9707,7 @@ mod tests {
                     "co2",
                     "profile_human_activity_24hr",
                 ],
-                7.0,
+                1.2,
             ),
         ];
 
@@ -9017,7 +9754,7 @@ mod tests {
             (
                 &run_cfg.site.anthroemis.anthroheat.popprof_24hr_working,
                 &run_cfg.site.anthroemis.anthroheat.popprof_24hr_holiday,
-                5.0,
+                1.1,
             ),
             (
                 &run_cfg.site.anthroemis.traffprof_24hr_working,
@@ -9027,7 +9764,7 @@ mod tests {
             (
                 &run_cfg.site.anthroemis.humactivity_24hr_working,
                 &run_cfg.site.anthroemis.humactivity_24hr_holiday,
-                7.0,
+                1.2,
             ),
         ];
 
@@ -9338,11 +10075,10 @@ mod tests {
                     root["model"]["physics"]["storage_heat"] = Value::from(6);
                 }
                 if let Some(wsfr) = set_water_sfr {
-                    *get_path_mut(
-                        first_site_mut(&mut root).unwrap(),
-                        &["properties", "land_cover", "water", "sfr"],
-                    )
-                    .unwrap() = Value::from(wsfr);
+                    let site = first_site_mut(&mut root).unwrap();
+                    *get_path_mut(site, &["properties", "land_cover", "water", "sfr"]).unwrap() =
+                        Value::from(wsfr);
+                    rebalance_sfr(site, "paved");
                 }
                 let props = first_site_mut(&mut root).unwrap()["properties"]
                     .as_mapping_mut()
@@ -9462,11 +10198,10 @@ mod tests {
         ] {
             let mut root = base_root.clone();
             if matches!(surface, "evetr" | "water") {
-                *get_path_mut(
-                    first_site_mut(&mut root).unwrap(),
-                    &["properties", "land_cover", surface, "sfr"],
-                )
-                .unwrap() = Value::from(0.1);
+                let site = first_site_mut(&mut root).unwrap();
+                *get_path_mut(site, &["properties", "land_cover", surface, "sfr"]).unwrap() =
+                    Value::from(0.1);
+                rebalance_sfr(site, "paved");
             }
             let lc = get_path_mut(
                 first_site_mut(&mut root).unwrap(),
@@ -9593,10 +10328,11 @@ mod tests {
         load_run_config_from_value(&mut inactive.clone())
             .expect("inactive land-cover fields should be omissible");
 
-        // Malformed inactive field still fails with canonical path.
-        let mut malformed_inactive = inactive;
+        // Inactive placeholder non-numeric value is ignored (#2363), while
+        // non-finite IEEE input still fails with the canonical path.
+        let mut placeholder_inactive = inactive.clone();
         get_path_mut(
-            first_site_mut(&mut malformed_inactive).unwrap(),
+            first_site_mut(&mut placeholder_inactive).unwrap(),
             &["properties", "land_cover", "paved"],
         )
         .unwrap()
@@ -9606,8 +10342,24 @@ mod tests {
             Value::String("state_limit".to_string()),
             serde_yaml::from_str("\"bad\"").unwrap(),
         );
-        let err = load_run_config_from_value(&mut malformed_inactive)
-            .expect_err("malformed inactive land-cover scalar must be rejected");
+        let parsed = load_run_config_from_value(&mut placeholder_inactive)
+            .expect("placeholder inactive land-cover scalar must not fail (#2363)");
+        assert_eq!(parsed.site.lc_paved.state_limit, 0.0);
+
+        let mut non_finite_inactive = inactive;
+        get_path_mut(
+            first_site_mut(&mut non_finite_inactive).unwrap(),
+            &["properties", "land_cover", "paved"],
+        )
+        .unwrap()
+        .as_mapping_mut()
+        .unwrap()
+        .insert(
+            Value::String("state_limit".to_string()),
+            serde_yaml::from_str(".nan").unwrap(),
+        );
+        let err = load_run_config_from_value(&mut non_finite_inactive)
+            .expect_err("non-finite inactive land-cover scalar must still be rejected");
         assert!(
             err.contains("`sites[gridiv=1].properties.land_cover.paved.state_limit`"),
             "{err}"
@@ -9687,6 +10439,44 @@ mod tests {
             let err = load_run_config_from_value(&mut missing)
                 .expect_err(&format!("missing {expected} must fail"));
             assert!(err.contains(expected), "missing {expected}: {err}");
+        }
+
+        // Inactive ohm_inc_qf (storage_heat 0=Observed or 5=EHC) may be omitted/null;
+        // active OHM/DyOHM (1, 6) strictly requires it (#2363).
+        for inactive_sh in [0_i32, 5_i32] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["storage_heat"] = Value::from(inactive_sh);
+            let phys = root["model"]["physics"].as_mapping_mut().unwrap();
+            phys.remove(Value::String("ohm_inc_qf".into()));
+            phys.remove(Value::String("ohmincqf".into()));
+            let loaded = load_run_config_from_value(&mut root)
+                .expect("inactive storage_heat should permit omitting ohm_inc_qf");
+            assert_eq!(loaded.config.storage_heat_method, inactive_sh);
+        }
+        for active_sh in [1_i32, 6_i32] {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["storage_heat"] = Value::from(active_sh);
+            let phys = root["model"]["physics"].as_mapping_mut().unwrap();
+            phys.remove(Value::String("ohm_inc_qf".into()));
+            phys.remove(Value::String("ohmincqf".into()));
+            let err = load_run_config_from_value(&mut root)
+                .expect_err("active OHM/DyOHM must require ohm_inc_qf");
+            assert!(err.contains("model.physics.ohm_inc_qf"), "{err}");
+        }
+
+        // Inactive vertical_layers (neither SPARTACUS nor EHC) may be omitted/null (#2363).
+        {
+            let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+            root["model"]["physics"]["net_radiation"] = Value::from(3);
+            root["model"]["physics"]["storage_heat"] = Value::from(1);
+            first_site_mut(&mut root).unwrap()["properties"]
+                .as_mapping_mut()
+                .unwrap()
+                .remove(Value::String("vertical_layers".into()));
+            let loaded = load_run_config_from_value(&mut root)
+                .expect("inactive SPARTACUS/EHC should permit omitting vertical_layers");
+            assert_eq!(loaded.nlayer, 1);
+            assert_eq!(loaded.ndepth, 5);
         }
 
         // Snow active (snow_use=1): missing paved.snowpack, snowalb, and snowfallcum fail.
@@ -10139,15 +10929,26 @@ mod tests {
             load_run_config_from_value(&mut root)
                 .expect("snow_use=0 with zero initial snowpack allows omitting snow scalars");
 
-            let mut bad_scalar: Value =
+            let mut placeholder_scalar: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
             *get_path_mut(
-                first_site_mut(&mut bad_scalar).unwrap(),
+                first_site_mut(&mut placeholder_scalar).unwrap(),
                 &["properties", "snow", "tau_cold_snow"],
             )
             .unwrap() = serde_yaml::from_str("\"bad\"").unwrap();
-            let err = load_run_config_from_value(&mut bad_scalar)
-                .expect_err("malformed inactive snow scalar must fail");
+            let parsed = load_run_config_from_value(&mut placeholder_scalar)
+                .expect("placeholder inactive snow scalar must not fail (#2363)");
+            assert_eq!(parsed.site.snow.tau_cold_snow, 0.0);
+
+            let mut nan_scalar: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            *get_path_mut(
+                first_site_mut(&mut nan_scalar).unwrap(),
+                &["properties", "snow", "tau_cold_snow"],
+            )
+            .unwrap() = serde_yaml::from_str(".nan").unwrap();
+            let err = load_run_config_from_value(&mut nan_scalar)
+                .expect_err("non-finite inactive snow scalar must still fail");
             assert!(
                 err.contains("`sites[gridiv=1].properties.snow.tau_cold_snow`"),
                 "{err}"
@@ -10245,6 +11046,7 @@ mod tests {
                 serde_yaml::from_str("{value: 0.0}").unwrap();
             *get_path_mut(site, &["properties", "land_cover", "evetr", "sfr"]).unwrap() =
                 serde_yaml::from_str("{value: 0.0}").unwrap();
+            rebalance_sfr(site, "grass");
             remove_key(
                 get_path_mut(site, &["properties", "snow"]).unwrap(),
                 "snow_depth_limit_paved",
@@ -10545,21 +11347,21 @@ mod tests {
                 "co2.emission_factor_energy_vehicle",
             ),
             (
-                2,
+                12,
                 "co2",
                 "emission_factor_energy_vehicle",
                 None,
                 "co2.emission_factor_energy_vehicle",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_factor_co2_fuel",
                 None,
                 "co2.emission_factor_co2_fuel",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_factor_co2_vehicle",
                 Some("holiday"),
@@ -10573,18 +11375,25 @@ mod tests {
                 "co2.emission_heat_metabolism_min",
             ),
             (
-                2,
+                15,
                 "co2",
                 "emission_co2_metabolism_max",
                 None,
                 "co2.emission_co2_metabolism_max",
             ),
             (
-                5,
+                15,
                 "co2",
                 "fraction_fossil_fuel_non_heating",
                 None,
                 "co2.fraction_fossil_fuel_non_heating",
+            ),
+            (
+                15,
+                "co2",
+                "emission_co2_metabolism_min",
+                None,
+                "co2.emission_co2_metabolism_min",
             ),
             (
                 12,
@@ -10658,6 +11467,98 @@ mod tests {
             );
         }
 
+        // The CO2-only parameters are copied into the kernel only under
+        // calc_co2 (EmissionsMethod >= 11), and emission_factor_energy_vehicle
+        // only under calc_co2 or a detailed QF method (sub 4..6) (#2363):
+        // below that they may be omitted or null, keep their defaults, and a
+        // non-finite value still fails.
+        for (code, fields) in [
+            (
+                2,
+                &[
+                    "emission_factor_co2_fuel",
+                    "emission_factor_energy_vehicle",
+                    "fraction_fossil_fuel_heating",
+                    "fraction_fossil_fuel_non_heating",
+                    "emission_co2_metabolism_max",
+                    "emission_co2_metabolism_min",
+                    "emission_factor_co2_vehicle",
+                ][..],
+            ),
+            (
+                5,
+                &[
+                    "emission_factor_co2_fuel",
+                    "fraction_fossil_fuel_heating",
+                    "fraction_fossil_fuel_non_heating",
+                    "emission_co2_metabolism_max",
+                    "emission_co2_metabolism_min",
+                    "emission_factor_co2_vehicle",
+                ][..],
+            ),
+        ] {
+            let mut omitted = with_emissions(code);
+            let mut nulled = with_emissions(code);
+            for field in fields {
+                remove_key(
+                    get_path_mut(
+                        first_site_mut(&mut omitted).unwrap(),
+                        &["properties", "anthropogenic_emissions", "co2"],
+                    )
+                    .unwrap(),
+                    field,
+                );
+                *get_path_mut(
+                    first_site_mut(&mut nulled).unwrap(),
+                    &["properties", "anthropogenic_emissions", "co2", field],
+                )
+                .unwrap() = Value::Null;
+            }
+            for (label, mut doc) in [("omitted", omitted), ("null", nulled)] {
+                let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
+                    panic!("emissions={code} must accept {label} CO2-only fields: {err}")
+                });
+                let e = &parsed.site.anthroemis;
+                for (name, value) in [
+                    ("ef_umolco2perj", e.ef_umolco2perj),
+                    ("frfossilfuel_heat", e.frfossilfuel_heat),
+                    ("frfossilfuel_nonheat", e.frfossilfuel_nonheat),
+                    ("maxfcmetab", e.maxfcmetab),
+                    ("minfcmetab", e.minfcmetab),
+                    ("fcef_v_kgkm[0]", e.fcef_v_kgkm[0]),
+                    ("fcef_v_kgkm[1]", e.fcef_v_kgkm[1]),
+                ] {
+                    assert_eq!(value, 0.0, "em={code} {label}: {name} keeps the default");
+                }
+                if code == 2 {
+                    assert_eq!(
+                        e.enef_v_jkm, 0.0,
+                        "em=2 {label}: enef_v_jkm keeps the default"
+                    );
+                }
+            }
+
+            let mut non_finite = with_emissions(code);
+            *get_path_mut(
+                first_site_mut(&mut non_finite).unwrap(),
+                &[
+                    "properties",
+                    "anthropogenic_emissions",
+                    "co2",
+                    "emission_factor_co2_fuel",
+                ],
+            )
+            .unwrap() = serde_yaml::from_str("{value: .nan}").unwrap();
+            let err = load_run_config_from_value(&mut non_finite)
+                .expect_err("a non-finite inactive CO2 factor must still fail");
+            assert!(
+                err.contains(
+                    "`sites[gridiv=1].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel`"
+                ) && err.contains("non-finite"),
+                "em={code}: {err}"
+            );
+        }
+
         // Active anthro hourly profiles must reject null day mappings and null hour slots.
         {
             let mut null_day = with_emissions(2);
@@ -10704,6 +11605,46 @@ mod tests {
                     "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.working_day.12`"
                 ),
                 "{err}"
+            );
+        }
+
+        // Day-night transition profiles (popprof_24hr and profile_human_activity_24hr)
+        // must lie in [1.0, 2.0] whenever explicitly supplied, even when emissions=0 (#2043).
+        for (emissions, section, field, bad_val) in [
+            (2, "heat", "popprof_24hr", 0.4_f64),
+            (2, "heat", "popprof_24hr", 2.1_f64),
+            (0, "heat", "popprof_24hr", 1.0_f64 / 24.0_f64),
+            (2, "co2", "profile_human_activity_24hr", 0.99_f64),
+            (2, "co2", "profile_human_activity_24hr", 2.5_f64),
+            (0, "co2", "profile_human_activity_24hr", 0.4_f64),
+        ] {
+            let mut root = with_emissions(emissions);
+            let wd = get_path_mut(
+                first_site_mut(&mut root).unwrap(),
+                &[
+                    "properties",
+                    "anthropogenic_emissions",
+                    section,
+                    field,
+                    "working_day",
+                ],
+            )
+            .unwrap();
+            let Value::Mapping(wd_map) = wd else {
+                panic!("{field}.working_day should be a mapping");
+            };
+            wd_map.insert(
+                Value::String("4".to_string()),
+                Value::Number(serde_yaml::Number::from(bad_val)),
+            );
+            let err = load_run_config_from_value(&mut root).expect_err(
+                "out-of-range popprof_24hr / profile_human_activity_24hr must be rejected",
+            );
+            assert!(
+                err.contains(&format!(
+                    "`sites[gridiv=1].properties.anthropogenic_emissions.{section}.{field}.working_day.4`"
+                )) && err.contains("[1.0, 2.0]"),
+                "em={emissions} {field}={bad_val}: {err}"
             );
         }
 
@@ -10794,6 +11735,7 @@ mod tests {
             let lc = get_path_mut(site, &["properties", "land_cover", surface]).unwrap();
             *get_path_mut(lc, &["sfr"]).unwrap() = serde_yaml::from_str("{value: 0.1}").unwrap();
             remove_key(lc, key);
+            rebalance_sfr(site, if surface == "paved" { "bldgs" } else { "paved" });
             let err = load_run_config_from_value(&mut root)
                 .expect_err("omitted active static OHM threshold must be rejected");
             assert!(
@@ -10838,16 +11780,28 @@ mod tests {
             load_run_config_from_value(&mut root)
                 .expect("paved/bldgs/water may omit ohm_threshold_wet_dry");
 
-            let mut bad_root: Value =
+            let mut placeholder_root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
-            let site = first_site_mut(&mut bad_root).expect("fixture has site");
+            let site = first_site_mut(&mut placeholder_root).expect("fixture has site");
             *get_path_mut(
                 site,
                 &["properties", "land_cover", "paved", "ohm_threshold_wet_dry"],
             )
             .unwrap() = serde_yaml::from_str("\"bad\"").unwrap();
-            let err = load_run_config_from_value(&mut bad_root)
-                .expect_err("malformed inactive ohm_threshold_wet_dry must fail");
+            let parsed = load_run_config_from_value(&mut placeholder_root)
+                .expect("placeholder inactive ohm_threshold_wet_dry must not fail (#2363)");
+            assert_eq!(parsed.site.lc_paved.ohm.ohm_threshold_wet_dry, 0.0);
+
+            let mut nan_root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            let site = first_site_mut(&mut nan_root).expect("fixture has site");
+            *get_path_mut(
+                site,
+                &["properties", "land_cover", "paved", "ohm_threshold_wet_dry"],
+            )
+            .unwrap() = serde_yaml::from_str(".nan").unwrap();
+            let err = load_run_config_from_value(&mut nan_root)
+                .expect_err("non-finite inactive ohm_threshold_wet_dry must still fail");
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.paved.ohm_threshold_wet_dry`"),
                 "{err}"
@@ -11057,6 +12011,8 @@ mod tests {
                 "lai.lai_power.senescence_sdd",
             ),
             (vec!["lai_type"], "lai.lai_type"),
+            (vec!["gdd_base"], "lai.gdd_base"),
+            (vec!["sdd_base"], "lai.sdd_base"),
         ] {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -11098,10 +12054,11 @@ mod tests {
             );
         }
 
-        // Observed LAI (laimethod = 0) skips calculate_lai, so lai_power and
-        // lai_type may be omitted/null (while explicit malformed values still
-        // fail), whereas degree-day fields and lai_min/lai_max remain required
-        // across all three vegetation slots (even when sfr == 0).
+        // Observed LAI (laimethod = 0) skips calculate_lai and the degree-day
+        // accumulation, so lai_power, lai_type and the four degree-day fields
+        // may be omitted/null (while explicit non-finite values still fail),
+        // whereas lai_min/lai_max remain required across all three vegetation
+        // slots (even when sfr == 0).
         {
             let mut root: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
@@ -11118,18 +12075,68 @@ mod tests {
                     get_path_mut(site, &["properties", "land_cover", surface, "lai"]).unwrap();
                 remove_key(lc_lai, "lai_power");
                 remove_key(lc_lai, "lai_type");
+                remove_key(lc_lai, "gdd_base");
+                remove_key(lc_lai, "sdd_base");
             }
             load_run_config_from_value(&mut root.clone())
-                .expect("laimethod=0 allows omitted lai_power and lai_type");
+                .expect("laimethod=0 allows omitted lai_power, lai_type, gdd_base and sdd_base");
 
-            for required_key in [
+            // The degree-day fields are not read under laimethod=0 (#2363):
+            // omitted and null both load, and the kernel keeps its default.
+            for degree_day_key in [
                 "base_temperature",
                 "gdd_full",
                 "base_temperature_senescence",
                 "sdd_full",
-                "lai_min",
-                "lai_max",
             ] {
+                let mut omitted = root.clone();
+                let mut nulled = root.clone();
+                for surface in ["evetr", "dectr", "grass"] {
+                    remove_key(
+                        get_path_mut(
+                            first_site_mut(&mut omitted).unwrap(),
+                            &["properties", "land_cover", surface, "lai"],
+                        )
+                        .unwrap(),
+                        degree_day_key,
+                    );
+                    *get_path_mut(
+                        first_site_mut(&mut nulled).unwrap(),
+                        &["properties", "land_cover", surface, "lai", degree_day_key],
+                    )
+                    .unwrap() = serde_yaml::from_str("{value: null}").unwrap();
+                }
+                for (label, mut doc) in [("omitted", omitted), ("null", nulled)] {
+                    let parsed = load_run_config_from_value(&mut doc).unwrap_or_else(|err| {
+                        panic!("laimethod=0 must accept {label} {degree_day_key}: {err}")
+                    });
+                    let lai = &parsed.site.lc_grass.lai;
+                    let value = match degree_day_key {
+                        "base_temperature" => lai.base_temperature,
+                        "gdd_full" => lai.gdd_full,
+                        "base_temperature_senescence" => lai.base_temperature_senescence,
+                        _ => lai.sdd_full,
+                    };
+                    assert_eq!(value, 0.0, "{label} {degree_day_key} keeps the default");
+                }
+
+                let mut non_finite = root.clone();
+                *get_path_mut(
+                    first_site_mut(&mut non_finite).unwrap(),
+                    &["properties", "land_cover", "grass", "lai", degree_day_key],
+                )
+                .unwrap() = serde_yaml::from_str("{value: .inf}").unwrap();
+                let err = load_run_config_from_value(&mut non_finite)
+                    .expect_err("a non-finite degree-day field must still fail under laimethod=0");
+                assert!(
+                    err.contains(&format!(
+                        "`sites[gridiv=1].properties.land_cover.grass.lai.{degree_day_key}`"
+                    )) && err.contains("non-finite"),
+                    "{degree_day_key}: {err}"
+                );
+            }
+
+            for required_key in ["lai_min", "lai_max"] {
                 let mut missing = root.clone();
                 let evetr = get_path_mut(
                     first_site_mut(&mut missing).unwrap(),
@@ -11139,9 +12146,8 @@ mod tests {
                 *get_path_mut(evetr, &["sfr"]).unwrap() =
                     serde_yaml::from_str("{value: 0.0}").unwrap();
                 remove_key(get_path_mut(evetr, &["lai"]).unwrap(), required_key);
-                let err = load_run_config_from_value(&mut missing).expect_err(
-                    "laimethod=0 must still require degree-day and envelope fields even when sfr=0",
-                );
+                let err = load_run_config_from_value(&mut missing)
+                    .expect_err("laimethod=0 must still require the LAI envelope even when sfr=0");
                 assert!(
                     err.contains(&format!(
                         "`sites[gridiv=1].properties.land_cover.evetr.lai.{required_key}`"
@@ -11150,10 +12156,11 @@ mod tests {
                 );
             }
 
-            // Explicit malformed lai_type under laimethod=0 must still fail cleanly.
-            let mut bad = root;
+            // Placeholder lai_type under laimethod=0 is skipped (#2363), while
+            // non-finite input still fails cleanly.
+            let mut placeholder = root.clone();
             let grass_lai = get_path_mut(
-                first_site_mut(&mut bad).unwrap(),
+                first_site_mut(&mut placeholder).unwrap(),
                 &["properties", "land_cover", "grass", "lai"],
             )
             .unwrap();
@@ -11163,8 +12170,24 @@ mod tests {
                     serde_yaml::from_str("\"bad\"").unwrap(),
                 );
             }
+            let parsed = load_run_config_from_value(&mut placeholder)
+                .expect("placeholder inactive lai_type under laimethod=0 must not fail (#2363)");
+            assert_eq!(parsed.site.lc_grass.lai.lai_type, 0);
+
+            let mut bad = root;
+            let grass_lai = get_path_mut(
+                first_site_mut(&mut bad).unwrap(),
+                &["properties", "land_cover", "grass", "lai"],
+            )
+            .unwrap();
+            if let Value::Mapping(map) = grass_lai {
+                map.insert(
+                    Value::String("lai_type".to_string()),
+                    serde_yaml::from_str(".nan").unwrap(),
+                );
+            }
             let err = load_run_config_from_value(&mut bad)
-                .expect_err("malformed inactive lai_type under laimethod=0 must be rejected");
+                .expect_err("non-finite inactive lai_type under laimethod=0 must still be rejected");
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.grass.lai.lai_type`"),
                 "{err}"
@@ -11186,6 +12209,65 @@ mod tests {
                 err.contains("`sites[gridiv=1].properties.land_cover.evetr.lai.lai_type`"),
                 "{err}"
             );
+        }
+
+        // Sign validation on gdd_base (>= 0) and sdd_base (<= 0), plus non-zero propagation.
+        {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            let site = first_site_mut(&mut root).expect("fixture has site");
+            let grass_lai =
+                get_path_mut(site, &["properties", "land_cover", "grass", "lai"]).unwrap();
+            if let Value::Mapping(map) = grass_lai {
+                map.insert(
+                    Value::String("gdd_base".to_string()),
+                    serde_yaml::from_str("{value: 120.5}").unwrap(),
+                );
+                map.insert(
+                    Value::String("sdd_base".to_string()),
+                    serde_yaml::from_str("{value: -240.25}").unwrap(),
+                );
+            }
+            let cfg = load_run_config_from_value(&mut root)
+                .expect("valid non-zero gdd_base/sdd_base should parse");
+            assert!((cfg.site.lc_grass.lai.gdd_base - 120.5).abs() < 1.0e-12);
+            assert!((cfg.site.lc_grass.lai.sdd_base - (-240.25)).abs() < 1.0e-12);
+        }
+        for (field, bad_val, expected_fragment) in [
+            ("gdd_base", "-0.1", "non-negative"),
+            ("sdd_base", "0.1", "non-positive"),
+        ] {
+            for lai_method in [1, 0] {
+                let mut root: Value =
+                    serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+                if lai_method == 0 {
+                    let physics = get_path_mut(&mut root, &["model", "physics"]).unwrap();
+                    if let Value::Mapping(map) = physics {
+                        map.insert(
+                            Value::String("laimethod".to_string()),
+                            serde_yaml::from_str("{value: 0}").unwrap(),
+                        );
+                    }
+                }
+                let site = first_site_mut(&mut root).expect("fixture has site");
+                let grass_lai =
+                    get_path_mut(site, &["properties", "land_cover", "grass", "lai"]).unwrap();
+                if let Value::Mapping(map) = grass_lai {
+                    map.insert(
+                        Value::String(field.to_string()),
+                        serde_yaml::from_str(&format!("{{value: {bad_val}}}")).unwrap(),
+                    );
+                }
+                let err = load_run_config_from_value(&mut root).expect_err(&format!(
+                    "{field}={bad_val} must be rejected under laimethod={lai_method}"
+                ));
+                assert!(
+                    err.contains(&format!(
+                        "`sites[gridiv=1].properties.land_cover.grass.lai.{field}`"
+                    )) && err.contains(expected_fragment),
+                    "{field} (laimethod={lai_method}): {err}"
+                );
+            }
         }
     }
 
@@ -11217,13 +12299,22 @@ mod tests {
             load_run_config_from_value(&mut root)
                 .expect("EmissionsMethod=2 allows omitting all biogenic CO2 fields");
 
+            let mut placeholder: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
+            let site = first_site_mut(&mut placeholder).expect("fixture has site");
+            *get_path_mut(site, &["properties", "land_cover", "grass", "resp_a"]).unwrap() =
+                serde_yaml::from_str("\"bad\"").unwrap();
+            let parsed = load_run_config_from_value(&mut placeholder)
+                .expect("placeholder inactive biogenic CO2 field must not fail (#2363)");
+            assert_eq!(parsed.site.lc_grass.bioco2.resp_a, 0.0);
+
             let mut bad: Value =
                 serde_yaml::from_str(sample_fixture_yaml()).expect("fixture should parse");
             let site = first_site_mut(&mut bad).expect("fixture has site");
             *get_path_mut(site, &["properties", "land_cover", "grass", "resp_a"]).unwrap() =
-                serde_yaml::from_str("\"bad\"").unwrap();
+                serde_yaml::from_str(".nan").unwrap();
             let err = load_run_config_from_value(&mut bad)
-                .expect_err("malformed inactive biogenic CO2 field must be rejected");
+                .expect_err("non-finite inactive biogenic CO2 field must still be rejected");
             assert!(
                 err.contains("`sites[gridiv=1].properties.land_cover.grass.resp_a`"),
                 "{err}"
@@ -11402,6 +12493,7 @@ mod tests {
                 serde_yaml::from_str("{value: 0.005}").unwrap();
             let grass = get_path_mut(site, &["properties", "land_cover", "grass"]).unwrap();
             remove_key(grass, resp_key);
+            rebalance_sfr(site, "paved");
             let err = load_run_config_from_value(&mut root)
                 .expect_err("exact boundary veg_frac_sum=0.01, sfr=0.005 must require respiration");
             assert!(
@@ -11423,6 +12515,7 @@ mod tests {
             for key in ["resp_a", "resp_b", "min_res_bioco2"] {
                 remove_key(grass, key);
             }
+            rebalance_sfr(site, "paved");
             load_run_config_from_value(&mut root).expect(
                 "surface strictly below f32 0.005 threshold does not read respiration keys",
             );
@@ -11916,8 +13009,8 @@ mod tests {
             }
         }
 
-        // Per-day gate: tuesday has daywat=0.0, so daywatper.tuesday permits omission/null
-        // while still rejecting non-finite or non-numeric values.
+        // Per-day gate: tuesday has daywat=0.0, so daywatper.tuesday permits omission,
+        // null, or non-numeric placeholder (#2363), while still rejecting non-finite values.
         let mut tuesday_omitted = root.clone();
         remove_key(
             get_path_mut(
@@ -11929,20 +13022,29 @@ mod tests {
         );
         load_run_config_from_value(&mut tuesday_omitted)
             .expect("omitted daywatper on inactive weekday (daywat=0.0) must pass");
-        for bad in [".nan", "\"bad\""] {
-            let mut tuesday_bad = root.clone();
-            *get_path_mut(
-                first_site_mut(&mut tuesday_bad).unwrap(),
-                &["properties", "irrigation", "daywatper", "tuesday"],
-            )
-            .unwrap() = serde_yaml::from_str(bad).unwrap();
-            let err = load_run_config_from_value(&mut tuesday_bad)
-                .expect_err("malformed inactive daywatper must fail");
-            assert!(
-                err.contains("sites[gridiv=53].properties.irrigation.daywatper.tuesday"),
-                "malformed inactive daywatper: {err}"
-            );
-        }
+
+        let mut tuesday_placeholder = root.clone();
+        *get_path_mut(
+            first_site_mut(&mut tuesday_placeholder).unwrap(),
+            &["properties", "irrigation", "daywatper", "tuesday"],
+        )
+        .unwrap() = serde_yaml::from_str("\"bad\"").unwrap();
+        let parsed = load_run_config_from_value(&mut tuesday_placeholder)
+            .expect("placeholder inactive daywatper must not fail (#2363)");
+        assert_eq!(parsed.site.irrigation.irr_daywater.tuesday_percent, 0.0);
+
+        let mut tuesday_bad = root.clone();
+        *get_path_mut(
+            first_site_mut(&mut tuesday_bad).unwrap(),
+            &["properties", "irrigation", "daywatper", "tuesday"],
+        )
+        .unwrap() = serde_yaml::from_str(".nan").unwrap();
+        let err = load_run_config_from_value(&mut tuesday_bad)
+            .expect_err("non-finite inactive daywatper must still fail");
+        assert!(
+            err.contains("sites[gridiv=53].properties.irrigation.daywatper.tuesday"),
+            "non-finite inactive daywatper: {err}"
+        );
 
         // Inactive modelled irrigation (water_use=0 with all daywat=0.0, matching
         // compact_valid_dict): h_maintain, faut, internalwateruse_h, ie_a, ie_m,
@@ -12585,6 +13687,10 @@ mod tests {
                 let mut root: Value =
                     serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
                 let site = root["sites"].as_sequence_mut().unwrap().get_mut(0).unwrap();
+                if rel_path[1] == "irrigation" {
+                    *get_path_mut(site, &["properties", "irrigation", "daywat", "monday"])
+                        .unwrap() = serde_yaml::from_str("1.0").unwrap();
+                }
                 *get_path_mut(site, rel_path).unwrap() = serde_yaml::from_str(yaml_val).unwrap();
                 let rc = load_run_config_from_value(&mut root).unwrap_or_else(|e| {
                     panic!("{display_suffix}={yaml_val} must succeed, got: {e}")
@@ -12620,6 +13726,10 @@ mod tests {
                 let mut root: Value =
                     serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
                 let site = root["sites"].as_sequence_mut().unwrap().get_mut(0).unwrap();
+                if rel_path[1] == "irrigation" {
+                    *get_path_mut(site, &["properties", "irrigation", "daywat", "monday"])
+                        .unwrap() = serde_yaml::from_str("1.0").unwrap();
+                }
                 for pair_path in pair_paths {
                     *get_path_mut(site, pair_path).unwrap() =
                         serde_yaml::from_str(null_form).unwrap();
@@ -12666,6 +13776,10 @@ mod tests {
                 let mut root: Value =
                     serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
                 let site = root["sites"].as_sequence_mut().unwrap().get_mut(0).unwrap();
+                if rel_path[1] == "irrigation" {
+                    *get_path_mut(site, &["properties", "irrigation", "daywat", "monday"])
+                        .unwrap() = serde_yaml::from_str("1.0").unwrap();
+                }
                 *get_path_mut(site, rel_path).unwrap() = serde_yaml::from_str(bad_yaml).unwrap();
                 let err = load_run_config_from_value(&mut root).expect_err(&format!(
                     "{display_suffix}={bad_yaml} must be rejected instead of silently zeroed"
@@ -12675,6 +13789,84 @@ mod tests {
                     "{display_suffix}={bad_yaml}: expected path and `{expected_phrase}` in error, got: {err}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn inactive_irrigation_skips_ie_start_ie_end_and_exports_zero() {
+        for (label, water_use_yaml, daywat_monday_yaml) in [
+            ("observed_water_use_with_daywat_on", "{value: 1}", "1.0"),
+            ("modelled_water_use_with_all_daywat_zero", "{value: 0}", "0.0"),
+        ] {
+            for (ie_start_yaml, ie_end_yaml) in [
+                ("20.5", "null"),
+                ("0", "367"),
+                ("\"abc\"", "true"),
+                ("{value: 120}", "null"),
+            ] {
+                let mut root: Value =
+                    serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+                *get_path_mut(&mut root, &["model", "physics", "water_use"]).unwrap() =
+                    serde_yaml::from_str(water_use_yaml).unwrap();
+                let site = root["sites"].as_sequence_mut().unwrap().get_mut(0).unwrap();
+                *get_path_mut(site, &["properties", "irrigation", "daywat", "monday"]).unwrap() =
+                    serde_yaml::from_str(daywat_monday_yaml).unwrap();
+                *get_path_mut(site, &["properties", "irrigation", "ie_start"]).unwrap() =
+                    serde_yaml::from_str(ie_start_yaml).unwrap();
+                *get_path_mut(site, &["properties", "irrigation", "ie_end"]).unwrap() =
+                    serde_yaml::from_str(ie_end_yaml).unwrap();
+
+                let rc = load_run_config_from_value(&mut root).unwrap_or_else(|e| {
+                    panic!("{label} ({ie_start_yaml}, {ie_end_yaml}) must succeed when inactive, got: {e}")
+                });
+                assert_eq!(rc.site.irrigation.ie_start, 0, "{label} ie_start");
+                assert_eq!(rc.site.irrigation.ie_end, 0, "{label} ie_end");
+            }
+        }
+    }
+
+    #[test]
+    fn active_irrigation_rejects_unpaired_ie_start_ie_end() {
+        for (label, ie_start_yaml, ie_end_yaml, expected_missing) in [
+            ("ie_start_set_ie_end_null", "120", "null", "ie_end"),
+            ("ie_start_null_ie_end_set", "null", "240", "ie_start"),
+            ("ie_start_wrapped_ie_end_omitted", "{value: 120}", "__OMIT__", "ie_end"),
+            ("ie_start_omitted_ie_end_wrapped", "__OMIT__", "{value: 240}", "ie_start"),
+        ] {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+            *get_path_mut(&mut root, &["model", "physics", "water_use"]).unwrap() =
+                serde_yaml::from_str("{value: 0}").unwrap();
+            let site = root["sites"].as_sequence_mut().unwrap().get_mut(0).unwrap();
+            *get_path_mut(site, &["properties", "irrigation", "daywat", "monday"]).unwrap() =
+                serde_yaml::from_str("1.0").unwrap();
+            let irr_map = get_path_mut(site, &["properties", "irrigation"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            if ie_start_yaml == "__OMIT__" {
+                irr_map.remove(Value::String("ie_start".to_string()));
+            } else {
+                irr_map.insert(
+                    Value::String("ie_start".to_string()),
+                    serde_yaml::from_str(ie_start_yaml).unwrap(),
+                );
+            }
+            if ie_end_yaml == "__OMIT__" {
+                irr_map.remove(Value::String("ie_end".to_string()));
+            } else {
+                irr_map.insert(
+                    Value::String("ie_end".to_string()),
+                    serde_yaml::from_str(ie_end_yaml).unwrap(),
+                );
+            }
+
+            let err = load_run_config_from_value(&mut root)
+                .expect_err(&format!("{label} must reject half-paired irrigation window"));
+            assert!(
+                err.contains(expected_missing),
+                "{label}: expected error mentioning {expected_missing}, got: {err}"
+            );
         }
     }
 
@@ -12928,5 +14120,551 @@ mod tests {
                 && missing_wall_spec.contains("wall_specular_frac"),
             "unexpected error: {missing_wall_spec}"
         );
+    }
+
+    #[test]
+    fn land_cover_sfr_sum_contract_enforced_at_native_boundary() {
+        let yaml_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test/fixtures/bridge/sample_resolved.yml");
+        let base_text = std::fs::read_to_string(&yaml_path).expect("sample_resolved.yml");
+        let base_root: Value = serde_yaml::from_str(&base_text).expect("parse sample YAML");
+
+        let paved_sfr = read_numeric(
+            &base_root["sites"][0],
+            &["properties", "land_cover", "paved", "sfr"],
+        )
+        .expect("paved.sfr");
+
+        // 1. Drift outside 1e-4 (+0.0002) is rejected across value, str, and file entry points.
+        let mut drift_bad = base_root.clone();
+        *get_path_mut(
+            first_site_mut(&mut drift_bad).unwrap(),
+            &["properties", "land_cover", "paved", "sfr"],
+        )
+        .unwrap() = Value::from(paved_sfr + 0.0002);
+        let bad_yaml = serde_yaml::to_string(&drift_bad).expect("serialise bad YAML");
+        let tmp_dir = std::env::temp_dir().join(format!(
+            "suews_sfr_sum_contract_{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
+        let bad_file = tmp_dir.join("bad_sfr.yml");
+        std::fs::write(&bad_file, &bad_yaml).expect("write bad YAML");
+
+        for (label, res) in [
+            ("value", load_run_config_from_value(&mut drift_bad.clone())),
+            ("str", load_run_config_from_str(&bad_yaml)),
+            ("file", load_run_config(&bad_file)),
+        ] {
+            let err = res.expect_err(&format!("{label}: drift > 1e-4 must be rejected"));
+            assert!(
+                err.contains("land_cover") && err.contains("sfr") && err.contains("1.0"),
+                "{label}: unexpected error: {err}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+
+        // 2. All-zero surface fractions are rejected.
+        let mut all_zero = base_root.clone();
+        for (surf, _) in SURFACE_YAML_ORDER {
+            *get_path_mut(
+                first_site_mut(&mut all_zero).unwrap(),
+                &["properties", "land_cover", surf, "sfr"],
+            )
+            .unwrap() = Value::from(0.0);
+        }
+        let err_zero = load_run_config_from_value(&mut all_zero)
+            .expect_err("all-zero surface fractions must be rejected");
+        assert!(
+            err_zero.contains("land_cover") && err_zero.contains("sfr"),
+            "unexpected all-zero error: {err_zero}"
+        );
+
+        // 3. Small drift within 1e-4 (+5e-5) remains accepted.
+        let mut drift_ok = base_root.clone();
+        *get_path_mut(
+            first_site_mut(&mut drift_ok).unwrap(),
+            &["properties", "land_cover", "paved", "sfr"],
+        )
+        .unwrap() = Value::from(paved_sfr + 5.0e-5);
+        load_run_config_from_value(&mut drift_ok)
+            .expect("drift within 1e-4 should remain accepted at native boundary");
+    }
+
+    #[test]
+    fn require_if_active_numeric_and_i32_relax_inactive_placeholders_and_keep_active_strict() {
+        let root: Value = serde_yaml::from_str(
+            "\
+valid_f: 3.5
+neg_zero: -0.0
+wrapped_f: {value: -999.0}
+valid_i: 2
+wrapped_i: {value: 4.0}
+i32_min: -2147483648
+i32_max: 2147483647
+i32_under: -2147483649
+i32_over: 2147483648
+frac_i: 1.5
+huge_i: 1.0e12
+null_bare: null
+null_wrapped: {value: null}
+nested_wrap: {value: {value: 2}}
+ref_only: {ref: {desc: omitted}}
+placeholder_str: TBD
+wrapped_placeholder: {value: 'N/A'}
+empty_str: ''
+bool_val: true
+seq_val: [1, 2]
+map_val: {nested: 1}
+nan_val: .nan
+inf_val: .inf
+ninf_val: -.inf
+wrapped_nan: {value: .nan}
+wrapped_inf: {value: .inf}
+wrapped_ninf: {value: -.inf}
+",
+        )
+        .expect("test YAML must parse");
+
+        // Inactive (`required = false`): finite values pass through (preserving
+        // -0.0 bit-for-bit), while missing, null, nested wrapper, ref-only, and
+        // non-numeric placeholder values return Ok(None).
+        assert_eq!(
+            require_if_active_numeric(&root, &["valid_f"], "s", false),
+            Ok(Some(3.5))
+        );
+        assert_eq!(
+            require_if_active_numeric(&root, &["neg_zero"], "s", false)
+                .unwrap()
+                .unwrap()
+                .to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        assert_eq!(
+            require_if_active_numeric(&root, &["wrapped_f"], "s", false),
+            Ok(Some(-999.0))
+        );
+        for key in [
+            "missing_key",
+            "null_bare",
+            "null_wrapped",
+            "nested_wrap",
+            "ref_only",
+            "placeholder_str",
+            "wrapped_placeholder",
+            "empty_str",
+            "bool_val",
+            "seq_val",
+            "map_val",
+        ] {
+            assert_eq!(
+                require_if_active_numeric(&root, &[key], "s", false),
+                Ok(None),
+                "inactive require_if_active_numeric must accept {key} as None"
+            );
+        }
+        // Inactive non-finite IEEE values are still rejected naming the path.
+        for key in [
+            "nan_val",
+            "inf_val",
+            "ninf_val",
+            "wrapped_nan",
+            "wrapped_inf",
+            "wrapped_ninf",
+        ] {
+            let err = require_if_active_numeric(&root, &[key], "s", false)
+                .expect_err(&format!("inactive {key} must still reject non-finite"));
+            assert!(
+                err.contains(&format!("`s.{key}`")) && err.contains("non-finite"),
+                "{key}: {err}"
+            );
+        }
+
+        // Active (`required = true`): only valid finite numbers pass; every missing,
+        // null, nested wrapper, placeholder, or non-finite value fails with its canonical path.
+        assert_eq!(
+            require_if_active_numeric(&root, &["valid_f"], "s", true),
+            Ok(Some(3.5))
+        );
+        assert_eq!(
+            require_if_active_numeric(&root, &["neg_zero"], "s", true)
+                .unwrap()
+                .unwrap()
+                .to_bits(),
+            (-0.0_f64).to_bits()
+        );
+        for key in [
+            "missing_key",
+            "null_bare",
+            "null_wrapped",
+            "nested_wrap",
+            "ref_only",
+            "placeholder_str",
+            "wrapped_placeholder",
+            "empty_str",
+            "bool_val",
+            "seq_val",
+            "map_val",
+            "nan_val",
+            "inf_val",
+            "ninf_val",
+            "wrapped_nan",
+            "wrapped_inf",
+            "wrapped_ninf",
+        ] {
+            let err = require_if_active_numeric(&root, &[key], "s", true)
+                .expect_err(&format!("active require_if_active_numeric must reject {key}"));
+            assert!(err.contains(&format!("`s.{key}`")), "{key}: {err}");
+        }
+
+        // Integer counterpart: inactive accepts exact integers across the full
+        // inclusive i32 range (including -0.0 -> 0) as Some, and relaxes missing,
+        // null, placeholders, nested wrappers, fractional, and adjacent
+        // out-of-range finite values to Ok(None), while still rejecting non-finite IEEE values.
+        assert_eq!(
+            require_if_active_i32(&root, &["valid_i"], "s", false),
+            Ok(Some(2))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["wrapped_i"], "s", false),
+            Ok(Some(4))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["neg_zero"], "s", false),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["i32_min"], "s", false),
+            Ok(Some(i32::MIN))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["i32_max"], "s", false),
+            Ok(Some(i32::MAX))
+        );
+        for key in [
+            "missing_key",
+            "null_bare",
+            "null_wrapped",
+            "nested_wrap",
+            "ref_only",
+            "placeholder_str",
+            "wrapped_placeholder",
+            "empty_str",
+            "bool_val",
+            "seq_val",
+            "map_val",
+            "frac_i",
+            "i32_under",
+            "i32_over",
+            "huge_i",
+        ] {
+            assert_eq!(
+                require_if_active_i32(&root, &[key], "s", false),
+                Ok(None),
+                "inactive require_if_active_i32 must accept {key} as None"
+            );
+        }
+        for key in [
+            "nan_val",
+            "inf_val",
+            "ninf_val",
+            "wrapped_nan",
+            "wrapped_inf",
+            "wrapped_ninf",
+        ] {
+            let err = require_if_active_i32(&root, &[key], "s", false)
+                .expect_err(&format!("inactive i32 {key} must still reject non-finite"));
+            assert!(
+                err.contains(&format!("`s.{key}`")) && err.contains("non-finite"),
+                "{key}: {err}"
+            );
+        }
+        assert_eq!(
+            require_if_active_i32(&root, &["valid_i"], "s", true),
+            Ok(Some(2))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["neg_zero"], "s", true),
+            Ok(Some(0))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["i32_min"], "s", true),
+            Ok(Some(i32::MIN))
+        );
+        assert_eq!(
+            require_if_active_i32(&root, &["i32_max"], "s", true),
+            Ok(Some(i32::MAX))
+        );
+        for key in [
+            "missing_key",
+            "null_bare",
+            "null_wrapped",
+            "nested_wrap",
+            "ref_only",
+            "placeholder_str",
+            "wrapped_placeholder",
+            "empty_str",
+            "bool_val",
+            "seq_val",
+            "map_val",
+            "frac_i",
+            "i32_under",
+            "i32_over",
+            "huge_i",
+            "nan_val",
+            "inf_val",
+            "ninf_val",
+            "wrapped_nan",
+            "wrapped_inf",
+            "wrapped_ninf",
+        ] {
+            let err = require_if_active_i32(&root, &[key], "s", true)
+                .expect_err(&format!("active require_if_active_i32 must reject {key}"));
+            assert!(err.contains(&format!("`s.{key}`")), "{key}: {err}");
+        }
+    }
+
+    #[test]
+    fn inactive_stebbs_skips_stebbs_and_archetype_overrides_and_keeps_active_strict() {
+        let default_site =
+            suews_site_default_from_fortran().expect("default Fortran site should load");
+        let default_stebbs = stebbs_prm_to_map(&default_site.stebbs);
+        let default_archetype = building_archetype_prm_to_map(&default_site.building_archtype);
+
+        // 1. Both nested (`stebbs.enabled: false`) and flat (`stebbsmethod: 0`,
+        //    `stebbs: {value: 0}`) disable STEBBS and skip STEBBS/archetype
+        //    overrides even when blocks are omitted, null, malformed, carry
+        //    broken 10-minute profiles, or hold distinct numeric overrides.
+        for mode in [
+            "nested_false_wrapped_tbd",
+            "nested_false_bare_tbd",
+            "flat_stebbsmethod_0_tbd",
+            "legacy_stebbs_0_tbd",
+        ] {
+            let make_inactive = || -> Value {
+                let mut root: Value =
+                    serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+                let physics = get_path_mut(&mut root, &["model", "physics"])
+                    .unwrap()
+                    .as_mapping_mut()
+                    .unwrap();
+                physics.remove(Value::String("stebbs".to_string()));
+                physics.remove(Value::String("stebbsmethod".to_string()));
+                physics.remove(Value::String("rcmethod".to_string()));
+                physics.remove(Value::String("setpointmethod".to_string()));
+                match mode {
+                    "nested_false_wrapped_tbd" => {
+                        physics.insert(
+                            Value::String("stebbs".to_string()),
+                            serde_yaml::from_str(
+                                "{enabled: {value: false}, capacitance: {value: TBD}, setpoint: {value: TBD}}",
+                            )
+                            .unwrap(),
+                        );
+                    }
+                    "nested_false_bare_tbd" => {
+                        physics.insert(
+                            Value::String("stebbs".to_string()),
+                            serde_yaml::from_str(
+                                "{enabled: false, capacitance: TBD, setpoint: TBD}",
+                            )
+                            .unwrap(),
+                        );
+                    }
+                    "flat_stebbsmethod_0_tbd" => {
+                        physics.insert(
+                            Value::String("stebbsmethod".to_string()),
+                            serde_yaml::from_str("{value: 0}").unwrap(),
+                        );
+                        physics.insert(
+                            Value::String("rcmethod".to_string()),
+                            serde_yaml::from_str("TBD").unwrap(),
+                        );
+                        physics.insert(
+                            Value::String("setpointmethod".to_string()),
+                            serde_yaml::from_str("{value: TBD}").unwrap(),
+                        );
+                    }
+                    "legacy_stebbs_0_tbd" => {
+                        physics.insert(
+                            Value::String("stebbs".to_string()),
+                            serde_yaml::from_str("{value: 0}").unwrap(),
+                        );
+                        physics.insert(
+                            Value::String("capacitance".to_string()),
+                            serde_yaml::from_str("{value: TBD}").unwrap(),
+                        );
+                        physics.insert(
+                            Value::String("setpoint".to_string()),
+                            serde_yaml::from_str("TBD").unwrap(),
+                        );
+                    }
+                    _ => unreachable!(),
+                }
+                root
+            };
+
+            // 1a. Complete fixture values are ignored (site.stebbs & site.building_archtype stay default).
+            let mut untouched = make_inactive();
+            let parsed = load_run_config_from_value(&mut untouched)
+                .unwrap_or_else(|e| panic!("{mode}: inactive STEBBS run must load: {e}"));
+            assert_eq!(parsed.config.stebbs_method, 0, "{mode}");
+            assert_eq!(
+                stebbs_prm_to_map(&parsed.site.stebbs),
+                default_stebbs,
+                "{mode}: inactive STEBBS must keep default stebbs params"
+            );
+            assert_eq!(
+                building_archetype_prm_to_map(&parsed.site.building_archtype),
+                default_archetype,
+                "{mode}: inactive STEBBS must keep default building_archtype params"
+            );
+
+            // 1b. Broken/incomplete 10-minute profiles and placeholder scalars in
+            //     properties.stebbs and properties.building_archetype do not fail.
+            let mut broken_profiles = make_inactive();
+            let site = first_site_mut(&mut broken_profiles).unwrap();
+            *get_path_mut(site, &["properties", "stebbs"]).unwrap() = serde_yaml::from_str(
+                "\
+profile_flow_hot_water: {working_day: {'1': 'bad'}}
+profile_appliance: null
+power_density_lighting: 'TBD'
+convection_coefficient_wall_internal: .nan
+",
+            )
+            .unwrap();
+            *get_path_mut(site, &["properties", "building_archetype"]).unwrap() =
+                serde_yaml::from_str(
+                    "\
+profile_metabolism: {working_day: {'999': 1.0}}
+profile_setpoint_temperature_heating_air: 'not-a-profile'
+profile_setpoint_temperature_cooling_air: {holiday: {}}
+thickness_wall: .nan
+",
+                )
+                .unwrap();
+            let parsed_broken = load_run_config_from_value(&mut broken_profiles)
+                .unwrap_or_else(|e| panic!("{mode}: inactive broken STEBBS/archetype must pass: {e}"));
+            assert_eq!(
+                stebbs_prm_to_map(&parsed_broken.site.stebbs),
+                default_stebbs,
+                "{mode}: broken inactive STEBBS must keep defaults"
+            );
+            assert_eq!(
+                building_archetype_prm_to_map(&parsed_broken.site.building_archtype),
+                default_archetype,
+                "{mode}: broken inactive archetype must keep defaults"
+            );
+
+            // 1c. Missing or null properties.stebbs / properties.building_archetype pass.
+            let mut omitted_and_null = make_inactive();
+            let props = get_path_mut(first_site_mut(&mut omitted_and_null).unwrap(), &["properties"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            props.remove(Value::String("stebbs".to_string()));
+            props.insert(Value::String("building_archetype".to_string()), Value::Null);
+            load_run_config_from_value(&mut omitted_and_null)
+                .unwrap_or_else(|e| panic!("{mode}: omitted/null inactive STEBBS/archetype must pass: {e}"));
+        }
+
+        // 2. Malformed `model.physics.stebbs.enabled` and malformed/missing
+        //    `model.physics.stebbsmethod` are STILL strictly rejected.
+        for bad_enabled in ["{value: 2}", "{value: maybe}", "null", "[true]"] {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+            *get_path_mut(&mut root, &["model", "physics", "stebbs", "enabled"]).unwrap() =
+                serde_yaml::from_str(bad_enabled).unwrap();
+            let err = load_run_config_from_value(&mut root)
+                .expect_err(&format!("malformed stebbs.enabled={bad_enabled} must fail"));
+            assert!(
+                err.contains("stebbs.enabled"),
+                "bad_enabled={bad_enabled}: {err}"
+            );
+        }
+        for bad_method in ["null", "1.5", ".nan", "\"bad\""] {
+            let mut root: Value =
+                serde_yaml::from_str(sample_fixture_yaml()).expect("sample fixture parses");
+            let physics = get_path_mut(&mut root, &["model", "physics"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            physics.remove(Value::String("stebbs".to_string()));
+            physics.insert(
+                Value::String("stebbsmethod".to_string()),
+                serde_yaml::from_str(bad_method).unwrap(),
+            );
+            let err = load_run_config_from_value(&mut root)
+                .expect_err(&format!("malformed stebbsmethod={bad_method} must fail"));
+            assert!(
+                err.contains("stebbs") || err.contains("stebbsmethod"),
+                "bad_method={bad_method}: {err}"
+            );
+        }
+
+        // 3. When STEBBS is active (`STEBBSmethod != 0`), overrides are applied
+        //    and broken 10-minute profiles in both stebbs and building_archetype
+        //    remain strictly rejected.
+        let active: Value =
+            serde_yaml::from_str(stebbs_fixture_yaml()).expect("stebbs fixture parses");
+        let parsed_active = load_run_config_from_value(&mut active.clone())
+            .expect("active STEBBS fixture must load");
+        assert_eq!(parsed_active.config.stebbs_method, 1);
+        assert_ne!(
+            stebbs_prm_to_map(&parsed_active.site.stebbs),
+            default_stebbs,
+            "active STEBBS must apply stebbs overrides"
+        );
+        assert_ne!(
+            building_archetype_prm_to_map(&parsed_active.site.building_archtype),
+            default_archetype,
+            "active STEBBS must apply building_archetype overrides"
+        );
+
+        let mut active_bad_stebbs_prof = active.clone();
+        *get_path_mut(
+            first_site_mut(&mut active_bad_stebbs_prof).unwrap(),
+            &["properties", "stebbs", "profile_flow_hot_water"],
+        )
+        .unwrap() = serde_yaml::from_str("{working_day: {'1': 0.5}}").unwrap();
+        let err = load_run_config_from_value(&mut active_bad_stebbs_prof)
+            .expect_err("active STEBBS must reject incomplete hot_water_flow_profile");
+        assert!(err.contains("HotWaterFlowProfile"), "{err}");
+
+        let mut active_bad_arch_prof = active.clone();
+        *get_path_mut(
+            first_site_mut(&mut active_bad_arch_prof).unwrap(),
+            &["properties", "building_archetype", "profile_metabolism"],
+        )
+        .unwrap() = serde_yaml::from_str("{working_day: {'1': 1.0}}").unwrap();
+        let err = load_run_config_from_value(&mut active_bad_arch_prof)
+            .expect_err("active STEBBS must reject incomplete metabolism_profile");
+        assert!(err.contains("MetabolismProfile"), "{err}");
+
+        for (selector_key, bad_val) in [
+            ("capacitance", "{value: TBD}"),
+            ("setpoint", "TBD"),
+        ] {
+            let mut active_bad_sel = active.clone();
+            let physics = get_path_mut(&mut active_bad_sel, &["model", "physics"])
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            let stebbs = physics
+                .get_mut(Value::String("stebbs".to_string()))
+                .unwrap()
+                .as_mapping_mut()
+                .unwrap();
+            stebbs.insert(
+                Value::String(selector_key.to_string()),
+                serde_yaml::from_str(bad_val).unwrap(),
+            );
+            let err = load_run_config_from_value(&mut active_bad_sel)
+                .expect_err(&format!("active STEBBS must reject {selector_key}={bad_val}"));
+            assert!(
+                err.contains("unknown scheme name"),
+                "{selector_key}: {err}"
+            );
+        }
     }
 }

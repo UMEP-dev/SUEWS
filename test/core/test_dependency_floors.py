@@ -18,7 +18,11 @@ from packaging.requirements import Requirement
 import pytest
 import yaml
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-TOOLING")]
+pytestmark = [
+    pytest.mark.tooling,
+    pytest.mark.os_compat,
+    pytest.mark.contract("C-TOOLING"),
+]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts/security/check_lowest_direct_resolution.py"
@@ -623,6 +627,7 @@ def _run_workflow_path_pipeline(
         "PHYSICS_CHANGE": "false",
         "PR_PYPROJECT": str(REPO_ROOT / "pyproject.toml"),
     }
+    matrix_env.pop("GATE_AXIS_SCHEMA", None)
     subprocess.run(
         ["bash", str(REPO_ROOT / ".github/scripts/determine-matrix.sh")],
         env=matrix_env,
@@ -641,6 +646,7 @@ def _run_workflow_path_pipeline(
 
     gate_env = dict(os.environ)
     for var in (
+        "GATE_AXIS_SCHEMA",
         "EVENT_NAME",
         "LOWEST_DIRECT_DEPS_RESULT",
         "LOWEST_DIRECT_DEPS_REQUIRED",

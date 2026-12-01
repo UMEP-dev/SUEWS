@@ -20,22 +20,25 @@ checkpoint object for restart workflows:
    output = sim.run()
 
    # Access the data structures
-   df_state_init = sim.df_state_init   # Input: initial states
-   df_forcing = sim.df_forcing         # Input: forcing data
-   df_output = sim.results             # Output: simulation results
-   df_state_final = sim.df_state_final # Legacy/developer final states
-   checkpoint = output.checkpoint      # Preferred restart artefact
+   df_state_init = sim.state_init        # Input: initial states
+   df_forcing = sim.forcing.df           # Input: forcing data
+   df_output = output.df                 # Output: simulation results
+   df_state_final = output.state_final   # Legacy compatibility state view
+   checkpoint = output.checkpoint        # Preferred restart artefact
 
 **Input DataFrames:**
 
-- ``df_state_init``: Model initial states and configuration parameters
-- ``df_forcing``: Meteorological forcing data time series
+- ``df_state_init`` (:attr:`~supy.SUEWSSimulation.state_init`): Model initial states and configuration parameters
+- ``df_forcing`` (``sim.forcing.df``): Meteorological forcing data time series
 
 **Output and restart objects:**
 
-- ``df_output`` (or ``sim.results``): Model output results for scientific analysis
-- ``df_state_final``: Legacy/developer final states for compatibility and inspection
-- ``SUEWSCheckpoint``: Typed runtime state for continuation runs
+- ``df_output`` (``output.df``): Model output results for scientific analysis
+- ``df_state_final`` (``output.state_final``, also :attr:`~supy.SUEWSSimulation.state_final`): Legacy compatibility view (repeats the initial states; see below)
+- ``SUEWSCheckpoint`` (``output.checkpoint``): Typed runtime state for continuation runs
+
+The deprecated ``sim.results`` property returns the same DataFrame as
+``output.df``.
 
 
 Input
@@ -51,12 +54,10 @@ Input
 .. code-block:: python
 
    >>> df_state_init.head()
-   var     ah_min       ah_slope_cooling      ...  z z0m_in zdm_in
-   ind_dim   (0,)  (1,)             (0,) (1,) ...  0      0      0
-   grid
-   98        15.0  15.0              2.7  2.7 ... 49.6   1.9   14.2
-
-   [1 rows x 1200 columns]
+   var     ah_min       ah_slope_cooling       ...     z z0m_in zdm_in
+   ind_dim   (0,)  (1,)             (0,) (1,)  ...     0      0      0
+   grid                                        ...
+   1         15.0  15.0              2.7  2.7  ...  40.0    1.9   14.2
 
 The details of all state variables can be found in :doc:`/data-structures/df_state`.
 
@@ -68,6 +69,10 @@ actually be of higher dimension. The ``ind_dim`` level in columns indicates vari
 - ``0`` for scalars
 - ``(ind_dim1, ind_dim2, ...)`` for arrays (vectors are 1D arrays)
 
+The sample values shown here come from
+:meth:`~supy.SUEWSSimulation.from_sample_data` and change with the sample
+configuration.
+
 For example, ``ohm_coef`` has dimension {8, 4, 3} according to
 :option:`its description <ohm_coef>`. The flattened representation:
 
@@ -75,8 +80,8 @@ For example, ``ohm_coef`` has dimension {8, 4, 3} according to
 
    >>> df_state_init.loc[:, "ohm_coef"]
    ind_dim  (0, 0, 0)  (0, 0, 1)  (0, 0, 2)  ...  (7, 3, 1)  (7, 3, 2)
-   grid
-   98           0.719      0.194      -36.6  ...        0.6      -30.0
+   grid                                      ...
+   1            0.722        0.3     -36.14  ...        0.6      -30.0
 
    [1 rows x 96 columns]
 
@@ -93,9 +98,9 @@ Users should follow the dimensionality requirements when preparing or modifying 
 .. code-block:: python
 
    >>> df_forcing.head()
-                          iy  id  it  imin  ...   U     RH    Tair    pres  rain  kdown
-   2012-01-01 00:05:00  2012   1   0     5  ...  4.5  85.46  11.77  1001.5   0.0   0.15
-   2012-01-01 00:10:00  2012   1   0    10  ...  4.5  85.46  11.77  1001.5   0.0   0.15
+                          iy  id  it  imin  ...  kdiff   kdir   wdir  isec
+   2012-01-01 00:05:00  2012   1   0     5  ... -999.0 -999.0 -999.0     0
+   2012-01-01 00:10:00  2012   1   0    10  ... -999.0 -999.0 -999.0     0
    ...
 
 The details of all forcing variables can be found in :doc:`/data-structures/df_forcing`.
@@ -104,13 +109,17 @@ Missing values can be specified with ``-999``, which is the default NaN value ac
 
 .. note::
 
-   The index of ``df_forcing`` **must be** a ``DatetimeIndex``. The model time-step size
-   is determined by the forcing data's temporal resolution:
+   The index of ``df_forcing`` **must be** a ``DatetimeIndex``. The model
+   time step is set by ``model.control.tstep`` in the configuration (in
+   seconds); forcing data loaded through
+   :meth:`~supy.SUEWSSimulation.update_forcing` or from the configuration are
+   resampled to that time step. The hourly sample forcing is therefore held
+   at the sample configuration's 300 s time step:
 
    .. code-block:: python
 
       >>> df_forcing.index.freq
-      <300 * Seconds>  # 5-minute time step
+      <300 * Seconds>
 
 
 Output
@@ -127,47 +136,50 @@ and **output variables by group** in columns (MultiIndex levels: ``group`` and `
 .. code-block:: python
 
    >>> df_output.head()
-   group                        SUEWS                              ...
-   var                          Kdown       Kup    Ldown      Lup  ...
-   grid datetime
-   98   2012-01-01 00:05:00  0.153333  0.018279  344.31  371.99   ...
-        2012-01-01 00:10:00  0.153333  0.018279  344.31  371.99   ...
+   group                    SUEWS                                    ...
+   var                      Kdown       Kup       Ldown         Lup  ...
+   grid datetime                                                     ...
+   1    2012-01-01 00:05:00  0.16  0.017664  344.268283  371.776659  ...
+        2012-01-01 00:10:00  0.16  0.017664  344.268283  371.776659  ...
    ...
-
-   [5 rows x 218 columns]
 
 The details of all output variables can be found in :doc:`/outputs/variables/index`.
 
-Output is recorded at the same temporal resolution as the forcing data:
+``df_output`` holds one row per model time step. The ``datetime`` index level
+carries no ``freq`` attribute, so infer the step from the timestamps:
 
 .. code-block:: python
 
-   >>> df_output.index.levels[1].freq == df_forcing.index.freq
-   True
+   >>> import pandas as pd
+   >>> pd.infer_freq(df_output.xs(1, level="grid").index)
+   '5min'
+
+Files written by :meth:`~supy.SUEWSSimulation.save` are resampled to the
+output frequency set in ``model.control.output``.
 
 
 .. _df_state_final:
 
-``df_state_final``: model final states
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``df_state_final``: legacy state view
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``df_state_final`` has the identical data structure as ``df_state_init`` except for an
-extra ``datetime`` level in the index, which stores temporal information associated with
-model states.
+``df_state_final`` has the same structure as ``df_state_init``: one row per
+grid, indexed by ``grid``, plus one extra column, ``version``, recording the
+SuPy version that wrote it. It is kept only as a compatibility view: it
+repeats the initial states passed to the run and does not contain the model
+state reached at the end of the run. That end-of-run state is carried by the
+``SUEWSCheckpoint`` (``output.checkpoint``) described below.
 
 .. code-block:: python
 
    >>> df_state_final.head()
-   var                      ah_min       ah_slope_cooling  ...  z z0m_in zdm_in
-   ind_dim                    (0,)  (1,)             (0,)  ...  0      0      0
-   datetime            grid
-   2012-01-01 00:05:00 98     15.0  15.0              2.7  ... 49.6   1.9   14.2
-   2013-01-01 00:05:00 98     15.0  15.0              2.7  ... 49.6   1.9   14.2
+   var     ah_min       ah_slope_cooling       ...     z z0m_in zdm_in           version
+   ind_dim   (0,)  (1,)             (0,) (1,)  ...     0      0      0                 0
+   grid                                        ...
+   1         15.0  15.0              2.7  2.7  ...  40.0    1.9   14.2  2026.11.29.dev14
 
-   [2 rows x 1200 columns]
-
-This structure is retained for compatibility and developer inspection of
-flattened state variables in DataFrame form.
+This structure is retained for compatibility with code written for the
+DataFrame interface.
 
 The meanings of state variables in ``df_state_final`` are the same as in ``df_state_init``,
 documented in :doc:`/data-structures/df_state`.
@@ -189,7 +201,9 @@ The checkpoint does not contain the full YAML configuration or forcing data. To
 continue a run, load the same YAML configuration, attach the next forcing
 period, and run from ``SUEWSSimulation.from_checkpoint(...)``. State-only
 checkpoint schema version 1 lacks the elapsed timer metadata required for
-correct continuation and must be regenerated with schema version 2. Chunked
+correct continuation, schema version 2 used the legacy ``[D 00:00, D 23:55]``
+``DailyState`` accumulation window, and schema version 3 carried timer fields
+that DyOHM no longer uses; all three must be regenerated with schema version 4. Chunked
 and restarted outputs are expected to match uninterrupted outputs within
 relative and absolute tolerances of ``1e-12``.
 
@@ -197,14 +211,18 @@ relative and absolute tolerances of ``1e-12``.
 
    from supy import SUEWSCheckpoint, SUEWSSimulation
 
-   checkpoint = SUEWSCheckpoint.from_file("{site}_SUEWS_checkpoint.json")
+   # Written earlier with output.checkpoint.to_file("checkpoint.json")
+   # (sim.save() also writes <site>_SUEWS_checkpoint.json to the output directory)
+   checkpoint = SUEWSCheckpoint.from_file("checkpoint.json")
 
    sim_next = SUEWSSimulation.from_checkpoint(
        "config.yml",
        checkpoint,
    )
+   # Template: your forcing for the period that follows the checkpoint, with
+   # matching date bounds (the configuration still holds the first period's dates)
    sim_next.update_forcing("forcing_next_period.txt")
-   output_next = sim_next.run()
+   output_next = sim_next.run(start_date="2013-01-01", end_date="2013-12-31")
 
 Use ``checkpoint.to_file(path)`` to write the checkpoint explicitly, or
 ``sim.save(path)`` to save it alongside the configured output files. Checkpoints

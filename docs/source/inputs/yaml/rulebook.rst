@@ -1,0 +1,1158 @@
+:doc-source: generated
+:doc-generator: docs/generate_rulebook_rst.py
+
+.. _validation_rulebook:
+
+Validation rulebook
+===================
+
+This page lists all 36 rules in the validator's rule catalogue,
+generated from the rule metadata and rule docstrings in SuPy. For how to run
+the validator and read its report, see :ref:`validation`. A few guards built
+into the validation engine itself, such as the checks on the shape of the
+``sites`` list and on conflicting or non-converging fixes, report findings
+without a catalogue entry and are not listed here.
+
+Reading the rulebook
+--------------------
+
+Each rule belongs to one validation phase and declares a *blocking class*.
+Only findings reported as errors can block. An error blocks when the
+rule's class blocks in the validation profile (``suews validate --mode
+public`` or ``--mode dev``); otherwise it is reported as a warning.
+Separately, any finding whose verdict is ``needs_input`` or
+``incomplete`` stops the configuration from being reported as runnable.
+
+.. list-table:: Blocking classes
+   :header-rows: 1
+   :widths: 22 48 15 15
+
+   * - Class
+     - Covers
+     - Blocks in ``public``
+     - Blocks in ``dev``
+   * - ``invariant``
+     - Configurations that would crash or invalidate a run.
+     - yes
+     - yes
+   * - ``experimental_feature``
+     - Use of an experimental scheme.
+     - yes
+     - no
+   * - ``inactive_scheme``
+     - Parameters of a scheme that is switched off.
+     - no
+     - no
+   * - ``advisory``
+     - Scientific guidance.
+     - no
+     - no
+
+Verdicts:
+
+- ``auto_fix``: a unique, non-physics, non-destructive fix the validator may apply.
+- ``suggest``: a unique fix that changes physics or removes values, applied only with consent.
+- ``choose``: several possible fixes; the user chooses one.
+- ``needs_input``: a blocking finding with no automatic fix; the user must edit the configuration.
+- ``notice``: a non-blocking finding with no automatic fix.
+- ``incomplete``: the rule could not finish; always blocks.
+
+A rule's *fix* is ``none`` (no automatic fix), ``unique`` (one correct
+fix) or ``multiple`` (several possible fixes). Together with whether the
+fix changes physics or removes values, and whether the finding blocks,
+it determines the verdict reported for a finding. Fixes that need
+consent are applied only with ``suews validate --science-fixes apply``.
+
+*Readiness level* is ``config_runnable`` for rules that decide whether
+the configuration itself can run, and ``run_ready`` for rules that also
+need the forcing data and run-time environment. *Reads* and *Writes* are
+the configuration paths a rule inspects and may change (``*`` matches any
+site); *Runs after* lists the rules whose results it depends on.
+
+These fields state each rule's declared policy in the catalogue. Checks
+in Phases A and C and the scientific fix planners set the verdict of
+their own findings, which can differ for an individual finding; for
+example, a renamed parameter is reported as an applied update. The
+description of each rule says what it reports.
+
+Rule summary
+------------
+
+.. list-table:: All rules
+   :header-rows: 1
+   :widths: 34 8 22 20 16
+
+   * - Rule
+     - Phase
+     - Category
+     - Blocking class
+     - Fix
+   * - :ref:`experimental_features <validation-rule-experimental-features>`
+     - A
+     - ``POLICY``
+     - ``experimental_feature``
+     - ``none``
+   * - :ref:`schema_completeness <validation-rule-schema-completeness>`
+     - A
+     - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`vertical_layer_dimensions <validation-rule-vertical-layer-dimensions>`
+     - A
+     - ``STRUCTURE``
+     - ``invariant``
+     - ``none``
+   * - :ref:`forcing_data <validation-rule-forcing-data>`
+     - A
+     - ``FORCING``
+     - ``invariant``
+     - ``none``
+   * - :ref:`run_period <validation-rule-run-period>`
+     - A
+     - ``FORCING``
+     - ``invariant``
+     - ``none``
+   * - :ref:`physics_params <validation-rule-physics-params>`
+     - B
+     - ``PHYSICS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`option_dependencies <validation-rule-option-dependencies>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`land_cover <validation-rule-land-cover>`
+     - B
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+   * - :ref:`geographic <validation-rule-geographic>`
+     - B
+     - ``GEOGRAPHY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`irrigation <validation-rule-irrigation>`
+     - B
+     - ``IRRIGATION``
+     - ``invariant``
+     - ``none``
+   * - :ref:`archetype_properties <validation-rule-archetype-properties>`
+     - B
+     - ``Archetype``
+     - ``invariant``
+     - ``none``
+   * - :ref:`occupants_metabolism <validation-rule-occupants-metabolism>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`daylight_control <validation-rule-daylight-control>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`internal_shading <validation-rule-internal-shading>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`stebbs_props <validation-rule-stebbs-props>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`setpoint <validation-rule-setpoint>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`rcmethod <validation-rule-rcmethod>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``invariant``
+     - ``none``
+   * - :ref:`same_albedo <validation-rule-same-albedo>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``none``
+   * - :ref:`same_emissivity <validation-rule-same-emissivity>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``none``
+   * - :ref:`forcing_height <validation-rule-forcing-height>`
+     - B
+     - ``FORCING``
+     - ``invariant``
+     - ``none``
+   * - :ref:`veg_albedo <validation-rule-veg-albedo>`
+     - B
+     - ``SEASONAL``
+     - ``advisory``
+     - ``none``
+   * - :ref:`land_cover_fraction_fix <validation-rule-land-cover-fraction-fix>`
+     - B
+     - ``LAND_COVER``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`initial_state_temperatures <validation-rule-initial-state-temperatures>`
+     - B
+     - ``SEASONAL``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`seasonal_lai_albedo <validation-rule-seasonal-lai-albedo>`
+     - B
+     - ``SEASONAL``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`soilstore_initialisation <validation-rule-soilstore-initialisation>`
+     - B
+     - ``INITIAL_STATES``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`hot_cold_run_switch <validation-rule-hot-cold-run-switch>`
+     - B
+     - ``INITIAL_STATES``
+     - ``advisory``
+     - ``multiple``
+   * - :ref:`dls_timezone_fix <validation-rule-dls-timezone-fix>`
+     - B
+     - ``GEOGRAPHY``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`rcmethod_capacity_fix <validation-rule-rcmethod-capacity-fix>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`disabled_scheme_nullification <validation-rule-disabled-scheme-nullification>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`setpoint_cleanup <validation-rule-setpoint-cleanup>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`wwr_wall_window_cleanup <validation-rule-wwr-wall-window-cleanup>`
+     - B
+     - ``MODEL_OPTIONS``
+     - ``advisory``
+     - ``unique``
+   * - :ref:`restart_readiness <validation-rule-restart-readiness>`
+     - C
+     - ``RUNTIME``
+     - ``invariant``
+     - ``none``
+   * - :ref:`backend_readiness <validation-rule-backend-readiness>`
+     - C
+     - ``RUNTIME``
+     - ``invariant``
+     - ``none``
+   * - :ref:`pydantic_model <validation-rule-pydantic-model>`
+     - C
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`critical_physics_nulls <validation-rule-critical-physics-nulls>`
+     - C
+     - ``CONFIG_CONSISTENCY``
+     - ``invariant``
+     - ``none``
+   * - :ref:`land_cover_sum_kernel <validation-rule-land-cover-sum-kernel>`
+     - C
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
+
+Phase A: completeness, policy and forcing
+-----------------------------------------
+
+.. _validation-rule-experimental-features:
+
+``experimental_features``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Checks whether ``model.physics`` enables an experimental scheme (STEBBS, or
+snow with ``snow_use`` not 0) or holds an unreadable STEBBS selector. Each one
+is a blocking error in the ``public`` profile and a non-blocking warning in the
+``dev`` profile.
+
+:Category: ``POLICY``
+:Blocking class: ``experimental_feature``
+:Errors block: yes in ``public``; no in ``dev``
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` in ``public``; ``notice`` in ``dev``
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``model.physics.snow_use``
+:Runs after: none
+
+.. _validation-rule-schema-completeness:
+
+``schema_completeness``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Compares the configuration with the ``SUEWSConfig`` schema, skipping parameters
+of inactive schemes. Missing physics options are blocking errors; other missing
+fields without a default, and keys that are not in the schema, are warnings.
+Legacy parameter names are renamed to their current names and reported as
+applied updates. Observed soil moisture set the legacy way is a blocking error
+until the configuration is converted.
+
+:Category: ``STRUCTURE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model``, ``sites``
+:Runs after: none
+
+.. _validation-rule-vertical-layer-dimensions:
+
+``vertical_layer_dimensions``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Applies when vertical layers are in use (EHC storage heat or SPARTACUS
+radiation). Each site's ``vertical_layers.nlayer`` must be an integer from 1 to
+15; ``building_frac`` and ``building_scale`` must have ``nlayer`` entries and
+``height`` ``nlayer`` + 1. With SPARTACUS, ``veg_frac``, ``veg_scale``,
+``veg_ext``, ``roofs``, ``walls`` and the initial-state ``roofs`` and ``walls``
+are checked too. Every length mismatch is a blocking error; arrays that are too
+short are padded with nulls for the user to fill in.
+
+:Category: ``STRUCTURE``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: vertical_layers active (EHC or SPARTACUS)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
+:Runs after: none
+
+.. _validation-rule-forcing-data:
+
+``forcing_data``
+~~~~~~~~~~~~~~~~
+
+When forcing checks are enabled, each forcing file named in
+``model.control.forcing`` must exist, load, and pass the forcing checks for the
+selected physics, and the forcing must cover the run from
+``model.control.start_time`` to ``model.control.end_time``. Failures are
+blocking errors. A null file entry means forcing is supplied at run time; it is
+reported as a warning and the check is skipped.
+
+:Category: ``FORCING``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: forcing validation enabled
+:Readiness level: ``run_ready``
+:Reads: ``model.control.forcing``, ``model.control.start_time``, ``model.control.end_time``
+:Runs after: none
+
+.. _validation-rule-run-period:
+
+``run_period``
+~~~~~~~~~~~~~~
+
+Loads the forcing as a run would (resampled to ``model.control.tstep``, with
+several files merged), cuts it to the run period between
+``model.control.start_time`` and ``model.control.end_time``, and repeats the
+forcing checks on that period. Any failure is a blocking error. Runs only when
+forcing checks are enabled and ``forcing_data`` passed.
+
+:Category: ``FORCING``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: forcing validation enabled
+:Readiness level: ``run_ready``
+:Reads: ``model.control.forcing``, ``model.control.start_time``, ``model.control.end_time``, ``model.control.tstep``
+:Runs after: none
+
+Phase B: scientific checks
+--------------------------
+
+.. _validation-rule-physics-params:
+
+``physics_params``
+~~~~~~~~~~~~~~~~~~
+
+Validate that the required physics options are present and set.
+
+Checks the ``model.physics`` section for every required physics option
+and reports each one that is missing or null.
+
+- A missing or empty ``model.physics`` section is reported as a warning
+  and the remaining checks are skipped.
+- Each required option that is missing or null is an error.
+- A pass result is returned when every required option is set.
+
+:Category: ``PHYSICS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_physics_parameters``
+
+.. _validation-rule-option-dependencies:
+
+``option_dependencies``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Validate the consistency of interdependent physics options.
+
+Checks combinations of physics options that cannot be used together, or
+that need supporting inputs.
+
+- The roughness-sublayer method must be compatible with the stability
+  method.
+- The storage-heat method must be compatible with the option that adds
+  anthropogenic heat to the OHM calculation.
+- The soil-moisture method must be consistent with the soil
+  observation inputs it needs.
+- SPARTACUS radiation cannot be combined with observed storage heat
+  and, where buildings are present, needs a facet-resolved storage-heat
+  method (EHC or STEBBS).
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.soil_observation``
+:Runs after: :ref:`physics_params <validation-rule-physics-params>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_model_option_dependencies``
+
+.. _validation-rule-land-cover:
+
+``land_cover``
+~~~~~~~~~~~~~~
+
+Validate land-cover fractions and the parameters of active surfaces.
+
+For each site, the surface fractions (``sfr``) of the seven land-cover
+types must sum to 1.0 within tolerance, and every surface with a
+nonzero fraction must carry the parameters SUEWS needs to model it.
+Biogenic CO2 parameters are required only when the emissions method
+enables biogenic CO2.
+
+- A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
+  a non-blocking warning that ``--science-fixes apply`` can normalise;
+  a larger deviation, or all fractions zero or missing, is an error.
+- A required parameter missing from a surface with ``sfr > 0`` is an
+  error.
+- Parameters under a surface with ``sfr == 0`` are not validated; a
+  warning notes that they are present but unused.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``, ``sites.*.properties.land_cover``, ``sites.*.properties.vertical_layers``, ``sites.*.initial_states``
+:Runs after: :ref:`physics_params <validation-rule-physics-params>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.other_rules.validate_land_cover_consistency``
+
+.. _validation-rule-geographic:
+
+``geographic``
+~~~~~~~~~~~~~~
+
+Validate site coordinates and related location parameters.
+
+For each site, latitude ``lat`` and longitude ``lng`` must be present,
+numeric and within range. A missing ``timezone`` is a warning, because
+it can be derived from the coordinates. The daylight-saving days
+``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+checked as a pair when given; a half-specified pair, or a location
+whose daylight-saving schedule has more than one period in the year,
+is reported.
+
+- ``lat`` must lie between -90 and 90 degrees.
+- ``lng`` must lie between -180 and 180 degrees.
+- A pass result is added for a site with no geographic errors.
+
+:Category: ``GEOGRAPHY``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.start_time``, ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions``
+:Runs after: none
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.other_rules.validate_geographic_parameters``
+
+.. _validation-rule-irrigation:
+
+``irrigation``
+~~~~~~~~~~~~~~
+
+Validate the irrigation window for sites with modelled irrigation.
+
+Applies only where irrigation is modelled (``water_use`` is 0 and
+irrigation is enabled on at least one day of the week through
+``daywat``). The start and end days of the irrigation season,
+``ie_start`` and ``ie_end``, are either both null (no irrigation
+window) or both integer days of the year: 1 to 365 in a non-leap
+model year, otherwise 1 to 366. Setting only one of them is an error.
+Outside the tropics, an advisory is added when a window falls outside
+the local warm season.
+
+:Category: ``IRRIGATION``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: active modelled irrigation (water_use == 0 and any daywat == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.water_use``, ``sites.*.properties.irrigation``, ``sites.*.properties.lat``
+:Runs after: :ref:`geographic <validation-rule-geographic>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.other_rules.validate_irrigation_parameters``
+
+.. _validation-rule-archetype-properties:
+
+``archetype_properties``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Validate the radiation properties of the building archetype.
+
+Applies when STEBBS is enabled in its default mode. For the wall and the
+roof of each site's ``building_archetype``, the external reflectivity,
+absorptivity and transmissivity must sum to 1.
+
+:Category: ``Archetype``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.check_archetype_properties``
+
+.. _validation-rule-occupants-metabolism:
+
+``occupants_metabolism``
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Check that occupancy and the metabolism profile agree.
+
+Applies when STEBBS is enabled in its default mode. When a site's
+``building_archetype.occupants`` is 0, every entry of
+``profile_metabolism`` in the ``working_day`` and ``holiday`` profiles
+must be 0 or null; nonzero entries are errors.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.check_occupants_metabolism``
+
+.. _validation-rule-daylight-control:
+
+``daylight_control``
+~~~~~~~~~~~~~~~~~~~~
+
+Validate the STEBBS daylight-control switch.
+
+Applies when STEBBS is enabled in its default mode. When set,
+``daylight_control`` must be 0 (off) or 1 (on); when it is 1,
+``threshold_lighting_illuminance`` must be provided. An unset switch is
+not reported by this rule.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.check_daylight_control``
+
+.. _validation-rule-internal-shading:
+
+``internal_shading``
+~~~~~~~~~~~~~~~~~~~~
+
+Validate the STEBBS internal window-shading controls.
+
+Applies when STEBBS is enabled in its default mode. When set,
+``internal_shading`` must be 0, 1 or 2, and the shading inputs the
+selected mode needs (``reduction_factor_shading``,
+``temperature_threshold_shading`` and ``radiation_threshold_shading``)
+must be set and within bounds, checked with the same invariant the data
+model applies.
+An unset mode is not reported by this rule.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.check_internal_shading``
+
+.. _validation-rule-stebbs-props:
+
+``stebbs_props``
+~~~~~~~~~~~~~~~~
+
+Validate the STEBBS hot-water flow profile.
+
+Applies when STEBBS is enabled in its default mode. Every entry of
+``profile_flow_hot_water`` in the ``working_day`` and ``holiday`` profiles
+must be 0 or 1.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.stebbs``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.check_stebbs_properties``
+
+.. _validation-rule-setpoint:
+
+``setpoint``
+~~~~~~~~~~~~
+
+Validate the heating and cooling setpoint configuration.
+
+Applies when STEBBS is enabled in its default mode. The inputs checked
+depend on the STEBBS ``setpoint`` option.
+
+- With ``setpoint`` 0 or 1, ``setpoint_temperature_heating_air`` and
+  ``setpoint_temperature_cooling_air`` must be set in each site's
+  ``building_archetype``.
+- With ``setpoint`` 2, every entry of
+  ``profile_setpoint_temperature_heating_air`` and
+  ``profile_setpoint_temperature_cooling_air`` must be set for all 144
+  ten-minute slices of the ``working_day`` and ``holiday`` profiles, with
+  heating values below 30.0 and cooling values above 15.0.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled (stebbs_method == 1)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.stebbs_rules.validate_model_option_setpoint``
+
+.. _validation-rule-rcmethod:
+
+``rcmethod``
+~~~~~~~~~~~~
+
+Validate building-material inputs for the STEBBS capacitance option.
+
+Applies when STEBBS is enabled. With ``capacitance`` set to 1, the outer
+heat-capacity fraction of the roof and of the wall must be provided and
+lie strictly between 0 and 1. With ``capacitance`` set to 2, the outer
+layer thickness, conductivity, density and specific heat capacity of the
+roof and wall must be provided and non-null, and the values that will be
+used are listed for review.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: STEBBS enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_model_option_rcmethod``
+
+.. _validation-rule-same-albedo:
+
+``same_albedo``
+~~~~~~~~~~~~~~~
+
+Advise when facet albedos are not checked against the archetype.
+
+Applies when STEBBS is enabled. When ``same_albedo_wall`` (or
+``same_albedo_roof``) is 0, each site receives an advisory listing the
+vertical-layer wall (or roof) albedos and the archetype's external
+reflectivity, because their consistency is then not checked.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: STEBBS enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.vertical_layers``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_model_option_same_albedo``
+
+.. _validation-rule-same-emissivity:
+
+``same_emissivity``
+~~~~~~~~~~~~~~~~~~~
+
+Advise when facet emissivities are not checked against the archetype.
+
+Applies when STEBBS is enabled. When ``same_emissivity_wall`` (or
+``same_emissivity_roof``) is 0, each site receives an advisory listing
+the vertical-layer wall (or roof) emissivities and the archetype's
+external emissivity, because their consistency is then not checked.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: STEBBS enabled
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.vertical_layers``, ``sites.*.properties.building_archetype``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_model_option_same_emissivity``
+
+.. _validation-rule-forcing-height:
+
+``forcing_height``
+~~~~~~~~~~~~~~~~~~
+
+Validate the forcing height against the building height.
+
+For each site with buildings, the forcing height ``z`` must be a finite
+number. It must lie between a lower and an upper multiple of the mean
+building height ``bldgh``: the lower multiple is 2 when the building
+fraction ``sfr`` is below 0.35 and 1.5 otherwise, and the upper multiple
+is 5. A value outside this range is an error. The same bounds applied to
+the maximum building height (the largest of ``bldgh``, the STEBBS
+``archetype_height`` and the SPARTACUS top-layer height, where those
+schemes are active) give warnings.
+
+- Sites without buildings (``bldgs.sfr <= 0``) are skipped, because there
+  is no building height to scale ``z`` against.
+- Sites with no ``z`` are skipped; a missing ``bldgh`` or building
+  ``sfr`` is reported as a warning.
+
+:Category: ``FORCING``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: sites with buildings (bldgs.sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``, ``sites.*.properties.z``, ``sites.*.properties.land_cover``, ``sites.*.properties.building_archetype``, ``sites.*.properties.vertical_layers``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_forcing_height_vs_buildings``
+
+.. _validation-rule-veg-albedo:
+
+``veg_albedo``
+~~~~~~~~~~~~~~
+
+Report vegetated surfaces whose initial albedo is unset.
+
+For each active evergreen-tree, deciduous-tree or grass surface
+(``sfr > 0``) whose initial-state ``alb_id`` is null, an informational
+notice states that the albedo will be derived from the leaf area index
+state when the configuration is loaded.
+
+:Category: ``SEASONAL``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``notice`` (all profiles)
+:Applies when: active vegetated surfaces (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.other_rules.check_missing_vegetation_albedo``
+
+Phase B: scientific fixes
+-------------------------
+
+.. _validation-rule-land-cover-fraction-fix:
+
+``land_cover_fraction_fix``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When a site's surface fractions sum to within 1e-4 of 1.0 but not within 1e-6,
+proposes adding the remainder to the ``sfr`` of the surface with the largest
+fraction, so that the fractions sum to exactly 1.0.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``auto_fix`` (all profiles)
+:Changes physics: no
+:Removes values: no
+:Needs consent: no
+:Applies when: land-cover sum drift within 1e-4
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.land_cover``
+:Writes: ``sites.*.properties.land_cover``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+
+.. _validation-rule-initial-state-temperatures:
+
+``initial_state_temperatures``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Using the CRU monthly mean air temperature for the site's ``lat`` and ``lng``
+in the month of the start date, proposes initial surface ``temperature`` (all
+layers), ``tsfc`` and ``tin``, including those of the initial-state ``roofs``
+and ``walls``. With STEBBS enabled, also proposes the initial indoor and
+outdoor air temperatures and the monthly and annual air-temperature metrics.
+Only fields that are present and differ from the target are changed.
+
+:Category: ``SEASONAL``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: start_date and site coordinates available
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.start_time``, ``model.physics.stebbs``, ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.stebbs``, ``sites.*.initial_states``
+:Writes: ``sites.*.initial_states``, ``sites.*.properties.stebbs``
+:Runs after: :ref:`geographic <validation-rule-geographic>`
+
+.. _validation-rule-seasonal-lai-albedo:
+
+``seasonal_lai_albedo``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Works out the season at the start date from the site latitude. For active
+deciduous trees, proposes an initial leaf area index ``lai_id`` (``lai_min`` in
+winter, ``lai_max`` in summer, their mean in spring and autumn). For active
+grass and tree surfaces, proposes an initial albedo ``alb_id`` from ``alb_min``
+and ``alb_max``: the summer value (``alb_min`` for grass, ``alb_max`` for
+trees) in summer and in the tropics, the opposite in winter, and their midpoint
+in spring and autumn, where only an ``alb_id`` that is already set is changed.
+In summer and in the tropics, proposes removing the initial snow albedo
+``snowalb``.
+
+:Category: ``SEASONAL``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: start_date and site latitude available
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.start_time``, ``sites.*.properties.lat``, ``sites.*.properties.land_cover``, ``sites.*.initial_states``
+:Writes: ``sites.*.initial_states``
+:Runs after: :ref:`geographic <validation-rule-geographic>`, :ref:`land_cover <validation-rule-land-cover>`
+
+.. _validation-rule-soilstore-initialisation:
+
+``soilstore_initialisation``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For each active non-water surface with a soil-store capacity of at least 10 mm,
+inspects the initial ``soilstore``. A null value or one below 10 mm gets a
+proposed value of half the capacity (at least 10 mm); a value above capacity is
+reduced to the capacity. An omitted value is reduced to the capacity only when
+the 150 mm default would exceed it.
+
+:Category: ``INITIAL_STATES``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: active non-water surfaces with a null, low (< 10 mm) or over-capacity soilstore
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.land_cover``, ``sites.*.initial_states``
+:Writes: ``sites.*.initial_states``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+
+.. _validation-rule-hot-cold-run-switch:
+
+``hot_cold_run_switch``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Reserved catalogue entry for aligning initial states with a warm or cold start.
+No check or fix implements it yet, so it is always recorded as skipped and
+changes nothing.
+
+:Category: ``INITIAL_STATES``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``multiple``
+:Verdict on a finding: ``choose`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: warm/cold start initial-state alignment
+:Readiness level: ``config_runnable``
+:Reads: ``model.control.start_time``, ``sites.*.initial_states``
+:Writes: ``sites.*.initial_states``
+:Runs after: :ref:`geographic <validation-rule-geographic>`
+
+.. _validation-rule-dls-timezone-fix:
+
+``dls_timezone_fix``
+~~~~~~~~~~~~~~~~~~~~
+
+From the site's ``lat`` and ``lng`` and the model year, computes the UTC offset
+and daylight-saving schedule. Proposes setting ``timezone`` when it differs
+from the computed offset. When exactly one of ``startdls`` and ``enddls`` is
+set under ``anthropogenic_emissions``, proposes the missing day; a complete
+pair is never overwritten. Needs a start date.
+
+:Category: ``GEOGRAPHY``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: start date set; timezone differs from the computed offset or DST pair half-specified (never overwrites a full DST pair)
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.lat``, ``sites.*.properties.lng``, ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions``
+:Writes: ``sites.*.properties.timezone``, ``sites.*.properties.anthropogenic_emissions``
+:Runs after: :ref:`geographic <validation-rule-geographic>`
+
+.. _validation-rule-rcmethod-capacity-fix:
+
+``rcmethod_capacity_fix``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When STEBBS is active and ``model.physics.stebbs.capacitance`` is 0, proposes
+setting the archetype's external heat-capacity fractions of roof and wall,
+``fraction_heat_capacity_roof_external`` and
+``fraction_heat_capacity_wall_external``, to 0.5.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: yes
+:Removes values: no
+:Needs consent: yes
+:Applies when: STEBBS active and capacitance == 0
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Writes: ``sites.*.properties.building_archetype``
+:Runs after: :ref:`rcmethod <validation-rule-rcmethod>`
+
+.. _validation-rule-disabled-scheme-nullification:
+
+``disabled_scheme_nullification``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When STEBBS is switched off, proposes nulling each site's ``stebbs`` and
+``building_archetype`` blocks, keeping the fields other active schemes still
+read. When CO2 emissions are disabled, proposes nulling
+``anthropogenic_emissions.co2`` (keeping fields the anthropogenic-heat
+calculation reads) and the biogenic CO2 parameters of the vegetated surfaces.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: no
+:Removes values: yes
+:Needs consent: yes
+:Applies when: disabled STEBBS or CO2 options with populated unused blocks
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``, ``sites.*.properties``
+:Writes: ``sites.*.properties.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.anthropogenic_emissions.co2``, ``sites.*.properties.land_cover``
+:Runs after: :ref:`option_dependencies <validation-rule-option-dependencies>`
+
+.. _validation-rule-setpoint-cleanup:
+
+``setpoint_cleanup``
+~~~~~~~~~~~~~~~~~~~~
+
+When STEBBS is active, removes the setpoint inputs the selected
+``model.physics.stebbs.setpoint`` option does not use: with ``setpoint`` 2 it
+proposes nulling the scalar ``setpoint_temperature_heating_air`` and
+``setpoint_temperature_cooling_air``; with 0 or 1 it proposes nulling the
+corresponding ``profile_setpoint_temperature_*`` profiles.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: no
+:Removes values: yes
+:Needs consent: yes
+:Applies when: STEBBS active with unused setpoint scalars or profiles
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``
+:Writes: ``sites.*.properties.building_archetype``
+:Runs after: :ref:`setpoint <validation-rule-setpoint>`
+
+.. _validation-rule-wwr-wall-window-cleanup:
+
+``wwr_wall_window_cleanup``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+When STEBBS is in its default mode, reads each site's
+``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling the
+window properties; at 1 it proposes nulling the external-wall properties. A
+ratio of 1 together with ``same_albedo_wall`` or ``same_emissivity_wall`` set
+to 1 is a blocking contradiction, and no fixes are applied.
+
+:Category: ``MODEL_OPTIONS``
+:Blocking class: ``advisory``
+:Errors block: no (all profiles)
+:Fix: ``unique``
+:Verdict on a finding: ``suggest`` (all profiles)
+:Changes physics: no
+:Removes values: yes
+:Needs consent: yes
+:Applies when: STEBBS default mode with WWR == 0 or WWR == 1
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.stebbs``, ``sites.*.properties.building_archetype``, ``sites.*.properties.stebbs``
+:Writes: ``sites.*.properties.building_archetype``, ``sites.*.properties.stebbs``
+:Runs after: :ref:`archetype_properties <validation-rule-archetype-properties>`, :ref:`same_albedo <validation-rule-same-albedo>`, :ref:`same_emissivity <validation-rule-same-emissivity>`
+
+Phase C: model compatibility and run readiness
+----------------------------------------------
+
+.. _validation-rule-restart-readiness:
+
+``restart_readiness``
+~~~~~~~~~~~~~~~~~~~~~
+
+Checks that site ``gridiv`` values are unique and that the streaming-output
+settings under ``model.control.output`` are valid. When a checkpoint is
+supplied, it must match the sites' grids, use the timestep
+``model.control.tstep``, continue from the start of the forcing, and pass the
+simulation backend's preflight check. Each failure is a blocking error.
+
+:Category: ``RUNTIME``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: run-ready evaluation enabled
+:Readiness level: ``run_ready``
+:Reads: ``model.control.output``, ``sites.*.initial_states``
+:Runs after: none
+
+.. _validation-rule-backend-readiness:
+
+``backend_readiness``
+~~~~~~~~~~~~~~~~~~~~~
+
+Checks that the compiled simulation backend can be imported and that its output
+layout is compatible. When validating a YAML file, a missing backend marks the
+check as skipped; when assessing a loaded simulation, it is a blocking error.
+
+:Category: ``RUNTIME``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: run-ready evaluation enabled
+:Readiness level: ``run_ready``
+:Reads: ``model.physics``
+:Runs after: none
+
+.. _validation-rule-pydantic-model:
+
+``pydantic_model``
+~~~~~~~~~~~~~~~~~~
+
+Builds a ``SUEWSConfig`` from the configuration and reports each data-model
+validation error as a blocking error. An unknown key that is a renamed legacy
+field is reported with its new name. Input rejected while preparing the model,
+and failures of the final engine-contract check, are blocking errors too.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model``, ``sites``
+:Runs after: none
+
+.. _validation-rule-critical-physics-nulls:
+
+``critical_physics_nulls``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Checks the required physics options in ``model.physics`` and, when STEBBS is
+active, the STEBBS switches under ``model.physics.stebbs`` (``ohm_inc_qf`` is
+skipped when OHM is not used). An option set explicitly to null is a blocking
+error. Options missing altogether are reported here only when the pipeline does
+not include Phase A, which reports them otherwise.
+
+:Category: ``CONFIG_CONSISTENCY``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics``
+:Runs after: none
+
+.. _validation-rule-land-cover-sum-kernel:
+
+``land_cover_sum_kernel``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For each site, sums the surface fractions (``sfr``) under
+``properties.land_cover``. A total within 1e-6 of 1.0 passes, a total within
+1e-4 is a non-blocking warning, and a larger difference is a blocking error.
+All-zero, non-finite or out-of-range fractions are also blocking errors.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: always
+:Readiness level: ``config_runnable``
+:Reads: ``sites.*.properties.land_cover``
+:Runs after: none

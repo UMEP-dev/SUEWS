@@ -7,7 +7,7 @@ import pytest
 from supy import SUEWSOutput
 from supy.data_model.output import OUTPUT_REGISTRY
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-RESAMPLE")]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-RESAMPLE")]
 
 
 def _output_frame(rain, *, qh=None, state=None):
@@ -342,3 +342,204 @@ def test_resample_contract_diverges_from_naive_pandas_sum_and_last():
     assert naive_resampler["State"].last().iloc[1] == pytest.approx(8.0)
     assert np.isnan(df_resampled["State"].iloc[0])
     assert np.isnan(df_resampled["State"].iloc[1])
+
+
+@pytest.mark.parametrize("tail_rows", [1, 2])
+def test_short_tail_chunks_downsampled_match_whole_run(tail_rows):
+    """A short tail chunk aggregates identically to the whole run when coarsened.
+
+    At the native 5-minute cadence every bin holds one row, so a chunk test
+    there cannot tell a LAST rule that backfills a missing endpoint from one
+    that does not, nor check any multi-row aggregation. Here the output is
+    coarsened to 15 minutes and split on a bin boundary, so the one- or
+    two-row tail forms a partial bin that the sum, mean and last rules must
+    aggregate exactly as they do in the uninterrupted run.
+    """
+    # ARRANGE: two full 15-minute bins, then a partial bin of tail_rows steps.
+    # Prefix bins: all-NaN Rain, partial-NaN QH mean, NaN State endpoint, then
+    # a genuine-zero Rain bin and a valid State endpoint.
+    prefix_rain = [np.nan, np.nan, np.nan, 0.0, np.nan, 0.0]
+    prefix_qh = [10.0, np.nan, 40.0, -5.0, 25.0, np.nan]
+    prefix_state = [3.0, 6.0, np.nan, np.nan, 2.0, 8.0]
+    # Tail: the last row is missing for every rule. With one row the tail bin
+    # is all-missing, so a NaN-as-zero sum or mean fails; with two rows a valid
+    # value precedes the missing endpoint, so a backfilling LAST fails.
+    tail_rain = [1.5, np.nan] if tail_rows == 2 else [np.nan]
+    tail_qh = [30.0, np.nan] if tail_rows == 2 else [np.nan]
+    tail_state = [7.0, np.nan] if tail_rows == 2 else [np.nan]
+
+    df_output = _output_frame(
+        prefix_rain + tail_rain,
+        qh=prefix_qh + tail_qh,
+        state=prefix_state + tail_state,
+    )
+    dates = df_output.index.get_level_values("datetime")
+    boundary = dates.unique()[len(prefix_rain) - 1]  # 00:30 closes bin two
+    df_state = pd.DataFrame()
+
+    # ACT
+    df_whole = SUEWSOutput(df_output, df_state).resample("15min").df
+    df_chunked = pd.concat([
+        SUEWSOutput(df_chunk, df_state).resample("15min").df
+        for df_chunk in (
+            df_output.loc[dates <= boundary],
+            df_output.loc[dates > boundary],
+        )
+    ]).sort_index()
+
+    # ASSERT: aggregation really ran (three bins per grid, not native rows).
+    assert len(df_whole.xs(1, level="grid")) == 3
+    expected_g1 = {
+        "Rain": np.array([np.nan, 0.0, 1.5 if tail_rows == 2 else np.nan]),
+        "QH": np.array([25.0, 10.0, 30.0 if tail_rows == 2 else np.nan]),
+        "State": np.array([np.nan, 8.0, np.nan]),
+    }
+    for grid, scale in ((1, 1.0), (2, 2.0)):
+        df_grid = df_whole.xs(grid, level="grid")
+        for var, exp in expected_g1.items():
+            actual = df_grid["SUEWS", var].to_numpy()
+            np.testing.assert_array_equal(np.isnan(actual), np.isnan(exp))
+            np.testing.assert_allclose(actual, exp * scale, equal_nan=True)
+    pd.testing.assert_frame_equal(df_chunked, df_whole)
+
+
+def _calendar_suews_series(masks):
+    """Return SUEWS Rain, QH and State series with planted monthly missingness."""
+    is_jan, is_feb, is_mar = masks["Jan"], masks["Feb"], masks["Mar"]
+    pos = np.arange(len(is_jan))
+    ramp = 0.5 + 0.25 * pos
+
+    rain = np.full(len(pos), np.nan)
+    rain[np.flatnonzero(is_feb)[100]] = 0.0
+    rain[is_mar & (pos % 3 != 0)] = ramp[is_mar & (pos % 3 != 0)]
+
+    qh = np.full(len(pos), np.nan)
+    qh[is_jan & (pos % 5 != 0)] = -20.0 + ramp[is_jan & (pos % 5 != 0)]
+    qh[np.flatnonzero(is_mar)[50]] = 0.0
+
+    state = np.full(len(pos), np.nan)
+    state[is_jan] = ramp[is_jan]
+    state[np.flatnonzero(is_jan)[-1]] = np.nan  # Jan endpoint missing
+    state[is_feb & (pos % 4 != 1)] = 100.0 - ramp[is_feb & (pos % 4 != 1)]
+    state[np.flatnonzero(is_feb)[-1]] = 1.25  # Feb endpoint valid
+    return {("SUEWS", "Rain"): rain, ("SUEWS", "QH"): qh, ("SUEWS", "State"): state}
+
+
+def _calendar_dailystate_series(masks, is_record):
+    """Return DailyState P_day and HDD3_Tmean on the 00:00 record rows."""
+    is_jan, is_feb = masks["Jan"], masks["Feb"]
+    ramp = 0.5 + 0.25 * np.arange(len(is_jan))
+    feb_records = np.flatnonzero(is_feb & is_record)
+    feb_end = feb_records[-1]  # 2024-03-01 00:00 closes February
+
+    p_day = np.full(len(ramp), np.nan)
+    p_day[feb_records[::2]] = 0.1 * (1 + np.arange(len(feb_records[::2])))
+    p_day[feb_end] = 2.0  # keeps the closing record after dropna(how="all")
+
+    hdd = np.full(len(ramp), np.nan)
+    hdd[is_jan & is_record] = 5.0 + ramp[is_jan & is_record]
+    hdd[feb_records[:-1]] = 30.0 - ramp[feb_records[:-1]] / 10.0
+    hdd[feb_end] = np.nan  # Feb closing record missing after valid ones
+    return {("DailyState", "P_day"): p_day, ("DailyState", "HDD3_Tmean"): hdd}
+
+
+def _calendar_frame():
+    """Build an hourly two-grid frame over Jan-Mar 2024 with planted missingness.
+
+    Each row at ``t`` holds the interval ``(t - 1 h, t]``, so the row stamped
+    ``2024-02-01 00:00`` closes January. DailyState records sit on the 00:00
+    rows (day ``D`` stamped ``D+1 00:00``). Per month (grid 1; grid 2 is twice
+    grid 1):
+
+    - Rain (sum): Jan all-NaN; Feb NaN except one genuine 0.0; Mar varying
+      with every third row missing.
+    - QH (mean): Jan varying with every fifth row missing; Feb all-NaN; Mar
+      NaN except one genuine 0.0.
+    - State (last): Jan endpoint missing after a valid row; Feb varying with
+      gaps and a valid endpoint; Mar all-NaN.
+    - DailyState P_day (sum): Jan all-NaN; Feb varying with gaps and a valid
+      closing record; Mar all-NaN.
+    - DailyState HDD3_Tmean (last): Jan valid throughout; Feb closing record
+      missing after valid ones; Mar all-NaN.
+    """
+    dates = pd.date_range("2024-01-01 01:00", "2024-04-01 00:00", freq="1h")
+    month = np.asarray((dates - pd.Timedelta("1h")).month)
+    masks = {name: month == m for name, m in (("Jan", 1), ("Feb", 2), ("Mar", 3))}
+    is_record = np.asarray(dates.hour == 0)
+    series = {
+        **_calendar_suews_series(masks),
+        **_calendar_dailystate_series(masks, is_record),
+    }
+    index = pd.MultiIndex.from_product([[1, 2], dates], names=["grid", "datetime"])
+    columns = pd.MultiIndex.from_tuples(list(series), names=["group", "var"])
+    data = np.column_stack([
+        np.concatenate([arr, arr * 2.0]) for arr in series.values()
+    ])
+    return pd.DataFrame(data, index=index, columns=columns), series, masks
+
+
+def _expected_by_month(arr, masks, rule):
+    """Aggregate ``arr`` per month independently of the SUEWS resampler."""
+    out = []
+    for mask in masks.values():
+        vals = arr[mask]
+        observed = vals[~np.isnan(vals)]
+        if rule == "sum":
+            out.append(observed.sum() if observed.size else np.nan)
+        elif rule == "mean":
+            out.append(observed.mean() if observed.size else np.nan)
+        else:  # last: the value of the period's closing row, missing or not
+            out.append(vals[-1])
+    return np.array(out)
+
+
+@pytest.mark.parametrize(
+    ("freq", "labels"),
+    [
+        ("ME", ["2024-01-31", "2024-02-29", "2024-03-31"]),
+        ("MS", ["2024-02-01", "2024-03-01", "2024-04-01"]),
+    ],
+)
+def test_calendar_resampling_preserves_missing_sums_means_and_last_values(freq, labels):
+    """Monthly calendar bins keep NaN for missing data under every rule.
+
+    Calendar frequencies take a separate binning path from fixed ones (the
+    period-closing row is shifted into the period it ends), so missingness is
+    checked there too: all-missing sums stay NaN rather than 0.0, means use
+    observed values only, a missing LAST endpoint is not backfilled, and an
+    all-missing DailyState month stays NaN in the shared period row.
+    """
+    # ARRANGE
+    df_output, series, masks = _calendar_frame()
+    rules = {
+        ("SUEWS", "Rain"): "sum",
+        ("SUEWS", "QH"): "mean",
+        ("SUEWS", "State"): "last",
+        ("DailyState", "P_day"): "sum",
+        ("DailyState", "HDD3_Tmean"): "last",
+    }
+    expected_g1 = {
+        col: _expected_by_month(series[col], masks, rule) for col, rule in rules.items()
+    }
+    # Guard the fixture itself: each rule meets an all-NaN month and a
+    # genuine value, so the assertions below can fail in both directions.
+    for col, exp in expected_g1.items():
+        assert np.isnan(exp).any() and (~np.isnan(exp)).any(), col
+    assert expected_g1["SUEWS", "Rain"][1] == 0.0
+    assert expected_g1["SUEWS", "QH"][2] == 0.0
+
+    # ACT
+    df_result = SUEWSOutput(df_output, pd.DataFrame()).resample(freq).df
+
+    # ASSERT
+    for grid, scale in ((1, 1.0), (2, 2.0)):
+        df_grid = df_result.xs(grid, level="grid")
+        assert list(df_grid.index) == list(pd.DatetimeIndex(labels))
+        for col, exp in expected_g1.items():
+            actual = df_grid[col].to_numpy(dtype=float)
+            np.testing.assert_array_equal(
+                np.isnan(actual), np.isnan(exp), err_msg=f"{freq} {col} NaN mask"
+            )
+            np.testing.assert_allclose(
+                actual, exp * scale, rtol=1e-10, equal_nan=True, err_msg=f"{freq} {col}"
+            )

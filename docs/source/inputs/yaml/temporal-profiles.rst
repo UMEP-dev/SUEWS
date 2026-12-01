@@ -17,16 +17,15 @@ Keys and timing
   and ``holiday``; it is not a day-of-year series.
 * :doc:`config-reference/weeklyprofile` has seven scalar keys: ``monday``,
   ``tuesday``, ``wednesday``, ``thursday``, ``friday``, ``saturday``, ``sunday``.
-  supy stores them in this order as indices 0--6 of the state DataFrame,
-  whereas the ``df_state`` reference and the legacy tables describe the same
-  indices Sunday first.
-  The irrigation reader currently looks these values up with a day number
-  that counts from Sunday, so the value given for ``monday`` is applied on
-  Sunday, ``tuesday`` on Monday, and so on to ``sunday`` on Saturday; see the
-  `weekly irrigation day-order report
-  <https://github.com/UMEP-dev/SUEWS/issues/2049>`_.
-* :doc:`config-reference/hourlyprofile` has ``working_day`` and ``holiday``
-  mappings, each with all 24 keys ``"1"`` through ``"24"``.
+  SuPy maps them Sunday first (``sunday`` at index 0 through ``saturday`` at
+  index 6) when converting to or from the legacy ``df_state`` array and
+  ``SUEWS_Irrigation.txt`` columns ``DayWat(1)``--``DayWat(7)`` /
+  ``DayWatPer(1)``--``DayWatPer(7)``.
+  The irrigation reader applies each named weekday on its own calendar day
+  (``sunday`` on Sunday through ``saturday`` on Saturday).
+* :doc:`config-reference/hourlyprofile` and
+  :doc:`config-reference/daynighthourlyprofile` have ``working_day`` and
+  ``holiday`` mappings, each with all 24 keys ``"1"`` through ``"24"``.
   Key ``"1"`` starts at 00:00 and key ``"24"`` at 23:00; the corresponding
   kernel indices are 0--23.
 * :doc:`config-reference/tenminuteprofile`,
@@ -141,14 +140,16 @@ Former names are shown in brackets once.
      - Traffic heat and carbon dioxide multiplier; normalised to daily mean 1.
      - 1/24
    * - ``heat.popprof_24hr``
-     - HourlyProfile
+     - DayNightHourlyProfile
      - Raw population transition in metabolic emissions and, for the
-       detailed emission methods, building heat: 1=night, 2=day.
-     - 1/24
+       detailed emission methods, building heat: 1=night, 2=day, validated in
+       ``[1.0, 2.0]``.
+     - 1
    * - ``co2.profile_human_activity_24hr`` (``humactivity_24hr``)
-     - HourlyProfile
-     - Raw activity transition in metabolic emissions: 1=night, 2=day.
-     - 1/24
+     - DayNightHourlyProfile
+     - Raw activity transition in metabolic emissions: 1=night, 2=day,
+       validated in ``[1.0, 2.0]``.
+     - 1
    * - ``irrigation.wuprofa_24hr``
      - HourlyProfile
      - Automatic irrigation weights; normalised to daily sum 1.
@@ -190,14 +191,27 @@ Former names are shown in brackets once.
 Defaults
 --------
 
+The asymmetric ``DayProfile`` default is ``working_day: 1.0`` and
+``holiday: 0.0``; similarly, ``heat.popdensnighttime`` defaults to ``10.0``
+people per hectare.
+These are backward-compatibility placeholders rather than calibrated site
+parameters: omitting an active ``AnthropogenicHeat`` field (or omitting
+``working_day`` or ``holiday`` inside such a ``DayProfile``) applies those
+placeholder values and emits a ``UserWarning`` when loaded via
+``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under a non-zero
+``model.physics.emissions`` method.
+Specify site-specific working-day, holiday, and night-time population density
+values explicitly for active emissions runs.
+
 The uniform ``HourlyProfile`` default is 1/24 in both day types.
 It becomes a constant multiplier of 1 for mean-normalised profiles and equal
-hourly weights for irrigation.
-It does not suit the 1-to-2 population/activity scale and never enables the
-exactly-1 snow-clearing switch.
-The shipped population/activity values also have a known scale mismatch;
-see the `population and activity profile report
-<https://github.com/UMEP-dev/SUEWS/issues/2043>`_.
+hourly weights for irrigation, and never enables the exactly-1 snow-clearing
+switch.
+``heat.popprof_24hr`` and ``co2.profile_human_activity_24hr`` override that
+default to uniform ``1.0`` (night level) on their validated ``[1.0, 2.0]``
+transition scale, and the shipped configurations supply canonical ``[1.0, 2.0]``
+diurnal schedules (legacy ``801``/``802`` for population and ``55663``/``55664``
+for human activity).
 Choose values for the consuming calculation: the generic 1/144 ten-minute
 default is read raw, while heating and cooling setpoint defaults are 0 and
 100 degrees Celsius respectively.

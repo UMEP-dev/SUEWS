@@ -68,7 +68,7 @@ from supy.data_model.validation.required_fields import (
 )
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.native,
     pytest.mark.cfg,
     pytest.mark.core,
     pytest.mark.contract("C-SCHEMA", "C-VALID", "C-TOOLING"),
@@ -422,6 +422,7 @@ def _make_shading_spec(
 
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
+        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
         stebbs = d["sites"][0]["properties"]["stebbs"]
         stebbs["internal_shading"] = {"value": active_mode}
         stebbs.pop(field, None)
@@ -429,6 +430,7 @@ def _make_shading_spec(
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
+        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
         stebbs = d["sites"][0]["properties"]["stebbs"]
         stebbs["internal_shading"] = {"value": inactive_mode}
         stebbs.pop(field, None)
@@ -436,6 +438,7 @@ def _make_shading_spec(
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
+        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
         stebbs = d["sites"][0]["properties"]["stebbs"]
         stebbs["internal_shading"] = {"value": active_mode}
         return d
@@ -546,6 +549,49 @@ def _make_dls_spec(
         field_name=missing,
         active_method=method,
         error_pattern=pattern,
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+    )
+
+
+def _make_irrigation_spec(missing: str, given: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for scheme-gated ``IrrigationParams`` DOY pairing."""
+    window = {"ie_start": {"value": 140}, "ie_end": {"value": 240}}
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["water_use"] = {"value": 0}
+        irr = d["sites"][0]["properties"]["irrigation"]
+        irr["daywat"]["monday"] = 1.0
+        irr.pop(missing, None)
+        irr[given] = copy.deepcopy(window[given])
+        return d
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["water_use"] = {"value": 1}
+        irr = d["sites"][0]["properties"]["irrigation"]
+        irr["daywat"]["monday"] = 1.0
+        irr.pop(missing, None)
+        irr[given] = copy.deepcopy(window[given])
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["water_use"] = {"value": 0}
+        irr = d["sites"][0]["properties"]["irrigation"]
+        irr["daywat"]["monday"] = 1.0
+        irr["ie_start"] = copy.deepcopy(window["ie_start"])
+        irr["ie_end"] = copy.deepcopy(window["ie_end"])
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"IrrigationParams.{missing}[paired_with_{given}]",
+        model_name="IrrigationParams",
+        field_name=missing,
+        active_method=f"modelled irrigation active and {given} is given",
+        error_pattern=r"Both ie_start and ie_end must be specified together",
         build_active_missing=active_missing,
         build_inactive_missing=inactive_missing,
         build_active_valid=active_valid,
@@ -772,6 +818,8 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     _make_dls_spec("enddls", "startdls", daylight_clock=True),
     _make_dls_spec("startdls", "enddls", daylight_clock=False),
     _make_dls_spec("enddls", "startdls", daylight_clock=False),
+    _make_irrigation_spec("ie_start", "ie_end"),
+    _make_irrigation_spec("ie_end", "ie_start"),
 )
 
 
@@ -2214,6 +2262,17 @@ def test_lai_max_fallback_contract_active_vs_inactive(
         state = d_inactive["sites"][0]["initial_states"][surf]
         state["lai_id"] = {"value": 2.5}
         state.pop("alb_id", None)
+    # The compact fixture drops ohm_coef; the engine export below refuses
+    # their omission under OHM (gh#2309), so restore the sample's blocks.
+    sample = yaml.safe_load(
+        files("supy")
+        .joinpath("sample_data", "sample_config.yml")
+        .read_text(encoding="utf-8")
+    )
+    sample_lc = sample["sites"][0]["properties"]["land_cover"]
+    lc_inactive = d_inactive["sites"][0]["properties"]["land_cover"]
+    for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
+        lc_inactive[surf]["ohm_coef"] = copy.deepcopy(sample_lc[surf]["ohm_coef"])
 
     # ACT
     cfg = _load_from_yaml(d_inactive, tmp_path, "lai_max_inactive.yml")

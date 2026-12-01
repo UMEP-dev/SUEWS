@@ -1,5 +1,6 @@
 """Public site labels survive private native identity allocation and restart."""
 
+import copy
 import json
 import logging
 
@@ -21,12 +22,20 @@ from supy._run_rust import (  # ruff: ignore[import-private-name]
 )
 from supy.suews_checkpoint import SUEWSCheckpoint
 
-pytestmark = [
-    pytest.mark.api,
-    pytest.mark.contract("C-API", "C-RESTART", "C-ERROR"),
-]
+pytestmark = [pytest.mark.native, pytest.mark.contract("C-API", "C-RESTART", "C-ERROR")]
 
-PUBLIC = [-(2**31), -19, 0, 1, 2, 2**31 - 1, -(2**31) - 1, 2**31, 2**53 + 1, 10**80 + 17]
+PUBLIC = [
+    -(2**31),
+    -19,
+    0,
+    1,
+    2,
+    2**31 - 1,
+    -(2**31) - 1,
+    2**31,
+    2**53 + 1,
+    10**80 + 17,
+]
 COMPACT = [-(2**31), -19, 0, 1, 2, 2**31 - 1, 3, 4, 5, 6]
 
 
@@ -39,7 +48,7 @@ def _simulation(ids):
     for index, grid in enumerate(ids):
         site = template.model_copy(deep=True)
         site.gridiv = grid
-        site.properties.z.value = 18 + index * 3
+        site.properties.z.value = 40 + index * 3
         site.properties.surfacearea.value = 10000 + index * 900
         sites.append(site)
     config.sites = sites
@@ -48,11 +57,35 @@ def _simulation(ids):
     return sim
 
 
+@pytest.fixture(scope="module")
+def sample_config_data():
+    """Load the source once; duplicate-label cases each mutate a private copy."""
+    return SUEWSSimulation.from_sample_data().config.model_dump(mode="json")
+
+
+@pytest.fixture(scope="module")
+def wide_grid_restart():
+    """Both dispatch modes reject the same malformed second-grid checkpoint."""
+    sim = _simulation([1, 2**53 + 1])
+    _, state, _ = run_suews_rust(sim.config, sim.forcing.df)
+    return sim, state
+
+
+@pytest.fixture(scope="module", params=[(False, 2**53 + 1), (True, 10**80 + 17)])
+def mapped_failure_case(request):
+    """Prepare each distinct public label without rerunning it per assertion."""
+    parallel, grid = request.param
+    sim = _simulation([1, grid])
+    return parallel, sim
+
+
 def _equal_by_site(left, left_ids, right, right_ids):
     for public, compact in zip(left_ids, right_ids, strict=True):
         pd.testing.assert_frame_equal(
-            left.xs(public, level="grid"), right.xs(compact, level="grid"),
-            check_exact=True, check_freq=False,
+            left.xs(public, level="grid"),
+            right.xs(compact, level="grid"),
+            check_exact=True,
+            check_freq=False,
         )
 
 
@@ -93,10 +126,9 @@ def test_omitted_source_id_retains_default_one():
 
 
 @pytest.mark.parametrize("labels", [[37, "37"], [1, True], [0, -0.0]])
-def test_normalised_source_duplicates_are_rejected(labels):
+def test_normalised_source_duplicates_are_rejected(labels, sample_config_data):
     """Source aliases must not become two sites with one public output key."""
-    sim = SUEWSSimulation.from_sample_data()
-    data = sim.config.model_dump(mode="json")
+    data = copy.deepcopy(sample_config_data)
     data["sites"] = [dict(data["sites"][0], gridiv=label) for label in labels]
     sim = SUEWSSimulation()
     with pytest.raises(ValueError, match=r"[Dd]uplicate"):
@@ -104,28 +136,38 @@ def test_normalised_source_duplicates_are_rejected(labels):
         _grid_config_jsons(sim.config)
 
 
-@pytest.mark.parametrize("jobs", [1, 2])
-def test_public_outputs_and_reversed_checkpoint_restart(tmp_path, jobs):
-    """Every output and public checkpoint key survives mapping and reordering."""
+@pytest.fixture(scope="module", params=[1, 2], ids=["serial", "parallel"])
+def public_restart_outputs(request, tmp_path_factory):
+    """Execute each dispatch path once for identity and restart assertions."""
+    jobs = request.param
+    tmp_path = tmp_path_factory.mktemp(f"public_restart_{jobs}")
     sim = _simulation(PUBLIC)
     compact = _simulation(COMPACT)
     end = sim.forcing.index[-1]
     full = sim.run(end_date=end, n_jobs=jobs).df
     control = compact.run(end_date=end, n_jobs=jobs).df
-    _equal_by_site(full, PUBLIC, control, COMPACT)
-    assert not full.xs(PUBLIC[0], level="grid").equals(full.xs(PUBLIC[-1], level="grid"))
 
     early = _simulation(PUBLIC)
     first = early.run(end_date=early.forcing.index[5], n_jobs=jobs).df
     path = tmp_path / "checkpoint.json"
     early.checkpoint.to_file(path)
     checkpoint = SUEWSCheckpoint.from_file(path)
-    assert set(checkpoint.grid_states) == set(PUBLIC)
     config = early.config.model_copy(deep=True)
     config.sites.reverse()
     resumed = SUEWSSimulation.from_checkpoint(config, checkpoint)
     resumed.update_forcing(early.forcing.df)
     last = resumed.run(start_date=early.forcing.index[6], end_date=end, n_jobs=jobs).df
+    return full, control, first, last, checkpoint
+
+
+def test_public_outputs_and_reversed_checkpoint_restart(public_restart_outputs):
+    """Every output and public checkpoint key survives mapping and reordering."""
+    full, control, first, last, checkpoint = public_restart_outputs
+    _equal_by_site(full, PUBLIC, control, COMPACT)
+    assert not full.xs(PUBLIC[0], level="grid").equals(
+        full.xs(PUBLIC[-1], level="grid")
+    )
+    assert set(checkpoint.grid_states) == set(PUBLIC)
     _equal_by_site(full, PUBLIC, pd.concat([first, last]).sort_index(), PUBLIC)
 
 
@@ -134,7 +176,9 @@ def test_single_site_helpers_preserve_wide_label():
     grid = PUBLIC[-1]
     sim = _simulation([grid])
     first, state, _ = run_suews_rust(sim.config, sim.forcing.df.iloc[:6], grid)
-    last, _, _ = run_suews_rust_with_state(sim.config, sim.forcing.df.iloc[6:], grid, state)
+    last, _, _ = run_suews_rust_with_state(
+        sim.config, sim.forcing.df.iloc[6:], grid, state
+    )
     assert set(first.index.get_level_values("grid")) == {grid}
     assert set(last.index.get_level_values("grid")) == {grid}
 
@@ -148,18 +192,23 @@ def test_source_validation_names_public_grid():
         SUEWSSimulation().update_config(data, auto_load_forcing=False)
 
 
-@pytest.mark.parametrize("parallel, grid", [(False, 2**53 + 1), (True, 10**80 + 17)])
-def test_mapped_payload_native_failure_restores_public_site_path(parallel, grid):
+def test_mapped_payload_native_failure_restores_public_site_path(mapped_failure_case):
     """Exercise a real native validation failure after private payload mapping."""
-    sim = _simulation([1, grid])
+    parallel, sim = mapped_failure_case
     ids, payloads = _grid_config_jsons(sim.config)
     invalid = json.loads(payloads[1])
     del invalid["sites"][0]["properties"]["z"]
     payloads[1] = json.dumps(invalid)
     with pytest.raises(RuntimeError) as raised:
         _run_grids_into(
-            _load_rust_module(), payloads, _prepare_forcing_block(sim.forcing.df),
-            len(sim.forcing.df), ids, None, parallel, 2,
+            _load_rust_module(),
+            payloads,
+            _prepare_forcing_block(sim.forcing.df),
+            len(sim.forcing.df),
+            ids,
+            None,
+            parallel,
+            2,
         )
     assert f"sites[gridiv={ids[1]}].properties.z" in str(raised.value)
     assert "sites[gridiv=2]" not in str(raised.value)
@@ -169,27 +218,45 @@ def test_unlabelled_native_error_uses_public_batch_identity():
     """Positional native errors and site paths use distinct index namespaces."""
     sim = _simulation([1, 2**53 + 1])
     ids, payloads = _grid_config_jsons(sim.config)
-    assert _public_grid_error("grid 1: kernel failed", ids, payloads) == f"grid {ids[1]}: kernel failed"
-    assert _public_grid_error("grid 1: sites[gridiv=2].properties.z missing", ids, payloads) == f"grid {ids[1]}: sites[gridiv={ids[1]}].properties.z missing"
+    assert (
+        _public_grid_error("grid 1: kernel failed", ids, payloads)
+        == f"grid {ids[1]}: kernel failed"
+    )
+    assert (
+        _public_grid_error(
+            "grid 1: sites[gridiv=2].properties.z missing", ids, payloads
+        )
+        == f"grid {ids[1]}: sites[gridiv={ids[1]}].properties.z missing"
+    )
 
 
 @pytest.mark.parametrize("payload", ["sites: [{gridiv: 2}]", "sites: [", "{}"])
 def test_error_attribution_accepts_yaml_and_preserves_malformed_input_errors(payload):
     """Diagnostic adaptation must not mask an error with its own parse failure."""
     grid = 2**53 + 1
-    assert _public_grid_error("invalid input", [grid], [payload]) == f"grid {grid}: invalid input"
+    assert (
+        _public_grid_error("invalid input", [grid], [payload])
+        == f"grid {grid}: invalid input"
+    )
     if payload.startswith("sites: [{"):
-        assert _public_grid_error("sites[gridiv=2].properties.z missing", [grid], [payload]) == f"grid {grid}: sites[gridiv={grid}].properties.z missing"
+        assert (
+            _public_grid_error(
+                "sites[gridiv=2].properties.z missing", [grid], [payload]
+            )
+            == f"grid {grid}: sites[gridiv={grid}].properties.z missing"
+        )
 
 
 @pytest.mark.parametrize("serial", [True, False])
-def test_native_checkpoint_error_names_public_grid(serial):
+def test_native_checkpoint_error_names_public_grid(serial, wide_grid_restart):
     """An actual native restart error with no site path still identifies its site."""
-    sim = _simulation([1, 2**53 + 1])
-    _, state, _ = run_suews_rust(sim.config, sim.forcing.df)
+    sim, state = wide_grid_restart
     with pytest.raises((RuntimeError, ValueError), match=str(2**53 + 1)):
         run_suews_rust_multi_with_state(
-            sim.config, sim.forcing.df, {1: state, 2**53 + 1: "{}"}, serial_mode=serial,
+            sim.config,
+            sim.forcing.df,
+            {1: state, 2**53 + 1: "{}"},
+            serial_mode=serial,
         )
 
 

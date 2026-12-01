@@ -1,7 +1,6 @@
 """Fatal non-finite guards for RSL_cal_prms and RSLProfile (GH#2171)."""
 
 import copy
-import gzip
 from importlib import import_module
 from importlib.resources import as_file, files
 import json
@@ -10,7 +9,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from conftest import run_cli_command
+from conftest import require_fortran_probe_toolchain, run_cli_command
 import pandas as pd
 import pytest
 import yaml
@@ -28,28 +27,19 @@ pytestmark = [
 NONFINITE_KINDS = ("qnan", "+inf", "-inf")
 
 
-def _native_probe_unavailable(reason: str) -> None:
-    if os.environ.get("SUEWS_REQUIRE_FORTRAN_PROBES") == "1":
-        pytest.fail(reason)
-    pytest.skip(reason)
-
-
 @pytest.fixture(scope="module")
 def rsl_nonfinite_probe(tmp_path_factory):
     """Compile a native Fortran probe for RSL_cal_prms and RSLProfile."""
-    compiler = shutil.which("gfortran")
-    suews = Path(__file__).resolve().parents[2] / "src" / "suews"
-    if compiler is None or not (suews / "lib" / "libsuewsphys.a").exists():
-        _native_probe_unavailable(
-            "Native checks need gfortran and source-build libraries; run tests cover wheels"
-        )
-    try:
-        with gzip.open(suews / "mod" / "module_phys_rslprof.mod", "rb") as stream:
-            is_gnu = stream.readline().startswith(b"GFORTRAN")
-    except (gzip.BadGzipFile, FileNotFoundError):
-        is_gnu = False
-    if not is_gnu:
-        _native_probe_unavailable("Native harness needs GNU Fortran modules")
+    compiler, suews = require_fortran_probe_toolchain(
+        "Native RSL non-finite probe",
+        libraries=("libsuewsphys.a", "libsuewsutil.a", "libspartacus.a"),
+        modules=(
+            "module_ctrl_const_allocate.mod",
+            "module_ctrl_error_state.mod",
+            "module_ctrl_type.mod",
+            "module_phys_rslprof.mod",
+        ),
+    )
 
     directory = tmp_path_factory.mktemp("rsl_nonfinite")
     source = directory / "probe_rsl.f95"
@@ -59,7 +49,7 @@ use, intrinsic :: ieee_arithmetic, only: ieee_value, ieee_quiet_nan, &
    ieee_positive_inf, ieee_negative_inf, ieee_is_finite
 use module_phys_rslprof, only: RSL_cal_prms, RSLProfile, setup_RSL_heights
 use module_ctrl_const_allocate, only: nsurf, ncolumnsDataOutRSL
-use module_ctrl_type, only: SUEWS_CONFIG, SUEWS_TIMER, SUEWS_FORCING, &
+use module_ctrl_type, only: SUEWS_CONFIG, SUEWS_CLOCK, SUEWS_FORCING, &
    SUEWS_SITE, SUEWS_STATE
 use module_ctrl_error_state, only: reset_supy_error, get_supy_error, supy_error_flag
 implicit none
@@ -67,14 +57,14 @@ implicit none
 integer, parameter :: nz = 30, nz_can = 20, nz_above = nz - nz_can + 1
 character(len=24) :: mode, target_field, input_kind
 integer :: method, do_reset, code, status, flag_i, all_sentinel_i, all_finite_i
-real(kind(1d0)) :: zh_in, fai_in, pai_in, l_mod_in, injected
+real(kind(1d0)) :: zh_in, fai_in, pai_in, l_mod_in, zmeas_in, injected
 real(kind(1d0)) :: z_full(nz), z_above(nz_above)
 real(kind(1d0)) :: psihatm(nz_above), psihath(nz_above)
 real(kind(1d0)) :: sfr_surf(nsurf)
 real(kind(1d0)) :: zH_RSL, L_MOD_RSL, Lc, beta, zd_RSL, z0_RSL, elm, Scc, fx
 real(kind(1d0)) :: dataoutLineRSL(ncolumnsDataOutRSL - 5)
 type(SUEWS_CONFIG) :: config
-type(SUEWS_TIMER) :: timer
+type(SUEWS_CLOCK) :: clock
 type(SUEWS_FORCING) :: forcing
 type(SUEWS_SITE) :: siteInfo
 type(SUEWS_STATE) :: modState
@@ -99,6 +89,7 @@ do
     injected = l_mod_in
   end select
 
+  zmeas_in = 40.0d0
   select case (trim(target_field))
   case ('l_mod')
     l_mod_in = injected
@@ -108,6 +99,8 @@ do
     fai_in = injected
   case ('pai')
     pai_in = injected
+  case ('zmeas')
+    zmeas_in = injected
   end select
 
   if (do_reset /= 0) call reset_supy_error()
@@ -142,13 +135,13 @@ do
     config%Diagnose = 0
     config%SMDMethod = 0
     config%StorageHeatMethod = 1
-    timer%tstep_real = 300.0d0
+    clock%tstep_real = 300.0d0
     forcing%Temp_C = 15.0d0
     forcing%U = 3.0d0
     forcing%RH = 60.0d0
     forcing%pres = 1013.25d0
     forcing%xsmd = 0.0d0
-    siteInfo%z = 40.0d0
+    siteInfo%z = zmeas_in
     siteInfo%z0m_in = 1.0d0
     siteInfo%zdm_in = 6.0d0
     siteInfo%h_std = 2.0d0
@@ -169,7 +162,7 @@ do
     modState%heatState%qh = 50.0d0
     modState%heatState%qe = 30.0d0
     dataoutLineRSL = 0.0d0
-    call RSLProfile(timer, config, forcing, siteInfo, modState, dataoutLineRSL)
+    call RSLProfile(clock, config, forcing, siteInfo, modState, dataoutLineRSL)
     L_MOD_RSL = dataoutLineRSL(121)
     Lc = dataoutLineRSL(123)
     beta = dataoutLineRSL(124)
@@ -432,6 +425,21 @@ def test_rsl_profile_propagates_code_114_without_overwrite(
     assert res["all_sentinel"] is True
 
 
+@pytest.mark.parametrize("input_kind", NONFINITE_KINDS)
+def test_rsl_profile_rejects_non_finite_zmeas_with_code_119(
+    rsl_nonfinite_probe, input_kind
+):
+    """Non-finite forcing height zMeas in RSLProfile raises fatal code 119 with sentinels."""
+    res = rsl_nonfinite_probe(mode="profile", field="zmeas", kind=input_kind, method=3)
+    assert res["flag"] == 1
+    assert res["code"] == 119
+    assert (
+        res["message"]
+        == "RSLProfile: forcing height zMeas must exceed effective RSL canopy height zH_RSL"
+    )
+    assert res["all_sentinel"] is True
+
+
 def test_rsl_profile_preserves_w16_method_error_108(rsl_nonfinite_probe):
     """W16 (StabilityMethod=2) with finite L_MOD still surfaces error code 108."""
     res = rsl_nonfinite_probe(mode="profile", field="none", kind="finite", method=2)
@@ -643,6 +651,7 @@ def _run_suews_engine(run_dir: Path, mutate_config=None, mutate_resolved=None):
     )
 
 
+@pytest.mark.e2e
 def test_suews_engine_cli_forced_rsl_zero_pai_fails_with_code_114(tmp_path):
     """Standalone ``suews-engine run`` exits non-zero with code 114 and no output."""
 

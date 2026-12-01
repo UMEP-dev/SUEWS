@@ -5,9 +5,21 @@ order is kept in one place so scientific validation reports stay deterministic.
 """
 
 from .rules_core import (
+    _DEFAULT_RUN_VALIDATION,
+    CANONICAL_BLOCKING_TABLE,
+    STATIC_RULE_CATALOGUE,
+    RuleEvaluationRecord,
+    RuleMetadata,
     RulesRegistry,
     ValidationContext,
+    ValidationProfile,
     ValidationResult,
+    blocking_for_profile,
+    build_recheck_dependency_graph,
+    build_rule_dependency_graph,
+    compute_config_verdict,
+    compute_rule_verdict,
+    resolve_rule_execution_order,
 )
 
 from . import physics_rules as _physics_rules
@@ -43,11 +55,22 @@ DEFAULT_RULE_ORDER = (
 SFR_FRACTION_TOL = _other_rules.SFR_FRACTION_TOL
 
 __all__ = (
+    "CANONICAL_BLOCKING_TABLE",
     "DEFAULT_RULE_ORDER",
+    "STATIC_RULE_CATALOGUE",
+    "RuleEvaluationRecord",
+    "RuleMetadata",
     "RulesRegistry",
     "SFR_FRACTION_TOL",
     "ValidationContext",
+    "ValidationProfile",
     "ValidationResult",
+    "blocking_for_profile",
+    "build_recheck_dependency_graph",
+    "build_rule_dependency_graph",
+    "compute_config_verdict",
+    "compute_rule_verdict",
+    "resolve_rule_execution_order",
     "validate_irrigation_doy",
     "validate_rslmethod_dependency",
     "validate_smdmethod_dependency",

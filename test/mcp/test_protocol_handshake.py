@@ -25,7 +25,14 @@ import time
 
 import pytest
 
-pytestmark = [pytest.mark.api, pytest.mark.smoke, pytest.mark.contract("C-API")]
+pytestmark = [
+    pytest.mark.native,
+    pytest.mark.os_compat,
+    pytest.mark.e2e,
+    pytest.mark.smoke,
+    pytest.mark.smoke_bridge,
+    pytest.mark.contract("C-API"),
+]
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

@@ -6,9 +6,10 @@ Provides a user-friendly wrapper around the existing SuPy infrastructure.
 """
 
 import copy
+from datetime import date
 from enum import Enum
 from pathlib import Path, PurePosixPath
-from typing import Any, Mapping, Optional, Union
+from typing import TYPE_CHECKING, Any, Mapping, Optional, Union
 import warnings
 
 import pandas as pd
@@ -51,18 +52,28 @@ from ._save import (
 
 # Import SuPy components directly
 from ._supy_module import _save_supy
+from .constants import SEC_PER_HOUR
 from .data_model import RefValue
 from .data_model.core import SUEWSConfig
 from .data_model.core.model import OutputControl, check_stream_chunk
 
 # Import new OOP classes
-from .suews_checkpoint import SUEWSCheckpoint
+from .suews_checkpoint import SUEWSCheckpoint, validate_checkpoint_continuity
 from .suews_forcing import SUEWSForcing
-from .suews_output import SUEWSOutput, _variable_groups, streamed_output_error
+from .suews_output import (
+    SUEWSOutput,
+    _configured_site_grids,
+    _select_variable_grid,
+    _variable_groups,
+    streamed_output_error,
+)
 from .util._io import prepare_dataframe_forcing, read_forcing
 
+if TYPE_CHECKING:  # pragma: no cover - annotation-only import (lazy at runtime)
+    from .data_model.validation.pipeline.report_schema import ValidationReport
+
 # Constants
-DEFAULT_OUTPUT_FREQ_SECONDS = 3600  # Default hourly output frequency
+DEFAULT_OUTPUT_FREQ_SECONDS = SEC_PER_HOUR  # Default hourly output frequency
 DEFAULT_FORCING_FILE_PATTERNS = [
     "*.txt",
     "*.csv",
@@ -145,6 +156,7 @@ class SUEWSSimulation:
         self._config_identity = None
         self._forcing_sources = None
         self._run_metadata = None
+        self._run_site_grids: tuple[tuple[str, int], ...] = ()
 
         if config is not None:
             self.update_config(config, units=units)
@@ -209,13 +221,14 @@ class SUEWSSimulation:
             if not config_path.exists():
                 raise FileNotFoundError(f"Configuration file not found: {config_path}")
 
-            # Load YAML
-            self._config = SUEWSConfig.from_yaml(str(config_path))
+            # Validate and build initial state before replacing live simulation state
+            # so a rejected YAML never leaves self._config / path half-updated.
+            candidate = SUEWSConfig.from_yaml(str(config_path))
+            candidate_state = candidate.to_df_state()
+            self._config = candidate
             self._config_path = config_path
             self._config_identity = file_identity(config_path)
-
-            # Convert to initial state DataFrame
-            self._df_state_init = self._config.to_df_state()
+            self._df_state_init = candidate_state
 
             # Optionally try to load forcing from config
             if auto_load_forcing:
@@ -235,7 +248,9 @@ class SUEWSSimulation:
                         "YAML file / SUEWSConfig first and then apply "
                         "partial updates via update_config()."
                     )
+                candidate_state = candidate.to_df_state()
                 self._config = candidate
+                self._df_state_init = candidate_state
 
                 # Parity with the YAML branch: auto-load forcing declared
                 # in the config. Relative paths resolve against the CWD
@@ -251,23 +266,24 @@ class SUEWSSimulation:
                 # default raw snapshot of it is the correct record for
                 # raw-gated completeness checks.
                 merged = self._merge_config_updates(self._config, config)
-                self._config = SUEWSConfig.from_dict(
+                candidate = SUEWSConfig.from_dict(
                     merged,
                     yaml_path=str(self._config_path) if self._config_path else None,
                 )
+                candidate_state = candidate.to_df_state()
+                self._config = candidate
+                self._df_state_init = candidate_state
 
                 if auto_load_forcing and units is not None:
                     self._try_load_forcing_from_config(units=units)
 
-            # Regenerate state DataFrame
-            self._df_state_init = self._config.to_df_state()
-
         else:
             # Assume it's a SUEWSConfig object
             config.validate_for_engine(require_drainage=False)
+            candidate_state = config.to_df_state()
             self._config = config
             self._config_identity = None
-            self._df_state_init = self._config.to_df_state()
+            self._df_state_init = candidate_state
             if auto_load_forcing and units is not None:
                 self._try_load_forcing_from_config(units=units)
 
@@ -638,13 +654,21 @@ class SUEWSSimulation:
                     else:
                         forcing_value = forcing_file_obj
 
-                    # Skip default placeholder value
-                    if forcing_value and forcing_value != "forcing.txt":
+                    if forcing_value:
                         # Resolve paths relative to config file if needed
-                        if self._config_path:
-                            forcing_value = self._resolve_forcing_paths(forcing_value)
-
-                        self.update_forcing(forcing_value, units=units)
+                        resolved_forcing = (
+                            self._resolve_forcing_paths(forcing_value)
+                            if self._config_path
+                            else forcing_value
+                        )
+                        # Skip default placeholder "forcing.txt" only when no such file exists on disk
+                        is_missing_default = (
+                            forcing_value == "forcing.txt"
+                            and isinstance(resolved_forcing, str)
+                            and not Path(resolved_forcing).exists()
+                        )
+                        if not is_missing_default:
+                            self.update_forcing(resolved_forcing, units=units)
 
         except Exception as e:
             if units is not None:
@@ -795,6 +819,47 @@ class SUEWSSimulation:
             return read_forcing(
                 str(forcing_path), tstep_mod=tstep_mod, on_conflict=on_conflict, units=units
             )
+
+    def check_readiness(
+        self,
+        *,
+        start_date: str | date | pd.Timestamp | None = None,
+        end_date: str | date | pd.Timestamp | None = None,
+        clip_to_forcing: bool = False,
+        mode: str = "dev",
+    ) -> "ValidationReport":
+        """Assess unified two-level readiness (``config_runnable`` vs ``run_ready``).
+
+        Runs the shared configuration validator together with live engine
+        contracts, forcing validation, run-period coverage, restart/checkpoint
+        continuity, and Rust backend checks.
+
+        Parameters
+        ----------
+        start_date, end_date : str, date, or Timestamp, optional
+            Run period overrides matching :meth:`run`.
+        clip_to_forcing : bool, default False
+            Match :meth:`run`'s forcing-period clipping behaviour.
+        mode : str, default "dev"
+            Validation policy profile (``"dev"`` or ``"public"``).
+
+        Returns
+        -------
+        ValidationReport
+            Structured report whose ``verdict`` is ``"run_ready"`` when config
+            and all four runtime checks pass, ``"config_runnable"`` when the
+            config is valid without forcing attached, or ``"cannot_run"`` /
+            ``"incomplete"`` when a blocking issue is found.
+        """
+        from .data_model.validation.readiness import assess_simulation_readiness
+
+        return assess_simulation_readiness(
+            self,
+            start_date=start_date,
+            end_date=end_date,
+            clip_to_forcing=clip_to_forcing,
+            mode=mode,
+        )
 
     def run(
         self,
@@ -964,19 +1029,7 @@ class SUEWSSimulation:
         if self._config is None:
             # Backward-compatible path: allow runs initialised from df_state
             # (legacy functional workflows and continuation tests).
-            try:
-                self._config = SUEWSConfig.from_df_state(self._df_state_init)
-            except Exception:
-                # Some legacy state CSVs carry an extra unnamed index level
-                # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
-                df_state_for_cfg = self._df_state_init.copy()
-                if isinstance(df_state_for_cfg.index, pd.MultiIndex):
-                    if "grid" in df_state_for_cfg.index.names:
-                        grid_vals = df_state_for_cfg.index.get_level_values("grid")
-                    else:
-                        grid_vals = df_state_for_cfg.index.get_level_values(0)
-                    df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
-                self._config = SUEWSConfig.from_df_state(df_state_for_cfg)
+            self._config = self._reconstruct_config_from_state(self._df_state_init)
 
         self._config.validate_for_engine()
 
@@ -1143,6 +1196,7 @@ class SUEWSSimulation:
 
         run_metadata["ended_at"] = now_utc_iso()
         self._run_metadata = run_metadata
+        self._run_site_grids = tuple(_configured_site_grids(self._config))
         self._run_completed = True
 
         if save_settings is not None:
@@ -1166,6 +1220,7 @@ class SUEWSSimulation:
             kernel_warnings=self._kernel_warnings.to_frame(),
             streamed_paths=self._streamed_paths,
             metadata=copy.deepcopy(self._run_metadata or {}),
+            site_grids=self._run_site_grids,
         )
 
     def save(
@@ -1457,6 +1512,24 @@ class SUEWSSimulation:
         )
         return checkpoint.to_file(path)
 
+    @staticmethod
+    def _reconstruct_config_from_state(df_state: pd.DataFrame) -> SUEWSConfig:
+        """Reconstruct ``SUEWSConfig`` from ``df_state``, normalising legacy MultiIndex."""
+        try:
+            return SUEWSConfig.from_df_state(df_state)
+        except Exception:
+            if not isinstance(df_state.index, pd.MultiIndex):
+                raise
+            # Some legacy state CSVs carry an extra unnamed index level
+            # (e.g. MultiIndex [('grid', None)]). Strip to grid only.
+            df_state_for_cfg = df_state.copy()
+            if "grid" in df_state_for_cfg.index.names:
+                grid_vals = df_state_for_cfg.index.get_level_values("grid")
+            else:
+                grid_vals = df_state_for_cfg.index.get_level_values(0)
+            df_state_for_cfg.index = pd.Index(grid_vals, name="grid")
+            return SUEWSConfig.from_df_state(df_state_for_cfg)
+
     def _stream_chunk(self) -> int | None:
         """Return ``model.control.output.stream_chunk``, or ``None`` when unset."""
         output_control = getattr(
@@ -1591,12 +1664,19 @@ class SUEWSSimulation:
         else:
             streamed_files = StreamedTextFiles(resume_after=resume_after)
             year_last = None
-        # Streaming chunks are right-closed; a day's midnight step may be in
-        # the preceding chunk. Count the run's forcing rows before slicing.
+        # Streaming chunks are right-closed; count the run's forcing rows by
+        # their right-closed day (D 00:00, D+1 00:00] before slicing so days
+        # split across chunks still report their full step count.
         coverage_index = df_forcing.index
-        if resume_after is not None:
-            coverage_index = coverage_index.insert(0, pd.Timestamp(resume_after))
-        daily_steps = pd.Series(1, index=coverage_index.normalize()).groupby(level=0).sum()
+        tick = pd.Timedelta(1, coverage_index.unit)
+        daily_steps = (
+            pd.Series(
+                1,
+                index=(coverage_index - tick).normalize(),
+            )
+            .groupby(level=0)
+            .sum()
+        )
         # _save_supy sets the logger level; preserve the caller's level.
         log_level = logger_supy.level
         folder = Path(settings["output_path"]).resolve()
@@ -1894,6 +1974,7 @@ class SUEWSSimulation:
         self._run_period = None
         self._run_completed = False
         self._run_metadata = None
+        self._run_site_grids = ()
         self._streamed_paths = None
         return self
 
@@ -1912,47 +1993,13 @@ class SUEWSSimulation:
             # check_forcing reports a non-datetime index with its own message.
             return
 
-        checkpoint = self._checkpoint
-        if checkpoint.last_timestamp is None:
-            raise ValueError(
-                "Checkpoint has no last_timestamp metadata, so the continuation "
-                "forcing cannot be checked for continuity. Use a checkpoint "
-                "produced by SUEWSSimulation.run() or save(), or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to skip the check."
-            )
-
         tstep_val = self._config.model.control.tstep
         tstep = int(tstep_val.value if hasattr(tstep_val, "value") else tstep_val)
-        last = pd.Timestamp(checkpoint.last_timestamp)
-        first = df_forcing.index[0]
-        if (last.tzinfo is None) != (first.tzinfo is None):
-            raise ValueError(
-                f"Checkpoint last_timestamp {last} and continuation forcing "
-                f"start {first} differ in timezone awareness; supply forcing "
-                "on the same clock as the checkpointed run."
-            )
-
-        expected = last + pd.Timedelta(seconds=tstep)
-        if first == expected:
-            return
-        remedy = (
-            f"Expected the first forcing timestamp to be {expected} "
-            f"(checkpoint last_timestamp {last} + tstep {tstep} s)."
-        )
-        if first <= last:
-            raise ValueError(
-                f"Continuation forcing starts at {first}, which overlaps the "
-                f"checkpointed period ending at {last}. {remedy} Call reset() "
-                "to run from the initial state again, or pass "
-                "check_continuity=False to from_checkpoint()/continue_from() "
-                "to deliberately re-run a period from the checkpointed state."
-            )
-        raise ValueError(
-            f"Continuation forcing starts at {first}, leaving a gap after the "
-            f"checkpointed period ending at {last}. {remedy} Supply forcing "
-            f"that starts at {expected}, or pass check_continuity=False to "
-            "from_checkpoint()/continue_from() to skip the check."
+        validate_checkpoint_continuity(
+            self._checkpoint,
+            df_forcing.index[0],
+            tstep,
+            check_continuity=self._check_continuity,
         )
 
     @classmethod
@@ -2358,20 +2405,29 @@ class SUEWSSimulation:
             Output group name if variable appears in multiple groups.
             If None and variable is in multiple groups, raises ValueError.
         site : int or str, optional
-            Site index or name. If None, returns all sites.
+            Grid ID (``gridiv``), integer grid ID as text, or configured site
+            name. If ``None``, returns all sites.
 
         Returns
         -------
         pandas.DataFrame
-            DataFrame with selected variable(s), indexed by time.
+            Single-variable DataFrame indexed by ``(grid, datetime)`` when
+            ``site`` is ``None``, or by ``datetime`` when a single site is
+            selected.
 
         Raises
         ------
         RuntimeError
             If simulation hasn't been run yet.
         ValueError
-            If variable name not found in results, or if variable is ambiguous
-            (appears in multiple groups) and no group specified.
+            If variable name, group, or site is not found in results, or if a
+            variable or site name is ambiguous.
+        TypeError
+            If ``site`` is neither an integer grid ID nor a string.
+
+        See Also
+        --------
+        results : Full simulation output DataFrame
 
         Examples
         --------
@@ -2386,10 +2442,6 @@ class SUEWSSimulation:
 
         >>> # If 'Tair' appears in both 'forcing' and 'output' groups:
         >>> tair = sim.get_variable("Tair", group="output")
-
-        See Also
-        --------
-        results : Full simulation output DataFrame
         """
         if not self._run_completed:
             raise RuntimeError("No results available. Run simulation first.")
@@ -2453,10 +2505,12 @@ class SUEWSSimulation:
 
         # Filter by site if requested
         if site is not None:
-            if isinstance(site, str):
-                result = result[site]
-            else:
-                result = result.iloc[:, site]
+            result = _select_variable_grid(
+                result,
+                site,
+                site_grids=self._run_site_grids,
+                param_name="site",
+            )
 
         return result
 
@@ -2583,6 +2637,7 @@ class SUEWSSimulation:
             kernel_warnings=self._kernel_warnings.to_frame(),
             streamed_paths=self._streamed_paths,
             metadata=copy.deepcopy(self._run_metadata or {}),
+            site_grids=self._run_site_grids,
         )
 
     @property

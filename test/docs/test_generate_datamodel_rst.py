@@ -6,9 +6,12 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+from typing import Annotated, get_args
 
+from pydantic import BaseModel, Field
 import pytest
 
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
@@ -46,7 +49,7 @@ from supy.data_model.validation.derived_fields import (
 )
 from supy.data_model.validation.required_fields import DOC_REQUIRED_WHEN
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
+pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA", "C-TOOLING")]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -223,9 +226,7 @@ CHOICE_RESOLVERS = {
     "emissions.co2.biogenic": _resolve_emissions_biogenic,
     "storage_heat": _resolve_storage_heat_family,
     "storage_heat.ohm.include_qf": _resolve_storage_heat_include_qf,
-    "soil_moisture": lambda choice: resolve_scalar_name(
-        "soil_moisture", choice
-    ),
+    "soil_moisture": lambda choice: resolve_scalar_name("soil_moisture", choice),
     "water_use": lambda choice: resolve_scalar_name("water_use", choice),
     "leaf_area_index": lambda choice: resolve_scalar_name("laimethod", choice),
     "frontal_area_index": lambda choice: resolve_scalar_name(
@@ -412,9 +413,11 @@ def test_nested_model_has_no_status() -> None:
     module = _load_generator_module()
 
     # ACT
-    status = module.RSTGenerator._format_status(
-        {"name": "lai", "default": None, "nested_model": "LAIParams"}
-    )
+    status = module.RSTGenerator._format_status({
+        "name": "lai",
+        "default": None,
+        "nested_model": "LAIParams",
+    })
 
     # ASSERT
     assert status is None
@@ -633,6 +636,92 @@ def test_nested_model_still_skips_the_default_line() -> None:
     assert result == (None, None)
 
 
+def test_extractor_uses_the_last_repeated_bound() -> None:
+    """A repeated bound is documented with the value Pydantic enforces."""
+    # ARRANGE
+    module = _load_generator_module()
+
+    class _Repeated(BaseModel):
+        value: Annotated[int, Field(ge=0), Field(ge=10)] = 10
+
+    field_info = _Repeated.model_fields["value"]
+    enforced = _Repeated.model_json_schema()["properties"]["value"]["minimum"]
+
+    # ACT
+    constraints = module.ModelDocExtractor()._extract_constraints(
+        field_info, field_info.annotation
+    )
+
+    # ASSERT
+    assert constraints["ge"] == enforced == 10
+
+
+def _pydantic_models_reachable_from(
+    root: type[BaseModel],
+) -> dict[str, type[BaseModel]]:
+    """Return every Pydantic model class reachable from *root*, keyed by name."""
+    found: dict[str, type[BaseModel]] = {}
+    pending = [root]
+    while pending:
+        model = pending.pop()
+        if model.__name__ in found:
+            continue
+        found[model.__name__] = model
+        for field_info in model.model_fields.values():
+            stack = [field_info.annotation]
+            while stack:
+                annotation = stack.pop()
+                stack.extend(get_args(annotation))
+                if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                    pending.append(annotation)
+    return found
+
+
+def test_extractor_reports_pydantic_numeric_bounds() -> None:
+    """Every ``Field(gt/ge/lt/le=...)`` bound reaches the documented constraints.
+
+    A bounded field may be absent from the documentation only when the
+    extractor deliberately hides it as internal.
+    """
+    # ARRANGE
+    module = _load_generator_module()
+    extractor = module.ModelDocExtractor()
+    models = _pydantic_models_reachable_from(SUEWSConfig)
+
+    # ACT
+    documented = extractor.extract_all_models()["models"]
+
+    # ASSERT
+    checked = 0
+    for model_name, model in models.items():
+        for field_name, field_info in model.model_fields.items():
+            effective = {}
+            for bound in field_info.metadata:  # later items override earlier ones
+                for attr in ("gt", "ge", "lt", "le"):
+                    value = getattr(bound, attr, None)
+                    if value is not None:
+                        effective[attr] = value
+            if not effective:
+                continue
+            if model_name not in documented:
+                assert model_name in extractor.internal_classes, model_name
+                continue
+            fields = {
+                field["name"]: field for field in documented[model_name]["fields"]
+            }
+            if field_name not in fields:
+                assert extractor._should_skip_field(field_info, False), (
+                    model_name,
+                    field_name,
+                )
+                continue
+            constraints = fields[field_name].get("constraints") or {}
+            for attr, value in effective.items():
+                assert constraints.get(attr) == value, (model_name, field_name, attr)
+                checked += 1
+    assert checked > 0
+
+
 def test_extractor_attaches_legacy_name_from_canonical_registry() -> None:
     """Current fields expose aliases already accepted by the YAML loader."""
     # ARRANGE
@@ -695,7 +784,7 @@ def test_extractor_inherits_legacy_names_and_parameter_examples() -> None:
 
     # ASSERT
     assert paved_fields["soil_depth"]["legacy_name"] == "soildepth"
-    assert len(paved_fields["soil_depth"]["examples"]) == 9
+    assert len(paved_fields["soil_depth"]["examples"]) == 7
     assert evetr_fields["max_conductance"]["legacy_name"] == "maxconductance"
     assert evetr_fields["max_conductance"]["examples"]
 
@@ -766,19 +855,21 @@ def test_parameter_example_internal_citations_exist_in_docs_bibliography() -> No
     )
     assert citation_keys == {
         "A16",
+        "B03",
         "D23",
-        "F02",
         "H24",
+        "H24data",
         "J11",
         "J14",
         "Kotthaus2014Aug",
+        "O02",
         "R95",
         "S00",
         "S25",
         "S88",
         "V13",
-        "W13",
         "W16",
+        "W18",
         "X24",
         "Z23",
     }
@@ -796,8 +887,8 @@ def test_parameter_example_catalogue_covers_reliable_scalar_tables() -> None:
     sheets = {example["source"]["sheet"] for example in examples}
 
     # ASSERT
-    assert len(index) == 101
-    assert len(examples) == 546
+    assert len(index) == 87
+    assert len(examples) == 481
     assert sheets == {
         "Albedo",
         "Biogen CO2",
@@ -808,18 +899,18 @@ def test_parameter_example_catalogue_covers_reliable_scalar_tables() -> None:
         "Leaf Growth Power",
         "Max Vegetation Conductance",
         "OHM",
-        "Porosity",
-        "Snow",
         "SnowLimPatch",
         "Soil",
         "Vegetation Growth",
         "Water Storage",
     }
     assert len(get_parameter_examples("Conductance", "g_max")) == 3
-    assert len(get_parameter_examples("SnowParams", "radiation_melt_factor")) == 1
-    assert len(get_parameter_examples("SurfaceProperties", "soil_depth")) == 9
+    assert get_parameter_examples("StorageDrainParams", "drain_eq") == []
+    assert get_parameter_examples("SnowParams", "radiation_melt_factor") == []
+    assert len(get_parameter_examples("SurfaceProperties", "soil_depth")) == 7
     assert len(get_parameter_examples("PavedProperties", "snowpack_limit")) == 1
     assert get_parameter_examples("WaterProperties", "state_limit") == []
+    assert get_parameter_examples("DectrProperties", "porosity_min_deciduous") == []
     assert len(get_parameter_examples("EvetrProperties", "alpha_bio_co2")) == 8
 
 
@@ -881,6 +972,186 @@ def test_parameter_example_catalogue_excludes_uncited_state_limits() -> None:
         42240046,
         42240057,
     }
+
+
+def test_parameter_example_catalogue_excludes_unreferenced_database_records() -> None:
+    """Database-unreferenced, unreviewed, and input-table-only rows stay unpublished."""
+    # ACT
+    index = get_all_parameter_examples()
+    record_ids = {
+        record_id
+        for field_examples in index.values()
+        for example in field_examples
+        for record_id in example["source"]["record_ids"]
+    }
+
+    # ASSERT
+    assert not record_ids & {
+        22240064,
+        22240065,
+        23240006,
+        30240009,
+        31240021,
+        31240025,
+        31240026,
+        34240002,
+        40241247,
+        40241248,
+        50240002,
+        50240044,
+        50240045,
+    }
+
+    def _by_record_id(model_name: str, field_name: str, rid: int) -> dict:
+        return next(
+            example
+            for example in get_parameter_examples(model_name, field_name)
+            if rid in example["source"]["record_ids"]
+        )
+
+    assert _by_record_id("PavedProperties", "emis", 40240001)["value"] == pytest.approx(
+        0.91
+    )
+    assert (
+        _by_record_id("PavedProperties", "emis", 40240001)["reference"][
+            "docs_citation_key"
+        ]
+        == "J11"
+    )
+    assert _by_record_id("BldgsProperties", "emis", 40240005)["value"] == pytest.approx(
+        0.95
+    )
+    assert (
+        _by_record_id("BldgsProperties", "emis", 40240005)["reference"][
+            "docs_citation_key"
+        ]
+        == "J11"
+    )
+    assert (
+        _by_record_id("PavedProperties", "emis", 40241259)["reference"][
+            "docs_citation_key"
+        ]
+        == "O02"
+    )
+    assert _by_record_id("WaterProperties", "alb", 41240013)["value"] == pytest.approx(
+        0.08
+    )
+    assert (
+        _by_record_id("WaterProperties", "alb", 41240013)["reference"][
+            "docs_citation_key"
+        ]
+        == "V13"
+    )
+    assert (
+        _by_record_id("StorageDrainParams", "store_max", 43240041)["reference"][
+            "docs_citation_key"
+        ]
+        == "W18"
+    )
+    assert _by_record_id("StorageDrainParams", "drain_coef_1", 45240004)["value"] == 10
+    assert _by_record_id("StorageDrainParams", "drain_coef_2", 45240004)["value"] == 3
+    assert (
+        _by_record_id("StorageDrainParams", "drain_coef_1", 45240004)["reference"][
+            "docs_citation_key"
+        ]
+        == "W18"
+    )
+    assert _by_record_id("StorageDrainParams", "drain_coef_2", 45240015)[
+        "value"
+    ] == pytest.approx(0.013)
+    assert (
+        _by_record_id("StorageDrainParams", "drain_coef_2", 45240015)["reference"][
+            "docs_citation_key"
+        ]
+        == "J11"
+    )
+    assert _by_record_id("StorageDrainParams", "drain_coef_2", 45240015)[
+        "selector"
+    ] == {"name": "drain_eq", "value": 3}
+    assert (
+        _by_record_id("StorageDrainParams", "drain_coef_2", 45240012)["reference"][
+            "docs_citation_key"
+        ]
+        == "J11"
+    )
+    assert _by_record_id("StorageDrainParams", "drain_coef_2", 45240012)[
+        "selector"
+    ] == {"name": "drain_eq", "value": 2}
+    assert get_parameter_examples("StorageDrainParams", "drain_eq") == []
+    assert _by_record_id("GrassProperties", "wet_threshold", 45240063)[
+        "value"
+    ] == pytest.approx(1.9)
+    assert (
+        _by_record_id("GrassProperties", "wet_threshold", 45240063)["reference"][
+            "docs_citation_key"
+        ]
+        == "J11"
+    )
+    for rid in (45240061, 45240062, 45240063):
+        coef1 = _by_record_id("StorageDrainParams", "drain_coef_1", rid)
+        coef2 = _by_record_id("StorageDrainParams", "drain_coef_2", rid)
+        assert coef1["reference"]["docs_citation_key"] == "J11"
+        assert coef2["reference"]["docs_citation_key"] == "J11"
+        assert coef1["selector"] == {"name": "drain_eq", "value": 2}
+        assert coef2["selector"] == {"name": "drain_eq", "value": 2}
+
+    module = _load_generator_module()
+    drain_fields = {
+        field["name"]: field
+        for field in module.ModelDocExtractor().extract_all_models()["models"][
+            "StorageDrainParams"
+        ]["fields"]
+    }
+    drain_coef_2_rendered = "\n".join(
+        module.RSTGenerator({})._format_parameter_examples(drain_fields["drain_coef_2"])
+    )
+    for surface, desc in (
+        ("evergreen tree", "EvergreenTree - Helsinki, Zurich, Beijing"),
+        ("deciduous tree", "Deciduous Tree - Helsinki, Zurich, Beijing"),
+        ("grass", "Grass - Helsinki, Zurich, Beijing"),
+    ):
+        expected_row = (
+            "      * - ``1.71`` |m^2| |kg^-1|\n"
+            f"        - London; {surface}; {desc}; drain_eq=2\n"
+            "        - :cite:t:`J11`"
+        )
+        assert expected_row in drain_coef_2_rendered
+        assert f"{desc}; drain_eq=3" not in drain_coef_2_rendered
+
+    lai_type_rids = {
+        rid
+        for example in get_parameter_examples("LAIParams", "lai_type")
+        for rid in example["source"]["record_ids"]
+    }
+    assert not lai_type_rids & {31240044, 31240045}
+    for rid, expected_min, expected_max in (
+        (31240044, 4, 5.1),
+        (31240045, 1, 5.5),
+    ):
+        lai_min = _by_record_id("LAIParams", "lai_min", rid)
+        lai_max = _by_record_id("LAIParams", "lai_max", rid)
+        assert lai_min["value"] == pytest.approx(expected_min)
+        assert lai_max["value"] == pytest.approx(expected_max)
+        assert lai_min["reference"]["docs_citation_key"] == "J11"
+        assert lai_max["reference"]["docs_citation_key"] == "J11"
+    assert (
+        _by_record_id("GrassProperties", "max_conductance", 33240002)["reference"][
+            "docs_citation_key"
+        ]
+        == "B03"
+    )
+    assert (
+        _by_record_id("SurfaceProperties", "soil_depth", 22240059)["reference"][
+            "docs_citation_key"
+        ]
+        == "H24data"
+    )
+    assert (
+        _by_record_id("LAIPowerCoefficients", "growth_gdd", 32240035)["reference"][
+            "docs_citation_key"
+        ]
+        == "H24data"
+    )
 
 
 def test_parameter_example_catalogue_invalidates_generated_rst_stamp() -> None:
@@ -986,15 +1257,23 @@ def test_parameter_example_rejects_source_outside_docs_bibliography() -> None:
 
 
 def test_parameter_examples_limit_display_precision_without_changing_raw_data() -> None:
-    """Workbook averages remain exact in data but concise in the public table."""
+    """High-precision floats remain exact in data but concise in the public table."""
     # ARRANGE
     module = _load_generator_module()
-    examples = get_parameter_examples("PavedProperties", "emis")
-    raw_value = next(
-        example["value"]
-        for example in examples
-        if example["source"]["record_ids"] == [40241247]
-    )
+    raw_value = 0.9366666666666666
+    examples = [
+        {
+            "value": raw_value,
+            "origin": "Example site",
+            "surfaces": ["paved"],
+            "description": "Repeating-decimal test value",
+            "reference": {
+                "citation": "Kotthaus et al. (2014)",
+                "doi": "https://doi.org/10.1016/j.isprsjprs.2014.05.005",
+                "docs_citation_key": "Kotthaus2014Aug",
+            },
+        }
+    ]
 
     # ACT
     rendered = "\n".join(
@@ -1005,7 +1284,7 @@ def test_parameter_examples_limit_display_precision_without_changing_raw_data() 
     )
 
     # ASSERT
-    assert raw_value == pytest.approx(0.9366666666666666)
+    assert examples[0]["value"] == pytest.approx(0.9366666666666666)
     assert "``0.9366667`` dimensionless" in rendered
     assert "0.9366666666666666" not in rendered
 
@@ -1231,8 +1510,8 @@ def test_generated_waterdistribution_rst_matches_validation_contract(tmp_path) -
     assert ":Status: Required when" in page
 
 
-def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None:
-    """Maintained user docs and committed schema.json agree with WaterDistribution rules."""
+def test_waterdist_user_docs_and_exported_schema_match_implementation() -> None:
+    """Maintained user docs and the exported JSON Schema agree with WaterDistribution rules."""
     # ARRANGE / ACT
     transition_guide = (
         PROJECT_ROOT / "docs" / "source" / "inputs" / "transition_guide.rst"
@@ -1252,11 +1531,7 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
         / "SUEWS_SiteInfo"
         / "SUEWS_WithinGridWaterDist.rst"
     ).read_text(encoding="utf-8")
-    committed_schema = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
+    exported_schema = generate_json_schema()
     live_wd_schema = WaterDistribution.model_json_schema()
 
     # ASSERT: transition_guide carries anchor, worked paved example, and all three rules
@@ -1282,15 +1557,15 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
     assert "diagonal elements should be zero" in legacy_table
     assert ":ref:`waterdist_yaml_rules`" in legacy_table
 
-    # ASSERT: committed schema.json WaterDistribution metadata stays synced with live model
-    committed_wd = committed_schema["$defs"]["WaterDistribution"]
-    assert committed_wd["description"] == live_wd_schema["description"]
-    assert committed_wd["title"] == live_wd_schema["title"]
+    # ASSERT: exported JSON Schema WaterDistribution metadata stays synced with live model
+    exported_wd = exported_schema["$defs"]["WaterDistribution"]
+    assert exported_wd["description"] == live_wd_schema["description"]
+    assert exported_wd["title"] == live_wd_schema["title"]
     for field_name in WaterDistribution.model_fields:
         if not field_name.startswith("to_"):
             continue
         assert (
-            committed_wd["properties"][field_name]["description"]
+            exported_wd["properties"][field_name]["description"]
             == live_wd_schema["properties"][field_name]["description"]
         )
     for surface_cls in (
@@ -1303,23 +1578,19 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
         WaterProperties,
     ):
         assert (
-            committed_schema["$defs"][surface_cls.__name__]["properties"]["waterdist"][
+            exported_schema["$defs"][surface_cls.__name__]["properties"]["waterdist"][
                 "description"
             ]
             == surface_cls.model_fields["waterdist"].description
         )
 
 
-def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> None:
-    """Generated reference pages and committed schema.json render all five conditional fields."""
+def test_generated_conditional_unit_rst_and_exported_schema_match(tmp_path) -> None:
+    """Generated reference pages and the exported JSON Schema render all five conditional fields."""
     # ARRANGE
     module = _load_generator_module()
     doc_data = module.ModelDocExtractor().extract_all_models()
-    committed_schema = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
+    exported_schema = generate_json_schema()
     live_schema = SUEWSConfig.model_json_schema()
 
     # ACT
@@ -1350,7 +1621,7 @@ def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> 
     assert "km |d^-1|" in co2_page
     assert "vehicle km m-2 day-1" not in co2_page
 
-    # ASSERT: committed schema.json stays synced with live model conditional_unit metadata
+    # ASSERT: exported JSON Schema stays synced with live model conditional_unit metadata
     for model_cls, field_name in (
         (StorageDrainParams, "drain_coef_1"),
         (StorageDrainParams, "drain_coef_2"),
@@ -1360,8 +1631,48 @@ def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> 
     ):
         model_name = model_cls.__name__
         live_prop = live_schema["$defs"][model_name]["properties"][field_name]
-        committed_prop = committed_schema["$defs"][model_name]["properties"][field_name]
+        exported_prop = exported_schema["$defs"][model_name]["properties"][field_name]
         assert "unit" not in live_prop
-        assert "unit" not in committed_prop
-        assert committed_prop["conditional_unit"] == live_prop["conditional_unit"]
-        assert committed_prop["description"] == live_prop["description"]
+        assert "unit" not in exported_prop
+        assert exported_prop["conditional_unit"] == live_prop["conditional_unit"]
+        assert exported_prop["description"] == live_prop["description"]
+
+
+def test_stebbs_volume_hot_water_metadata_has_no_placeholders_and_matches_schema(
+    generated_reference,
+) -> None:
+    """STEBBS volume_hot_water carries real descriptions synced with the exported schema."""
+    # ARRANGE
+    output_dir, _ = generated_reference
+    exported_schema = generate_json_schema()
+    live_schema = SUEWSConfig.model_json_schema()
+
+    # ACT
+    live_prop = live_schema["$defs"]["StebbsProperties"]["properties"][
+        "volume_hot_water"
+    ]
+    exported_prop = exported_schema["$defs"]["StebbsProperties"]["properties"][
+        "volume_hot_water"
+    ]
+    stebbs_page = (output_dir / "stebbsproperties.rst").read_text(encoding="utf-8")
+    volume_block = _option_blocks(stebbs_page)["volume_hot_water"]
+
+    # ASSERT: no placeholder explanations remain in live schema or generated RST
+    live_schema_text = json.dumps(live_schema)
+    assert "Missing default explanation." not in live_schema_text
+    assert "Missing range explanation." not in live_schema_text
+    for page in sorted(output_dir.glob("*.rst")):
+        text = page.read_text(encoding="utf-8")
+        assert "Missing default explanation." not in text
+        assert "Missing range explanation." not in text
+
+    # ASSERT: volume_hot_water descriptions are present, ASCII, rendered, and synced
+    for key, label in (
+        ("default_description", ":Default Description:"),
+        ("range_description", ":Range Description:"),
+    ):
+        value = live_prop[key]
+        assert isinstance(value, str) and value.strip()
+        assert value.isascii()
+        assert exported_prop[key] == value
+        assert f"{label} {value}" in volume_block

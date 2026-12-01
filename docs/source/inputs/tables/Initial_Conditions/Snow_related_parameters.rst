@@ -7,6 +7,8 @@
 Snow related parameters
 ~~~~~~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: SnowInitially
 
 	:Requirement:

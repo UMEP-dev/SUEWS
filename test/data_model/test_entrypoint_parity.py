@@ -50,7 +50,7 @@ from supy.data_model.validation.pipeline.phase_a import annotate_missing_paramet
 from supy.suews_sim import SUEWSSimulation
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.native,
     pytest.mark.cfg,
     pytest.mark.contract("C-PARITY", "C-VALID", "C-ROUNDTRIP", "C-EMIT"),
 ]
@@ -942,7 +942,6 @@ def _run_phase_a_roundtrip(
 class TestFiveWayEntryPointPositiveParity:
     """All five public entry points resolve valid configurations equivalently."""
 
-    @pytest.mark.medium
     @pytest.mark.parametrize("variant", ["sample", "custom_non_default"])
     def test_five_entrypoints_produce_equivalent_engine_yaml_and_df_state(
         self, sample_dict, current_json_schema, tmp_path, variant
@@ -1743,7 +1742,6 @@ class TestDfStateEngineYamlParityRatchet:
             lc[inactive_veg]["lai"] = copy.deepcopy(sample_lc[inactive_veg]["lai"])
         return base
 
-    @pytest.mark.medium
     def test_sparse_asymmetric_config_reaches_native_receiver_end_to_end(
         self, compact_valid_dict, short_sample_forcing
     ):

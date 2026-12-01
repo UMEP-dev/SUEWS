@@ -2,123 +2,228 @@ from .rules_core import (
     RulesRegistry,
     ValidationResult,
 )
-from ...core.yaml_helpers import (
-    get_ref_or_bare,
-    get_value_safe,
-    is_ref_only,
-    read_physics_key,
+from ..document import is_ref_only, is_ref_wrapper, unwrap_entry
+from ....core.type import (
+    is_biogenic_co2_active,
+    is_ohm_active_for_storage_heat,
+    is_spartacus_active_for_net_radiation,
+    resolve_emissions_code,
+    resolve_net_radiation_code,
+    resolve_snow_use_code,
+    resolve_soil_moisture_code,
+    resolve_storage_heat_code,
 )
-from collections.abc import Mapping
-import calendar
-from typing import Dict, List, Optional, Union, Any
+from ...core.yaml_helpers import (
+    DLSCheck,
+    DSTSchedule,
+    get_value_safe,
+    resolve_dst_schedule,
+)
+from ...rules.advisory import (
+    check_irrigation_season_advisory,
+    check_spartacus_lowest_layer_advisories,
+)
+from ...rules.hard_invariants import (
+    LAND_COVER_SUM_AUTO_FIX_TOL,
+    SPARTACUS_METHODS,
+    check_dls_doy_pair,
+    check_irrigation_doy_pair,
+    check_land_cover_fraction_sum,
+    coerce_land_cover_fraction,
+    is_modelled_irrigation_active,
+)
+from ...rules.typed_view import (
+    TypedConfigView,
+    as_float as _as_float,
+    is_absent_doy_mapping as _is_absent_doy_mapping,
+)
+from collections.abc import Mapping, Sequence
+import math
+from typing import List, Optional, Union
 
 
-# Constants 
-SFR_FRACTION_TOL = 1e-4
-SPARTACUS_METHODS = {1001, 1002, 1003}
-
-
-def _as_float(value: Any) -> Optional[float]:
-    if isinstance(value, Mapping) and "value" in value:
-        value = value["value"]
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _is_absent_doy_mapping(value: Any) -> bool:
-    """Return True for empty or ref-only mappings (disabled DOY window)."""
-    return (
-        isinstance(value, Mapping)
-        and "value" not in value
-        and all(key == "ref" for key in value)
-    )
+# Alias retained for callers importing SFR_FRACTION_TOL from phase_b_rules.
+SFR_FRACTION_TOL = LAND_COVER_SUM_AUTO_FIX_TOL
 
 
 def _is_spartacus_enabled(yaml_data: Mapping) -> bool:
-    physics = yaml_data.get("model", {}).get("physics", {})
-    net_radiation = read_physics_key(physics, "net_radiation", 0)
-    if isinstance(net_radiation, Mapping):
-        if "value" in net_radiation:
-            net_radiation = net_radiation["value"]
-        elif "spartacus" in net_radiation:
-            return True
-        elif net_radiation.get("scheme") == "spartacus":
-            return True
-    if isinstance(net_radiation, str):
-        return "spartacus" in net_radiation.strip().lower()
-    try:
-        return int(net_radiation) in SPARTACUS_METHODS
-    except (TypeError, ValueError):
-        return False
+    return TypedConfigView.from_mapping(yaml_data).physics.is_spartacus_enabled
 
 
-def _surface_sfr(land_cover: Mapping, surface_name: str) -> Optional[float]:
-    surface = land_cover.get(surface_name)
-    if not isinstance(surface, Mapping):
-        return None
-    sfr = surface.get("sfr")
-    return _as_float(sfr)
+_OHM_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "ohm_coef",
+    "ohm_threshsw",
+    "ohm_threshwd",
+    "ohm_threshold_summer_winter",
+    "ohm_threshold_wet_dry",
+})
+_SNOW_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "snowpacklimit",
+    "snowpack_limit",
+})
+_SOIL_OBS_SURFACE_FIELDS: frozenset[str] = frozenset({
+    "soil_field_capacity",
+})
+_THERMAL_STORAGE_METHODS: frozenset[int] = frozenset({5, 6, 7, 8})
+_BIOGENIC_CO2_LEAF_FIELDS: frozenset[str] = frozenset({
+    "alpha_bioco2",
+    "alpha_bio_co2",
+    "alpha_enh_bioco2",
+    "beta_bioco2",
+    "beta_bio_co2",
+    "beta_enh_bioco2",
+    "min_res_bioco2",
+    "theta_bioco2",
+    "theta_bio_co2",
+    "resp_a",
+    "resp_b",
+})
+_BIOGENIC_SURFACE_TYPES: frozenset[str] = frozenset({"dectr", "evetr", "grass"})
 
 
-def _first_veg_frac(props: Mapping) -> Optional[float]:
-    vertical_layers = props.get("vertical_layers")
-    if not isinstance(vertical_layers, Mapping):
-        return None
-    veg_frac = vertical_layers.get("veg_frac")
-    if isinstance(veg_frac, Mapping) and "value" in veg_frac:
-        veg_frac = veg_frac["value"]
-    if not isinstance(veg_frac, (list, tuple)) or not veg_frac:
-        return None
-    return _as_float(veg_frac[0])
+def _surface_thermal_layer_contract(
+    sh_code: int | None, surface_type: str
+) -> tuple[bool, bool]:
+    """Mirror ``SUEWSConfig._surface_thermal_layer_contract(sh_code, surface_type)``.
 
-
-def _first_building_frac(props: Mapping) -> Optional[float]:
-    vertical_layers = props.get("vertical_layers")
-    if not isinstance(vertical_layers, Mapping):
-        return None
-    building_frac = vertical_layers.get("building_frac")
-    if isinstance(building_frac, Mapping) and "value" in building_frac:
-        building_frac = building_frac["value"]
-    if not isinstance(building_frac, (list, tuple)) or not building_frac:
-        return None
-    return _as_float(building_frac[0])
-
-
-def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[str]:
+    Returns ``(require_all, check_supplied_k_cp)``:
+    - ``(True, True)``: ``dz``, ``k``, and ``rho_cp`` are all required (EHC=5,
+      DyOHM=6, method 7 non-bldgs, method 8 bldgs, or unresolved).
+    - ``(False, False)``: ``thermal_layers`` is unused (method 7 bldgs,
+      method 8 non-bldgs).
+    - ``(False, True)``: ``dz`` is unused and ``k``/``rho_cp`` are optional
+      when absent/null, but explicitly supplied ``k``/``rho_cp`` arrays are
+      still consumed by diagnostic ``suews_update_tsurf_dyohm`` and validated.
     """
-    Check for missing or empty parameters in a surface configuration dictionary.
+    if (
+        sh_code is None
+        or sh_code in (5, 6)
+        or (sh_code == 7 and surface_type != "bldgs")
+        or (sh_code == 8 and surface_type == "bldgs")
+    ):
+        return (True, True)
+    if (sh_code == 7 and surface_type == "bldgs") or (
+        sh_code == 8 and surface_type != "bldgs"
+    ):
+        return (False, False)
+    return (False, True)
 
-    This function recursively traverses the given surface properties dictionary and identifies
-    any parameters (with a "value" key) that are missing (None) or empty (""). It skips any
-    key named "sfr". The function returns a list of parameter paths (dot-separated) that are
-    missing or empty.
 
-    Parameters
-    ----------
-    surface_props : dict
-        The dictionary containing surface properties to be checked.
-    surface_type : str
-        The type of surface being checked (not used in the function logic, but may be used for context).
+def _safe_resolve_selector(resolver, value, *, default=None):
+    """Invoke a physics selector resolver safely, treating malformed/overflowing scalars as unknown."""
+    try:
+        return resolver(value)
+    except (OverflowError, TypeError, ValueError):
+        return default
 
-    Returns
-    -------
-    List[str]
-        A list of dot-separated parameter paths that are missing or empty in the surface configuration.
+
+def _inactive_surface_skip_keys(
+    physics: Mapping | None, surface_type: str
+) -> frozenset[str]:
+    """Return surface-level keys whose owning physical scheme is inactive (#2363)."""
+    skip: set[str] = set()
+    if surface_type == "water":
+        skip.add("waterdist")
+    if not isinstance(physics, Mapping) or not physics:
+        return frozenset(skip)
+
+    sh_code = _safe_resolve_selector(resolve_storage_heat_code, physics)
+    if not is_ohm_active_for_storage_heat(sh_code):
+        skip.update(_OHM_SURFACE_FIELDS)
+    require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
+        sh_code, surface_type
+    )
+    if not require_all_thermal and not check_supplied_k_cp:
+        skip.add("thermal_layers")
+
+    snow_raw = get_value_safe(physics, "snow_use")
+    if snow_raw is not None:
+        snow_code = _safe_resolve_selector(resolve_snow_use_code, snow_raw)
+        if snow_code == 0:
+            skip.update(_SNOW_SURFACE_FIELDS)
+    elif "snow_use" not in physics and "snowuse" not in physics:
+        # Default snow_use is 0 (disabled).
+        skip.update(_SNOW_SURFACE_FIELDS)
+
+    smd_raw = get_value_safe(physics, "soil_moisture")
+    if smd_raw is not None:
+        smd_code = _safe_resolve_selector(resolve_soil_moisture_code, smd_raw)
+        if smd_code is not None and smd_code != 1:
+            skip.update(_SOIL_OBS_SURFACE_FIELDS)
+    elif "soil_moisture" not in physics and "smdmethod" not in physics:
+        skip.update(_SOIL_OBS_SURFACE_FIELDS)
+
+    em_code = _safe_resolve_selector(resolve_emissions_code, physics)
+    if surface_type in _BIOGENIC_SURFACE_TYPES and not is_biogenic_co2_active(em_code):
+        skip.update(_BIOGENIC_CO2_LEAF_FIELDS)
+
+    return frozenset(skip)
+
+
+def _check_surface_parameters(
+    surface_props: dict,
+    surface_type: str,
+    *,
+    physics: Mapping | None = None,
+) -> List[str]:
+    """Check for missing or empty parameters in a surface configuration mapping.
+
+    When *physics* is provided, fields owned by inactive physical schemes
+    (OHM under observed/EHC storage heat, ``thermal_layers`` outside
+    EHC/DyOHM, ``snowpacklimit`` when snow is off, ``soil_field_capacity``
+    when soil moisture is modelled, and biogenic CO2 when CO2 is disabled)
+    are skipped per #2363.
     """
     missing_params = []
+    skip_keys = _inactive_surface_skip_keys(physics, surface_type)
+    require_all_thermal = True
+    check_supplied_k_cp = True
+    if isinstance(physics, Mapping) and physics:
+        require_all_thermal, check_supplied_k_cp = _surface_thermal_layer_contract(
+            _safe_resolve_selector(resolve_storage_heat_code, physics), surface_type
+        )
 
-    def _check_recursively(props: dict, path: str = ""):
+    def _check_recursively(props: Mapping, path: str = ""):
         for key, value in props.items():
-            if key == "sfr":
+            if key == "sfr" or key in skip_keys:
                 continue
 
             current_path = f"{path}.{key}" if path else key
 
+            if not require_all_thermal and check_supplied_k_cp:
+                if not path and key == "thermal_layers" and (
+                    value is None
+                    or (
+                        isinstance(value, Mapping)
+                        and is_ref_wrapper(value)
+                        and unwrap_entry(value) is None
+                    )
+                ):
+                    continue
+                if path == "thermal_layers":
+                    if key == "dz":
+                        continue
+                    if key in ("k", "rho_cp"):
+                        param_val = (
+                            unwrap_entry(value)
+                            if isinstance(value, Mapping) and is_ref_wrapper(value)
+                            else value
+                        )
+                        if param_val is None:
+                            continue
+                        if param_val == "" or (
+                            isinstance(param_val, (list, tuple))
+                            and (
+                                len(param_val) == 0
+                                or any(v in (None, "") for v in param_val)
+                            )
+                        ):
+                            missing_params.append(current_path)
+                        continue
+
             if isinstance(value, Mapping):
-                if "value" in value:
-                    param_value = value["value"]
+                if is_ref_wrapper(value):
+                    param_value = unwrap_entry(value)
                     if param_value in (None, "") or (
                         isinstance(param_value, (list, tuple))
                         and any(v in (None, "") for v in param_value)
@@ -138,43 +243,64 @@ def _check_surface_parameters(surface_props: dict, surface_type: str) -> List[st
 
 
 
-@RulesRegistry.add_rule("land_cover")
+@RulesRegistry.add_rule(
+    "land_cover",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="none",
+    physics=False,
+    destructive=False,
+    reads=(
+        "model.physics",
+        "sites.*.properties.land_cover",
+        "sites.*.properties.vertical_layers",
+        "sites.*.initial_states",
+    ),
+    depends_on=("physics_params",),
+    when_description="always",
+    level="config_runnable",
+)
 def validate_land_cover_consistency(context) -> List[ValidationResult]:
-    """
-    Validate land cover fractions and associated parameters for each site.
+    """Validate land-cover fractions and the parameters of active surfaces.
 
-    This function checks the consistency of land cover surface fractions (`sfr`) and the presence of required parameters
-    for each active surface type in the provided YAML configuration. It ensures that the sum of all surface fractions
-    equals 1.0 within a specified tolerance, and that all necessary parameters are set for surfaces with nonzero fractions.
-    Special handling is included for biogenic CO2 parameters depending on the model's emissions method.
-    Warnings are issued for parameters defined under surfaces with zero fraction.
+    For each site, the surface fractions (``sfr``) of the seven land-cover
+    types must sum to 1.0 within tolerance, and every surface with a
+    nonzero fraction must carry the parameters SUEWS needs to model it.
+    Biogenic CO2 parameters are required only when the emissions method
+    enables biogenic CO2.
 
     Parameters
     ----------
-    context : object
-        An object containing the parsed YAML data as `context.yaml_data`.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of `ValidationResult` objects indicating errors, warnings, or pass status for each site and surface.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - If the sum of surface fractions deviates from 1.0 beyond the allowed tolerance, an error is reported.
-    - For surfaces with `sfr > 0`, all required parameters must be present; missing parameters trigger errors.
-    - Biogenic CO2 parameters are only required if the emissions method enables CO2 for the relevant surfaces.
-    - Parameters under surfaces with `sfr == 0` are not validated, but a warning is issued if such parameters exist.
+    - A fraction sum within 1e-6 of 1.0 passes; a deviation up to 1e-4 is
+      a non-blocking warning that ``--science-fixes apply`` can normalise;
+      a larger deviation, or all fractions zero or missing, is an error.
+    - A required parameter missing from a surface with ``sfr > 0`` is an
+      error.
+    - Parameters under a surface with ``sfr == 0`` are not validated; a
+      warning notes that they are present but unused.
     """
-    yaml_data = context.yaml_data
-
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
     results = []
-    sites = yaml_data.get("sites", [])
+    emissionsmethod = get_value_safe(view.physics.raw, "emissions")
+    spartacus_enabled = view.physics.is_spartacus_enabled
 
-    for site_idx, site in enumerate(sites):
-        props = site.get("properties", {})
-        land_cover = props.get("land_cover")
-        site_gridid = site.get("gridiv")
+    for site in view.sites:
+        site_idx = site.index
+        land_cover = site.land_cover
+        site_gridid = site.gridid
 
         if not land_cover:
             results.append(
@@ -190,149 +316,105 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
             )
             continue
 
-        # Calculate sum of all surface fractions
-        sfr_sum = 0.0
+        raw_surface_types = site.surface_fractions()
         surface_types = []
-
-        for surface_type, surface_props in land_cover.items():
-            if isinstance(surface_props, Mapping):
-                sfr_value = get_ref_or_bare(surface_props, "sfr")
-                if sfr_value is not None:
-                    sfr_sum += sfr_value
-                    surface_types.append((surface_type, sfr_value))
-
-        if abs(sfr_sum - 1.0) > SFR_FRACTION_TOL:
-            if sfr_sum == 0.0:
+        has_invalid_sfr = False
+        for surf_name, raw_sfr in raw_surface_types:
+            num_sfr = coerce_land_cover_fraction(raw_sfr)
+            if num_sfr is None:
+                has_invalid_sfr = True
                 results.append(
                     ValidationResult(
                         status="ERROR",
                         category="LAND_COVER",
-                        parameter="land_cover.surface_fractions",
-                        site_index=site_idx,
-                        site_gridid=site_gridid,
-                        message=f"All surface fractions are zero or missing",
-                        suggested_value="Set surface fractions (paved.sfr, bldgs.sfr, evetr.sfr, dectr.sfr, grass.sfr, bsoil.sfr, water.sfr) that sum to 1.0",
-                    )
-                )
-            else:
-                surface_list = ", ".join([
-                    f"{surf}={val:.4f}" for surf, val in surface_types
-                ])
-                # Identify the surface with the largest fraction (same as auto-correction logic)
-                surface_dict = dict(surface_types)
-                max_surface = (
-                    max(surface_dict.keys(), key=lambda k: surface_dict[k])
-                    if surface_dict
-                    else "surface"
-                )
-                results.append(
-                    ValidationResult(
-                        status="ERROR",
-                        category="LAND_COVER",
-                        parameter=f"{max_surface}.sfr",
-                        site_index=site_idx,
-                        site_gridid=site_gridid,
-                        message=f"Surface fractions sum to {sfr_sum:.4f}, should equal 1.0 (auto-correction range: 1.0 ± {SFR_FRACTION_TOL:.1e}, current: {surface_list}. Validator will auto‑correct small deviations in this range.)",
-                        suggested_value=f"Adjust the max surface {max_surface}.sfr or other surface fractions so they sum to exactly 1.0",
-                    )
-                )
-
-        if _is_spartacus_enabled(yaml_data):
-            first_building_frac = _first_building_frac(props)
-            bldgs_sfr = _surface_sfr(land_cover, "bldgs")
-            if (
-                first_building_frac is not None
-                and bldgs_sfr is not None
-                and abs(first_building_frac - bldgs_sfr) > SFR_FRACTION_TOL
-            ):
-                results.append(
-                    ValidationResult(
-                        status="WARNING",
-                        category="LAND_COVER",
-                        parameter="land_cover.bldgs.sfr",
+                        parameter=f"{surf_name}.sfr",
                         site_index=site_idx,
                         site_gridid=site_gridid,
                         message=(
-                            "Building land-cover fraction "
-                            f"(land_cover.bldgs.sfr = {bldgs_sfr:.4f}) differs "
-                            "from SPARTACUS lowest-layer building fraction "
-                            f"(vertical_layers.building_frac[0] = {first_building_frac:.4f}). "
-                            "This can be valid when the land-cover and vertical "
-                            "morphology data come from different sources. Review "
-                            "which source should be trusted before changing either "
-                            "land_cover.bldgs.sfr or vertical_layers.building_frac."
+                            f"Surface fraction '{surf_name}.sfr' ({raw_sfr!r}) is not a finite number"
                         ),
-                        suggested_value=(
-                            "If land_cover.bldgs.sfr is the trusted source, review "
-                            "whether the vertical_layers.building_frac profile should "
-                            "be rescaled. If vertical_layers.building_frac is the "
-                            "trusted source, review land_cover.bldgs.sfr and manually "
-                            "rebalance the affected land-cover fractions so the total "
-                            "surface fraction remains 1.0."
-                        ),
+                        suggested_value="Set surface fraction to a finite number between 0.0 and 1.0",
                     )
                 )
+            else:
+                surface_types.append((surf_name, num_sfr))
 
-            lowest_layer_veg_frac = _first_veg_frac(props)
-            if lowest_layer_veg_frac is not None:
-                dectr_sfr = _surface_sfr(land_cover, "dectr") or 0.0
-                evetr_sfr = _surface_sfr(land_cover, "evetr") or 0.0
-                current_tree_cover = dectr_sfr + evetr_sfr
-                if abs(current_tree_cover - lowest_layer_veg_frac) > SFR_FRACTION_TOL:
+        if not has_invalid_sfr:
+            sum_check = check_land_cover_fraction_sum(dict(surface_types))
+            if sum_check.band == "auto_fix" and sum_check.violation is not None:
+                effective_fixes = str(
+                    getattr(context, "effective_fixes", "suggest") or "suggest"
+                ).lower()
+                if effective_fixes == "apply":
                     results.append(
                         ValidationResult(
-                            status="WARNING",
+                            status="INFO",
                             category="LAND_COVER",
-                            parameter="land_cover.tree_sfr",
+                            parameter=sum_check.violation.parameter,
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
-                                "Tree land-cover fraction "
-                                f"(dectr.sfr + evetr.sfr = {current_tree_cover:.4f}) "
-                                "differs from SPARTACUS lowest-layer tree fraction "
-                                f"(vertical_layers.veg_frac[0] = {lowest_layer_veg_frac:.4f}). "
-                                "This can be valid when the land-cover and vertical "
-                                "morphology data come from different sources or the "
-                                "lowest layer is supposed to represent a trunk fraction. "
-                                "Review which source should be trusted before changing "
-                                "either land cover fractions or vertical_layers.veg_frac."
+                                f"Surface fractions sum to {sum_check.total:.6f}; "
+                                f"small drift within "
+                                f"{LAND_COVER_SUM_AUTO_FIX_TOL:.1e} will be "
+                                f"auto-normalised on {sum_check.max_surface}.sfr"
                             ),
+                            code=sum_check.violation.code,
+                            verdict="auto_fix",
                         )
                     )
+                else:
+                    results.append(
+                        ValidationResult(
+                            status=sum_check.severity,
+                            category=sum_check.violation.category,
+                            parameter=sum_check.violation.parameter,
+                            site_index=site_idx,
+                            site_gridid=site_gridid,
+                            message=sum_check.violation.message,
+                            suggested_value=sum_check.violation.suggested_value,
+                            code=sum_check.violation.code,
+                            verdict="auto_fix",
+                        )
+                    )
+            elif sum_check.band == "error" and sum_check.violation is not None:
+                results.append(
+                    ValidationResult(
+                        status=sum_check.severity,
+                        category=sum_check.violation.category,
+                        parameter=sum_check.violation.parameter,
+                        site_index=site_idx,
+                        site_gridid=site_gridid,
+                        message=sum_check.violation.message,
+                        suggested_value=sum_check.violation.suggested_value,
+                        code=sum_check.violation.code,
+                    )
+                )
 
-        # Determine if biogenic CO2 parameters should be required
-        physics = yaml_data.get("model", {}).get("physics", {})
-        emissionsmethod = get_value_safe(physics, "emissions")
-        biogenic_params = {
-            "alpha_bioco2",
-            "alpha_bio_co2",
-            "alpha_enh_bioco2",
-            "beta_bioco2",
-            "beta_bio_co2",
-            "beta_enh_bioco2",
-            "min_res_bioco2",
-            "theta_bioco2",
-            "theta_bio_co2",
-            "resp_a",
-            "resp_b",
-        }
-        biogenic_surfaces = {"dectr", "evetr", "grass"}
+        if spartacus_enabled:
+            results.extend(
+                ValidationResult.from_advisory(f)
+                for f in check_spartacus_lowest_layer_advisories(
+                    site, sfr_tol=SFR_FRACTION_TOL, spartacus_active=spartacus_enabled
+                )
+            )
+
+        physics_raw = view.physics.raw
+        em_code = resolve_emissions_code(physics_raw)
+        biogenic_disabled = not is_biogenic_co2_active(em_code)
 
         for surface_type, sfr_value in surface_types:
             if sfr_value > 0:
                 surface_props = land_cover[surface_type]
-                missing_params = _check_surface_parameters(surface_props, surface_type)
+                missing_params = _check_surface_parameters(
+                    surface_props, surface_type, physics=physics_raw
+                )
 
-                # If emissionsmethod disables CO2, skip biogenic params for relevant surfaces
-                if (
-                    emissionsmethod is not None
-                    and emissionsmethod in [0, 1, 2, 3, 4, 5, 6]
-                    and surface_type in biogenic_surfaces
-                ):
+                if biogenic_disabled and surface_type in _BIOGENIC_SURFACE_TYPES:
                     missing_params = [
                         p
                         for p in missing_params
-                        if p.split(".")[-1] not in biogenic_params
+                        if p.split(".")[-1] not in _BIOGENIC_CO2_LEAF_FIELDS
                     ]
 
                 for param_name in missing_params:
@@ -359,27 +441,91 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
                         )
                     )
 
+                # Check soilstore lower-bound (10.0 mm) compatibility with positive soil_store_capacity.
+                # Evaluate both explicit values and the SurfaceInitialState default (150.0 mm)
+                # when soilstore is omitted so YAML and materialised model inputs agree.
+                if surface_type != "water":
+                    cap_entry = (
+                        surface_props.get("soil_store_capacity")
+                        if "soil_store_capacity" in surface_props
+                        else surface_props.get("soilstorecap")
+                    )
+                    cap_val = _as_float(cap_entry)
+                    if cap_val is not None and 0.0 < cap_val < 10.0:
+                        surf_state = (
+                            site.initial_states.get(surface_type)
+                            if isinstance(site.initial_states, Mapping)
+                            else None
+                        )
+                        if isinstance(surf_state, Mapping) and "soilstore" in surf_state:
+                            state_key = "soilstore"
+                            cur_entry = surf_state.get(state_key)
+                            cur_raw = unwrap_entry(cur_entry)
+                            omitted = False
+                        elif (
+                            isinstance(surf_state, Mapping)
+                            and "soilstore_id" in surf_state
+                        ):
+                            state_key = "soilstore_id"
+                            cur_entry = surf_state.get(state_key)
+                            cur_raw = unwrap_entry(cur_entry)
+                            omitted = False
+                        else:
+                            state_key = "soilstore"
+                            cur_entry = 150.0
+                            cur_raw = 150.0
+                            omitted = True
+                        cur_val = _as_float(cur_entry)
+                        needs_repair = cur_raw is None or (
+                            cur_val is not None
+                            and (cur_val < 10.0 or cur_val > cap_val)
+                        )
+                        if needs_repair:
+                            provenance_note = (
+                                f" (omitted {state_key} defaults to 150 mm)"
+                                if omitted
+                                else ""
+                            )
+                            results.append(
+                                ValidationResult(
+                                    status="ERROR",
+                                    category="INITIAL_STATES",
+                                    parameter=f"initial_states.{surface_type}.{state_key}",
+                                    site_index=site_idx,
+                                    site_gridid=site_gridid,
+                                    message=(
+                                        f"Surface '{surface_type}' has soil_store_capacity="
+                                        f"{cap_val:g} mm below the minimum valid soilstore "
+                                        f"lower bound (10.0 mm){provenance_note}; cannot "
+                                        f"automatically initialise or clamp {state_key} "
+                                        "without user input."
+                                    ),
+                                    suggested_value=(
+                                        "Set soil_store_capacity >= 10.0 mm (or 0.0 mm if no "
+                                        "soil store is modelled) and a compatible soilstore."
+                                    ),
+                                    verdict="needs_input",
+                                )
+                            )
+
         zero_sfr_surfaces = [surf for surf, sfr in surface_types if sfr == 0]
         if zero_sfr_surfaces:
             for surf_type in zero_sfr_surfaces:
                 param_list = []
-                surf_props = (
-                    site.get("properties", {}).get("land_cover", {}).get(surf_type, {})
-                )
+                surf_props = land_cover.get(surf_type, {})
 
                 def collect_param_names(d: Mapping, prefix: str = ""):
                     for k, v in d.items():
                         if k == "sfr":
                             continue
                         current_path = f"{prefix}.{k}" if prefix else k
-                        if isinstance(v, Mapping) and "value" not in v and not is_ref_only(v):
+                        if isinstance(v, Mapping) and not is_ref_wrapper(v) and not is_ref_only(v):
                             collect_param_names(v, current_path)
                         else:
-                            # RefValue mapping, ref-only placeholder or bare
-                            # scalar/list: all are parameters (gh#2297).
                             param_list.append(current_path)
 
-                collect_param_names(surf_props)
+                if isinstance(surf_props, Mapping):
+                    collect_param_names(surf_props)
 
                 if param_list:
                     message = f"Parameters under sites.properties.land_cover.{surf_type} are not checked because '{surf_type}' surface fraction is 0."
@@ -411,45 +557,217 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
     return results
 
 
-@RulesRegistry.add_rule("geographic")
-def validate_geographic_parameters(context) -> List[ValidationResult]:
-    """
-    Validate geographic coordinates and related location parameters for each site.
+def _has_valid_coordinates(lat: object, lng: object) -> bool:
+    """Return True when both coordinates are finite real numbers in valid ranges."""
+    return (
+        not isinstance(lat, bool)
+        and isinstance(lat, (int, float))
+        and math.isfinite(lat)
+        and -90 <= lat <= 90
+        and not isinstance(lng, bool)
+        and isinstance(lng, (int, float))
+        and math.isfinite(lng)
+        and -180 <= lng <= 180
+    )
 
-    This function checks the presence, type, and valid range of latitude and longitude
-    for each site in the provided context. It also verifies the presence of timezone
-    and daylight saving parameters, issuing warnings if they are missing (as they can
-    be calculated automatically). Validation results are returned for each issue found,
-    and a PASS result is added if no errors are detected.
+
+def _half_configured_dls_result(
+    *,
+    site_idx: int,
+    site_gridid: object,
+    startdls: object,
+    enddls: object,
+    lat: object,
+    lng: object,
+    dls_year: Optional[int],
+    dls_violations: Sequence[object],
+    effective_fixes: str,
+) -> ValidationResult:
+    """Build the Phase B finding when only one of ``startdls`` / ``enddls`` is set."""
+    present_key = "startdls" if startdls is not None else "enddls"
+    missing_key = "enddls" if startdls is not None else "startdls"
+
+    if not dls_violations and dls_year is not None and _has_valid_coordinates(lat, lng):
+        try:
+            schedule = resolve_dst_schedule(
+                DLSCheck(lat=float(lat), lng=float(lng), year=dls_year)
+            )
+        except Exception:
+            schedule = DSTSchedule(scan_complete=False)
+        if schedule.has_multiple_periods:
+            return ValidationResult(
+                status="ERROR",
+                category="GEOGRAPHY",
+                parameter="anthropogenic_emissions.startdls,enddls",
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Only {present_key} is set while {missing_key} is missing or null, "
+                    f"and {schedule.describe_multiple_periods(dls_year)} which cannot be "
+                    "represented by a single startdls/enddls pair - provide an explicit "
+                    f"startdls/enddls pair, or remove {present_key} / set both to null "
+                    "to disable daylight saving"
+                ),
+                suggested_value=(
+                    "Provide an explicit startdls/enddls pair for the period of interest, "
+                    f"or remove {present_key} / set both to null to disable daylight saving"
+                ),
+            )
+
+        if schedule.has_non_hourly_dst:
+            return ValidationResult(
+                status="ERROR",
+                category="GEOGRAPHY",
+                parameter="anthropogenic_emissions.startdls,enddls",
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Only {present_key} is set while {missing_key} is missing or null, "
+                    f"and {schedule.describe_non_hourly_dst(dls_year)} which cannot be "
+                    "represented by SUEWS's +1 h daylight saving shift - provide an "
+                    f"explicit startdls/enddls pair, or remove {present_key} / set both "
+                    "to null to disable daylight saving"
+                ),
+                suggested_value=(
+                    "Provide an explicit startdls/enddls pair, or remove "
+                    f"{present_key} / set both to null to disable daylight saving"
+                ),
+            )
+
+        computed_val = schedule.end if missing_key == "enddls" else schedule.start
+        if computed_val is not None:
+            if effective_fixes == "apply":
+                return ValidationResult(
+                    status="INFO",
+                    category="GEOGRAPHY",
+                    parameter="anthropogenic_emissions.startdls,enddls",
+                    site_index=site_idx,
+                    site_gridid=site_gridid,
+                    message=(
+                        f"Only {present_key} is set (missing {missing_key}); "
+                        f"{missing_key}={computed_val} will be calculated from "
+                        "site coordinates"
+                    ),
+                    suggested_value=computed_val,
+                )
+            return ValidationResult(
+                status="ERROR",
+                category="GEOGRAPHY",
+                parameter="anthropogenic_emissions.startdls,enddls",
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Only {present_key} is set while {missing_key} is missing or null "
+                    "- provide both integer days of year (1-366), or set both to null "
+                    "/ omit both to disable daylight saving"
+                ),
+                suggested_value=computed_val,
+            )
+
+        if schedule.has_no_dst:
+            return ValidationResult(
+                status="ERROR",
+                category="GEOGRAPHY",
+                parameter="anthropogenic_emissions.startdls,enddls",
+                site_index=site_idx,
+                site_gridid=site_gridid,
+                message=(
+                    f"Only {present_key} is set while {missing_key} is missing or null, "
+                    f"and coordinates ({lat:.2f}, {lng:.2f}) have no daylight saving "
+                    f"transition - remove {present_key} or set both to null to disable "
+                    "daylight saving"
+                ),
+                suggested_value=(
+                    f"Remove {present_key} (or set it to null) because this site has "
+                    "no daylight saving transition"
+                ),
+            )
+
+    return ValidationResult(
+        status="ERROR",
+        category="GEOGRAPHY",
+        parameter="anthropogenic_emissions.startdls,enddls",
+        site_index=site_idx,
+        site_gridid=site_gridid,
+        message=(
+            f"Only {present_key} is set while {missing_key} is missing or null and "
+            "daylight saving lookup is unavailable for this site - provide both "
+            f"integer days of year (1-366), restore timezone lookup support, or "
+            f"remove {present_key} / set both to null to disable daylight saving"
+        ),
+        suggested_value=(
+            f"Set both startdls and enddls (1-366), restore timezone lookup "
+            f"support, or remove {present_key} / set both to null to disable "
+            "daylight saving"
+        ),
+    )
+
+
+@RulesRegistry.add_rule(
+    "geographic",
+    category="GEOGRAPHY",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.control.start_time",
+        "sites.*.properties.lat",
+        "sites.*.properties.lng",
+        "sites.*.properties.timezone",
+        "sites.*.properties.anthropogenic_emissions",
+    ),
+    when_description="always",
+    level="config_runnable",
+)
+def validate_geographic_parameters(context) -> List[ValidationResult]:
+    """Validate site coordinates and related location parameters.
+
+    For each site, latitude ``lat`` and longitude ``lng`` must be present,
+    numeric and within range. A missing ``timezone`` is a warning, because
+    it can be derived from the coordinates. The daylight-saving days
+    ``startdls`` and ``enddls`` under ``anthropogenic_emissions`` are
+    checked as a pair when given; a half-specified pair, or a location
+    whose daylight-saving schedule has more than one period in the year,
+    is reported.
 
     Parameters
     ----------
-    context : object
-        An object containing the YAML data to be validated. Must have a `yaml_data`
-        attribute with a "sites" key, where each site is a dictionary of properties.
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        A list of ValidationResult objects describing errors, warnings, or a pass
-        status for the geographic parameters of each site.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
 
     Notes
     -----
-    - Latitude must be a numeric value between -90 and 90.
-    - Longitude must be a numeric value between -180 and 180.
-    - Timezone and daylight saving parameters are optional; warnings are issued if missing.
+    - ``lat`` must lie between -90 and 90 degrees.
+    - ``lng`` must lie between -180 and 180 degrees.
+    - A pass result is added for a site with no geographic errors.
     """
-    yaml_data = context.yaml_data
-    
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
     results = []
-    sites = yaml_data.get("sites", [])
+    effective_fixes = str(getattr(context, "effective_fixes", "suggest") or "suggest").lower()
 
-    for site_idx, site in enumerate(sites):
-        props = site.get("properties", {})
-        site_gridid = site.get("gridiv")
+    # Prefer the run year resolved on context (which already falls back to the
+    # forcing when start_time is unset); fall back to raw start_time for direct
+    # unit callers that omit model_year on context.
+    dls_year = getattr(context, "model_year", None)
+    if dls_year is None and view.start_time is not None:
+        try:
+            dls_year = int(str(view.start_time)[:4])
+        except (TypeError, ValueError):
+            dls_year = None
 
-        lat = get_value_safe(props, "lat")
+    for site in view.sites:
+        site_idx = site.index
+        props = site.properties
+        site_gridid = site.gridid
+
+        lat = site.scalar(props, "lat")
 
         if lat is None:
             results.append(
@@ -488,7 +806,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 )
             )
 
-        lng = get_value_safe(props, "lng")
+        lng = site.scalar(props, "lng")
 
         if lng is None:
             results.append(
@@ -527,7 +845,7 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 )
             )
 
-        timezone = get_value_safe(props, "timezone")
+        timezone = site.scalar(props, "timezone")
 
         if timezone is None:
             results.append(
@@ -542,85 +860,107 @@ def validate_geographic_parameters(context) -> List[ValidationResult]:
                 )
             )
 
-        anthro_emissions = props.get("anthropogenic_emissions", {})
+        anthro_emissions = site.anthropogenic_emissions
         if anthro_emissions:
-            from ....core.human_activity import coerce_integer_doy_scalar
-
-            startdls = get_value_safe(anthro_emissions, "startdls")
-            enddls = get_value_safe(anthro_emissions, "enddls")
+            startdls = site.scalar(anthro_emissions, "startdls")
+            enddls = site.scalar(anthro_emissions, "enddls")
             if _is_absent_doy_mapping(startdls):
                 startdls = None
             if _is_absent_doy_mapping(enddls):
                 enddls = None
 
-            # The run year comes from the context, which already falls back to
-            # the forcing when start_time is not set; unknown year allows 366.
-            max_dls_doy = 366
-            year = getattr(context, "model_year", None)
-            if year is not None and not calendar.isleap(year):
-                max_dls_doy = 365
+            dls_violations, half_configured, _, _ = check_dls_doy_pair(
+                startdls,
+                enddls,
+                model_year=dls_year,
+                site_index=site_idx,
+                site_gridid=site_gridid,
+            )
+            results.extend(ValidationResult.from_violation(v) for v in dls_violations)
 
-            for dls_name, dls_val in (("startdls", startdls), ("enddls", enddls)):
-                if dls_val is None:
-                    continue
-                try:
-                    dls_int = coerce_integer_doy_scalar(dls_val, dls_name)
-                except ValueError as exc:
-                    results.append(
-                        ValidationResult(
-                            status="ERROR",
-                            category="GEOGRAPHY",
-                            parameter=f"anthropogenic_emissions.{dls_name}",
-                            site_index=site_idx,
-                            site_gridid=site_gridid,
-                            message=str(exc),
-                            suggested_value=(
-                                "Replace decimal or non-integer values with an "
-                                f"integer day of year between 1 and {max_dls_doy}"
-                            ),
-                        )
+            if half_configured:
+                results.append(
+                    _half_configured_dls_result(
+                        site_idx=site_idx,
+                        site_gridid=site_gridid,
+                        startdls=startdls,
+                        enddls=enddls,
+                        lat=lat,
+                        lng=lng,
+                        dls_year=dls_year,
+                        dls_violations=dls_violations,
+                        effective_fixes=effective_fixes,
                     )
-                    continue
-                if not (1 <= dls_int <= max_dls_doy):
+                )
+            elif (
+                not dls_violations
+                and startdls is not None
+                and enddls is not None
+                and dls_year is not None
+                and _has_valid_coordinates(lat, lng)
+            ):
+                try:
+                    schedule = resolve_dst_schedule(
+                        DLSCheck(lat=float(lat), lng=float(lng), year=dls_year)
+                    )
+                except Exception:
+                    schedule = DSTSchedule(scan_complete=False)
+                if schedule.has_multiple_periods:
                     results.append(
                         ValidationResult(
-                            status="ERROR",
+                            status="WARNING",
                             category="GEOGRAPHY",
-                            parameter=f"anthropogenic_emissions.{dls_name}",
+                            parameter="anthropogenic_emissions.startdls,enddls",
                             site_index=site_idx,
                             site_gridid=site_gridid,
                             message=(
-                                f"{dls_name}={dls_int} is invalid. Must be an "
-                                f"integer day of year between 1 and {max_dls_doy}."
+                                "Unsupported multi-period daylight saving schedule: "
+                                f"{schedule.describe_multiple_periods(dls_year)}, "
+                                "which cannot be represented by a single startdls/enddls "
+                                "pair - preserving existing startdls/enddls bounds "
+                                "without automatic DST adjustment"
                             ),
                             suggested_value=(
-                                f"Set an integer day of year between 1 and {max_dls_doy}, "
-                                "or omit both startdls and enddls to disable "
-                                "daylight saving"
+                                "Keep your explicit startdls/enddls pair for the period "
+                                "of interest, or set both to null to disable daylight saving"
                             ),
                         )
                     )
-
-            if (startdls is None) != (enddls is None):
-                results.append(
-                    ValidationResult(
-                        status="WARNING",
-                        category="GEOGRAPHY",
-                        parameter="anthropogenic_emissions.startdls,enddls",
-                        site_index=site_idx,
-                        site_gridid=site_gridid,
-                        message=(
-                            "Only one daylight saving parameter (startdls or enddls) "
-                            "is set - provide both integer days of year (1-366), or "
-                            "set both to null / omit both to disable daylight saving"
-                        ),
-                        suggested_value=(
-                            "Set both startdls and enddls (or let --science-fixes apply "
-                            "fill them from your coordinates), or disable daylight saving "
-                            "by setting both to null / omitting both"
-                        ),
+                elif schedule.has_non_hourly_dst:
+                    results.append(
+                        ValidationResult(
+                            status="WARNING",
+                            category="GEOGRAPHY",
+                            parameter="anthropogenic_emissions.startdls,enddls",
+                            site_index=site_idx,
+                            site_gridid=site_gridid,
+                            message=(
+                                "Unsupported non-hourly daylight saving schedule: "
+                                f"{schedule.describe_non_hourly_dst(dls_year)}, which "
+                                "cannot be represented by SUEWS's +1 h daylight saving "
+                                "shift - preserving existing startdls/enddls bounds "
+                                "without automatic DST adjustment"
+                            ),
+                            suggested_value=(
+                                "Keep your explicit startdls/enddls pair, or set both "
+                                "to null to disable daylight saving"
+                            ),
+                        )
                     )
-                )
+                elif not schedule.scan_complete:
+                    results.append(
+                        ValidationResult(
+                            status="INFO",
+                            category="GEOGRAPHY",
+                            parameter="anthropogenic_emissions.startdls,enddls",
+                            site_index=site_idx,
+                            site_gridid=site_gridid,
+                            message=(
+                                "Daylight saving schedule lookup is unavailable for this "
+                                "site - preserving configured startdls/enddls bounds"
+                            ),
+                        )
+                    )
 
     error_count = sum(1 for r in results if r.status == "ERROR")
     if error_count == 0:
@@ -643,291 +983,121 @@ def validate_irrigation_doy(
     model_year: int | None,
     site_name: str,
 ) -> List[ValidationResult]:
-    """
-    Validates irrigation Day-Of-Year (DOY) parameters with consideration for leap years, hemisphere, and tropical regions.
+    """Validate irrigation DOY parameters using the shared kernel and seasonal advisories."""
+    norm_start = None if _is_absent_doy_mapping(ie_start) else ie_start
+    norm_end = None if _is_absent_doy_mapping(ie_end) else ie_end
 
-    Parameters
-    ----------
-    ie_start : int or None
-        Irrigation start integer day of year (1-366, or null/None to disable;
-        0 is only used as the internal df_state sentinel).
-    ie_end : int or None
-        Irrigation end integer day of year (1-366, or null/None to disable;
-        0 is only used as the internal df_state sentinel).
-    lat : float
-        Site latitude (used for hemisphere and tropical detection).
-    model_year : int or None
-        Simulation year (used for leap year detection); None when the run
-        year is unknown, which allows DOY 366.
-    site_name : str
-        Site identifier for error messages.
+    violations, ie_start_int, ie_end_int = check_irrigation_doy_pair(
+        norm_start,
+        norm_end,
+        model_year=model_year,
+        site_name=site_name,
+    )
+    if violations:
+        return [ValidationResult.from_violation(v) for v in violations]
 
-    Returns
-    -------
-    List[ValidationResult]
-        List of ValidationResult objects (errors, warnings, or empty).
+    if ie_start_int is None or ie_end_int is None:
+        return []
 
-    Notes
-    -----
-    - Checks that DOY values are whole integers within valid range (1-365 or 1-366 for leap years).
-    - Ensures both parameters are set together or both disabled.
-    - Checks warm season appropriateness based on hemisphere and latitude:
-        * Tropical regions (|lat| < 23.5): No restrictions, irrigation allowed year-round.
-        * Northern Hemisphere (lat >= 23.5): Warm season is May-September (DOY 121-273).
-        * Southern Hemisphere (lat <= -23.5): Warm season is November-March (DOY 305-90).
-    """
-    from ....core.human_activity import coerce_integer_doy_scalar
-
-    results = []
-    # Without a known run year, accept DOY 366 rather than guess a non-leap year.
-    is_leap = model_year is None or calendar.isleap(model_year)
-    max_doy = 366 if is_leap else 365
-
-    parsed: Dict[str, Optional[int]] = {}
-    has_type_error = False
-    for param_name, param_value in [("ie_start", ie_start), ("ie_end", ie_end)]:
-        if param_value is None or _is_absent_doy_mapping(param_value):
-            parsed[param_name] = None
-            continue
-        try:
-            parsed[param_name] = coerce_integer_doy_scalar(param_value, param_name)
-        except ValueError as exc:
-            has_type_error = True
-            results.append(
-                ValidationResult(
-                    status="ERROR",
-                    category="IRRIGATION",
-                    parameter=f"{param_name} in site {site_name}",
-                    message=str(exc),
-                    suggested_value=(
-                        f"Replace decimal or non-integer values with an integer "
-                        f"day of year (1-{max_doy}), or null/None to disable"
-                    ),
-                )
-            )
-    if has_type_error:
-        return results
-
-    ie_start_int = parsed["ie_start"]
-    ie_end_int = parsed["ie_end"]
-
-    # Range check first: reject explicit 0 and out-of-range integers (1..max_doy)
-    has_range_error = False
-    for param_name, param_value in [
-        ("ie_start", ie_start_int),
-        ("ie_end", ie_end_int),
-    ]:
-        if param_value is not None and (param_value < 1 or param_value > max_doy):
-            has_range_error = True
-            results.append(
-                ValidationResult(
-                    status="ERROR",
-                    category="IRRIGATION",
-                    parameter=f"{param_name} in site {site_name}",
-                    message=f"{param_name}={param_value} is invalid. "
-                    f"Must be an integer day of year between 1 and {max_doy}"
-                    + (
-                        f" for {'leap' if is_leap else 'non-leap'} year {model_year}"
-                        if model_year is not None
-                        else ""
-                    )
-                    + ", or null/None to disable irrigation",
-                    suggested_value=f"Valid range: 1-{max_doy}, or null/None to disable",
-                )
-            )
-    if has_range_error:
-        return results
-
-    start_disabled = ie_start_int is None
-    end_disabled = ie_end_int is None
-
-    # Case 1: Both disabled (None/absent) = valid (irrigation not configured)
-    if start_disabled and end_disabled:
-        return results
-
-    # Case 2: One disabled, one enabled = ERROR (inconsistent)
-    if start_disabled != end_disabled:
-        results.append(
-            ValidationResult(
-                status="ERROR",
-                category="IRRIGATION",
-                parameter=f"irrigation in site {site_name}",
-                message="Both ie_start and ie_end must be specified together (both set to valid integer DOY), "
-                "or both left as null/None (irrigation disabled). "
-                f"Currently: ie_start={ie_start}, ie_end={ie_end}",
-                suggested_value="Set both to valid integer DOY (1-365/366) or both to null/None",
-            )
-        )
-        return results
-
-    # Case 3: Both enabled = validate hemisphere logic
-    assert ie_start_int is not None and ie_end_int is not None
-    ie_start = ie_start_int
-    ie_end = ie_end_int
-
-    # Seasonal validation based on hemisphere and latitude
-    abs_lat = abs(lat)
-
-    # Tropical regions (within Tropic of Cancer/Capricorn): irrigation allowed all year
-    if abs_lat < 23.5:
-        return results
-
-    # Helper function to check if DOY is in warm season
-    def is_in_warm_season(doy: float, latitude: float) -> bool:
-        """
-        Determine if a given Day-Of-Year (DOY) falls within the warm season for the specified hemisphere.
-
-        Parameters
-        ----------
-        doy : float
-            Day of year to check.
-        latitude : float
-            Site latitude (positive for Northern Hemisphere, negative for Southern Hemisphere).
-
-        Returns
-        -------
-        bool
-            True if DOY is within the warm season for the given hemisphere, False otherwise.
-
-        Notes
-        -----
-        Warm season definitions:
-        - Northern Hemisphere (lat >= 23.5): May-September (DOY 121-273)
-        - Southern Hemisphere (lat <= -23.5): November-March (DOY 305-90, wraps year boundary)
-        """
-        if latitude >= 0:  # Northern Hemisphere
-            # May to September (DOY 121-273)
-            return 121 <= doy <= 273
-        else:  # Southern Hemisphere
-            # November to March (DOY 305-365/366 or 1-90)
-            return doy >= 305 or doy <= 90
-
-    # Check if ie_start and ie_end are within warm season
-    start_in_warm_season = is_in_warm_season(ie_start, lat)
-    end_in_warm_season = is_in_warm_season(ie_end, lat)
-
-    if not start_in_warm_season or not end_in_warm_season:
-        hemisphere = "Northern" if lat >= 0 else "Southern"
-        season_range = (
-            "May-September (DOY 121-273)" if lat >= 0 else "November-March (DOY 305-90)"
-        )
-
-        results.append(
-            ValidationResult(
-                status="WARNING",
-                category="IRRIGATION",
-                parameter=f"irrigation in site {site_name}",
-                message=f"Irrigation period (DOY {int(ie_start)} to {int(ie_end)}) falls outside "
-                f"the typical warm season for {hemisphere} Hemisphere sites (lat={lat:.2f}). "
-                f"Irrigation typically occurs during warm season: {season_range}. "
-                f"Verify this configuration is intentional.",
-                suggested_value=f"Consider adjusting to warm season: {season_range}",
-            )
-        )
-
-    # Check for unusual year-wrapping irrigation patterns
-    # This helps catch likely user errors where start/end are swapped
-    if lat >= 23.5 and ie_start > ie_end:  # NH with year-wrapping
-        results.append(
-            ValidationResult(
-                status="WARNING",
-                category="IRRIGATION",
-                parameter=f"irrigation in site {site_name}",
-                message=f"Irrigation period wraps year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
-                f"This means irrigation spans {365 - int(ie_start) + int(ie_end)} days including cold season. "
-                f"Verify this is intentional for Northern Hemisphere.",
-                suggested_value="Check if ie_start should be less than ie_end",
-            )
-        )
-    elif lat <= -23.5 and ie_start < ie_end:  # SH without year-wrapping
-        results.append(
-            ValidationResult(
-                status="WARNING",
-                category="IRRIGATION",
-                parameter=f"irrigation in site {site_name}",
-                message=f"Irrigation period does not wrap year boundary (DOY {int(ie_start)} to {int(ie_end)}). "
-                f"In Southern Hemisphere, warm season typically spans November-March (year-wrapping).",
-                suggested_value="Check if ie_start should be greater than ie_end",
-            )
-        )
-
-    return results
+    findings = check_irrigation_season_advisory(
+        ie_start_int, ie_end_int, lat, site_name, model_year=model_year
+    )
+    return [ValidationResult.from_advisory(f) for f in findings]
 
 
-
-@RulesRegistry.add_rule("irrigation")
+@RulesRegistry.add_rule(
+    "irrigation",
+    category="IRRIGATION",
+    blocking_class="invariant",
+    fix="none",
+    reads=("model.physics.water_use", "sites.*.properties.irrigation", "sites.*.properties.lat"),
+    depends_on=("geographic",),
+    when_description="active modelled irrigation (water_use == 0 and any daywat == 1)",
+    level="config_runnable",
+)
 def validate_irrigation_parameters(context) -> List[ValidationResult]:
-    """
-    Validate irrigation DOY parameters for all sites.
+    """Validate the irrigation window for sites with modelled irrigation.
 
-    Extracts irrigation parameters from each site configuration and validates
-    them using context-aware checks (leap year, hemisphere).
+    Applies only where irrigation is modelled (``water_use`` is 0 and
+    irrigation is enabled on at least one day of the week through
+    ``daywat``). The start and end days of the irrigation season,
+    ``ie_start`` and ``ie_end``, are either both null (no irrigation
+    window) or both integer days of the year: 1 to 365 in a non-leap
+    model year, otherwise 1 to 366. Setting only one of them is an error.
+    Outside the tropics, an advisory is added when a window falls outside
+    the local warm season.
 
     Parameters
     ----------
-    context : object
-        An object containing the YAML data (`yaml_data`) and simulation year (`model_year`).
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        List of ValidationResult objects for all sites.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
     """
-    yaml_data = context.yaml_data
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
     model_year = context.model_year
+    physics_raw = view.physics.raw
+    if "water_use" in physics_raw or "waterusemethod" in physics_raw:
+        water_use = view.physics.read("water_use")
+    else:
+        water_use = view.physics.read("water_use", 0)
 
     results = []
-    sites = yaml_data.get("sites", [])
-
-    # Handle both list and dict formats for sites
-    if isinstance(sites, Mapping):
-        # Dict format: {site_name: {lat: ..., ...}, ...}
-        sites_list = [(site_name, site_data) for site_name, site_data in sites.items()]
-    elif isinstance(sites, (list, tuple)):
-        # List/frozen-tuple format: [{name: site_name, lat: ..., ...}, ...]
-        sites_list = [
-            (site.get("name", f"site_{idx}"), site) for idx, site in enumerate(sites)
-        ]
-    else:
-        return results  # No valid sites structure
-
-    for site_name, site_data in sites_list:
-        # Extract latitude from properties
-        properties = site_data.get("properties", {})
-        lat = get_value_safe(properties, "lat", 0.0)
-
-        # Extract irrigation parameters from properties
-        irrigation = properties.get("irrigation", {})
-        ie_start = get_value_safe(irrigation, "ie_start")
-        ie_end = get_value_safe(irrigation, "ie_end")
-
-        # Run validation
+    for site in view.sites:
+        if not is_modelled_irrigation_active(water_use, site.irrigation):
+            continue
+        site_name = site.name if site.raw.get("name") is not None or isinstance(
+            context.yaml_data.get("sites"), Mapping
+        ) else f"site_{site.index}"
+        lat = site.scalar(site.properties, "lat", 0.0)
+        ie_start = site.scalar(site.irrigation, "ie_start")
+        ie_end = site.scalar(site.irrigation, "ie_end")
         results.extend(
             validate_irrigation_doy(ie_start, ie_end, lat, model_year, site_name)
         )
 
     return results
 
-@RulesRegistry.add_rule("veg_albedo")
+
+@RulesRegistry.add_rule(
+    "veg_albedo",
+    category="SEASONAL",
+    blocking_class="advisory",
+    fix="none",
+    reads=("sites.*.properties.land_cover", "sites.*.initial_states"),
+    depends_on=("land_cover",),
+    when_description="active vegetated surfaces (sfr > 0)",
+    level="config_runnable",
+)
 def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
-    """
-    Report when vegetated surfaces have null alb_id.
+    """Report vegetated surfaces whose initial albedo is unset.
 
-    This is informational only: SUEWSConfig will auto-calculate alb_id from
-    LAI state before the model run.
+    For each active evergreen-tree, deciduous-tree or grass surface
+    (``sfr > 0``) whose initial-state ``alb_id`` is null, an informational
+    notice states that the albedo will be derived from the leaf area index
+    state when the configuration is loaded.
 
-    Trees use a direct LAI-albedo relationship (higher LAI -> higher albedo).
-    Grass uses a reversed relationship (higher LAI -> lower albedo).
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
 
     Returns
     -------
-    List[ValidationResult]
-        Informational results for each vegetated surface with null alb_id.
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
     """
-    yaml_data = context.yaml_data
-
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
     results = []
-    sites = yaml_data.get("sites", [])
 
     surface_labels = {
         "evetr": "evergreen trees",
@@ -935,31 +1105,24 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
         "grass": "grass",
     }
 
-    for site_idx, site in enumerate(sites):
-        props = site.get("properties", {})
-        initial_states = site.get("initial_states", {})
-        land_cover = props.get("land_cover", {})
-        site_gridid = site.get("gridiv")
+    for site in view.sites:
+        land_cover = site.land_cover
+        initial_states = site.initial_states
+        site_gridid = site.gridid
 
         for surf_key, surf_label in surface_labels.items():
             surf_props = land_cover.get(surf_key, {})
             surf_state = initial_states.get(surf_key, {})
-            if not surf_props or not surf_state:
+            if not isinstance(surf_props, Mapping) or not surf_props:
+                continue
+            if not isinstance(surf_state, Mapping) or not surf_state:
                 continue
 
-            # Check if surface has non-zero fraction
-            sfr_entry = surf_props.get("sfr", {})
-            sfr_val = (
-                sfr_entry.get("value") if isinstance(sfr_entry, Mapping) else sfr_entry
-            )
-            if not sfr_val or sfr_val <= 0:
+            sfr_val = coerce_land_cover_fraction(site.exact_scalar(surf_props, "sfr"))
+            if sfr_val is None or sfr_val <= 0:
                 continue
 
-            # Check if alb_id is null
-            alb_entry = surf_state.get("alb_id", {})
-            alb_val = (
-                alb_entry.get("value") if isinstance(alb_entry, Mapping) else alb_entry
-            )
+            alb_val = site.exact_scalar(surf_state, "alb_id")
             if alb_val is not None:
                 continue
 
@@ -968,7 +1131,7 @@ def check_missing_vegetation_albedo(context) -> List[ValidationResult]:
                     status="INFO",
                     category="SEASONAL",
                     parameter=f"{surf_key}.alb_id",
-                    site_index=site_idx,
+                    site_index=site.index,
                     site_gridid=site_gridid,
                     message=(
                         f"alb_id is null for {surf_label} (sfr={sfr_val}). "

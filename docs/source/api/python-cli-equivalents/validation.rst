@@ -1,7 +1,7 @@
 :doc-source: hand-written
 
 Configuration Validation
--------------------------
+------------------------
 
 Validating YAML configuration files programmatically.
 
@@ -10,96 +10,67 @@ CLI Command
 
 .. code-block:: bash
 
+    # Full validation, including the forcing data; writes updated_config.yml,
+    # report_config.txt and report_config.json beside config.yml
     suews validate config.yml
 
-Python Equivalent (Simple Validation)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Read-only check: no files written, result on stdout; forcing checks are
+    # off in a dry run unless you add --forcing on
+    suews validate --dry-run config.yml
+    suews validate --dry-run --forcing on config.yml
 
-Quick schema validation for checking configuration files:
+``suews validate`` exits with status 1 when the configuration cannot run. The
+``-p``/``--pipeline`` phase selector is deprecated and prints a
+``DEPRECATED:`` notice to stderr; omit it to run the unified validator. For
+the full option list, run ``suews validate --help`` or see the generated
+:ref:`api_command_line` reference. The validation workflow, report sections
+and fix policy are described in :doc:`/inputs/yaml/validation`, and every
+rule the validator applies is listed in the :ref:`validation_rulebook`.
+
+Python Equivalent (In-Memory Validation)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:func:`supy.validate_config` runs the same unified validator as
+``suews validate`` and returns a :class:`~supy.ValidationReport`. By default it
+runs in memory, writes no files, and leaves the forcing data out
+(``forcing="off"``), so its verdict is at most ``config_runnable``:
 
 .. code-block:: python
 
-    from pathlib import Path
-    from supy.cmd.validate_config import validate_single_file
-    from supy.data_model.configuration.publisher import generate_json_schema
+    import supy
 
-    # Generate the current schema
-    schema = generate_json_schema()
+    # Validate a YAML file, a configuration dict, or a SUEWSConfig in memory
+    report = supy.validate_config("config.yml")
 
-    # Validate a single file
-    is_valid, errors = validate_single_file(
-        Path("config.yml"),
-        schema,
-        show_details=True
-    )
-
-    if not is_valid:
-        for error in errors:
-            print(f"Error: {error}")
+    print(report.verdict)  # for example "config_runnable"
+    if not report.is_valid:
+        for error in report.errors:
+            print(f"[{error.code}] {error.yaml_path}: {error.message}")
     else:
         print("Configuration is valid!")
 
-Python Equivalent (Full Validation Pipeline)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    # Render the canonical text report
+    print(report.to_text())
 
-Complete validation including all phases (A→B→C) for thorough checking:
+    # Also check the forcing data, run period and backend ("run_ready")
+    report = supy.validate_config("config.yml", forcing="on")
+
+    # Pass write_outputs=True (with a file path) to also write updated_config.yml,
+    # report_config.txt and report_config.json beside config.yml
+    report = supy.validate_config("config.yml", write_outputs=True)
+
+Python Equivalent (Readiness of a Loaded Simulation)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For a configuration already loaded into a simulation,
+:meth:`~supy.SUEWSSimulation.check_readiness` runs the same validator together
+with the checks on the attached forcing, run period and restart state, without
+running the model:
 
 .. code-block:: python
 
-    import importlib.resources
-    import supy
-    from supy.data_model.validation.pipeline.orchestrator import (
-        validate_input_file,
-        setup_output_paths,
-        run_phase_a,
-        run_phase_b,
-        run_phase_c
-    )
+    from supy import SUEWSSimulation
 
-    # Validate and get standard config
-    user_yaml_file = validate_input_file("config.yml")
-    sample_data = importlib.resources.files(supy) / "sample_data"
-    with importlib.resources.as_file(sample_data / "sample_config.yml") as path:
-        standard_yaml_file = str(path)
-
-    # Setup output paths
-    (uptodate_file, report_file,
-     science_yaml_file, science_report_file,
-     pydantic_yaml_file, pydantic_report_file,
-     dirname) = setup_output_paths(user_yaml_file, pipeline="ABC")
-
-    # Run phases A → B → C
-    a_ok = run_phase_a(
-        user_yaml_file, standard_yaml_file, uptodate_file,
-        report_file, mode="public", phase="ABC", silent=False, forcing="on"
-    )
-
-    if not a_ok:
-        print(f"✗ Phase A failed")
-        print(f"  Report: {report_file}")
-        print(f"  Updated YAML: {uptodate_file}")
-    else:
-        b_ok = run_phase_b(
-            user_yaml_file, uptodate_file, standard_yaml_file,
-            science_yaml_file, science_report_file, report_file,
-            phase_a_performed=True, mode="public", phase="ABC", silent=False
-        )
-
-        if not b_ok:
-            print(f"✗ Phase B failed")
-            print(f"  Report: {science_report_file}")
-            print(f"  Updated YAML: {uptodate_file}")
-        else:
-            c_ok = run_phase_c(
-                science_yaml_file, pydantic_yaml_file, pydantic_report_file,
-                mode="public", phases_run=["A", "B", "C"], silent=False
-            )
-
-            if not c_ok:
-                print(f"✗ Phase C failed")
-                print(f"  Report: {pydantic_report_file}")
-                print(f"  Updated YAML: {science_yaml_file}")
-            else:
-                print(f"✓ All phases passed!")
-                print(f"  Report: {pydantic_report_file}")
-                print(f"  Updated YAML: {pydantic_yaml_file}")
+    sim = SUEWSSimulation("config.yml")
+    report = sim.check_readiness()
+    print(report.verdict)  # "run_ready" when the simulation can run

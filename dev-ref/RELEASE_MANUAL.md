@@ -4,7 +4,7 @@
 >
 > Active release rules, sanity checks, and operational skills supersede this manual whenever prose drifts. Always read and execute via:
 > - Rules: [`.claude/rules/docs/release-docs-sanity.md`](../.claude/rules/docs/release-docs-sanity.md), [`.claude/rules/python/schema-versioning.md`](../.claude/rules/python/schema-versioning.md), [`.claude/rules/changelog/format.md`](../.claude/rules/changelog/format.md), [`.claude/rules/physics-change-evidence.md`](../.claude/rules/physics-change-evidence.md), and [`.claude/rules/autonomous-workflow.md`](../.claude/rules/autonomous-workflow.md)
-> - Skills: `/prep-release` ([`.claude/skills/prep-release/SKILL.md`](../.claude/skills/prep-release/SKILL.md)), `/republish-docs` ([`.claude/skills/republish-docs/SKILL.md`](../.claude/skills/republish-docs/SKILL.md)), `/log-changes` ([`.claude/skills/log-changes/SKILL.md`](../.claude/skills/log-changes/SKILL.md)), and `/queue-pr` ([`.claude/skills/queue-pr/SKILL.md`](../.claude/skills/queue-pr/SKILL.md))
+> - Skills: `/prep-release` ([`.agents/skills/prep-release/SKILL.md`](../.agents/skills/prep-release/SKILL.md)), `/republish-docs` ([`.agents/skills/republish-docs/SKILL.md`](../.agents/skills/republish-docs/SKILL.md)), `/log-changes` ([`.agents/skills/log-changes/SKILL.md`](../.agents/skills/log-changes/SKILL.md)), and `/queue-pr` ([`.agents/skills/queue-pr/SKILL.md`](../.agents/skills/queue-pr/SKILL.md))
 
 ## Executive Summary
 
@@ -27,7 +27,7 @@ Never push commits directly to `master`. Prepare every release on a `release/YYY
 4. **Update CHANGELOG, release notes & docs sanity**:
    - Fold the per-PR fragments first: `python scripts/suews/fold_changelog.py` (see `changes/README.md`). The GitHub Release notes are cut from `CHANGELOG.md`, so an unfolded fragment is missing from them.
    - Update `CHANGELOG.md` (`### DD Mon YYYY` + `- [category][status] ...`), `docs/source/version-history/vYYYY.M.D.rst` (filtering out `[experimental]` and `[internal]` items), and `.github/releases/YYYY.M.D.md`.
-   - Regenerate `docs/source/inputs/tables/schema.json` (`suews schema export -o docs/source/inputs/tables/schema.json`) and run the stray-`.dev` schema scan in `.claude/rules/docs/release-docs-sanity.md`.
+   - Export the JSON Schema to a scratch path (no copy is committed) and run the stray-`.dev` schema checks in `.claude/rules/docs/release-docs-sanity.md`.
 5. **Merge Release PR via Merge Queue**: Open `Release YYYY.M.D` PR, wait for `pr-gate`, and enqueue via `/queue-pr` / `gh pr merge --auto`.
 6. **Tag the Merge Commit on `master`**:
    ```bash
@@ -81,7 +81,7 @@ flowchart TD
     Audit --> Bench["3. Run pre-release Benchmark Gate (check_regression.py)"]
     Bench --> BenchOK{"Benchmark & maintainer review OK?"}
     BenchOK -->|No| StopBench(["Stop: investigate regression before depositing"])
-    BenchOK -->|Yes| PrepDocs["4. Update CHANGELOG, version-history RST, .github/releases/, schema.json & docs sanity scan"]
+    BenchOK -->|Yes| PrepDocs["4. Update CHANGELOG, version-history RST, .github/releases/ & docs sanity scan"]
     PrepDocs --> OpenPR["5. Open Release PR & merge via GitHub Merge Queue"]
     OpenPR --> TagMaster["6. Tag merge commit YYYY.M.D on origin/master & push tag"]
     TagMaster --> Actions["7. CI builds FULL_PLATFORMS wheels -> PyPI + GitHub Release + Zenodo DOI"]
@@ -136,9 +136,10 @@ If a documentation fix or stale schema label needs to reach `/stable/` without c
 1. Inspect `git log <last-release-tag>..origin/master -- src/supy/data_model/`.
 2. Confirm structural schema changes follow [`.claude/rules/python/schema-versioning.md`](../.claude/rules/python/schema-versioning.md):
    - Any `.devN` schema cycle (`2026.5.dev1..devK`) is collapsed to the released `CURRENT_SCHEMA_VERSION` (`2026.5`) in the release PR, with `SCHEMA_VERSIONS`, `sample_config.yml`, and `yaml_upgrade.py::_HANDLERS` aligned.
-3. Regenerate `docs/source/inputs/tables/schema.json` and check for stray `.dev` user-facing schema strings:
+3. Export the JSON Schema to a scratch path (no copy is committed) and check it and `docs/source/` for stray `.dev` user-facing schema strings:
    ```bash
-   suews schema export -o docs/source/inputs/tables/schema.json
+   suews schema export -o "${TMPDIR:-/tmp}/suews-schema.json"
+   grep -nE '"(version|schema_version|title)": "[^"]*\.dev' "${TMPDIR:-/tmp}/suews-schema.json"   # want no output
    grep -rn "schema 2026\.[0-9]*\.dev\|v2026\.[0-9]*\.dev[0-9]\|\"version\": \"2026\.[0-9]*\.dev" \
      docs/source/ | grep -vi "collapsing\|development cycle\|dev1\.\.\|dev1.*dev14"
    ```
@@ -207,7 +208,7 @@ Zenodo. https://doi.org/10.5281/zenodo.XXXXXXX
 
 - [ ] No prior merged `Release YYYY.M.D` PR left untagged (`gh pr list --state merged --search "Release"`)
 - [ ] Green `YYYY.M.D.dev` base commit selected on `origin/master`; `release/YYYY.M.D` branch created
-- [ ] Structural `data_model` audit complete; `.devN` schema collapsed if applicable; `sample_config.yml` and `schema.json` synced; no stray `.dev` labels in `docs/source/`
+- [ ] Structural `data_model` audit complete; `.devN` schema collapsed if applicable; `sample_config.yml` synced; no stray `.dev` labels in `docs/source/`
 - [ ] Knowledge pack freshness verified via `python scripts/lint/check_knowledge_pack_freshness.py --base <last-release-tag>` (built into wheel by Meson; untracked in git)
 - [ ] Pre-release **Benchmark gate** passed and recorded on the `2-meta:release` issue
 - [ ] `changes/` fragments folded into `CHANGELOG.md`; `CHANGELOG.md`, `docs/source/version-history/vYYYY.M.D.rst`, and `.github/releases/YYYY.M.D.md` prepared (`[experimental]`/`[internal]` filtered out of public notes)

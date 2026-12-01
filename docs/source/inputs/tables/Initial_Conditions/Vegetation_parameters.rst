@@ -7,6 +7,8 @@
 Vegetation parameters
 ~~~~~~~~~~~~~~~~~~~~~
 
+.. include:: /inputs/tables/legacy-banner.txt
+
 .. option:: LeavesOutInitially
 
 	:Requirement:
@@ -15,7 +17,7 @@ Vegetation parameters
 		Flag for initial leave status [1 or 0]
 
 	:Configuration:
-		If the model run starts in winter when trees are bare, set `LeavesOutInitially` = 0 and the vegetation parameters will be set accordingly based on the values set in SUEWS_SiteInfo.xlsm. If the model run starts in summer when leaves are fully out, set `LeavesOutInitially` = 1 and the vegetation parameters will be set accordingly based on the values set in SUEWS_SiteInfo.xlsm. Not LeavesOutInitially can only be set to 0, 1 or -999 (fractional values cannot be used to indicate partial leaf-out). The value of `LeavesOutInitially` overrides any values provided for the individual vegetation parameters. To prevent `LeavesOutInitially` from setting the initial conditions, either omit it from the namelist or set to -999. If values are provided individually, they should be consistent the information provided in SUEWS_Veg.txt and the time of year. If values are provided individually, values for all required surfaces must be provided (i.e. specifying only `albGrass0` but not `albDecTr0` nor `albEveTr0` is not permitted).
+		If the model run starts in winter when trees are bare, set `LeavesOutInitially` = 0 and the vegetation parameters will be set accordingly based on the values set in :ref:`SUEWS_Veg` (``SUEWS_Veg.txt``). If the model run starts in summer when leaves are fully out, set `LeavesOutInitially` = 1 and the vegetation parameters will be set accordingly based on the values set in :ref:`SUEWS_Veg` (``SUEWS_Veg.txt``). Not LeavesOutInitially can only be set to 0, 1 or -999 (fractional values cannot be used to indicate partial leaf-out). The value of `LeavesOutInitially` overrides any values provided for the individual vegetation parameters. To prevent `LeavesOutInitially` from setting the initial conditions, either omit it from the namelist or set to -999. If values are provided individually, they should be consistent the information provided in SUEWS_Veg.txt and the time of year. If values are provided individually, values for all required surfaces must be provided (i.e. specifying only `albGrass0` but not `albDecTr0` nor `albEveTr0` is not permitted).
 
 
 .. option:: GDD_1_0

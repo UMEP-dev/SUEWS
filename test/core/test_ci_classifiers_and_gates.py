@@ -9,7 +9,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
-import re
 import shutil
 import subprocess
 import sys
@@ -19,11 +18,18 @@ from typing import Any
 import pytest
 import yaml
 
+from scripts.suews import ci_test_layout, ci_tiers
 from scripts.suews.analyse_ci_run import analyse_run
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-TOOLING")]
+pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture(autouse=True)
+def _isolate_axis_schema_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests isolated from an ambient GATE_AXIS_SCHEMA=2 CI environment."""
+    monkeypatch.delenv("GATE_AXIS_SCHEMA", raising=False)
 
 
 def _load_classify_pyproject_module():
@@ -90,12 +96,12 @@ def _write_gh_stub(bin_dir: Path) -> None:
     stub.chmod(0o755)
 
 
-def _run_determine_matrix(
+def _run_determine_matrix_raw(
     tmp_path: Path,
     env_overrides: dict[str, str],
     *,
     drop_vars: tuple[str, ...] = (),
-) -> dict[str, str]:
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
     gh_out = tmp_path / "github_output"
     gh_out.write_text("", encoding="utf-8")
     env = {
@@ -112,17 +118,31 @@ def _run_determine_matrix(
         "TESTS_CHANGED": "false",
         "PHYSICS_CHANGE": "false",
     }
+    env.pop("GATE_AXIS_SCHEMA", None)
     for key in drop_vars:
         env.pop(key, None)
     env.update(env_overrides)
-    subprocess.run(
+    proc = subprocess.run(
         ["bash", str(REPO_ROOT / ".github/scripts/determine-matrix.sh")],
         env=env,
-        check=True,
+        check=False,
         capture_output=True,
         text=True,
     )
-    return _parse_github_output(gh_out)
+    return proc, _parse_github_output(gh_out)
+
+
+def _run_determine_matrix(
+    tmp_path: Path,
+    env_overrides: dict[str, str],
+    *,
+    drop_vars: tuple[str, ...] = (),
+) -> dict[str, str]:
+    proc, parsed = _run_determine_matrix_raw(
+        tmp_path, env_overrides, drop_vars=drop_vars
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    return parsed
 
 
 # ---- classify_pyproject.py tests ----
@@ -611,15 +631,10 @@ def test_ready_tests_only_pr_matches_merge_queue_standard_tier_and_collects_api_
     # Draft PRs retain fast smoke feedback.
     assert draft_tests["test_tier"] == "smoke"
 
-    # Extract the real marker expressions from test-api-cross-python-reusable.yml.
-    api_wf = (
-        REPO_ROOT / ".github/workflows/test-api-cross-python-reusable.yml"
-    ).read_text(encoding="utf-8")
-    smoke_match = re.search(r"smoke\)\s+EXPR='([^']+)'", api_wf)
-    standard_match = re.search(r"standard\)\s+EXPR='([^']+)'", api_wf)
-    assert smoke_match is not None and standard_match is not None
-    smoke_expr = smoke_match.group(1)
-    standard_expr = standard_match.group(1)
+    # Read the Schema 1 marker expressions from scripts/suews/ci_tiers.py
+    # (test-api-cross-python-reusable.yml was retired in W1-7a).
+    smoke_expr = ci_tiers.API_TIERS["smoke"]
+    standard_expr = ci_tiers.API_TIERS["standard"]
 
     # Prove on a planted non-smoke API test module that smoke silently deselects it
     # while the newly selected standard tier executes and catches the failure.
@@ -1240,13 +1255,19 @@ def test_consolidated_producers_wired_into_build_workflow_and_metrics_graph() ->
                 65,
             ),
             _synth_job(
+                "Build and test (manylinux x86_64) / test layout",
+                20,
+                21,
+                25,
+            ),
+            _synth_job(
                 "Build and test (manylinux x86_64) / wheel | cp312 | manylinux x86_64",
                 20,
                 22,
                 100,
             ),
             _synth_job(
-                "Build and test (manylinux x86_64) / API cross-CPython tests / api | cp312 | manylinux x86_64",
+                "Build and test (manylinux x86_64) / Native tests / native | cp312 | manylinux x86_64",
                 100,
                 102,
                 140,
@@ -1429,11 +1450,11 @@ def test_merge_queue_runs_linux_full_and_windows_smoke_without_macos(
         "${{ github.event_name == 'merge_group' && matrix.buildplat[1] == 'win' "
         "&& 'smoke' || needs.determine_matrix.outputs.test_tier }}"
     )
-    # The api lane is Linux only in the queue even while determine_matrix
-    # still runs an older base-branch script.
-    assert jobs["build_wheels"]["with"]["run_api_tests"].endswith(
-        "&& !(github.event_name == 'merge_group' && matrix.buildplat[1] != 'manylinux') }}"
-    )
+    # Schema 2 wheel lanes follow determine_matrix's per-lane buildplat outputs
+    # (abi3_smoke is skipped on merge_group because abi3_smoke_python == '[]').
+    assert "abi3_smoke_python != '[]'" in jobs["build_wheels"]["with"]["run_abi3_smoke"]
+    assert "native_buildplat" in jobs["build_wheels"]["with"]["run_native_tests"]
+    assert "os_compat_buildplat" in jobs["build_wheels"]["with"]["run_os_compat"]
     # The label is read live from the API on pull requests and fed to the script.
     steps = jobs["determine_matrix"]["steps"]
     label_step = next(s for s in steps if s.get("id") == "full-matrix-label")
@@ -1449,15 +1470,15 @@ def test_merge_queue_runs_linux_full_and_windows_smoke_without_macos(
 
 
 def test_nested_leaf_job_names_say_what_the_job_does() -> None:
-    """The wheel build and the api lane under one caller group have distinct leaves.
+    """The wheel build and wheel-backed lanes under one caller group have distinct leaves.
 
     The checks list shows "<caller group> / <leaf>", and both reusable jobs
     used to name their leaf "cp312-<platform> <arch>", so the wheel build and
-    the api cell read the same. Render both leaves for one cell and check that
-    they differ, that each says what it does, and that the critical-path needs
-    map tells them apart.
+    the test lane read the same. Render the wheel leaf and each Schema 2
+    wheel-lane leaf for one platform and check that they differ, that each says
+    what it does, and that the critical-path needs map tells them apart.
     """
-    cell = {
+    base_cell = {
         "${{ matrix.python }}": "cp312",
         "${{ matrix.cell.python_version }}": "cp312",
         "${{ matrix.buildplat[1] }}": "win",
@@ -1465,34 +1486,762 @@ def test_nested_leaf_job_names_say_what_the_job_does() -> None:
         "${{ matrix.cell.shard && format(' shard {0}', matrix.cell.shard) || '' }}": "",
     }
 
-    def render(workflow: str, job: str) -> str:
+    def render(workflow: str, job: str, extra: dict[str, str] | None = None) -> str:
         data = yaml.safe_load(
             (REPO_ROOT / ".github/workflows" / workflow).read_text(encoding="utf-8")
         )
         name = data["jobs"][job]["name"]
-        for expr, value in cell.items():
+        for expr, value in {**base_cell, **(extra or {})}.items():
             name = name.replace(expr, value)
         assert "${{" not in name, name
         return name
 
     wheel_leaf = render("build-wheels-reusable.yml", "build")
-    api_leaf = render("test-api-cross-python-reusable.yml", "api_cross_python")
-    assert wheel_leaf != api_leaf
-    assert wheel_leaf.startswith("wheel") and api_leaf.startswith("api")
-    for leaf in (wheel_leaf, api_leaf):
-        assert "cp312" in leaf and "win AMD64" in leaf
-        assert leaf.isascii()
+    assert wheel_leaf.startswith("wheel")
+    assert "cp312" in wheel_leaf and "win AMD64" in wheel_leaf
+    assert wheel_leaf.isascii()
 
     needs = json.loads(
         (REPO_ROOT / ".github/ci-metrics-needs.json").read_text(encoding="utf-8")
     )
     group = "Build and test (win AMD64)"
     wheel_job = f"{group} / {wheel_leaf}"
-    api_job = f"{group} / API cross-CPython tests / {api_leaf}"
-    api_deps = {d for k, deps in needs.items() if fnmatchcase(api_job, k) for d in deps}
-    # The api cell waits on its own platform's wheel build, and no wheel
-    # pattern mistakes the api cell for a wheel build.
-    assert any(fnmatchcase(wheel_job, d) for d in api_deps)
     wheel_patterns = {d for deps in needs.values() for d in deps if "/ wheel" in d}
     assert wheel_patterns
-    assert not any(fnmatchcase(api_job, d) for d in wheel_patterns)
+
+    for lane_name, lane_group in (
+        ("native", "Native tests"),
+        ("os_compat", "OS compat tests"),
+        ("abi3_smoke", "ABI3 smoke tests"),
+    ):
+        lane_leaf = render(
+            "test-wheel-lane-reusable.yml",
+            "wheel_lane",
+            {"${{ matrix.cell.lane }}": lane_name},
+        )
+        assert wheel_leaf != lane_leaf
+        assert lane_leaf.startswith(lane_name)
+        assert "cp312" in lane_leaf and "win AMD64" in lane_leaf
+        assert lane_leaf.isascii()
+
+        lane_job = f"{group} / {lane_group} / {lane_leaf}"
+        lane_deps = {
+            d for k, deps in needs.items() if fnmatchcase(lane_job, k) for d in deps
+        }
+        # Each wheel lane waits on its own platform's wheel build, and no wheel
+        # pattern mistakes a wheel-lane cell for a wheel build.
+        assert any(fnmatchcase(wheel_job, d) for d in lane_deps), lane_job
+        assert not any(fnmatchcase(lane_job, d) for d in wheel_patterns), lane_job
+
+
+# ---- Dual-schema determine-matrix.sh contracts (#2349 W1-3b) ----
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="determine-matrix.sh runs under bash on Linux CI only",
+)
+def test_determine_matrix_schema1_parity_and_invalid_schema_fail_closed(
+    tmp_path: Path,
+) -> None:
+    """Unset, empty, and '1' match pinned Schema 1 raw output; invalid values fail closed."""
+    linux = '[["ubuntu-latest", "manylinux", "x86_64"]]'
+    mq_plat = (
+        '[["ubuntu-latest", "manylinux", "x86_64"], ["windows-2025", "win", "AMD64"]]'
+    )
+    full_plat = (
+        '[["ubuntu-latest", "manylinux", "x86_64"], '
+        '["macos-15-intel", "macosx", "x86_64"], '
+        '["macos-15", "macosx", "arm64"], '
+        '["windows-2025", "win", "AMD64"]]'
+    )
+    nightly_api_plat = (
+        '[["ubuntu-latest", "manylinux", "x86_64"], '
+        '["macos-15", "macosx", "arm64"], '
+        '["windows-2025", "win", "AMD64"]]'
+    )
+    pinned_scenarios = (
+        (
+            {
+                "EVENT_NAME": "pull_request",
+                "IS_DRAFT": "false",
+                "PYTHON_CHANGED": "true",
+            },
+            [
+                f"buildplat={linux}",
+                f"api_buildplat={linux}",
+                'python=["cp312"]',
+                "test_tier=standard",
+                'api_python=["cp312", "cp315"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+        (
+            {
+                "EVENT_NAME": "pull_request",
+                "IS_DRAFT": "true",
+                "FORTRAN_CHANGED": "true",
+            },
+            [
+                "test_tier=core",
+                f"buildplat={linux}",
+                f"api_buildplat={linux}",
+                'python=["cp312"]',
+                'api_python=["cp312", "cp315"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+        (
+            {"EVENT_NAME": "merge_group", "FORTRAN_CHANGED": "true"},
+            [
+                f"buildplat={mq_plat}",
+                f"api_buildplat={linux}",
+                'python=["cp312"]',
+                "test_tier=standard",
+                'api_python=["cp312"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+        (
+            {"EVENT_NAME": "schedule"},
+            [
+                f"buildplat={full_plat}",
+                f"api_buildplat={nightly_api_plat}",
+                'python=["cp312"]',
+                "test_tier=all",
+                'api_python=["cp312", "cp313", "cp314", "cp315"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+        (
+            {"EVENT_NAME": "push", "GITHUB_REF": "refs/tags/2026.11.26"},
+            [
+                f"buildplat={full_plat}",
+                f"api_buildplat={nightly_api_plat}",
+                'python=["cp312"]',
+                "test_tier=all",
+                'api_python=["cp312", "cp313", "cp314", "cp315"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+        (
+            {
+                "EVENT_NAME": "workflow_dispatch",
+                "INPUT_MATRIX_CONFIG": "minimal",
+                "INPUT_TEST_TIER": "standard",
+            },
+            [
+                f"buildplat={linux}",
+                f"api_buildplat={linux}",
+                'python=["cp312"]',
+                "test_tier=standard",
+                'api_python=["cp312", "cp315"]',
+                'bookend_python=["cp312", "cp315"]',
+            ],
+        ),
+    )
+    for scenario, expected_lines in pinned_scenarios:
+        for schema_override in (
+            {},
+            {"GATE_AXIS_SCHEMA": ""},
+            {"GATE_AXIS_SCHEMA": "1"},
+        ):
+            proc, parsed = _run_determine_matrix_raw(
+                tmp_path, {**scenario, **schema_override}
+            )
+            assert proc.returncode == 0, proc.stdout + proc.stderr
+            raw_lines = (
+                (tmp_path / "github_output").read_text(encoding="utf-8").splitlines()
+            )
+            assert raw_lines == expected_lines, (scenario, schema_override)
+            assert len(parsed) == 6
+
+    for bad in ("0", "3", "v2", "true", " 2", "2 "):
+        proc, parsed = _run_determine_matrix_raw(
+            tmp_path, {"GATE_AXIS_SCHEMA": bad, "PYTHON_CHANGED": "true"}
+        )
+        assert proc.returncode == 1, (bad, proc.stdout, proc.stderr)
+        assert "invalid GATE_AXIS_SCHEMA" in proc.stderr
+        assert parsed == {}
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="determine-matrix.sh runs under bash on Linux CI only",
+)
+def test_determine_matrix_schema2_four_full_physics_triggers_and_physics_core(
+    tmp_path: Path,
+) -> None:
+    """Schema 2 selects full physics (incl. slow) on the exact 4 automatic triggers and physics-core otherwise."""
+    slow_non_core_physics = ("physics", "slow")
+    smoke_physics = ("physics", "smoke")
+
+    # Trigger 1: PRs touching fortran, rust, or build -> physics-full (includes non-core slow physics).
+    for flag in ("FORTRAN_CHANGED", "RUST_CHANGED", "BUILD_CHANGED"):
+        out = _run_determine_matrix(
+            tmp_path,
+            {"GATE_AXIS_SCHEMA": "2", "EVENT_NAME": "pull_request", flag: "true"},
+        )
+        assert out["gate_axis_schema"] == "2"
+        assert out["test_tier"] == "physics-full", flag
+        assert out["full_physics"] == "true", flag
+        assert out["physics_full_trigger"] == "compiled_or_build_change", flag
+        expr = ci_tiers.tier_expression("physics", out["test_tier"], schema=2)
+        assert ci_tiers.matches(expr, slow_non_core_physics), flag
+        assert json.loads(out["source_lanes"]) == ["tooling", "unit"]
+        assert json.loads(out["native_python"]) == ["cp312"]
+        assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
+        assert json.loads(out["os_compat_buildplat"]) == json.loads(out["buildplat"])
+
+    # Trigger 2: PRs carrying 0-physics:change or 0-numerics:change -> physics-full.
+    for extra in ({}, {"FORTRAN_CHANGED": "true"}, {"PYTHON_CHANGED": "true"}):
+        out = _run_determine_matrix(
+            tmp_path,
+            {
+                "GATE_AXIS_SCHEMA": "2",
+                "EVENT_NAME": "pull_request",
+                "PHYSICS_CHANGE": "true",
+                **extra,
+            },
+        )
+        assert out["test_tier"] == "physics-full", extra
+        assert out["full_physics"] == "true", extra
+        assert out["physics_full_trigger"] == "classification_label", extra
+        expr = ci_tiers.tier_expression("physics", out["test_tier"], schema=2)
+        assert ci_tiers.matches(expr, slow_non_core_physics), extra
+
+    # Other wheel-building Python PRs (python, util, tests, ci, other) -> physics-core.
+    for extra in (
+        {"PYTHON_CHANGED": "true"},
+        {"UTIL_CHANGED": "true"},
+        {"TESTS_CHANGED": "true"},
+        {"CI_CHANGED": "true"},
+        {},
+    ):
+        out = _run_determine_matrix(
+            tmp_path,
+            {"GATE_AXIS_SCHEMA": "2", "EVENT_NAME": "pull_request", **extra},
+        )
+        assert out["test_tier"] == "physics-core", extra
+        assert out["full_physics"] == "false", extra
+        assert out["physics_full_trigger"] == "none", extra
+        expr = ci_tiers.tier_expression("physics", out["test_tier"], schema=2)
+        assert ci_tiers.matches(expr, smoke_physics), extra
+        assert not ci_tiers.matches(expr, slow_non_core_physics), extra
+        assert json.loads(out["source_lanes"]) == ["tooling", "unit"]
+        assert [p[1] for p in json.loads(out["source_buildplat"])] == ["manylinux"]
+        assert json.loads(out["abi3_smoke_python"]) == ["cp315"]
+        assert [p[1] for p in json.loads(out["abi3_smoke_buildplat"])] == ["manylinux"]
+
+    # 0-ci:full-matrix widens native, abi3_smoke, and os_compat to Linux + macOS ARM + Windows,
+    # while source lanes (tooling/unit) remain Linux-only.
+    full_pr = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "pull_request",
+            "PYTHON_CHANGED": "true",
+            "FULL_MATRIX": "true",
+        },
+    )
+    assert full_pr["test_tier"] == "physics-core"
+    assert [p[1] for p in json.loads(full_pr["source_buildplat"])] == ["manylinux"]
+    assert [p[1] for p in json.loads(full_pr["native_buildplat"])] == [
+        "manylinux",
+        "macosx",
+        "win",
+    ]
+    assert [p[1] for p in json.loads(full_pr["os_compat_buildplat"])] == [
+        "manylinux",
+        "macosx",
+        "win",
+    ]
+    assert [p[1] for p in json.loads(full_pr["abi3_smoke_buildplat"])] == [
+        "manylinux",
+        "macosx",
+        "win",
+    ]
+
+    # Trigger 3: merge_group always runs full physics (physics-full, incl. slow), no abi3_smoke,
+    # and native + os_compat on built OSes (Linux + Windows for code/CI, Linux for tests-only).
+    mq_py = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "merge_group",
+            "PYTHON_CHANGED": "true",
+        },
+    )
+    assert mq_py["test_tier"] == "physics-full"
+    assert mq_py["full_physics"] == "true"
+    assert mq_py["physics_full_trigger"] == "merge_group"
+    assert ci_tiers.matches(
+        ci_tiers.tier_expression("physics", mq_py["test_tier"], schema=2),
+        slow_non_core_physics,
+    )
+    assert json.loads(mq_py["abi3_smoke_python"]) == []
+    assert json.loads(mq_py["abi3_smoke_buildplat"]) == []
+    assert [p[1] for p in json.loads(mq_py["native_buildplat"])] == [
+        "manylinux",
+        "win",
+    ]
+    assert [p[1] for p in json.loads(mq_py["os_compat_buildplat"])] == [
+        "manylinux",
+        "win",
+    ]
+
+    mq_tests = _run_determine_matrix(
+        tmp_path,
+        {"GATE_AXIS_SCHEMA": "2", "EVENT_NAME": "merge_group", "TESTS_CHANGED": "true"},
+    )
+    assert mq_tests["test_tier"] == "physics-full"
+    assert [p[1] for p in json.loads(mq_tests["native_buildplat"])] == ["manylinux"]
+    assert [p[1] for p in json.loads(mq_tests["os_compat_buildplat"])] == ["manylinux"]
+
+    mq_phys = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "merge_group",
+            "PHYSICS_CHANGE": "true",
+        },
+    )
+    assert mq_phys["test_tier"] == "physics-full"
+    assert mq_phys["full_physics"] == "true"
+    assert mq_phys["physics_full_trigger"] == "classification_label"
+
+    # Trigger 4: nightly schedule -> all (includes non-core slow physics), 4 built OSes, abi3_smoke cp313..cp315.
+    nightly = _run_determine_matrix(
+        tmp_path, {"GATE_AXIS_SCHEMA": "2", "EVENT_NAME": "schedule"}
+    )
+    assert nightly["test_tier"] == "all"
+    assert nightly["full_physics"] == "true"
+    assert nightly["physics_full_trigger"] == "schedule"
+    assert ci_tiers.matches(
+        ci_tiers.tier_expression("physics", nightly["test_tier"], schema=2),
+        slow_non_core_physics,
+    )
+    assert len(json.loads(nightly["buildplat"])) == 4
+    assert len(json.loads(nightly["native_buildplat"])) == 4
+    assert len(json.loads(nightly["os_compat_buildplat"])) == 4
+    assert json.loads(nightly["abi3_smoke_python"]) == ["cp313", "cp314", "cp315"]
+    assert [p[1] for p in json.loads(nightly["abi3_smoke_buildplat"])] == [
+        "manylinux",
+        "macosx",
+        "win",
+    ]
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="determine-matrix.sh runs under bash on Linux CI only",
+)
+def test_determine_matrix_schema2_draft_tag_dispatch_and_ci_tiers_parity(
+    tmp_path: Path,
+) -> None:
+    """Schema 2 applies PR triggers to drafts, keeps tags/dispatch, and aligns with ci_tiers."""
+    # Under Schema 2, draft PRs follow the same four-trigger / physics-core rules as ready PRs
+    # (no draft exemption in Multi-Axis CI Topology).
+    for overrides, expected_tier, expected_full, expected_trigger in (
+        (
+            {"FORTRAN_CHANGED": "true"},
+            "physics-full",
+            "true",
+            "compiled_or_build_change",
+        ),
+        (
+            {"RUST_CHANGED": "true"},
+            "physics-full",
+            "true",
+            "compiled_or_build_change",
+        ),
+        (
+            {"BUILD_CHANGED": "true"},
+            "physics-full",
+            "true",
+            "compiled_or_build_change",
+        ),
+        ({"PHYSICS_CHANGE": "true"}, "physics-full", "true", "classification_label"),
+        ({"PYTHON_CHANGED": "true"}, "physics-core", "false", "none"),
+    ):
+        draft = _run_determine_matrix(
+            tmp_path,
+            {
+                "GATE_AXIS_SCHEMA": "2",
+                "EVENT_NAME": "pull_request",
+                "IS_DRAFT": "true",
+                **overrides,
+            },
+        )
+        assert draft["test_tier"] == expected_tier, overrides
+        assert draft["full_physics"] == expected_full, overrides
+        assert draft["physics_full_trigger"] == expected_trigger, overrides
+        assert ci_tiers.tier_expression("physics", expected_tier, schema=2)
+        assert ci_test_layout.native_cells("cp312", expected_tier)
+
+    # Tag release keeps full matrix at tier all and cp313..cp315 abi3_smoke.
+    tag = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "push",
+            "GITHUB_REF": "refs/tags/2026.11.26",
+        },
+    )
+    assert tag["test_tier"] == "all"
+    assert tag["full_physics"] == "true"
+    assert tag["physics_full_trigger"] == "tag_release"
+    assert len(json.loads(tag["buildplat"])) == 4
+    assert json.loads(tag["abi3_smoke_python"]) == ["cp313", "cp314", "cp315"]
+
+    # Manual workflow_dispatch keeps INPUT_TEST_TIER (including physics-core)
+    # and drops abi3_smoke when custom selects only cp312.
+    dispatch_core = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "workflow_dispatch",
+            "INPUT_MATRIX_CONFIG": "custom",
+            "INPUT_PLAT_LINUX": "true",
+            "INPUT_PLAT_MACOS_INTEL": "false",
+            "INPUT_PLAT_MACOS_ARM": "false",
+            "INPUT_PLAT_WINDOWS": "true",
+            "INPUT_PY312": "true",
+            "INPUT_PY313": "false",
+            "INPUT_PY314": "false",
+            "INPUT_PY315": "false",
+            "INPUT_TEST_TIER": "physics-core",
+        },
+    )
+    assert dispatch_core["test_tier"] == "physics-core"
+    assert dispatch_core["full_physics"] == "false"
+    assert json.loads(dispatch_core["abi3_smoke_python"]) == []
+    assert json.loads(dispatch_core["abi3_smoke_buildplat"]) == []
+    assert [p[1] for p in json.loads(dispatch_core["os_compat_buildplat"])] == [
+        "manylinux",
+        "win",
+    ]
+
+    # Invalid dispatch tier or matrix config fails closed under Schema 2.
+    bad_tier_proc, _ = _run_determine_matrix_raw(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "workflow_dispatch",
+            "INPUT_MATRIX_CONFIG": "minimal",
+            "INPUT_TEST_TIER": "physics_core",
+        },
+    )
+    assert bad_tier_proc.returncode == 1
+    assert "invalid INPUT_TEST_TIER" in bad_tier_proc.stderr
+
+    bad_cfg_proc, _ = _run_determine_matrix_raw(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "workflow_dispatch",
+            "INPUT_MATRIX_CONFIG": "unknown",
+            "INPUT_TEST_TIER": "standard",
+        },
+    )
+    assert bad_cfg_proc.returncode == 1
+    assert "invalid INPUT_MATRIX_CONFIG" in bad_cfg_proc.stderr
+
+    # Every tier emitted in Schema 2 is valid in scripts/suews/ci_tiers.py and ci_test_layout.py.
+    for tier in (
+        "smoke",
+        "core",
+        "cfg",
+        "physics-core",
+        "standard",
+        "physics-full",
+        "all",
+    ):
+        for lane in ("tooling", "unit", "native", "physics", "os_compat", "abi3_smoke"):
+            assert ci_tiers.tier_expression(lane, tier, schema=2)
+        assert ci_test_layout.native_cells("cp312", tier)
+
+    # End-to-end matrix -> pr-gate regression: requires-python >=3.15 produces an empty
+    # abi3_smoke matrix on a Schema 2 PR, which pr-gate.sh accepts when ABI3_SMOKE_PYTHON
+    # is forwarded from determine-matrix.sh; >=3.12 produces ["cp315"] and still fails closed
+    # if abi3_smoke is skipped.
+    py315_pyproject = tmp_path / "pyproject_315.toml"
+    py315_pyproject.write_text(
+        '[project]\nname = "supy"\nrequires-python = ">=3.15"\n',
+        encoding="utf-8",
+    )
+    py315_matrix = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "pull_request",
+            "PYTHON_CHANGED": "true",
+            "PR_PYPROJECT": str(py315_pyproject),
+        },
+    )
+    assert json.loads(py315_matrix["python"]) == ["cp315"]
+    assert json.loads(py315_matrix["abi3_smoke_python"]) == []
+    assert json.loads(py315_matrix["abi3_smoke_buildplat"]) == []
+
+    py312_matrix = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "pull_request",
+            "PYTHON_CHANGED": "true",
+        },
+    )
+    assert json.loads(py312_matrix["abi3_smoke_python"]) == ["cp315"]
+
+    base_gate_env = {
+        **os.environ,
+        "GATE_AXIS_SCHEMA": "2",
+        "EVENT_NAME": "pull_request",
+        "DETECT_CHANGES_RESULT": "success",
+        "NEEDS_BUILD": "true",
+        "BUILD_WHEELS_RESULT": "success",
+        "BUILD_MCP_RESULT": "success",
+        "CHECK_MARKERS_RESULT": "success",
+        "PHYSICS_LABEL_RESULT": "success",
+        "PHYSICS_CHANGE": "false",
+        "CORE_GUARD_RESULT": "success",
+        "TOOLING_RESULT": "success",
+        "UNIT_RESULT": "success",
+        "NATIVE_RESULT": "success",
+        "PHYSICS_RESULT": "success",
+        "OS_COMPAT_RESULT": "success",
+        "ABI3_SMOKE_RESULT": "skipped",
+        "SCHEMA_AUDIT_RESULT": "success",
+        "DATA_INTERFACE_AUDIT_RESULT": "success",
+        "RUST_TEST_RESULT": "skipped",
+        "RUST_TEST_CHANGED": "false",
+        "RUST_CLIPPY_RESULT": "skipped",
+        "RUST_CLIPPY_CHANGED": "false",
+        "ENCODING_AUDIT_RESULT": "skipped",
+        "ENCODING_AUDIT_CHANGED": "false",
+        "WORKFLOW_SECURITY_RESULT": "skipped",
+        "WORKFLOW_SECURITY_CHANGED": "false",
+        "DEPENDENCY_AUDIT_RESULT": "skipped",
+        "DEPENDENCY_AUDIT_CHANGED": "false",
+        "FORTRAN_UNINIT_RESULT": "skipped",
+        "FORTRAN_UNINIT_CHANGED": "false",
+        "RUST_CAPI_OBSERVER_RESULT": "skipped",
+        "RUST_CAPI_OBSERVER_CHANGED": "false",
+    }
+    gate_315 = subprocess.run(
+        ["bash", str(REPO_ROOT / ".github/scripts/pr-gate.sh")],
+        env={
+            **base_gate_env,
+            "TEST_TIER": py315_matrix["test_tier"],
+            "ABI3_SMOKE_PYTHON": py315_matrix["abi3_smoke_python"],
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gate_315.returncode == 0, gate_315.stdout + gate_315.stderr
+
+    gate_312_skip = subprocess.run(
+        ["bash", str(REPO_ROOT / ".github/scripts/pr-gate.sh")],
+        env={
+            **base_gate_env,
+            "TEST_TIER": py312_matrix["test_tier"],
+            "ABI3_SMOKE_PYTHON": py312_matrix["abi3_smoke_python"],
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gate_312_skip.returncode == 1, gate_312_skip.stdout + gate_312_skip.stderr
+
+
+def test_check_test_markers_wires_python_literals_ratchet() -> None:
+    """check_test_markers runs check_python_literals.py as a PR/queue gate."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    jobs = wf["jobs"]
+    lint_job = jobs["check_test_markers"]
+    assert not lint_job.get("continue-on-error", False)
+    assert "pull_request" in lint_job["if"]
+    assert "merge_group" in lint_job["if"]
+    assert "check_test_markers" in jobs["pr-gate"]["needs"]
+
+    steps = lint_job["steps"]
+    py_steps = [
+        s
+        for s in steps
+        if str(s.get("run", "")).strip()
+        == "python scripts/lint/check_python_literals.py"
+    ]
+    assert len(py_steps) == 1
+    py_step = py_steps[0]
+    assert py_step.get("if") == "always()"
+    assert py_step.get("shell") == "bash"
+    assert not py_step.get("continue-on-error", False)
+
+    filters = yaml.safe_load(
+        (REPO_ROOT / ".github/path-filters.yml").read_text(encoding="utf-8")
+    )
+    assert _matches_category(filters, "ci", "scripts/lint/check_python_literals.py")
+    assert _matches_category(
+        filters, "ci", "scripts/lint/python_literals_baseline.json"
+    )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="workflow layout shell step runs under bash on Linux CI only",
+)
+def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
+    tmp_path: Path,
+) -> None:
+    """Windows merge_group narrows wheel physics to smoke while keeping ready-tier os_compat and native."""
+    caller = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    wheels = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-wheels-reusable.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    bw_with = caller["jobs"]["build_wheels"]["with"]
+    assert bw_with["test_tier"] == (
+        "${{ github.event_name == 'merge_group' && matrix.buildplat[1] == 'win' "
+        "&& 'smoke' || needs.determine_matrix.outputs.test_tier }}"
+    )
+    assert bw_with["lane_test_tier"] == "${{ needs.determine_matrix.outputs.test_tier }}"
+    for lane_job_id in ("native_tests", "os_compat_tests", "abi3_smoke_tests"):
+        assert (
+            wheels["jobs"][lane_job_id]["with"]["test_tier"]
+            == "${{ inputs.lane_test_tier || inputs.test_tier }}"
+        )
+
+    mq_out = _run_determine_matrix(
+        tmp_path,
+        {
+            "GATE_AXIS_SCHEMA": "2",
+            "EVENT_NAME": "merge_group",
+            "PYTHON_CHANGED": "true",
+        },
+    )
+    assert mq_out["test_tier"] == "physics-full"
+    assert ["windows-2025", "win", "AMD64"] in json.loads(
+        mq_out["os_compat_buildplat"]
+    )
+
+    # Execute the reusable workflow's real layout step for the Windows merge_group cell:
+    # TIER='smoke' (wheel physics override) and LANE_TIER='physics-full'.
+    layout_step = next(
+        s
+        for s in wheels["jobs"]["layout"]["steps"]
+        if s.get("id") == "layout"
+    )
+    gh_out = tmp_path / "layout_out.txt"
+    gh_out.write_text("", encoding="utf-8")
+    proc = subprocess.run(
+        ["bash", "-euo", "pipefail", "-c", layout_step["run"]],
+        cwd=REPO_ROOT,
+        env={
+            **os.environ,
+            "GITHUB_OUTPUT": str(gh_out),
+            "TIER": "smoke",
+            "LANE_TIER": mq_out["test_tier"],
+            "FULL_PYTHON": "cp312",
+            "SPLIT_TESTS": "false",
+            "PHYSICS_SHARDS": "2",
+            "NATIVE_SHARDS": "1",
+            "ABI3_SMOKE_PYTHON": mq_out["abi3_smoke_python"],
+            "RUN_OS_COMPAT": "true",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    layout = dict(
+        line.split("=", 1)
+        for line in gh_out.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    )
+    assert layout["effective_split_tests"] == "false"
+    assert json.loads(layout["physics_shards"]) == [""]
+    os_cells = json.loads(layout["os_compat_cells"])
+    native_cells = json.loads(layout["native_cells"])
+    assert len(os_cells) == 1 and os_cells[0]["tier"] == "physics-full"
+    assert len(native_cells) == 1 and native_cells[0]["tier"] == "physics-full"
+
+    # Confirm the resulting os_compat marker expression selects the non-smoke
+    # Windows FileInputPath witness (while smoke would have dropped it).
+    witness = (
+        "test/data_model/test_convert_table_paths.py::"
+        "test_convert_table_rewrites_windows_fileinputpath_on_flat_run_dir"
+    )
+    tier_expr = subprocess.run(
+        [
+            sys.executable,
+            "scripts/suews/ci_tiers.py",
+            "--schema",
+            "2",
+            "os_compat",
+            os_cells[0]["tier"],
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    smoke_expr = subprocess.run(
+        [
+            sys.executable,
+            "scripts/suews/ci_tiers.py",
+            "--schema",
+            "2",
+            "os_compat",
+            "smoke",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    collect_ready = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-m",
+            tier_expr,
+            "test/data_model/test_convert_table_paths.py",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert collect_ready.returncode == 0, collect_ready.stdout + collect_ready.stderr
+    assert witness in collect_ready.stdout
+
+    collect_smoke = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "--collect-only",
+            "-q",
+            "-m",
+            smoke_expr,
+            "test/data_model/test_convert_table_paths.py",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert witness not in collect_smoke.stdout

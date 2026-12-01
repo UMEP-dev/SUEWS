@@ -30,7 +30,6 @@ import pyarrow as pa
 from pyarrow import ipc
 import pytest
 
-from supy.cmd import rust_bridge
 from supy.suews_checkpoint import SUEWSCheckpoint
 from supy.suews_sim import SUEWSSimulation
 
@@ -247,25 +246,6 @@ def stebbs_continuous_baselines():
             "checkpoint": sim.checkpoint,
         }
     return baselines
-
-
-def _locate_engine() -> Path:
-    """Locate the compiled standalone suews-engine CLI binary or skip cleanly."""
-    try:
-        bundled = Path(rust_bridge._bridge_binary())
-    except FileNotFoundError:
-        bundled = None
-    else:
-        if bundled.is_file():
-            return bundled
-
-    repo_root = Path(__file__).resolve().parents[2]
-    binary_name = "suews-engine.exe" if Path("/").anchor != "/" else "suews-engine"
-    dev_binary = repo_root / "src" / "suews_bridge" / "target" / "release" / binary_name
-    if dev_binary.is_file():
-        return dev_binary
-
-    pytest.skip("suews-engine CLI binary not built; build with: make bridge")
 
 
 @pytest.mark.core
@@ -554,12 +534,19 @@ def test_stebbs_incomplete_v3_checkpoints_rejected(
 
 @pytest.mark.core
 @pytest.mark.medium
+@pytest.mark.e2e
 def test_stebbs_standalone_engine_cli_parity(
     stebbs_continuous_baselines,
     tmp_path: Path,
+    suews_engine_bin: Path,
 ) -> None:
-    """Standalone suews-engine CLI matches Python continuous and chunked STEBBS."""
-    engine = _locate_engine()
+    """Standalone suews-engine CLI matches Python continuous and chunked STEBBS.
+
+    The binary comes from the shared ``suews_engine_bin`` fixture, which
+    prefers the copy bundled in the installed package over an unpackaged
+    ``src/suews_bridge/target/release`` build (gh#2103 F-16).
+    """
+    engine = suews_engine_bin
     ref = stebbs_continuous_baselines[7]
     forcing = ref["forcing"]
     grid_id = ref["config"].sites[0].gridiv

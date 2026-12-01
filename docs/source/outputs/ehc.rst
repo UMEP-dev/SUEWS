@@ -1,7 +1,9 @@
+:doc-source: hand-written
+
 EHC coupling and heat diagnostics
 =================================
 
-SUEWS (Surface Urban Energy and Water Balance Scheme) uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (method 5).
+SUEWS (Surface Urban Energy and Water Balance Scheme) uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (``ehc``, method 5).
 Surface temperatures and material-layer temperatures are solved together with backward Euler time stepping, except for water on the SPARTACUS facet route.
 Facet water retains Crank--Nicolson conduction and a relaxed surface-temperature update.
 The indoor and deep-soil boundary conditions, the surface heat flux and the anthropogenic heat partition consequently differ from the explicit coupling.
@@ -21,7 +23,7 @@ This selection preserves the legacy explicit EHC conduction and surface-temperat
 Implicit configuration
 ----------------------
 
-The five optional ``model.physics`` fields have defaults (introduced in YAML schema ``2026.6.dev18``):
+Five optional ``model.physics`` fields control EHC; each has a default (see :ref:`schema_dev18_ehc_implicit` for the schema change that introduced them):
 
 * ``ehc_surface_coupling: implicit`` selects the coupled solve; ``explicit`` retains the legacy iteration.
 * ``control_ehc_stability: off`` retains the ordinary stability iteration; ``relax`` and ``secant`` opt into late-pass acceleration, followed by an undamped verification pass.
@@ -33,47 +35,40 @@ The five optional ``model.physics`` fields have defaults (introduced in YAML sch
 
 The resistances include radiative and convective exchange and are in series with the innermost half-cell resistance.
 They accept finite, non-negative values; zero recovers the bare indoor boundary.
-The last four controls apply only to implicit EHC.
+``control_ehc_stability``, ``control_ehc_initial_profile``, ``resistance_ehc_indoor_roof`` and ``resistance_ehc_indoor_wall`` apply only to implicit EHC.
 
 :meth:`~supy.SUEWSSimulation.from_state` preserves the supplied layer temperatures and disables profile preparation for every supplied state, including a fresh :attr:`~supy.SUEWSSimulation.state_init`.
 Consequently, ``from_state(sim.state_init)`` can start with a different envelope from a fresh :class:`~supy.SUEWSSimulation` constructed from the same configuration.
-Use ``SUEWSSimulation(config)`` for a fresh run that should prepare the envelope, or set ``control_ehc_initial_profile: false`` in the configuration when both entry points should retain its layer temperatures.
+Use :class:`SUEWSSimulation(config) <supy.SUEWSSimulation>` for a fresh run that should prepare the envelope, or set ``control_ehc_initial_profile: false`` in the configuration when both entry points should retain its layer temperatures.
 
-See the generated :doc:`configuration reference <../inputs/yaml/config-reference/index>` for validation and defaults.
+See the generated :ref:`ModelPhysics reference <modelphysics>` for validation and defaults.
 
-Deep-soil temperatures follow the annual thermal wave using ``properties.stebbs.temperature_air_annual_mean`` and ``properties.stebbs.temperature_air_month_mean_diffmax``.
+Deep-soil temperatures follow the annual thermal wave using ``properties.stebbs.temperature_air_annual_mean`` and ``properties.stebbs.temperature_air_month_mean_diffmax`` (see the generated :doc:`STEBBS properties reference <../inputs/yaml/config-reference/stebbsproperties>`).
 The indoor boundary uses the STEBBS indoor temperature where available, otherwise ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when that value is zero).
 These properties are read even when STEBBS is disabled.
 Method-5 users should set these properties for their site's climate and indoor conditions: omitted climate values default to a 10 degrees C annual mean and a 10 K monthly-mean range (a surface-wave amplitude of 5 K), and the omitted indoor value is zero, which selects a 20 degrees C boundary.
 Only a state with both climate values explicitly zero retains the configured deep-soil boundary temperatures; omitting the YAML properties does not select that fallback.
 
-Output contract 2.1.0
----------------------
+Heat diagnostics in the EHC output group
+----------------------------------------
 
-Seven diagnostics are appended to the EHC output group after the existing columns.
+Output contract 2.1.0 appends seven heat diagnostics to the ``EHC`` output group, after its layer columns: ``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC`` and ``T_Deep_EHC``.
 Fluxes are grid plan-area aggregates in W |m^-2|; temperatures are in degrees C.
-Their full metadata are generated in :doc:`variables/ehc`.
+Their names, units and descriptions are generated in :doc:`variables/ehc`; the rest of this section explains how they fit together.
 
-.. list-table:: Appended EHC diagnostics
-   :header-rows: 1
-   :widths: 25 75
+``EHC`` is a provisional output group, so saving it needs both entries in the output block:
 
-   * - Column
-     - Meaning
-   * - ``dUdt_EHC``
-     - Rate of change of heat content in the EHC conduction columns.
-   * - ``QBot_EHC``
-     - Conductive heat leaving the lower boundaries, positive towards deep soil or indoors.
-   * - ``QIndoor_EHC``
-     - Heat conducted from the indoor boundary into the building envelope or the shared slab's building branch.
-   * - ``QF_Bldg``
-     - Building energy-use share of total anthropogenic heat, reported separately from envelope heat transfer.
-   * - ``QF_Air``
-     - Heat entering air directly; for implicit coupling, total QF minus ``QIndoor_EHC``.
-   * - ``T_Indoor_EHC``
-     - Indoor boundary temperature, available in implicit coupling.
-   * - ``T_Deep_EHC``
-     - Lower-boundary temperature averaged over the non-building surfaces.
+.. code-block:: yaml
+
+   model:
+     control:
+       output:
+         groups:
+           - SUEWS
+           - EHC
+         include_provisional: true
+
+``QBot_EHC`` is positive towards deep soil or indoors, ``QIndoor_EHC`` is the heat conducted from the indoor boundary into the building envelope or the shared slab's building branch, and ``QF_Air`` is the part of QF entering the air directly (with implicit coupling, total QF minus ``QIndoor_EHC``).
 
 Implicit EHC uses the conductive surface flux at each column's top boundary, except for facet water, whose ``QS`` remains the heat-content tendency from Crank--Nicolson conduction.
 Water on the shared slab route participates in the coupled backward Euler solve and uses the conductive top flux.
@@ -87,6 +82,7 @@ This omits heating and cooling and is therefore a likely winter lower bound.
 Scope of verification
 ---------------------
 
+The figures below were recorded when implicit coupling was introduced and are not regenerated by the documentation build.
 Verification covers the 2012 sample site on both the shared slab and SPARTACUS facet routes, without multi-year spin-up.
 On the coupled stability and free-convection solver, ``control_ehc_stability: off`` converges on every timestep of the 2012 sample year (105,408 five-minute steps, maximum 18 iterations on both the shared slab and SPARTACUS facets, zero capped steps), eliminating the 15 unconverged explicit-slab steps on 9 August (01:40--03:25).
 Opt-in ``relax`` and ``secant`` modes remain available for late-pass acceleration (maximum 19 iterations, zero capped steps on the 2012 sample year).

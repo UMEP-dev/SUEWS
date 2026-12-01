@@ -1,4 +1,5 @@
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 import math
 from typing import Any, Optional, Union
@@ -6,7 +7,17 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from pydantic import ConfigDict, Field, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SerializationInfo,
+    ValidationInfo,
+    field_serializer,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 from pydantic_core import PydanticUndefined
 
 from ..validation.core.utils import (
@@ -15,20 +26,65 @@ from ..validation.core.utils import (
     warn_missing_params,
 )
 from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
-from .profile import DayProfile, HourlyProfile, WeeklyProfile
+from .profile import (
+    CANONICAL_HOUR_KEYS,
+    DAY_NIGHT_PROFILE_MAX,
+    DAY_NIGHT_PROFILE_MIN,
+    DayNightHourlyProfile,
+    DayProfile,
+    HourlyProfile,
+    WeeklyProfile,
+    default_day_night_hourly_profile,
+    normalise_hourly_profile_mapping,
+    validate_day_night_hourly_profile,
+)
 from .type import (
     DataModelBase,
     FlexibleRefValue,
     Reference,
     RefValue,
+    _EMISSIONS_ACTIVE_CONTEXT,
+    _SchemeActiveGuard,
+    _WeakConfigRef,
     df_from_cols,
+    is_finite_real_number,
     merge_df_state_cols,
+    normalise_inactive_float_value,
+    reject_null_value,
+    resolve_emissions_code,
+    serialise_relaxed_ref_float,
 )
 from .unit_metadata import (
     ConditionalUnitCase,
     ConditionalUnitSpec,
     conditional_unit_extra,
 )
+
+
+def _is_emissions_inactive_in_df_state(df: pd.DataFrame, grid_id: int) -> bool:
+    """Return True when ``df`` explicitly sets ``emissionsmethod == 0`` for *grid_id*."""
+    if ("emissionsmethod", "0") not in df.columns:
+        return False
+    em_val = df.loc[grid_id, ("emissionsmethod", "0")]
+    if isinstance(em_val, pd.Series):
+        em_val = em_val.iloc[0]
+    return (
+        isinstance(em_val, (int, float, np.number))
+        and not isinstance(em_val, bool)
+        and bool(np.isfinite(em_val))
+        and float(em_val) == 0.0
+    )
+
+
+def _coerce_hourly_profile_input(v: object) -> object:
+    """Allow passing a plain HourlyProfile instance into a DayNightHourlyProfile field."""
+    if isinstance(v, HourlyProfile) and not isinstance(v, DayNightHourlyProfile):
+        return {
+            "working_day": v.working_day,
+            "holiday": v.holiday,
+            "ref": v.ref,
+        }
+    return v
 
 
 def coerce_integer_doy_scalar(raw: Any, field_name: str) -> int:
@@ -169,12 +225,367 @@ def _is_zero_doy_sentinel(val: Any) -> bool:
     return not isinstance(val, bool) and val == 0
 
 
+# Validation context propagated from SUEWSConfig during nested construction:
+# - None: standalone IrrigationParams construction (no parent model.physics).
+# - True: inside SUEWSConfig where model.physics.water_use is MODELLED (0) or unresolved.
+# - False: inside SUEWSConfig where model.physics.water_use is OBSERVED (1).
+_IRRIGATION_MODELLED_CONTEXT: ContextVar[bool | None] = ContextVar(
+    "_IRRIGATION_MODELLED_CONTEXT", default=None
+)
+
+
+def _build_inactive_doy_ref(
+    inner: Any, ref_obj: Any, field_name: str
+) -> RefValue[int]:
+    """Build a ``RefValue[int]`` preserving raw inactive DOY data while binding strict validation."""
+    if isinstance(inner, np.generic):
+        inner = inner.item()
+    if inner is None:
+        rv = RefValue[int](value=None, ref=ref_obj)
+    else:
+        try:
+            coerced = coerce_integer_doy_scalar(inner, field_name)
+        except ValueError:
+            rv = RefValue[int].model_construct(value=inner, ref=ref_obj)
+        else:
+            rv = (
+                RefValue[int](value=coerced, ref=ref_obj)
+                if 1 <= coerced <= 366
+                else RefValue[int].model_construct(value=inner, ref=ref_obj)
+            )
+    return _bind_doy_ref_validator(rv, field_name)
+
+
+def _normalise_inactive_irrigation_doy(raw: Any, field_name: str) -> Any:
+    """Normalise a valid/disabled DOY when irrigation is inactive; preserve invalid values.
+
+    Every returned ``RefValue`` keeps the strict integer-DOY assignment validator
+    bound so subsequent ``.value = ...`` mutations cannot silently coerce
+    booleans or out-of-range integers once irrigation becomes active.
+    """
+    if isinstance(raw, np.generic):
+        raw = raw.item()
+    if raw is None:
+        return None
+    if _is_disabled_doy_mapping(raw):
+        if not raw:
+            return None
+        ref_raw = raw["ref"]
+        ref_obj = (
+            Reference.model_validate(ref_raw) if isinstance(ref_raw, Mapping) else ref_raw
+        )
+        return _build_inactive_doy_ref(None, ref_obj, field_name)
+    if isinstance(raw, RefValue):
+        return _build_inactive_doy_ref(raw.value, raw.ref, field_name)
+    if isinstance(raw, Mapping) and "value" in raw and set(raw.keys()) <= {"value", "ref"}:
+        ref_raw = raw.get("ref")
+        ref_obj = (
+            Reference.model_validate(ref_raw) if isinstance(ref_raw, Mapping) else ref_raw
+        )
+        return _build_inactive_doy_ref(raw["value"], ref_obj, field_name)
+    try:
+        coerced = coerce_integer_doy_scalar(raw, field_name)
+        if 1 <= coerced <= 366:
+            return coerced
+    except ValueError:
+        pass
+    return raw
+
+
+def _df_state_doy_scalar(val: Any) -> int | float:
+    """Project an irrigation DOY field to a scalar for ``df_state`` export.
+
+    Valid numeric scalars (including inactive float/int placeholders) are
+    preserved as-is; ``None``, booleans, non-finite numbers, oversized
+    integers that overflow float conversion, strings, and container
+    placeholders accepted when modelled irrigation is inactive are
+    projected to neutral ``0`` (disabled), matching the Rust bridge.
+    """
+    raw = val.value if isinstance(val, RefValue) else val
+    if isinstance(raw, np.generic):
+        raw = raw.item()
+    if raw is None or isinstance(raw, bool):
+        return 0
+    if isinstance(raw, (int, float)):
+        try:
+            return raw if math.isfinite(float(raw)) else 0
+        except OverflowError:
+            return 0
+    return 0
+
+
+def _is_null_profile_payload(val: Any) -> bool:
+    return val is None or (
+        isinstance(val, Mapping)
+        and "value" in val
+        and val["value"] is None
+        and set(val.keys()) <= {"value", "ref"}
+    )
+
+
+def _is_complete_hourly_profile(
+    prof: Any, *, day_night_bounds: bool = False
+) -> bool:
+    """Return True when *prof* has canonical 1..24 finite numeric slots on both days."""
+    if not isinstance(prof, HourlyProfile):
+        return False
+    for day_key in ("working_day", "holiday"):
+        day_map = getattr(prof, day_key, None)
+        if not isinstance(day_map, Mapping) or len(day_map) != 24:
+            return False
+        for hour_k in CANONICAL_HOUR_KEYS:
+            if hour_k not in day_map:
+                return False
+            val = day_map[hour_k]
+            if not is_finite_real_number(val):
+                return False
+            if day_night_bounds and not (
+                DAY_NIGHT_PROFILE_MIN <= float(val) <= DAY_NIGHT_PROFILE_MAX
+            ):
+                return False
+    return True
+
+
+def _normalise_inactive_hourly_profile(
+    val: Any, *, day_night: bool = False
+) -> tuple[bool, Any]:
+    """Normalise a null or partial/relaxed HourlyProfile when its owning scheme is inactive."""
+    if _is_null_profile_payload(val):
+        return (True, None)
+    if isinstance(val, HourlyProfile):
+        return (True, val)
+    if not isinstance(val, Mapping):
+        return (False, val)
+    if not set(val.keys()) <= {"working_day", "holiday", "ref"}:
+        return (False, val)
+    ref_raw = val.get("ref")
+    if ref_raw is not None and not isinstance(ref_raw, (Mapping, Reference)):
+        return (False, val)
+    ref_obj = (
+        Reference.model_validate(ref_raw, extra="forbid")
+        if isinstance(ref_raw, Mapping)
+        else ref_raw
+    )
+    cls_target = DayNightHourlyProfile if day_night else HourlyProfile
+    default_inst: HourlyProfile | None = None
+    out_days: dict[str, dict[str, float | None] | None] = {}
+    for day_key in ("working_day", "holiday"):
+        if day_key not in val:
+            if default_inst is None:
+                default_inst = cls_target()
+            out_days[day_key] = getattr(default_inst, day_key)
+            continue
+        raw_day = val[day_key]
+        if raw_day is None:
+            out_days[day_key] = None
+            continue
+        if not isinstance(raw_day, Mapping):
+            return (False, val)
+        try:
+            norm_day = normalise_hourly_profile_mapping(dict(raw_day))
+        except ValueError:
+            return (False, val)
+        coerced_day: dict[str, float | None] = {}
+        for k, slot in norm_day.items():
+            if slot is None:
+                coerced_day[k] = None
+            elif is_finite_real_number(slot):
+                coerced_day[k] = float(slot)
+            else:
+                return (False, val)
+        out_days[day_key] = coerced_day
+    inst = cls_target.model_construct(
+        working_day=out_days["working_day"],
+        holiday=out_days["holiday"],
+        ref=ref_obj,
+    )
+    return (True, inst)
+
+
+def _hourly_profile_to_df_state_cols(
+    profile: Optional[HourlyProfile], grid_id: int, param_name: str
+) -> dict:
+    cols = {("gridiv", "0"): grid_id}
+    if profile is None:
+        for day_idx in (0, 1):
+            for hour in range(24):
+                cols[(param_name, f"({hour}, {day_idx})")] = None
+        return cols
+    if not isinstance(profile, HourlyProfile):
+        raise TypeError(
+            f"{param_name} must be an HourlyProfile or None for df_state export, "
+            f"got {type(profile).__name__}"
+        )
+    wd_map = getattr(profile, "working_day", None)
+    hol_map = getattr(profile, "holiday", None)
+    if wd_map is None and hol_map is None:
+        raise ValueError(
+            f"Cannot export {param_name} with both working_day=None and holiday=None "
+            f"to df_state because all-NaN encodes {param_name}=None; "
+            f"use {param_name}=None or export via to_yaml()."
+        )
+    for day_idx, day_key, day_map in (
+        (0, "working_day", wd_map),
+        (1, "holiday", hol_map),
+    ):
+        if day_map is None:
+            for hour in range(24):
+                cols[(param_name, f"({hour}, {day_idx})")] = None
+        elif isinstance(day_map, Mapping):
+            missing_keys = [str(h) for h in range(1, 25) if str(h) not in day_map]
+            if missing_keys:
+                raise ValueError(
+                    f"Cannot export incomplete {param_name}.{day_key} mapping to df_state "
+                    f"(missing {len(missing_keys)} hour key(s)); use {day_key}=None or a "
+                    f"complete 24-hour mapping, or export via to_yaml()."
+                )
+            day_vals = [day_map[str(h)] for h in range(1, 25)]
+            if all(v is None for v in day_vals):
+                raise ValueError(
+                    f"Cannot export all-null {param_name}.{day_key} mapping to df_state "
+                    f"because all-NaN encodes {day_key}=None; use {day_key}=None or "
+                    f"export via to_yaml()."
+                )
+            for hour, val in enumerate(day_vals):
+                cols[(param_name, f"({hour}, {day_idx})")] = val
+        else:
+            raise TypeError(
+                f"{param_name}.{day_key} must be a Mapping or None for df_state export, "
+                f"got {type(day_map).__name__}"
+            )
+    return cols
+
+
+def _hourly_profile_from_df_state_inactive_aware(
+    df: pd.DataFrame,
+    grid_id: int,
+    param_name: str,
+    *,
+    inactive: bool,
+    day_night: bool = False,
+) -> Optional[HourlyProfile]:
+    if not inactive:
+        if day_night:
+            return DayNightHourlyProfile.from_df_state(
+                df, grid_id, param_name, allow_inactive_sentinels=False
+            )
+        return HourlyProfile.from_df_state(df, grid_id, param_name)
+
+    from ...util._missing import SUEWS_MISSING  # noqa: PLC0415
+
+    def _clean(raw: Any) -> float | None:
+        if raw is None:
+            return None
+        if isinstance(raw, (int, float, np.number)) and not isinstance(raw, bool):
+            fval = float(raw)
+            if math.isnan(fval):
+                return None
+            if not math.isfinite(fval):
+                raise ValueError(
+                    f"{param_name} contains non-finite value {raw!r} in df_state"
+                )
+            if day_night and fval == SUEWS_MISSING:
+                return None
+            return fval
+        if pd.isna(raw):
+            return None
+        fval = float(raw)
+        if not math.isfinite(fval):
+            raise ValueError(
+                f"{param_name} contains non-finite value {raw!r} in df_state"
+            )
+        if day_night and fval == SUEWS_MISSING:
+            return None
+        return fval
+
+    wd = {
+        str(hour + 1): _clean(df.loc[grid_id, (param_name, f"({hour}, 0)")])
+        for hour in range(24)
+    }
+    hol = {
+        str(hour + 1): _clean(df.loc[grid_id, (param_name, f"({hour}, 1)")])
+        for hour in range(24)
+    }
+    wd_all_null = all(v is None for v in wd.values())
+    hol_all_null = all(v is None for v in hol.values())
+    if wd_all_null and hol_all_null:
+        return None
+    cls_target = DayNightHourlyProfile if day_night else HourlyProfile
+    return cls_target.model_construct(
+        working_day=(None if wd_all_null else wd),
+        holiday=(None if hol_all_null else hol),
+        ref=None,
+    )
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
     """Parameters for irrigation and water use management."""
 
     model_config = ConfigDict(title="Irrigation")
+
+    _doy_validation_active: bool = PrivateAttr(default=True)
+    _water_use_modelled: bool | None = PrivateAttr(default=None)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_doy_validation_active(self) -> bool:
+        """Return True when live ``ie_start``/``ie_end`` mutations enforce strict DOY bounds."""
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            from ..validation.rules.hard_invariants import (
+                is_modelled_irrigation_active,
+                resolve_water_use_code,
+            )
+
+            model = getattr(parent_cfg, "model", None)
+            physics = getattr(model, "physics", None) if model is not None else None
+            water_use = getattr(physics, "water_use", None) if physics is not None else None
+            code = resolve_water_use_code(water_use)
+            if code is not None and code != 0:
+                return False
+            return is_modelled_irrigation_active(0, self)
+        water_use_modelled = getattr(self, "_water_use_modelled", None)
+        if water_use_modelled is None:
+            return bool(getattr(self, "_doy_validation_active", True))
+        if not water_use_modelled:
+            return False
+        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+
+        return is_modelled_irrigation_active(0, self)
+
+    def _sync_doy_validation_state(
+        self,
+        *,
+        active: bool,
+        water_use_modelled: bool | None = None,
+        config: Any | None = None,
+    ) -> None:
+        """Synchronise irrigation validation state and RefValue guards."""
+        if water_use_modelled is not None:
+            object.__setattr__(self, "_water_use_modelled", water_use_modelled)
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_doy_validation_active", active)
+        for field_name in ("ie_start", "ie_end"):
+            current = getattr(self, field_name, None)
+            if isinstance(current, RefValue):
+                _bind_doy_ref_validator(current, field_name)
+        faut_val = getattr(self, "faut", None)
+        if isinstance(faut_val, RefValue):
+            parent_ref = getattr(self, "_parent_config_ref", None)
+            parent_cfg = parent_ref.get() if parent_ref is not None else None
+            faut_val._bind_non_optional(
+                "faut",
+                "number",
+                guard=_SchemeActiveGuard(
+                    "irrigation_modelled",
+                    active=active,
+                    config=parent_cfg,
+                    owner=self,
+                ),
+            )
 
     h_maintain: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -206,6 +617,61 @@ class IrrigationParams(
         json_schema_extra={"unit": "1", "display_name": "Irrigation End Day"},
     )
 
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_irrigation_doys(cls, data: Any, handler: Any) -> "IrrigationParams":
+        """Skip strict ie_start/ie_end bounds during SUEWSConfig load when irrigation is inactive."""
+        if isinstance(data, IrrigationParams):
+            return handler(data)
+        water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
+        if water_use_ctx is None or not isinstance(data, Mapping):
+            return handler(data)
+
+        from ..validation.rules.hard_invariants import (
+            is_modelled_irrigation_active,
+        )
+
+        active = bool(water_use_ctx) and is_modelled_irrigation_active(0, data)
+        if active:
+            inst = handler(data)
+            object.__setattr__(inst, "_water_use_modelled", bool(water_use_ctx))
+            object.__setattr__(inst, "_doy_validation_active", True)
+            return inst
+
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in data.items():
+            if key in {"ie_start", "ie_end"}:
+                stashed[key] = _normalise_inactive_irrigation_doy(val, key)
+            elif key == "faut":
+                ok, normalised = normalise_inactive_float_value(
+                    val, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                else:
+                    stripped[key] = val
+            elif key in {"wuprofa_24hr", "wuprofm_24hr"}:
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                else:
+                    stripped[key] = val
+            else:
+                stripped[key] = val
+        inst = handler(stripped)
+        object.__setattr__(inst, "_water_use_modelled", bool(water_use_ctx))
+        object.__setattr__(inst, "_doy_validation_active", False)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_doy_validation_state(
+            active=False, water_use_modelled=bool(water_use_ctx)
+        )
+        return inst
+
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
     def _validate_irrigation_doy(cls, v: Any, info: ValidationInfo) -> Any:
@@ -216,10 +682,121 @@ class IrrigationParams(
     def _bind_irrigation_doy_ref(cls, v: Any, info: ValidationInfo) -> Any:
         return _bind_doy_ref_validator(v, info.field_name or "ie_start/ie_end")
 
+    @field_serializer("ie_start", "ie_end", mode="wrap")
+    def _serialise_irrigation_doy(self, value: Any, handler: Any) -> Any:
+        """Serialise inactive non-integer DOY placeholders without Pydantic warnings."""
+        if value is None:
+            return None
+        if isinstance(value, RefValue):
+            inner = value.value
+            if inner is None or (isinstance(inner, int) and not isinstance(inner, bool)):
+                return handler(value)
+            out: dict[str, Any] = {"value": inner}
+            if value.ref is not None:
+                out["ref"] = (
+                    value.ref.model_dump(mode="json", exclude_none=True)
+                    if hasattr(value.ref, "model_dump")
+                    else value.ref
+                )
+            return out
+        if isinstance(value, int) and not isinstance(value, bool):
+            return handler(value)
+        return value
+
+    @field_serializer("faut", mode="wrap")
+    def _serialise_faut(self, value: Any, handler: Any) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
+    @field_serializer("wuprofa_24hr", "wuprofm_24hr", mode="wrap")
+    def _serialise_irrigation_hourly_profile(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
+
+    @model_serializer(mode="wrap")
+    def _serialise_irrigation_model(
+        self, handler: Any, info: SerializationInfo
+    ) -> Any:
+        """Omit unused incomplete/null irrigation profiles from engine exports when inactive."""
+        dumped = handler(self)
+        if info.round_trip or not isinstance(dumped, dict):
+            return dumped
+        if self._is_doy_validation_active():
+            return dumped
+        for p_name in ("wuprofa_24hr", "wuprofm_24hr"):
+            if p_name in dumped and not _is_complete_hourly_profile(
+                getattr(self, p_name, None)
+            ):
+                dumped.pop(p_name, None)
+        return dumped
+
     def __setattr__(self, name: str, value: Any) -> None:
         if name in {"ie_start", "ie_end"}:
-            value = _validate_and_bind_doy_assignment(value, name)
+            if self._is_doy_validation_active():
+                value = _validate_and_bind_doy_assignment(value, name)
+            else:
+                value = _normalise_inactive_irrigation_doy(value, name)
+            super().__setattr__(name, value)
+            return
+        if name == "faut" and not self._is_doy_validation_active():
+            ok, normalised = normalise_inactive_float_value(
+                value, allow_null=True, allow_non_finite=False
+            )
+            if ok:
+                if isinstance(normalised, RefValue):
+                    parent_ref = getattr(self, "_parent_config_ref", None)
+                    parent_cfg = parent_ref.get() if parent_ref is not None else None
+                    normalised._bind_non_optional(
+                        "faut",
+                        "number",
+                        guard=_SchemeActiveGuard(
+                            "irrigation_modelled",
+                            active=False,
+                            config=parent_cfg,
+                            owner=self,
+                        ),
+                    )
+                object.__setattr__(self, "faut", normalised)
+                self.model_fields_set.add("faut")
+                return
+        if (
+            name in {"wuprofa_24hr", "wuprofm_24hr"}
+            and not self._is_doy_validation_active()
+        ):
+            ok, normalised = _normalise_inactive_hourly_profile(value, day_night=False)
+            if ok:
+                object.__setattr__(self, name, normalised)
+                self.model_fields_set.add(name)
+                return
         super().__setattr__(name, value)
+        if name == "faut":
+            bound = getattr(self, "faut", None)
+            if isinstance(bound, RefValue):
+                parent_ref = getattr(self, "_parent_config_ref", None)
+                parent_cfg = parent_ref.get() if parent_ref is not None else None
+                bound._bind_non_optional(
+                    "faut",
+                    "number",
+                    guard=_SchemeActiveGuard(
+                        "irrigation_modelled",
+                        active=self._is_doy_validation_active(),
+                        config=parent_cfg,
+                        owner=self,
+                    ),
+                )
+
+    def validate_non_null_ref_values(self, _path: str = "") -> None:
+        """Skip non-null ``faut`` enforcement when modelled irrigation is inactive."""
+        if self._is_doy_validation_active():
+            super().validate_non_null_ref_values(_path)
+            return
+        for field_name in type(self).model_fields:
+            if field_name == "faut":
+                continue
+            val = getattr(self, field_name, None)
+            field_path = f"{_path}.{field_name}" if _path else field_name
+            if isinstance(val, DataModelBase):
+                val.validate_non_null_ref_values(field_path)
     internalwateruse_h: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Internal water use rate",
@@ -271,24 +848,8 @@ class IrrigationParams(
             ("faut", "0"): (
                 self.faut.value if isinstance(self.faut, RefValue) else self.faut
             ),
-            ("ie_start", "0"): (
-                self.ie_start.value
-                if isinstance(self.ie_start, RefValue)
-                and self.ie_start.value is not None
-                else self.ie_start
-                if self.ie_start is not None
-                and not isinstance(self.ie_start, RefValue)
-                else 0
-            ),
-            ("ie_end", "0"): (
-                self.ie_end.value
-                if isinstance(self.ie_end, RefValue)
-                and self.ie_end.value is not None
-                else self.ie_end
-                if self.ie_end is not None
-                and not isinstance(self.ie_end, RefValue)
-                else 0
-            ),
+            ("ie_start", "0"): _df_state_doy_scalar(self.ie_start),
+            ("ie_end", "0"): _df_state_doy_scalar(self.ie_end),
             ("internalwateruse_h", "0"): (
                 self.internalwateruse_h.value
                 if isinstance(self.internalwateruse_h, RefValue)
@@ -304,10 +865,14 @@ class IrrigationParams(
             cols, self.daywat._to_df_state_cols(grid_id, "daywat"), fill_na=True
         )
         merge_df_state_cols(
-            cols, self.wuprofa_24hr._to_df_state_cols(grid_id, "wuprofa_24hr"), fill_na=True
+            cols,
+            _hourly_profile_to_df_state_cols(self.wuprofa_24hr, grid_id, "wuprofa_24hr"),
+            fill_na=True,
         )
         merge_df_state_cols(
-            cols, self.wuprofm_24hr._to_df_state_cols(grid_id, "wuprofm_24hr"), fill_na=True
+            cols,
+            _hourly_profile_to_df_state_cols(self.wuprofm_24hr, grid_id, "wuprofm_24hr"),
+            fill_na=True,
         )
         return dict(sorted(cols.items()))
 
@@ -344,9 +909,9 @@ class IrrigationParams(
         ie_end_val = df.loc[grid_id, ("ie_end", "0")]
         internalwateruse_h = df.loc[grid_id, ("internalwateruse_h", "0")]
 
-        # Convert to RefValue (treat 0 / 0.0 as None since to_df_state writes None as 0)
+        # Convert to RefValue (treat 0 / 0.0 as None since to_df_state writes None as 0;
+        # preserve NaN so active irrigation validation rejects non-finite DOYs loudly).
         h_maintain = RefValue(h_maintain)
-        faut = RefValue(faut)
         ie_start = (
             None if _is_zero_doy_sentinel(ie_start_val) else RefValue(ie_start_val)
         )
@@ -357,9 +922,24 @@ class IrrigationParams(
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
         daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
 
+        water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
+        from ..validation.rules.hard_invariants import is_modelled_irrigation_active
+
+        irr_inactive = water_use_ctx is not None and not (
+            bool(water_use_ctx) and is_modelled_irrigation_active(0, {"daywat": daywat})
+        )
+        if irr_inactive and (faut is None or pd.isna(faut)):
+            faut = None
+        else:
+            faut = RefValue(faut)
+
         # Extract HourlyProfile attributes
-        wuprofa_24hr = HourlyProfile.from_df_state(df, grid_id, "wuprofa_24hr")
-        wuprofm_24hr = HourlyProfile.from_df_state(df, grid_id, "wuprofm_24hr")
+        wuprofa_24hr = _hourly_profile_from_df_state_inactive_aware(
+            df, grid_id, "wuprofa_24hr", inactive=irr_inactive, day_night=False
+        )
+        wuprofm_24hr = _hourly_profile_from_df_state_inactive_aware(
+            df, grid_id, "wuprofm_24hr", inactive=irr_inactive, day_night=False
+        )
 
         # Construct and return the IrrigationParams instance
         return cls(
@@ -378,9 +958,135 @@ class IrrigationParams(
 class AnthropogenicHeat(
     DataModelBase
 ):  # TODO: May need to add the RefValue to the profiles here
-    """Anthropogenic heat flux parameters and profiles."""
+    """Anthropogenic heat flux parameters and profiles.
+
+    Compatibility defaults (``popdensnighttime=10.0`` ha-1 and
+    ``DayProfile(working_day=1.0, holiday=0.0)``) are retained so sparse
+    configurations continue to round-trip without schema breaks, but they are
+    uncalibrated placeholders rather than recommended site values. When loaded
+    via ``SUEWSConfig.from_yaml`` or ``SUEWSConfig.from_dict`` under an active
+    modelled emissions method (``model.physics.emissions != 0``), omitting an
+    active parameter emits a ``UserWarning``.
+    """
 
     model_config = ConfigDict(title="Anthropogenic Heat")
+
+    _emissions_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_emissions_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            em_code = resolve_emissions_code(physics)
+            return em_code is None or em_code != 0
+        return bool(getattr(self, "_emissions_validation_active", True))
+
+    def _sync_emissions_validation_state(
+        self, *, active: bool, config: Any | None = None
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_emissions_validation_active", active)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_anthropogenic_heat(
+        cls, data: Any, handler: Any
+    ) -> "AnthropogenicHeat":
+        """Relax inactive anthropogenic heat bounds/profiles when ``emissions == 0``."""
+        if isinstance(data, AnthropogenicHeat):
+            return handler(data)
+        em_ctx = _EMISSIONS_ACTIVE_CONTEXT.get()
+        if em_ctx is None or not isinstance(data, Mapping):
+            return handler(data)
+        if em_ctx:
+            inst = handler(data)
+            inst._sync_emissions_validation_state(active=True)
+            return inst
+
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in data.items():
+            if key == "popdensnighttime":
+                ok, normalised = normalise_inactive_float_value(
+                    val, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    stashed[key] = (
+                        normalised.value if isinstance(normalised, RefValue) else normalised
+                    )
+                    continue
+            elif key == "ahprof_24hr":
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            elif key == "popprof_24hr":
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=True
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            stripped[key] = val
+
+        inst = handler(stripped)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_emissions_validation_state(active=False)
+        return inst
+
+    @field_serializer("popdensnighttime", "ahprof_24hr", "popprof_24hr", mode="wrap")
+    def _serialise_anthro_heat_gated(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
+
+    @model_serializer(mode="wrap")
+    def _serialise_anthro_heat_model(
+        self, handler: Any, info: SerializationInfo
+    ) -> Any:
+        """Omit unused incomplete/out-of-range heat profiles on engine export when emissions=0."""
+        dumped = handler(self)
+        if info.round_trip or not isinstance(dumped, dict):
+            return dumped
+        if self._is_emissions_validation_active():
+            return dumped
+        if "ahprof_24hr" in dumped and not _is_complete_hourly_profile(
+            getattr(self, "ahprof_24hr", None), day_night_bounds=False
+        ):
+            dumped.pop("ahprof_24hr", None)
+        if "popprof_24hr" in dumped and not _is_complete_hourly_profile(
+            getattr(self, "popprof_24hr", None), day_night_bounds=True
+        ):
+            dumped.pop("popprof_24hr", None)
+        return dumped
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if not self._is_emissions_validation_active():
+            if name == "popdensnighttime":
+                ok, normalised = normalise_inactive_float_value(
+                    value, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    raw = normalised.value if isinstance(normalised, RefValue) else normalised
+                    object.__setattr__(self, "popdensnighttime", raw)
+                    self.model_fields_set.add("popdensnighttime")
+                    return
+            elif name in ("ahprof_24hr", "popprof_24hr"):
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    value, day_night=(name == "popprof_24hr")
+                )
+                if ok:
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+        super().__setattr__(name, value)
 
     # Sample/range metadata values below are derived from:
     # - test/fixtures/benchmark1/benchmark1.yml (Ward et al. 2016 benchmark setup)
@@ -397,6 +1103,11 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Fraction of Base QF",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
+                "(not a calibrated site value); calibrate by site."
+            ),
+            "range_description": "Physical fraction in 0.0-1.0; calibrate by site.",
         },
     )
     qf_a: DayProfile = Field(
@@ -409,6 +1120,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 ha",
             "display_name": "QF Coefficient A",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
+                "(not a calibrated site value); calibrate by site."
+            ),
             "range_description": "Sample range from benchmark/sample tables: 0.10-0.37 (working day); calibrate by site.",
         },
     )
@@ -422,6 +1137,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient B",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
+                "(not a calibrated site value); calibrate by site."
+            ),
             "range_description": "Sample range from benchmark/sample tables: 0.0-0.01; calibrate by site.",
         },
     )
@@ -435,6 +1154,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1 ha",
             "display_name": "QF Coefficient C",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0) "
+                "(not a calibrated site value); calibrate by site."
+            ),
             "range_description": "Sample range from benchmark/sample tables: 0.0037-0.0400 (benchmark1 is ~0.007); calibrate by site.",
         },
     )
@@ -449,7 +1172,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "degC",
             "display_name": "Base Temperature Cooling",
-            "default_description": "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site.",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
+            ),
         },
     )
     baset_heating: DayProfile = Field(
@@ -462,7 +1188,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "degC",
             "display_name": "Base Temperature Heating",
-            "default_description": "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site.",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 18.2 degC (Ward et al. 2016, central London); calibrate by site."
+            ),
         },
     )
     ah_min: DayProfile = Field(
@@ -480,7 +1209,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2",
             "display_name": "Base Anthropogenic Heat",
-            "default_description": "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site.",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 15.0 W m^-2 (Ward et al. 2016, central London); calibrate by site."
+            ),
         },
     )
     ah_slope_cooling: DayProfile = Field(
@@ -494,7 +1226,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Anthropogenic Heat Slope (Cooling)",
-            "default_description": "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site.",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
+            ),
         },
     )
     ah_slope_heating: DayProfile = Field(
@@ -509,7 +1244,10 @@ class AnthropogenicHeat(
         json_schema_extra={
             "unit": "W m-2 K-1",
             "display_name": "Anthropogenic Heat Slope (Heating)",
-            "default_description": "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site.",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 2.7 W m^-2 K^-1 (Ward et al. 2016, central London); calibrate by site."
+            ),
         },
     )
     ahprof_24hr: HourlyProfile = Field(
@@ -521,30 +1259,76 @@ class AnthropogenicHeat(
         },
     )
     popdensdaytime: DayProfile = Field(
-        description="Daytime population density",
+        description=(
+            "Daytime population density (people per hectare). The DayProfile "
+            "default (working_day=1.0, holiday=0.0) is a compatibility "
+            "placeholder, not a calibrated site value; specify site-specific "
+            "values when modelled anthropogenic emissions are active."
+        ),
         default_factory=DayProfile,
         json_schema_extra={
             "unit": "ha-1",
             "display_name": "Daytime Population Density",
+            "default_description": (
+                "Compatibility placeholder default: DayProfile(working_day=1.0, holiday=0.0). "
+                "Sample benchmark value: 204.58 ha^-1 (Ward et al. 2016, central London); calibrate by site."
+            ),
+            "range_description": (
+                "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
+                "for central London (Ward et al. 2016); calibrate by site."
+            ),
         },
     )
     popdensnighttime: float = Field(
         default=10.0,
-        description="Nighttime population density",
+        description=(
+            "Nighttime population density (people per hectare). The default "
+            "10.0 ha-1 is a compatibility placeholder, not a calibrated site "
+            "value; omitting it under active modelled emissions "
+            "(model.physics.emissions != 0) substitutes 10.0 ha-1 and can "
+            "materially alter simulated QF and metabolic CO2, so specify the "
+            "site value explicitly."
+        ),
         json_schema_extra={
             "unit": "ha-1",
             "display_name": "Nighttime Population Density",
+            "default_description": (
+                "Compatibility placeholder default: 10.0 ha^-1 (not a calibrated site value). "
+                "Sample benchmark value: 204.58 ha^-1 (Ward et al. 2016, central London); calibrate by site."
+            ),
+            "range_description": (
+                "Non-negative (>= 0.0 ha^-1); sample benchmark value is 204.58 ha^-1 "
+                "for central London (Ward et al. 2016); calibrate by site."
+            ),
         },
         ge=0.0,
     )
-    popprof_24hr: HourlyProfile = Field(
-        description="24-hour profile of population density",
-        default_factory=HourlyProfile,
+    popprof_24hr: DayNightHourlyProfile = Field(
+        description=(
+            "24-hour population transition profile on the kernel's [1.0, 2.0] scale "
+            "(1.0 = night, 2.0 = day, values in between = transition; read raw "
+            "without normalisation). Defaults to uniform 1.0 (night level)."
+        ),
+        default_factory=default_day_night_hourly_profile,
         json_schema_extra={
             "unit": "1",
             "display_name": "Population Profile (24hr)",
         },
     )
+
+    @field_validator("popprof_24hr", mode="before")
+    @classmethod
+    def _coerce_popprof_24hr(cls, v: object) -> object:
+        return _coerce_hourly_profile_input(v)
+
+    @field_validator("popprof_24hr", mode="after")
+    @classmethod
+    def _validate_popprof_24hr_scale(
+        cls, v: DayNightHourlyProfile
+    ) -> DayNightHourlyProfile:
+        validated = validate_day_night_hourly_profile(v, "popprof_24hr")
+        assert validated is not None
+        return validated
 
     ref: Optional[Reference] = None
 
@@ -575,7 +1359,9 @@ class AnthropogenicHeat(
         }
         for param_name, profile in hourly_profiles.items():
             merge_df_state_cols(
-                cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
+                cols,
+                _hourly_profile_to_df_state_cols(profile, grid_id, param_name),
+                fill_na=True,
             )
         return dict(sorted(cols.items()))
 
@@ -626,15 +1412,46 @@ class AnthropogenicHeat(
         }
 
         # Extract HourlyProfile attributes
-        hourly_profiles = {
-            "ahprof_24hr": HourlyProfile.from_df_state(df, grid_id, "ahprof_24hr"),
-            "popprof_24hr": HourlyProfile.from_df_state(df, grid_id, "popprof_24hr"),
-        }
+        allow_inactive = (
+            _EMISSIONS_ACTIVE_CONTEXT.get() is False
+            or _is_emissions_inactive_in_df_state(df, grid_id)
+        )
+        if allow_inactive:
+            hourly_profiles = {
+                "ahprof_24hr": _hourly_profile_from_df_state_inactive_aware(
+                    df, grid_id, "ahprof_24hr", inactive=True, day_night=False
+                ),
+                "popprof_24hr": _hourly_profile_from_df_state_inactive_aware(
+                    df, grid_id, "popprof_24hr", inactive=True, day_night=True
+                ),
+            }
+        else:
+            hourly_profiles = {
+                "ahprof_24hr": HourlyProfile.from_df_state(df, grid_id, "ahprof_24hr"),
+                "popprof_24hr": DayNightHourlyProfile.from_df_state(
+                    df,
+                    grid_id,
+                    "popprof_24hr",
+                    allow_inactive_sentinels=False,
+                ),
+            }
 
         # Extract scalar attribute
         popdensnighttime = df.loc[grid_id, ("popdensnighttime", "0")]
+        if allow_inactive and (popdensnighttime is None or pd.isna(popdensnighttime)):
+            popdensnighttime = None
 
         # Construct and return AnthropogenicHeat instance
+        if allow_inactive and _EMISSIONS_ACTIVE_CONTEXT.get() is None:
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                return cls(
+                    **day_profiles,
+                    **hourly_profiles,
+                    popdensnighttime=popdensnighttime,
+                )
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(
             **day_profiles,
             **hourly_profiles,
@@ -646,6 +1463,135 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     """CO2 emission parameters and profiles."""
 
     model_config = ConfigDict(title="CO2 Emissions")
+
+    _emissions_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_emissions_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            em_code = resolve_emissions_code(physics)
+            return em_code is None or em_code != 0
+        return bool(getattr(self, "_emissions_validation_active", True))
+
+    def _sync_emissions_validation_state(
+        self, *, active: bool, config: Any | None = None
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_emissions_validation_active", active)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_co2_params(cls, data: Any, handler: Any) -> "CO2Params":
+        """Relax CO2 fraction bounds and hourly profiles when ``emissions == 0``."""
+        if isinstance(data, CO2Params):
+            return handler(data)
+        em_ctx = _EMISSIONS_ACTIVE_CONTEXT.get()
+        if em_ctx is None or not isinstance(data, Mapping):
+            return handler(data)
+        if em_ctx:
+            inst = handler(data)
+            inst._sync_emissions_validation_state(active=True)
+            return inst
+
+        renamed = apply_field_renames(dict(data), CO2PARAMS_RENAMES, cls.__name__)
+        stashed: dict[str, Any] = {}
+        stripped: dict[str, Any] = {}
+        for key, val in renamed.items():
+            if key in (
+                "fraction_fossil_fuel_heating",
+                "fraction_fossil_fuel_non_heating",
+            ):
+                ok, normalised = normalise_inactive_float_value(
+                    val, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            elif key == "profile_traffic_24hr":
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=False
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            elif key == "profile_human_activity_24hr":
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    val, day_night=True
+                )
+                if ok:
+                    stashed[key] = normalised
+                    continue
+            stripped[key] = val
+
+        inst = handler(stripped)
+        for field_name, norm_val in stashed.items():
+            object.__setattr__(inst, field_name, norm_val)
+            inst.model_fields_set.add(field_name)
+        inst._sync_emissions_validation_state(active=False)
+        return inst
+
+    @field_serializer(
+        "fraction_fossil_fuel_heating",
+        "fraction_fossil_fuel_non_heating",
+        mode="wrap",
+    )
+    def _serialise_co2_fraction(self, value: Any, handler: Any) -> Any:
+        return serialise_relaxed_ref_float(value, handler)
+
+    @field_serializer(
+        "profile_traffic_24hr", "profile_human_activity_24hr", mode="wrap"
+    )
+    def _serialise_co2_profile(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
+
+    @model_serializer(mode="wrap")
+    def _serialise_co2_model(
+        self, handler: Any, info: SerializationInfo
+    ) -> Any:
+        """Omit unused incomplete/out-of-range CO2 profiles on engine export when emissions=0."""
+        dumped = handler(self)
+        if info.round_trip or not isinstance(dumped, dict):
+            return dumped
+        if self._is_emissions_validation_active():
+            return dumped
+        if "profile_traffic_24hr" in dumped and not _is_complete_hourly_profile(
+            getattr(self, "profile_traffic_24hr", None), day_night_bounds=False
+        ):
+            dumped.pop("profile_traffic_24hr", None)
+        if "profile_human_activity_24hr" in dumped and not _is_complete_hourly_profile(
+            getattr(self, "profile_human_activity_24hr", None), day_night_bounds=True
+        ):
+            dumped.pop("profile_human_activity_24hr", None)
+        return dumped
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if not self._is_emissions_validation_active():
+            if name in (
+                "fraction_fossil_fuel_heating",
+                "fraction_fossil_fuel_non_heating",
+            ):
+                ok, normalised = normalise_inactive_float_value(
+                    value, allow_null=True, allow_non_finite=False
+                )
+                if ok:
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+            elif name in ("profile_traffic_24hr", "profile_human_activity_24hr"):
+                ok, normalised = _normalise_inactive_hourly_profile(
+                    value, day_night=(name == "profile_human_activity_24hr")
+                )
+                if ok:
+                    object.__setattr__(self, name, normalised)
+                    self.model_fields_set.add(name)
+                    return
+        super().__setattr__(name, value)
 
     @model_validator(mode="before")
     @classmethod
@@ -840,17 +1786,33 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     # so it will never actually be None unless explicitly set during
     # validation preprocessing.
 
-    profile_human_activity_24hr: Optional[HourlyProfile] = Field(
-        description="24-hour profile of human activity",
-        default_factory=HourlyProfile,
+    profile_human_activity_24hr: Optional[DayNightHourlyProfile] = Field(
+        description=(
+            "24-hour human activity transition profile on the kernel's [1.0, 2.0] "
+            "scale (1.0 = night, 2.0 = day, values in between = transition; read "
+            "raw without normalisation). Defaults to uniform 1.0 (night level)."
+        ),
+        default_factory=default_day_night_hourly_profile,
         json_schema_extra={
             "unit": "1",
             "display_name": "Human Activity Profile (24hr)",
         },
     )
-    # Field is Optional[HourlyProfile] but has default_factory=HourlyProfile,
+    # Field is Optional[DayNightHourlyProfile] but has a default_factory,
     # so it will never actually be None unless explicitly set during
     # validation preprocessing.
+
+    @field_validator("profile_human_activity_24hr", mode="before")
+    @classmethod
+    def _coerce_human_activity_profile(cls, v: object) -> object:
+        return _coerce_hourly_profile_input(v)
+
+    @field_validator("profile_human_activity_24hr", mode="after")
+    @classmethod
+    def _validate_human_activity_profile_scale(
+        cls, v: Optional[DayNightHourlyProfile]
+    ) -> Optional[DayNightHourlyProfile]:
+        return validate_day_night_hourly_profile(v, "profile_human_activity_24hr")
 
     ref: Optional[Reference] = None
 
@@ -926,7 +1888,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         }
         for param_name, profile in hourly_profiles.items():
             merge_df_state_cols(
-                cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
+                cols,
+                _hourly_profile_to_df_state_cols(profile, grid_id, param_name),
+                fill_na=True,
             )
 
         return dict(sorted(cols.items()))
@@ -960,7 +1924,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         """
 
         # Extract scalar attributes
-        scalar_params = {
+        raw_scalars = {
             "emission_co2_point_source": df.loc[grid_id, ("co2pointsource", "0")],
             "emission_factor_co2_fuel": df.loc[grid_id, ("ef_umolco2perj", "0")],
             "emission_factor_energy_vehicle": df.loc[grid_id, ("enef_v_jkm", "0")],
@@ -974,9 +1938,28 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             "emission_heat_metabolism_min": df.loc[grid_id, ("minqfmetab", "0")],
             "type_traffic_rate": df.loc[grid_id, ("trafficunits", "0")],
         }
+        allow_inactive = (
+            _EMISSIONS_ACTIVE_CONTEXT.get() is False
+            or _is_emissions_inactive_in_df_state(df, grid_id)
+        )
+        if allow_inactive:
+            all_scalars_null = all(pd.isna(v) for v in raw_scalars.values())
+            all_day_null = all(
+                pd.isna(df.loc[grid_id, (col_name, f"({day_idx},)")])
+                for col_name in ("fcef_v_kgkm", "trafficrate")
+                for day_idx in (0, 1)
+            )
+            all_hourly_null = all(
+                pd.isna(df.loc[grid_id, (col_name, f"({hour}, {day_idx})")])
+                for col_name in ("traffprof_24hr", "humactivity_24hr")
+                for day_idx in (0, 1)
+                for hour in range(24)
+            )
+            if all_scalars_null and all_day_null and all_hourly_null:
+                return None
 
         # Convert scalar attributes to RefValue
-        scalar_params = {key: RefValue(value) for key, value in scalar_params.items()}
+        scalar_params = {key: RefValue(value) for key, value in raw_scalars.items()}
 
         # Extract DayProfile attributes
         day_profiles = {
@@ -987,16 +1970,39 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
         }
 
         # Extract HourlyProfile attributes
-        hourly_profiles = {
-            "profile_traffic_24hr": HourlyProfile.from_df_state(
-                df, grid_id, "traffprof_24hr"
-            ),
-            "profile_human_activity_24hr": HourlyProfile.from_df_state(
-                df, grid_id, "humactivity_24hr"
-            ),
-        }
+        if allow_inactive:
+            hourly_profiles = {
+                "profile_traffic_24hr": _hourly_profile_from_df_state_inactive_aware(
+                    df, grid_id, "traffprof_24hr", inactive=True, day_night=False
+                ),
+                "profile_human_activity_24hr": _hourly_profile_from_df_state_inactive_aware(
+                    df, grid_id, "humactivity_24hr", inactive=True, day_night=True
+                ),
+            }
+        else:
+            hourly_profiles = {
+                "profile_traffic_24hr": HourlyProfile.from_df_state(
+                    df, grid_id, "traffprof_24hr"
+                ),
+                "profile_human_activity_24hr": DayNightHourlyProfile.from_df_state(
+                    df,
+                    grid_id,
+                    "humactivity_24hr",
+                    allow_inactive_sentinels=False,
+                ),
+            }
 
         # Construct and return CO2Params instance
+        if allow_inactive and _EMISSIONS_ACTIVE_CONTEXT.get() is None:
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                return cls(
+                    **scalar_params,
+                    **day_profiles,
+                    **hourly_profiles,
+                )
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
         return cls(
             **scalar_params,
             **day_profiles,
@@ -1006,6 +2012,58 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
 
 class AnthropogenicEmissions(DataModelBase):
     model_config = ConfigDict(title="Anthropogenic Emissions")
+
+    _emissions_validation_active: bool = PrivateAttr(default=True)
+    _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
+
+    def _is_emissions_validation_active(self) -> bool:
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is not None:
+            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+            em_code = resolve_emissions_code(physics)
+            return em_code is None or em_code != 0
+        return bool(getattr(self, "_emissions_validation_active", True))
+
+    def _sync_emissions_validation_state(
+        self, *, active: bool, config: Any | None = None
+    ) -> None:
+        if config is not None:
+            object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
+        object.__setattr__(self, "_emissions_validation_active", active)
+        heat = getattr(self, "heat", None)
+        if isinstance(heat, AnthropogenicHeat):
+            heat._sync_emissions_validation_state(active=active, config=config)
+        co2 = getattr(self, "co2", None)
+        if isinstance(co2, CO2Params):
+            co2._sync_emissions_validation_state(active=active, config=config)
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _contextualise_anthropogenic_emissions(
+        cls, data: Any, handler: Any
+    ) -> "AnthropogenicEmissions":
+        """Permit ``co2: null`` when ``emissions == 0`` inside SUEWSConfig."""
+        if isinstance(data, AnthropogenicEmissions):
+            return handler(data)
+        em_ctx = _EMISSIONS_ACTIVE_CONTEXT.get()
+        if em_ctx is False and isinstance(data, Mapping) and "co2" in data and data["co2"] is None:
+            stripped = {k: v for k, v in data.items() if k != "co2"}
+            inst = handler(stripped)
+            object.__setattr__(inst, "co2", None)
+            inst.model_fields_set.add("co2")
+            inst._sync_emissions_validation_state(active=False)
+            return inst
+        inst = handler(data)
+        if em_ctx is not None:
+            inst._sync_emissions_validation_state(active=bool(em_ctx))
+        return inst
+
+    @field_serializer("co2", mode="wrap")
+    def _serialise_co2_block(self, value: Any, handler: Any) -> Any:
+        if value is None:
+            return None
+        return handler(value)
 
     startdls: Optional[FlexibleRefValue(int)] = Field(
         default=None,
@@ -1035,7 +2093,33 @@ class AnthropogenicEmissions(DataModelBase):
     def __setattr__(self, name: str, value: Any) -> None:
         if name in {"startdls", "enddls"}:
             value = _validate_and_bind_doy_assignment(value, name)
-        super().__setattr__(name, value)
+            super().__setattr__(name, value)
+            return
+        if name == "co2" and value is None and not self._is_emissions_validation_active():
+            object.__setattr__(self, "co2", None)
+            self.model_fields_set.add("co2")
+            return
+        em_token = None
+        if name in ("heat", "co2"):
+            em_token = _EMISSIONS_ACTIVE_CONTEXT.set(
+                self._is_emissions_validation_active()
+            )
+        try:
+            super().__setattr__(name, value)
+        finally:
+            if em_token is not None:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(em_token)
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if name in ("heat", "co2"):
+            assigned = getattr(self, name, None)
+            if assigned is not None and hasattr(
+                assigned, "_sync_emissions_validation_state"
+            ):
+                assigned._sync_emissions_validation_state(
+                    active=self._is_emissions_validation_active(),
+                    config=parent_cfg,
+                )
     heat: AnthropogenicHeat = Field(
         description="Anthropogenic heat emission parameters",
         default_factory=AnthropogenicHeat,
@@ -1072,7 +2156,31 @@ class AnthropogenicEmissions(DataModelBase):
             ),
         }
         merge_df_state_cols(cols, self.heat._to_df_state_cols(grid_id))
-        merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
+        if self.co2 is not None:
+            merge_df_state_cols(cols, self.co2._to_df_state_cols(grid_id))
+        else:
+            null_co2: dict[tuple[str, str], object] = {("gridiv", "0"): grid_id}
+            for scalar_col in (
+                "co2pointsource",
+                "ef_umolco2perj",
+                "enef_v_jkm",
+                "frfossilfuel_heat",
+                "frfossilfuel_nonheat",
+                "maxfcmetab",
+                "maxqfmetab",
+                "minfcmetab",
+                "minqfmetab",
+                "trafficunits",
+            ):
+                null_co2[(scalar_col, "0")] = None
+            for day_col in ("fcef_v_kgkm", "trafficrate"):
+                null_co2[(day_col, "(0,)")] = None
+                null_co2[(day_col, "(1,)")] = None
+            for hour_col in ("traffprof_24hr", "humactivity_24hr"):
+                for day_idx in (0, 1):
+                    for hour in range(24):
+                        null_co2[(hour_col, f"({hour}, {day_idx})")] = None
+            merge_df_state_cols(cols, null_co2)
         return cols
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:
@@ -1109,6 +2217,17 @@ class AnthropogenicEmissions(DataModelBase):
             None if _is_zero_doy_sentinel(startdls_val) else RefValue(startdls_val)
         )
         enddls = None if _is_zero_doy_sentinel(enddls_val) else RefValue(enddls_val)
+
+        if _EMISSIONS_ACTIVE_CONTEXT.get() is None and _is_emissions_inactive_in_df_state(
+            df, grid_id
+        ):
+            tok = _EMISSIONS_ACTIVE_CONTEXT.set(False)
+            try:
+                heat = AnthropogenicHeat.from_df_state(df, grid_id)
+                co2 = CO2Params.from_df_state(df, grid_id)
+                return cls(startdls=startdls, enddls=enddls, heat=heat, co2=co2)
+            finally:
+                _EMISSIONS_ACTIVE_CONTEXT.reset(tok)
 
         # Reconstruct heat parameters
         heat = AnthropogenicHeat.from_df_state(df, grid_id)

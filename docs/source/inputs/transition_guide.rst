@@ -11,12 +11,12 @@ Forcing files and saved output have their own upgrade notes in :ref:`units_migra
 
 This guide explains how to use the ``suews convert`` command (formerly ``suews-convert``, which still works as a deprecated alias) to automate the conversion process.
 
-``suews convert`` always produces a single YAML file in the current schema. When the input is a legacy table set, the process involves two main steps:
+``suews convert`` produces a YAML file in the current schema (coordinated soil-moisture conversion also writes a forcing file and a manifest; see :ref:`units_migration_observed_soil`). When the input is a legacy table set, the process involves two main steps:
 
 1.  **Table Version Update (if needed)**: If you are using input files from an older version of SUEWS, the tool first converts them to the latest available table-based format.
 2.  **Conversion to YAML**: The tool then reads the complete set of (updated) table-based inputs and converts them into a single, comprehensive YAML file.
 
-The same command also accepts a df_state snapshot (``*.csv``/``*.pkl``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :doc:`/api/converter`).
+The same command also accepts a df_state snapshot (``*.csv``, ``*.pkl`` or ``*.pickle``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :doc:`/api/converter`).
 
 Prerequisites
 -------------
@@ -37,21 +37,24 @@ Command-Line Options
 
 Required arguments:
 
-*   ``-i, --input FILE``: The input file. For a legacy table set this is the ``RunControl.nml`` file itself (not its directory). The converter reads the ``FileInputPath`` parameter from it to locate the actual table files (e.g., if ``FileInputPath="./Input/"``, it looks for tables in the ``Input/`` directory next to ``RunControl.nml``). A ``*.csv``/``*.pkl`` df_state snapshot or a ``*.yml``/``*.yaml`` configuration is also accepted.
+*   ``-i, --input FILE``: The input file. For a legacy table set this is the ``RunControl.nml`` file itself (not its directory). The converter reads the ``FileInputPath`` parameter from it to locate the actual table files (e.g., if ``FileInputPath="./Input/"``, it looks for tables in the ``Input/`` directory next to ``RunControl.nml``). A ``*.csv``, ``*.pkl`` or ``*.pickle`` df_state snapshot or a ``*.yml``/``*.yaml`` configuration is also accepted.
 *   ``-o, --output FILE``: Path for the output YAML file.
 
 Optional arguments:
 
-*   ``-f, --from VERSION``: The version of your source input (e.g., ``2020a``, ``2024a`` for tables; a SuPy release tag or schema version for YAML). If not specified, the tool will auto-detect the version.
-*   ``-d, --debug-dir PATH``: Directory to save intermediate conversion files for debugging (table and df_state inputs only).
-*   ``--no-profile-validation``: Disable automatic profile validation and creation of missing profiles.
+*   ``-f, --from VERSION``: The version of your source input (e.g., ``2020a``, ``2024a`` for tables; a SuPy release tag or schema version for YAML). If not specified, the tool will auto-detect the version. An unsupported table release is rejected with the list of supported ones.
+*   ``-d, --debug-dir PATH``: Directory to save intermediate table-conversion files for debugging (legacy table inputs only).
+*   ``--no-profile-validation``: Disable automatic profile validation and creation of missing profiles (legacy table inputs only).
 *   ``--format text|json``: Report format; ``json`` emits the standard SUEWS JSON envelope on stdout.
+*   ``--forcing`` and its companion options: convert an older YAML that uses observed soil moisture together with its legacy forcing file (see :ref:`units_migration_observed_soil`).
+
+The generated option reference is in :ref:`api_command_line`; ``suews convert --help`` prints the same list.
 
 Examples
 --------
 
 Example 1: Auto-detect and Convert to Latest YAML
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The simplest way to convert your files to YAML format - let the tool detect the version automatically:
 
@@ -62,6 +65,7 @@ The simplest way to convert your files to YAML format - let the tool detect the 
        -o /path/to/new_config/config.yml
 
 The tool will:
+
 1. Read the given ``RunControl.nml``
 2. Auto-detect the version of your input files
 3. Find table files using the path specified in ``FileInputPath`` (e.g., ``./Input/``)
@@ -83,7 +87,7 @@ If you know your source version and want to explicitly specify it:
 Note: The converter reads ``FileInputPath`` from ``RunControl.nml`` to locate the table files.
 
 Example 3: Converting Older Tables to YAML
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If you have input files from an older SUEWS version (e.g., ``2019b``), you can convert them directly to YAML:
 
@@ -95,6 +99,7 @@ If you have input files from an older SUEWS version (e.g., ``2019b``), you can c
        -o /path/to/updated_configs/site_2019.yml
 
 The tool will:
+
 1. Read the given ``RunControl.nml``
 2. Find table files (typically in ``Input/`` subdirectory as specified by ``FileInputPath``)
 3. Update the tables from ``2019b`` through intermediate versions
@@ -116,10 +121,10 @@ Converting between legacy table versions without creating YAML is not a command-
        toVer="2024a",
    )
 
-``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder and an empty ``FileOutputPath`` folder beside it. Forcing files are not copied, so copy them across yourself. Keep ``FileInputPath`` relative: with an absolute path the converter writes the converted tables and namelists into that same folder, replacing the originals. See :doc:`/api/converter` for the full signature.
+``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder; a relative ``FileOutputPath`` inside ``toDir`` is created as an empty folder. Forcing files are not copied, so copy them across yourself. A ``FileInputPath`` that is absolute or resolves outside ``toDir`` is rewritten to a folder inside ``toDir`` so the source tables are not overwritten (see `Path Resolution and File Location`_). See :doc:`/api/converter` for the full signature.
 
 Example 5: Debugging Conversion Issues
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 If you encounter issues during conversion, use the debug directory option to inspect intermediate files:
 
@@ -143,28 +148,28 @@ The converter can automatically detect the version of your input files by analys
 - Parameters present in ``RunControl.nml``
 - Presence of optional files like ``SUEWS_SPARTACUS.nml``
 
-If auto-detection fails, you'll be prompted to specify the source version explicitly using the ``-f`` option.
+If auto-detection fails, the command stops with ``Could not detect version. Use -f to specify.``; specify the source version explicitly using the ``-f`` option.
 
 Path Resolution and File Location
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The converter handles various directory structures by reading the ``FileInputPath`` parameter from your ``RunControl.nml`` file:
 
 - **Configured paths**: The converter respects custom paths specified in ``RunControl.nml`` when reading source tables
 - **Absolute and parent-relative paths**: Used as specified when reading source tables (e.g., ``/home/user/data/inputs/`` or ``../shared/Input/``). When :func:`~supy.util.converter.convert_table` writes converted tables to ``toDir``, any ``FileInputPath`` that is absolute or resolves outside ``toDir`` (such as a ``../`` path or an escaping symlink) is rewritten in the output ``RunControl.nml`` to a relative folder inside ``toDir`` (e.g., ``./Input/``) so source files are not overwritten. Passing a ``toDir`` (different from ``fromDir``) that resolves to the source input directory raises a ``ValueError`` before any files are written. ``FileOutputPath`` is left unchanged, and an external ``FileOutputPath`` directory is not created (only a relative ``FileOutputPath`` resolving inside ``toDir`` is created). Forcing files are not copied by ``convert_table``; ``suews convert`` still locates forcing files using the original ``RunControl.nml`` ``FileInputPath``
 - **Relative paths**: Resolved relative to the directory containing ``RunControl.nml`` (e.g., ``./Input/`` becomes ``<run_dir>/Input/``) and preserved when inside ``toDir`` (unless it would overwrite the source input directory or escape ``toDir`` via a symlink)
-- **Automatic fallback**: If files aren't found at the configured path, the converter automatically checks:
-  
+- **Search order**: When looking for a table during version detection, the converter checks, in order:
+
   1. The directory containing ``RunControl.nml``
   2. The path specified in ``FileInputPath``
   3. The ``Input/`` subdirectory
-  
+
 This ensures compatibility with various SUEWS installation structures while respecting user configurations.
 
 .. _migrate_bulk_wuh:
 
 Migrating legacy bulk ``Wuh`` volumes
---------------------------------------
+-------------------------------------
 
 Bulk ``Wuh`` is now a site-mean external water-use depth in mm accumulated
 over each forcing interval. This is a breaking unit change from historical
@@ -210,26 +215,234 @@ YAML Schema Migrations
 ----------------------
 
 Once your configuration is in YAML, subsequent SUEWS releases may bump
-the YAML *schema* — the structure of the file itself. Each bump is
+the YAML *schema* -- the structure of the file itself. Each bump is
 backed by a registered migration handler, so ``suews convert`` (for
 combined legacy+schema upgrades) and ``suews schema migrate`` (for
 schema-only upgrades) will move old YAMLs onto the current shape
 without losing data. Every drop is logged with a human-readable
 reason so you can reconstruct intent if needed.
 
-By default, ``suews schema migrate`` upgrades to the current schema.
-Among CalVer schemas, explicit ``--target-version`` values are supported
-only for ``2026.4`` (from ``2025.12`` or ``2026.1``), ``2026.6.dev8``
-and later (from any older schema), and the current schema. Earlier
-historical labels such as ``2026.1``, ``2026.5`` and ``2026.6.dev1`` to
-``2026.6.dev7`` have no migration route from older schemas, and
-configurations cannot be migrated to an older schema. If you need a
-configuration for an older release without a migration route, use that
-release's documentation and sample configuration.
+To upgrade an older YAML configuration to the current installed schema, run:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+Omit ``--target-version`` so the migrator targets the current installed schema
+(writing ``site.migrated.yml`` beside the original without modifying it; pass
+``--dry-run`` first to preview changes). Among CalVer schemas, explicit
+``--target-version`` values are supported only for ``2026.4`` (from
+``2025.12`` or ``2026.1``), ``2026.6.dev8`` and later (from any older schema),
+and the current schema. Pinning ``--target-version`` to an older schema emits a
+warning and writes a historical schema file that may fail current validation or
+engine load; use it only when you deliberately need an archived schema shape.
+Earlier historical labels such as ``2026.1``, ``2026.5`` and ``2026.6.dev1`` to
+``2026.6.dev7`` have no migration route from older schemas, and configurations
+cannot be migrated to an older schema. If you need a configuration for an older
+release without a migration route, use that release's documentation and sample
+configuration.
+
+.. note::
+
+   Several sections below check a migrated file with ``suews validate -p C
+   --dry-run``. The ``-p``/``--pipeline`` phase selector still works but prints
+   a ``DEPRECATED:`` notice on stderr and will be removed in the next formal
+   release; the unified validator is described in :ref:`validation`.
 
 The sections below summarise what users see change between schemas.
 The authoritative lineage (including release-tag to schema mapping)
 lives in :ref:`schema_version_history`.
+
+.. _schema_dev24_day_night_profile_scale:
+
+Upgrading to Schema 2026.6.dev24
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev24`` aligns the population (``anthropogenic_emissions.heat.popprof_24hr``)
+and human-activity (``anthropogenic_emissions.co2.profile_human_activity_24hr``)
+24-hour profiles with the kernel's fixed ``[1.0, 2.0]`` night-to-day transition
+scale (``1.0`` = night, ``2.0`` = day, values in between = transition; read raw
+without normalisation):
+
+- **Strict bounds**: both the Pydantic data model and the native
+  Rust bridge now reject finite values below ``1.0`` or above ``2.0`` in
+  ``popprof_24hr`` and ``profile_human_activity_24hr`` (values below ``1.0``
+  previously produced negative daytime weights ``(x - 1)`` and could drive
+  metabolic fluxes negative).
+- **Updated default when omitted**: omitting either profile now defaults to
+  uniform ``1.0`` (night level) rather than the generic ``1/24`` hourly
+  default.
+- **Shipped configurations updated**: the shipped sample and benchmark
+  configurations replace the off-scale London QF profile (legacy ``661``/``662``)
+  with the canonical ``[1.0, 2.0]`` legacy population (``801``/``802``) and UK
+  human-activity (``55663``/``55664``) profiles.
+
+``suews schema migrate`` leaves valid ``[1.0, 2.0]`` profiles untouched,
+upgrades legacy uniform ``1/24`` defaults to uniform ``1.0``, replaces the
+known shipped ``661``/``662`` profiles with ``801``/``802`` and
+``55663``/``55664`` with explicit log notices, and raises ``YamlUpgradeError``
+for custom out-of-range profiles so they can be rescaled explicitly:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev23_lai_daily_increment:
+
+Upgrading to Schema 2026.6.dev23
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev23`` updates modelled leaf area index (LAI) phenology to use daily
+growing/senescence degree-day increments within fixed growth and senescence
+seasons (reset before accumulation on DOY 15 and DOY 196 in the northern
+hemisphere, swapped in the southern hemisphere), gating leaf-out and leaf-off
+onset on ``gdd_base`` and ``sdd_base``:
+
+- **Retune** ``lai_power`` **and onset thresholds**: coefficients calibrated for
+  the legacy cumulative GDD/SDD formulation (for example
+  ``growth_gdd: 0.001``) will under-drive seasonal canopy growth under the
+  daily-increment equations. Set ``gdd_base`` (positive, K d), ``sdd_base``
+  (negative, K d), ``base_temperature``, ``base_temperature_senescence``, and
+  ``lai_power`` for the daily-increment formulation (the shipped sample uses
+  ``base_temperature: 6.5``, ``base_temperature_senescence: 22.0``,
+  ``gdd_base: 120.0``, ``sdd_base: -240.0``, and
+  ``lai_power: (-0.02, 0.04, -1.0, 0.02)`` while keeping per-surface
+  ``lai_min`` / ``lai_max`` envelopes).
+- **Review the initial** ``sdd_id``: legacy configurations starting on 1 January
+  with ``sdd_id: -450.0`` begin below ``sdd_base`` and will trigger immediate
+  early-January senescence before the DOY 15 winter reset unless reset to
+  ``0.0`` (matching the updated sample configuration).
+- **Ignored legacy compatibility fields**: ``gdd_full``, ``sdd_full``, and
+  ``lai_type`` remain accepted for compatibility prior to removal, but are
+  ignored by the model kernel. Validation still requires ``gdd_full`` and
+  ``sdd_full`` for active vegetation when LAI is modelled.
+
+``suews schema migrate`` preserves existing user values unchanged and logs an
+advisory for sites using modelled LAI:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev22_building_layer_split:
+
+Upgrading to Schema 2026.6.dev22
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev22`` removes the two facet-specific SPARTACUS optical properties
+from the shared ``BuildingLayer`` schema so each lives only on its owning
+facet model, and aligns their Pydantic defaults with the Rust bridge, sample
+configuration, and legacy tables:
+
+- ``roof_albedo_dir_mult_fact`` is declared exclusively on ``RoofLayer``
+  (``sites[*].properties.vertical_layers.roofs[*]``, default ``1.0``).
+- ``wall_specular_frac`` is declared exclusively on ``WallLayer``
+  (``sites[*].properties.vertical_layers.walls[*]``, default ``0.0``).
+
+Both owning fields are non-optional numeric values: explicit ``null`` or
+``{value: null}`` raises Pydantic ``ValidationError`` on direct configuration
+loading and ``YamlUpgradeError`` during migration to ``2026.6.dev22``. Legacy
+YAML files carrying the ignored cross-facet keys
+(``roofs[*].wall_specular_frac`` or ``walls[*].roof_albedo_dir_mult_fact``)
+still load with a ``DeprecationWarning`` while stripping the dead cross-facet
+keys, and ``suews schema migrate`` drops them cleanly with an explicit log
+entry:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev21_land_cover_sum_and_dst:
+
+Upgrading to Schema 2026.6.dev21
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev21`` unifies three validation contracts across the configuration
+pipeline and runtime engine handoff:
+
+- **Land-cover surface fraction sum policy**: Phase B, Phase C (including
+  ``suews validate -p C --dry-run``), ``SUEWSConfig.validate_for_engine()``,
+  and ``SUEWSSimulation.run()`` now share one three-band sum kernel.
+  Per-site ``sfr`` sums within ``1e-6`` of ``1.0`` pass, drift between
+  ``1e-6`` and ``1e-4`` is reported as a warning and can be auto-normalised on
+  the dominant surface via ``suews validate --science-fixes apply``, and
+  deviations exceeding ``1e-4`` (or all-zero/non-finite/out-of-range
+  fractions) are rejected. Raw ``SUEWSConfig`` loading continues to accept
+  off-sum configurations so callers can inspect or repair them before engine
+  handoff.
+- **Blocking half-specified daylight saving**: setting only one of
+  ``anthropogenic_emissions.startdls`` or ``enddls`` is now a blocking Phase B
+  error under ``--science-fixes suggest`` and ``--science-fixes off``. Under
+  ``--science-fixes apply``, SUEWS fills only the missing bound when daylight
+  saving applies to the site coordinates while preserving the supplied bound;
+  sites without daylight saving remain a blocking error until the lone bound
+  is removed.
+- **Centralised required physics list**: all validation phases derive the
+  required top-level and STEBBS physics switches from a single definition in
+  ``supy.data_model.core.model``.
+
+Existing YAML files remain structurally loadable. Upgrading through
+``2026.6.dev21`` preserves surface fractions and daylight-saving values
+unchanged and logs an advisory for any site with off-sum land-cover fractions
+or a half-specified daylight-saving window:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev20_ten_minute_profile_keys:
+
+Upgrading to Schema 2026.6.dev20
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev20`` aligns Python ``TenMinuteProfile`` (including
+``HeatingSetpointProfile`` and ``CoolingSetpointProfile``) and Rust
+``apply_day_profile_overrides`` step-key validation across the five 10-minute
+STEBBS profiles (``building_archetype.profile_metabolism``,
+``building_archetype.profile_setpoint_temperature_heating_air``,
+``building_archetype.profile_setpoint_temperature_cooling_air``,
+``stebbs.profile_flow_hot_water``, and ``stebbs.profile_appliance``).
+Previously, Python coerced arbitrary keys via ``str(k)`` (accepting malformed
+keys such as ``"+1"``, ``"0"``, ``"145"``, ``True``, or ``1.0`` and silently
+overwriting canonical collisions such as ``"1"`` and ``"01"``), whereas Rust
+rejected YAML integer keys ``1..144`` while also accepting ``"+1"`` and
+silently overwriting duplicate slots.
+
+Both layers now accept canonical strings ``"1"``..``"144"``, zero-padded
+ASCII-digit strings (such as ``"01"`` or ``"0144"``), and plain integers
+``1``..``144``, normalising them to canonical ``"1"``..``"144"`` strings while
+strictly rejecting malformed keys and canonical collisions. Upgrading through
+``2026.6.dev20`` rewrites valid non-canonical 10-minute profile keys to
+canonical strings and reports any malformed or colliding keys explicitly:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
+.. _schema_dev19_irrigation_weekdays:
+
+Upgrading to Schema 2026.6.dev19
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev19`` aligns ``WeeklyProfile`` irrigation fields
+(``sites[].properties.irrigation.daywat`` and ``daywatper``) with the
+Sunday-first calendar convention used by legacy ``SUEWS_Irrigation.txt``
+tables, ``df_state`` arrays (``0=sunday`` .. ``6=saturday``), and the Fortran
+kernel. Earlier versions mapped ``monday`` to slot ``0`` and ``sunday``
+to slot ``6``, shifting asymmetric weekday irrigation schedules by one day on
+``df_state`` round-trips and legacy table conversions.
+
+Existing YAML files remain structurally valid. Upgrading through
+``2026.6.dev19`` does not rotate or alter weekday keys automatically, because a
+YAML edited by hand may already carry the intended weekday names. Instead,
+migration logs an advisory whenever a site defines an asymmetric ``daywat`` or
+``daywatper`` schedule so users who converted from legacy
+``SUEWS_Irrigation.txt`` tables under an earlier schema can verify that each
+weekday holds the intended value:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
 
 .. _schema_dev18_ehc_implicit:
 
@@ -248,12 +461,12 @@ with backward Euler conduction. Four companion optional controls are added under
 Existing method-5 YAML files that omit ``ehc_surface_coupling`` remain valid
 and now run with implicit coupling. To retain the legacy explicit coupling and
 boundary treatment, set ``model.physics.ehc_surface_coupling: explicit`` (other
-storage heat methods ignore these fields). To migrate an older configuration
-explicitly:
+storage heat methods ignore these fields). To migrate an older configuration to
+the current installed schema:
 
 .. code-block:: bash
 
-   suews schema migrate site.yml --target-version 2026.6.dev18
+   suews schema migrate site.yml
 
 See :doc:`../outputs/ehc` for boundary conditions, envelope initialisation, and
 the seven diagnostics appended in output contract ``2.1.0``.
@@ -270,7 +483,7 @@ require whole integers between ``1`` and ``366``, or ``null`` / omission when
 disabled. Earlier versions declared float fields and could silently truncate
 fractional values or turn invalid native inputs into zero.
 
-Migrating to ``2026.6.dev17`` normalises exact whole-number floats such as
+Migrating through ``2026.6.dev17`` normalises exact whole-number floats such as
 ``86.0`` to ``86`` (preserving reference metadata) and leaves ``null``, empty
 mappings (``{}``), and reference-only mappings (``{ref: ...}``) as disabled
 windows. Fractional values (such as ``20.5``), explicit ``0``, booleans,
@@ -280,8 +493,8 @@ explicitly:
 
 .. code-block:: console
 
-   suews schema migrate site.yml --target-version 2026.6.dev17 --dry-run
-   suews schema migrate site.yml --target-version 2026.6.dev17
+   suews schema migrate site.yml --dry-run
+   suews schema migrate site.yml
 
 .. _schema_dev16_vegetation_senescence:
 
@@ -307,8 +520,8 @@ Keep a copy of the old input and check the migration before saving it:
 
 .. code-block:: console
 
-   suews schema migrate site.yml --target-version 2026.6.dev16 --dry-run
-   suews schema migrate site.yml --target-version 2026.6.dev16
+   suews schema migrate site.yml --dry-run
+   suews schema migrate site.yml
 
 The second command writes ``site.migrated.yml`` beside the original. An
 invalid value stops both commands. Correct the named field in a working
@@ -404,7 +617,7 @@ malformed values remain subject to load-time validation.
 .. _schema_dev12_water_routing:
 
 Runoff from paved and building surfaces in schema 2026.6.dev12
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Check the ``waterdist`` blocks under ``sites[*].properties.land_cover.paved``
 and ``sites[*].properties.land_cover.bldgs`` if you use runoff from earlier
@@ -582,7 +795,7 @@ with ``store_cap`` set to the former ``store_max`` value.
 .. _schema_dev9_soil_migration:
 
 Upgrading to Schema 2026.6.dev9
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``soil_moisture_deficit`` becomes ``soil_moisture`` with ``modelled`` (0)
 and ``observed`` (1); method 2 is no longer a current-schema option.
@@ -592,9 +805,10 @@ For modelled configurations, run:
 
    suews convert -i old.yml -o new.yml --from 2026.6.dev8
 
-Alternatively use ``suews-schema migrate`` with target version
-``2026.6.dev9``. Inactive legacy observation blocks are removed with a logged
-reason. Current observation blocks are preserved. A second upgrade is a no-op.
+Alternatively run ``suews schema migrate old.yml`` to upgrade through
+``2026.6.dev9`` to the current installed schema. Inactive legacy observation
+blocks are removed with a logged reason. Current observation blocks are
+preserved. A second upgrade is a no-op.
 
 Active legacy observations (method 1 or 2) are converted together with their
 ``xsmd`` forcing, by the same command with ``--forcing``:
@@ -628,7 +842,7 @@ micrometre. Modelled runs require no observation metadata or field capacity.
 .. _schema_dev8_snowalb_null:
 
 Upgrading to Schema 2026.6.dev8
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev8`` no longer accepts a null initial snow albedo. A
 configuration with
@@ -662,7 +876,7 @@ Non-null values and reference metadata are retained.
 .. _schema_dev7_co2_point_source:
 
 Upgrading to Schema 2026.6.dev7
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev7`` requires the CO2 point source whenever the emissions
 method adds it to the CO2 flux: a biogenic CO2 method, ``11``-``16``,
@@ -690,7 +904,7 @@ configuration produces the same output. Upgrade with ``suews convert``.
 .. _schema_dev6_provisional_output:
 
 Upgrading to Schema 2026.6.dev6
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev6`` adds ``include_provisional`` under
 ``model.control.output``. Output groups whose variables may still change
@@ -722,7 +936,7 @@ Default output groups and non-streaming Parquet output are unchanged.
 .. _schema_dev5_shortwave_migration:
 
 Upgrading to Schema 2026.6.dev5
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev5`` renames the shortwave splitting selector to ``perez``.
 The previous text selector is no longer accepted when loading a configuration.
@@ -745,7 +959,7 @@ The new ``reindl`` option (numeric ``4``) is opt-in and needs no additional
 inputs. See :ref:`shortwave_partition` for both splitting methods.
 
 Upgrading to Schema 2026.6.dev4
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev4`` adds optional shading and space-heating controls under
 ``sites[*].properties.stebbs``:
@@ -793,7 +1007,7 @@ Upgrade a ``2026.6.dev3`` YAML with:
    suews schema migrate your_config.yml
 
 Upgrading to Schema 2026.6.dev3
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev3`` completes the naming-convention sweep for the
 ``sites[*].properties.anthropogenic_emissions.co2`` section. The migration
@@ -842,7 +1056,7 @@ Upgrade a ``2026.6.dev2`` YAML with:
    suews schema migrate your_config.yml
 
 Upgrading to Schema 2026.6.dev2
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev2`` adds the opt-in
 ``model.physics.storage_heat: dyohm_building`` selector
@@ -860,7 +1074,7 @@ the current schema and stamps ``schema_version`` with that version:
    suews schema migrate your_config.yml
 
 Upgrading to Schema 2026.6.dev1
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.6.dev1`` is a development schema for the
 SPARTACUS direct/diffuse benchmark work. It extends the ``2026.5``
@@ -903,7 +1117,7 @@ current schema and stamps ``schema_version`` with that version:
    suews schema migrate your_config.yml
 
 Upgrading to Schema 2026.5
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Schema ``2026.5`` is the YAML schema shipped with release ``2026.6.5``.
 It collapsed the ``2026.5.dev1`` .. ``2026.5.dev14`` development cycle
@@ -913,40 +1127,40 @@ delta in order, and current migrations from ``2026.4`` apply that union
 on the way to later schemas. Upgrading from ``2026.4`` (shipped with
 2026.4.3) brings the following user-visible changes:
 
-- **Fused field names to snake_case** (#1256, Category 1): for example
+- **Fused field names to snake_case**: for example
   ``netradiationmethod`` -> ``net_radiation_method``, ``soildepth`` ->
   ``soil_depth``, ``baset`` -> ``base_temperature``, ``crwmax`` ->
   ``water_holding_capacity_max``, and 55 more across the model-physics,
   surface, LAI, vegetation and snow blocks.
-- **ModelPhysics selector renames** (#1321): the ``_method`` /
+- **ModelPhysics selector renames**: the ``_method`` /
   ``_model`` suffixes are dropped and domain abbreviations expanded,
   giving ``net_radiation``, ``storage_heat``, ``emissions``,
   ``stability``, ``water_use``, ``roughness_sublayer``,
   ``frontal_area_index`` and ``surface_conductance``.
-- **STEBBS YAML fully snake_case** (#1334, #1337, #1327): the
+- **STEBBS YAML fully snake_case**: the
   PascalCase exception is retired (124 renames across
   ``building_archetype``, ``stebbs`` and ``snow``), and the hot-water
   subsystem is unified under ``hot_water_*`` (the opaque ``dhw_*``
   prefix is dropped). For example ``WallThickness`` ->
   ``wall_thickness``, ``DHWWaterVolume`` -> ``hot_water_volume``.
-- **Naming-convention reorder** (#1392, #1394, #1452): field names are
+- **Naming-convention reorder**: field names are
   reordered quantity-first
   (``wall_external_thickness`` -> ``thickness_wall_outer``), the
   ``archetype_*`` namespace prefix is applied to whole-archetype fields
   (``building_name`` -> ``archetype_name``), and ``building_type`` is
   dropped.
-- **``model.control`` restructure** (#1372, #1420):
+- **Control block restructure** (``model.control``):
   ``model.control.forcing_file`` -> ``model.control.forcing.file`` and
   ``model.control.output_file`` -> ``model.control.output`` (inner
   ``path`` -> ``dir``; the legacy ``output_file: "name.txt"`` string
   form is removed). Per-land-cover ``lai_<surface>`` /
   ``wuh_<surface>`` forcing columns are now accepted.
-- **STEBBS physics nested** (#1456): the flat ``model.physics`` STEBBS
+- **STEBBS physics nested**: the flat ``model.physics`` STEBBS
   switches fold under ``model.physics.stebbs`` (``stebbs.enabled`` +
   ``stebbs.parameters``; ``capacitance``, ``setpoint``,
   ``same_albedo_*`` and ``same_emissivity_*`` move at their leaf
   names).
-- **``frontal_area_index`` selector** (#1495): reduced to ``observed``
+- **Frontal area index selector** (``frontal_area_index``): reduced to ``observed``
   / ``modelled``; the ``provided``, ``use_provided`` and
   ``simple_scheme`` aliases are retired.
 
@@ -977,48 +1191,57 @@ Upgrading to Schema 2026.4 (SUEWS 2026.4.3)
 Upgrading from ``2026.1`` (shipped with 2026.1.28) or earlier applies
 the following deltas:
 
-- ``DeepSoilTemperature`` → ``AnnualMeanAirTemperature``
-  (rename; user-supplied value preserved, #1240).
+- ``DeepSoilTemperature`` -> ``AnnualMeanAirTemperature``
+  (rename; user-supplied value preserved).
 - ``MinimumVolumeOfDHWinUse`` and ``MaximumVolumeOfDHWinUse`` dropped;
-  DHW volume is no longer bounded in the config (#1242). Any values
+  DHW volume is no longer bounded in the config. Any values
   present in your YAML are discarded with a logged reason.
 - STEBBS setpoint fields split: the scalar
   ``HeatingSetpointTemperature`` and ``CoolingSetpointTemperature``
   continue to work, but are now gated on
   ``model.physics.setpointmethod``. When the profile branch is
   selected, use the new ``HeatingSetpointTemperatureProfile`` and
-  ``CoolingSetpointTemperatureProfile`` siblings (#1261).
+  ``CoolingSetpointTemperatureProfile`` siblings.
 - New daylight-control and lighting/metabolism fields are available
-  as optional additions — they default to sensible values if absent.
+  as optional additions -- they default to sensible values if absent.
 
-Run:
+To apply these changes and continue through to the current installed schema,
+omit ``--target-version``:
+
+.. code-block:: bash
+
+   suews schema migrate your_config.yml
+
+To stop at the historical ``2026.4`` schema (for example, to target SUEWS
+2026.4.3 from a ``2025.12`` or ``2026.1`` file), pass ``--target-version``
+explicitly:
 
 .. code-block:: bash
 
    suews schema migrate your_config.yml --target-version 2026.4
 
-The migrator accepts ``2025.12`` or ``2026.1`` and walks the chain to
-the ``2026.4`` schema. To upgrade further to the current schema, omit
-``--target-version`` (see :ref:`yaml_schema_migrations` for supported
-explicit targets).
+Pinning an older ``--target-version`` emits a warning and writes a historical
+schema file that may fail validation or engine load on newer SUEWS
+installations (see :ref:`yaml_schema_migrations` for supported explicit
+targets).
 
 Upgrading to Schema 2026.1 (SUEWS 2026.1.28)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Landed with the STEBBS clean-up (#879). If you are moving from the
+Landed with the STEBBS clean-up. If you are moving from the
 ``2025.12`` shape (2025.10.15 or 2025.11.20):
 
-- Building archetype wall/roof fields: ``Wallx1`` →
-  ``WallOuterCapFrac`` and ``Roofx1`` → ``RoofOuterCapFrac``.
-- Initial temperature fields renamed: ``IndoorAirStartTemperature`` →
-  ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` →
+- Building archetype wall/roof fields: ``Wallx1`` ->
+  ``WallOuterCapFrac`` and ``Roofx1`` -> ``RoofOuterCapFrac``.
+- Initial temperature fields renamed: ``IndoorAirStartTemperature`` ->
+  ``InitialIndoorTemperature``; ``OutdoorAirStartTemperature`` ->
   ``InitialOutdoorTemperature``.
-- ``DHWVesselEmissivity`` removed — the vessel emissivity is now
+- ``DHWVesselEmissivity`` removed -- the vessel emissivity is now
   derived internally rather than carried in the config.
 - Runtime-state view-factor and temperature slots removed from user
-  YAML (they were never user-tunable; #879 finally cleaned them up).
+  YAML (they were never user-tunable).
 - STEBBS hourly profiles added for setpoints, appliance, occupants and
-  hot water (#1038). Existing configs that omit them continue to
+  hot water. Existing configs that omit them continue to
   work; the profiles default to previous scalar behaviour.
 
 To apply these changes together with the later schema updates in one
@@ -1034,7 +1257,7 @@ route to ``2026.1`` and cannot migrate configurations to an older schema
 (see :ref:`yaml_schema_migrations` for supported explicit targets).
 
 Preserving Your Values Through Renames
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The rename handlers preserve the user's value. When both the old and
 the new key happen to be present in the same YAML (for example if
@@ -1053,25 +1276,25 @@ Troubleshooting
 
 **Common Issues and Solutions:**
 
-1. **"Could not auto-detect version"**
-   
+1. **Could not detect version. Use -f to specify.**
+
    - Ensure you pass the ``RunControl.nml`` file with ``-i`` and that the tables it points to exist
    - Check that your SUEWS table files are present
    - Specify the source version explicitly with ``-f``
 
-2. **"Missing required files"**
-   
+2. **Table files are not found**
+
    - Verify that all required SUEWS table files are present
    - Check the ``FileInputPath`` setting in ``RunControl.nml``
    - Ensure files are in the expected directory structure
 
-3. **"Profile validation errors"**
-   
+3. **Profile errors**
+
    - The converter automatically creates missing profiles
    - Use ``--no-profile-validation`` to skip this step if needed
    - Check that profile IDs in tables match those in ``SUEWS_Profiles.txt``
 
-4. **"Conversion chain failed"**
+4. **A step in the conversion chain fails**
 
    - Use ``-d debug_dir`` to save intermediate files
    - Check the debug directory to identify which conversion step failed
@@ -1083,12 +1306,12 @@ Nested Physics Sub-Options
 Three ``model.physics`` fields accept a family-tagged nested form
 alongside the existing flat ``{value: N}`` shape:
 
-- ``net_radiation`` — families ``forcing``, ``narp``, ``spartacus``.
-- ``storage_heat`` — families ``observed``, ``ohm``, ``anohm``,
+- ``net_radiation`` -- families ``forcing``, ``narp``, ``spartacus``.
+- ``storage_heat`` -- families ``observed``, ``ohm``, ``anohm``,
   ``estm``, ``ehc``, ``dyohm``, ``stebbs``, ``dyohm_building``. The
   ``estm`` tag is kept so old files still parse; its option 4 is rejected
   at validation.
-- ``emissions`` — families ``observed``, ``simple``,
+- ``emissions`` -- families ``observed``, ``simple``,
   ``biogenic_rectangular``, ``biogenic_bellucco_local``,
   ``biogenic_bellucco_general``, ``biogenic_conductance``.
 
@@ -1102,7 +1325,7 @@ Family-tagged form:
          spartacus:
            value: 1001
 
-Equivalent flat form — the canonical internal representation, and
+Equivalent flat form -- the canonical internal representation, and
 what ``SUEWSConfig.to_yaml`` emits:
 
 .. code-block:: yaml
@@ -1117,7 +1340,7 @@ not belong to the declared family raises a ``ValidationError``
 pointing at the correct family. For example, ``{narp: {value:
 1001}}`` is rejected because ``1001`` is a ``spartacus`` code.
 
-Accept-only widening — no schema version bump. Every previously
+Accept-only widening -- no schema version bump. Every previously
 valid YAML continues to validate and round-trips byte-identically.
 Writing in the nested form is optional and serves as in-file
 documentation of intent; YAMLs that round-trip through
@@ -1222,7 +1445,7 @@ surface runoff and 2% to grass:
 
 YAML validation enforces three rules:
 
-1. **Active vs. inactive surfaces (``sfr > 0`` vs. ``sfr == 0``):** All seven
+1. **Active vs. inactive surfaces** (``sfr > 0`` vs. ``sfr == 0``): All seven
    applicable destinations (finite fractions in ``[0, 1]`` summing to ``1.0``)
    are required only when the surface is active (``sfr > 0``) and a
    ``waterdist`` block is supplied. Omitting the entire ``waterdist`` block
@@ -1283,11 +1506,11 @@ continuation is intended. A configuration or a legacy DFState alone cannot
 restore the complete state and elapsed clock. Zero DFState placeholders remain
 supported for legacy fresh-run adapters; nonzero memory entries are rejected.
 
-To write an upgraded configuration explicitly:
+To write an upgraded configuration to the current installed schema:
 
 .. code-block:: bash
 
-   suews schema migrate site.yml --target-version 2026.6.dev13
+   suews schema migrate site.yml
 
 Unsigned YAML is treated as current input by the Python loader. For an older
 unsigned file, use ``suews convert --from <known-source-version> -i old.yml
@@ -1324,11 +1547,11 @@ a complete checkpoint if continuation is intended. Legacy ``DFState`` adapters
 retain zero/cold-start placeholders and reject non-placeholder continuation
 values.
 
-To write an upgraded configuration explicitly:
+To write an upgraded configuration to the current installed schema:
 
 .. code-block:: bash
 
-   suews schema migrate site.yml --target-version 2026.6.dev14
+   suews schema migrate site.yml
 
 Unsigned YAML is treated as current input by the Python loader. For an older
 unsigned file, run ``suews convert --from <known-source-version> -i old.yml
@@ -1337,3 +1560,11 @@ expects resolved current input and rejects these fields regardless of any
 version label.
 
 Numerical initialisation and the checkpoint payload format are unchanged.
+
+
+.. _validator_optional_null_omission:
+
+Omitted Optional Fields in Validator-Updated YAML
+-------------------------------------------------
+
+When ``suews validate`` writes an updated YAML configuration (such as ``updated_<name>.yml`` or ``updatedA_<name>.yml``), omitted optional parameters are now left omitted instead of being padded with speculative ``null`` placeholders. Omitted optional parameters continue to be listed in the validation report under ``REVIEW ADVISED``, and missing critical ``model.physics`` selectors still receive explicit ``{value: null}`` placeholders so required fixes remain visible in the updated file. Existing configurations that already carry explicit ``null`` values keep them unchanged, and downstream tools or scripts that previously expected validator output to insert ``null`` keys for every unused optional field should rely on the validation report or schema defaults instead.

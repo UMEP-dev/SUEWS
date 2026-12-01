@@ -3,15 +3,31 @@
 from collections.abc import Iterator
 import copy
 from functools import lru_cache
+import gzip
+import importlib.abc
+import importlib.metadata
 from importlib.resources import as_file
+import importlib.util
 from inspect import signature
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import stat
 import subprocess
 import sys
+import sysconfig
+from typing import NoReturn
+import urllib.parse
+import urllib.request
 import warnings
+
+from click.testing import CliRunner
+import pandas as pd
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[1]
 
 # Make the standalone suews_mcp package importable when it is not pip-installed
 # (e.g. wheel CI installs only the supy wheel). Done at the root conftest rather
@@ -19,16 +35,308 @@ import warnings
 # every conftest.py the bare module name `conftest`, and a per-subdirectory
 # conftest.py shadows this one — breaking `from conftest import TIMESTEPS_PER_DAY`
 # in test/physics and test/umep during collection (gh#1384 follow-up).
-_MCP_SRC = Path(__file__).resolve().parents[1] / "mcp" / "src"
+_MCP_SRC = _REPO_ROOT / "mcp" / "src"
 if _MCP_SRC.is_dir() and str(_MCP_SRC) not in sys.path:
     sys.path.insert(0, str(_MCP_SRC))
 
-from click.testing import CliRunner
-import pandas as pd
-import pytest
 
-import supy
-from supy._env import trv_supy_module
+def _load_source_lane_bootstrap():
+    """Load or reuse ``scripts/suews/source_lane_bootstrap.py`` beside ``test/``."""
+    bootstrap_script = (
+        _REPO_ROOT / "scripts" / "suews" / "source_lane_bootstrap.py"
+    ).resolve()
+    if not bootstrap_script.is_file():
+        return None
+    existing = sys.modules.get("_suews_source_lane_bootstrap")
+    existing_file = (
+        getattr(existing, "__file__", None) if existing is not None else None
+    )
+    if existing_file:
+        try:
+            if Path(existing_file).resolve() == bootstrap_script:
+                return existing
+        except OSError:
+            pass
+    spec = importlib.util.spec_from_file_location(
+        "_suews_source_lane_bootstrap", bootstrap_script
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(
+            f"Unable to load source-lane bootstrap module from {bootstrap_script}"
+        )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+_SOURCE_LANE_BOOTSTRAP = _load_source_lane_bootstrap()
+_OWNED_SOURCE_LANE_CONFIGS: set[object] = set()
+
+if _SOURCE_LANE_BOOTSTRAP is not None:
+    SOURCE_LANE_ENV_VAR = _SOURCE_LANE_BOOTSTRAP.SOURCE_LANE_ENV_VAR
+    FORBIDDEN_SOURCE_LANE_AXES = _SOURCE_LANE_BOOTSTRAP.FORBIDDEN_SOURCE_LANE_AXES
+    SourceLaneViolationError = _SOURCE_LANE_BOOTSTRAP.SourceLaneViolationError
+    is_source_lane_only = _SOURCE_LANE_BOOTSTRAP.is_source_lane_only
+    require_compiled_runtime = _SOURCE_LANE_BOOTSTRAP.require_compiled_runtime
+    resolve_suews_cli_command = _SOURCE_LANE_BOOTSTRAP.resolve_suews_cli_command
+    _check_selected_items_for_source_lane = (
+        _SOURCE_LANE_BOOTSTRAP.check_selected_items_for_source_lane
+    )
+else:
+    # Standalone fallback used only when `test/conftest.py` is copied into an
+    # isolated synthetic tmp_path repo without `scripts/suews/`.
+    SOURCE_LANE_ENV_VAR = "SUEWS_SOURCE_LANE_ONLY"
+    FORBIDDEN_SOURCE_LANE_AXES: frozenset[str] = frozenset({"native", "physics"})
+    _FALLBACK_BLOCKED_MODULES: frozenset[str] = frozenset({
+        "suews_bridge",
+        "supy.suews_bridge",
+        "_suews_bridge",
+        "supy._suews_bridge",
+        "_supy_driver",
+        "supy._supy_driver",
+        "_suews_driver",
+        "supy._suews_driver",
+        "supy_driver",
+        "supy.supy_driver",
+    })
+
+    class SourceLaneViolationError(RuntimeError):
+        """Raised when a source-only lane attempts to load or run compiled code."""
+
+    def is_source_lane_only(env=None) -> bool:
+        """Return True when ``SUEWS_SOURCE_LANE_ONLY`` enables source-only mode."""
+        source = os.environ if env is None else env
+        raw = source.get(SOURCE_LANE_ENV_VAR)
+        if raw is None:
+            return False
+        normalised = raw.strip().lower()
+        if not normalised or normalised in {"0", "false", "no", "off"}:
+            return False
+        if normalised in {"1", "true", "yes", "on"}:
+            return True
+        raise ValueError(f"Invalid {SOURCE_LANE_ENV_VAR}={raw!r}")
+
+    def _is_fallback_blocked(fullname: str) -> bool:
+        return fullname in _FALLBACK_BLOCKED_MODULES or any(
+            fullname.startswith(f"{name}.") for name in _FALLBACK_BLOCKED_MODULES
+        )
+
+    class _FallbackCompiledBlocker(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path, target=None):
+            del path, target
+            if _is_fallback_blocked(fullname):
+                raise SourceLaneViolationError(
+                    f"Compiled extension {fullname!r} cannot be imported when "
+                    f"{SOURCE_LANE_ENV_VAR}=1 (wheel-free source lane)."
+                )
+
+    def require_compiled_runtime(feature: str, env=None) -> None:
+        """Raise ``SourceLaneViolationError`` in source-only mode."""
+        if is_source_lane_only(env):
+            raise SourceLaneViolationError(
+                f"{feature} requires the compiled SUEWS extension or binary and "
+                f"is forbidden when {SOURCE_LANE_ENV_VAR}=1."
+            )
+
+    def resolve_suews_cli_command(route: str = "suews", *, repo_root=None, env=None):
+        """Return the installed SUEWS CLI console script command."""
+        del repo_root
+        if is_source_lane_only(env):
+            raise SourceLaneViolationError(
+                f"Cannot dispatch SUEWS CLI route {route!r} under "
+                f"{SOURCE_LANE_ENV_VAR}=1 without scripts/suews/source_lane_bootstrap.py."
+            )
+        executable = Path(sysconfig.get_path("scripts")) / (
+            route + (".exe" if os.name == "nt" else "")
+        )
+        assert executable.is_file(), f"Missing installed command: {executable}"
+        return [str(executable)]
+
+    def _check_selected_items_for_source_lane(items) -> list[str]:
+        offending = []
+        for item in items:
+            if not hasattr(item, "iter_markers"):
+                continue
+            forbidden = sorted(
+                {m.name for m in item.iter_markers()} & FORBIDDEN_SOURCE_LANE_AXES
+            )
+            if forbidden:
+                offending.append(f"{item.nodeid} ({', '.join(forbidden)})")
+        return offending
+
+
+class _IncludeNodesPlugin:
+    """Keep explicit ``--suews-include-node`` targets across ``-m`` filtering.
+
+    Registered only when ``--suews-include-node`` is passed (used by the
+    Schema 2 ``physics-core`` CI tier so one pytest run executes physics smoke
+    tests plus the exact sample-output reference witness).  Leaves requested
+    nodes in ``items`` while inner collection hooks run so marker-attachment
+    hooks still inspect them, filters them out of ``pytest_deselected``, and
+    splices only deselected requested nodes back without re-sorting other
+    items.  Combining with ``-k`` or ``--suews-shard`` fails closed with
+    ``pytest.UsageError``.
+    """
+
+    def __init__(self, requested: list[str]) -> None:
+        self._requested = requested
+        self._requested_set = set(requested)
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_deselected(self, items: list[pytest.Item]) -> None:
+        """Keep restored ``--suews-include-node`` items out of deselected counts."""
+        items[:] = [item for item in items if item.nodeid not in self._requested_set]
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_collection_modifyitems(
+        self, config: pytest.Config, items: list[pytest.Item]
+    ):
+        if getattr(config.option, "keyword", ""):
+            raise pytest.UsageError(
+                "--suews-include-node cannot be combined with -k keyword filtering"
+            )
+        if getattr(config.option, "suews_shard", None):
+            raise pytest.UsageError(
+                "--suews-include-node cannot be combined with --suews-shard"
+            )
+
+        by_id = {item.nodeid: item for item in items}
+        missing = [node_id for node_id in self._requested if node_id not in by_id]
+        if missing:
+            raise pytest.UsageError(
+                "--suews-include-node did not match any collected test: "
+                + ", ".join(missing)
+            )
+
+        # Remember the surviving tail after each requested node so restoration
+        # splices only the requested nodes back without re-sorting other items.
+        original_index = {item.nodeid: idx for idx, item in enumerate(items)}
+        saved_order = sorted(self._requested, key=lambda nid: original_index[nid])
+        saved_items = {nid: by_id[nid] for nid in saved_order}
+        followers: dict[str, list[str]] = {}
+        for nid in saved_order:
+            pos = original_index[nid]
+            followers[nid] = [
+                other.nodeid
+                for other in items[pos + 1 :]
+                if other.nodeid not in self._requested_set
+            ]
+
+        yield
+
+        present = {item.nodeid for item in items}
+        for nid in saved_order:
+            if nid in present:
+                continue
+            item = saved_items[nid]
+            anchor = next((f for f in followers[nid] if f in present), None)
+            if anchor is None:
+                items.append(item)
+            else:
+                insert_at = next(
+                    idx for idx, existing in enumerate(items) if existing.nodeid == anchor
+                )
+                items.insert(insert_at, item)
+            present.add(nid)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register SUEWS test-suite CLI options."""
+    parser.addoption(
+        "--suews-include-node",
+        action="append",
+        default=[],
+        metavar="NODEID",
+        help=(
+            "Keep this collected node ID even when deselected by -m; "
+            "fails closed if missing or combined with -k or --suews-shard."
+        ),
+    )
+
+
+def pytest_configure(config) -> None:
+    """Activate source-lane guards and optional ``--suews-include-node`` plugin."""
+    if hasattr(config, "getoption"):
+        raw_include = config.getoption("--suews-include-node", default=[]) or []
+        requested = list(dict.fromkeys(raw_include))
+        if requested:
+            if getattr(config.option, "keyword", ""):
+                raise pytest.UsageError(
+                    "--suews-include-node cannot be combined with -k keyword filtering"
+                )
+            if getattr(config.option, "suews_shard", None):
+                raise pytest.UsageError(
+                    "--suews-include-node cannot be combined with --suews-shard"
+                )
+            if not config.pluginmanager.has_plugin("suews-include-nodes"):
+                config.pluginmanager.register(
+                    _IncludeNodesPlugin(requested), name="suews-include-nodes"
+                )
+
+    try:
+        enabled = is_source_lane_only()
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    if not enabled:
+        return
+
+    owner_key = config if config is not None else "standalone"
+    if _SOURCE_LANE_BOOTSTRAP is not None:
+        was_active = _SOURCE_LANE_BOOTSTRAP.is_active()
+        _SOURCE_LANE_BOOTSTRAP.activate(_REPO_ROOT)
+        if not was_active:
+            _OWNED_SOURCE_LANE_CONFIGS.add(owner_key)
+        return
+
+    loaded_compiled = sorted(
+        name
+        for name, module in sys.modules.items()
+        if module is not None and _is_fallback_blocked(name)
+    )
+    if loaded_compiled:
+        raise SourceLaneViolationError(
+            f"Compiled extension module(s) already loaded in sys.modules under "
+            f"{SOURCE_LANE_ENV_VAR}=1: {', '.join(loaded_compiled)}"
+        )
+    if not any(
+        isinstance(finder, _FallbackCompiledBlocker) for finder in sys.meta_path
+    ):
+        sys.meta_path.insert(0, _FallbackCompiledBlocker())
+        _OWNED_SOURCE_LANE_CONFIGS.add(owner_key)
+
+
+def pytest_unconfigure(config) -> None:
+    """Tear down source-lane guards owned by this pytest session."""
+    owner_key = config if config is not None else "standalone"
+    if owner_key not in _OWNED_SOURCE_LANE_CONFIGS:
+        return
+    _OWNED_SOURCE_LANE_CONFIGS.discard(owner_key)
+    if _OWNED_SOURCE_LANE_CONFIGS:
+        return
+    if _SOURCE_LANE_BOOTSTRAP is not None:
+        _SOURCE_LANE_BOOTSTRAP.deactivate()
+    else:
+        sys.meta_path[:] = [
+            finder
+            for finder in sys.meta_path
+            if not isinstance(finder, _FallbackCompiledBlocker)
+        ]
+
+
+def _import_supy():
+    """Import ``supy`` lazily so conftest loading stays wheel- and supy-free."""
+    import supy  # noqa: PLC0415
+
+    return supy
+
+
+def _trv_supy_module():
+    """Return ``supy._env.trv_supy_module`` lazily."""
+    from supy._env import trv_supy_module  # noqa: PLC0415
+
+    return trv_supy_module
+
 
 # =============================================================================
 # Debug Decorators - Centralised to avoid duplication in test files
@@ -147,7 +455,11 @@ def _silence_platform_support_notice():
     that platform alone. Marking the notice as shown keeps every platform
     alike; ``test/core/test_platform_notice.py`` tests the notice itself.
     """
-    import supy._env as env
+    try:
+        import supy._env as env
+    except ModuleNotFoundError:
+        yield
+        return
 
     shown = env._platform_notice_shown
     env._platform_notice_shown = True
@@ -297,7 +609,7 @@ def _parse_sample_frames():
     itself. Go through ``load_sample_frames`` or ``sample_forcing_parsed``,
     both of which copy on hand-out.
     """
-    simulation = supy.SUEWSSimulation.from_sample_data()
+    simulation = _import_supy().SUEWSSimulation.from_sample_data()
     return simulation.state_init, simulation.forcing.df
 
 
@@ -320,7 +632,8 @@ def run_simulation(
     validate_forcing=True,
 ):
     """Run DataFrame fixtures through the supported OOP interface."""
-    simulation = supy.SUEWSSimulation.from_state(df_state_init)
+    require_compiled_runtime("conftest.run_simulation")
+    simulation = _import_supy().SUEWSSimulation.from_state(df_state_init)
     if validate_forcing:
         simulation.update_forcing(df_forcing)
     else:
@@ -333,8 +646,67 @@ def run_simulation(
     return output.df, output.state_final
 
 
-def pytest_collection_modifyitems(items):
-    """Run the import-surface probe first and preserve all other test order.
+# =============================================================================
+# gh#2349 W1-4 — dependency-axis contract, locked-PR mapping, and Schema-1 shim.
+# =============================================================================
+
+_DEFAULT_AXIS_MARKERS: frozenset[str] = frozenset({
+    "tooling",
+    "unit",
+    "native",
+    "physics",
+})
+
+
+def _load_marker_policy() -> tuple[
+    frozenset[str], dict[str, str], dict[str, tuple[str, ...]]
+]:
+    """Load marker policy constants from the static lint script.
+
+    Falls back to the canonical axis set and empty locked-PR maps only when
+    ``scripts/lint/check_test_markers.py`` is absent beside ``test/`` (e.g.
+    isolated synthetic ``tmp_path`` conftest tests).
+    """
+    lint_script = (
+        Path(__file__).resolve().parents[1]
+        / "scripts"
+        / "lint"
+        / "check_test_markers.py"
+    )
+    if not lint_script.is_file():
+        return (_DEFAULT_AXIS_MARKERS, {}, {})
+    spec = importlib.util.spec_from_file_location(
+        "_suews_check_test_markers_policy", lint_script
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"Unable to load marker policy module from {lint_script}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    extra_raw = getattr(module, "LOCKED_PR_FILE_EXTRA_MARKERS", {})
+    return (
+        frozenset(module.AXIS_MARKERS),
+        dict(module.LOCKED_PR_FILE_AXES),
+        {k: tuple(v) for k, v in extra_raw.items()},
+    )
+
+
+AXIS_MARKERS, LOCKED_PR_FILE_AXES, LOCKED_PR_FILE_EXTRA_MARKERS = _load_marker_policy()
+NON_PHYSICS_AXIS_MARKERS: frozenset[str] = AXIS_MARKERS - {"physics"}
+
+
+def _item_repo_rel_posix(item, repo_root: Path) -> str:
+    """Return ``item``'s POSIX path relative to ``repo_root`` (or empty string)."""
+    raw_path = getattr(item, "path", None) or getattr(item, "fspath", None)
+    if raw_path is None:
+        return ""
+    try:
+        return Path(str(raw_path)).resolve().relative_to(repo_root).as_posix()
+    except (OSError, ValueError):
+        return ""
+
+
+def pytest_collection_modifyitems(items, config=None):
+    """Attach locked-PR axes + Schema-1 ``api`` shim and run ``test_api_surface`` first.
 
     Native simulation calls own fresh state at the Rust/Fortran boundary.  Tests
     that need continuation pass the previous state explicitly, so reference and
@@ -344,10 +716,36 @@ def pytest_collection_modifyitems(items):
     bounded real-node set has an executable collection regression in
     ``test_api_surface.py``.
     """
+    repo_root = (
+        Path(str(config.rootpath)).resolve()
+        if config is not None
+        else Path(__file__).resolve().parents[1]
+    )
     api_surface_tests = []
     other_tests = []
 
     for item in items:
+        if hasattr(item, "iter_markers") and hasattr(item, "add_marker"):
+            marker_names = {m.name for m in item.iter_markers()}
+            rel_posix = _item_repo_rel_posix(item, repo_root)
+            mapped_axis = LOCKED_PR_FILE_AXES.get(rel_posix)
+            if mapped_axis is not None and not (marker_names & AXIS_MARKERS):
+                item.add_marker(getattr(pytest.mark, mapped_axis))
+                marker_names.add(mapped_axis)
+            for extra_mark in LOCKED_PR_FILE_EXTRA_MARKERS.get(rel_posix, ()):
+                if extra_mark not in marker_names:
+                    item.add_marker(getattr(pytest.mark, extra_mark))
+                    marker_names.add(extra_mark)
+            # Temporary Schema-1 compatibility shim (removed in gh#2349 W1-7):
+            # non-physics dependency axes automatically carry `api` so Schema-1
+            # `-m api` lanes and core-guard checks remain 100% green until W1-6.
+            if (
+                (marker_names & NON_PHYSICS_AXIS_MARKERS)
+                and "physics" not in marker_names
+                and "api" not in marker_names
+            ):
+                item.add_marker(pytest.mark.api)
+
         if "test_api_surface" in str(item.fspath):
             api_surface_tests.append(item)
         else:
@@ -357,7 +755,7 @@ def pytest_collection_modifyitems(items):
 
 
 # =============================================================================
-# gh#1300 — enforce the physics/api nature axis on full-tree runs.
+# gh#1300 / gh#2349 — enforce single primary dependency axis on full-tree runs.
 # =============================================================================
 
 
@@ -415,46 +813,87 @@ def pytest_deselected(items):
         bucket.append(item)
 
 
-def pytest_collection_finish(session):
-    """Enforce that every collected test carries `physics` or `api` (gh#1300).
+def pytest_runtest_setup(item):
+    """Forbid executing ``native`` or ``physics`` tests when ``SUEWS_SOURCE_LANE_ONLY=1``."""
+    try:
+        source_lane_only = is_source_lane_only()
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+    if not source_lane_only:
+        return
+    forbidden = sorted(
+        {m.name for m in item.iter_markers()} & FORBIDDEN_SOURCE_LANE_AXES
+    )
+    if forbidden:
+        raise SourceLaneViolationError(
+            f"Test {item.nodeid} carries forbidden compiled-axis marker(s) "
+            f"{', '.join(forbidden)} under {SOURCE_LANE_ENV_VAR}=1."
+        )
 
-    Rationale: the composed marker taxonomy only works if every file declares
-    its nature. A missing nature marker would silently drop a file
-    out of CI once the matrix is split in a follow-up PR. Fail loudly at
-    collection time on full-tree runs so the gap is caught before CI.
+
+def pytest_collection_finish(session):
+    """Enforce source-lane axis restrictions and single-primary-axis full-tree lint (gh#2349).
+
+    Rationale: the 4+1 dependency-axis topology requires every collected test
+    to belong to exactly one of ``{tooling, unit, native, physics}`` with zero
+    orphans and zero overlap, and forbids executing ``native`` or ``physics``
+    tests under ``SUEWS_SOURCE_LANE_ONLY=1``.
     """
+    try:
+        source_lane_only = is_source_lane_only()
+    except ValueError as exc:
+        raise pytest.UsageError(str(exc)) from exc
+
+    if source_lane_only and not session.config.option.collectonly:
+        forbidden_items = _check_selected_items_for_source_lane(session.items)
+        if forbidden_items:
+            bullet = "\n  - ".join(forbidden_items)
+            raise pytest.UsageError(
+                f"{SOURCE_LANE_ENV_VAR}=1 forbids executing `native` or `physics` "
+                "tests in a wheel-free source lane (select only `tooling` or "
+                "`unit` tests, or pass `--collect-only` for inventory collection):\n"
+                "  - " + bullet
+            )
+
     if not _invocation_targets_full_test_tree(session.config):
         return
 
     all_items = list(session.items)
     all_items.extend(getattr(session, "_gh1300_deselected_items", ()))
 
+    repo_root = Path(str(session.config.rootpath)).resolve()
     missing_files = []
+    multi_axis_items = []
     for item in all_items:
-        marker_names = {m.name for m in item.iter_markers()}
-        if "physics" in marker_names or "api" in marker_names:
+        axes = {m.name for m in item.iter_markers()} & AXIS_MARKERS
+        if len(axes) == 1:
             continue
-        try:
-            rel = (
-                Path(str(item.fspath))
-                .resolve()
-                .relative_to(Path(str(session.config.rootpath)).resolve())
-            )
-        except ValueError:
-            rel = Path(str(item.fspath))
-        rel_str = str(rel)
-        if rel_str not in missing_files:
-            missing_files.append(rel_str)
+        if not axes:
+            rel_str = _item_repo_rel_posix(item, repo_root) or str(item.fspath)
+            if rel_str not in missing_files:
+                missing_files.append(rel_str)
+        else:
+            multi_axis_items.append(f"{item.nodeid} ({', '.join(sorted(axes))})")
 
+    errors = []
     if missing_files:
         bullet = "\n  - ".join(missing_files)
-        raise pytest.UsageError(
-            "gh#1300 marker lint: these test files are missing both "
-            "`physics` and `api` markers. Every test file must carry at "
-            "least one of the two nature markers (use `pytestmark = "
-            "pytest.mark.api` or `pytest.mark.physics` at module level, or "
-            "auto-apply via `pytest_collection_modifyitems`):\n  - " + bullet
+        errors.append(
+            "gh#2349 marker lint: these test files are missing a primary "
+            "dependency axis marker. Every test must carry exactly one of "
+            "`tooling`, `unit`, `native`, or `physics` (use `pytestmark = "
+            "pytest.mark.<axis>` at module level, or auto-apply via "
+            "`pytest_collection_modifyitems`):\n  - " + bullet
         )
+    if multi_axis_items:
+        bullet = "\n  - ".join(multi_axis_items)
+        errors.append(
+            "gh#2349 marker lint: these test items declare multiple primary "
+            "dependency axis markers (each test must belong to exactly one of "
+            "`tooling`, `unit`, `native`, or `physics`):\n  - " + bullet
+        )
+    if errors:
+        raise pytest.UsageError("\n\n".join(errors))
 
 
 # =============================================================================
@@ -501,8 +940,438 @@ def sample_yaml_path() -> Iterator[Path]:
     file-only ``as_file`` would hand back a config whose forcing cannot
     resolve under any non-filesystem loader.
     """
-    with as_file(trv_supy_module / "sample_data") as path_sample_dir:
+    with as_file(_trv_supy_module() / "sample_data") as path_sample_dir:
         yield path_sample_dir / "sample_config.yml"
+
+
+@pytest.fixture(scope="session")
+def suews_engine_bin() -> Iterator[Path]:
+    """Path to the bundled or locally built ``suews-engine`` CLI binary.
+
+    Probes ``Traversable.is_file()`` before entering ``as_file`` so an absent
+    non-filesystem resource falls through cleanly to the local release build or
+    documented skip, keeps the materialisation context open for the session
+    lifetime, and ensures owner-execute permission on POSIX if extracted to a
+    temporary file.
+    """
+    require_compiled_runtime("fixture suews_engine_bin")
+    binary_name = "suews-engine.exe" if os.name == "nt" else "suews-engine"
+    bundled = _trv_supy_module() / "bin" / binary_name
+    if bundled.is_file():
+        with as_file(bundled) as bundled_path:
+            path = Path(bundled_path)
+            if os.name != "nt" and not os.access(path, os.X_OK):
+                path.chmod(path.stat().st_mode | stat.S_IXUSR)
+            yield path
+            return
+
+    dev_binary = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "suews_bridge"
+        / "target"
+        / "release"
+        / binary_name
+    )
+    if dev_binary.exists():
+        yield dev_binary
+        return
+    pytest.skip("Rust CLI binary not found; build with: make bridge")
+
+
+# =============================================================================
+# Native Fortran Probe Availability Policy (gh#2349 W1-1)
+# =============================================================================
+
+
+def _is_editable_source_install(repo_root: Path = _REPO_ROOT) -> bool:
+    """Return True when ``supy`` is installed editably from *repo_root*.
+
+    Reads PEP 610 ``direct_url.json`` from distribution metadata rather than
+    inspecting ``supy.__file__`` (forbidden under ``test/`` by
+    ``scripts/lint/check_packaged_data_paths.py``). Returns False for
+    installed wheels (PyPI or ``wheelhouse/*.whl``) and for editable installs
+    pointing at another checkout.
+    """
+    try:
+        dist = importlib.metadata.distribution("supy")
+    except importlib.metadata.PackageNotFoundError:
+        return False
+
+    direct_entry = next(
+        (entry for entry in (dist.files or ()) if entry.name == "direct_url.json"),
+        None,
+    )
+    dist_path = getattr(dist, "_path", None)
+    direct_path = (
+        Path(dist.locate_file(direct_entry))
+        if direct_entry is not None
+        else (Path(dist_path) / "direct_url.json" if dist_path is not None else None)
+    )
+    if direct_path is None or not direct_path.is_file():
+        return False
+
+    try:
+        payload = json.loads(direct_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+
+    dir_info = payload.get("dir_info")
+    url = payload.get("url")
+    if (
+        not isinstance(dir_info, dict)
+        or not dir_info.get("editable")
+        or not isinstance(url, str)
+        or not url.startswith("file://")
+    ):
+        return False
+
+    parsed = urllib.parse.urlparse(url)
+    raw_path = (
+        f"//{parsed.netloc}{parsed.path}"
+        if parsed.netloc and parsed.netloc.lower() != "localhost"
+        else parsed.path
+    )
+    install_path = Path(urllib.request.url2pathname(raw_path))
+    try:
+        return install_path.resolve() == repo_root.resolve()
+    except OSError:
+        return False
+
+
+def _has_source_build_artifacts(repo_root: Path = _REPO_ROOT) -> bool:
+    """Return True when *repo_root* contains compiled Fortran build artefacts.
+
+    Distinguishes a partial or non-editable source build (which has compiled
+    archives, module files, object files, or a build fingerprint under
+    ``src/suews/``) from a clean repository checkout testing an installed wheel
+    (which has only tracked source files and no compiled artefacts).
+    """
+    suews_dir = repo_root / "src" / "suews"
+    lib_dir = suews_dir / "lib"
+    mod_dir = suews_dir / "mod"
+    src_dir = suews_dir / "src"
+    ext_lib_dir = suews_dir / "ext_lib"
+    return (
+        (suews_dir / ".suews_build_fingerprint").is_file()
+        or (lib_dir.is_dir() and any(lib_dir.glob("*.a")))
+        or (mod_dir.is_dir() and any(mod_dir.glob("*.mod")))
+        or (src_dir.is_dir() and any(src_dir.glob("*.o")))
+        or (ext_lib_dir.is_dir() and any(ext_lib_dir.rglob("*.o")))
+    )
+
+
+def _fortran_probes_required_by_env() -> bool:
+    """Return True when CI environment variables require Fortran probes."""
+    return (
+        os.environ.get("SUEWS_REQUIRE_FORTRAN_PROBES") == "1"
+        or os.environ.get("SUEWS_FORTRAN_PROBES_PREBUILT") == "1"
+    )
+
+
+def fortran_probes_required(repo_root: Path = _REPO_ROOT) -> bool:
+    """Return True when missing Fortran probe prerequisites must fail loudly.
+
+    Probes are mandatory in CI reference and prebuilt-probe lanes
+    (``SUEWS_REQUIRE_FORTRAN_PROBES=1`` or
+    ``SUEWS_FORTRAN_PROBES_PREBUILT=1``), in editable source builds of
+    *repo_root*, and whenever *repo_root* already holds compiled Fortran
+    source-build artefacts under ``src/suews/``. Only clean installed-wheel
+    runs without a source build may skip probe tests.
+    """
+    return (
+        _fortran_probes_required_by_env()
+        or _is_editable_source_install(repo_root)
+        or _has_source_build_artifacts(repo_root)
+    )
+
+
+_RECOGNISED_NON_GNU_COMPILER_TOKENS = (
+    "ifort",
+    "ifx",
+    "intel",
+    "flang",
+    "nvfortran",
+    "pgfortran",
+    "nagfor",
+)
+_STATIC_ARCHIVE_MAGICS = (b"!<arch>\n", b"!<thin>\n")
+_MIN_NON_GNU_MOD_HEADER_BYTES = 16
+
+
+def _is_non_gnu_fortran_build(suews_dir: Path) -> bool:
+    """Return True when generated build metadata positively names a non-GNU compiler.
+
+    Reads ``src/suews/src/suews_ctrl_ver.f95`` (written by ``src/suews/Makefile``
+    from ``$(FC) --version``) rather than ambient environment variables, so an
+    unrelated shell ``PROFILE`` cannot override a GNU build or mask corruption.
+    """
+    ver_file = suews_dir / "src" / "suews_ctrl_ver.f95"
+    if not ver_file.is_file():
+        return False
+    try:
+        text = ver_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    match = re.search(r"compiler_ver\s*=\s*'([^']*)'", text)
+    if not match:
+        return False
+    compiler_ver = match.group(1).strip().lower()
+    if not compiler_ver or "gnu fortran" in compiler_ver or "gfortran" in compiler_ver:
+        return False
+    return any(token in compiler_ver for token in _RECOGNISED_NON_GNU_COMPILER_TOKENS)
+
+
+def _is_valid_static_archive(archive_path: Path) -> bool:
+    """Return True when *archive_path* is a readable Unix/MinGW ``ar`` archive."""
+    try:
+        with archive_path.open("rb") as stream:
+            magic = stream.read(8)
+    except OSError:
+        return False
+    return magic in _STATIC_ARCHIVE_MAGICS
+
+
+def _classify_fortran_module(mod_path: Path, suews_dir: Path) -> str:
+    """Classify a Fortran ``.mod`` file as missing, gnu, non_gnu, or corrupt."""
+    if not mod_path.is_file():
+        return "missing"
+    try:
+        with mod_path.open("rb") as stream:
+            header = stream.read(_MIN_NON_GNU_MOD_HEADER_BYTES)
+    except OSError:
+        header = b""
+    if not header:
+        return "corrupt"
+    if header.startswith(b"\x1f\x8b"):
+        try:
+            with gzip.open(mod_path, "rb") as gz_stream:
+                is_gnu = gz_stream.readline().startswith(b"GFORTRAN")
+        except (gzip.BadGzipFile, EOFError, OSError):
+            is_gnu = False
+        return "gnu" if is_gnu else "corrupt"
+    if header.startswith(b"GFORTRAN"):
+        return "gnu"
+    if header.startswith((b"\xef\xbb\xbf!mod$", b"!mod$")):
+        return "non_gnu"
+    is_non_gnu = len(
+        header
+    ) >= _MIN_NON_GNU_MOD_HEADER_BYTES and _is_non_gnu_fortran_build(suews_dir)
+    return "non_gnu" if is_non_gnu else "corrupt"
+
+
+def fortran_probe_unavailable(
+    reason: str,
+    *,
+    repo_root: Path = _REPO_ROOT,
+    require_env_only: bool = False,
+) -> NoReturn:
+    """Fail when Fortran probes are required, otherwise skip with *reason*."""
+    require_compiled_runtime("conftest.fortran_probe_unavailable")
+    required = (
+        _fortran_probes_required_by_env()
+        if require_env_only
+        else fortran_probes_required(repo_root)
+    )
+    if required:
+        pytest.fail(reason)
+    pytest.skip(reason)
+
+
+def require_fortran_probe_toolchain(
+    description: str,
+    *,
+    libraries: tuple[str, ...] = ("libsuewsphys.a",),
+    modules: tuple[str, ...] = (),
+    source_dir: Path | None = None,
+    repo_root: Path = _REPO_ROOT,
+) -> tuple[str, Path]:
+    """Return ``(gfortran_path, suews_dir)`` or fail/skip per probe policy.
+
+    Parameters
+    ----------
+    description : str
+        Human-readable probe label used in failure/skip diagnostics.
+    libraries : tuple of str, optional
+        Static archive filenames required under ``src/suews/lib/``. Pass ``()``
+        for probes that compile directly from Fortran source files.
+    modules : tuple of str, optional
+        GNU Fortran ``.mod`` filenames required under ``src/suews/mod/``. Each
+        must exist and carry a valid ``GFORTRAN`` header.
+    source_dir : Path or None, optional
+        Optional Fortran source directory that must exist for direct-source
+        probes.
+    repo_root : Path, optional
+        Repository root directory; defaults to the enclosing checkout.
+    """
+    require_compiled_runtime(f"Fortran probe toolchain ({description})")
+    suews_dir = repo_root / "src" / "suews"
+
+    if source_dir is not None and not source_dir.is_dir():
+        fortran_probe_unavailable(
+            f"{description} requires Fortran sources at {source_dir}; "
+            "model/driver tests cover installed wheels",
+            repo_root=repo_root,
+        )
+
+    missing_libs = [lib for lib in libraries if not (suews_dir / "lib" / lib).is_file()]
+    if missing_libs:
+        fortran_probe_unavailable(
+            f"{description} requires source-build libraries "
+            f"({', '.join(missing_libs)} missing under {suews_dir / 'lib'}); "
+            "model/driver tests cover installed wheels",
+            repo_root=repo_root,
+        )
+
+    corrupt_libs = [
+        lib
+        for lib in libraries
+        if not _is_valid_static_archive(suews_dir / "lib" / lib)
+    ]
+    if corrupt_libs:
+        fortran_probe_unavailable(
+            f"{description} found unreadable or corrupt static archive(s) "
+            f"{', '.join(corrupt_libs)} under {suews_dir / 'lib'}",
+            repo_root=repo_root,
+        )
+
+    missing_mods: list[str] = []
+    corrupt_mods: list[str] = []
+    non_gnu_mods: list[str] = []
+    for mod_name in modules:
+        status = _classify_fortran_module(suews_dir / "mod" / mod_name, suews_dir)
+        if status == "missing":
+            missing_mods.append(mod_name)
+        elif status == "corrupt":
+            corrupt_mods.append(mod_name)
+        elif status == "non_gnu":
+            non_gnu_mods.append(mod_name)
+
+    if missing_mods:
+        fortran_probe_unavailable(
+            f"{description} requires GNU Fortran module file(s) "
+            f"{', '.join(missing_mods)} under {suews_dir / 'mod'}; "
+            "model/driver tests cover installed wheels",
+            repo_root=repo_root,
+        )
+    if corrupt_mods:
+        fortran_probe_unavailable(
+            f"{description} found unreadable or corrupt Fortran module file(s) "
+            f"{', '.join(corrupt_mods)} under {suews_dir / 'mod'}",
+            repo_root=repo_root,
+        )
+    if non_gnu_mods:
+        # A recognised non-GNU local build (e.g. Intel Fortran or Flang)
+        # cannot be read by gfortran; fail in CI probe lanes, skip locally.
+        fortran_probe_unavailable(
+            f"{description} requires GNU Fortran module files "
+            f"({', '.join(non_gnu_mods)} from a non-GNU Fortran build)",
+            repo_root=repo_root,
+            require_env_only=True,
+        )
+
+    compiler = shutil.which("gfortran")
+    if compiler is None:
+        if _is_non_gnu_fortran_build(suews_dir):
+            fortran_probe_unavailable(
+                f"{description} requires gfortran on PATH "
+                "(active build uses a non-GNU Fortran compiler)",
+                repo_root=repo_root,
+                require_env_only=True,
+            )
+        fortran_probe_unavailable(
+            f"{description} requires gfortran on PATH; "
+            "model/driver tests cover installed wheels",
+            repo_root=repo_root,
+        )
+
+    return compiler, suews_dir
+
+
+@pytest.fixture(scope="session")
+def sample_ohm_48h_qs(sample_config_loaded, sample_data_loaded, tmp_path_factory):
+    """Factory returning defensive copies of a 48-hour public-path OHM QS reference.
+
+    Runs the sample configuration with ``storage_heat=1`` (ordinary OHM) once
+    per session through the public YAML -> ``SUEWSSimulation`` path over the
+    first 48 hours (576 five-minute steps) and hands each caller a fresh deep
+    copy of ``SUEWS`` ``QS`` and ``QS_Bldgs`` so shared session state cannot be
+    mutated across tests.
+    """
+    require_compiled_runtime("fixture sample_ohm_48h_qs")
+    cfg = sample_config_loaded.model_copy(deep=True)
+    cfg.model.physics.storage_heat = 1
+    forcing = sample_data_loaded[1].iloc[: 2 * TIMESTEPS_PER_DAY].copy()
+    path = tmp_path_factory.mktemp("ohm_48h_control") / "case.yml"
+    cfg.to_yaml(path)
+    sim = _import_supy().SUEWSSimulation()
+    sim.update_config(path, auto_load_forcing=False)
+    sim.update_forcing(forcing)
+    output = sim.run(
+        start_date=forcing.index[0],
+        end_date=forcing.index[-1],
+        n_jobs=1,
+        chunk_day=3660,
+    ).df
+    reference = output["SUEWS"][["QS", "QS_Bldgs"]].copy(deep=True)
+
+    def _copy() -> pd.DataFrame:
+        return reference.copy(deep=True)
+
+    return _copy
+
+
+@pytest.fixture(scope="session")
+def continuation_reference_cache(tmp_path_factory):
+    """Session-scoped cache of uninterrupted continuation reference runs.
+
+    Runs each uninterrupted 48-hour reference simulation and its persisted
+    Parquet representation at most once per session (keyed by mode name),
+    releases the ``SUEWSSimulation`` instance immediately, and hands every
+    caller fresh deep copies so shared session references remain isolated
+    across ``chunk``, ``checkpoint``, and ``stream`` mechanisms.
+    """
+    require_compiled_runtime("fixture continuation_reference_cache")
+    cache_root = tmp_path_factory.mktemp("continuation_references")
+    cache: dict[str, tuple[pd.DataFrame, pd.DataFrame]] = {}
+
+    def _get(
+        key: str,
+        yaml_path: Path,
+        forcing: pd.DataFrame,
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        if key not in cache:
+            sim = _import_supy().SUEWSSimulation()
+            sim.update_config(yaml_path, auto_load_forcing=False)
+            sim.update_forcing(forcing.copy())
+            native = sim.run(
+                start_date=forcing.index[0],
+                end_date=forcing.index[-1],
+                n_jobs=1,
+                chunk_day=3660,
+            ).df
+            assert native.index.is_unique, "Duplicate grid/timestamp output rows"
+            pd.testing.assert_index_equal(
+                native.index.get_level_values("datetime"),
+                forcing.index,
+                check_names=False,
+            )
+            groups = [
+                group
+                for group in native.columns.get_level_values(0).unique()
+                if group != "BL"
+            ]
+            sim.config.model.control.output.freq = 300
+            sim.config.model.control.output.groups = groups
+            out_dir = cache_root / key
+            sim.save(out_dir, format="parquet", include_provisional=True)
+            (saved,) = out_dir.glob("*SUEWS_output*.parquet")
+            persisted = pd.read_parquet(saved).sort_index()
+            cache[key] = (native.copy(deep=True), persisted.copy(deep=True))
+        native_ref, persisted_ref = cache[key]
+        return native_ref.copy(deep=True), persisted_ref.copy(deep=True)
+
+    return _get
 
 
 @pytest.fixture(scope="session")
@@ -612,7 +1481,7 @@ def short_sample_sim(short_sample_yaml_path):
     """
 
     def _sim():
-        return supy.SUEWSSimulation(str(short_sample_yaml_path))
+        return _import_supy().SUEWSSimulation(str(short_sample_yaml_path))
 
     return _sim
 
@@ -632,7 +1501,8 @@ def completed_sample_sim(sample_yaml_path):
     none validates the full sample period. Limit the shared run to 24 steps so
     it does not retain the 105,408-row sample output for the whole session.
     """
-    sim = supy.SUEWSSimulation(str(sample_yaml_path))
+    require_compiled_runtime("fixture completed_sample_sim")
+    sim = _import_supy().SUEWSSimulation(str(sample_yaml_path))
     df_forcing_short = sim.forcing.df.iloc[:SHORT_RUN_STEPS].copy()
     sim.update_forcing(df_forcing_short)
     # The YAML requests the full sample year; bound the run explicitly so the
@@ -672,9 +1542,10 @@ def sample_dailystate_full_year(sample_data_loaded):
     """
     import gc
 
+    require_compiled_runtime("fixture sample_dailystate_full_year")
     _record_reference_run("sample_dailystate_full_year", "full_year")
     df_state_init, df_forcing = sample_data_loaded
-    simulation = supy.SUEWSSimulation.from_state(df_state_init.copy())
+    simulation = _import_supy().SUEWSSimulation.from_state(df_state_init.copy())
     simulation.update_forcing(df_forcing)
     output = simulation.run()
     df_dailystate = output.df.loc[:, "DailyState"].dropna(how="all").copy()
@@ -747,6 +1618,7 @@ def sample_run_cached(sample_data_loaded):
       itself test the act of running (deprecation warnings, kwargs like
       ``debug_mode``, multi-grid state, checkpoint continuation, ...).
     """
+    require_compiled_runtime("fixture sample_run_cached")
     df_state_init, df_forcing = sample_data_loaded
     cache: dict = {}
 
@@ -756,7 +1628,7 @@ def sample_run_cached(sample_data_loaded):
             df_forcing_window = (
                 df_forcing if n_steps is None else df_forcing.iloc[:n_steps]
             )
-            simulation = supy.SUEWSSimulation.from_state(df_state_init.copy())
+            simulation = _import_supy().SUEWSSimulation.from_state(df_state_init.copy())
             simulation.update_forcing(df_forcing_window)
             output = simulation.run()
             cache[n_steps] = output.df, output.state_final
@@ -805,7 +1677,7 @@ def _clone_suews_output(output):
         if output._kernel_warnings is not None
         else None
     )
-    return supy.SUEWSOutput(
+    return _import_supy().SUEWSOutput(
         df_output=df_output,
         df_state_final=df_state_final,
         config=config,
@@ -834,6 +1706,7 @@ def sample_config_run_cached():
       so mutating the returned output, its DataFrames, ``attrs``,
       ``metadata``, or ``config`` cannot poison the session cache.
     """
+    require_compiled_runtime("fixture sample_config_run_cached")
     cache: dict = {}
 
     def _run(start_date=None, end_date=None):
@@ -843,7 +1716,7 @@ def sample_config_run_cached():
                 "sample_config_run_cached",
                 f"start={start_date!r},end={end_date!r}",
             )
-            simulation = supy.SUEWSSimulation.from_sample_data()
+            simulation = _import_supy().SUEWSSimulation.from_sample_data()
             cache[key] = simulation.run(start_date=start_date, end_date=end_date)
         return _clone_suews_output(cache[key])
 
@@ -984,6 +1857,7 @@ def stream_chunk_reference_dir(short_sample_sim, tmp_path_factory):
     the returned directory. Pass ``copy_dir=True`` when a test needs a private
     writable copy of the reference folder.
     """
+    require_compiled_runtime("fixture stream_chunk_reference_dir")
     dict_dir: dict = {}
 
     def _ref_dir(
@@ -1049,6 +1923,7 @@ def stream_chunk_reference_output(short_sample_sim, tmp_path_factory):
     back an independent deep copy via ``_clone_suews_output`` on every call so
     callers cannot poison the cache.
     """
+    require_compiled_runtime("fixture stream_chunk_reference_output")
     dict_output: dict = {}
 
     def _ref_output(

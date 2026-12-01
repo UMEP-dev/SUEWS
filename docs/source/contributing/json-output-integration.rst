@@ -11,6 +11,9 @@ Overview
 --------
 
 Every ``suews`` subcommand that supports ``--format json`` writes a single JSON object (the "envelope") to stdout.
+Which subcommands accept the option, and every other flag, is listed in the generated :ref:`api_command_line` reference.
+One ``--format json`` is not an envelope switch: for ``suews schema export`` it selects the file format of the exported
+schema, which is written without an envelope.
 The envelope has the same top-level shape for every command; only the ``data`` payload is command-specific:
 
 - ``status``: ``"success"`` (no errors or warnings), ``"warning"`` (warnings but no errors) or ``"error"`` (any error)
@@ -19,19 +22,26 @@ The envelope has the same top-level shape for every command; only the ``data`` p
 - ``warnings``: a list whose items are either plain strings or objects; consumers should handle both forms
 - ``meta``: provenance (schema version, SUEWS/SuPy versions, git commit, command, start and end times)
 
+The envelope is built in one place, ``src/supy/cmd/json_envelope.py``, whose module docstring states the shape
+and the status rules above.
+
 Basic Usage
 -----------
 
 .. code-block:: bash
 
-    # Validate one or more files against the schema (read-only, pipeline C dry run)
-    suews validate -p C --dry-run --format json config.yml
+    # Read-only check of one file (no files are written)
+    suews validate --dry-run --format json config.yml
 
-    # Full validation pipeline with JSON output
+    # Full validation pipeline with JSON output (writes a report and an updated YAML)
     suews validate --format json config.yml
 
-    # Pipe to jq for processing
+    # Read-only check of several files at once, piped to jq
     suews validate -p C --dry-run --format json *.yml | jq '.data'
+
+A dry run without ``-p`` checks exactly one file. Checking several files in one call needs ``-p C --dry-run``;
+passing ``-p`` prints a ``DEPRECATED:`` notice to stderr (stdout stays valid JSON), because the phase selector is
+planned for removal in the next formal release.
 
 Output Structure
 ----------------
@@ -39,9 +49,9 @@ Output Structure
 Envelope
 ~~~~~~~~
 
-The top-level structure shared by all commands:
+The top-level structure shared by all commands (the values are illustrative):
 
-.. code-block:: json
+.. code-block:: text
 
     {
       "status": "error",
@@ -50,59 +60,76 @@ The top-level structure shared by all commands:
       "warnings": [...],
       "meta": {
         "schema_version": "<current schema version>",
-        "suews_version": "...",
-        "supy_version": "...",
-        "git_commit": "e2385e2",
-        "command": "suews validate -p C --dry-run --format json config.yml",
-        "started_at": "2026-10-05T10:30:00Z",
-        "ended_at": "2026-10-05T10:30:01Z"
+        "suews_version": "<installed SuPy version>",
+        "supy_version": "<installed SuPy version>",
+        "git_commit": "<short commit hash, or null>",
+        "command": "suews validate --dry-run --format json config.yml",
+        "started_at": "2026-01-01T12:00:00Z",
+        "ended_at": "2026-01-01T12:00:01Z"
       }
     }
 
 ``meta.schema_version`` is the YAML configuration schema version of the installed SuPy (``CURRENT_SCHEMA_VERSION``).
-``meta.command`` is built from the process arguments, so a real run may show the full path of the ``suews``
-entry-point script rather than the bare command name.
+``meta.suews_version`` and ``meta.supy_version`` both carry the installed SuPy version.
+``meta.git_commit`` is ``null`` when the commit cannot be determined.
+For a dry run, ``meta.command`` is built from the process arguments, so it may show the full path of the ``suews``
+entry-point script rather than the bare command name. For the full pipeline it is a summary
+(``suews validate -p <pipeline> <file> --format json``) that omits other options.
 
 File Validation Results
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-For ``suews validate -p C --dry-run --format json FILES``, ``data`` holds one entry per file:
+For a dry run (``suews validate --dry-run --format json FILE`` or ``suews validate -p C --dry-run --format json FILES``),
+``data`` holds one entry per file and a readiness verdict:
 
 .. code-block:: json
 
     {
       "schema_version": null,
       "files": [
-        {"file": "path/to/config.yml", "valid": false, "error_count": 2}
+        {"file": "path/to/config.yml", "valid": false, "error_count": 2, "verdict": "cannot_run"}
       ],
-      "is_valid": false
+      "is_valid": false,
+      "verdict": "cannot_run"
     }
 
-On this dry-run path, ``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given. Each error in the top-level
-``errors`` list names the file it belongs to:
+``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
+``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
+``cannot_run``). The single-file dry run (no ``-p``) runs the full read-only checks but leaves out forcing checks
+unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it; with ``--forcing on``, SuPy log
+lines currently appear on stdout before the envelope, so parse from the first ``{``. The multi-file ``-p C`` dry run
+checks the schema and model contract only, never checks forcing (``--forcing`` is ignored there) and reports
+``partial`` for a file that passes; run the single-file form on each file when the full checks are needed.
+
+Each error in the top-level ``errors`` list names the file it belongs to. For example, a configuration whose
+building fraction is positive but whose ``bldgh`` is missing gives (``message`` shortened here):
 
 .. code-block:: json
 
     {
-      "file": "path/to/config.yml",
-      "message": "Required field 'bldgh' is missing",
-      "schema_path": "sites[0].properties.land_cover.bldgs",
-      "hint": "Required field 'bldgh' is missing",
-      "code": 1002,
-      "code_name": "MISSING_REQUIRED_FIELD",
+      "file": "bad.yml",
+      "message": "SUEWS Configuration Validation Error: ... land_cover.bldgs: bldgh is None but bldgs.sfr=0.38 > 0 ...",
+      "schema_path": "bad.yml",
+      "hint": "SUEWS Configuration Validation Error: ... land_cover.bldgs: bldgh is None but bldgs.sfr=0.38 > 0 ...",
+      "code": 1001,
+      "code_name": "VALIDATION_FAILED",
       "severity": "ERROR"
     }
 
-``code``, ``code_name``, ``severity`` and ``site_gridid`` are present only when the validator supplied them.
+``hint`` repeats ``message``. ``code``, ``code_name``, ``severity``, ``site_gridid``, ``site_index``, ``issue_code``
+and ``phase`` are present only when the validator supplied them. Warning objects use the same fields; for the same
+file, a warning carries ``"issue_code": "A.MISSING_PARAM"`` and
+``"schema_path": "sites[0].properties.land_cover.bldgs.bldgh"``.
 
 Error Codes
 -----------
 
-The validator uses machine-readable error codes for categorising issues:
+On the dry-run path, the integer ``code`` and its ``code_name`` come from the ``ErrorCode`` enumeration in
+``src/supy/cmd/json_output.py``:
 
 .. list-table:: Error Code Reference
    :header-rows: 1
-   :widths: 20 30 50
+   :widths: 20 40 40
 
    * - Code
      - Name
@@ -137,30 +164,47 @@ The validator uses machine-readable error codes for categorising issues:
    * - 2004
      - INVALID_YAML
      - YAML syntax error
-   * - 3001-3004
-     - PHASE_*_FAILED
-     - Pipeline phase failures
-   * - 4001-4003
-     - SCHEMA_*
-     - Schema-related errors
+   * - 3001, 3002, 3003
+     - PHASE_A_FAILED, PHASE_B_FAILED, PHASE_C_FAILED
+     - Legacy phase failures (deprecated with the phase selector)
+   * - 3004
+     - PROCESSING_ERROR
+     - Processing error
+   * - 4001
+     - SCHEMA_VERSION_MISMATCH
+     - The configuration targets a different schema version
+   * - 4002
+     - MIGRATION_FAILED
+     - Schema migration failed
+   * - 4003
+     - SCHEMA_NOT_FOUND
+     - Requested schema version not found
 
 Pipeline Results
 ----------------
 
-When the full validation pipeline runs (``suews validate --format json config.yml``, phases A/B/C), ``data``
-carries the phase-by-phase report and the paths the pipeline wrote:
+When the full validation pipeline runs (``suews validate --format json config.yml``), ``data``
+carries the phase-by-phase report, the readiness verdict and the paths the pipeline wrote:
 
-.. code-block:: json
+.. code-block:: text
 
     {
       "validation_report": {...},
-      "report_file": "report_config.txt",
-      "updated_yaml": "updated_config.yml",
+      "verdict": "run_ready",
+      "report_file": "/path/to/report_config.txt",
+      "updated_yaml": "/path/to/updated_config.yml",
       "phases_run": ["A", "B", "C"]
     }
 
+``report_file`` and ``updated_yaml`` are absolute paths in the directory of the input file. The pipeline also writes
+``report_config.json`` beside ``report_config.txt``. ``updated_yaml`` is ``null`` when no
+updated YAML was produced, and ``data`` gains ``evidence_dir`` when the pipeline kept per-phase evidence.
 Pipeline errors and warnings appear in the top-level ``errors`` and ``warnings`` lists with ``phase``, ``code``,
-``message``, ``severity`` and ``yaml_path`` fields.
+``message``, ``severity`` and ``yaml_path`` fields. If the pipeline cannot start (for example the YAML cannot be read),
+the envelope is an error whose ``errors`` hold only ``message`` and a string ``code``, and whose ``data`` holds a
+``verdict`` (``cannot_run`` or ``incomplete``), usually the ``file`` and any context for that failure, but no
+``validation_report``, report paths or ``phases_run``. Here ``code`` is a string identifier such as
+``A.RENAMED_PARAM`` or ``LAND_COVER.LAND_COVER_EVETR``, not an integer from the table above.
 
 CI/CD Integration
 -----------------
@@ -250,16 +294,20 @@ Process results in Python:
 
     # Run validation
     result = subprocess.run(
-        ["suews", "validate", "-p", "C", "--dry-run", "--format", "json", "config.yml"],
+        ["suews", "validate", "--dry-run", "--format", "json", "config.yml"],
         capture_output=True,
         text=True,
     )
 
+    # Exit code 2 is a usage error: stdout then holds no envelope
+    if result.returncode == 2:
+        raise SystemExit(result.stdout + result.stderr)
+
     # Parse output
     envelope = json.loads(result.stdout)
 
-    # Check status
-    if envelope["status"] != "error":
+    # Check the result
+    if envelope["data"]["is_valid"]:
         print("[OK] All configurations valid")
     else:
         # Process errors
@@ -270,17 +318,19 @@ Process results in Python:
 Exit Codes
 ----------
 
-The validator uses standard exit codes:
+``suews validate`` uses these exit codes:
 
-- ``0``: Success - all validations passed
-- ``1``: Failure - validation errors found
-- ``2``: Error - command usage or execution failed
+- ``0``: success -- every file is valid, or the pipeline reported no errors
+- ``1``: failure -- validation errors were found, or the pipeline could not run; an envelope is still written
+- ``2``: usage error -- for example a file that does not exist, several files without ``-p C --dry-run``, or
+  ``--dry-run`` with a pipeline other than ``C`` or ``ABC``; no envelope is written to stdout
 
 Best Practices
 --------------
 
-1. **Always check the status field**: ``status`` is ``"error"`` whenever ``errors`` is non-empty
-2. **Parse error codes**: Use ``code`` or ``code_name`` for automated handling, but allow for errors without them
-3. **Check metadata**: Use ``meta.schema_version`` and ``meta.supy_version`` for compatibility checks
-4. **Handle missing fields**: Optional error fields may be absent
-5. **Use timestamps**: ``meta.started_at`` and ``meta.ended_at`` record when validation ran
+1. **Check the exit code first**: on exit code ``2`` stdout holds no envelope
+2. **Always check the status field**: ``status`` is ``"error"`` whenever ``errors`` is non-empty
+3. **Parse error codes**: Use ``code`` or ``code_name`` for automated handling, but allow for errors without them
+4. **Check metadata**: Use ``meta.schema_version`` and ``meta.supy_version`` for compatibility checks
+5. **Handle missing fields**: Optional error fields may be absent
+6. **Use timestamps**: ``meta.started_at`` and ``meta.ended_at`` record when validation ran

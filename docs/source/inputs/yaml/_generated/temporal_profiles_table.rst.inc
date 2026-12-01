@@ -59,7 +59,8 @@
      - 1 / 0
    * - ``irrigation.daywat``
      - WeeklyProfile
-     - Watering permission switch: exactly 1 enables the daily calculation.
+     - Watering permission switch: 1 enables the daily calculation, 0 disables
+       it; SuPy rejects any other value when it loads the configuration.
      - 0
    * - ``irrigation.daywatper``
      - WeeklyProfile

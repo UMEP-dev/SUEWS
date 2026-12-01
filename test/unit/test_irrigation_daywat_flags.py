@@ -1,0 +1,90 @@
+"""Irrigation weekday flags (``irrigation.daywat``) accept only 0 or 1 (gh#517).
+
+The kernel holds ``IRRIG_daywater%<day>_flag`` as a real but uses it as an
+on/off switch, so the data model rejects any other value at load time. The
+schema shape, defaults and the meaning of 0 and 1 are unchanged.
+"""
+
+from __future__ import annotations
+
+import copy
+from importlib.resources import files
+from pathlib import Path
+
+from pydantic import ValidationError
+import pytest
+import yaml
+
+from supy.data_model.core import SUEWSConfig
+from supy.data_model.core.human_activity import IrrigationParams
+
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
+
+_INVALID_FLAGS = [0.5, 2.0, -1.0, 1.0000001, float("nan"), float("inf")]
+
+
+@pytest.fixture(scope="module")
+def _sample_config_template() -> dict:
+    resource = files("supy").joinpath("sample_data", "sample_config.yml")
+    return yaml.safe_load(resource.read_text(encoding="utf-8"))
+
+
+def _with_daywat(template: dict, value: float, water_use: int) -> dict:
+    cfg = copy.deepcopy(template)
+    cfg["model"]["physics"]["water_use"] = {"value": water_use}
+    cfg["sites"][0]["properties"]["irrigation"]["daywat"]["wednesday"] = value
+    return cfg
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("value", [0, 1, 0.0, 1.0])
+def test_daywat_accepts_zero_and_one(value: float) -> None:
+    irr = IrrigationParams(daywat={"monday": value, "sunday": None})
+    assert irr.daywat.monday == float(value)
+    assert irr.daywat.sunday is None
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("value", _INVALID_FLAGS)
+def test_daywat_rejects_other_values(value: float) -> None:
+    with pytest.raises(ValidationError, match=r"irrigation\.daywat flags must be 0"):
+        IrrigationParams(daywat={"monday": value})
+
+
+@pytest.mark.cfg
+def test_daywatper_fractions_still_accepted() -> None:
+    """``daywatper`` shares the weekly profile type but holds fractions."""
+    irr = IrrigationParams(daywatper={"monday": 0.5})
+    assert irr.daywatper.monday == 0.5
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("water_use", [0, 1], ids=["modelled", "observed"])
+def test_suews_config_rejects_invalid_daywat(
+    _sample_config_template: dict, tmp_path: Path, water_use: int
+) -> None:
+    """Rejected through mapping and YAML loads, whether or not irrigation is modelled."""
+    bad_cfg = _with_daywat(_sample_config_template, 0.5, water_use)
+
+    with pytest.raises(ValidationError, match=r"wednesday=0\.5"):
+        SUEWSConfig(**copy.deepcopy(bad_cfg))
+
+    path_yaml = tmp_path / "bad_daywat.yml"
+    path_yaml.write_text(yaml.safe_dump(bad_cfg), encoding="utf-8")
+    with pytest.raises(ValueError, match=r"irrigation\.daywat flags must be 0"):
+        SUEWSConfig.from_yaml(path_yaml)
+
+
+@pytest.mark.cfg
+def test_suews_config_accepts_valid_daywat(_sample_config_template: dict) -> None:
+    cfg = SUEWSConfig(**_with_daywat(_sample_config_template, 1.0, 1))
+    assert cfg.sites[0].properties.irrigation.daywat.wednesday == 1.0
+
+
+@pytest.mark.cfg
+def test_from_df_state_rejects_invalid_daywat() -> None:
+    """The legacy ``df_state`` route reaches the same check."""
+    df_state = IrrigationParams(daywat={"monday": 1.0}).to_df_state(grid_id=1)
+    df_state.loc[1, ("daywat", "(1,)")] = 0.5  # (1,) is Monday
+    with pytest.raises(ValidationError, match=r"monday=0\.5"):
+        IrrigationParams.from_df_state(df_state, grid_id=1)

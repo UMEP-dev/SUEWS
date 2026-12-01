@@ -1454,7 +1454,8 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         ),
         # Active anthropogenic CO2 scalar gap (#2309), CO2 fields unread under
         # emissions=12, hourly-profile null-slot and wrapped-null slot rejection
-        # controls (#2309) + inactive STEBBS
+        # controls, the traffic-profile null-slot gap left to the bridge under
+        # units digit 1-3 (#2309) + inactive STEBBS
         (
             "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
             ("omit",),
@@ -1472,6 +1473,10 @@ STRATIFIED_MATRIX: dict[str, tuple[tuple[str, tuple[str, ...]], ...]] = {
         (
             "sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day.24",
             ("wrapped_null",),
+        ),
+        (
+            "sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr.holiday.7",
+            ("bare_null",),
         ),
         ("sites[0].properties.stebbs.depth_ground", ("wrapped_null",)),
     ),

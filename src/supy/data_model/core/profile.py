@@ -174,7 +174,7 @@ def _coerce_hourly_day_values(value: object, day_key: str) -> object:
     """Normalise one 24-hour day mapping's keys and coerce its slot values."""
     if not isinstance(value, dict):
         return value
-    out: Dict[str, Optional[float]] = {}
+    out: dict[str, float | None] = {}
     for hour, val in normalise_hourly_profile_mapping(value).items():
         if val is None:
             out[hour] = None
@@ -647,8 +647,8 @@ class HourlyProfile(DataModelBase):
 
     @field_validator("working_day", "holiday", mode="before")
     def convert_keys_to_str(
-        cls, v: Dict, info: ValidationInfo
-    ) -> Dict[str, Optional[float]]:
+        cls, v: dict, info: ValidationInfo
+    ) -> dict[str, float | None]:
         return _coerce_hourly_day_values(v, info.field_name)
 
     def _to_df_state_cols(self, grid_id: int, param_name: str) -> dict:
@@ -956,8 +956,8 @@ class TenMinuteProfile(DataModelBase):
 
     @field_validator("working_day", "holiday", mode="before")
     def convert_keys_to_str(
-        cls, v: Dict, info: ValidationInfo
-    ) -> Dict[str, Optional[float]]:
+        cls, v: dict, info: ValidationInfo
+    ) -> dict[str, float | None]:
         if not isinstance(v, dict):
             return v
 

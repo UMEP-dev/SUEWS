@@ -8,7 +8,7 @@ Nothing in this file is a baseline entry under the planned `dev-ref/docs-baselin
 ## Verdict
 
 - Criterion 1 (negative control fails at the migrate promise; the next command is unrun or failing for that reason): **met in both compiles**.
-- Criterion 2 (no finding on the corrected guide that a reviewer judges false): **not settled**. The final finding list holds one finding (F1), which the coordinator judges true. But the diagnostician proposed two further page findings: the coordinator withdrew one as false (W1) and moved one to untested scope (W2). The coordinator chose the inputs, so it is not an independent reviewer. Whether a withdrawn proposal counts against the criterion is a maintainer decision.
+- Criterion 2 (no finding on the corrected guide that a reviewer judges false): **not settled**. The final finding list holds one finding (F1), which the coordinator judges true. But the diagnostician proposed two further page findings: the coordinator withdrew one as false (W1) and one because its promise was exercised and held (W2). The coordinator chose the inputs, so it is not an independent reviewer. Whether a withdrawn proposal counts against the criterion is a maintainer decision.
 - Criterion 3 (each disagreement between the compiles explained as an ambiguous page or a misreading): **met**, with the classifications listed below. Two of the splits trace to the coordinator's brief rather than the page, and are recorded as such.
 
 ## What was run
@@ -66,7 +66,7 @@ The coordinator then checked each proposed finding against its quoted source.
 
 - Page, lines 1127-1128 and 1167-1173: "Upgrading from ``2026.4`` (shipped with 2026.4.3) brings the following user-visible changes: ... Run the migrator without ``--target-version`` to apply these changes ..." followed by `suews schema migrate your_config.yml`; lines 1191-1192 and 1208-1221 give the same instruction for 2026.1.28, plus `suews schema migrate your_config.yml --target-version 2026.4`; lines 1231-1232 and 1247-1252 give it for 2025.10.15 and 2025.11.20.
 - Observed (both compiles, verbatim commands): on the release sample configurations of 2025.10.15, 2025.11.20, 2026.1.28 and 2026.4.3, `suews schema migrate your_config.yml` exits 0, reports the file as already at `2026.6.dev24` ("normalised", "Needs review") and writes a copy that still carries pre-2026.5 names (for example `netradiationmethod`, `soildepth`) and no `schema_version`. Opus asserted the promised renames: nine assertions per file failed. Codex left those promises untested, so its passes confirm nothing. `--target-version 2026.4` exits 1 with "No migration path available from schema 2026.6.dev24 to 2026.4" (both compiles), as do Codex's `--target-version 2026.6.devN` journeys (N = 8 .. 24) built from lines 233-236.
-- Why it is a page finding: lines 680-682 and 1515-1517 already say "Unsigned YAML is treated as current input by the Python loader. For an older unsigned file, use ``suews convert --from <known-source-version>``", but the release sections, whose readers hold exactly those files, do not. The comparator also records this as an internal contradiction between lines 1191/1231 and 680-682/1515-1517.
+- Why it is a page finding: the guide knows how unsigned files behave, but says so only in other sections. Lines 680-682 warn that for a file with no schema version "``suews schema migrate`` can exit successfully without creating a copy"; lines 687-694 give the `suews convert ... --from` route for such a file; lines 1515-1517 say "Unsigned YAML is treated as current input by the Python loader. For an older unsigned file, use ``suews convert --from <known-source-version>``". The release sections, whose readers hold exactly those files, say none of this. The comparator also records this as an internal contradiction between lines 1191/1231 and 680-682/1515-1517.
 - Scope: the claim covers configurations derived from the sample configuration each release shipped (unsigned, per the vendored fixtures). At those release tags `SUEWSConfig.to_yaml` stamped `schema_version`, so files written by the software itself are not shown to be affected.
 - Related: line 45 says that when `-f, --from` is omitted "the tool will auto-detect the version" (it names YAML sources). For unsigned YAML, `suews convert` instead refuses and asks for `--from` (Codex journeys on the dev5 block, line 947). The diagnostician attributed these to the compile, because the page documents `--from` for unsigned files elsewhere. The coordinator records them with F1 as part of the same inconsistent description of unsigned YAML, not as a separate finding.
 - Attribution: page, observed for the command outcome, inferred for the cause. Existing issues checked for a duplicate: none found (search for unsigned / `schema_version` / treated-as-current). Not filed.
@@ -78,12 +78,12 @@ The quoted sentences are conditional on older installations: line 599, "On a dev
 Neither states the behaviour of a dev24 installation, so the assertion (Opus only) extended the promise beyond its text.
 Withdrawn as a compile overreach; original evidence retained.
 
-### W2 (not raised; untested scope): validating an unsigned file directly
+### W2 (withdrawn: exercised, promise held): validating an unsigned file directly
 
 Lines 685-686 say "You can check this file directly with ``suews validate -p C --dry-run site.yml --format json``".
 On the unsigned release files this validation exits 1 (continuation-state fields such as `dt_since_start` or `qn_surfs`).
-The page promises a check, not a pass, and its example is a file "written with ``2026.6.dev11``". No unsigned dev11-era input was declared, so the case the page describes was not exercised.
-This is recorded as untested scope, not as a finding.
+The instruction covers unsigned files in general and was exercised. The page promises a check, not a pass, and the check ran and reported its errors, so the promise held and there is no finding.
+What remains untested is the separate conversion example for a file "written with ``2026.6.dev11``" (lines 687-695), because no unsigned dev11-era input was declared.
 
 ### Unresolved: legacy table conversion with a missing output directory (Opus only)
 
@@ -124,7 +124,7 @@ These are lessons for a later skill change, not changes made here.
 3. Choosing the reader's file when the page does not fix its version. The coordinator added a rule to both briefs: one journey per declared input the quoted sentence admits. The skill does not have this rule, and it multiplied Codex's journeys to 804.
 4. Expected-failure promises. A step the page says will fail needs an `expect_failure` marker, so that a correct failure is not scored as a failed step.
 5. Untested assertions need a stated reason for being untestable. Codex left 2312 of 4231 assertions untested, including mechanically checkable promises.
-6. A large page needs a stated branch budget. The skill says only to list unrun branches.
+6. Branch budget. Section 1 of the skill requires recording a branch/run budget, but gives no guidance on sizing one for a page this large. The compile briefs here said only "compile every documented alternative you can" and to list the rest. That is a coordinator omission against section 1, and the brief does not record a numeric budget.
 
 ## Limits and disclosures
 
@@ -132,7 +132,30 @@ These are lessons for a later skill change, not changes made here.
 - Blindness was instructed, not enforced. Compilers worked in neutral directories with read-only briefs and were told not to run `git` or `gh`, but nothing prevented it. Compiler output paths contained the labels `cur` and `neg`, and the input manifest noted which release files have no `schema_version` line (a provenance fact, stated identically to both compilers). Neither compiler, comparator nor diagnostician was given `references/pilot.md`, the issues or the expected failure.
 - Install mechanics differed between the two pages: the negative-control runs installed dependencies from the package index with pip; the corrected-guide runs installed the same wheel's dependencies from an offline wheelhouse with `uv pip install`, downloaded once on the same day. Two corrected-guide run sets were stopped and discarded before completion for install speed; their partial records are retained.
 - No step timed out (`grep` of every record), although host load was high.
-- Coordinator choices: the negative-control revision, the declared inputs, the one-journey-per-admitted-input rule and the `/tmp/suews_debug` substitution.
+- Coordinator choices: no numeric branch budget (see lesson 6); the negative-control revision, the declared inputs, the one-journey-per-admitted-input rule and the `/tmp/suews_debug` substitution.
+
+## Evidence index
+
+Records are identified by compile and journey (the run directory and `run_id` equal the journey ID), then step and assertion IDs.
+Compiled artefacts, by SHA-256 of `compile.json`, with cache keys `(page_source_hash, v13.5, model_id)` (all `attempt: 1`, `blind: true`):
+
+- corrected guide, Opus: `f895ff96255962130644b87fd0090818f2dbb1f9e3b870895930d6d5a8fe22de`
+- corrected guide, Codex: `a572b7d2e0a640b6269c590b828416a9ec32a461ba50cad6f1d0b423eb5bb657`
+- negative control, Opus: `6fd8c104b3525c18b7f0ef968ec328394d618821864f0b6f04afbe4bcfe7317f`
+- negative control, Codex: `30d8d05a9f5d65fd5d8464b0d991db066c197a2dd34dc0a8b2f8ea948909ea3c`
+
+Criterion 1 (negative control; R = release sample 2025.10.15, 2025.11.20, 2026.1.28 or 2026.4.3, copied to `site.yml`):
+
+- Opus `dev12-migrate-validate-R`: step `migrate` passed (exit 0); assertion `dev12-migrate-validate-R-migrated-written` failed; step `validate` unrun.
+- Codex `routing-dev12-release-R`: step `migrate` passed (exit 0); assertions `migrate-file`, `migrate-schema-2026.6.dev12` and `routing-values` failed; step `validate` failed (exit 2), with `validate-completion` and `json-report` failing.
+
+F1 (corrected guide, same four release samples copied to `your_config.yml`):
+
+- Opus `migrate-yourconfig-release-R`: step `s02` (`suews schema migrate your_config.yml`) passed (exit 0); nine rename and stamp assertions failed per journey (for 2025.10.15: `a04`-`a09`, `a11`, `a15`, `a18`). The same journey on `release-2026.6.5` (which says `schema_version: '2026.5'`) passed every assertion.
+- Opus `target-2026.4-release-R` (R = 2025.10.15, 2025.11.20, 2026.1.28): step `s02` (`... --target-version 2026.4`) failed (exit 1).
+- Codex `block-1221-release-R` (same R): step `s002` failed (exit 1), assertion `a0001` failed. Codex `block-1173-release-2026.4.3`, `block-1213-release-R` and `block-1252-release-2025.1x.x` passed with the rename promises untested.
+
+To reproduce without the retained records: build SUEWS from `31edb2e4e15`, copy `test/fixtures/release_configs/2026.4.3.yml` to an empty directory as `your_config.yml`, and run `suews schema migrate your_config.yml`. Expect exit 0, a migrated copy without `schema_version`, and `netradiationmethod` still present.
 
 ## Cost and wall time
 

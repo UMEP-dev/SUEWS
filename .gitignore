@@ -672,11 +672,12 @@ test/fixtures/gh846/*.zip
 # Conductor agent collaboration directory
 .context/
 
-# Auto-generated configuration-schema publisher artefacts
-# (produced by `python -m supy.data_model.configuration.exporter` /
-# `suews-schema publish`; the canonical committed copy lives at
-# docs/source/inputs/tables/schema.json)
+# Auto-generated configuration JSON Schema exports (docs/schema.json is ignored
+# above). None is tracked: the schema is derived from the Pydantic data model,
+# so regenerate it on demand with `suews schema export -o <path>` (one file) or
+# `python -m supy.data_model.configuration.exporter` (site/schemas/ bundle).
 site/schemas/
+docs/source/inputs/tables/schema.json
 
 # Generated plugin bundle: `make plugin` (scripts/build_plugin.py) copies the
 # single-source skill from .agents/skills/suews into the distributable plugin.

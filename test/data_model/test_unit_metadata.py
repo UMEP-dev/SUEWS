@@ -9,8 +9,6 @@ metadata rather than placeholder prose strings or exemptions.
 import copy
 import importlib
 import inspect
-import json
-from pathlib import Path
 import pkgutil
 from typing import Any, get_args
 
@@ -451,19 +449,12 @@ class TestConditionalUnitNegativeControls:
             )
 
 
-def test_snow_removal_limit_metadata_matches_swe_mm_and_committed_schema():
-    """Snow removal limits advertise SWE in mm in both Pydantic metadata and schema.json."""
+def test_snow_removal_limit_metadata_matches_swe_mm_and_exported_schema():
+    """Snow removal limits advertise SWE in mm in Pydantic metadata and the exported schema."""
     # ARRANGE
-    committed_schema_path = (
-        Path(__file__).resolve().parents[2]
-        / "docs"
-        / "source"
-        / "inputs"
-        / "tables"
-        / "schema.json"
-    )
-    committed_schema = json.loads(committed_schema_path.read_text(encoding="utf-8"))
-    committed_snow_props = committed_schema["$defs"]["SnowParams"]["properties"]
+    exported_snow_props = configuration.generate_json_schema()["$defs"]["SnowParams"][
+        "properties"
+    ]
     live_snow_props = core.SUEWSConfig.model_json_schema()["$defs"]["SnowParams"][
         "properties"
     ]
@@ -485,7 +476,7 @@ def test_snow_removal_limit_metadata_matches_swe_mm_and_committed_schema():
         assert "snow water equivalent" in display_lower
         assert "snow depth" not in display_lower
 
-        for props in (live_snow_props, committed_snow_props):
+        for props in (live_snow_props, exported_snow_props):
             prop = props[field_name]
             assert prop["unit"] == "mm"
             assert prop["default"] == pytest.approx(0.1)

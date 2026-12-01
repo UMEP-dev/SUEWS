@@ -45,7 +45,7 @@ Guidelines:
 ## Step 5: Check Documentation Needs
 
 - If data model changed: Run `python docs/generate_datamodel_rst.py`
-- If config schema changed: Run `suews schema export -o docs/source/inputs/tables/schema.json`
+- If config schema changed: no JSON Schema file to regenerate (none is committed; `suews schema export -o <path>` produces one on demand)
 - Update relevant `docs/` files for API changes
 
 ## Step 6: Show Summary

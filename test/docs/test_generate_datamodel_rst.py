@@ -11,6 +11,7 @@ from typing import Annotated, get_args
 from pydantic import BaseModel, Field
 import pytest
 
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
@@ -1509,8 +1510,8 @@ def test_generated_waterdistribution_rst_matches_validation_contract(tmp_path) -
     assert ":Status: Required when" in page
 
 
-def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None:
-    """Maintained user docs and committed schema.json agree with WaterDistribution rules."""
+def test_waterdist_user_docs_and_exported_schema_match_implementation() -> None:
+    """Maintained user docs and the exported JSON Schema agree with WaterDistribution rules."""
     # ARRANGE / ACT
     transition_guide = (
         PROJECT_ROOT / "docs" / "source" / "inputs" / "transition_guide.rst"
@@ -1530,11 +1531,7 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
         / "SUEWS_SiteInfo"
         / "SUEWS_WithinGridWaterDist.rst"
     ).read_text(encoding="utf-8")
-    committed_schema = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
+    exported_schema = generate_json_schema()
     live_wd_schema = WaterDistribution.model_json_schema()
 
     # ASSERT: transition_guide carries anchor, worked paved example, and all three rules
@@ -1560,15 +1557,15 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
     assert "diagonal elements should be zero" in legacy_table
     assert ":ref:`waterdist_yaml_rules`" in legacy_table
 
-    # ASSERT: committed schema.json WaterDistribution metadata stays synced with live model
-    committed_wd = committed_schema["$defs"]["WaterDistribution"]
-    assert committed_wd["description"] == live_wd_schema["description"]
-    assert committed_wd["title"] == live_wd_schema["title"]
+    # ASSERT: exported JSON Schema WaterDistribution metadata stays synced with live model
+    exported_wd = exported_schema["$defs"]["WaterDistribution"]
+    assert exported_wd["description"] == live_wd_schema["description"]
+    assert exported_wd["title"] == live_wd_schema["title"]
     for field_name in WaterDistribution.model_fields:
         if not field_name.startswith("to_"):
             continue
         assert (
-            committed_wd["properties"][field_name]["description"]
+            exported_wd["properties"][field_name]["description"]
             == live_wd_schema["properties"][field_name]["description"]
         )
     for surface_cls in (
@@ -1581,23 +1578,19 @@ def test_waterdist_user_docs_and_committed_schema_match_implementation() -> None
         WaterProperties,
     ):
         assert (
-            committed_schema["$defs"][surface_cls.__name__]["properties"]["waterdist"][
+            exported_schema["$defs"][surface_cls.__name__]["properties"]["waterdist"][
                 "description"
             ]
             == surface_cls.model_fields["waterdist"].description
         )
 
 
-def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> None:
-    """Generated reference pages and committed schema.json render all five conditional fields."""
+def test_generated_conditional_unit_rst_and_exported_schema_match(tmp_path) -> None:
+    """Generated reference pages and the exported JSON Schema render all five conditional fields."""
     # ARRANGE
     module = _load_generator_module()
     doc_data = module.ModelDocExtractor().extract_all_models()
-    committed_schema = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
+    exported_schema = generate_json_schema()
     live_schema = SUEWSConfig.model_json_schema()
 
     # ACT
@@ -1628,7 +1621,7 @@ def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> 
     assert "km |d^-1|" in co2_page
     assert "vehicle km m-2 day-1" not in co2_page
 
-    # ASSERT: committed schema.json stays synced with live model conditional_unit metadata
+    # ASSERT: exported JSON Schema stays synced with live model conditional_unit metadata
     for model_cls, field_name in (
         (StorageDrainParams, "drain_coef_1"),
         (StorageDrainParams, "drain_coef_2"),
@@ -1638,31 +1631,27 @@ def test_generated_conditional_unit_rst_and_committed_schema_match(tmp_path) -> 
     ):
         model_name = model_cls.__name__
         live_prop = live_schema["$defs"][model_name]["properties"][field_name]
-        committed_prop = committed_schema["$defs"][model_name]["properties"][field_name]
+        exported_prop = exported_schema["$defs"][model_name]["properties"][field_name]
         assert "unit" not in live_prop
-        assert "unit" not in committed_prop
-        assert committed_prop["conditional_unit"] == live_prop["conditional_unit"]
-        assert committed_prop["description"] == live_prop["description"]
+        assert "unit" not in exported_prop
+        assert exported_prop["conditional_unit"] == live_prop["conditional_unit"]
+        assert exported_prop["description"] == live_prop["description"]
 
 
 def test_stebbs_volume_hot_water_metadata_has_no_placeholders_and_matches_schema(
     generated_reference,
 ) -> None:
-    """STEBBS volume_hot_water carries real descriptions synced with schema.json."""
+    """STEBBS volume_hot_water carries real descriptions synced with the exported schema."""
     # ARRANGE
     output_dir, _ = generated_reference
-    committed_schema = json.loads(
-        (
-            PROJECT_ROOT / "docs" / "source" / "inputs" / "tables" / "schema.json"
-        ).read_text(encoding="utf-8")
-    )
+    exported_schema = generate_json_schema()
     live_schema = SUEWSConfig.model_json_schema()
 
     # ACT
     live_prop = live_schema["$defs"]["StebbsProperties"]["properties"][
         "volume_hot_water"
     ]
-    committed_prop = committed_schema["$defs"]["StebbsProperties"]["properties"][
+    exported_prop = exported_schema["$defs"]["StebbsProperties"]["properties"][
         "volume_hot_water"
     ]
     stebbs_page = (output_dir / "stebbsproperties.rst").read_text(encoding="utf-8")
@@ -1685,5 +1674,5 @@ def test_stebbs_volume_hot_water_metadata_has_no_placeholders_and_matches_schema
         value = live_prop[key]
         assert isinstance(value, str) and value.strip()
         assert value.isascii()
-        assert committed_prop[key] == value
+        assert exported_prop[key] == value
         assert f"{label} {value}" in volume_block

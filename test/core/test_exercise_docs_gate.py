@@ -364,12 +364,23 @@ def test_every_baseline_finding_must_be_accounted_for(pr) -> None:
     assert result_has(result, "['guide-F1'] are not accounted for")
 
 
-def test_untested_known_finding_counts_as_accounted_for(pr) -> None:
+def test_untested_known_finding_must_be_listed_as_untested_scope(pr) -> None:
+    """An untested known finding is a gap, so the page cannot be complete."""
     repo, head = pr
     untested = {**KNOWN, "verification": "untested"}
-    report = _signed_report(repo, head, findings=[untested])
-    result = _evaluate(repo, head, _snapshot("signed_off", report))
-    assert result.passed, result.failures
+    unlisted = _signed_report(repo, head, findings=[untested])
+    listed = _signed_report(repo, head, findings=[untested])
+    listed["pages"][0].update(
+        complete=False, untested_scope=["step 2 not rerun (guide-F1)"]
+    )
+    listed["verdict"] = "incomplete"
+
+    refused = _evaluate(repo, head, _snapshot("signed_off", unlisted))
+    accepted = _evaluate(repo, head, _snapshot("signed_off", listed))
+
+    assert result_has(refused, "untested findings ['guide-F1'] must be listed")
+    assert accepted.passed, accepted.failures
+    assert accepted.verdict == "incomplete"
 
 
 def test_baseline_changed_since_report_needs_fresh_report(git_env, tmp_path) -> None:
@@ -514,6 +525,49 @@ def test_deleting_a_signed_off_page_needs_a_fresh_report(pr) -> None:
 
     assert result_has(kept_in_pages, "missing from the report's removed_pages")
     assert result_has(pinned_before, "still present at the report's head_commit")
+
+
+def test_deletion_needs_a_readable_report_head_commit(git_env, tmp_path) -> None:
+    """A report whose head_commit cannot be read cannot sign off a deletion."""
+    repo = _make_repo(tmp_path)
+    (repo.root / OTHER).unlink()
+    head = repo.commit("delete page")
+    report = _report(repo, head, [], head_commit="f" * 40)
+    report["removed_pages"] = [{"path": OTHER, "reason": "page retired"}]
+
+    result = _evaluate(repo, head, _snapshot("signed_off", report))
+
+    assert result_has(result, "the deletion cannot be confirmed")
+
+
+MOVED = "docs/source/guide-moved.rst"
+
+
+def test_renamed_page_is_compared_with_its_source_baseline(git_env, tmp_path) -> None:
+    """A rename keeps the source page's recorded findings in the comparison."""
+    repo = _make_repo(tmp_path)
+    repo.git("mv", GUIDE, MOVED)
+    head = repo.commit("rename guide")
+    source_ref = {"path": gate.baseline_path(GUIDE), "revision": repo.base}
+
+    def report_with(baseline, findings):
+        page = _page_entry(repo, MOVED, head, findings)
+        page["baseline"] = baseline
+        return _report(repo, head, [page])
+
+    no_baseline = report_with(None, [])
+    dropped = report_with(source_ref, [])
+    carried = report_with(source_ref, [KNOWN])
+
+    results = [
+        _evaluate(repo, head, _snapshot("signed_off", r))
+        for r in (no_baseline, dropped, carried)
+    ]
+
+    assert results[0].renamed == {MOVED: GUIDE}
+    assert result_has(results[0], "does not compare against the baseline entry")
+    assert result_has(results[1], "['guide-F1'] are not accounted for")
+    assert results[2].passed, results[2].failures
 
 
 def test_include_outside_docs_selects_the_page(git_env, tmp_path: Path) -> None:

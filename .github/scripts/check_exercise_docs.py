@@ -409,7 +409,19 @@ def _validate_page(page: dict, where: str) -> list[str]:
     if not errors:
         errors.extend(_validate_completion(page, where))
     errors.extend(_validate_baseline_ref(page["baseline"], where))
-    errors.extend(_validate_findings(page["findings"], where, _check_report_finding))
+    finding_errors = _validate_findings(page["findings"], where, _check_report_finding)
+    errors.extend(finding_errors)
+    if not finding_errors and _is_str_list(page["untested_scope"]):
+        # An untested finding is a gap in the run, so it must be listed as
+        # untested scope, which in turn makes the page incomplete.
+        untested = [
+            f["id"] for f in page["findings"] if f["verification"] == "untested"
+        ]
+        _err_if(
+            bool(untested) and not page["untested_scope"],
+            errors,
+            f"{where}: untested findings {untested} must be listed in untested_scope",
+        )
     return errors
 
 
@@ -739,6 +751,7 @@ class Result:
 
     changed: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    renamed: dict[str, str] = field(default_factory=dict)
     failures: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     coverage_missing: list[str] = field(default_factory=list)
@@ -804,16 +817,18 @@ def hand_written_pages(git: Git, rev: str) -> list[str]:
 
 def select_pages(
     git: Git, merge_base: str, head: str
-) -> tuple[list[str], list[str], dict[str, set[str]]]:
+) -> tuple[list[str], list[str], dict[str, set[str]], dict[str, str]]:
     """Select the hand-written pages a pull request affects.
 
     Returns (pages to report on, deleted hand-written pages, include closure of
-    each selected page at head). A page is selected when it changed directly
-    and is hand-written at the merge base or the head (a lost label is no
-    escape), or when a file it includes changed.
+    each selected page at head, renamed pages as {head path: base path}). A
+    page is selected when it changed directly and is hand-written at the merge
+    base or the head (a lost label is no escape), or when a file it includes
+    changed.
     """
     changed: set[str] = set()
     removed: set[str] = set()
+    renamed: dict[str, str] = {}
     touched: set[str] = set()
     # The diff is repository-wide: a page may include files outside docs/source.
     for status, old, new in git.diff_name_status(merge_base, head, "."):
@@ -827,6 +842,9 @@ def select_pages(
             continue
         if base_hw or (_is_doc_page(new) and _label(git, head, new) == "hand-written"):
             changed.add(new)
+            if status == "R" and base_hw:
+                # The baseline entry is keyed by the base path; keep the link.
+                renamed[new] = old
     closures: dict[str, set[str]] = {}
     if touched:
         for page in hand_written_pages(git, head):
@@ -843,7 +861,7 @@ def select_pages(
                 changed.add(page)
     for page in changed:
         closures.setdefault(page, include_closure(git, head, page))
-    return sorted(changed), sorted(removed), closures
+    return sorted(changed), sorted(removed), closures, renamed
 
 
 def baseline_coverage(git: Git, base: str) -> tuple[int, list[str], list[str]]:
@@ -877,7 +895,9 @@ def evaluate(git: Git, base: str, head: str, snapshot: dict) -> Result:
     result.inventory, result.coverage_missing, result.coverage_invalid = (
         baseline_coverage(git, base)
     )
-    result.changed, result.removed, closures = select_pages(git, merge_base, head)
+    result.changed, result.removed, closures, result.renamed = select_pages(
+        git, merge_base, head
+    )
     if not result.changed and not result.removed:
         result.notes.append("no hand-written page changed; nothing to check")
         return result
@@ -926,9 +946,14 @@ def _check_report_content(
             result.failures.append(
                 f"{path}: deleted hand-written page missing from the report's removed_pages"
             )
-        elif git.has_commit(report["head_commit"]) and (
-            git.show(report["head_commit"], path) is not None
-        ):
+        elif not git.has_commit(report["head_commit"]):
+            # Without the report's commit the deletion cannot be dated against it.
+            result.failures.append(
+                f"{path}: the report's head_commit {report['head_commit'][:12]} is "
+                "not available, so the deletion cannot be confirmed; a fresh "
+                "report is needed"
+            )
+        elif git.show(report["head_commit"], path) is not None:
             # The report must have been made after the deletion it signs off.
             result.failures.append(
                 f"{path}: still present at the report's head_commit "
@@ -945,7 +970,8 @@ def _check_report_content(
                 f"{path}: report sources omit included files {unlisted}"
             )
         _check_current(git, head, page, result)
-        _check_baseline(git, base, report["base_commit"], page, result)
+        source = result.renamed.get(path, path)
+        _check_baseline(git, base, report["base_commit"], page, source, result)
 
 
 def _check_current(git: Git, head: str, page: dict, result: Result) -> None:
@@ -983,17 +1009,19 @@ def _check_current(git: Git, head: str, page: dict, result: Result) -> None:
 
 
 def _check_baseline(
-    git: Git, base: str, report_base: str, page: dict, result: Result
+    git: Git, base: str, report_base: str, page: dict, source: str, result: Result
 ) -> None:
     """Compare the report's baseline use with the entry trusted at the base.
 
-    The entry must have been read at the report's pinned base commit, which
-    lies on the base branch, and must be unchanged at the current base. Every
-    finding the entry records is accounted for as ``known`` or ``resolved``,
-    and every such finding cites an ID the entry records.
+    ``source`` is the page's path at the base: the page itself, or the path it
+    was renamed from, whose entry still holds its recorded findings. The entry
+    must have been read at the report's pinned base commit, which lies on the
+    base branch, and must be unchanged at the current base. Every finding the
+    entry records is accounted for as ``known`` or ``resolved``, and every
+    such finding cites an ID the entry records.
     """
     path = page["path"]
-    expected = baseline_path(path)
+    expected = baseline_path(source)
     current = git.show(base, expected)
     ref = page["baseline"]
     if ref is None:
@@ -1032,7 +1060,7 @@ def _check_baseline(
     except ValueError as error:
         result.failures.append(f"{path}: baseline entry is not valid JSON: {error}")
         return
-    errors = validate_baseline(entry, path)
+    errors = validate_baseline(entry, source)
     if errors:
         result.failures.extend(errors)
         return

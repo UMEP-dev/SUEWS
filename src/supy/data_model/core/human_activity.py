@@ -710,6 +710,38 @@ class IrrigationParams(
         )
         return inst
 
+    @field_validator("daywat", mode="after")
+    @classmethod
+    def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
+        """Require each ``daywat`` weekday flag to be exactly 0 or 1 (gh#517).
+
+        The kernel stores these flags as reals but treats them as on/off
+        switches, so any other value (a fraction, 2, NaN) has no defined
+        meaning. ``None`` (unset) is still accepted.
+        """
+        bad = [
+            f"{day}={value!r}"
+            for day in (
+                "monday",
+                "tuesday",
+                "wednesday",
+                "thursday",
+                "friday",
+                "saturday",
+                "sunday",
+            )
+            if (value := getattr(v, day, None)) is not None
+            and not (math.isfinite(value) and value in {0.0, 1.0})
+        ]
+        if bad:
+            raise ValueError(
+                "irrigation.daywat flags must be 0 (no irrigation) or 1 "
+                f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
+                "Use irrigation.daywatper for the fraction of properties "
+                "irrigating on a given day."
+            )
+        return v
+
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
     def _validate_irrigation_doy(cls, v: Any, info: ValidationInfo) -> Any:

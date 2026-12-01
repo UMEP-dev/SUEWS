@@ -326,6 +326,25 @@ def test_live_traffic_edit_rejected_by_engine_handoff(anchors):
         config.validate_for_engine()
 
 
+@pytest.mark.parametrize(
+    "value", [WRAPPED_NULL, [1.0], "1.0", True], ids=["mapping", "list", "str", "bool"]
+)
+def test_live_non_numeric_slot_rejected_by_engine_handoff(anchors, value):
+    """A slot edited in place to a non-number cannot reach the engine, active or not."""
+    data = copy.deepcopy(anchors[BASELINE])
+    data["model"]["physics"]["emissions"] = {"value": 0}
+    for anchor_data in (anchors[BASELINE], data):
+        config = SUEWSConfig.from_dict(copy.deepcopy(anchor_data))
+        config.sites[0].properties.anthropogenic_emissions.heat.ahprof_24hr.working_day[
+            "1"
+        ] = copy.deepcopy(value)
+        with pytest.raises(
+            ValueError,
+            match=r"anthropogenic_emissions\.heat\.ahprof_24hr\.working_day\.1 \(",
+        ):
+            config.validate_for_engine()
+
+
 def test_anchors_still_load(anchors):
     """Every anchor supplies the values its schemes read."""
     for data in anchors.values():

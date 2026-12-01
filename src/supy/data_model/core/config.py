@@ -8408,6 +8408,28 @@ class SUEWSConfig(DataModelBase):
                     ):
                         setattr(profile, day_type, normalised)
 
+                    # A slot takes a plain number or null. Loading already refuses
+                    # anything else; this catches an in-place edit, such as a
+                    # ``{value: ...}`` mapping, before export or engine handoff
+                    # (gh#2309).
+                    non_numeric = [
+                        f"properties.{profile_name}.{day_type}.{hour} "
+                        f"({type(value).__name__})"
+                        for hour, value in normalised.items()
+                        if value is not None
+                        and (
+                            isinstance(value, (bool, np.bool_))
+                            or not isinstance(value, (int, float, np.number))
+                        )
+                    ]
+                    if non_numeric:
+                        errors.append(
+                            f"{site_name}: hourly profile slot(s) "
+                            f"{', '.join(non_numeric)} must be plain numbers "
+                            "or null"
+                        )
+                        continue
+
                     # Inactive schemes permit an explicit empty mapping {}; active
                     # schemes and any non-empty mapping must cover all hours 1..24.
                     if not is_active and len(normalised) == 0:

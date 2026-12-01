@@ -570,6 +570,96 @@ def test_renamed_page_is_compared_with_its_source_baseline(git_env, tmp_path) ->
     assert results[2].passed, results[2].failures
 
 
+def _repo_including(tmp_path: Path, guide_suffix: str, files: dict[str, str]) -> Repo:
+    repo = _make_repo(tmp_path)
+    repo.git("checkout", "-q", "master")
+    for path, text in files.items():
+        repo.write(path, text)
+    repo.write(GUIDE, GUIDE_TEXT + guide_suffix)
+    repo.base = repo.commit("guide with includes")
+    repo.git("checkout", "-q", "-B", "pr")
+    return repo
+
+
+def test_include_is_followed_through_any_extension(git_env, tmp_path) -> None:
+    """guide.rst -> fragment.rstinc -> commands.txt: the last file is a dependency."""
+    repo = _repo_including(
+        tmp_path,
+        "\n.. include:: fragment.rstinc\n",
+        {
+            "docs/source/fragment.rstinc": "Intro.\n\n.. include:: commands.txt\n",
+            "docs/source/commands.txt": "suews run\n",
+        },
+    )
+    repo.write("docs/source/commands.txt", "suews run --verbose\n")
+    head = repo.commit("edit nested include")
+    assert _evaluate(repo, head, _snapshot("no_report")).changed == [GUIDE]
+
+
+def test_literalinclude_content_is_not_parsed(git_env, tmp_path) -> None:
+    """Text inside a literally included file names no further dependency."""
+    repo = _repo_including(
+        tmp_path,
+        "\n.. literalinclude:: shown.rst\n",
+        {
+            "docs/source/shown.rst": ".. include:: hidden.txt\n",
+            "docs/source/hidden.txt": "a\n",
+        },
+    )
+    repo.write("docs/source/hidden.txt", "b\n")
+    head = repo.commit("edit a file only quoted as text")
+    assert _evaluate(repo, head, _snapshot("no_report")).changed == []
+
+
+def test_include_extraction_respects_rst_syntax() -> None:
+    text = """Intro::
+
+    .. include:: literal-block.txt
+
+.. code-block:: rst
+
+   .. include:: code-example.txt
+
+.. This comment mentions
+   .. include:: commented.txt
+
+.. note::
+
+   .. include:: inside note.txt
+
+.. only:: html
+
+   .. include:: /from-root.txt
+      :start-line: 2
+
+.. include:: <isonum.txt>
+"""
+    assert gate.include_targets(text) == [
+        ("include", "inside note.txt"),
+        ("include", "/from-root.txt"),
+    ]
+
+
+def test_include_path_with_spaces_selects_the_page(git_env, tmp_path) -> None:
+    repo = _repo_including(
+        tmp_path,
+        "\n.. include:: fragments/install steps.txt\n",
+        {"docs/source/fragments/install steps.txt": "pip install supy\n"},
+    )
+    repo.write("docs/source/fragments/install steps.txt", "uv pip install supy\n")
+    head = repo.commit("edit a spaced include")
+    assert _evaluate(repo, head, _snapshot("no_report")).changed == [GUIDE]
+
+
+def test_page_renamed_out_of_rst_counts_as_deleted(git_env, tmp_path) -> None:
+    repo = _make_repo(tmp_path)
+    repo.git("mv", GUIDE, "docs/source/guide.md")
+    head = repo.commit("convert guide to markdown")
+    result = _evaluate(repo, head, _snapshot("no_report"))
+    assert result.removed == [GUIDE]
+    assert result.changed == []
+
+
 def test_include_outside_docs_selects_the_page(git_env, tmp_path: Path) -> None:
     """A literalinclude of a repository file outside docs/source is a dependency."""
     repo = _make_repo(tmp_path)
@@ -651,7 +741,23 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
             lambda r: r["pages"][0].update(blockers=["service down"]),
             "cannot be complete",
         ),
-        (False, lambda r: r["pages"][0].update(evidence=[]), "evidence must point"),
+        (False, lambda r: r["pages"][0].update(evidence=[]), "evidence must be a non"),
+        (
+            False,
+            lambda r: r["pages"][0].update(evidence=[" "]),
+            "evidence must be a non",
+        ),
+        (False, lambda r: r.update(schema_version=True), "unsupported schema_version"),
+        (
+            True,
+            lambda r: r["pages"][0]["findings"][0].update(evidence=[]),
+            "an observed finding must point to its evidence",
+        ),
+        (
+            True,
+            lambda r: r["pages"][0]["findings"][0].update(evidence=[""]),
+            "evidence must be an array of non-blank strings",
+        ),
         (
             False,
             lambda r: r["pages"][0].update(untested_scope=["branch B"]),
@@ -677,6 +783,48 @@ def test_malformed_report_fails(pr, with_new: bool, mutate, message: str) -> Non
     mutate(report)
     result = _evaluate(repo, head, _snapshot("signed_off", report))
     assert result_has(result, message), result.failures
+
+
+BAD_VALUES = [[], {}, None, 0, True, "x", [[]], [{}]]
+
+
+def _shape_paths(report: dict) -> list[tuple]:
+    """Every key path in a report: top level, first page, first source, finding."""
+    page = report["pages"][0]
+    return [
+        *((k,) for k in report),
+        *(("pages", 0, k) for k in page),
+        *(("pages", 0, "sources", 0, k) for k in page["sources"][0]),
+        *(("pages", 0, "findings", 0, k) for k in page["findings"][0]),
+        *(("pages", 0, "baseline", k) for k in page["baseline"]),
+    ]
+
+
+def test_malformed_types_never_crash_the_checker(pr, tmp_path: Path) -> None:
+    """Any JSON value in any report field is a schema failure, never a crash."""
+    repo, head = pr
+    template = _signed_report(repo, head)
+    for path in _shape_paths(template):
+        for bad in BAD_VALUES:
+            report = copy.deepcopy(template)
+            target = report
+            for step in path[:-1]:
+                target = target[step]
+            target[path[-1]] = bad
+            assert isinstance(gate.validate_report(report), list), (path, bad)
+            result = _evaluate(repo, head, _snapshot("signed_off", report))
+            assert isinstance(result.failures, list), (path, bad)
+    nested = _snapshot("signed_off", "[" * 100_000 + "]" * 100_000)
+    assert result_has(_evaluate(repo, head, nested), "not valid JSON")
+    report = copy.deepcopy(template)
+    report["verdict"] = []
+    snapshot = tmp_path / "bad.json"
+    snapshot.write_text(json.dumps(_snapshot("signed_off", report)), encoding="utf-8")
+    code = gate.main([
+        "--repo-root", str(repo.root), "--base", repo.base, "--head", head,
+        "--snapshot", str(snapshot),
+    ])  # fmt: skip
+    assert code == 0
 
 
 def test_duplicate_json_keys_are_rejected(pr) -> None:

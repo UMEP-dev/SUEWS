@@ -231,6 +231,22 @@ def _is_str_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
+def _is_evidence(value: Any) -> bool:
+    """Return True for a list of non-blank strings (it may be empty)."""
+    return isinstance(value, list) and all(_is_str(v) and v.strip() for v in value)
+
+
+def _one_of(value: Any, choices: set[str]) -> bool:
+    """Membership that tolerates unhashable JSON values."""
+    return isinstance(value, str) and value in choices
+
+
+def _unique(values: list[Any]) -> bool:
+    """Return True when no two JSON values are equal (hashable or not)."""
+    seen = [json.dumps(v, sort_keys=True) for v in values]
+    return len(seen) == len(set(seen))
+
+
 def _is_cache_key(value: Any) -> bool:
     return (
         isinstance(value, list)
@@ -286,7 +302,8 @@ def validate_report(report: Any) -> list[str]:
     errors: list[str] = []
     if not isinstance(report, dict):
         return ["report: expected a JSON object"]
-    if report.get("schema_version") != 1:
+    version = report.get("schema_version")
+    if type(version) is not int or version != 1:
         return [f"report: unsupported schema_version {report.get('schema_version')!r}"]
     if not _check_keys(report, _REPORT_KEYS, "report", errors):
         return errors
@@ -298,7 +315,7 @@ def validate_report(report: Any) -> list[str]:
             f"report: {key} must be a full lower-case commit",
         )
     _err_if(
-        report["verdict"] not in _VERDICTS,
+        not _one_of(report["verdict"], _VERDICTS),
         errors,
         f"report: unknown verdict {report['verdict']!r}",
     )
@@ -313,7 +330,7 @@ def validate_report(report: Any) -> list[str]:
     if not isinstance(pages, list):
         return [*errors, "report: pages must be an array"]
     paths = [p.get("path") for p in pages if isinstance(p, dict)]
-    _err_if(len(paths) != len(set(paths)), errors, "report: page paths must be unique")
+    _err_if(not _unique(paths), errors, "report: page paths must be unique")
     for i, page in enumerate(pages):
         where = f"report.pages[{i}]"
         if _check_keys(page, _PAGE_KEYS, where, errors):
@@ -389,7 +406,7 @@ def _validate_page(page: dict, where: str) -> list[str]:
         f"{where}: page_hash must be a SHA-256 hex digest",
     )
     _err_if(
-        page["status"] not in _STATUSES,
+        not _one_of(page["status"], _STATUSES),
         errors,
         f"{where}: unknown status {page['status']!r}",
     )
@@ -398,12 +415,18 @@ def _validate_page(page: dict, where: str) -> list[str]:
         errors,
         f"{where}: complete must be a boolean",
     )
-    for key in ("untested_scope", "blockers", "evidence"):
+    for key in ("untested_scope", "blockers"):
         _err_if(
             not _is_str_list(page[key]),
             errors,
             f"{where}: {key} must be an array of strings",
         )
+    _err_if(
+        not _is_evidence(page["evidence"]) or not page["evidence"],
+        errors,
+        f"{where}: evidence must be a non-empty array of non-blank strings "
+        "pointing to the retained run or factual-check record",
+    )
     errors.extend(_validate_sources(page, where))
     errors.extend(_validate_cache_keys(page, where))
     if not errors:
@@ -440,7 +463,7 @@ def _validate_sources(page: dict, where: str) -> list[str]:
                 f"{sw}: sha256 must be a SHA-256 hex digest",
             )
     paths = [s.get("path") for s in sources if isinstance(s, dict)]
-    if all(isinstance(p, str) for p in paths):
+    if all(isinstance(p, str) for p in paths) and len(paths) == len(sources):
         _err_if(
             paths != sorted(paths) or len(paths) != len(set(paths)),
             errors,
@@ -516,11 +539,6 @@ def _validate_completion(page: dict, where: str) -> list[str]:
         errors,
         f"{where}: a blocked page must state its blockers",
     )
-    _err_if(
-        not page["evidence"],
-        errors,
-        f"{where}: evidence must point to the retained run or factual-check record",
-    )
     return errors
 
 
@@ -563,19 +581,24 @@ def _check_report_finding(finding: Any, fw: str) -> list[str]:
         f"{fw}: id and summary must be non-empty strings",
     )
     _err_if(
-        cls not in {"known", "new", "resolved"},
+        not _one_of(cls, {"known", "new", "resolved"}),
         errors,
         f"{fw}: unknown classification {cls!r}",
     )
     _err_if(
-        finding["verification"] not in {"observed", "untested"},
+        not _one_of(finding["verification"], {"observed", "untested"}),
         errors,
         f"{fw}: unknown verification {finding['verification']!r}",
     )
     _err_if(
-        not _is_str_list(finding["evidence"]),
+        not _is_evidence(finding["evidence"]),
         errors,
-        f"{fw}: evidence must be an array of strings",
+        f"{fw}: evidence must be an array of non-blank strings",
+    )
+    _err_if(
+        finding["verification"] == "observed" and not finding["evidence"],
+        errors,
+        f"{fw}: an observed finding must point to its evidence",
     )
     _err_if(
         cls == "new" and finding["baseline_id"] is not None,
@@ -583,12 +606,12 @@ def _check_report_finding(finding: Any, fw: str) -> list[str]:
         f"{fw}: a new finding must have a null baseline_id",
     )
     _err_if(
-        cls in {"known", "resolved"} and not _is_str(finding["baseline_id"]),
+        _one_of(cls, {"known", "resolved"}) and not _is_str(finding["baseline_id"]),
         errors,
         f"{fw}: a {cls} finding must name its baseline_id",
     )
     _err_if(
-        cls in {"new", "resolved"} and finding["verification"] != "observed",
+        _one_of(cls, {"new", "resolved"}) and finding["verification"] != "observed",
         errors,
         f"{fw}: a {cls} finding requires observed evidence",
     )
@@ -631,7 +654,8 @@ def validate_baseline(entry: Any, page: str) -> list[str]:
     """Return schema errors in one baseline entry (empty when valid)."""
     errors: list[str] = []
     where = baseline_path(page)
-    if not isinstance(entry, dict) or entry.get("schema_version") != 1:
+    version = entry.get("schema_version") if isinstance(entry, dict) else None
+    if type(version) is not int or version != 1:
         return [f"{where}: expected a schema_version 1 object"]
     if not _check_keys(entry, _BASELINE_KEYS, where, errors):
         return errors
@@ -676,7 +700,9 @@ def validate_baseline(entry: Any, page: str) -> list[str]:
 def _validate_baseline_status(entry: dict, where: str) -> list[str]:
     errors: list[str] = []
     status = entry["status"]
-    _err_if(status not in _STATUSES, errors, f"{where}: unknown status {status!r}")
+    _err_if(
+        not _one_of(status, _STATUSES), errors, f"{where}: unknown status {status!r}"
+    )
     if status == "blocked":
         _err_if(
             not _is_str(entry["blocking_reason"]) or not entry["untested_scope"],
@@ -724,7 +750,7 @@ def extract_report(comments: list[dict]) -> tuple[dict | None, Any, str | None]:
         return comment, None, "the marked block must be exactly one fenced json block"
     try:
         return comment, _load_json(match.group(1)), None
-    except ValueError as error:
+    except (ValueError, RecursionError) as error:
         return comment, None, f"the report is not valid JSON: {error}"
 
 
@@ -765,7 +791,50 @@ class Result:
         return not self.failures
 
 
-_INCLUDE = re.compile(r"^[ \t]*\.\.[ \t]+(?:include|literalinclude)::[ \t]+(\S+)", re.M)
+_DIRECTIVE = re.compile(r"^\.\.[ \t]+([A-Za-z0-9][A-Za-z0-9_:+.-]*)::(?:[ \t]+(.*))?$")
+_NOT_COMMENT = re.compile(r"^\.\.[ \t]+(?:_|\[|\|)")
+# Directives whose body docutils does not parse as reStructuredText.
+_LITERAL_BODY = {"code-block", "code", "sourcecode", "parsed-literal", "raw", "math"}
+
+
+def include_targets(text: str) -> list[tuple[str, str]]:
+    """Return (directive, argument) for each ``include``/``literalinclude``.
+
+    Skips the bodies of comments, literal blocks (``::``) and directives whose
+    body is not parsed as reStructuredText, so an example in a code block is
+    not a dependency. The argument is the rest of the directive line, so a
+    path containing spaces is kept whole. Docutils standard includes
+    (``<name>``) are not repository files and are skipped.
+    """
+    out: list[tuple[str, str]] = []
+    skip_deeper_than: int | None = None
+    for raw in text.splitlines():
+        line = raw.expandtabs(8)
+        stripped = line.strip()
+        if not stripped:
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if skip_deeper_than is not None:
+            if indent > skip_deeper_than:
+                continue
+            skip_deeper_than = None
+        match = _DIRECTIVE.match(stripped)
+        if match:
+            name, arg = match.group(1), (match.group(2) or "").strip()
+            if name in {"include", "literalinclude"}:
+                if arg and not arg.startswith("<"):
+                    out.append((name, arg))
+            elif name in _LITERAL_BODY:
+                skip_deeper_than = indent
+        elif (
+            stripped.startswith("..")
+            and (stripped == ".." or stripped[2] in " \t")
+            and not _NOT_COMMENT.match(stripped)
+        ):
+            skip_deeper_than = indent  # a comment and its indented body
+        elif stripped.endswith("::"):
+            skip_deeper_than = indent  # an expanded literal block follows
+    return out
 
 
 def _is_doc_page(path: str) -> bool:
@@ -780,29 +849,36 @@ def _label(git: Git, rev: str, path: str) -> str | None:
 def include_closure(git: Git, rev: str, page: str) -> set[str]:
     """Return the page plus every file it includes, transitively, at ``rev``.
 
-    Follows ``include`` and ``literalinclude`` directives; a leading ``/`` is
-    relative to ``docs/source`` (Sphinx's source root), otherwise to the
-    including file's directory.
+    Follows ``include`` directives into the included file, whatever its
+    extension, and records ``literalinclude`` targets without reading them
+    (their content is literal text). A leading ``/`` is relative to
+    ``docs/source`` (Sphinx's source root), otherwise to the including file's
+    directory. Other file-reading directives (``csv-table :file:``,
+    ``raw :file:``, images, ``:download:``) are not followed.
     """
     seen: set[str] = set()
+    parse: set[str] = {page}
     todo = [page]
     while todo:
         path = todo.pop()
         if path in seen:
             continue
         seen.add(path)
-        data = git.show(rev, path)
-        if data is None or not path.endswith((".rst", ".txt", ".inc")):
+        data = git.show(rev, path) if path in parse else None
+        if data is None:
             continue
-        for target in _INCLUDE.findall(data.decode("utf-8", "replace")):
+        for directive, target in include_targets(data.decode("utf-8", "replace")):
             root = (
                 DOCS_ROOT if target.startswith("/") else str(PurePosixPath(path).parent)
             )
             resolved = os.path.normpath(f"{root}/{target.lstrip('/')}").replace(
                 os.sep, "/"
             )
-            if not resolved.startswith(".."):
-                todo.append(resolved)
+            if resolved.startswith(".."):
+                continue
+            if directive == "include":
+                parse.add(resolved)
+            todo.append(resolved)
     return seen
 
 
@@ -836,7 +912,8 @@ def select_pages(
         if not _is_doc_page(old) and not _is_doc_page(new):
             continue
         base_hw = _is_doc_page(old) and _label(git, merge_base, old) == "hand-written"
-        if status == "D":
+        if status == "D" or (status == "R" and not _is_doc_page(new)):
+            # A page renamed out of docs/source or away from .rst is gone as a page.
             if base_hw:
                 removed.add(old)
             continue
@@ -912,7 +989,12 @@ def evaluate(git: Git, base: str, head: str, snapshot: dict) -> Result:
     elif error:
         result.failures.append(f"report comment {comment['id']}: {error}")
     else:
-        schema_errors = validate_report(report)
+        try:
+            schema_errors = validate_report(report)
+        except (TypeError, AttributeError, IndexError, KeyError, RecursionError) as exc:
+            # A shape the validators did not anticipate is still a bad report,
+            # never a crash: report-only mode must stay green.
+            schema_errors = [f"report: malformed ({type(exc).__name__}: {exc})"]
         if schema_errors:
             result.failures.extend(
                 f"report comment {comment['id']}: {e}" for e in schema_errors
@@ -964,7 +1046,10 @@ def _check_report_content(
         if page is None:
             continue
         listed = {s["path"] for s in page["sources"]}
-        unlisted = sorted(closures.get(path, {path}) - listed)
+        required = {
+            p for p in closures.get(path, {path}) if git.show(head, p) is not None
+        }
+        unlisted = sorted(required - listed)
         if unlisted:
             result.failures.append(
                 f"{path}: report sources omit included files {unlisted}"

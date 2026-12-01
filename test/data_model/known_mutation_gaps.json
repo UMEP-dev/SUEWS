@@ -188,62 +188,6 @@
       "rationale": "Water drainage coefficients are inactive; tracked alongside non-water drainage contract cleanup."
     },
     {
-      "id": "ohm-coef-active-ohm",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.land_cover.*.ohm_coef.*.*"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active when storage_heat reads the land-cover OHM coefficients: grid OHM (1), the AnOHM spin-up fallback (3) and building-only DyOHM (8); full DyOHM (6) is recorded inactive.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "OHM coefficients a1/a2/a3 default to None and are dropped or nulled in engine YAML under active OHM storage heat. Rejecting the omission breaks vendored release configurations (release_configs/schema_deltas dev6/dev7) that omit ohm_coef; hardening needs a maintainer decision on a schema bump with a migration that writes the values the model used."
-    },
-    {
-      "id": "co2-anthropogenic-scalars-active",
-      "anchors": [
-        "co2_methods"
-      ],
-      "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_co2_fuel",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_factor_energy_vehicle",
-        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_heating",
-        "sites[0].properties.anthropogenic_emissions.co2.fraction_fossil_fuel_non_heating",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_co2_metabolism_min",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Active under every CO2 emissions method (11-16, 21-26, 31-36, 41-46); type_traffic_rate is read only for heat digit 4-6 and is recorded inactive under emissions=12.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#1991",
-        "#2001",
-        "#2002"
-      ],
-      "rationale": "Eight CO2Params scalars default to None and are dropped or nulled even when CO2 emissions are active. Rejecting the omission breaks loading of older sparse configurations that the gh#2001 migration supplies with only the point source (test_dev6_upgrade_supplies_missing_parent_blocks); hardening needs a maintainer decision on a schema bump with a migration that writes the values the model used."
-    },
-    {
       "id": "co2-biogenic-theta-inactive-rectangular",
       "anchors": [
         "co2_methods"
@@ -307,7 +251,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is not yet enforced; see co2-anthropogenic-scalars-active."
+      "rationale": "TrafficUnits is read only in the 4-6 branch of suews_phys_anthro.f95. Native-run witness (two-day January and June windows, every output column compared with the base anchor) at 2d98689f87b: perturbing the field to another finite value left all outputs unchanged, while a consumed control on the same anchor moved them. Where it is read (heat digit 4-6) it is not yet enforced (gh#2309)."
     },
     {
       "id": "ohm-coef-inactive-full-dyohm",
@@ -329,7 +273,7 @@
         "#2309",
         "#2001"
       ],
-      "rationale": "Under storage_heat=6 suews_phys_ohm.f95 computes qs_surf from a1_<surface> state, not OHM_coef. Native-run witness at 2d98689f87b (all_surfaces_baseline with storage_heat=6, four January days): changing a1 in every regime on all seven surfaces left all outputs unchanged, while the same change on paved moved QS and fluxes under storage_heat 1 and 8. Under 1, 3 and 8 the gap is tracked by ohm-coef-active-ohm."
+      "rationale": "Under storage_heat=6 suews_phys_ohm.f95 computes qs_surf from a1_<surface> state, not OHM_coef. Native-run witness at 2d98689f87b (all_surfaces_baseline with storage_heat=6, four January days): changing a1 in every regime on all seven surfaces left all outputs unchanged, while the same change on paved moved QS and fluxes under storage_heat 1 and 8. Under 1, 3 and 8 an explicit null is rejected at load and an omission at the engine handoff (gh#2309)."
     },
     {
       "id": "ohm-thresholds-inactive-ehc-and-full-dyohm",
@@ -529,35 +473,7 @@
         "#2007",
         "#2101"
       ],
-      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (the energy emission factor also for a detailed QF method, unused at emissions=2), and the native bridge accepts them omitted or null below emissions 11 (#2363). The metabolic heat pair is carved out to co2-heat-metabolism-consumed-qf. (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
-    },
-    {
-      "id": "co2-heat-metabolism-consumed-qf",
-      "anchors": [
-        "all_surfaces_baseline",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_max",
-        "sites[0].properties.anthropogenic_emissions.co2.emission_heat_metabolism_min"
-      ],
-      "mutations": {
-        "omit": "dropped",
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "active_gap",
-      "active_condition": "Consumed for every emissions != 0: AnthropogenicEmissions computes QF_metab from emission_heat_metabolism_min/max, which sets QF_build (and the EHC qf_build diagnostic) whenever it reaches the base QF, raises warning 69, and enters the QF sum on detailed methods; omitted or null values are accepted by the data model and then refused by the native run.",
-      "owner_issue": "#2309",
-      "related_issues": [
-        "#2363",
-        "#2083",
-        "#2007"
-      ],
-      "rationale": "Carved out of co2-anthropogenic-scalars-inactive: these two are read by the kernel under emissions=2, so the native bridge keeps requiring them. A finite perturbation leaves the anchor outputs unchanged because QF_metab stays below the base QF there, which shows they do not move these anchors, not that they are unread (native witness of 30 Nov 2026 on PR #2470: the omit, wrapped null and bare null mutations are refused by the native run on every listed anchor in both windows; per-entry results recorded on PR #2470)."
+      "rationale": "CO2-only anthropogenic parameters are not read when CO2 emissions are off: AnthropogenicEmissions uses them only inside IF (calc_co2) (the energy emission factor also for a detailed QF method, unused at emissions=2), and the native bridge accepts them omitted or null below emissions 11 (#2363). The metabolic heat pair is read under every emissions method except 0 and is rejected when omitted or null (gh#2309). (native witness of 30 Nov 2026 on PR #2470: the PR #2465 witness procedure re-run on the PR head over the same January and June windows; every listed mutation now runs and matches the base anchor output exactly, with paired NaNs treated as equal; per-entry results recorded on PR #2470)."
     },
     {
       "id": "co2-biogenic-scalars-inactive",

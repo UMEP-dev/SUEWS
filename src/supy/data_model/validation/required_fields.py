@@ -24,6 +24,12 @@ This module contains:
   constants, the CO2 point source demanded whenever the emissions method adds
   it to the CO2 flux, consumed by
   ``SUEWSConfig._iter_critical_null_site_param_issues``.
+- ``CO2_*``, ``QF_STATISTICAL_HEAT_DIGITS``, ``HEAT_METABOLISM_SCALARS`` and
+  ``OHM_COEF_*``, the
+  anthropogenic CO2 scalars and land-cover OHM coefficients with the methods
+  that read them, consumed by
+  ``SUEWSConfig._iter_active_ohm_co2_scalar_issues`` (gh#2309); not yet
+  described in ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
   (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
   (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds and AnOHM
@@ -260,6 +266,32 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
     ),
 }
 
+# Anthropogenic CO2 scalars, each with the emissions methods under which
+# suews_phys_anthro.f95 reads it and the engine bridge
+# (``apply_anthro_emis_overrides``) requires it (gh#2309, gh#2470):
+# - the fuel emission factor, the fossil-fuel fractions and the CO2
+#   metabolism bounds build the CO2 flux only under a CO2 method
+#   (``EmissionsMethod >= 11``, ``calc_co2``);
+# - the vehicle energy factor converts traffic QF to CO2 under a CO2 method
+#   and builds QF itself under the statistical heat methods (units digit 4-6);
+# - the heat metabolism bounds set ``QF_metab`` under every method except 0.
+# Omitted or null, each was dropped from the engine YAML and refused only at
+# run time. Checked by SUEWSConfig._iter_active_ohm_co2_scalar_issues.
+CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
+CO2_ONLY_SCALARS: tuple[str, ...] = (
+    "emission_factor_co2_fuel",
+    "fraction_fossil_fuel_heating",
+    "fraction_fossil_fuel_non_heating",
+    "emission_co2_metabolism_max",
+    "emission_co2_metabolism_min",
+)
+CO2_VEHICLE_ENERGY_SCALAR: str = "emission_factor_energy_vehicle"
+QF_STATISTICAL_HEAT_DIGITS: tuple[int, ...] = (4, 5, 6)
+HEAT_METABOLISM_SCALARS: tuple[str, ...] = (
+    "emission_heat_metabolism_max",
+    "emission_heat_metabolism_min",
+)
+
 # Biogenic CO2 parameters on each vegetated surface with ``sfr > 0``, keyed by
 # the tens digit (family) of the biogenic emissions methods that read them in
 # suews_phys_biogenco2.f95: the rectangular hyperbola (1x) uses alpha and beta,
@@ -351,9 +383,18 @@ LAI_POWER_REQUIRED: RequirementTable = {
 # AnOHM spin-up fallback (3) and building-only DyOHM (8), which keeps grid OHM
 # for every surface before replacing the building term. Full DyOHM (6) and
 # DyOHM with STEBBS (7) compute QS from their own dynamic coefficients instead.
-# An unresolved method counts as reading them. Used for the threshold null
-# check; omitted ohm_coef terms are not yet rejected (gh#2309).
+# An unresolved method counts as reading them. The engine bridge
+# (``apply_ohm_overrides``) requires every season and term on all seven
+# surfaces under these methods, whatever their ``sfr``, because
+# ``OHM_coef_cal`` loops over every surface (gh#2309).
 OHM_COEF_STORAGE_HEAT_METHODS: tuple[int, ...] = (1, 3, 8)
+OHM_COEF_SEASONS: tuple[str, ...] = (
+    "summer_dry",
+    "summer_wet",
+    "winter_dry",
+    "winter_wet",
+)
+OHM_COEF_TERMS: tuple[str, ...] = ("a1", "a2", "a3")
 LAND_COVER_SURFACES: tuple[str, ...] = (
     "paved",
     "bldgs",

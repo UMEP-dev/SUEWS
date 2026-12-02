@@ -1498,6 +1498,16 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     assert check_step["env"]["TESTS_FILES"] == (
         "${{ needs.detect-changes.outputs.tests-files || '[]' }}"
     )
+    # The ready PR tier reaches the guard through env, so physics-core runs
+    # evaluate with --tier physics-core (physics skipped as tier_subset).
+    assert check_step["env"]["TEST_TIER"] == (
+        "${{ needs.determine_matrix.outputs.test_tier }}"
+    )
+    assert 'args=(--tier "$TEST_TIER")' in check_step["run"]
+    assert '"${args[@]}"' in check_step["run"]
+    # The pre-Schema-2 baseline fallback is gone: master carries Schema 2.
+    assert "BASELINE_SCHEMA" not in check_step["run"]
+    assert "GATE_AXIS_SCHEMA" not in check_step["env"]
     comment_step = next(
         s
         for s in job["steps"]

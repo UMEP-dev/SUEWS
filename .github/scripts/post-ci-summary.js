@@ -629,6 +629,12 @@ function formatIncompleteLaneReason(lane) {
       }
       return 'too few unchanged reference matches';
     }
+    case 'no_measured_tests': {
+      const tier = typeof d.tier === 'string' && d.tier ? sanitiseInlineText(d.tier) : null;
+      return tier
+        ? `no measured tests in \`${tier}\` tier witness artefact`
+        : 'no measured tests in tier witness artefact';
+    }
     case 'invalid_session_metadata':
       return 'malformed pytest session metadata';
     case 'invalid_baseline':
@@ -636,6 +642,25 @@ function formatIncompleteLaneReason(lane) {
     default:
       return lane && lane.reason ? sanitiseInlineText(lane.reason) : '';
   }
+}
+
+// Render a skipped-lane reason from trusted reason_code + numeric fields.
+// `check_test_duration.py --tier physics-core` reports the physics lane as
+// `skipped` (`tier_subset`) because that tier runs only a smoke witness; the
+// full physics comparison happens on physics-full pull requests and in the
+// merge queue.
+function formatSkippedLaneReason(lane) {
+  const d = lane && typeof lane.reason_details === 'object' && lane.reason_details !== null
+    ? lane.reason_details
+    : {};
+  if (lane && lane.reason_code === 'tier_subset') {
+    const measured = finiteInt(d.measured_count);
+    const tier = typeof d.tier === 'string' && d.tier ? sanitiseInlineText(d.tier) : null;
+    const runs = measured === null ? 'a witness subset' : plural(measured, 'witness test');
+    const prefix = tier ? `\`${tier}\` tier runs ${runs}` : `tier runs ${runs}`;
+    return `${prefix}; full comparison deferred to physics-full / merge queue`;
+  }
+  return 'not compared at this tier';
 }
 
 // The duration-guard section for a report written by
@@ -652,6 +677,7 @@ function durationGuardSection(report, { testTier } = {}) {
     l => finiteNumber(l.scaled_total_seconds) !== null && finiteNumber(l.delta_percent) !== null
   );
   const incomplete = laneEntries.filter(l => INCOMPLETE_LANE_STATUSES.has(l.status));
+  const skipped = laneEntries.filter(l => l.status === 'skipped');
   const regressed = evaluated.filter(l => l.regressed);
   const cleanEvaluated = evaluated.filter(l => !l.regressed);
   const warnings = [...(report.marker_warnings || [])].sort(
@@ -664,10 +690,16 @@ function durationGuardSection(report, { testTier } = {}) {
     l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}`
   );
 
+  const skippedLine = lane =>
+    `${sanitiseInlineText(lane.lane)} skipped (${formatSkippedLaneReason(lane)})`;
+
   if (regressed.length === 0 && warnings.length === 0 && incomplete.length === 0 && evaluated.length > 0) {
+    const skippedNote = skipped.length > 0
+      ? ` Not compared: ${skipped.map(skippedLine).join('; ')}.`
+      : '';
     return (
       `**Test duration guard** (Linux cp312, \`${tierLabel}\` tier): within +${thresholdPct}% of baseline ` +
-      `(${laneParts.join(', ')}; runner-normalised).`
+      `(${laneParts.join(', ')}; runner-normalised).${skippedNote}`
     );
   }
 
@@ -696,7 +728,11 @@ function durationGuardSection(report, { testTier } = {}) {
     const reason = reasonText ? ` (${reasonText})` : '';
     lines.push(`- **${laneName}** lane: ${status}${reason}`);
   }
-  if (incomplete.length > 0 && cleanEvaluated.length > 0) {
+  for (const lane of skipped) {
+    const laneName = sanitiseInlineText(lane.lane);
+    lines.push(`- **${laneName}** lane: skipped (${formatSkippedLaneReason(lane)})`);
+  }
+  if ((incomplete.length > 0 || skipped.length > 0) && cleanEvaluated.length > 0) {
     const cleanParts = cleanEvaluated.map(
       l => `${sanitiseInlineText(l.lane)} ${formatSignedPercent(l.delta_percent)}`
     );
@@ -809,5 +845,6 @@ module.exports.costMarkerSection = costMarkerSection;
 module.exports.withCostMarkerSection = withCostMarkerSection;
 module.exports.postCostMarkers = postCostMarkers;
 module.exports.durationGuardSection = durationGuardSection;
+module.exports.formatSkippedLaneReason = formatSkippedLaneReason;
 module.exports.withDurationGuardSection = withDurationGuardSection;
 module.exports.postDurationGuard = postDurationGuard;

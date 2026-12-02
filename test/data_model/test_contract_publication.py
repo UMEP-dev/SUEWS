@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
 import gzip
 import importlib.resources
 import importlib.util
@@ -55,6 +56,34 @@ def _snapshot_tree(root: Path) -> dict[str, bytes]:
         for p in sorted(root.rglob("*"))
         if p.is_file()
     }
+
+
+@pytest.fixture(scope="module")
+def _baseline_site(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Publish the default validated contracts site once per module (per worker).
+
+    Every arrange step that needs a plain ``publish_contracts_site(dest,
+    base_url="https://suews.io", validate=True)`` tree copies this one instead
+    of rebuilding it; schema validation of the bundles dominates each build.
+    Tests never touch this tree directly; teardown proves it stayed intact.
+    """
+    root = tmp_path_factory.mktemp("contract_baseline") / "contracts"
+    report = publish_contracts_site(root, base_url="https://suews.io", validate=True)
+    assert report["validated"] is True
+    before = _snapshot_tree(root)
+    yield root
+    assert _snapshot_tree(root) == before, "a test mutated the shared baseline site"
+
+
+@pytest.fixture
+def published_site(_baseline_site: Path) -> Callable[[Path], Path]:
+    """Return a factory that materialises a private copy of the baseline site."""
+
+    def _copy(dest: Path) -> Path:
+        shutil.copytree(_baseline_site, dest, symlinks=True)
+        return dest
+
+    return _copy
 
 
 def _add_indexed_historical_release(
@@ -172,11 +201,13 @@ def test_frozen_forcing_snapshots_are_packaged_immutable_and_current(
 
 
 def test_forcing_manifest_pin_rejects_coordinated_schema_and_manifest_tamper(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Changing forcing schema plus its manifest fails against the pinned manifest digest."""
     base = tmp_path / "contracts"
-    publish_contracts_site(base, base_url="https://suews.io", validate=True)
+    published_site(base)
 
     # Coordinated tamper in a published site: replace 1.0.0 schema with {} and recompute manifest.
     v100_dir = base / "forcing" / "1.0.0"
@@ -306,10 +337,11 @@ def test_publish_rejects_unrelated_destination_and_handles_permissions_and_clean
 
 def test_validator_rejects_nan_json_blank_root_html_and_missing_hist_links(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Reject NaN JSON constants, blank root HTML, and missing schema/manifest links."""
     base = tmp_path / "contracts"
-    publish_contracts_site(base, base_url="https://suews.io", validate=True)
+    published_site(base)
 
     # 1. Blank root index.html fails discovery-link check.
     root_html = base / "index.html"
@@ -438,10 +470,11 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
 @pytest.mark.medium
 def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Carry forward historical versions and leave existing destination untouched on conflict."""
     previous = tmp_path / "previous"
-    publish_contracts_site(previous, base_url="https://suews.io", validate=True)
+    published_site(previous)
 
     # Synthesise a previously published older forcing release (0.9.0) in the prior site.
     hist_ver = "0.9.0"
@@ -477,7 +510,7 @@ def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
     before_dest = _snapshot_tree(existing_dest)
 
     tampered_prev = tmp_path / "tampered_prev"
-    publish_contracts_site(tampered_prev, base_url="https://suews.io", validate=True)
+    published_site(tampered_prev)
     bad_cat = tampered_prev / "output" / "1.0.0" / "catalogue.json"
     bad_cat.write_bytes(bad_cat.read_bytes() + b" ")
     with pytest.raises(ContractPublicationError, match=r"output/1\.0\.0"):
@@ -535,10 +568,12 @@ def test_publish_rejects_symlinks_without_modifying_outside_targets(
     assert outside_marker.read_text(encoding="ascii") == "intact\n"
 
 
-def test_validator_forbids_external_schema_refs_offline(tmp_path: Path) -> None:
+def test_validator_forbids_external_schema_refs_offline(
+    tmp_path: Path, published_site: Callable[[Path], Path]
+) -> None:
     """Preserved schemas with external ``$ref`` fail offline without network fetches."""
     base = tmp_path / "contracts"
-    publish_contracts_site(base, base_url="https://suews.io", validate=True)
+    published_site(base)
 
     hist_dir = base / "forcing" / "0.7.0"
     hist_dir.mkdir(parents=True)
@@ -566,10 +601,11 @@ def test_validator_forbids_external_schema_refs_offline(tmp_path: Path) -> None:
 @pytest.mark.medium
 def test_validate_checks_discovery_metadata_and_latest_drift(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Validator catches metadata tampering, duplicate versions, and latest drift."""
     base = tmp_path / "contracts"
-    publish_contracts_site(base, base_url="https://suews.io", validate=True)
+    published_site(base)
 
     # 1. Drift in latest/
     latest_cat = base / "forcing" / "latest" / "catalogue.json"
@@ -619,10 +655,12 @@ def test_validate_checks_discovery_metadata_and_latest_drift(
     root_idx_path.write_bytes(orig_root_idx)
 
 
-def test_validate_rejects_bad_semver_and_broken_html_links(tmp_path: Path) -> None:
+def test_validate_rejects_bad_semver_and_broken_html_links(
+    tmp_path: Path, published_site: Callable[[Path], Path]
+) -> None:
     """Leading-zero SemVer, broken relative links, and path traversal fail closed."""
     base = tmp_path / "contracts"
-    publish_contracts_site(base, base_url="https://suews.io", validate=True)
+    published_site(base)
 
     # 1. Leading-zero SemVer directory (01.0.0) rejected by preservation and validation
     bad_semver_dir = base / "forcing" / "01.0.0"
@@ -750,11 +788,13 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
 
 @pytest.mark.medium
 def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """A destination containing ``..`` normalises cleanly and rolls back intact on rename error."""
     dest = tmp_path / "contracts"
-    publish_contracts_site(dest, base_url="https://suews.io", validate=True)
+    published_site(dest)
     alias = dest / ".." / "contracts"
 
     # Successful overwrite through a ``contracts/../contracts`` alias.
@@ -783,10 +823,11 @@ def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
 
 def test_preservation_validates_prior_index_inventory_and_digests(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Preservation fails on missing indexed releases or coordinated unpackaged tampering."""
     previous = tmp_path / "previous"
-    publish_contracts_site(previous, base_url="https://suews.io", validate=True)
+    published_site(previous)
     cat_bytes = (previous / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
     schema_bytes = (
         previous / "forcing" / "1.0.0" / "catalogue.schema.json"
@@ -825,14 +866,14 @@ def test_preservation_validates_prior_index_inventory_and_digests(
         publish_contracts_site(tmp_path / "out_tampered", preserve_from=tampered)
 
 
-@pytest.mark.medium
 def test_ownership_check_protects_nested_unrecognised_content(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Refuse replacement when unrelated files hide under index.html or latest/."""
     # Case 1: root index.html replaced by a directory containing an unrelated file.
     dest_html_dir = tmp_path / "dest_html_dir"
-    publish_contracts_site(dest_html_dir, base_url="https://suews.io", validate=True)
+    published_site(dest_html_dir)
     (dest_html_dir / "index.html").unlink()
     (dest_html_dir / "index.html").mkdir()
     keep_html = dest_html_dir / "index.html" / "keep.txt"
@@ -843,7 +884,7 @@ def test_ownership_check_protects_nested_unrecognised_content(
 
     # Case 2: unrelated file placed inside forcing/latest/.
     dest_latest = tmp_path / "dest_latest"
-    publish_contracts_site(dest_latest, base_url="https://suews.io", validate=True)
+    published_site(dest_latest)
     keep_latest = dest_latest / "forcing" / "latest" / "notes.txt"
     keep_latest.write_text("do-not-delete\n", encoding="ascii")
     with pytest.raises(
@@ -854,7 +895,7 @@ def test_ownership_check_protects_nested_unrecognised_content(
 
     # Case 3: unrelated file placed inside a version directory.
     dest_ver = tmp_path / "dest_ver"
-    publish_contracts_site(dest_ver, base_url="https://suews.io", validate=True)
+    published_site(dest_ver)
     keep_ver = dest_ver / "output" / "1.0.0" / "extra.txt"
     keep_ver.write_text("stay-put\n", encoding="ascii")
     with pytest.raises(
@@ -907,6 +948,7 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Standalone text output displays retained backup path and cleanup warnings."""
     spec = importlib.util.spec_from_file_location(
@@ -917,8 +959,7 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
     spec.loader.exec_module(mod)
 
     loaded = mod._load_contracts_module()
-    out_dir = tmp_path / "script_warn_site"
-    loaded.publish_contracts_site(out_dir, base_url="https://suews.io", validate=True)
+    out_dir = published_site(tmp_path / "script_warn_site")
 
     real_rmtree = shutil.rmtree
     retained_paths: list[Path] = []
@@ -946,14 +987,16 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
 
 @pytest.mark.medium
 def test_concurrent_thread_publishers_preserve_historical_releases(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Concurrent in-process publishers serialise on the destination lock."""
     dest = tmp_path / "contracts"
-    publish_contracts_site(dest, base_url="https://suews.io", validate=True)
+    published_site(dest)
 
     hist_src = tmp_path / "hist_src"
-    publish_contracts_site(hist_src, base_url="https://suews.io", validate=True)
+    published_site(hist_src)
     cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
     schema_bytes = (
         hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"
@@ -1017,13 +1060,14 @@ def test_concurrent_thread_publishers_preserve_historical_releases(
 @pytest.mark.medium
 def test_concurrent_process_publishers_preserve_historical_releases(
     tmp_path: Path,
+    published_site: Callable[[Path], Path],
 ) -> None:
     """Concurrent OS processes serialise on the destination lock without dropping history."""
     dest = tmp_path / "contracts"
-    publish_contracts_site(dest, base_url="https://suews.io", validate=True)
+    published_site(dest)
 
     hist_src = tmp_path / "hist_src"
-    publish_contracts_site(hist_src, base_url="https://suews.io", validate=True)
+    published_site(hist_src)
     cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
     schema_bytes = (
         hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"
@@ -1109,11 +1153,13 @@ def test_commit_keyboard_interrupt_rolls_back_destination(
 
 
 @pytest.mark.medium
-def test_publish_recovers_orphaned_backup_after_crash_window(tmp_path: Path) -> None:
+def test_publish_recovers_orphaned_backup_after_crash_window(
+    tmp_path: Path, published_site: Callable[[Path], Path]
+) -> None:
     """An orphaned backup left when destination is missing is recovered automatically."""
     dest = tmp_path / "contracts"
     hist_src = tmp_path / "hist_src"
-    publish_contracts_site(hist_src, base_url="https://suews.io", validate=True)
+    published_site(hist_src)
     cat_bytes = (hist_src / "forcing" / "1.0.0" / "catalogue.json").read_bytes()
     schema_bytes = (
         hist_src / "forcing" / "1.0.0" / "catalogue.schema.json"

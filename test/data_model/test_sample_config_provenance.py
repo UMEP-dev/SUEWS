@@ -1,10 +1,13 @@
 """Every site value in the shipped sample configuration states its source (gh#2323).
 
 Each ``{value: ...}`` leaf under ``sites`` carries a ``ref`` with a non-empty
-``desc``: a SUEWS-database record, a derivation from other values in the file,
-or an explicit "Unsourced" marker. A marker is allowed so that the gaps stay
-visible and searchable rather than silent. Hourly, daily and weekly profiles,
-whose entries are bare numbers, carry one ref on the profile block.
+``desc`` naming one of: a SUEWS-database record (matched against
+``UMEP-dev/SUEWS-database`` at commit ``7492ea2``), a derivation from other
+values in the file, an initial condition, a site-specific input, a ``-999``
+disabled sentinel, or an explicit ``Unsourced`` placeholder stating its basis.
+Explicit markers keep remaining gaps visible and searchable rather than silent.
+Hourly, daily and weekly profiles, whose entries are bare numbers, carry one
+ref on the profile block.
 
 STEBBS (``properties.stebbs`` and ``properties.building_archetype``) is
 inactive in the sample and is not yet covered. A few site fields are plain
@@ -40,34 +43,60 @@ PROFILE_KEYS = {
     "saturday",
     "sunday",
 }
+VALID_DESC_PREFIXES = (
+    "SUEWS-database records/",
+    "Derived (gh#2323):",
+    "Initial condition (gh#2323):",
+    "Site input (gh#2323):",
+    "Sentinel (gh#2323):",
+    "Unsourced (gh#2323):",
+)
 
 
-def _has_desc(ref) -> bool:
-    return isinstance(ref, dict) and bool(str(ref.get("desc") or "").strip())
+def _check_ref(ref, path: str, problems: list[str]) -> None:
+    if not isinstance(ref, dict):
+        problems.append(f"{path}: missing ref mapping")
+        return
+    desc = str(ref.get("desc") or "").strip()
+    if not desc:
+        problems.append(f"{path}: empty ref.desc")
+        return
+    if not desc.isascii():
+        problems.append(f"{path}: non-ASCII ref.desc")
+        return
+    if not desc.startswith(VALID_DESC_PREFIXES):
+        problems.append(f"{path}: unrecognised ref.desc prefix: {desc!r}")
+        return
+    if desc.startswith("SUEWS-database records/"):
+        ref_id = str(ref.get("ID") or "").strip()
+        if not ref_id:
+            problems.append(f"{path}: SUEWS-database ref missing ID")
+        elif ref_id == "unreferenced" and "gives no source" not in desc:
+            problems.append(
+                f"{path}: unreferenced SUEWS-database ref must state it gives no source"
+            )
 
 
-def _unreferenced(node, path: str, missing: list[str], plain: list[str]) -> None:
-    """Collect RefValue leaves and profile blocks without a ref, and plain values."""
+def _collect_refs(node, path: str, problems: list[str], plain: list[str]) -> None:
+    """Validate RefValue leaves and profile blocks, and collect plain values."""
     if isinstance(node, list):
         for idx, item in enumerate(node):
-            _unreferenced(item, f"{path}[{idx}]", missing, plain)
+            _collect_refs(item, f"{path}[{idx}]", problems, plain)
         return
     if not isinstance(node, dict):
         plain.append(path)
         return
     keys = set(node) - {"ref"}
     if "value" in keys and keys == {"value"}:
-        if not _has_desc(node.get("ref")):
-            missing.append(path)
+        _check_ref(node.get("ref"), path, problems)
         return
     if keys and keys <= PROFILE_KEYS:
-        if not _has_desc(node.get("ref")):
-            missing.append(path)
+        _check_ref(node.get("ref"), path, problems)
         return
     for key, child in node.items():
         if key == "ref" or key in NOT_YET_COVERED:
             continue
-        _unreferenced(child, f"{path}.{key}", missing, plain)
+        _collect_refs(child, f"{path}.{key}", problems, plain)
 
 
 def test_every_site_value_has_a_reference():
@@ -76,10 +105,10 @@ def test_every_site_value_has_a_reference():
         encoding="utf-8"
     )
     sites = yaml.safe_load(text)["sites"]
-    missing: list[str] = []
+    problems: list[str] = []
     plain: list[str] = []
-    _unreferenced(sites, "sites", missing, plain)
-    assert not missing, (
-        f"{len(missing)} sample values have no ref.desc, e.g. {missing[:10]}"
+    _collect_refs(sites, "sites", problems, plain)
+    assert not problems, (
+        f"{len(problems)} sample ref problems, e.g. {problems[:10]}"
     )
     assert set(plain) == PLAIN_FIELDS

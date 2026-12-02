@@ -8,8 +8,11 @@ name: Rust test
 # Rust-allocated buffer, and a test left stale by a behaviour change, both went
 # unnoticed on master until someone ran cargo test by hand (gh#1873).
 #
-# Unlike clippy, cargo test links, so it needs the SUEWS Fortran static
-# libraries and .mod files: the job builds them with `make -C src/suews all`
+# Plain (default, no-features) cargo test runs first -- before building the
+# SUEWS Fortran libraries -- so the standalone non-physics build closure
+# (gh#1990, #2498) is verified without prebuilt kernel .mod or .a files on
+# disk. Unlike clippy, cargo test links, so the physics-enabled runs then build
+# the SUEWS Fortran static libraries and .mod files with `make -C src/suews all`
 # before testing both `--features physics` (without optional Arrow output)
 # and `--features physics,arrow-output` (matching the `physics,arrow-output`
 # features enabled alongside `python-extension` in
@@ -70,6 +73,17 @@ jobs:
           gfortran --version
           rustc --version
           cargo --version
+
+      - name: Run cargo test (default, no features)
+        run: |
+          set -eu
+          if ! cargo test \
+                --manifest-path src/suews_bridge/Cargo.toml; then
+            echo "::error::cargo test (default, no features) failed in src/suews_bridge/."
+            echo "Reproduce locally:"
+            echo "    cargo test --manifest-path src/suews_bridge/Cargo.toml"
+            exit 1
+          fi
 
       - name: Build SUEWS Fortran libraries
         run: make -C src/suews all -j"$(nproc)"

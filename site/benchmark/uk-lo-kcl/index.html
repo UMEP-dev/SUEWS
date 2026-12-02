@@ -115,8 +115,8 @@
                 <div class="bm-cell num" style="background:color-mix(in srgb,var(--bad) 19%,transparent)">14.59</div>
                 <div class="bm-cell num" style="background:color-mix(in srgb,var(--bad) 19%,transparent)">14.59</div>
             </div>
-            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;), full period (2011&ndash;2013). <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b>; uniform shading across a row means the flux&rsquo;s error is unchanged across releases. Q<sub>H</sub> carries the largest error throughout.</p>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
+            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;), full period (2011&ndash;2013). <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b>; uniform shading across a row means the flux&rsquo;s error is essentially unchanged across releases (within 0.03&nbsp;W&nbsp;m&#8315;&#178;). Q<sub>H</sub> carries the largest error throughout.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -124,7 +124,7 @@
                 <span class="subpage-group-label">Compare two releases</span>
                 <span class="subpage-group-line"></span>
             </div>
-            <p class="bm-summary-lead">Pick any two releases to see how each error metric moved between them. <b style="font-weight:500;color:var(--veg-green)">Green</b> means the error shrank, <b style="font-weight:500;color:var(--energy-orange)">amber</b> means it grew; muted means the change is within the regression tolerance (0.05&nbsp;W&nbsp;m&#8315;&#178; / 0.05&nbsp;K).</p>
+            <p class="bm-summary-lead">Pick any two releases to see how each error metric moved between them. <b style="font-weight:500;color:var(--veg-green)">Green</b> means the error shrank, <b style="font-weight:500;color:var(--energy-orange)">amber</b> means it grew; muted means the change is within the display threshold (0.05&nbsp;W&nbsp;m&#8315;&#178; / 0.05&nbsp;K).</p>
             <div class="bm-cmp2" aria-label="Release-to-release comparison of error metrics">
                 <div class="bm-cmp2-col">
                     <select id="cmp-a" class="bm-cmp-select" aria-label="Compare release on the left (baseline)"></select>
@@ -143,8 +143,8 @@
                     <div class="bm-cmp2-body" id="cmp2-body-b"></div>
                 </div>
             </div>
-            <p class="bm-table-note">Values are mean absolute error against the Ward&nbsp;et&nbsp;al. (2016) observations; &Delta; is To&nbsp;&minus;&nbsp;From, so a negative &Delta; (green) is an improvement and a positive &Delta; (amber) a regression. Energy-balance fluxes in W&nbsp;m&#8315;&#178;, RSL air temperature in K. Four of the five consecutive release steps are byte-identical. At 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3 every metric moves a little, but only the 6.5&nbsp;m air-temperature MAE (+0.12&nbsp;K) exceeds the display threshold. This display threshold is separate from the regression check&rsquo;s own tolerances.</p>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-swatch better"><i></i>error shrank</span><span class="bm-key-swatch same"><i></i>within 0.05</span><span class="bm-key-swatch worse"><i></i>error grew</span></div>
+            <p class="bm-table-note">Values are mean absolute error against the Ward&nbsp;et&nbsp;al. (2016) observations; &Delta; is To&nbsp;&minus;&nbsp;From, so a negative &Delta; (green) is an improvement and a positive &Delta; (amber) a regression. Energy-balance fluxes in W&nbsp;m&#8315;&#178;, RSL air temperature in K. Four of the five consecutive release steps are byte-identical. At 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3 six of the eight metrics move slightly (the L<sub>up</sub> and Q<sub>N</sub> MAE are unchanged), but only the 6.5&nbsp;m air-temperature MAE (+0.12&nbsp;K) exceeds the display threshold. This display threshold is separate from the regression check&rsquo;s own tolerances.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-swatch better"><i aria-hidden="true"></i>error shrank</span><span class="bm-key-swatch same"><i aria-hidden="true"></i>within 0.05</span><span class="bm-key-swatch worse"><i aria-hidden="true"></i>error grew</span></div>
         </section>
 
         <section class="subpage-group bm-act-break">
@@ -209,7 +209,7 @@
                 </div>
             </div>
             <p class="bm-table-note">Bar length and value are the mean absolute error (MAE) against the Ward&nbsp;et&nbsp;al. (2016) observations, full period (2011&ndash;2013), with the bar&rsquo;s shade deepening as the error grows. MBE is the mean bias (model &minus; observation); n is the count of valid hourly pairs. All fluxes in W&nbsp;m&#8315;&#178;. Seasonal and full-period bias move more than MAE at 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3 (for example Q<sub>E</sub> full-period MBE +5.78 &rarr; +5.65&nbsp;W&nbsp;m&#8315;&#178;).</p>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i></i><span>&ge;&nbsp;45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>bar length and shade both grow with error</span></div>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i aria-hidden="true"></i><span>&ge;&nbsp;45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>bar length and shade both grow with error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -240,7 +240,7 @@
                 <div class="bm-cell num" data-seas="QE:0">10.20</div><div class="bm-cell num" data-seas="QE:1">14.48</div><div class="bm-cell num" data-seas="QE:2">19.07</div><div class="bm-cell num" data-seas="QE:3">14.08</div>
             </div>
             <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;) by flux and season. <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b> (deeper = larger MAE). DJF / MAM / JJA / SON are winter / spring / summer / autumn, pooled over 2011&ndash;2013; Q<sub>H</sub> dominates the error budget, peaking in summer.</p>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -274,6 +274,7 @@
                     <span class="bm-eb-n num" data-rcell="6.5:n">2986</span>
                 </div>
             </div>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i aria-hidden="true"></i><span>&ge;&nbsp;0.7&nbsp;K MAE</span></span><span>bar length and shade both grow with error</span></div>
             <div class="bm-matrix bm-matrix-2" role="table" aria-label="RSL air-temperature mean absolute error by measurement height and measurement window, kelvin; cell shade increases with error">
                 <div class="corner"></div>
                 <div class="col-h" role="columnheader">1 Jan &ndash; 18 Mar</div>
@@ -285,9 +286,8 @@
                 <div class="row-h">6.5 m</div>
                 <div class="bm-cell num" data-rwin="6.5:0">0.70</div><div class="bm-cell num" data-rwin="6.5:1">0.35</div>
             </div>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i></i><span>0.7&nbsp;K MAE</span></span><span>deeper shade = larger error</span></div>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>0.7&nbsp;K MAE</span></span><span>deeper shade = larger error</span></div>
             <p class="bm-table-note">Modelled air temperature, linearly interpolated from the roughness-sublayer (RSL) vertical profile to the three measurement heights, scored against the observed air temperature over two 2013 measurement windows (1 Jan &ndash; 18 Mar and 28 Apr &ndash; 27 Jun); the upper table pools both windows, the lower one splits them. MAE/MBE in K; n is valid hourly pairs. Across releases the profile error is steady (~0.3&ndash;0.4 K) through 2026.1.28 and rises at 2026.4.3 (6.5 m: 0.42 &rarr; 0.54 K), mostly in the first window. That step coincides with a revision of the RSL profile calculation (the c<sub>2</sub> coefficients for momentum and heat are now computed from Harman &amp; Finnigan (2008) theory rather than fixed); the energy-balance fluxes shift only slightly at the same step (full-period MAE &le;&nbsp;0.03&nbsp;W&nbsp;m&#8315;&#178;).</p>
-            <div class="bm-key" aria-hidden="true"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i></i><span>&ge;&nbsp;0.7&nbsp;K MAE</span></span><span>bar length and shade both grow with error</span></div>
         </section>
 
         <section class="subpage-group">

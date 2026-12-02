@@ -1,6 +1,6 @@
 # SUEWS multi-version benchmark -- reproducibility across releases
 
-Reproducible energy-balance and air-temperature benchmark statistics for the KCL / London site (Ward et al. 2016) across SUEWS `supy` releases, holding forcing, config, observations, evaluation period and statistic definitions constant and varying only the `supy` version. This document recreates every number from scratch.
+Reproducible energy-balance and air-temperature benchmark statistics for the KCL / London site (Ward et al. 2016) across SUEWS `supy` releases, holding forcing, observations, evaluation period and statistic definitions constant, deriving every release's config from one canonical config, and otherwise varying only the `supy` version and the environment it needs (see below). This document recreates every number from scratch.
 
 ## What this proves
 

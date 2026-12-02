@@ -126,6 +126,7 @@ def test_static_latest_cells_match_index():
     for h in HEIGHTS:
         assert _num(_cell("data-rcell", f"{h}:MAE")) == stats[h]["full"]["all"]["MAE"]
         assert _num(_cell("data-rcell", f"{h}:MBE")) == stats[h]["full"]["all"]["MBE"]
+        assert int(_cell("data-rcell", f"{h}:n")) == stats[h]["full"]["all"]["n"]
         for i, w in enumerate(WINDOWS):
             assert _num(_cell("data-rwin", f"{h}:{i}")) == stats[h]["window"][w]["MAE"]
 
@@ -144,12 +145,13 @@ def test_release_counts_and_latest_label():
 def test_provenance_table_matches_index():
     """The release provenance table restates index.json, row by row."""
     rows = re.findall(
-        r'<tr data-ver="([^"]+)"><td>[^<]+</td><td>([^<]+)</td><td>([^<]+)</td>'
+        r'<tr data-ver="([^"]+)"><td>([^<]+)</td><td>([^<]+)</td><td>([^<]+)</td>'
         r"<td>([^<]+)</td><td>([^<]+)</td></tr>",
         KCL_HTML,
     )
     assert [r[0] for r in rows] == VERSIONS
-    for ver, schema, pandas, fp, rsl_fp in rows:
+    for ver, shown, schema, pandas, fp, rsl_fp in rows:
+        assert shown == ver, ver
         rec = INDEX["versions"][ver]
         want_schema = rec["config_schema"] or "none (pre-versioning)"
         assert schema == want_schema, ver
@@ -172,8 +174,19 @@ def test_largest_full_period_mae_shift_is_stated_correctly():
         for f in FLUXES
     ]
     assert max(shifts) == pytest.approx(0.03, abs=1e-9)
+    spans = {
+        f: max(INDEX["versions"][v]["full"][f]["MAE"] for v in VERSIONS)
+        - min(INDEX["versions"][v]["full"][f]["MAE"] for v in VERSIONS)
+        for f in FLUXES
+    }
+    assert max(spans.values()) == pytest.approx(0.03, abs=1e-9)
+    assert max(spans, key=spans.get) == "QE"
     assert (
-        "at most <b" in KCL_HTML and "0.03&nbsp;W&nbsp;m<sup>&minus;2</sup>" in KCL_HTML
+        'moves by at most <b style="font-style:normal;color:var(--text-primary)">'
+        "0.03&nbsp;W&nbsp;m<sup>&minus;2</sup></b> (Q<sub>E</sub>)" in KCL_HTML
+    )
+    assert (
+        "essentially unchanged across releases (within 0.03&nbsp;W&nbsp;m" in KCL_HTML
     )
 
 
@@ -182,15 +195,17 @@ def test_suite_minibar_matches_latest_vs_previous():
     prev, cur = INDEX["versions"][VERSIONS[-2]], INDEX["versions"][LATEST]
     deltas = []
     for f in FLUXES:
-        deltas.append(cur["full"][f]["MAE"] - prev["full"][f]["MAE"])
+        deltas.append(round(cur["full"][f]["MAE"] - prev["full"][f]["MAE"], 2))
         deltas += [
-            cur["seasonal"][f][s]["MAE"] - prev["seasonal"][f][s]["MAE"]
+            round(cur["seasonal"][f][s]["MAE"] - prev["seasonal"][f][s]["MAE"], 2)
             for s in SEASONS
         ]
     for h in HEIGHTS:
         p, c = prev["rsl"]["stats"][h], cur["rsl"]["stats"][h]
-        deltas.append(c["full"]["all"]["MAE"] - p["full"]["all"]["MAE"])
-        deltas += [c["window"][w]["MAE"] - p["window"][w]["MAE"] for w in WINDOWS]
+        deltas.append(round(c["full"]["all"]["MAE"] - p["full"]["all"]["MAE"], 2))
+        deltas += [
+            round(c["window"][w]["MAE"] - p["window"][w]["MAE"], 2) for w in WINDOWS
+        ]
     better = sum(d < -TOL for d in deltas)
     worse = sum(d > TOL for d in deltas)
     same = len(deltas) - better - worse
@@ -212,6 +227,20 @@ def test_every_shaded_panel_has_a_key():
     # RSL window matrix, RSL bars
     assert KCL_HTML.count('<div class="bm-key"') == 6
     assert SUITE_HTML.count('<div class="bm-key"') == 1
+    # The RSL bar key sits directly under the pooled bar table, before the
+    # window matrix, so each RSL panel carries its own key underneath it.
+    assert re.search(
+        r'data-rcell="6\.5:n">[^<]*</span>\s*</div>\s*</div>\s*'
+        r'<div class="bm-key"><span class="bm-key-label">Key</span>'
+        r'<span class="bm-key-ramp bar">[^\n]*\n\s*'
+        r'<div class="bm-matrix bm-matrix-2"',
+        KCL_HTML,
+    )
+    # Decorative swatches are hidden; the key's text stays readable.
+    for text in (KCL_HTML, SUITE_HTML):
+        assert '<div class="bm-key" aria-hidden' not in text
+        keys = re.findall(r'<div class="bm-key">.*?</div>', text)
+        assert keys and all("<i></i>" not in k for k in keys)
 
 
 @pytest.mark.parametrize("page", ["suite", "kcl"])

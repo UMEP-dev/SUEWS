@@ -289,6 +289,7 @@
   margin-bottom: 28px;
 }
 .bm-summary-lead b { color: var(--text-primary); font-weight: 500; font-style: normal; }
+.bm-summary-lead .mono { font-size: 0.9em; }
 
 .bm-proportion-wrap { max-width: 560px; margin-bottom: 40px; }
 .bm-proportion {

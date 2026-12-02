@@ -3,8 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SUEWS Benchmark — King's College London (Ward 2016)</title>
-    <meta name="description" content="Regression benchmark of the SUEWS urban land-surface model against eddy-covariance observations at King's College London, across model releases.">
+    <title>SUEWS Benchmark &mdash; King's College London</title>
+    <meta name="description" content="Regression benchmark of the SUEWS urban land-surface model against radiation, turbulent-flux and air-temperature observations at King's College London, across model releases.">
     <link rel="icon" type="image/svg+xml" href="/brand/assets/icon-disk/suews-icon-dark-disk.svg">
     <!-- no-flash theme init -->
     <script>
@@ -20,7 +20,7 @@
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/subpage.css">
-    <link rel="stylesheet" href="/css/benchmark.css?v=14">
+    <link rel="stylesheet" href="/css/benchmark.css?v=15">
 </head>
 <body>
     <button class="theme-toggle" id="themeToggle" aria-label="Toggle theme">
@@ -42,14 +42,14 @@
         <header class="subpage-header">
             <a class="back-link" href="/benchmark/"><span class="arrow">&larr;</span> Benchmark suite</a>
             <div class="subpage-label">Regression benchmark <span class="bm-crumb"><span class="sep">/</span> UK-LO-KCL</span></div>
-            <h1 class="subpage-title">Energy balance at <em>King&rsquo;s College London</em></h1>
-            <p class="subpage-lede">Modelled energy-balance fluxes at the Kc1 tower, scored against eddy-covariance observations across SUEWS releases.</p>
-            <p class="subpage-intro">Reference observations: <a href="https://doi.org/10.1016/j.uclim.2016.05.001">Ward&nbsp;et&nbsp;al.&nbsp;(2016)</a>. Each release is run on the same forcing and observations over the same period, with a config valid in its own schema; only the SUEWS version changes. Every release&rsquo;s statistics reproduce a byte-identical fingerprint on re-run.</p>
+            <h1 class="subpage-title">Energy balance and air temperature at <em>King&rsquo;s College London</em></h1>
+            <p class="subpage-lede">Modelled energy-balance fluxes and near-surface air temperature, scored against observations at the KCL site across SUEWS releases.</p>
+            <p class="subpage-intro">Reference observations: <a href="https://doi.org/10.1016/j.uclim.2016.05.001">Ward&nbsp;et&nbsp;al.&nbsp;(2016)</a>. Each release is run on the same forcing and observations over the same period, with a config valid in its own schema and its own recorded Python environment; the forcing, observations and statistics code are identical for every release (see <a href="#provenance">Release provenance</a>). Every release&rsquo;s statistics reproduce a byte-identical fingerprint on re-run.</p>
 
             <!-- Overview panel: verdict + at-a-glance error across all releases -->
             <div class="bm-verdict" data-state="pass" role="status">
-                <span class="bm-status"><span class="disc" aria-hidden="true"></span><span class="glyph" aria-hidden="true">&#10003;</span> No energy-balance regression across releases</span>
-                <p class="bm-verdict-summary">Energy-balance error is <b style="font-style:normal;color:var(--text-primary)">unchanged</b> across all six benchmarked releases (2025.7 &rarr; 2026.6); the largest shift in any flux is <b style="font-style:normal;color:var(--text-primary)">0.03&nbsp;W&nbsp;m<sup>&minus;2</sup></b> (Q<sub>E</sub>). Sensible heat Q<sub>H</sub>, the residual, carries the largest absolute error throughout.</p>
+                <span class="bm-status"><span class="disc" aria-hidden="true"></span><span class="glyph" aria-hidden="true">&#10003;</span> No full-period energy-balance regression across releases</span>
+                <p class="bm-verdict-summary">Full-period energy-balance MAE moves by at most <b style="font-style:normal;color:var(--text-primary)">0.03&nbsp;W&nbsp;m<sup>&minus;2</sup></b> (Q<sub>E</sub>) across all six benchmarked releases (2025.7 &rarr; 2026.6), and every change falls at the single step 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3; the other four steps are byte-identical. Sensible heat Q<sub>H</sub> carries the largest absolute error throughout.</p>
                 <div class="bm-chips">
                     <span class="bm-chip">site <b>UK&#8209;LO&#8209;KCL</b></span>
                     <span class="bm-chip">period <b>2011&ndash;2013</b></span>
@@ -65,7 +65,7 @@
                 <span class="subpage-group-label">Error across releases</span>
                 <span class="subpage-group-line"></span>
             </div>
-            <p class="bm-summary-lead">Full-period mean absolute error (W m&#8315;&#178;) by release &mdash; the at-a-glance regression view. Each row is a flux; cell shade tracks error size. A regression would appear as a row <b>darkening</b> left-to-right; instead every row is a flat band &mdash; no drift across releases.</p>
+            <p class="bm-summary-lead">Full-period mean absolute error (W m&#8315;&#178;) by release &mdash; the at-a-glance regression view. Each row is a flux; cell shade tracks error size. A regression would appear as a row <b>darkening</b> left-to-right; instead every row is a flat band &mdash; full-period MAE moves by at most 0.03&nbsp;W&nbsp;m&#8315;&#178; between releases.</p>
             <div class="bm-matrix bm-matrix-releases" role="table" aria-label="Mean absolute error by flux and release, watts per square metre; cell shade increases with error">
                 <div class="corner"></div>
                 <div class="col-h" role="columnheader">2025.7.6</div>
@@ -115,7 +115,8 @@
                 <div class="bm-cell num" style="background:color-mix(in srgb,var(--bad) 19%,transparent)">14.59</div>
                 <div class="bm-cell num" style="background:color-mix(in srgb,var(--bad) 19%,transparent)">14.59</div>
             </div>
-            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;), full period (2011&ndash;2013). <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b>; uniform shading across a row means the flux&rsquo;s error is unchanged across releases. Q<sub>H</sub> (the residual) carries the largest error throughout.</p>
+            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;), full period (2011&ndash;2013). <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b>; uniform shading across a row means the flux&rsquo;s error is essentially unchanged across releases (within 0.03&nbsp;W&nbsp;m&#8315;&#178;). Q<sub>H</sub> carries the largest error throughout.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -123,7 +124,7 @@
                 <span class="subpage-group-label">Compare two releases</span>
                 <span class="subpage-group-line"></span>
             </div>
-            <p class="bm-summary-lead">Pick any two releases to see how each error metric moved between them. <b style="font-weight:500;color:var(--veg-green)">Green</b> means the error shrank, <b style="font-weight:500;color:var(--energy-orange)">amber</b> means it grew; muted means the change is within the regression tolerance (0.05&nbsp;W&nbsp;m&#8315;&#178; / 0.05&nbsp;K).</p>
+            <p class="bm-summary-lead">Pick any two releases to see how each error metric moved between them. <b style="font-weight:500;color:var(--veg-green)">Green</b> means the error shrank, <b style="font-weight:500;color:var(--energy-orange)">amber</b> means it grew; muted means the change is within the display threshold (0.05&nbsp;W&nbsp;m&#8315;&#178; / 0.05&nbsp;K).</p>
             <div class="bm-cmp2" aria-label="Release-to-release comparison of error metrics">
                 <div class="bm-cmp2-col">
                     <select id="cmp-a" class="bm-cmp-select" aria-label="Compare release on the left (baseline)"></select>
@@ -142,7 +143,8 @@
                     <div class="bm-cmp2-body" id="cmp2-body-b"></div>
                 </div>
             </div>
-            <p class="bm-table-note">Values are mean absolute error against the Ward&nbsp;et&nbsp;al. (2016) observations; &Delta; is To&nbsp;&minus;&nbsp;From, so a negative &Delta; (green) is an improvement and a positive &Delta; (amber) a regression. Energy-balance fluxes in W&nbsp;m&#8315;&#178;, RSL air temperature in K. Most release pairs are identical &mdash; the only non-trivial shift is the near-surface RSL profile at 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3.</p>
+            <p class="bm-table-note">Values are mean absolute error against the Ward&nbsp;et&nbsp;al. (2016) observations; &Delta; is To&nbsp;&minus;&nbsp;From, so a negative &Delta; (green) is an improvement and a positive &Delta; (amber) a regression. Energy-balance fluxes in W&nbsp;m&#8315;&#178;, RSL air temperature in K. Four of the five consecutive release steps are byte-identical. At 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3 six of the eight metrics move slightly (the L<sub>up</sub> and Q<sub>N</sub> MAE are unchanged), but only the 6.5&nbsp;m air-temperature MAE (+0.12&nbsp;K) exceeds the display threshold. This display threshold is separate from the regression check&rsquo;s own tolerances.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-swatch better"><i aria-hidden="true"></i>error shrank</span><span class="bm-key-swatch same"><i aria-hidden="true"></i>within 0.05</span><span class="bm-key-swatch worse"><i aria-hidden="true"></i>error grew</span></div>
         </section>
 
         <section class="subpage-group bm-act-break">
@@ -173,7 +175,7 @@
                     <span role="columnheader">Flux</span>
                     <span role="columnheader">MAE (W m&#8315;&#178;)</span>
                     <span class="num" role="columnheader">MBE</span>
-                    <span class="num" role="columnheader">n</span>
+                    <span class="num bm-eb-n-h" role="columnheader">n</span>
                 </div>
                 <div class="bm-eb-row" role="row">
                     <span class="bm-eb-flux">K<sub>up</sub> <span class="unit">reflected SW</span></span>
@@ -206,7 +208,8 @@
                     <span class="bm-eb-n num" data-cell="QE:n">19535</span>
                 </div>
             </div>
-            <p class="bm-table-note">Bar length and value are the mean absolute error (MAE) against the Ward&nbsp;et&nbsp;al. (2016) observations, full period (2011&ndash;2013), with the bar&rsquo;s shade deepening as the error grows. MBE is the mean bias (model &minus; observation); n is the count of valid hourly pairs. All fluxes in W&nbsp;m&#8315;&#178;.</p>
+            <p class="bm-table-note">Bar length and value are the mean absolute error (MAE) against the Ward&nbsp;et&nbsp;al. (2016) observations, full period (2011&ndash;2013), with the bar&rsquo;s shade deepening as the error grows. MBE is the mean bias (model &minus; observation); n is the count of valid hourly pairs. All fluxes in W&nbsp;m&#8315;&#178;. Seasonal and full-period bias move more than MAE at 2026.1.28&nbsp;&rarr;&nbsp;2026.4.3 (for example Q<sub>E</sub> full-period MBE +5.78 &rarr; +5.65&nbsp;W&nbsp;m&#8315;&#178;).</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i aria-hidden="true"></i><span>&ge;&nbsp;45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>bar length and shade both grow with error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -236,7 +239,8 @@
                 <div class="row-h">Q<sub>E</sub></div>
                 <div class="bm-cell num" data-seas="QE:0">10.20</div><div class="bm-cell num" data-seas="QE:1">14.48</div><div class="bm-cell num" data-seas="QE:2">19.07</div><div class="bm-cell num" data-seas="QE:3">14.08</div>
             </div>
-            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;) by flux and season. <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b> (deeper = larger MAE). DJF / MAM / JJA / SON are winter / spring / summer / autumn; Q<sub>H</sub> dominates the error budget, peaking in summer.</p>
+            <p class="bm-matrix-note">Mean absolute error (W m&#8315;&#178;) by flux and season. <b style="font-weight:500;color:var(--text-secondary)">Cell shade increases with error</b> (deeper = larger MAE). DJF / MAM / JJA / SON are winter / spring / summer / autumn, pooled over 2011&ndash;2013; Q<sub>H</sub> dominates the error budget, peaking in summer.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>45&nbsp;W&nbsp;m&#8315;&#178; MAE</span></span><span>deeper shade = larger error</span></div>
         </section>
 
         <section class="subpage-group">
@@ -249,7 +253,7 @@
                     <span role="columnheader">Height</span>
                     <span role="columnheader">MAE (K)</span>
                     <span class="num" role="columnheader">MBE</span>
-                    <span class="num" role="columnheader">n</span>
+                    <span class="num bm-eb-n-h" role="columnheader">n</span>
                 </div>
                 <div class="bm-eb-row" role="row">
                     <span class="bm-eb-flux">16.0 m</span>
@@ -270,24 +274,64 @@
                     <span class="bm-eb-n num" data-rcell="6.5:n">2986</span>
                 </div>
             </div>
-            <p class="bm-table-note">Modelled air temperature interpolated from the RSL vertical profile to the tower heights, scored against observations over two 2013 windows (Jan&ndash;Mar, Apr&ndash;Jun); bar length and shade both grow with the error. MAE/MBE in K; n is valid hourly pairs. Across releases the profile error is steady (~0.3&ndash;0.4 K) through 2026.1 and rises slightly at 2026.4 (6.5 m: 0.42 &rarr; 0.54 K). That shift is isolated to the diagnosed near-surface profile and traces to a 2026.4 change in the model backend, not the surface physics &mdash; the energy-balance fluxes are unchanged.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp bar"><span>0</span><i aria-hidden="true"></i><span>&ge;&nbsp;0.7&nbsp;K MAE</span></span><span>bar length and shade both grow with error</span></div>
+            <div class="bm-matrix bm-matrix-2" role="table" aria-label="RSL air-temperature mean absolute error by measurement height and measurement window, kelvin; cell shade increases with error">
+                <div class="corner"></div>
+                <div class="col-h" role="columnheader">1 Jan &ndash; 18 Mar</div>
+                <div class="col-h" role="columnheader">28 Apr &ndash; 27 Jun</div>
+                <div class="row-h">16.0 m</div>
+                <div class="bm-cell num" data-rwin="16.0:0">0.32</div><div class="bm-cell num" data-rwin="16.0:1">0.34</div>
+                <div class="row-h">12.5 m</div>
+                <div class="bm-cell num" data-rwin="12.5:0">0.30</div><div class="bm-cell num" data-rwin="12.5:1">0.35</div>
+                <div class="row-h">6.5 m</div>
+                <div class="bm-cell num" data-rwin="6.5:0">0.70</div><div class="bm-cell num" data-rwin="6.5:1">0.35</div>
+            </div>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-ramp"><span>0</span><i aria-hidden="true"></i><span>0.7&nbsp;K MAE</span></span><span>deeper shade = larger error</span></div>
+            <p class="bm-table-note">Modelled air temperature, linearly interpolated from the roughness-sublayer (RSL) vertical profile to the three measurement heights, scored against the observed air temperature over two 2013 measurement windows (1 Jan &ndash; 18 Mar and 28 Apr &ndash; 27 Jun); the upper table pools both windows, the lower one splits them. MAE/MBE in K; n is valid hourly pairs. Across releases the profile error is steady (~0.3&ndash;0.4 K) through 2026.1.28 and rises at 2026.4.3 (6.5 m: 0.42 &rarr; 0.54 K), mostly in the first window. That step coincides with a revision of the RSL profile calculation (the c<sub>2</sub> coefficients for momentum and heat are now computed from Harman &amp; Finnigan (2008) theory rather than fixed); the energy-balance fluxes shift only slightly at the same step (full-period MAE &le;&nbsp;0.03&nbsp;W&nbsp;m&#8315;&#178;).</p>
         </section>
 
         <section class="subpage-group">
             <div class="subpage-group-header">
-                <span class="subpage-group-label">Site information</span>
+                <span class="subpage-group-label">Site and data</span>
                 <span class="subpage-group-line"></span>
             </div>
             <dl class="bm-prov">
                 <div><dt>Site</dt><dd>King&rsquo;s College London <span class="mono">UK-LO-KCL</span></dd></div>
                 <div><dt>Reference</dt><dd><a href="https://doi.org/10.1016/j.uclim.2016.05.001">Ward&nbsp;et&nbsp;al. (2016)</a></dd></div>
-                <div><dt>Evaluation period</dt><dd><span class="mono">2011-01-01 &ndash; 2013-12-31</span></dd></div>
-                <div><dt>Observations</dt><dd>Eddy-covariance fluxes, Kc1 <span class="mono">restricted</span></dd></div>
+                <div><dt>Energy-balance period</dt><dd><span class="mono">2011-01-01 &ndash; 2013-12-31</span></dd></div>
+                <div><dt>Air-temperature windows</dt><dd><span class="mono">2013-01-01 &ndash; 2013-03-18</span><br><span class="mono">2013-04-28 &ndash; 2013-06-27</span></dd></div>
+                <div><dt>Observations</dt><dd>Radiation (K<sub>up</sub>, L<sub>up</sub>, Q<sub>N</sub>) and eddy-covariance turbulent fluxes (Q<sub>H</sub>, Q<sub>E</sub>) at Kc1; air temperature at 6.5, 12.5 and 16&nbsp;m <span class="mono">restricted</span></dd></div>
             </dl>
         </section>
 
+
+        <section class="subpage-group" id="provenance">
+            <div class="subpage-group-header">
+                <span class="subpage-group-label">Release provenance</span>
+                <span class="subpage-group-line"></span>
+            </div>
+            <p class="bm-summary-lead">What changes between rows, and what does not. Every release reads the <b style="font-weight:500;color:var(--text-primary)">same</b> observations, forcing and statistics code &mdash; their SHA-256 hashes are identical across all six runs (observations <span class="mono">202a9a41</span>, forcing <span class="mono">cd8a4614</span>, air-temperature observations <span class="mono">b3e64e86</span>). What differs per release is the SUEWS (SuPy) version, the configuration schema the config is written in, and the pandas version that release needs.</p>
+            <div class="bm-vers-wrap">
+                <table class="bm-vers" data-provenance="releases">
+                    <caption>Per-release record from <span class="mono">benchmark/results/index.json</span>; fingerprints are the first 8 hex digits of the SHA-256 statistics fingerprint.</caption>
+                    <thead>
+                        <tr><th scope="col">Release</th><th scope="col">Config schema</th><th scope="col">pandas</th><th scope="col">Energy-balance fingerprint</th><th scope="col">Air-temperature fingerprint</th></tr>
+                    </thead>
+                    <tbody>
+                        <tr data-ver="2025.7.6"><td>2025.7.6</td><td>none (pre-versioning)</td><td>2.3.3</td><td>04e8ed55</td><td>e8f19b49</td></tr>
+                        <tr data-ver="2025.10.15"><td>2025.10.15</td><td>0.1</td><td>2.3.3</td><td>04e8ed55</td><td>e8f19b49</td></tr>
+                        <tr data-ver="2025.11.20"><td>2025.11.20</td><td>0.1</td><td>2.3.3</td><td>04e8ed55</td><td>e8f19b49</td></tr>
+                        <tr data-ver="2026.1.28"><td>2026.1.28</td><td>2025.12</td><td>3.0.3</td><td>04e8ed55</td><td>e8f19b49</td></tr>
+                        <tr data-ver="2026.4.3"><td>2026.4.3</td><td>2025.12</td><td>3.0.3</td><td>033151e3</td><td>ed8fb3ad</td></tr>
+                        <tr data-ver="2026.6.5"><td>2026.6.5</td><td>2026.5</td><td>3.0.3</td><td>033151e3</td><td>ed8fb3ad</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <p class="bm-table-note">Identical fingerprints mean identical statistics to two decimal places: the first four releases score the same, as do the last two. Each release was run twice and reproduced its own fingerprint both times. The 2025.x releases need pandas&nbsp;&lt;&nbsp;3; numpy is 2.4.6 throughout.</p>
+        </section>
+
         <section class="subpage-notes">
-            <p>The evaluation observations and forcing are access-restricted; only the derived statistics on this page are published. Reproduction data is archived in the <a href="https://sandbox.zenodo.org/records/508290">Zenodo reproducibility record</a>, with the full reproduction recipe in <a href="https://github.com/UMEP-dev/SUEWS/blob/master/benchmark/REPRODUCE.md">REPRODUCE.md</a>. See the <a href="https://docs.suews.io/stable/">SUEWS documentation</a> for the model description and benchmarking methodology.</p>
+            <p>The evaluation observations and forcing are access-restricted: they are held on a restricted Zenodo sandbox record, fetched at run time with an access token, and only the derived statistics on this page are published. A restricted production record awaits data-governance sign-off. The full reproduction recipe, given access to the data, is in <a href="https://github.com/UMEP-dev/SUEWS/blob/master/benchmark/REPRODUCE.md">REPRODUCE.md</a>; the per-release statistics, fingerprints and provenance are in <a href="https://github.com/UMEP-dev/SUEWS/tree/master/benchmark/results">benchmark/results</a>. See the <a href="https://docs.suews.io/stable/">SUEWS documentation</a> for the model description and benchmarking methodology.</p>
         </section>
     </div>
 
@@ -364,6 +408,13 @@
                 setTxt('[data-rcell="' + h + ':MAE"]', r[h][0].toFixed(2));
                 setMbe('[data-rcell="' + h + ':MBE"]', r[h][1]);
                 setTxt('[data-rcell="' + h + ':n"]', r[h][2]);
+                [r[h][3], r[h][4]].forEach((v, i) => {
+                    const c = document.querySelector('[data-rwin="' + h + ':' + i + '"]');
+                    if (c) {
+                        c.textContent = v.toFixed(2);
+                        c.style.background = "color-mix(in srgb, var(--bad) " + Math.min(60, Math.round(v / RSL_SCALE * 60)) + "%, transparent)";
+                    }
+                });
             });
             document.querySelectorAll(".bm-release[data-ver]").forEach(b => {
                 if (b.dataset.ver === ver) b.setAttribute("aria-current", "true");

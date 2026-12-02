@@ -85,6 +85,26 @@ def _assert_no_spartacus_warnings(kernel_warnings: pd.DataFrame) -> None:
     assert spartacus_warnings.empty, spartacus_warnings.to_string(index=False)
 
 
+def _configure_canopy_layers(
+    props: dict, *, full_height_canopy: bool, black_canopy: bool
+) -> None:
+    """Align vertical vegetation fractions and tree heights with the test regime."""
+    layer_heights = props["vertical_layers"]["height"]["value"]
+    if full_height_canopy:
+        props["vertical_layers"]["veg_frac"] = {"value": [0.01, 0.02, 0.01]}
+        props["vertical_layers"]["veg_scale"] = {"value": [10.0, 10.0, 10.0]}
+        tree_height = layer_heights[-1]
+    else:
+        # Layer 3 extends above the tree canopy.
+        props["vertical_layers"]["veg_frac"]["value"][2] = 0.0
+        props["vertical_layers"]["veg_scale"]["value"][2] = 0.0
+        tree_height = layer_heights[2] if black_canopy else None
+
+    if tree_height is not None:
+        props["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": tree_height}
+        props["land_cover"]["evetr"]["height_evergreen_tree"] = {"value": tree_height}
+
+
 def _make_sample_spartacus_config(
     work_dir: Path,
     *,
@@ -117,15 +137,9 @@ def _make_sample_spartacus_config(
     }
     props["spartacus"]["use_sw_direct_albedo"] = {"value": 0.0 if black_canopy else 1.0}
 
-    if full_height_canopy:
-        props["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 22.0}
-        props["land_cover"]["evetr"]["height_evergreen_tree"] = {"value": 22.0}
-        props["vertical_layers"]["veg_frac"] = {"value": [0.01, 0.02, 0.01]}
-        props["vertical_layers"]["veg_scale"] = {"value": [10.0, 10.0, 10.0]}
-    else:
-        # Layer 3 (15-22 m) extends above the 13.1 m tree canopy.
-        props["vertical_layers"]["veg_frac"]["value"][2] = 0.0
-        props["vertical_layers"]["veg_scale"]["value"][2] = 0.0
+    _configure_canopy_layers(
+        props, full_height_canopy=full_height_canopy, black_canopy=black_canopy
+    )
 
     if black_canopy:
         # Near-zero SW albedos and scattering suppress upward SW reflection from

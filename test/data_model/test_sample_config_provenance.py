@@ -75,6 +75,8 @@ def _check_ref(ref, path: str, problems: list[str]) -> None:
             problems.append(
                 f"{path}: unreferenced SUEWS-database ref must state it gives no source"
             )
+    elif ref.get("ID") or ref.get("DOI"):
+        problems.append(f"{path}: non-database ref must not carry ID or DOI: {ref!r}")
 
 
 def _collect_refs(node, path: str, problems: list[str], plain: list[str]) -> None:

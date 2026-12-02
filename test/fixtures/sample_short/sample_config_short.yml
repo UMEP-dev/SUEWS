@@ -4564,7 +4564,7 @@ sites:
         rho_cp_anohm:
           value: 100000.0
           ref:
-            desc: "Unsourced (gh#2323): legacy AnOHM heat-capacity placeholder inherited from SUEWS_Water.txt; differs from SUEWS-database anohm records (AnOHM is inactive in the sample)"
+            desc: "Unsourced (gh#2323): sample AnOHM heat-capacity placeholder (1e5); differs from both SUEWS_Water.txt (1e4) and SUEWS-database anohm records (AnOHM is inactive in the sample)"
         k_anohm:
           value: 1.2
           ref:
@@ -5135,36 +5135,36 @@ sites:
     snowalb:
       value: 0.0
       ref:
-        desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+        desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     paved:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5173,44 +5173,44 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     bldgs:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5219,44 +5219,44 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     evetr:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5265,27 +5265,27 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       alb_id:
         value: 0.1
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       lai_id:
         value: 4.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       gdd_id:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       sdd_id:
         value: 0.0
         ref:
@@ -5294,31 +5294,31 @@ sites:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5327,27 +5327,27 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       alb_id:
         value: 0.12
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       lai_id:
         value: 1.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       gdd_id:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       sdd_id:
         value: 0.0
         ref:
@@ -5355,40 +5355,40 @@ sites:
       porosity_id:
         value: 0.6
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       decidcap_id:
         value: 0.3
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     grass:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5397,27 +5397,27 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       alb_id:
         value: 0.18
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       lai_id:
         value: 1.6
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       gdd_id:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       sdd_id:
         value: 0.0
         ref:
@@ -5426,31 +5426,31 @@ sites:
       state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 120.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5459,44 +5459,44 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     water:
       state:
         value: 20000.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 10.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowfrac:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowpack:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       icefrac:
         value: 0.2
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowwater:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       snowdens:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 2.0
@@ -5505,24 +5505,24 @@ sites:
         - 2.0
         - 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 2.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     roofs:
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 5.0
@@ -5531,23 +5531,23 @@ sites:
         - 5.0
         - 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 5.0
@@ -5556,23 +5556,23 @@ sites:
         - 5.0
         - 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 6.0
@@ -5581,24 +5581,24 @@ sites:
         - 6.0
         - 6.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 6.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 6.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     walls:
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 5.0
@@ -5607,23 +5607,23 @@ sites:
         - 5.0
         - 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 5.0
@@ -5632,23 +5632,23 @@ sites:
         - 5.0
         - 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     - state:
         value: 0.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       soilstore:
         value: 20.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       temperature:
         value:
         - 5.0
@@ -5657,15 +5657,15 @@ sites:
         - 5.0
         - 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tsfc:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
       tin:
         value: 5.0
         ref:
-          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (inherited from InitialConditionsKc_2011.nml; outside SUEWS-database parameter scope)"
+          desc: "Initial condition (gh#2323): start-of-run state for the KCL 2012 sample run (outside SUEWS-database parameter scope; no individual recorded source)"
     hdd_id:
     - 13.5
     - 13.5

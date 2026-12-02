@@ -970,20 +970,12 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
     assert strict_max_abs(d_qh, label="ehc_spartacus_bldg.dQH") > 5.0
 
 
-@pytest.mark.core
-@pytest.mark.parametrize(
-    "facet_soil_capacity",
-    [None, 1.0],
-    ids=["default_capacity", "saturating_capacity"],
-)
-def test_ehc_spartacus_building_facets_close_water_balance_under_rain(
-    sensitivity_env, facet_soil_capacity
-):
-    """Multi-layer roof and wall stores must conserve water in the grid ledger (gh#2196).
+def _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity):
+    """Run the rain day with EHC + SPARTACUS facets and check the facet stores (gh#2196).
 
     The morning pulse (1.5 mm per 5-min step) exceeds the 10 mm h-1 roof
-    threshold, so roof runoff drains on to the walls of each layer; a 1 mm
-    facet soil capacity also drives saturation excess into runoff.
+    threshold, so roof runoff drains on to the walls of each layer. Energy and
+    water closure are asserted by ``_run_and_verify_conservation``.
     """
     # ARRANGE
     cfg = copy.deepcopy(sensitivity_env["base_cfg"])
@@ -1018,6 +1010,20 @@ def test_ehc_spartacus_building_facets_close_water_balance_under_rain(
             axis=1,
         )
         assert float(np.max(ss_facets)) <= facet_soil_capacity + 1e-12
+
+
+@pytest.mark.core
+def test_ehc_spartacus_building_facets_close_water_balance_under_rain(sensitivity_env):
+    """Multi-layer roof and wall stores must conserve water in the grid ledger (gh#2196)."""
+    _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity=None)
+
+
+@pytest.mark.core
+def test_ehc_spartacus_saturated_facet_soil_closes_water_balance_under_rain(
+    sensitivity_env,
+):
+    """A 1 mm facet soil capacity drives saturation excess into runoff without losing water."""
+    _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity=1.0)
 
 
 @pytest.fixture(

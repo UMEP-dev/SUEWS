@@ -499,30 +499,26 @@ jobs:
             echo "Expected suews-validate in $PWD/.lowest-venv/bin, got: ${SUEWS_VALIDATE_BIN:-<missing>}" >&2
             exit 1
           fi
-          LEGACY_TEST_PATHS=()
-          for dir in test/core test/data_model test/io_tests test/cmd; do
+          LEGACY_REQUIRED_DIRS=(test/core test/data_model test/io_tests test/cmd)
+          WAVE3_NONPHYS_DIRS=(test/tooling test/unit test/native test/e2e)
+          LEGACY_PRESENT=()
+          for dir in "${LEGACY_REQUIRED_DIRS[@]}"; do
             if [[ -d "$dir" ]]; then
-              LEGACY_TEST_PATHS+=("$dir")
+              LEGACY_PRESENT+=("$dir")
             fi
           done
-          WAVE3_TEST_PATHS=()
-          for dir in test/tooling test/unit test/native test/e2e; do
+          WAVE3_PRESENT=()
+          for dir in "${WAVE3_NONPHYS_DIRS[@]}"; do
             if [[ -d "$dir" ]]; then
-              WAVE3_TEST_PATHS+=("$dir")
+              WAVE3_PRESENT+=("$dir")
             fi
           done
-          LOWEST_TEST_PATHS=()
-          if [[ "${#LEGACY_TEST_PATHS[@]}" -gt 0 ]]; then
-            LOWEST_TEST_PATHS+=("${LEGACY_TEST_PATHS[@]}")
-          fi
-          if [[ "${#WAVE3_TEST_PATHS[@]}" -gt 0 ]]; then
-            LOWEST_TEST_PATHS+=("${WAVE3_TEST_PATHS[@]}")
-            if [[ -d test/physics ]]; then
-              LOWEST_TEST_PATHS+=(test/physics)
-            fi
-          fi
-          if [[ "${#LOWEST_TEST_PATHS[@]}" -eq 0 ]]; then
-            echo "::error::No supported test directories found for lowest_direct_deps (checked test/{core,data_model,io_tests,cmd} and test/{tooling,unit,native,e2e})" >&2
+          if [[ "${#LEGACY_PRESENT[@]}" -eq "${#LEGACY_REQUIRED_DIRS[@]}" && "${#WAVE3_PRESENT[@]}" -eq 0 ]]; then
+            LOWEST_TEST_PATHS=("${LEGACY_REQUIRED_DIRS[@]}")
+          elif [[ "${#LEGACY_PRESENT[@]}" -eq 0 && "${#WAVE3_PRESENT[@]}" -eq "${#WAVE3_NONPHYS_DIRS[@]}" && -d test/physics ]]; then
+            LOWEST_TEST_PATHS=("${WAVE3_NONPHYS_DIRS[@]}" test/physics)
+          else
+            echo "::error::Incomplete or ambiguous test layout for lowest_direct_deps (legacy present: ${#LEGACY_PRESENT[@]}/${#LEGACY_REQUIRED_DIRS[@]}, wave3 non-physics present: ${#WAVE3_PRESENT[@]}/${#WAVE3_NONPHYS_DIRS[@]}, test/physics: $([[ -d test/physics ]] && echo present || echo missing))" >&2
             exit 1
           fi
           .lowest-venv/bin/python -m pytest -n 4 --dist worksteal -q --tb=short \

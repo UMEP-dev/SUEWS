@@ -40,6 +40,15 @@ _BASH_SKIP = pytest.mark.skipif(
     reason="Workflow shell steps execute under bash on Linux/macOS CI",
 )
 
+_LEGACY_LOWEST_DIRS = ("test/core", "test/data_model", "test/io_tests", "test/cmd")
+_WAVE3_LOWEST_DIRS = (
+    "test/tooling",
+    "test/unit",
+    "test/native",
+    "test/e2e",
+    "test/physics",
+)
+
 _LEGACY_WITNESS_FILES = (
     "test/mcp/test_tool_readiness.py",
     "test/mcp/test_tool_schema_search.py",
@@ -219,7 +228,7 @@ def test_lowest_direct_deps_resolves_legacy_and_wave3_directories(
         if "LOWEST_TEST_PATHS" in str(s.get("run", ""))
     )
     full_script = step["run"]
-    start = full_script.index("LEGACY_TEST_PATHS=()")
+    start = full_script.index("LEGACY_REQUIRED_DIRS=")
     end = full_script.index('printf \'{"result": "success"}\\n\'')
     snippet = "set -euo pipefail\n" + full_script[start:end]
 
@@ -240,15 +249,9 @@ def test_lowest_direct_deps_resolves_legacy_and_wave3_directories(
         )
         return proc.returncode, lines, proc.stderr
 
-    # 1. Legacy layout (including test/physics present as on master)
+    # 1. Complete legacy layout (including test/physics present as on master)
     legacy_dir = tmp_path / "legacy"
-    for d in (
-        "test/core",
-        "test/data_model",
-        "test/io_tests",
-        "test/cmd",
-        "test/physics",
-    ):
+    for d in (*_LEGACY_LOWEST_DIRS, "test/physics"):
         (legacy_dir / d).mkdir(parents=True)
     rc, calls, err = _run_case(legacy_dir)
     assert rc == 0, err
@@ -256,31 +259,45 @@ def test_lowest_direct_deps_resolves_legacy_and_wave3_directories(
     assert calls[0].endswith("test/core test/data_model test/io_tests test/cmd")
     assert "test/physics" not in calls[0]
 
-    # 2. Wave 3 layout
+    # 2. Complete Wave 3 layout
     wave3_dir = tmp_path / "wave3"
-    for d in ("test/tooling", "test/unit", "test/native", "test/e2e", "test/physics"):
+    for d in _WAVE3_LOWEST_DIRS:
         (wave3_dir / d).mkdir(parents=True)
     rc, calls, err = _run_case(wave3_dir)
     assert rc == 0, err
     assert len(calls) == 1
     assert calls[0].endswith("test/tooling test/unit test/native test/e2e test/physics")
 
-    # 3. Missing layout (including test/physics alone) -> fails loudly
-    empty_dir = tmp_path / "empty"
-    (empty_dir / "test/physics").mkdir(parents=True)
-    rc, calls, err = _run_case(empty_dir)
-    assert rc != 0
-    assert calls == []
-    assert "No supported test directories found" in err
+    # 3. Every incomplete legacy layout (missing any single required dir) fails closed
+    for omitted in _LEGACY_LOWEST_DIRS:
+        case_dir = tmp_path / f"missing_legacy_{omitted.replace('/', '_')}"
+        for d in (*_LEGACY_LOWEST_DIRS, "test/physics"):
+            if d != omitted:
+                (case_dir / d).mkdir(parents=True)
+        rc, calls, err = _run_case(case_dir)
+        assert rc != 0, omitted
+        assert calls == []
+        assert "Incomplete or ambiguous test layout" in err
 
-    # 4. Partial-migration layout -> includes both legacy and Wave 3 directories
+    # 4. Every incomplete Wave 3 layout (missing any dir, including test/physics) fails closed
+    for omitted in _WAVE3_LOWEST_DIRS:
+        case_dir = tmp_path / f"missing_wave3_{omitted.replace('/', '_')}"
+        for d in _WAVE3_LOWEST_DIRS:
+            if d != omitted:
+                (case_dir / d).mkdir(parents=True)
+        rc, calls, err = _run_case(case_dir)
+        assert rc != 0, omitted
+        assert calls == []
+        assert "Incomplete or ambiguous test layout" in err
+
+    # 5. Ambiguous mixed layout (both legacy and Wave 3 dirs present) fails closed
     mixed_dir = tmp_path / "mixed"
-    for d in ("test/core", "test/unit", "test/physics"):
+    for d in (*_LEGACY_LOWEST_DIRS, "test/unit", "test/physics"):
         (mixed_dir / d).mkdir(parents=True)
     rc, calls, err = _run_case(mixed_dir)
-    assert rc == 0, err
-    assert len(calls) == 1
-    assert calls[0].endswith("test/core test/unit test/physics")
+    assert rc != 0
+    assert calls == []
+    assert "Incomplete or ambiguous test layout" in err
 
 
 @_BASH_SKIP
@@ -532,37 +549,159 @@ def test_path_filters_and_optional_extras_match_both_layouts() -> None:
     assert main_text.count('select(test("^test/.+\\\\.py$"))') >= 2
 
 
-@pytest.mark.core
-def test_no_unguarded_legacy_test_subdir_remains_in_github_workflows() -> None:
-    """Every active legacy test/<subdir>/ reference in .github workflows/actions has a Wave 3 counterpart."""
-    legacy_file_re = re.compile(
-        r"test/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)/(test_[A-Za-z0-9_]+\.py)"
-    )
-    legacy_dir_re = re.compile(
-        r"\btest/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)\b(?!/)"
-    )
-    wave3_dir_re = re.compile(r"\btest/(?:tooling|unit|native|physics|e2e)\b")
+_LEGACY_FILE_RE = re.compile(
+    r"test/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)/(test_[A-Za-z0-9_]+\.py)"
+)
+_LEGACY_DIR_RE = re.compile(
+    r"\btest/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)\b(?!/)"
+)
+_WAVE3_ALL_DIRS = (
+    "test/tooling",
+    "test/unit",
+    "test/native",
+    "test/e2e",
+    "test/physics",
+)
 
-    for yaml_path in sorted([
+
+def _strip_hash_comments(text: str) -> str:
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def _check_block_dual_path(label: str, text: str) -> list[str]:
+    """Return violations for any unguarded legacy test path in one executable unit."""
+    body = _strip_hash_comments(text)
+    errors: list[str] = []
+    for filename in sorted(set(_LEGACY_FILE_RE.findall(body))):
+        wave3_file_re = re.compile(
+            rf"test/(?:tooling|unit|native|physics|e2e)/{re.escape(filename)}"
+        )
+        if not wave3_file_re.search(body):
+            errors.append(
+                f"{label}: legacy file {filename} lacks a Wave 3 counterpart in the same unit"
+            )
+    if _LEGACY_DIR_RE.search(body):
+        missing_dirs = [d for d in _WAVE3_ALL_DIRS if d not in body]
+        if missing_dirs:
+            errors.append(
+                f"{label}: legacy test directories lack Wave 3 counterparts {missing_dirs} in the same unit"
+            )
+    return errors
+
+
+def _audit_yaml_dual_path(yaml_label: str, text: str) -> list[str]:
+    """Audit each trigger path list and step/env block independently inside one YAML file."""
+    data = yaml.safe_load(text) or {}
+    errors: list[str] = []
+    triggers = data.get(True) if True in data else data.get("on")
+    if isinstance(triggers, dict):
+        for event_name, cfg in triggers.items():
+            if isinstance(cfg, dict) and isinstance(cfg.get("paths"), list):
+                errors.extend(
+                    _check_block_dual_path(
+                        f"{yaml_label}::on.{event_name}.paths",
+                        "\n".join(str(p) for p in cfg["paths"]),
+                    )
+                )
+
+    step_groups: list[tuple[str, list[dict[str, object]]]] = []
+    if isinstance(data.get("jobs"), dict):
+        for job_id, job in data["jobs"].items():
+            if isinstance(job, dict) and isinstance(job.get("steps"), list):
+                step_groups.append((f"{yaml_label}::jobs.{job_id}", job["steps"]))
+    if isinstance(data.get("runs"), dict) and isinstance(
+        data["runs"].get("steps"), list
+    ):
+        step_groups.append((f"{yaml_label}::runs", data["runs"]["steps"]))
+
+    for prefix, steps in step_groups:
+        for idx, step in enumerate(steps):
+            if not isinstance(step, dict):
+                continue
+            step_label = f"{prefix}.steps[{step.get('id') or step.get('name') or idx}]"
+            if isinstance(step.get("run"), str):
+                errors.extend(_check_block_dual_path(f"{step_label}.run", step["run"]))
+            if isinstance(step.get("env"), dict):
+                for env_key, env_val in step["env"].items():
+                    if isinstance(env_val, str):
+                        errors.extend(
+                            _check_block_dual_path(
+                                f"{step_label}.env.{env_key}", env_val
+                            )
+                        )
+    return errors
+
+
+@pytest.mark.core
+def test_no_unguarded_legacy_test_subdir_remains_in_github_surface() -> None:
+    """Every active legacy test/<subdir>/ unit across .github/ workflows, actions, filters, and scripts has a Wave 3 counterpart."""
+    violations: list[str] = []
+
+    yaml_files = sorted([
         *(REPO_ROOT / ".github/workflows").glob("*.yml"),
+        *(REPO_ROOT / ".github/workflows").glob("*.yaml"),
         *(REPO_ROOT / ".github/actions").rglob("*.yml"),
-    ]):
-        non_comment_lines = [
-            line
-            for line in yaml_path.read_text(encoding="utf-8").splitlines()
-            if not line.lstrip().startswith("#")
-        ]
-        body = "\n".join(non_comment_lines)
-        for filename in sorted(set(legacy_file_re.findall(body))):
-            wave3_file_re = re.compile(
-                rf"test/(?:tooling|unit|native|physics|e2e)/{re.escape(filename)}"
+        *(REPO_ROOT / ".github/actions").rglob("*.yaml"),
+    ])
+    for yaml_path in yaml_files:
+        rel = yaml_path.relative_to(REPO_ROOT).as_posix()
+        violations.extend(
+            _audit_yaml_dual_path(rel, yaml_path.read_text(encoding="utf-8"))
+        )
+
+    filters = yaml.safe_load(PATH_FILTERS_PATH.read_text(encoding="utf-8")) or {}
+    for category, patterns in filters.items():
+        if isinstance(patterns, list):
+            violations.extend(
+                _check_block_dual_path(
+                    f".github/path-filters.yml::{category}",
+                    "\n".join(str(p) for p in patterns),
+                )
             )
-            assert wave3_file_re.search(body), (
-                f"{yaml_path.relative_to(REPO_ROOT)} references legacy {filename} "
-                "without a Wave 3 counterpart under test/{tooling,unit,native,physics,e2e}/"
+
+    for script_path in sorted((REPO_ROOT / ".github/scripts").iterdir()):
+        if not script_path.is_file() or script_path.name.endswith(".test.js"):
+            continue
+        if script_path.suffix in {".sh", ".py", ".js"}:
+            rel = script_path.relative_to(REPO_ROOT).as_posix()
+            violations.extend(
+                _check_block_dual_path(rel, script_path.read_text(encoding="utf-8"))
             )
-        if legacy_dir_re.search(body):
-            assert wave3_dir_re.search(body), (
-                f"{yaml_path.relative_to(REPO_ROOT)} references legacy test directories "
-                "without Wave 3 directory counterparts"
-            )
+
+    assert violations == [], "\n".join(violations)
+
+    # Negative controls: an unrelated step mentioning the Wave 3 filename must NOT
+    # mask an unguarded legacy invocation, and partial Wave 3 dir sets must fail.
+    bad_split_steps = yaml.safe_dump({
+        "jobs": {
+            "demo": {
+                "steps": [
+                    {"name": "legacy-only", "run": "pytest test/core/test_units.py"},
+                    {"name": "other-step", "run": "echo test/unit/test_units.py"},
+                ]
+            }
+        }
+    })
+    split_errors = _audit_yaml_dual_path("synthetic-split.yml", bad_split_steps)
+    assert any("legacy-only" in e and "test_units.py" in e for e in split_errors), (
+        split_errors
+    )
+
+    bad_partial_dirs = yaml.safe_dump({
+        "jobs": {
+            "demo": {
+                "steps": [
+                    {
+                        "name": "partial-dirs",
+                        "run": "pytest test/core test/data_model test/unit",
+                    }
+                ]
+            }
+        }
+    })
+    dir_errors = _audit_yaml_dual_path("synthetic-dirs.yml", bad_partial_dirs)
+    assert any("partial-dirs" in e and "test/physics" in e for e in dir_errors), (
+        dir_errors
+    )

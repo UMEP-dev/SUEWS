@@ -499,9 +499,31 @@ jobs:
             echo "Expected suews-validate in $PWD/.lowest-venv/bin, got: ${SUEWS_VALIDATE_BIN:-<missing>}" >&2
             exit 1
           fi
+          LEGACY_REQUIRED_DIRS=(test/core test/data_model test/io_tests test/cmd)
+          WAVE3_NONPHYS_DIRS=(test/tooling test/unit test/native test/e2e)
+          LEGACY_PRESENT=()
+          for dir in "${LEGACY_REQUIRED_DIRS[@]}"; do
+            if [[ -d "$dir" ]]; then
+              LEGACY_PRESENT+=("$dir")
+            fi
+          done
+          WAVE3_PRESENT=()
+          for dir in "${WAVE3_NONPHYS_DIRS[@]}"; do
+            if [[ -d "$dir" ]]; then
+              WAVE3_PRESENT+=("$dir")
+            fi
+          done
+          if [[ "${#LEGACY_PRESENT[@]}" -eq "${#LEGACY_REQUIRED_DIRS[@]}" && "${#WAVE3_PRESENT[@]}" -eq 0 ]]; then
+            LOWEST_TEST_PATHS=("${LEGACY_REQUIRED_DIRS[@]}")
+          elif [[ "${#LEGACY_PRESENT[@]}" -eq 0 && "${#WAVE3_PRESENT[@]}" -eq "${#WAVE3_NONPHYS_DIRS[@]}" && -d test/physics ]]; then
+            LOWEST_TEST_PATHS=("${WAVE3_NONPHYS_DIRS[@]}" test/physics)
+          else
+            echo "::error::Incomplete or ambiguous test layout for lowest_direct_deps (legacy present: ${#LEGACY_PRESENT[@]}/${#LEGACY_REQUIRED_DIRS[@]}, wave3 non-physics present: ${#WAVE3_PRESENT[@]}/${#WAVE3_NONPHYS_DIRS[@]}, test/physics: $([[ -d test/physics ]] && echo present || echo missing))" >&2
+            exit 1
+          fi
           .lowest-venv/bin/python -m pytest -n 4 --dist worksteal -q --tb=short \
             -m "(smoke or core) and not slow and not qgis" \
-            test/core test/data_model test/io_tests test/cmd
+            "${LOWEST_TEST_PATHS[@]}"
           printf '{"result": "success"}\n' > lowest-direct-deps-result.json
 
       - name: Upload lowest-direct dependency result marker
@@ -597,14 +619,32 @@ jobs:
       - name: Run the suite under coverage
         timeout-minutes: 80
         shell: bash
-        run: >-
-          python -m pytest test -m "not qgis"
-          --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix
-          -n 4 --dist worksteal -q --tb=short -p no:cacheprovider
-          --cov
-          --cov-report=json:coverage/coverage.json
-          --cov-report=xml:coverage/coverage.xml
-          --cov-report=term
+        run: |
+          set -euo pipefail
+          legacy_mutation="test/data_model/test_adversarial_mutations.py"
+          wave3_mutation="test/unit/test_adversarial_mutations.py"
+          has_legacy=0
+          has_wave3=0
+          [[ -f "$legacy_mutation" ]] && has_legacy=1
+          [[ -f "$wave3_mutation" ]] && has_wave3=1
+          if [[ "$has_legacy" -eq 1 && "$has_wave3" -eq 1 ]]; then
+            echo "::error::Ambiguous adversarial mutation test: both ${legacy_mutation} and ${wave3_mutation} exist" >&2
+            exit 1
+          elif [[ "$has_wave3" -eq 1 ]]; then
+            DESELECT_ARGS=(--deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix)
+          elif [[ "$has_legacy" -eq 1 ]]; then
+            DESELECT_ARGS=(--deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix)
+          else
+            echo "::error::Adversarial mutation test not found at ${legacy_mutation} or ${wave3_mutation}" >&2
+            exit 1
+          fi
+          python -m pytest test -m "not qgis" \
+            "${DESELECT_ARGS[@]}" \
+            -n 4 --dist worksteal -q --tb=short -p no:cacheprovider \
+            --cov \
+            --cov-report=json:coverage/coverage.json \
+            --cov-report=xml:coverage/coverage.xml \
+            --cov-report=term
 
       - name: Summarise coverage
         if: always()

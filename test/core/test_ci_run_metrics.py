@@ -723,7 +723,11 @@ def test_api_lane_requires_nonempty_mcp_protocol_collection() -> None:
         "import sysconfig",
         'active_bin_dir = Path(sysconfig.get_path("scripts"))',
         'shutil.which("suews-mcp", path=str(active_bin_dir))',
-        "python -m pytest --collect-only test/mcp/test_protocol_handshake.py",
+        "resolve_witness_path()",
+        "test/mcp/test_protocol_handshake.py",
+        "test/e2e/test_protocol_handshake.py",
+        "test/native/test_protocol_handshake.py",
+        'python -m pytest --collect-only "$protocol_witness"',
         '-m "$MARKER_EXPR" -q',
     ):
         assert required in wheel_lane_workflow
@@ -1057,6 +1061,10 @@ def test_python_coverage_job_records_with_the_api_lane_pins() -> None:
     # The exhaustive mutation sweep times out under coverage; the unit lane runs it.
     assert (
         "--deselect test/data_model/test_adversarial_mutations.py"
+        "::test_exhaustive_all_leaf_mutation_matrix" in run
+    )
+    assert (
+        "--deselect test/unit/test_adversarial_mutations.py"
         "::test_exhaustive_all_leaf_mutation_matrix" in run
     )
     assert "-n 4" in run

@@ -123,6 +123,60 @@ def sample_dict(sample_yaml_path):
     return yaml.load(sample_yaml_path.read_text(encoding="utf-8"), Loader=_YAML_LOADER)
 
 
+def _unwrap_refs(obj):
+    """Strip ``RefValue`` ``ref`` metadata to plain scalars on unrelated fields."""
+    if isinstance(obj, dict):
+        if "value" in obj and set(obj.keys()) <= {"value", "ref"}:
+            return _unwrap_refs(obj["value"])
+        return {k: _unwrap_refs(v) for k, v in obj.items() if k != "ref"}
+    if isinstance(obj, list):
+        return [_unwrap_refs(item) for item in obj]
+    return obj
+
+
+@pytest.fixture(scope="module")
+def compact_sample_dict(sample_dict):
+    """Compact engine-valid sample mapping with unrelated inactive blocks set to None.
+
+    READ-ONLY: tests deep-copy before editing. Preserves all land-cover, OHM,
+    drainage, and vegetated initial-state blocks while stripping unrelated
+    ``ref`` metadata, setting inactive STEBBS, building archetype, vertical
+    layers, SPARTACUS, and snow blocks to explicit ``None``, and dropping
+    unused 24-hour irrigation/CO2 profiles.
+    """
+    data = _unwrap_refs(sample_dict)
+    props = data["sites"][0]["properties"]
+    for key in ("building_archetype", "stebbs", "vertical_layers", "spartacus", "snow"):
+        props[key] = None
+    irrigation = props.get("irrigation")
+    if isinstance(irrigation, dict):
+        irrigation.pop("wuprofa_24hr", None)
+        irrigation.pop("wuprofm_24hr", None)
+    co2 = props.get("anthropogenic_emissions", {}).get("co2")
+    if isinstance(co2, dict):
+        co2.pop("profile_traffic_24hr", None)
+        co2.pop("profile_human_activity_24hr", None)
+    # Keep vegetated sdd_id wrapped as RefValue inputs so nested `.value`
+    # mutations operate on the exact same field shape as sample_dict.
+    for surface in SURFACES:
+        data["sites"][0]["initial_states"][surface]["sdd_id"] = copy.deepcopy(
+            sample_dict["sites"][0]["initial_states"][surface]["sdd_id"]
+        )
+    return data
+
+
+@pytest.fixture(scope="module")
+def compact_sample_config(compact_sample_dict):
+    """Compact sample ``SUEWSConfig``. READ-ONLY: tests ``model_copy(deep=True)``."""
+    return SUEWSConfig.from_dict(copy.deepcopy(compact_sample_dict))
+
+
+@pytest.fixture(scope="module")
+def compact_sample_frame(compact_sample_config):
+    """Compact sample ``df_state``. READ-ONLY: tests ``.copy()`` before editing."""
+    return compact_sample_config.to_df_state()
+
+
 @pytest.fixture(scope="module")
 def sample_frame(sample_config_loaded):
     """The sample ``df_state``. READ-ONLY: tests ``.copy()`` before editing."""
@@ -130,10 +184,9 @@ def sample_frame(sample_config_loaded):
 
 
 @pytest.fixture(scope="module")
-def day_forcing(sample_forcing_parsed):
+def day_forcing(short_sample_sim):
     """One sample day of forcing. READ-ONLY: tests take ``.copy()`` slices."""
-    _, forcing = sample_forcing_parsed(TIMESTEPS_PER_DAY)
-    return forcing
+    return short_sample_sim().forcing.df.iloc[:TIMESTEPS_PER_DAY].copy()
 
 
 def _yaml_load(text):
@@ -209,14 +262,14 @@ def test_load_rejects_nonfinite_with_field_location(
 @pytest.mark.parametrize("wrapped_flags", FINITE_FORM_PATTERNS)
 @pytest.mark.parametrize("offset", range(len(FINITE)), ids=lambda o: f"rotation{o}")
 def test_finite_sources_preserve_value_reference_and_form(
-    sample_dict, route, wrapped_flags, offset, tmp_path
+    compact_sample_dict, route, wrapped_flags, offset, tmp_path
 ):
     values = _rotation(FINITE, offset)
     expected_by_surface = {
         surface: _source(values[surface], wrapped, ref=_ref(surface))
         for surface, wrapped in zip(SURFACES, wrapped_flags, strict=True)
     }
-    data = copy.deepcopy(sample_dict)
+    data = copy.deepcopy(compact_sample_dict)
     for surface, expected in expected_by_surface.items():
         data["sites"][0]["initial_states"][surface]["sdd_id"] = copy.deepcopy(expected)
     cfg = _load(data, route, tmp_path)
@@ -435,9 +488,9 @@ def test_multisite_order_and_late_invalid_site(sample_config_loaded, reverse):
     ],
 )
 def test_signed_finite_state_reaches_daily_output(
-    sample_dict,
-    sample_config_loaded,
-    sample_frame,
+    compact_sample_dict,
+    compact_sample_config,
+    compact_sample_frame,
     day_forcing,
     surface,
     route,
@@ -453,17 +506,17 @@ def test_signed_finite_state_reaches_daily_output(
     outputs = {}
     for value in (-17.0, 0.0, 12.5):
         if route.startswith(("dict_", "yaml_")):
-            data = copy.deepcopy(sample_dict)
+            data = copy.deepcopy(compact_sample_dict)
             data["sites"][0]["initial_states"][surface]["sdd_id"] = _source(
                 value, route.endswith("wrapped")
             )
             cfg = _load(data, route.split("_")[0], tmp_path)
         elif route == "frame":
-            frame = sample_frame.copy()
+            frame = compact_sample_frame.copy()
             frame.loc[frame.index[0], _column(surface)] = value
             cfg = SUEWSConfig.from_df_state(frame)
         else:
-            cfg = sample_config_loaded.model_copy(deep=True)
+            cfg = compact_sample_config.model_copy(deep=True)
             _mutate(cfg, surface, value, route)
         sim = SUEWSSimulation()
         sim.update_config(cfg, auto_load_forcing=False)

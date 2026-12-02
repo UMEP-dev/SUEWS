@@ -22,14 +22,18 @@ from supy.data_model.core.human_activity import (
     CO2Params,
     IrrigationParams,
 )
-from supy.data_model.core.hydro import WaterDistribution
+from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
+from supy.data_model.core.ohm import OHMCoefficients
 from supy.data_model.core.site import (
     Conductance,
     DectrProperties,
     EvetrProperties,
     GrassProperties,
     LAIParams,
+    LAIPowerCoefficients,
+    SnowParams,
     StebbsProperties,
+    VegetatedSurfaceProperties,
 )
 from supy.data_model.core.surface import (
     BldgsProperties,
@@ -40,19 +44,29 @@ from supy.data_model.core.surface import (
 )
 from supy.data_model.core.type import RefValue, SurfaceType
 from supy.data_model.validation.required_fields import (
+    BIOGENIC_CO2_REQUIRED,
     BUILDING_REQUIRED,
     BUILDING_REQUIRED_PROVIDED_FAI,
+    CO2_ONLY_SCALARS,
     CO2_POINT_SOURCE_REQUIRED,
+    CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DECIDUOUS_REQUIRED,
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     DOC_REQUIRED_WHEN,
+    DRAINAGE_COEFFICIENTS_REQUIRED,
     DYOHM_BUILDING_LAYERS_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    HEAT_METABOLISM_SCALARS,
+    IRRIGATION_MODELLED_REQUIRED_FIELDS,
+    IRRIGATION_WATER_USE_REQUIRED_FIELDS,
     LAI_CALCULATED_ONLY_REQUIRED,
+    LAI_POWER_REQUIRED,
     LAI_REQUIRED,
+    OHM_COEF_TERMS,
     RSL_VARIABLE_BLDGS_REQUIRED,
+    SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
     STEBBS_SHADING_REQUIRED_MODES,
@@ -65,7 +79,9 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA", "C-VALID")]
 MODELS = {
     "Conductance": Conductance,
     "LAIParams": LAIParams,
+    "LAIPowerCoefficients": LAIPowerCoefficients,
     "SurfaceProperties": SurfaceProperties,
+    "VegetatedSurfaceProperties": VegetatedSurfaceProperties,
     "PavedProperties": PavedProperties,
     "BldgsProperties": BldgsProperties,
     "EvetrProperties": EvetrProperties,
@@ -74,6 +90,9 @@ MODELS = {
     "BsoilProperties": BsoilProperties,
     "AnthropogenicEmissions": AnthropogenicEmissions,
     "CO2Params": CO2Params,
+    "OHMCoefficients": OHMCoefficients,
+    "SnowParams": SnowParams,
+    "StorageDrainParams": StorageDrainParams,
     "ThermalLayers": ThermalLayers,
     "StebbsProperties": StebbsProperties,
     "IrrigationParams": IrrigationParams,
@@ -84,12 +103,26 @@ MODELS = {
 # A field added to any of these must also be described in DOC_REQUIRED_WHEN.
 RULE_FIELDS_BY_MODEL = {
     "SurfaceProperties": SOIL_OBSERVED_REQUIRED,
+    "VegetatedSurfaceProperties": tuple(BIOGENIC_CO2_REQUIRED),
     "PavedProperties": SOIL_OBSERVED_REQUIRED,
     "BldgsProperties": RSL_VARIABLE_BLDGS_REQUIRED + SOIL_OBSERVED_REQUIRED,
-    "EvetrProperties": SOIL_OBSERVED_REQUIRED,
-    "DectrProperties": SOIL_OBSERVED_REQUIRED,
-    "GrassProperties": SOIL_OBSERVED_REQUIRED,
+    "EvetrProperties": SOIL_OBSERVED_REQUIRED + tuple(BIOGENIC_CO2_REQUIRED),
+    "DectrProperties": SOIL_OBSERVED_REQUIRED + tuple(BIOGENIC_CO2_REQUIRED),
+    "GrassProperties": SOIL_OBSERVED_REQUIRED + tuple(BIOGENIC_CO2_REQUIRED),
     "BsoilProperties": SOIL_OBSERVED_REQUIRED,
+    "LAIPowerCoefficients": tuple(LAI_POWER_REQUIRED),
+    "OHMCoefficients": OHM_COEF_TERMS,
+    "SnowParams": SNOW_ACTIVE_REQUIRED_FIELDS,
+    "StorageDrainParams": DRAINAGE_COEFFICIENTS_REQUIRED,
+    "IrrigationParams": (
+        *IRRIGATION_MODELLED_REQUIRED_FIELDS,
+        *IRRIGATION_WATER_USE_REQUIRED_FIELDS,
+    ),
+    "CO2Params": (
+        *CO2_ONLY_SCALARS,
+        CO2_VEHICLE_ENERGY_SCALAR,
+        *HEAT_METABOLISM_SCALARS,
+    ),
     "ThermalLayers": DYOHM_BUILDING_LAYERS_REQUIRED,
     "StebbsProperties": tuple(STEBBS_SHADING_REQUIRED_MODES),
     "WaterDistribution": tuple(
@@ -285,11 +318,23 @@ def test_every_physics_rule_field_has_a_documented_condition() -> None:
     ("model_name", "field", "option"),
     [
         ("LAIParams", "gdd_full", "``model.physics.laimethod``"),
+        ("LAIPowerCoefficients", "growth_gdd", "``model.physics.laimethod``"),
+        ("VegetatedSurfaceProperties", "alpha_bio_co2", "``model.physics.emissions``"),
+        ("EvetrProperties", "resp_a", "``model.physics.emissions``"),
         ("BldgsProperties", "faibldg", "``model.physics.frontal_area_index``"),
         ("BldgsProperties", "faibldg", "``model.physics.roughness_sublayer``"),
         ("ThermalLayers", "dz", "``model.physics.storage_heat``"),
+        ("OHMCoefficients", "a1", "``model.physics.storage_heat``"),
+        ("OHMCoefficients", "a1", "``model.physics.snow_use``"),
+        ("SnowParams", "snow_density_min", "``model.physics.snow_use``"),
+        ("StorageDrainParams", "drain_coef_1", "``drain_eq``"),
+        ("IrrigationParams", "h_maintain", "``model.physics.water_use``"),
+        ("IrrigationParams", "internalwateruse_h", "``model.physics.water_use``"),
         ("StebbsProperties", "reduction_factor_shading", "``internal_shading``"),
         ("CO2Params", "emission_co2_point_source", "``model.physics.emissions``"),
+        ("CO2Params", "emission_factor_co2_fuel", "``model.physics.emissions``"),
+        ("CO2Params", "emission_factor_energy_vehicle", "``model.physics.emissions``"),
+        ("CO2Params", "emission_heat_metabolism_max", "``model.physics.emissions``"),
         ("SurfaceProperties", "soil_field_capacity", "``model.physics.soil_moisture``"),
     ],
 )
@@ -909,8 +954,11 @@ def test_required_when_returns_condition_or_empty() -> None:
     assert required_when("BldgsProperties", "bldgh").startswith(
         "buildings are present"
     )
-    # store_cap is in no validator, so nothing may be claimed about it.
+    # store_cap (derived) and store_max (unread fallback) are not in DOC_REQUIRED_WHEN,
+    # and type_traffic_rate is not yet enforced in Python SUEWSConfig.
     assert not required_when("StorageDrainParams", "store_cap")
+    assert not required_when("StorageDrainParams", "store_max")
+    assert not required_when("CO2Params", "type_traffic_rate")
     assert not required_when("LAIParams", "not_a_field")
 
 

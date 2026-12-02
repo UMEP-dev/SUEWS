@@ -1633,6 +1633,7 @@ class TestDfStateEngineYamlParityRatchet:
         }
         valid_accounting_statuses = valid_gap_statuses | {
             "retired_required_when_active_zero_when_inactive",
+            "retired_ehc_empty_when_nlayer0_zero_when_allocated",
         }
         repo_root = GAPS_BASELINE_PATH.parents[2]
         for root_name, meta in accounting.items():
@@ -1673,9 +1674,16 @@ class TestDfStateEngineYamlParityRatchet:
             assert key not in seen_keys, f"Duplicate baseline key: {key}"
             seen_keys.add(key)
 
-        # Verify all three distinct native receiver semantics are represented explicitly
-        # (never treating every absent YAML key as an observed 0.0 native fallback).
-        assert {g["native_receiver"] for g in gaps} == valid_gap_statuses
+        # Verify every active gap classification is explicit and matches the
+        # active/retired split in native_receiver_accounting.
+        active_roots = {g["df_col"][0] for g in gaps}
+        expected_active_roots = {
+            root
+            for root, meta in accounting.items()
+            if not meta["native_receiver"].startswith("retired_")
+        }
+        assert active_roots == expected_active_roots
+        assert {g["native_receiver"] for g in gaps} <= valid_gap_statuses
 
         sparse = _build_sparse_executable_dict(sample_dict)
         cfg = SUEWSConfig.from_dict(sparse)
@@ -2066,6 +2074,157 @@ class TestDfStateEngineYamlParityRatchet:
             _get_yaml_path(engine, "sites[0].properties.land_cover.grass.lai.lai_max")
             is None
         )
+
+    @staticmethod
+    def test_retired_optional_shadow_defaults_preserve_missingness_and_block_activation(
+        sample_dict,
+    ):
+        """Retired shadow-default fields export NaN, restore None, and still fail when activated.
+
+        Refs #2309:
+        Covers the 30 newly retired column roots (77 parity gaps) across
+        surface/facet ``thermal_layers``, facet ``soil_store_capacity``,
+        optional snow thresholds/densities, inactive building/tree morphology,
+        inactive BioCO2, and inactive LAI degree-day / power parameters.
+        """
+        # ARRANGE: sparse config with paved.sfr = 1.0 and all optional shadow-default
+        # groups omitted (laimethod = 0 so omitted LAI phenology/power stays valid,
+        # nlayer = 2 so VerticalLayers.from_df_state uses tuple-indexed columns).
+        sparse = _build_sparse_executable_dict(sample_dict)
+        sparse["model"]["physics"]["leaf_area_index"] = {"value": 0}
+        vl = sparse["sites"][0]["properties"]["vertical_layers"]
+        vl.update({
+            "nlayer": {"value": 2},
+            "height": {"value": [0.0, 10.0, 20.0]},
+            "veg_frac": {"value": [0.0, 0.0]},
+            "veg_scale": {"value": [1.0, 1.0]},
+            "veg_ext": {"value": [0.5, 0.5]},
+            "building_frac": {"value": [0.0, 0.0]},
+            "building_scale": {"value": [1.0, 1.0]},
+            "roofs": [{}, {}],
+            "walls": [{}, {}],
+        })
+        init_st = sparse["sites"][0]["initial_states"]
+        for facet in ("roofs", "walls"):
+            init_st[facet] = copy.deepcopy(
+                sample_dict["sites"][0]["initial_states"][facet][:2]
+            )
+        cfg = SUEWSConfig.from_dict(sparse)
+
+        # ACT: round-trip through df_state
+        df = cfg.to_df_state()
+        reloaded = SUEWSConfig.from_df_state(df)
+        reloaded_df = reloaded.to_df_state()
+
+        # ASSERT 1: every retired column exports NaN (no shadow defaults) and round-trips idempotently
+        retired_cols = [
+            ("dz_surf", "(0, 0)"),
+            ("k_surf", "(0, 0)"),
+            ("cp_surf", "(0, 0)"),
+            ("soilstorecap_roof", "(0,)"),
+            ("dz_roof", "(0, 0)"),
+            ("k_roof", "(0, 0)"),
+            ("cp_roof", "(0, 0)"),
+            ("soilstorecap_wall", "(0,)"),
+            ("dz_wall", "(0, 0)"),
+            ("k_wall", "(0, 0)"),
+            ("cp_wall", "(0, 0)"),
+            ("preciplimit", "0"),
+            ("snowdensmin", "0"),
+            ("snowdensmax", "0"),
+            ("bldgh", "0"),
+            ("faibldg", "0"),
+            ("evetreeh", "0"),
+            ("faievetree", "0"),
+            ("dectreeh", "0"),
+            ("faidectree", "0"),
+            ("alpha_bioco2", "(0,)"),
+            ("beta_bioco2", "(0,)"),
+            ("theta_bioco2", "(0,)"),
+            ("resp_a", "(0,)"),
+            ("resp_b", "(0,)"),
+            ("baset", "(0,)"),
+            ("basete", "(0,)"),
+            ("gddfull", "(0,)"),
+            ("sddfull", "(0,)"),
+            ("laipower", "(0, 0)"),
+        ]
+        for col in retired_cols:
+            assert pd.isna(df.iloc[0][col]), f"Expected NaN for omitted {col}"
+            assert pd.isna(reloaded_df.iloc[0][col]), (
+                f"Expected NaN after round-trip for {col}"
+            )
+
+        # ASSERT 2: reconstructed Pydantic model keeps None (never fabricated numbers)
+        props = reloaded.sites[0].properties
+        lc = props.land_cover
+        none_checks = [
+            (lc.paved.thermal_layers, ("dz", "k", "rho_cp")),
+            (props.vertical_layers.roofs[0], ("soil_store_capacity",)),
+            (props.vertical_layers.walls[0], ("soil_store_capacity",)),
+            (
+                props.snow,
+                (
+                    "temperature_rain_snow_threshold",
+                    "snow_density_min",
+                    "snow_density_max",
+                ),
+            ),
+            (lc.bldgs, ("bldgh", "faibldg")),
+            (lc.evetr, ("height_evergreen_tree", "fai_evergreen_tree")),
+            (lc.dectr, ("height_deciduous_tree", "fai_deciduous_tree")),
+            (
+                lc.evetr,
+                ("alpha_bio_co2", "beta_bio_co2", "theta_bio_co2", "resp_a", "resp_b"),
+            ),
+            (
+                lc.evetr.lai,
+                (
+                    "base_temperature",
+                    "base_temperature_senescence",
+                    "gdd_full",
+                    "sdd_full",
+                ),
+            ),
+            (lc.evetr.lai.lai_power, ("growth_lai",)),
+        ]
+        for obj, attrs in none_checks:
+            for attr in attrs:
+                assert getattr(obj, attr) is None, (
+                    f"Expected {type(obj).__name__}.{attr} to stay None after round-trip"
+                )
+
+        # ASSERT 3: activating previously inactive surfaces/schemes on the reloaded
+        # config is rejected instead of silently running on fabricated shadow defaults.
+        react_bldg = reloaded.model_copy(deep=True)
+        react_bldg.sites[0].properties.land_cover.paved.sfr = RefValue(0.5)
+        react_bldg.sites[0].properties.land_cover.bldgs.sfr = RefValue(0.5)
+        with pytest.raises(ValueError, match="bldgh"):
+            react_bldg.validate_for_engine()
+
+        react_snow = reloaded.model_copy(deep=True)
+        react_snow.model.physics.snow_use = RefValue(1)
+        with pytest.raises(ValueError, match="snow_density_min"):
+            react_snow.validate_for_engine()
+
+        react_ehc = reloaded.model_copy(deep=True)
+        react_ehc.model.physics.storage_heat = RefValue(5)
+        with pytest.raises(ValueError, match="thermal_layers"):
+            react_ehc.validate_for_engine()
+
+        react_bioco2 = reloaded.model_copy(deep=True)
+        react_bioco2.model.physics.emissions = RefValue(12)
+        react_bioco2.sites[0].properties.land_cover.paved.sfr = RefValue(0.5)
+        react_bioco2.sites[0].properties.land_cover.evetr.sfr = RefValue(0.5)
+        with pytest.raises(ValueError, match=r"alpha_bio_co2|beta_bio_co2|resp_a"):
+            react_bioco2.validate_for_engine()
+
+        react_lai = reloaded.model_copy(deep=True)
+        react_lai.model.physics.laimethod = RefValue(1)
+        react_lai.sites[0].properties.land_cover.paved.sfr = RefValue(0.5)
+        react_lai.sites[0].properties.land_cover.evetr.sfr = RefValue(0.5)
+        with pytest.raises(ValueError, match=r"lai_power|base_temperature"):
+            react_lai.validate_for_engine()
 
     def test_sdd_id_null_rejected_and_finite_sentinels_shift_daily_state(
         self, compact_valid_dict, short_sample_forcing, tmp_path

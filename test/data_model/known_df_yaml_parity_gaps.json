@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
-  "description": "Shrinking parity ratchet pinning remaining to_df_state() vs config_to_engine_yaml() shadow-default divergences on sparse configs (gh#2099), paired with observed native SuewsSite receiver semantics (distinguishing native_zero_fallback, native_required_unconditionally, native_required_when_active_zero_when_inactive, ehc_empty_when_nlayer0_zero_when_allocated, unread_by_native, and retired #2077 active-required soil groups).",
+  "description": "Shrinking parity ratchet pinning remaining to_df_state() vs config_to_engine_yaml() shadow-default divergences on sparse configs (gh#2099, gh#2309), paired with observed native SuewsSite receiver semantics across all 35 tracked column roots (retiring 33 roots whose to_df_state() now preserves missingness as NaN and retaining the 7 unread soil_density legacy -999.0 sentinels plus the 3 laimax entries tied to LAIParams.LAIMAX_DF_DEFAULT).",
   "native_receiver_accounting": {
     "alpha_bioco2": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.bioco2.alpha_bio_co2",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -13,7 +13,7 @@
       ]
     },
     "baset": {
-      "native_receiver": "native_required_unconditionally",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.base_temperature",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -23,7 +23,7 @@
       ]
     },
     "basete": {
-      "native_receiver": "native_required_unconditionally",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.base_temperature_senescence",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -33,7 +33,7 @@
       ]
     },
     "beta_bioco2": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.bioco2.beta_bio_co2",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -43,7 +43,7 @@
       ]
     },
     "bldgh": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_bldg.bldgh",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -52,7 +52,7 @@
       ]
     },
     "cp_roof": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.cp_roof",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -61,7 +61,7 @@
       ]
     },
     "cp_surf": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.cp_surf",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -70,7 +70,7 @@
       ]
     },
     "cp_wall": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.cp_wall",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -79,7 +79,7 @@
       ]
     },
     "dectreeh": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_dectr.height_deciduous_tree",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -88,7 +88,7 @@
       ]
     },
     "dz_roof": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.dz_roof",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -97,7 +97,7 @@
       ]
     },
     "dz_surf": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.dz_surf",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -106,7 +106,7 @@
       ]
     },
     "dz_wall": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.dz_wall",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -115,7 +115,7 @@
       ]
     },
     "evetreeh": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_evetr.height_evergreen_tree",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -124,7 +124,7 @@
       ]
     },
     "faibldg": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_bldg.faibldg",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -133,7 +133,7 @@
       ]
     },
     "faidectree": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_dectr.fai_deciduous_tree",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -142,7 +142,7 @@
       ]
     },
     "faievetree": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_evetr.fai_evergreen_tree",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -151,7 +151,7 @@
       ]
     },
     "gddfull": {
-      "native_receiver": "native_required_unconditionally",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.gdd_full",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -161,7 +161,7 @@
       ]
     },
     "k_roof": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.k_roof",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -170,7 +170,7 @@
       ]
     },
     "k_surf": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.k_surf",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -179,7 +179,7 @@
       ]
     },
     "k_wall": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.k_wall",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -198,7 +198,7 @@
       ]
     },
     "laipower": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.lai_power[0..4]",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -208,7 +208,7 @@
       ]
     },
     "preciplimit": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.snow.precip_limit",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -217,7 +217,7 @@
       ]
     },
     "resp_a": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.bioco2.resp_a",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -227,7 +227,7 @@
       ]
     },
     "resp_b": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.bioco2.resp_b",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -248,7 +248,7 @@
       ]
     },
     "sddfull": {
-      "native_receiver": "native_required_unconditionally",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.lai.sdd_full",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -258,7 +258,7 @@
       ]
     },
     "snowdensmax": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.snow.snow_density_max",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -267,7 +267,7 @@
       ]
     },
     "snowdensmin": {
-      "native_receiver": "native_zero_fallback",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.snow.snow_density_min",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -306,7 +306,7 @@
       ]
     },
     "soilstorecap_roof": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.soil_storecap_roof",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -315,7 +315,7 @@
       ]
     },
     "soilstorecap_wall": {
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated",
+      "native_receiver": "retired_ehc_empty_when_nlayer0_zero_when_allocated",
       "native_member": "SuewsSite.ehc.soil_storecap_wall",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -324,7 +324,7 @@
       ]
     },
     "theta_bioco2": {
-      "native_receiver": "native_required_when_active_zero_when_inactive",
+      "native_receiver": "retired_required_when_active_zero_when_inactive",
       "native_member": "SuewsSite.lc_{evetr,dectr,grass}.bioco2.theta_bio_co2",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
@@ -337,39 +337,6 @@
   "gaps": [
     {
       "df_col": [
-        "preciplimit",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.snow.temperature_rain_snow_threshold",
-      "df_value": 2.2,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "snowdensmin",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.snow.snow_density_min",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "snowdensmax",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.snow.snow_density_max",
-      "df_value": 400.0,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
         "soildensity",
         "(0,)"
       ],
@@ -378,57 +345,6 @@
       "yaml_value": null,
       "owner_issue": "#2309",
       "native_receiver": "unread_by_native"
-    },
-    {
-      "df_col": [
-        "dz_surf",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.paved.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.paved.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
     },
     {
       "df_col": [
@@ -443,57 +359,6 @@
     },
     {
       "df_col": [
-        "dz_surf",
-        "(1, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(1, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bldgs.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(1, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
         "soildensity",
         "(2,)"
       ],
@@ -502,57 +367,6 @@
       "yaml_value": null,
       "owner_issue": "#2309",
       "native_receiver": "unread_by_native"
-    },
-    {
-      "df_col": [
-        "dz_surf",
-        "(2, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(2, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(2, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
     },
     {
       "df_col": [
@@ -567,57 +381,6 @@
     },
     {
       "df_col": [
-        "dz_surf",
-        "(3, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(3, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(3, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
         "soildensity",
         "(4,)"
       ],
@@ -626,57 +389,6 @@
       "yaml_value": null,
       "owner_issue": "#2309",
       "native_receiver": "unread_by_native"
-    },
-    {
-      "df_col": [
-        "dz_surf",
-        "(4, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(4, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(4, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
     },
     {
       "df_col": [
@@ -691,57 +403,6 @@
     },
     {
       "df_col": [
-        "dz_surf",
-        "(5, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bsoil.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(5, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bsoil.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(5, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bsoil.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
         "soildensity",
         "(6,)"
       ],
@@ -753,222 +414,6 @@
     },
     {
       "df_col": [
-        "dz_surf",
-        "(6, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.water.thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_surf",
-        "(6, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.water.thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_surf",
-        "(6, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.water.thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "faibldg",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bldgs.faibldg",
-      "df_value": 0.3,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "bldgh",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.bldgs.bldgh",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "faievetree",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.fai_evergreen_tree",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "evetreeh",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.height_evergreen_tree",
-      "df_value": 15.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "faidectree",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.fai_deciduous_tree",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "dectreeh",
-        "0"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.height_deciduous_tree",
-      "df_value": 15.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_zero_fallback"
-    },
-    {
-      "df_col": [
-        "beta_bioco2",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.beta_bio_co2",
-      "df_value": 0.6,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "alpha_bioco2",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.alpha_bio_co2",
-      "df_value": 0.8,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_a",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.resp_a",
-      "df_value": 1.0,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_b",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.resp_b",
-      "df_value": 1.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "theta_bioco2",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.theta_bio_co2",
-      "df_value": 1.2,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "baset",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.base_temperature",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "gddfull",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.gdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "basete",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.base_temperature_senescence",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "sddfull",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.sdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
         "laimax",
         "(0,)"
       ],
@@ -976,149 +421,6 @@
       "df_value": 10.0,
       "yaml_value": null,
       "owner_issue": "#2101",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(0, 0)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.lai_power.growth_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(1, 0)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.lai_power.growth_gdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(2, 0)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.lai_power.senescence_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(3, 0)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.evetr.lai.lai_power.senescence_sdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "beta_bioco2",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.beta_bio_co2",
-      "df_value": 0.6,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "alpha_bioco2",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.alpha_bio_co2",
-      "df_value": 0.8,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_a",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.resp_a",
-      "df_value": 1.0,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_b",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.resp_b",
-      "df_value": 1.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "theta_bioco2",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.theta_bio_co2",
-      "df_value": 1.2,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "baset",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.base_temperature",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "gddfull",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.gdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "basete",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.base_temperature_senescence",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "sddfull",
-        "(1,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.sdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
       "native_receiver": "native_required_unconditionally"
     },
     {
@@ -1134,149 +436,6 @@
     },
     {
       "df_col": [
-        "laipower",
-        "(0, 1)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.lai_power.growth_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(1, 1)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.lai_power.growth_gdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(2, 1)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.lai_power.senescence_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(3, 1)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.dectr.lai.lai_power.senescence_sdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "beta_bioco2",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.beta_bio_co2",
-      "df_value": 0.6,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "alpha_bioco2",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.alpha_bio_co2",
-      "df_value": 0.8,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_a",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.resp_a",
-      "df_value": 1.0,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "resp_b",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.resp_b",
-      "df_value": 1.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "theta_bioco2",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.theta_bio_co2",
-      "df_value": 1.2,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "baset",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.base_temperature",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "gddfull",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.gdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "basete",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.base_temperature_senescence",
-      "df_value": 10.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "sddfull",
-        "(2,)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.sdd_full",
-      "df_value": 100.0,
-      "yaml_value": null,
-      "owner_issue": "#2001",
-      "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
         "laimax",
         "(2,)"
       ],
@@ -1285,174 +444,6 @@
       "yaml_value": null,
       "owner_issue": "#2101",
       "native_receiver": "native_required_unconditionally"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(0, 2)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.lai_power.growth_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(1, 2)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.lai_power.growth_gdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(2, 2)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.lai_power.senescence_lai",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "laipower",
-        "(3, 2)"
-      ],
-      "yaml_path": "sites[0].properties.land_cover.grass.lai.lai_power.senescence_sdd",
-      "df_value": 0.1,
-      "yaml_value": null,
-      "owner_issue": "#2101",
-      "native_receiver": "native_required_when_active_zero_when_inactive"
-    },
-    {
-      "df_col": [
-        "soilstorecap_roof",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.roofs[0].soil_store_capacity",
-      "df_value": 150.0,
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "dz_roof",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.roofs[0].thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_roof",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.roofs[0].thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_roof",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.roofs[0].thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "soilstorecap_wall",
-        "(0,)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.walls[0].soil_store_capacity",
-      "df_value": 150.0,
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "dz_wall",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.walls[0].thermal_layers.dz",
-      "df_value": [
-        0.1,
-        0.2,
-        0.3,
-        0.4,
-        0.5
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "k_wall",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.walls[0].thermal_layers.k",
-      "df_value": [
-        1.0,
-        1.0,
-        1.0,
-        1.0,
-        1.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
-    },
-    {
-      "df_col": [
-        "cp_wall",
-        "(0, 0..4)"
-      ],
-      "yaml_path": "sites[0].properties.vertical_layers.walls[0].thermal_layers.rho_cp",
-      "df_value": [
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0,
-        1000.0
-      ],
-      "yaml_value": null,
-      "owner_issue": "#2309",
-      "native_receiver": "ehc_empty_when_nlayer0_zero_when_allocated"
     }
   ]
 }

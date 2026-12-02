@@ -140,11 +140,11 @@ class ThermalLayers(DataModelBase):
             raise ValueError("thermal layer properties must be finite (no NaN or infinity)")
         return value
 
-    # (field, df_state column prefix, value exported when the field is unset)
-    _DF_STATE_LAYER_FIELDS: ClassVar[tuple[tuple[str, str, Any], ...]] = (
-        ("dz", "dz", lambda i: 0.1 * (i + 1)),
-        ("k", "k", lambda i: 1.0),
-        ("rho_cp", "cp", lambda i: 1000.0),
+    # (field, df_state column prefix)
+    _DF_STATE_LAYER_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("dz", "dz"),
+        ("k", "k"),
+        ("rho_cp", "cp"),
     )
 
     def _layer_values_for_df_state(
@@ -218,13 +218,13 @@ class ThermalLayers(DataModelBase):
                 field_name,
                 strict=strict_fields is None or field_name in strict_fields,
             )
-            for field_name, _, _ in self._DF_STATE_LAYER_FIELDS
+            for field_name, _ in self._DF_STATE_LAYER_FIELDS
         }
         for i in range(5):
-            for field_name, prefix, fallback in self._DF_STATE_LAYER_FIELDS:
+            for field_name, prefix in self._DF_STATE_LAYER_FIELDS:
                 values = layer_values[field_name]
                 cols[(f"{prefix}_{suffix}", f"({idx}, {i})")] = (
-                    fallback(i) if values is None else values[i]
+                    float("nan") if values is None else values[i]
                 )
         return cols
 
@@ -289,11 +289,18 @@ class ThermalLayers(DataModelBase):
         else:
             suffix = "surf"
 
+        def _unwrap_cell(val: Any) -> Any:
+            if isinstance(val, pd.Series) and len(val) == 1:
+                return val.iloc[0]
+            return val
+
         # Extract material-layer parameters for each of the five layers
         for i in range(5):
-            dz.append(df.loc[grid_id, (f"dz_{suffix}", f"({idx}, {i})")])
-            k.append(df.loc[grid_id, (f"k_{suffix}", f"({idx}, {i})")])
-            rho_cp.append(df.loc[grid_id, (f"cp_{suffix}", f"({idx}, {i})")])
+            dz.append(_unwrap_cell(df.loc[grid_id, (f"dz_{suffix}", f"({idx}, {i})")]))
+            k.append(_unwrap_cell(df.loc[grid_id, (f"k_{suffix}", f"({idx}, {i})")]))
+            rho_cp.append(
+                _unwrap_cell(df.loc[grid_id, (f"cp_{suffix}", f"({idx}, {i})")])
+            )
 
         if surf_type in ("roof", "wall"):
             facet_unread = (
@@ -308,12 +315,15 @@ class ThermalLayers(DataModelBase):
                 _ALL_THERMAL_LAYER_FIELDS - _land_cover_thermal_strict_fields(surf_type)
             )
 
-        # A NaN slot of a field the scheme does not read is one the export left
-        # empty (see _layer_values_for_df_state), so it reads back as null. A
-        # NaN in a field the scheme reads, or in any field when no scheme is
-        # known (standalone import), stays NaN so validate_finite_properties
-        # refuses it.
-        def _null_if_unread(field_name: str, values: list) -> list:
+        # Five NaN slots represent an omitted field (None) rather than a
+        # partially corrupt array, so it reads back as None without fabricating
+        # placeholder material values. For a supplied list with partial NaN, a
+        # NaN slot in an unread field reads back as null, whereas a NaN in a
+        # read field (or standalone import) stays NaN so
+        # validate_finite_properties refuses it.
+        def _restore_layer_values(field_name: str, values: list) -> list | None:
+            if all(pd.api.types.is_scalar(v) and pd.isna(v) for v in values):
+                return None
             if field_name not in unread_fields:
                 return values
             return [
@@ -321,9 +331,9 @@ class ThermalLayers(DataModelBase):
             ]
 
         return cls(
-            dz=_null_if_unread("dz", dz),
-            k=_null_if_unread("k", k),
-            rho_cp=_null_if_unread("rho_cp", rho_cp),
+            dz=_restore_layer_values("dz", dz),
+            k=_restore_layer_values("k", k),
+            rho_cp=_restore_layer_values("rho_cp", rho_cp),
         )
 
 
@@ -818,9 +828,12 @@ class SurfaceProperties(DataModelBase):
                 col_key = (col_name, f"({surf_idx},)")
                 if col_key in df.columns:
                     value = df.loc[grid_id, col_key]
-                    if col_name in ("soildepth", "sathydraulicconduct") and pd.isna(
-                        value
-                    ):
+                    if isinstance(value, pd.Series) and len(value) == 1:
+                        value = value.iloc[0]
+                    if col_name in (
+                        "soildepth",
+                        "sathydraulicconduct",
+                    ) and pd.isna(value):
                         property_values[field_name] = None
                     else:
                         property_values[field_name] = RefValue(value)
@@ -1173,6 +1186,11 @@ class BuildingLayer(
         layer_idx: int,
         facet_type: Literal["roof", "wall"],
     ) -> list[tuple[tuple[str, str], object]]:
+        soil_cap_val = (
+            self.soil_store_capacity.value
+            if isinstance(self.soil_store_capacity, RefValue)
+            else self.soil_store_capacity
+        )
         cols = {
             ("gridiv", "0"): grid_id,
             (f"alb_{facet_type}", f"({layer_idx},)"): (
@@ -1187,11 +1205,7 @@ class BuildingLayer(
                 else self.state_limit
             ),
             (f"soilstorecap_{facet_type}", f"({layer_idx},)"): (
-                self.soil_store_capacity.value
-                if isinstance(self.soil_store_capacity, RefValue)
-                else self.soil_store_capacity
-                if self.soil_store_capacity is not None
-                else 150.0
+                float("nan") if soil_cap_val is None else soil_cap_val
             ),
             (f"wetthresh_{facet_type}", f"({layer_idx},)"): (
                 self.wet_threshold.value
@@ -1297,16 +1311,21 @@ class BuildingLayer(
 
         def _read_facet_val(col_key: tuple[str, str]):
             raw = df.loc[grid_id, col_key]
+            if isinstance(raw, pd.Series) and len(raw) == 1:
+                raw = raw.iloc[0]
             if spartacus_inactive and (raw is None or pd.isna(raw)):
                 return None
             return raw
 
+        raw_soil_cap = df.loc[grid_id, (f"soilstorecap_{prefix}", layer_idx_str)]
+        if isinstance(raw_soil_cap, pd.Series) and len(raw_soil_cap) == 1:
+            raw_soil_cap = raw_soil_cap.iloc[0]
         params = {
             "alb": _read_facet_val((f"alb_{prefix}", layer_idx_str)),
             "emis": _read_facet_val((f"emis_{prefix}", layer_idx_str)),
             "state_limit": _read_facet_val((f"statelimit_{prefix}", layer_idx_str)),
-            "soil_store_capacity": _read_facet_val(
-                (f"soilstorecap_{prefix}", layer_idx_str)
+            "soil_store_capacity": (
+                None if raw_soil_cap is None or pd.isna(raw_soil_cap) else raw_soil_cap
             ),
             "wet_threshold": _read_facet_val((f"wetthresh_{prefix}", layer_idx_str)),
         }
@@ -1402,21 +1421,19 @@ class BldgsProperties(
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
+        faibldg_val = (
+            self.faibldg.value if isinstance(self.faibldg, RefValue) else self.faibldg
+        )
+        bldgh_val = (
+            self.bldgh.value if isinstance(self.bldgh, RefValue) else self.bldgh
+        )
         items.append((
             ("faibldg", "0"),
-            self.faibldg.value
-            if isinstance(self.faibldg, RefValue)
-            else self.faibldg
-            if self.faibldg is not None
-            else 0.3,
+            float("nan") if faibldg_val is None else faibldg_val,
         ))
         items.append((
             ("bldgh", "0"),
-            self.bldgh.value
-            if isinstance(self.bldgh, RefValue)
-            else self.bldgh
-            if self.bldgh is not None
-            else 10.0,
+            float("nan") if bldgh_val is None else bldgh_val,
         ))
         items.sort(key=lambda kv: kv[0])
         return items
@@ -1435,8 +1452,14 @@ class BldgsProperties(
         """Reconstruct building properties from DataFrame state format."""
         surf_idx = 1
         instance = super().from_df_state(df, grid_id, surf_idx)
-        instance.bldgh = RefValue(df.loc[grid_id, ("bldgh", "0")])
-        instance.faibldg = RefValue(df.loc[grid_id, ("faibldg", "0")])
+        bldgh_val = df.loc[grid_id, ("bldgh", "0")]
+        if isinstance(bldgh_val, pd.Series) and len(bldgh_val) == 1:
+            bldgh_val = bldgh_val.iloc[0]
+        faibldg_val = df.loc[grid_id, ("faibldg", "0")]
+        if isinstance(faibldg_val, pd.Series) and len(faibldg_val) == 1:
+            faibldg_val = faibldg_val.iloc[0]
+        instance.bldgh = None if pd.isna(bldgh_val) else RefValue(bldgh_val)
+        instance.faibldg = None if pd.isna(faibldg_val) else RefValue(faibldg_val)
         return instance
 
 

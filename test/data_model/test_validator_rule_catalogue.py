@@ -21,6 +21,7 @@ import ast
 from collections.abc import Callable
 import copy
 from dataclasses import dataclass, field
+from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
@@ -54,22 +55,38 @@ Mutation = Callable[[dict], None]
 # ---------------------------------------------------------------------------
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+@lru_cache(maxsize=1)
+def _sample_data_files() -> dict[str, bytes]:
+    """Cache bundled sample_data file bytes once per process via Traversable API."""
+    return {
+        item.name: item.read_bytes()
+        for item in (files("supy") / "sample_data").iterdir()
+        if item.is_file()
+    }
+
+
+@lru_cache(maxsize=1)
+def _sample_dict_template() -> dict:
+    text = _sample_data_files()["sample_config.yml"].decode("utf-8")
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
 def _load_sample_dict() -> dict:
-    text = (files("supy") / "sample_data" / "sample_config.yml").read_text(
-        encoding="utf-8"
-    )
-    return yaml.safe_load(text)
+    return copy.deepcopy(_sample_dict_template())
 
 
 def _copy_sample_case(dest_dir: Path, data: dict) -> Path:
     """Copy the bundled sample case (config + forcing) and write *data* as its config."""
     dest_dir.mkdir(parents=True, exist_ok=True)
-    for item in (files("supy") / "sample_data").iterdir():
-        if item.is_file():
-            (dest_dir / item.name).write_bytes(item.read_bytes())
+    for name, content in _sample_data_files().items():
+        (dest_dir / name).write_bytes(content)
     cfg_path = dest_dir / "sample_config.yml"
     cfg_path.write_text(
-        yaml.safe_dump(data, default_flow_style=False, sort_keys=False),
+        yaml.dump(data, Dumper=_YAML_DUMPER, default_flow_style=False, sort_keys=False),
         encoding="utf-8",
     )
     return cfg_path
@@ -476,6 +493,29 @@ NATIVE_WITNESSES: dict[str, str] = {
 _NATIVE_FILE = Path(__file__).with_name("test_validator_readiness_execution.py")
 
 
+_CONTROL_REPORT_CACHE: dict[
+    tuple[bool, Mutation | None, tuple[tuple[str, Any], ...]], ValidationReport
+] = {}
+
+
+def _validate_control(witness: Witness) -> ValidationReport:
+    """Validate and cache read-only control reports shared across catalogue witnesses."""
+    try:
+        cache_key = (
+            witness.stebbs,
+            witness.control,
+            tuple(sorted(witness.kwargs.items())),
+        )
+        hash(cache_key)
+    except TypeError:
+        return _validate(witness, witness.control)
+    cached = _CONTROL_REPORT_CACHE.get(cache_key)
+    if cached is None:
+        cached = _validate(witness, witness.control)
+        _CONTROL_REPORT_CACHE[cache_key] = cached
+    return cached
+
+
 def _validate(witness: Witness, mutate: Mutation | None) -> ValidationReport:
     data = _load_sample_dict()
     if witness.stebbs:
@@ -550,8 +590,8 @@ def test_rule_fires_under_its_own_id_and_stays_quiet_in_control(rule_id: str) ->
     )
     assert record["blocks"] is blocking, record
 
-    # ACT: control
-    control = _validate(witness, witness.control)
+    # ACT: control (read-only; identical control inputs share one validated report)
+    control = _validate_control(witness)
 
     # ASSERT: no matching issue; the rule ran (or was gated off) as declared
     assert not [

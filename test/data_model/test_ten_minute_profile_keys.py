@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+from functools import lru_cache
 from importlib.resources import as_file, files
 from pathlib import Path
 
@@ -200,10 +202,28 @@ FIVE_TEN_MINUTE_PROFILE_PATHS: tuple[tuple[str, str], ...] = (
 )
 
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _load_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _dump_yaml(payload) -> str:
+    return yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False)
+
+
+@lru_cache(maxsize=1)
+def _sample_config_template() -> dict:
+    """Load the packaged sample YAML configuration once per process."""
+    with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
+        return _load_yaml(path_cfg.read_text(encoding="utf-8"))
+
+
 def _load_sample_config_dict() -> dict:
     """Load the packaged sample YAML configuration as a fresh mutable dict."""
-    with as_file(files("supy") / "sample_data" / "sample_config.yml") as path_cfg:
-        return yaml.safe_load(path_cfg.read_text(encoding="utf-8"))
+    return copy.deepcopy(_sample_config_template())
 
 
 @pytest.mark.parametrize(("section", "field_name"), FIVE_TEN_MINUTE_PROFILE_PATHS)
@@ -219,7 +239,7 @@ def test_suews_config_from_yaml_normalises_ten_minute_profile_keys(
         "holiday": hol,
     }
     yaml_path = tmp_path / f"{field_name}.yml"
-    yaml_path.write_text(yaml.safe_dump(cfg_dict, sort_keys=False), encoding="utf-8")
+    yaml_path.write_text(_dump_yaml(cfg_dict), encoding="utf-8")
 
     loaded = SUEWSConfig.from_yaml(str(yaml_path))
     profile = getattr(getattr(loaded.sites[0].properties, section), field_name)
@@ -284,7 +304,7 @@ def test_suews_config_from_yaml_rejects_malformed_and_colliding_ten_minute_keys(
         other_day: valid,
     }
     yaml_path = tmp_path / f"{field_name}_{day_type}_bad.yml"
-    yaml_path.write_text(yaml.safe_dump(cfg_dict, sort_keys=False), encoding="utf-8")
+    yaml_path.write_text(_dump_yaml(cfg_dict), encoding="utf-8")
 
     with pytest.raises(ValueError, match=expected_msg) as exc_info:
         SUEWSConfig.from_yaml(str(yaml_path))
@@ -347,7 +367,7 @@ def test_suews_config_live_ten_minute_mutation_validated_across_export_boundarie
     )
     yaml_out = tmp_path / "mutated_valid.yml"
     cfg.to_yaml(str(yaml_out))
-    dumped = yaml.safe_load(yaml_out.read_text(encoding="utf-8"))
+    dumped = _load_yaml(yaml_out.read_text(encoding="utf-8"))
     dumped_wd = dumped["sites"][0]["properties"]["building_archetype"][
         "profile_metabolism"
     ]["working_day"]
@@ -358,7 +378,7 @@ def test_suews_config_live_ten_minute_mutation_validated_across_export_boundarie
     cfg.sites[0].properties.stebbs.profile_appliance.holiday = _make_mixed_valid_144(
         base=4.0
     )
-    engine_data = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    engine_data = _load_yaml(config_to_engine_yaml(cfg, for_file_output=False))
     engine_hol = engine_data["sites"][0]["properties"]["stebbs"]["profile_appliance"][
         "holiday"
     ]
@@ -420,7 +440,7 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
     )
 
     cfg_path = tmp_path / "zero_padded_10min.yml"
-    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
     out_a_yaml = tmp_path / "out_a.yml"
     out_a_report = tmp_path / "report_a.txt"
 
@@ -435,7 +455,7 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
             forcing="off",
         )
         assert not report_a.has_errors, report_a.issues
-        a_props = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))["sites"][0][
+        a_props = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))["sites"][0][
             "properties"
         ]
         assert (
@@ -491,7 +511,7 @@ def test_validation_pipeline_phases_a_b_c_normalise_zero_padded_ten_minute_keys(
         silent=True,
     )
     assert not report_c_direct.has_errors, report_c_direct.issues
-    data_c = yaml.safe_load(out_c_direct.read_text(encoding="utf-8"))
+    data_c = _load_yaml(out_c_direct.read_text(encoding="utf-8"))
     assert (
         tuple(
             data_c["sites"][0]["properties"]["building_archetype"][
@@ -513,7 +533,7 @@ def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
     val_1 = wd.pop("1")
     wd["+1"] = val_1
     in_yaml = tmp_path / "malformed_10min.yml"
-    in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_malformed_10min.yml"
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
@@ -526,7 +546,7 @@ def test_phase_a_to_c_preserves_malformed_ten_minute_key_for_rejection(
             silent=True,
             forcing="off",
         )
-    data_a = yaml.safe_load(out_a_yaml.read_text(encoding="utf-8"))
+    data_a = _load_yaml(out_a_yaml.read_text(encoding="utf-8"))
     a_wd = data_a["sites"][0]["properties"]["building_archetype"]["profile_metabolism"][
         "working_day"
     ]
@@ -556,7 +576,7 @@ def test_phase_a_missing_ten_minute_slot_preserves_supplied_values_across_df_sta
     wd["1"] = 0.7
     wd.pop("144")
     in_yaml = tmp_path / "missing_144.yml"
-    in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
     out_a_yaml = tmp_path / "updatedA_missing_144.yml"
     with as_file(files("supy") / "sample_data" / "sample_config.yml") as std_path:
@@ -619,7 +639,7 @@ def test_phase_c_standalone_normalises_all_accepted_ten_minute_profile_aliases(
 
     in_yaml = tmp_path / f"{alias}.yml"
     out_yaml = tmp_path / f"{alias}_out_c.yml"
-    in_yaml.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    in_yaml.write_text(_dump_yaml(raw), encoding="utf-8")
 
     report_c = run_phase_c(
         str(in_yaml),
@@ -629,7 +649,7 @@ def test_phase_c_standalone_normalises_all_accepted_ten_minute_profile_aliases(
         silent=True,
     )
     assert not report_c.has_errors, report_c.issues
-    out_wd = yaml.safe_load(out_yaml.read_text(encoding="utf-8"))["sites"][0][
+    out_wd = _load_yaml(out_yaml.read_text(encoding="utf-8"))["sites"][0][
         "properties"
     ][section][alias]["working_day"]
     assert tuple(out_wd.keys()) == CANONICAL_TEN_MINUTE_KEYS

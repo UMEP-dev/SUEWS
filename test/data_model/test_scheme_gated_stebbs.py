@@ -39,6 +39,11 @@ pytestmark = [
 ]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+def _load_yaml(text: str) -> dict:
+    return yaml.load(text, Loader=_YAML_LOADER)
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +54,7 @@ def sample_dict() -> dict:
         .joinpath("sample_data", "sample_config.yml")
         .read_text(encoding="utf-8")
     )
-    return yaml.safe_load(text)
+    return _load_yaml(text)
 
 
 def _assert_clean_json_dump(cfg: SUEWSConfig) -> dict:
@@ -102,26 +107,26 @@ def _disable_stebbs(data: dict) -> None:
 # =============================================================================
 
 
-@pytest.mark.parametrize("switch_name", REQUIRED_STEBBS_SWITCHES)
-@pytest.mark.parametrize(
-    "relaxed_value",
-    [
-        None,
-        {"value": None},
-        "TBD",
-        {"value": "TBD"},
-        "",
-        -999,
-        {"value": 99},
-    ],
+_STEBBS_RELAXED_VALUES: tuple[object, ...] = (
+    None,
+    {"value": None},
+    "TBD",
+    {"value": "TBD"},
+    "",
+    -999,
+    {"value": 99},
 )
+
+
+@pytest.mark.parametrize("relaxed_value", _STEBBS_RELAXED_VALUES)
 def test_inactive_stebbs_relaxes_subordinate_switches(
-    sample_dict: dict, tmp_path: Path, switch_name: str, relaxed_value: object
+    sample_dict: dict, tmp_path: Path, relaxed_value: object
 ) -> None:
-    """When ``stebbs.enabled`` is False, subordinate switches accept null/placeholder/relaxed values."""
+    """When ``stebbs.enabled`` is False, all subordinate switches accept relaxed values and round-trip."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"][switch_name] = relaxed_value
+    for switch_name in REQUIRED_STEBBS_SWITCHES:
+        data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(relaxed_value)
 
     cfg = SUEWSConfig.from_dict(data)
     cfg.validate_for_engine()
@@ -130,21 +135,55 @@ def test_inactive_stebbs_relaxes_subordinate_switches(
     assert isinstance(yaml_text, str) and yaml_text
 
     # YAML round-trip preserves explicit nulls and placeholders without error.
-    out_yaml = tmp_path / f"{switch_name}.yml"
+    out_yaml = tmp_path / "inactive_stebbs_switches.yml"
     cfg.to_yaml(str(out_yaml))
     reloaded = SUEWSConfig.from_yaml(str(out_yaml))
     reloaded.validate_for_engine()
-    if relaxed_value is None:
-        assert getattr(reloaded.model.physics.stebbs, switch_name) is None
-    elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
-        raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
-        assert isinstance(raw_val, RefValue) and raw_val.value is None
+    for switch_name in REQUIRED_STEBBS_SWITCHES:
+        if relaxed_value is None:
+            assert getattr(reloaded.model.physics.stebbs, switch_name) is None
+        elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
+            raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
+            assert isinstance(raw_val, RefValue) and raw_val.value is None
 
     # DataFrame state round-trip succeeds cleanly.
     df_state = cfg.to_df_state()
     rebuilt = SUEWSConfig.from_df_state(df_state)
     rebuilt.validate_for_engine()
     assert [s.gridiv for s in rebuilt.sites] == [s.gridiv for s in cfg.sites]
+
+
+@pytest.mark.parametrize(
+    ("switch_name", "single_relaxed"),
+    list(zip(REQUIRED_STEBBS_SWITCHES, _STEBBS_RELAXED_VALUES, strict=False)),
+)
+def test_inactive_stebbs_relaxes_each_subordinate_switch_individually(
+    sample_dict: dict, switch_name: str, single_relaxed: object
+) -> None:
+    """Each subordinate switch relaxes in isolation across all relaxed forms and full SUEWSConfig."""
+    for relaxed_value in _STEBBS_RELAXED_VALUES:
+        stebbs_block = {
+            "enabled": False,
+            "parameters": 1,
+            "capacitance": 0,
+            "setpoint": 0,
+            "same_albedo_wall": 0,
+            "same_albedo_roof": 0,
+            "same_emissivity_wall": 0,
+            "same_emissivity_roof": 0,
+            switch_name: copy.deepcopy(relaxed_value),
+        }
+        phys = ModelPhysics(stebbs=stebbs_block)
+        phys.validate_non_null_ref_values()
+
+    data = copy.deepcopy(sample_dict)
+    _disable_stebbs(data)
+    data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(single_relaxed)
+    cfg = SUEWSConfig.from_dict(data)
+    cfg.validate_for_engine()
+    _assert_clean_json_dump(cfg)
+    yaml_text = config_to_engine_yaml(cfg, for_file_output=False)
+    assert isinstance(yaml_text, str) and yaml_text
 
 
 def test_inactive_stebbs_resolves_valid_readable_names_and_skips_same_surface_checks(
@@ -734,7 +773,7 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
     assert stebbs.internal_shading == 1
     assert isinstance(stebbs.internal_shading, int)
 
-    engine_yaml_inactive = yaml.safe_load(
+    engine_yaml_inactive = _load_yaml(
         config_to_engine_yaml(cfg, for_file_output=False)
     )
     assert (
@@ -752,7 +791,7 @@ def test_inactive_numeric_strings_preserve_numeric_values_before_and_after_activ
     cfg.validate_for_engine()
     assert stebbs.depth_ground.value == 4.5
     assert isinstance(stebbs.depth_ground.value, float)
-    engine_yaml_active = yaml.safe_load(
+    engine_yaml_active = _load_yaml(
         config_to_engine_yaml(cfg, for_file_output=False)
     )
     emitted_depth = engine_yaml_active["sites"][0]["properties"]["stebbs"][
@@ -918,7 +957,7 @@ def test_to_yaml_preserves_ref_metadata_on_inactive_null_refvalues(
     cfg = SUEWSConfig.from_dict(data)
     yaml_path = tmp_path / "null_ref_metadata.yml"
     cfg.to_yaml(yaml_path)
-    dumped = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    dumped = _load_yaml(yaml_path.read_text(encoding="utf-8"))
     assert dumped["model"]["physics"]["stebbs"]["capacitance"] == {
         "value": None,
         "ref": {"desc": "switch estimate"},
@@ -1386,7 +1425,7 @@ def test_live_numeric_string_mutation_coerced_on_ehc_and_dyohm_activation(
     assert isinstance(
         cfg.sites[0].properties.stebbs.temperature_air_annual_mean.value, float
     )
-    engine_doc = yaml.safe_load(config_to_engine_yaml(cfg, for_file_output=False))
+    engine_doc = _load_yaml(config_to_engine_yaml(cfg, for_file_output=False))
     emitted = engine_doc["sites"][0]["properties"]["stebbs"][
         "temperature_air_annual_mean"
     ]

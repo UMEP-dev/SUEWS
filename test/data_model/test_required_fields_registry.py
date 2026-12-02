@@ -8,6 +8,8 @@ the coupling is pinned here.
 
 from __future__ import annotations
 
+import copy
+from functools import lru_cache
 from importlib import import_module
 from importlib.resources import files
 from pathlib import Path
@@ -363,12 +365,57 @@ def test_water_distribution_conditions_name_the_right_surfaces() -> None:
             assert "post-load mutations fail" in condition
 
 
-def _load_sample_raw() -> dict:
-    return yaml.safe_load(
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _load_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _dump_yaml(payload) -> str:
+    return yaml.dump(payload, Dumper=_YAML_DUMPER)
+
+
+@lru_cache(maxsize=1)
+def _sample_raw_template() -> dict:
+    return _load_yaml(
         (files("supy") / "sample_data" / "sample_config.yml").read_text(
             encoding="utf-8"
         )
     )
+
+
+def _load_sample_raw() -> dict:
+    return copy.deepcopy(_sample_raw_template())
+
+
+@lru_cache(maxsize=1)
+def _compact_waterdist_raw_template() -> dict:
+    """Engine-valid sample dict without unrelated bulky inactive profiles.
+
+    Drops inactive STEBBS, building archetype, vertical layers, snow, and
+    24-hour irrigation/CO2 profiles while preserving all land-cover, OHM,
+    drainage, and water-distribution blocks so ``validate_for_engine()`` and
+    YAML round-trips exercise the real schema without redundant profile I/O.
+    """
+    raw = copy.deepcopy(_sample_raw_template())
+    props = raw["sites"][0]["properties"]
+    for key in ("building_archetype", "stebbs", "vertical_layers", "snow"):
+        props.pop(key, None)
+    irrigation = props.get("irrigation")
+    if isinstance(irrigation, dict):
+        irrigation.pop("wuprofa_24hr", None)
+        irrigation.pop("wuprofm_24hr", None)
+    co2 = props.get("anthropogenic_emissions", {}).get("co2")
+    if isinstance(co2, dict):
+        co2.pop("profile_traffic_24hr", None)
+        co2.pop("profile_human_activity_24hr", None)
+    return raw
+
+
+def _load_compact_waterdist_raw() -> dict:
+    return copy.deepcopy(_compact_waterdist_raw_template())
 
 
 def test_water_distribution_missing_field_rejected_by_from_yaml(
@@ -379,7 +426,7 @@ def test_water_distribution_missing_field_rejected_by_from_yaml(
     raw = _load_sample_raw()
     del raw["sites"][0]["properties"]["land_cover"]["paved"]["waterdist"]["to_runoff"]
     cfg_path = tmp_path / "missing_to_runoff.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT / ASSERT
     with pytest.raises(ValueError, match="Missing required field to_runoff for paved"):
@@ -396,7 +443,7 @@ def test_water_distribution_null_refvalue_rejected_by_from_yaml(
         "value": None
     }
     cfg_path = tmp_path / "null_to_runoff.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT / ASSERT
     with pytest.raises(ValueError, match="Missing required field to_runoff for paved"):
@@ -413,7 +460,7 @@ def test_water_distribution_non_unit_sum_rejected_by_from_yaml(
         "value": 0.5
     }
     cfg_path = tmp_path / "bad_sum.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT / ASSERT
     with pytest.raises(ValueError, match=r"Water distribution sum must be 1\.0"):
@@ -440,7 +487,7 @@ def test_water_distribution_null_or_omitted_disallowed_terminal_accepted(
     if case == "wrapped-null":
         dist["to_paved"] = {"value": None}
     cfg_path = tmp_path / f"paved_soilstore_{case}.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT
     cfg_yaml = SUEWSConfig.from_yaml(str(cfg_path))
@@ -471,7 +518,7 @@ def test_water_distribution_load_normalises_paved_zero_soilstore_to_none(
     """Explicit numeric zero in paved.to_soilstore normalises to None on load."""
     # ARRANGE
     run_rust = import_module("supy._run_rust")
-    raw = _load_sample_raw()
+    raw = _load_compact_waterdist_raw()
     raw["sites"][0]["properties"]["land_cover"]["paved"]["waterdist"][
         "to_soilstore"
     ] = payload
@@ -479,7 +526,7 @@ def test_water_distribution_load_normalises_paved_zero_soilstore_to_none(
         payload
     )
     cfg_path = tmp_path / f"paved_zero_{case}.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT
     cfg_yaml = SUEWSConfig.from_yaml(str(cfg_path))
@@ -501,7 +548,7 @@ def test_water_distribution_load_normalises_paved_zero_soilstore_to_none(
         assert df_state.loc[1, ("waterdist", "(4, 0)")] == pytest.approx(0.02)
         assert df_state.loc[1, ("waterdist", "(7, 0)")] == pytest.approx(0.98)
         engine_yaml = run_rust.config_to_engine_yaml(cfg)
-        engine_doc = yaml.safe_load(engine_yaml)
+        engine_doc = _load_yaml(engine_yaml)
         paved_dist = engine_doc["sites"][0]["properties"]["land_cover"]["paved"][
             "waterdist"
         ]
@@ -531,12 +578,12 @@ def test_water_distribution_load_zero_normalised_and_nonzero_rejected_all_surfac
 ) -> None:
     """All 12 inapplicable slots normalise 0.0 to None at load and reject non-zero/bool."""
     # ARRANGE / ACT / ASSERT (a): explicit zero normalises to None on all surfaces.
-    raw_zero = _load_sample_raw()
+    raw_zero = _load_compact_waterdist_raw()
     raw_zero["sites"][0]["properties"]["land_cover"][surface]["waterdist"][
         disallowed_field
     ] = {"value": 0.0}
     cfg_zero_path = tmp_path / f"{surface}_{disallowed_field}_zero.yml"
-    cfg_zero_path.write_text(yaml.safe_dump(raw_zero), encoding="utf-8")
+    cfg_zero_path.write_text(_dump_yaml(raw_zero), encoding="utf-8")
     cfg_zero = SUEWSConfig.from_yaml(str(cfg_zero_path))
     dist_zero = getattr(cfg_zero.sites[0].properties.land_cover, surface).waterdist
     assert getattr(dist_zero, disallowed_field) is None
@@ -544,12 +591,12 @@ def test_water_distribution_load_zero_normalised_and_nonzero_rejected_all_surfac
     cfg_zero.validate_for_engine()
 
     # ARRANGE / ACT / ASSERT (b): non-zero inapplicable value fails on load.
-    raw_nonzero = _load_sample_raw()
+    raw_nonzero = _load_compact_waterdist_raw()
     raw_nonzero["sites"][0]["properties"]["land_cover"][surface]["waterdist"][
         disallowed_field
     ] = {"value": 0.5}
     cfg_nonzero_path = tmp_path / f"{surface}_{disallowed_field}_nonzero.yml"
-    cfg_nonzero_path.write_text(yaml.safe_dump(raw_nonzero), encoding="utf-8")
+    cfg_nonzero_path.write_text(_dump_yaml(raw_nonzero), encoding="utf-8")
     pattern = rf"Disallowed water distribution field {disallowed_field} for {surface}"
     with pytest.raises(ValueError, match=pattern):
         SUEWSConfig.from_yaml(str(cfg_nonzero_path))
@@ -560,7 +607,7 @@ def test_water_distribution_load_zero_normalised_and_nonzero_rejected_all_surfac
 
     # ARRANGE / ACT / ASSERT (c): bool inapplicable value (even False) fails on load.
     for bool_payload in (False, {"value": False}, True, {"value": True}):
-        raw_bool = _load_sample_raw()
+        raw_bool = _load_compact_waterdist_raw()
         raw_bool["sites"][0]["properties"]["land_cover"][surface]["waterdist"][
             disallowed_field
         ] = bool_payload
@@ -614,14 +661,14 @@ def test_water_distribution_water_surface_null_allowed_non_null_rejected(
     raw_null = _load_sample_raw()
     raw_null["sites"][0]["properties"]["land_cover"]["water"]["waterdist"] = None
     path_null = tmp_path / "water_null.yml"
-    path_null.write_text(yaml.safe_dump(raw_null), encoding="utf-8")
+    path_null.write_text(_dump_yaml(raw_null), encoding="utf-8")
 
     raw_bad = _load_sample_raw()
     raw_bad["sites"][0]["properties"]["land_cover"]["water"]["waterdist"] = {
         "to_paved": {"value": 0.5}
     }
     path_bad = tmp_path / "water_bad.yml"
-    path_bad.write_text(yaml.safe_dump(raw_bad), encoding="utf-8")
+    path_bad.write_text(_dump_yaml(raw_bad), encoding="utf-8")
 
     # ACT / ASSERT
     cfg = SUEWSConfig.from_yaml(str(path_null))
@@ -645,7 +692,7 @@ def test_water_distribution_invalid_numeric_values_rejected(
         "value": bad_value
     }
     cfg_path = tmp_path / "invalid_numeric.yml"
-    cfg_path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     # ACT / ASSERT: parse-time rejection names to_runoff
     with pytest.raises(ValueError, match="to_runoff"):
@@ -968,7 +1015,7 @@ def _load_config(path_yaml: Path, clock: str, **dls: float) -> SUEWSConfig:
         "sites": [{"properties": {"anthropogenic_emissions": dls}}],
         "model": {"control": {"output": {"timestamp_reference": clock}}},
     }
-    path_yaml.write_text(yaml.safe_dump(config), encoding="utf-8")
+    path_yaml.write_text(_dump_yaml(config), encoding="utf-8")
     return SUEWSConfig.from_yaml(str(path_yaml))
 
 

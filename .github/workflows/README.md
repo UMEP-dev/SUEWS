@@ -132,11 +132,20 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - On `physics-core`, `standard`, and `physics-full` pull requests, the
   report-only `Test duration guard (Linux cp312)` job
   (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
-  `native`, and `physics` metrics against `scripts/lint/test_duration_baseline.json`
-  (reporting `unavailable` while the committed baseline remains Schema 1 until
-  `W1-5b` refreshes it). It never gates merges. Regenerate the baseline after
-  deliberate suite growth or hotspot speed-ups with
-  `python scripts/lint/check_test_duration.py --write-baseline <run_dirs...>`.
+  `native`, and `physics` metrics against the Schema 2 baseline in
+  `scripts/lint/test_duration_baseline.json`, passing the PR's tier as
+  `--tier "$TEST_TIER"`. The baseline is stratified: top-level `lanes` hold the
+  PR/merge-queue cohort used for `physics-core`, `standard`, and
+  `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
+  selected only by `--tier all` (no CI job runs that yet; use it offline on
+  nightly artefacts). Under `physics-core` the physics lane runs only its smoke
+  witness, so it is checked for completeness and reported as `skipped`
+  (`tier_subset`) rather than compared; the CI summary comment names it as not
+  compared. The job runs with `continue-on-error` and never gates merges.
+  Regenerate the baseline after deliberate suite growth or hotspot speed-ups
+  from recent green `merge_group` runs and scheduled nightlies with
+  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
+  (the download loop is in the script's module docstring).
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.

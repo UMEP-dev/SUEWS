@@ -1116,66 +1116,21 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          GATE_AXIS_SCHEMA: '2'
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-files || '[]' }}
+          # The ready PR tier selects which lanes are compared: under
+          # physics-core the physics lane runs only its smoke witness, so the
+          # guard reports it as skipped (tier_subset) instead of incomplete.
+          TEST_TIER: ${{ needs.determine_matrix.outputs.test_tier }}
         run: |
           if [ ! -f scripts/lint/check_test_duration.py ] || [ ! -f scripts/lint/test_duration_baseline.json ]; then
             echo "check_test_duration.py or its baseline is not yet on the base branch; skipping."
             exit 0
           fi
-          BASELINE_SCHEMA="$(python -c 'import json, pathlib; print(json.loads(pathlib.Path("scripts/lint/test_duration_baseline.json").read_text(encoding="utf-8")).get("schema_version", 1))')"
           mkdir -p ci-metrics
-          # Schema 1 baselines measure the legacy `api` and `standard` physics
-          # cohorts, which are not comparable to Schema 2's 4-axis lanes.
-          # Report all four Schema 2 lanes explicitly as unavailable until W1-5b
-          # commits a Schema 2 baseline (`schema_version: 2`), at which point
-          # check_test_duration.py runs directly against ci-metrics/.
-          if [ "${GATE_AXIS_SCHEMA:-1}" = "2" ] && [ "${BASELINE_SCHEMA}" -lt 2 ]; then
-            BASELINE_SCHEMA="$BASELINE_SCHEMA" python - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          base_schema = os.environ["BASELINE_SCHEMA"]
-          reason = (
-              f"base branch baseline is schema {base_schema} (legacy api/physics cohorts); "
-              "awaiting Schema 2 baseline refresh (W1-5b)"
-          )
-          lanes = {
-              lane: {"lane": lane, "status": "unavailable", "reason": reason}
-              for lane in ("tooling", "unit", "native", "physics")
-          }
-          report = {
-              "schema_version": 2,
-              "max_regression": 0.1,
-              "lanes": lanes,
-              "marker_warnings": [],
-          }
-          Path("duration-guard.json").write_text(
-              json.dumps(report, indent=2) + "\n", encoding="utf-8"
-          )
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              lines = [
-                  "## Test duration guard (report-only)",
-                  "",
-                  f"Status: **UNAVAILABLE** -- {reason}.",
-                  "",
-                  "| Lane | Status | Reason |",
-                  "|---|---|---|",
-                  *(f"| `{lane}` | unavailable | {reason} |" for lane in lanes),
-                  "",
-              ]
-              with Path(summary_path).open("a", encoding="utf-8") as fh:
-                  fh.write("\n".join(lines))
-          print(f"[UNAVAILABLE] {reason}")
-          PY
-            exit 0
-          fi
           # File names are PR data: read them into an array through jq, never
           # into the text of a command.
           mapfile -t files < <(printf '%s' "$TESTS_FILES" | jq -r '.[] | select(test("^test/.+\\.py$"))')
-          args=()
+          args=(--tier "$TEST_TIER")
           if [ "${#files[@]}" -eq 0 ]; then
             args+=(--no-changed-test-files)
           else

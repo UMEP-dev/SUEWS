@@ -208,8 +208,9 @@ def test_no_link_to_synthetic_sandbox_record(page):
 
 def test_every_shaded_panel_has_a_key():
     """Each colour-coded panel carries a visible key."""
-    # across-release matrix, compare panel, EB bars, season matrix, RSL bars
-    assert KCL_HTML.count('<div class="bm-key"') == 5
+    # across-release matrix, compare panel, EB bars, season matrix,
+    # RSL window matrix, RSL bars
+    assert KCL_HTML.count('<div class="bm-key"') == 6
     assert SUITE_HTML.count('<div class="bm-key"') == 1
 
 

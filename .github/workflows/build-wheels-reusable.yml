@@ -499,9 +499,35 @@ jobs:
             echo "Expected suews-validate in $PWD/.lowest-venv/bin, got: ${SUEWS_VALIDATE_BIN:-<missing>}" >&2
             exit 1
           fi
+          LEGACY_TEST_PATHS=()
+          for dir in test/core test/data_model test/io_tests test/cmd; do
+            if [[ -d "$dir" ]]; then
+              LEGACY_TEST_PATHS+=("$dir")
+            fi
+          done
+          WAVE3_TEST_PATHS=()
+          for dir in test/tooling test/unit test/native test/e2e; do
+            if [[ -d "$dir" ]]; then
+              WAVE3_TEST_PATHS+=("$dir")
+            fi
+          done
+          LOWEST_TEST_PATHS=()
+          if [[ "${#LEGACY_TEST_PATHS[@]}" -gt 0 ]]; then
+            LOWEST_TEST_PATHS+=("${LEGACY_TEST_PATHS[@]}")
+          fi
+          if [[ "${#WAVE3_TEST_PATHS[@]}" -gt 0 ]]; then
+            LOWEST_TEST_PATHS+=("${WAVE3_TEST_PATHS[@]}")
+            if [[ -d test/physics ]]; then
+              LOWEST_TEST_PATHS+=(test/physics)
+            fi
+          fi
+          if [[ "${#LOWEST_TEST_PATHS[@]}" -eq 0 ]]; then
+            echo "::error::No supported test directories found for lowest_direct_deps (checked test/{core,data_model,io_tests,cmd} and test/{tooling,unit,native,e2e})" >&2
+            exit 1
+          fi
           .lowest-venv/bin/python -m pytest -n 4 --dist worksteal -q --tb=short \
             -m "(smoke or core) and not slow and not qgis" \
-            test/core test/data_model test/io_tests test/cmd
+            "${LOWEST_TEST_PATHS[@]}"
           printf '{"result": "success"}\n' > lowest-direct-deps-result.json
 
       - name: Upload lowest-direct dependency result marker
@@ -597,14 +623,32 @@ jobs:
       - name: Run the suite under coverage
         timeout-minutes: 80
         shell: bash
-        run: >-
-          python -m pytest test -m "not qgis"
-          --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix
-          -n 4 --dist worksteal -q --tb=short -p no:cacheprovider
-          --cov
-          --cov-report=json:coverage/coverage.json
-          --cov-report=xml:coverage/coverage.xml
-          --cov-report=term
+        run: |
+          set -euo pipefail
+          legacy_mutation="test/data_model/test_adversarial_mutations.py"
+          wave3_mutation="test/unit/test_adversarial_mutations.py"
+          has_legacy=0
+          has_wave3=0
+          [[ -f "$legacy_mutation" ]] && has_legacy=1
+          [[ -f "$wave3_mutation" ]] && has_wave3=1
+          if [[ "$has_legacy" -eq 1 && "$has_wave3" -eq 1 ]]; then
+            echo "::error::Ambiguous adversarial mutation test: both ${legacy_mutation} and ${wave3_mutation} exist" >&2
+            exit 1
+          elif [[ "$has_wave3" -eq 1 ]]; then
+            DESELECT_ARGS=(--deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix)
+          elif [[ "$has_legacy" -eq 1 ]]; then
+            DESELECT_ARGS=(--deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix)
+          else
+            echo "::error::Adversarial mutation test not found at ${legacy_mutation} or ${wave3_mutation}" >&2
+            exit 1
+          fi
+          python -m pytest test -m "not qgis" \
+            "${DESELECT_ARGS[@]}" \
+            -n 4 --dist worksteal -q --tb=short -p no:cacheprovider \
+            --cov \
+            --cov-report=json:coverage/coverage.json \
+            --cov-report=xml:coverage/coverage.xml \
+            --cov-report=term
 
       - name: Summarise coverage
         if: always()

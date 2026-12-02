@@ -192,19 +192,46 @@ jobs:
                   )
           print(f"CLI and MCP executables available in {active_bin_dir}; suews-mcp={command}")
           PY
+            resolve_witness_path() {
+              local found=""
+              local count=0
+              local cand
+              for cand in "$@"; do
+                if [[ -f "$cand" ]]; then
+                  found="$cand"
+                  count=$((count + 1))
+                fi
+              done
+              if [[ "$count" -eq 0 ]]; then
+                echo "::error::Installed-CLI witness not found in any supported layout: $*" >&2
+                return 1
+              fi
+              if [[ "$count" -gt 1 ]]; then
+                echo "::error::Ambiguous installed-CLI witness exists in multiple layouts: $*" >&2
+                return 1
+              fi
+              printf '%s\n' "$found"
+            }
+
             if [[ "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" ]]; then
-              python -m pytest --collect-only test/mcp/test_protocol_handshake.py \
+              protocol_witness="$(resolve_witness_path \
+                test/mcp/test_protocol_handshake.py \
+                test/e2e/test_protocol_handshake.py \
+                test/native/test_protocol_handshake.py)"
+              python -m pytest --collect-only "$protocol_witness" \
                 -m "$MARKER_EXPR" -q
             fi
             if [[ "$LANE" == "native" && ( "$TIER" == "physics-core" || "$TIER" == "standard" || "$TIER" == "physics-full" || "$TIER" == "all" ) ]]; then
-              for witness in \
-                test/mcp/test_tool_readiness.py \
-                test/mcp/test_tool_schema_search.py \
-                test/mcp/test_canonical_questions_cli.py \
-                test/mcp/test_tool_validate_cli.py \
-                test/mcp/test_real_cli_smoke.py \
-                test/mcp/test_boundary_paths_cli.py \
-                test/core/test_cli_validation.py; do
+              for witness_spec in \
+                "test/mcp/test_tool_readiness.py test/e2e/test_tool_readiness.py test/native/test_tool_readiness.py" \
+                "test/mcp/test_tool_schema_search.py test/e2e/test_tool_schema_search.py test/native/test_tool_schema_search.py" \
+                "test/mcp/test_canonical_questions_cli.py test/e2e/test_canonical_questions_cli.py test/native/test_canonical_questions_cli.py" \
+                "test/mcp/test_tool_validate_cli.py test/e2e/test_tool_validate_cli.py test/native/test_tool_validate_cli.py" \
+                "test/mcp/test_real_cli_smoke.py test/e2e/test_real_cli_smoke.py test/native/test_real_cli_smoke.py" \
+                "test/mcp/test_boundary_paths_cli.py test/e2e/test_boundary_paths_cli.py test/native/test_boundary_paths_cli.py" \
+                "test/core/test_cli_validation.py test/native/test_cli_validation.py test/e2e/test_cli_validation.py"; do
+                IFS=' ' read -r -a witness_candidates <<< "$witness_spec"
+                witness="$(resolve_witness_path ${witness_candidates[@]+"${witness_candidates[@]}"})"
                 python -m pytest --collect-only "$witness" -m "$MARKER_EXPR" -q
               done
             fi
@@ -229,16 +256,56 @@ jobs:
 
           metrics_path = Path(os.environ["SUEWS_CI_METRICS"])
           payload = json.loads(metrics_path.read_text(encoding="utf-8"))
-          watched_prefixes = (
-              "test/mcp/test_tool_readiness.py::",
-              "test/mcp/test_tool_schema_search.py::",
-              "test/mcp/test_canonical_questions_cli.py::",
-              "test/mcp/test_tool_validate_cli.py::",
-              "test/mcp/test_real_cli_smoke.py::",
-              "test/mcp/test_boundary_paths_cli.py::",
-              "test/mcp/test_protocol_handshake.py::",
-              "test/core/test_cli_validation.py::",
+          witness_candidates = (
+              (
+                  "test/mcp/test_tool_readiness.py",
+                  "test/e2e/test_tool_readiness.py",
+                  "test/native/test_tool_readiness.py",
+              ),
+              (
+                  "test/mcp/test_tool_schema_search.py",
+                  "test/e2e/test_tool_schema_search.py",
+                  "test/native/test_tool_schema_search.py",
+              ),
+              (
+                  "test/mcp/test_canonical_questions_cli.py",
+                  "test/e2e/test_canonical_questions_cli.py",
+                  "test/native/test_canonical_questions_cli.py",
+              ),
+              (
+                  "test/mcp/test_tool_validate_cli.py",
+                  "test/e2e/test_tool_validate_cli.py",
+                  "test/native/test_tool_validate_cli.py",
+              ),
+              (
+                  "test/mcp/test_real_cli_smoke.py",
+                  "test/e2e/test_real_cli_smoke.py",
+                  "test/native/test_real_cli_smoke.py",
+              ),
+              (
+                  "test/mcp/test_boundary_paths_cli.py",
+                  "test/e2e/test_boundary_paths_cli.py",
+                  "test/native/test_boundary_paths_cli.py",
+              ),
+              (
+                  "test/mcp/test_protocol_handshake.py",
+                  "test/e2e/test_protocol_handshake.py",
+                  "test/native/test_protocol_handshake.py",
+              ),
+              (
+                  "test/core/test_cli_validation.py",
+                  "test/native/test_cli_validation.py",
+                  "test/e2e/test_cli_validation.py",
+              ),
           )
+          watched_prefixes = []
+          for candidates in witness_candidates:
+              present = [cand for cand in candidates if Path(cand).is_file()]
+              if len(present) != 1:
+                  raise SystemExit(
+                      f"Expected exactly one existing witness among {candidates}, found {present}"
+                  )
+              watched_prefixes.append(f"{present[0]}::")
           skipped = [
               t["node_id"]
               for t in payload.get("tests", [])

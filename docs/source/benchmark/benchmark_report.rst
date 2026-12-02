@@ -15,7 +15,7 @@ Each site report includes the following parts:
 
 1. **Error across releases**: the full-period MAE of each energy-balance flux for every benchmarked release, side by side, so that a regression shows up as a change along a row.
 
-2. **Release-pair comparison**: any two releases can be compared metric by metric; a change is highlighted as an improvement or a regression only when it exceeds the regression tolerance.
+2. **Release-pair comparison**: any two releases can be compared metric by metric; a change in mean absolute error is highlighted as an improvement or an increase only when it exceeds a fixed display threshold. This display threshold is separate from the tolerances used by the regression check itself.
 
 3. **Single-release detail**: for a chosen release, the energy-balance MAE and MBE for the full period, the MAE broken down by season, and the RSL air-temperature MAE and MBE at each tower height.
 

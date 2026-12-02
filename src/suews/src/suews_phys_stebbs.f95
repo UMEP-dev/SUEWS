@@ -2395,7 +2395,7 @@ SUBROUTINE tstep( &
       QH_appliance_tstepFA = QH_appliance_tstepTotal / timestep / Afootprint
       QH_lighting_tstepFA = QH_lighting_tstepTotal / timestep / Afootprint
       QH_metabolism_tstepFA = QH_metabolism_tstepTotal / timestep / Afootprint
-      !QE_metabolism_tstepFA = QE_metabolism_tstepTotal / timestep / Afootprint
+      QE_metabolism_tstepFA = QE_metabolism_tstepTotal / timestep / Afootprint
       ! HVAC related (5)
       QH_ventilation_tstepFA = QH_ventilation_tstepTotal / timestep / Afootprint
       QHload_heating_tstepFA = QHload_heating_tstepTotal / timestep / Afootprint
@@ -2417,11 +2417,17 @@ SUBROUTINE tstep( &
       !Summarise energy balance fluxes 
       !Net all-wave radiation: note Qlwnet is [outgoing - incoming] in STEBBS. 
       QN_bldg_tstepFA = Qsw_transmitted_window_tstepFA + Qsw_absorbed_window_tstepFA + Qsw_absorbed_wall_tstepFA + Qsw_absorbed_roof_tstepFA - Qlw_net_wall_tstepFA - Qlw_net_roof_tstepFA - Qlw_net_window_tstepFA
-      !energy consumption components (including sensible metabolism)
+      !energy consumption components plus the total (sensible + latent) metabolic heat
       QEC_heating_tstepFA = QHload_heating_tstepFA / heating_efficiency_air
       QEC_cooling_tstepFA = QHload_cooling_tstepFA / coeff_performance_cooling
       QEC_dhw_tstepFA = QHload_dhw_tstepFA / heating_efficiency_water
-      QEC_bldg_tstepFA = QEC_heating_tstepFA + QEC_cooling_tstepFA + QEC_dhw_tstepFA + QH_metabolism_tstepFA + QH_appliance_tstepFA + QH_lighting_tstepFA
+      ! Occupants release metabolic_rate in total, split by ratio_metabolic_latent_sensible
+      ! into a sensible part (heats indoor air) and a latent part (water vapour that leaves
+      ! with the exchanged air). Both are anthropogenic heat released by the building, so
+      ! QEC_bldg carries their sum and no longer shrinks as the latent ratio grows (GH#1881).
+      QEC_bldg_tstepFA = QEC_heating_tstepFA + QEC_cooling_tstepFA + QEC_dhw_tstepFA &
+                         + QH_metabolism_tstepFA + QE_metabolism_tstepFA &
+                         + QH_appliance_tstepFA + QH_lighting_tstepFA
       !Convection
       QH_bldg_tstepFA = QHconv_extwall_to_outair_tstepFA + QHconv_extroof_to_outair_tstepFA + QHconv_extwindow_to_outair_tstepFA
       !Building air exchange (ventilation)

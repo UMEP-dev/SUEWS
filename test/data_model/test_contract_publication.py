@@ -866,7 +866,6 @@ def test_preservation_validates_prior_index_inventory_and_digests(
         publish_contracts_site(tmp_path / "out_tampered", preserve_from=tampered)
 
 
-@pytest.mark.medium
 def test_ownership_check_protects_nested_unrecognised_content(
     tmp_path: Path,
     published_site: Callable[[Path], Path],

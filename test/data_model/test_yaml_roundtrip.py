@@ -14,20 +14,21 @@ One file for the from_yaml/to_yaml surface:
 """
 
 from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
 import tempfile
 import warnings
-from pathlib import Path
 
 import numpy as np
+from pydantic import ValidationError
 import pytest
 import yaml
-from pydantic import ValidationError
 
 from supy._env import trv_supy_module
+from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import LAIMethod
 from supy.data_model.core.type import Reference, RefValue
-from supy.data_model.configuration import CURRENT_SCHEMA_VERSION
 from supy.data_model.validation.pipeline.phase_a import find_extra_parameters
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
@@ -37,19 +38,33 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-ROUNDTRIP", "C-VALID")]
 # from_yaml error handling -- formerly test_from_yaml_errors.py
 # ===========================================================================
 
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _load_yaml(text_or_stream):
+    return yaml.load(text_or_stream, Loader=_YAML_LOADER)
+
+
+@lru_cache(maxsize=1)
+def _sample_config_template() -> dict:
+    """Load the packaged sample configuration once per process."""
+    path = trv_supy_module / "sample_data" / "sample_config.yml"
+    with path.open(encoding="utf-8") as f:
+        return _load_yaml(f)
+
+
 @pytest.fixture
 def sample_config_dict() -> dict:
     """Load the packaged sample configuration as a mutable dict."""
-    path = trv_supy_module / "sample_data" / "sample_config.yml"
-    with path.open(encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return deepcopy(_sample_config_template())
 
 
 def _write_yaml(tmp_path: Path, data: dict) -> Path:
     """Serialise `data` to a YAML file under `tmp_path` and return the path."""
     target = tmp_path / "drifted.yml"
     with target.open("w", encoding="utf-8") as f:
-        yaml.safe_dump(data, f, sort_keys=False)
+        yaml.dump(data, f, Dumper=_YAML_DUMPER, sort_keys=False)
     return target
 
 
@@ -83,7 +98,7 @@ class TestSiteLongitudeInput:
             expected = -0.13 if key is None else value
             longitude = config.sites[0].properties.lng
             assert getattr(longitude, "value", longitude) == pytest.approx(expected)
-            resolved = yaml.safe_load(config_to_engine_yaml(config))["sites"][0]["properties"]
+            resolved = _load_yaml(config_to_engine_yaml(config))["sites"][0]["properties"]
             assert "lon" not in resolved
             longitude = resolved["lng"]
             assert (longitude["value"] if isinstance(longitude, dict) else longitude) == pytest.approx(expected)
@@ -425,9 +440,7 @@ class TestDictInputHardening:
 @pytest.fixture
 def standard_data():
     """Load the standard sample_config.yml as reference."""
-    path = trv_supy_module / "sample_data" / "sample_config.yml"
-    with path.open(encoding="utf-8") as f:
-        return yaml.safe_load(f)
+    return deepcopy(_sample_config_template())
 
 
 @pytest.fixture
@@ -458,7 +471,7 @@ class TestToYamlRoundTrip:
         sample_config.to_yaml(tmp_path, include_internal=False)
 
         with open(tmp_path, encoding="utf-8") as f:
-            user_data = yaml.safe_load(f)
+            user_data = _load_yaml(f)
 
         extra = find_extra_parameters(user_data, standard_data)
 
@@ -482,7 +495,7 @@ class TestToYamlRoundTrip:
         sample_config.to_yaml(tmp_path)
 
         with open(tmp_path, encoding="utf-8") as f:
-            user_data = yaml.safe_load(f)
+            user_data = _load_yaml(f)
 
         # ASSERT
         assert "_yaml_path" not in user_data
@@ -502,7 +515,7 @@ class TestToYamlRoundTrip:
         sample_config.to_yaml(tmp_path, include_internal=False)
 
         with open(tmp_path, encoding="utf-8") as f:
-            user_data = yaml.safe_load(f)
+            user_data = _load_yaml(f)
 
         # ASSERT - sample_config always includes at least one site
         init_states = user_data["sites"][0]["initial_states"]
@@ -577,7 +590,7 @@ class TestToYamlRoundTrip:
 
         # ACT
         sample_config.to_yaml(path_out)
-        saved = yaml.safe_load(path_out.read_text(encoding="utf-8"))
+        saved = _load_yaml(path_out.read_text(encoding="utf-8"))
         reloaded = SUEWSConfig.from_yaml(path_out)
 
         # ASSERT
@@ -602,7 +615,7 @@ class TestToYamlRoundTrip:
 
         # ACT
         sample_config.to_yaml(path_out)
-        saved = yaml.safe_load(path_out.read_text(encoding="utf-8"))
+        saved = _load_yaml(path_out.read_text(encoding="utf-8"))
         reloaded = SUEWSConfig.from_yaml(path_out)
 
         # ASSERT

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from functools import lru_cache
 from importlib import import_module
 from importlib.resources import as_file, files
 import json
@@ -21,6 +22,17 @@ from supy.cmd.suews_cli import cli
 from supy.data_model import ModelPhysics, SUEWSConfig
 
 _run_rust = import_module("supy._run_rust")
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _load_yaml(text: str):
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _dump_yaml(payload) -> str:
+    return yaml.dump(payload, Dumper=_YAML_DUMPER, sort_keys=False)
+
 
 pytestmark = [
     pytest.mark.physics,
@@ -70,11 +82,16 @@ def _locate_suews_engine() -> Path:
     pytest.skip("Rust CLI binary not found; build with: make bridge")
 
 
-def _sample_raw() -> dict:
+@lru_cache(maxsize=1)
+def _sample_raw_template() -> dict:
     sample_dir = files("supy").joinpath("sample_data")
-    return yaml.safe_load(
+    return _load_yaml(
         sample_dir.joinpath("sample_config.yml").read_text(encoding="utf-8")
     )
+
+
+def _sample_raw() -> dict:
+    return deepcopy(_sample_raw_template())
 
 
 def _sample_raw_without_selectors() -> dict:
@@ -124,6 +141,7 @@ def _make_low_pai(props: dict) -> None:
     lc["paved"]["sfr"]["value"] = round(float(lc["paved"]["sfr"]["value"]) + moved, 6)
 
 
+@lru_cache(maxsize=8)
 def _sample_forcing_slice(doy: int, *, hours: tuple[int, int] = (0, 23)) -> str:
     """Return hourly forcing lines for one day (e.g. wet/windy DOY 176 or DOY 5)."""
     sample_dir = files("supy").joinpath("sample_data")
@@ -194,7 +212,18 @@ def _read_arrow_columns(arrow_path: Path, columns: list[str]) -> dict[str, np.nd
 def resolved_sample_dict() -> dict:
     """Resolved sample configuration dict, validated once per module."""
     cfg = SUEWSConfig.from_dict(_sample_raw())
-    return yaml.safe_load(_run_rust.config_to_engine_yaml(cfg))
+    return _load_yaml(_run_rust.config_to_engine_yaml(cfg))
+
+
+@pytest.fixture(scope="module")
+def native_reject_context(resolved_sample_dict: dict, short_forcing_df):
+    """Read-only valid payload, forcing buffers, and Rust module shared across guard cases."""
+    valid_payload = _dump_yaml(resolved_sample_dict)
+    forcing_block = _run_rust._prepare_forcing_block(short_forcing_df)
+    forcing_flat = forcing_block.ravel(order="C").tolist()
+    n_steps = len(short_forcing_df)
+    rust_module = _run_rust._load_rust_module()
+    return valid_payload, forcing_block, forcing_flat, n_steps, rust_module
 
 
 @pytest.fixture(scope="module")
@@ -352,7 +381,7 @@ def test_omitted_source_selectors_match_explicit_defaults_in_oop_and_cli(
     ],
 )
 def test_native_python_callers_reject_invalid_selectors_before_output(
-    resolved_sample_dict: dict, short_forcing_df, selector: str, bad_value
+    resolved_sample_dict: dict, native_reject_context, selector: str, bad_value
 ):
     """Direct PyO3 callers fail with canonical paths and do not touch output buffers."""
     invalid = deepcopy(resolved_sample_dict)
@@ -362,13 +391,10 @@ def test_native_python_callers_reject_invalid_selectors_before_output(
         invalid["model"]["physics"][selector] = bad_value
 
     # Use YAML dump so float("nan") serialises as `.nan` rather than JSON NaN.
-    valid_payload = yaml.safe_dump(resolved_sample_dict, sort_keys=False)
-    invalid_payload = yaml.safe_dump(invalid, sort_keys=False)
-
-    forcing_block = _run_rust._prepare_forcing_block(short_forcing_df)
-    forcing_flat = forcing_block.ravel(order="C").tolist()
-    n_steps = len(short_forcing_df)
-    rust_module = _run_rust._load_rust_module()
+    valid_payload, forcing_block, forcing_flat, n_steps, rust_module = (
+        native_reject_context
+    )
+    invalid_payload = _dump_yaml(invalid)
     pattern = rf"`model\.physics\.{selector}`"
 
     with pytest.raises(RuntimeError, match=pattern):
@@ -436,11 +462,11 @@ def test_standalone_engine_rejects_invalid_selectors_without_writing_output(
 
     if raw_snippet is None:
         doc["model"]["physics"].pop(selector, None)
-        cfg_text = yaml.safe_dump(doc, sort_keys=False)
+        cfg_text = _dump_yaml(doc)
     else:
         token = f"__RAW_{selector}__"
         doc["model"]["physics"][selector] = token
-        dumped = yaml.safe_dump(doc, sort_keys=False)
+        dumped = _dump_yaml(doc)
         for target in (f"'{token}'", f'"{token}"', token):
             if target in dumped:
                 cfg_text = dumped.replace(target, raw_snippet, 1)

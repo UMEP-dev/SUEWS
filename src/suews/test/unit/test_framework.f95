@@ -161,7 +161,9 @@ CONTAINS
       CHARACTER(LEN=*), INTENT(IN) :: label
       CHARACTER(LEN=80) :: detail
       INTEGER :: n_bad
-      n_bad = COUNT(.NOT. (x == expected))
+      ! Written as a zero-tolerance difference rather than ==, which
+      ! -Wcompare-reals flags; NaN still fails.
+      n_bad = COUNT(.NOT. (ABS(x - expected) <= 0.0D0))
       detail = ''
       IF (n_bad > 0) WRITE (detail, '(I0,A,I0,A,ES12.4)') n_bad, ' of ', SIZE(x), &
          ' elements differ from ', expected

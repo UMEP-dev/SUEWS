@@ -569,6 +569,14 @@ _MLM_COMMON = _MLM_DERIVED | {
     "rsllevel",  # RunControl flags introduced after 2018b
     "soilstore_surf",  # water-surface store: not in the era nml declaration
     "use_sw_direct_albedo",  # SPARTACUS (2024a+): no legacy representation
+    # SPARTACUS vertical layers (GridLayout, 2024a+): no legacy representation;
+    # the reverse converter refills them from a fixed placeholder GridLayout,
+    # so they round-trip only when the input happens to equal it (gh#2323).
+    "height",
+    "building_frac",
+    "building_scale",
+    "veg_frac",
+    "veg_scale",
 }
 # Pre-2018a eras: single-column WD/WE families (TrafficRate, BuildEnergyUse,
 # TCritic) and no per-purpose population/traffic profiles -- heterogeneous

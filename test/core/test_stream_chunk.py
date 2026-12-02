@@ -1827,20 +1827,6 @@ def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, pr
     assert (dir_out / "other.parquet").read_bytes() == b"mine"
 
 
-@pytest.fixture
-def streamed_parquet_chunk1_ref(stream_chunk_reference_dir, freq_s, list_gridiv):
-    """Shared read-only chunk-1 Parquet reference folder for this resume case."""
-    return stream_chunk_reference_dir(
-        freq_s,
-        list_gridiv,
-        GROUPS_PARQUET,
-        CLOCK_FOLLOW,
-        **WINDOW,
-        fmt="parquet",
-        stream_chunk=1,
-    )
-
-
 # Output frequency, grids and failure point: each pair of values once.
 @_parametrize_cases(
     ("freq_s", "list_gridiv", "n_written"),
@@ -1856,7 +1842,7 @@ def streamed_parquet_chunk1_ref(stream_chunk_reference_dir, freq_s, list_gridiv)
 )
 def test_parquet_resumed_run_matches_an_uninterrupted_run(
     short_sample_sim,
-    streamed_parquet_chunk1_ref,
+    stream_chunk_reference_dir,
     tmp_path,
     monkeypatch,
     freq_s,
@@ -1870,7 +1856,15 @@ def test_parquet_resumed_run_matches_an_uninterrupted_run(
     repeatable. Completed parts keep their values; only the first part's
     folder-wide coverage metadata is refreshed at completion.
     """
-    dir_full = streamed_parquet_chunk1_ref
+    dir_full = stream_chunk_reference_dir(
+        freq_s,
+        list_gridiv,
+        GROUPS_PARQUET,
+        CLOCK_FOLLOW,
+        **WINDOW,
+        fmt="parquet",
+        stream_chunk=1,
+    )
 
     dir_out = tmp_path / "out"
     sim = _parquet_sim(short_sample_sim, dir_out, freq_s, 1, list_gridiv=list_gridiv)

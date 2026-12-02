@@ -45,7 +45,7 @@ MODULE module_ctrl_driver
    USE module_phys_waterdist, ONLY: &
       drainage, cal_water_storage, cal_water_storage_surf, &
       cal_water_storage_building, use_building_facet_hydrology, &
-      cal_building_facet_soilstore_cap, &
+      cal_building_facet_soilstore_cap, reconcile_building_facet_ledger, &
       SUEWS_cal_SoilState, &
       SUEWS_update_SoilMoist, &
       ReDistributeWater, SUEWS_cal_HorizontalSoilWater, &
@@ -322,6 +322,18 @@ CONTAINS
                   RETURN
                END IF
             END IF
+
+            ! Under EHC + SPARTACUS facets the roof and wall stores are the building
+            ! water (gh#2196): align the building ledger entries with them before the
+            ! timestep-start snapshot and before any process reads them, so the first
+            ! step measures its storage change from the facet stores. A no-op once the
+            ! facet balance has written the aggregate, and outside this regime.
+            CALL reconcile_building_facet_ledger( &
+               config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, siteInfo%nlayer, &
+               siteInfo%sfr_surf, siteInfo%sfr_roof, siteInfo%sfr_wall, &
+               modState%hydroState%state_roof, modState%hydroState%soil_store_roof, &
+               modState%hydroState%state_wall, modState%hydroState%soil_store_wall, &
+               modState%hydroState%state_surf, modState%hydroState%soil_store_surf)
 
             ! save initial values of model states
             modState_tstepstart = modState

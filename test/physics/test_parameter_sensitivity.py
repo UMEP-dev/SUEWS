@@ -1026,6 +1026,153 @@ def test_ehc_spartacus_saturated_facet_soil_closes_water_balance_under_rain(
     _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity=1.0)
 
 
+_SURFACE_KEYS = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+_SURFACE_NAMES = ("Paved", "Bldgs", "EveTr", "DecTr", "Grass", "BSoil", "Water")
+
+
+def _val(field):
+    """Plain float from a ``RefValue`` or bare number."""
+    return float(getattr(field, "value", field))
+
+
+def _facet_area_fractions(vertical_layers):
+    """Roof and wall areas per grid area for each layer, as SUEWS_cal_surf derives them."""
+    building_frac = np.asarray(vertical_layers.building_frac.value, dtype=float)
+    building_scale = np.asarray(vertical_layers.building_scale.value, dtype=float)
+    height = np.asarray(vertical_layers.height.value, dtype=float)
+    sfr_roof = np.append(building_frac[:-1] - building_frac[1:], building_frac[-1])
+    sfr_wall = 4.0 * building_frac / building_scale * np.diff(height)
+    return sfr_roof, sfr_wall
+
+
+def _ehc_spartacus_facet_cfg(base_cfg):
+    """EHC + SPARTACUS configuration with active multi-layer building facets."""
+    cfg = copy.deepcopy(base_cfg)
+    cfg.model.physics.net_radiation = NetRadiationMethod.LDOWN_SS_AIR
+    cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+    bldg_sfr = _val(cfg.sites[0].properties.land_cover.bldgs.sfr)
+    assert bldg_sfr > 0.0
+    vl = cfg.sites[0].properties.vertical_layers
+    assert len(vl.roofs) > 1, "Multi-layer facets are needed to exercise layer routing"
+    vl.building_frac.value[0] = bldg_sfr
+    vl.veg_frac.value[2] = 0.0
+    vl.veg_scale.value[2] = 0.0
+    return cfg
+
+
+def _storage_mm(debug_row, sfr, when):
+    """Grid storage (surface water plus soil store) from the debug ``*_prev``/``*_next`` columns."""
+    return float(
+        sum(
+            sfr[key] * (float(debug_row[f"st_{name}_{when}"]) + float(debug_row[f"ss_{name}_{when}"]))
+            for key, name in zip(_SURFACE_KEYS, _SURFACE_NAMES)
+        )
+    )
+
+
+def _assert_first_step_closes(cfg, df_out):
+    """The initial-to-first-output step closes the grid water balance (gh#2196)."""
+    land_cover = cfg.sites[0].properties.land_cover
+    sfr = {key: _val(getattr(land_cover, key).sfr) for key in _SURFACE_KEYS}
+    debug0 = df_out.loc[1, "debug"].iloc[0]
+    suews0 = df_out.loc[1, "SUEWS"].iloc[0]
+    net_input = float(suews0["Rain"] + suews0["Irr"] - suews0["Evap"] - suews0["RO"])
+    residual = (
+        _storage_mm(debug0, sfr, "next") - _storage_mm(debug0, sfr, "prev") - net_input
+    )
+    assert abs(residual) < WATER_CLOSURE_TOLERANCE_MM, (
+        f"First-step water balance not closed: residual {residual:.3e} mm"
+    )
+    return debug0
+
+
+@pytest.mark.core
+def test_ehc_spartacus_first_step_closes_water_balance_from_facet_stores(
+    sensitivity_env,
+):
+    """Step 1 measures building storage change from the facet stores it starts from (gh#2196).
+
+    The configured single-store building state (120 mm soil store in the short
+    sample) differs from the facet stores (20 mm each); under EHC + SPARTACUS
+    facets the building ledger is reconciled to the facet aggregate before the
+    first step, so the initial-to-first-output transition closes as well as the
+    later steps checked by ``_run_and_verify_conservation``.
+    """
+    # ARRANGE
+    cfg = _ehc_spartacus_facet_cfg(sensitivity_env["base_cfg"])
+    site = cfg.sites[0]
+    bldg_sfr = _val(site.properties.land_cover.bldgs.sfr)
+    sfr_roof, sfr_wall = _facet_area_fractions(site.properties.vertical_layers)
+    init = site.initial_states
+    facet_state = (
+        sum(a * _val(r.state) for a, r in zip(sfr_roof, init.roofs))
+        + sum(a * _val(w.state) for a, w in zip(sfr_wall, init.walls))
+    ) / bldg_sfr
+    facet_soil = (
+        sum(a * _val(r.soilstore) for a, r in zip(sfr_roof, init.roofs))
+        + sum(a * _val(w.soilstore) for a, w in zip(sfr_wall, init.walls))
+    ) / bldg_sfr
+    assert abs(facet_soil - _val(init.bldgs.soilstore)) > 1.0, (
+        "The configured building and facet stores must differ to exercise the reconciliation"
+    )
+
+    # ACT: later-step energy and water closure are asserted inside the helper.
+    df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
+
+    # ASSERT: the first step starts from the facet stores and closes.
+    debug0 = _assert_first_step_closes(cfg, df_out)
+    assert float(debug0["st_Bldgs_prev"]) == pytest.approx(facet_state, abs=1e-9)
+    assert float(debug0["ss_Bldgs_prev"]) == pytest.approx(facet_soil, abs=1e-9)
+
+
+@pytest.mark.core
+def test_default_ohm_first_step_closes_water_balance(sensitivity_env):
+    """Control: the single-store regime already closes its first step and is unchanged."""
+    _assert_first_step_closes(sensitivity_env["base_cfg"], sensitivity_env["out_rain_base"])
+
+
+@pytest.mark.core
+def test_ehc_spartacus_water_limited_facet_evaporation_is_continuous(sensitivity_env):
+    """Facet evaporation above the water available takes all of it (gh#2196).
+
+    With a 0.05 mm facet soil capacity on the dry day, each roof and wall store
+    is drawn down until one step's evaporative demand exceeds what is left.
+    Evaporation must then take the remainder and empty the store, rather than
+    drop to zero and leave the water in place, which made evaporation jump
+    from the full demand to nothing as demand crossed the water available.
+    """
+    # ARRANGE
+    cfg = _ehc_spartacus_facet_cfg(sensitivity_env["base_cfg"])
+    vl = cfg.sites[0].properties.vertical_layers
+    n_layer = len(vl.roofs)
+    for facet in (*vl.roofs, *vl.walls):
+        facet.soil_store_capacity = 0.05
+    df_dry = sensitivity_env["df_dry_day"]
+
+    # ACT: energy and water closure are asserted inside the helper.
+    df_out = _run_and_verify_conservation(cfg, df_dry)
+
+    # ASSERT
+    ehc = df_out.loc[1, "EHC"]
+    sunlit = df_dry["kdown"].to_numpy(dtype=float) > 0.0
+    emptied = 0
+    for facet in ("Roof", "Wall"):
+        for i in range(1, n_layer + 1):
+            st = ehc[f"St_{facet}_{i}"].to_numpy(dtype=float)
+            ss = ehc[f"SS_{facet}_{i}"].to_numpy(dtype=float)
+            qe = ehc[f"QE_{facet}_{i}"].to_numpy(dtype=float)
+            # no sunlit step leaves a dry facet with soil water but no evaporation
+            stuck = sunlit & (st == 0.0) & (ss > 0.0) & (qe == 0.0)
+            assert not stuck.any(), (
+                f"{facet} layer {i}: evaporation stopped with {ss[stuck].max():.3e} mm "
+                "left in the soil store"
+            )
+            # the threshold crossing: a positive store emptied exactly, by evaporation
+            crossing = (ss[:-1] > 0.0) & (ss[1:] == 0.0) & (qe[1:] > 0.0)
+            emptied += int(crossing.any())
+    assert emptied > 0, "No facet store reached the water-limited branch"
+
+
 @pytest.fixture(
     scope="module", params=["snow", "spartacus", "ohm_under_ehc", "ehc_under_ohm"]
 )

@@ -6,7 +6,7 @@ MODULE module_phys_waterdist
                             ConifSurf, DecidSurf, GrassSurf, &
                             BSoilSurf, WaterSurf, ExcessSurf
    USE module_ctrl_const_options, ONLY: SHM_EHC
-   USE module_ctrl_error_state, ONLY: supy_error_flag
+   USE module_ctrl_error_state, ONLY: supy_error_flag, set_supy_error
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
    IMPLICIT NONE
@@ -470,6 +470,7 @@ CONTAINS
       REAL(KIND(1D0)), INTENT(in), OPTIONAL :: runoff_bldg_facet
 
       REAL(KIND(1D0)), DIMENSION(nsurf) :: soilstore !Soil moisture of each surface type [mm]
+      LOGICAL :: use_bldg_facet ! building balance supplied by the facets
       REAL(KIND(1D0)), DIMENSION(2) :: ev_shortfall_imperv !Evaporation shortfall that impervious surfaces could not supply [mm]
 
       ! =============================
@@ -487,6 +488,20 @@ CONTAINS
       !Threshold for intense precipitation [mm hr-1]
       REAL(KIND(1D0)), PARAMETER :: IPThreshold_mmhr = 10 ! NB:this should be an input and can be specified. SG 25 Apr 2018
 
+      ! the four facet aggregates describe one building balance: all or none
+      use_bldg_facet = PRESENT(ev_bldg_facet) .AND. PRESENT(state_bldg_facet) &
+                       .AND. PRESENT(soilstore_bldg_facet) .AND. PRESENT(runoff_bldg_facet)
+      IF (.NOT. use_bldg_facet .AND. (PRESENT(ev_bldg_facet) .OR. PRESENT(state_bldg_facet) &
+                                      .OR. PRESENT(soilstore_bldg_facet) .OR. PRESENT(runoff_bldg_facet))) THEN
+         CALL set_supy_error(121, &
+                             'cal_water_storage_surf: building facet aggregates must be supplied all together or not at all')
+         ev_surf_out = -999.0D0
+         state_surf_out = -999.0D0
+         soilstore_surf_out = -999.0D0
+         runoff_surf = -999.0D0
+         RETURN
+      END IF
+
       ev_surf = ev_surf_in
       soilstore = soilstore_surf_in
 
@@ -497,7 +512,7 @@ CONTAINS
       state_surf_out = 0
 
       DO is = 1, nsurf !For each surface in turn
-         IF (is == BldgSurf .AND. PRESENT(runoff_bldg_facet)) THEN
+         IF (is == BldgSurf .AND. use_bldg_facet) THEN
             IF (sfr_surf(is) > 0) THEN
                ev_surf(is) = ev_bldg_facet
                state_surf_out(is) = state_bldg_facet
@@ -562,12 +577,67 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_wall ! [mm]
       REAL(KIND(1D0)) :: cap_building
 
-      IF (sfr_bldg > 0.0D0) THEN
-         cap_building = (DOT_PRODUCT(SoilStoreCap_roof, sfr_roof) + DOT_PRODUCT(SoilStoreCap_wall, sfr_wall))/sfr_bldg
-      ELSE
-         cap_building = 0.0D0
-      END IF
+      cap_building = cal_building_facet_aggregate( &
+                     nlayer, sfr_bldg, sfr_roof, SoilStoreCap_roof, sfr_wall, SoilStoreCap_wall)
    END FUNCTION cal_building_facet_soilstore_cap
+
+   FUNCTION cal_building_facet_aggregate( &
+      nlayer, sfr_bldg, sfr_roof, x_roof, sfr_wall, x_wall) RESULT(x_building)
+      ! Area-weighted total of a per-facet depth over all roof and wall facets, per unit
+      ! building plan area [mm]. The one definition of every facet-to-building aggregate
+      ! (gh#2196), so the ledger reconciled at the start of a step equals, bit for bit,
+      ! the aggregate the facet water balance wrote at the end of the previous step.
+      IMPLICIT NONE
+      INTEGER, INTENT(in) :: nlayer
+      REAL(KIND(1D0)), INTENT(in) :: sfr_bldg ! building plan-area fraction [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof ! roof area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: x_roof ! depth per unit roof area [mm]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall ! wall area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: x_wall ! depth per unit wall area [mm]
+      REAL(KIND(1D0)) :: x_building
+
+      IF (sfr_bldg > 0.0D0) THEN
+         x_building = (DOT_PRODUCT(x_roof, sfr_roof) + DOT_PRODUCT(x_wall, sfr_wall))/sfr_bldg
+      ELSE
+         x_building = 0.0D0
+      END IF
+   END FUNCTION cal_building_facet_aggregate
+
+   SUBROUTINE reconcile_building_facet_ledger( &
+      storage_heat_method, net_radiation_method, snow_use, nlayer, & ! input:
+      sfr_surf, sfr_roof, sfr_wall, & ! input:
+      state_roof, soilstore_roof, state_wall, soilstore_wall, & ! input:
+      state_surf, soilstore_surf) ! inout:
+      ! Under EHC + SPARTACUS facets the roof and wall stores are the building water
+      ! (gh#2196): set the building entries of the seven-surface ledger to their
+      ! aggregate before any process reads them. On the first step this replaces the
+      ! independently initialised single-store building state, so the storage change of
+      ! that step is measured from the facet stores the step starts from; afterwards the
+      ! ledger already holds this aggregate and the assignment changes nothing.
+      ! Other regimes are left untouched.
+      IMPLICIT NONE
+      INTEGER, INTENT(in) :: storage_heat_method
+      INTEGER, INTENT(in) :: net_radiation_method
+      INTEGER, INTENT(in) :: snow_use
+      INTEGER, INTENT(in) :: nlayer
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: sfr_surf ! surface fractions [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof ! roof area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall ! wall area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_roof ! roof surface water [mm]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_roof ! roof soil store [mm]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_wall ! wall surface water [mm]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_wall ! wall soil store [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: state_surf ! surface water of each surface [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(inout) :: soilstore_surf ! soil store of each surface [mm]
+
+      IF (.NOT. use_building_facet_hydrology( &
+          storage_heat_method, net_radiation_method, snow_use, sfr_surf(BldgSurf))) RETURN
+
+      state_surf(BldgSurf) = cal_building_facet_aggregate( &
+                             nlayer, sfr_surf(BldgSurf), sfr_roof, state_roof, sfr_wall, state_wall)
+      soilstore_surf(BldgSurf) = cal_building_facet_aggregate( &
+                                 nlayer, sfr_surf(BldgSurf), sfr_roof, soilstore_roof, sfr_wall, soilstore_wall)
+   END SUBROUTINE reconcile_building_facet_ledger
 
    SUBROUTINE cal_facet_water_balance( &
       p_in, threshold, infil_frac, state_in, soilstore_in, soilstore_cap, & ! input:
@@ -602,8 +672,10 @@ CONTAINS
             ! the soil store supplies the surface deficit
             soilstore_out = soilstore_out + state_out
          ELSE
-            ! not enough water: limit evaporation to what the surface held
-            ev = ev + state_out
+            ! not enough water: evaporation takes all the surface and soil water,
+            ! so it stays continuous as demand crosses the water available
+            ev = ev + state_out + soilstore_out
+            soilstore_out = 0.0D0
          END IF
          state_out = 0.0D0
       END IF
@@ -728,16 +800,15 @@ CONTAINS
       ! aggregated values per unit building plan area
       SoilStoreCap_building = cal_building_facet_soilstore_cap( &
                               nlayer, sfr_bldg, sfr_roof, SoilStoreCap_roof, sfr_wall, SoilStoreCap_wall)
+      state_building = cal_building_facet_aggregate( &
+                       nlayer, sfr_bldg, sfr_roof, state_roof_out, sfr_wall, state_wall_out)
+      soilstore_building = cal_building_facet_aggregate( &
+                           nlayer, sfr_bldg, sfr_roof, soilstore_roof_out, sfr_wall, soilstore_wall_out)
+      ev_building = cal_building_facet_aggregate( &
+                    nlayer, sfr_bldg, sfr_roof, ev_roof, sfr_wall, ev_wall)
       IF (sfr_bldg > 0.0D0) THEN
-         state_building = (DOT_PRODUCT(state_roof_out, sfr_roof) + DOT_PRODUCT(state_wall_out, sfr_wall))/sfr_bldg
-         soilstore_building = (DOT_PRODUCT(soilstore_roof_out, sfr_roof) &
-                               + DOT_PRODUCT(soilstore_wall_out, sfr_wall))/sfr_bldg
-         ev_building = (DOT_PRODUCT(ev_roof, sfr_roof) + DOT_PRODUCT(ev_wall, sfr_wall))/sfr_bldg
          runoff_building = runoff_vol/sfr_bldg
       ELSE
-         state_building = 0.0D0
-         soilstore_building = 0.0D0
-         ev_building = 0.0D0
          runoff_building = 0.0D0
       END IF
 

@@ -36,7 +36,7 @@ The Python interface provides the complete API for SUEWS with comprehensive func
     Git-bound source evidence for local agents. See :doc:`api/knowledge-pack`.
 
 **Python API for CLI Users**
-    Python equivalents for all command-line operations. See :doc:`api/python-cli-equivalents`.
+    Python equivalents for the ``validate``, ``convert``, ``run`` and ``schema`` command-line operations. See :doc:`api/python-cli-equivalents`.
 
 **Data Structures**
     DataFrame structures for model inputs and outputs. See :doc:`api/io-data-structures`.

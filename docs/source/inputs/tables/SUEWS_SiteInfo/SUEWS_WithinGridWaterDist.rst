@@ -42,7 +42,7 @@ In the table below, for example,
    used).
 
 .. DON'T manually modify the csv file below
-.. as it is always automatically regenrated by each build:
+.. as it is regenerated automatically on Read the Docs builds (READTHEDOCS=True):
 .. edit the item descriptions in file `Input_Options.rst`
 
 .. csv-table::

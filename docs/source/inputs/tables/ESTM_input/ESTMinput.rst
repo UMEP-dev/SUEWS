@@ -7,10 +7,14 @@
 ESTMinput
 ~~~~~~~~~
 
+.. note::
+
+   ESTM (``StorageHeatMethod`` = 4) is not available in the current version and is rejected at validation. No current SUEWS code reads ``ESTMinput.nml``; the keys below are kept for historical reference only.
+
 .. option:: TsurfChoice
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 	:Description:
 		Source of surface temperature data used.
 	:Configuration:
@@ -23,7 +27,7 @@ ESTMinput
 .. option:: evolveTibld
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 	:Description:
 		Source of internal building temperature (Tibld)
 	:Configuration:
@@ -36,7 +40,7 @@ ESTMinput
 .. option:: IbldCHmod
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 	:Description:
 		Method to calculate internal convective heat exchange coefficients (CH) for internal building, wall and roof if evolveTibld is 1 or 2.
 	:Configuration:
@@ -49,7 +53,7 @@ ESTMinput
 .. option:: LBC_soil
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 
 	:Description:
 		Soil temperature at lowest boundary condition [˚C]
@@ -60,7 +64,7 @@ ESTMinput
 .. option:: Theat_fix
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 
 	:Description:
 		Ideal internal building temperature [˚C]
@@ -71,7 +75,7 @@ ESTMinput
 .. option:: Theat_off
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 
 	:Description:
 		Temperature at which heat control is turned off (used when evolveTibld=1) [˚C]
@@ -82,7 +86,7 @@ ESTMinput
 .. option:: Theat_on
 
 	:Requirement:
-		Required
+		Not used (ESTM is not available)
 
 	:Description:
 		Temperature at which heat control is turned on (used when evolveTibld =1) [˚C]

@@ -969,7 +969,7 @@ class MySort_year_author_title(Sorter):
 
         return (
             entry.fields.get("year", ""),
-            str(num_mon),
+            num_mon,
             # entry.fields.get("month", ""),
             author_key,
             entry.fields.get("title", ""),

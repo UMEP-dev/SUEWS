@@ -118,14 +118,31 @@ _STEBBS_RELAXED_VALUES: tuple[object, ...] = (
 )
 
 
-@pytest.mark.parametrize("relaxed_value", _STEBBS_RELAXED_VALUES)
+@pytest.mark.parametrize(
+    "offset",
+    range(len(_STEBBS_RELAXED_VALUES)),
+    ids=lambda offset: f"rotation{offset}",
+)
 def test_inactive_stebbs_relaxes_subordinate_switches(
-    sample_dict: dict, tmp_path: Path, relaxed_value: object
+    sample_dict: dict, tmp_path: Path, offset: int
 ) -> None:
-    """When ``stebbs.enabled`` is False, all subordinate switches accept relaxed values and round-trip."""
+    """When ``stebbs.enabled`` is False, all 42 (switch, relaxed_value) pairs round-trip cleanly.
+
+    Because there are 6 subordinate switches and 7 distinct relaxed values, each
+    cyclic rotation assigns 6 mutually distinct values across the 6 switches so
+    no switch can mask another switch's serialisation or reload behaviour, while
+    all 7 rotations together exercise every (switch, relaxed_value) pair through
+    engine export, YAML round-trip, and DataFrame state round-trip.
+    """
+    assigned = {
+        switch_name: copy.deepcopy(
+            _STEBBS_RELAXED_VALUES[(idx + offset) % len(_STEBBS_RELAXED_VALUES)]
+        )
+        for idx, switch_name in enumerate(REQUIRED_STEBBS_SWITCHES)
+    }
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    for switch_name in REQUIRED_STEBBS_SWITCHES:
+    for switch_name, relaxed_value in assigned.items():
         data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(relaxed_value)
 
     cfg = SUEWSConfig.from_dict(data)
@@ -134,17 +151,21 @@ def test_inactive_stebbs_relaxes_subordinate_switches(
     yaml_text = config_to_engine_yaml(cfg, for_file_output=False)
     assert isinstance(yaml_text, str) and yaml_text
 
-    # YAML round-trip preserves explicit nulls and placeholders without error.
-    out_yaml = tmp_path / "inactive_stebbs_switches.yml"
+    # YAML round-trip preserves explicit nulls and distinct placeholders without cross-talk.
+    out_yaml = tmp_path / f"inactive_stebbs_switches_rot{offset}.yml"
     cfg.to_yaml(str(out_yaml))
     reloaded = SUEWSConfig.from_yaml(str(out_yaml))
     reloaded.validate_for_engine()
-    for switch_name in REQUIRED_STEBBS_SWITCHES:
+    for switch_name, relaxed_value in assigned.items():
+        raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
         if relaxed_value is None:
-            assert getattr(reloaded.model.physics.stebbs, switch_name) is None
-        elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
-            raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
-            assert isinstance(raw_val, RefValue) and raw_val.value is None
+            assert raw_val is None
+        elif isinstance(relaxed_value, dict):
+            assert isinstance(raw_val, RefValue)
+            assert raw_val.value == relaxed_value["value"]
+        else:
+            actual = raw_val.value if isinstance(raw_val, RefValue) else raw_val
+            assert actual == relaxed_value
 
     # DataFrame state round-trip succeeds cleanly.
     df_state = cfg.to_df_state()

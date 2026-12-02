@@ -65,6 +65,24 @@ def sample_dict() -> dict:
 
 
 @pytest.fixture(scope="module")
+def compact_ohm_sample_dict(sample_dict: dict) -> dict:
+    """Engine-valid OHM sample dict without unrelated bulky inactive profiles."""
+    raw = copy.deepcopy(sample_dict)
+    props = raw["sites"][0]["properties"]
+    for key in ("building_archetype", "stebbs", "vertical_layers", "snow"):
+        props.pop(key, None)
+    irrigation = props.get("irrigation")
+    if isinstance(irrigation, dict):
+        irrigation.pop("wuprofa_24hr", None)
+        irrigation.pop("wuprofm_24hr", None)
+    co2 = props.get("anthropogenic_emissions", {}).get("co2")
+    if isinstance(co2, dict):
+        co2.pop("profile_traffic_24hr", None)
+        co2.pop("profile_human_activity_24hr", None)
+    return raw
+
+
+@pytest.fixture(scope="module")
 def spartacus_ehc_dict() -> dict:
     """Load SPARTACUS + EHC fixture configuration."""
     fixture = PROJECT_ROOT / "test" / "fixtures" / "bridge" / "stebbs_resolved.yml"
@@ -131,40 +149,48 @@ def _assert_round_trips(
 # =============================================================================
 
 
+# Five mutually-distinct round-trip cases covering all 15 (field, relaxed_value)
+# pairs without assigning the same relaxed form to two fields in the same case,
+# preventing cross-field serialisation or reload masking.
 _INACTIVE_EHC_RELAXED_GROUPS: tuple[tuple[str, dict[str, object]], ...] = (
     (
-        "all-none",
+        "rot0",
         {
             "ehc_surface_coupling": None,
-            "control_ehc_stability": None,
-            "control_ehc_initial_profile": None,
-            "resistance_ehc_indoor_roof": None,
-            "resistance_ehc_indoor_wall": None,
+            "control_ehc_stability": {"value": None},
+            "control_ehc_initial_profile": "TBD",
+            "resistance_ehc_indoor_roof": -1.5,
         },
     ),
     (
-        "wrapped-none",
+        "rot1",
         {
             "ehc_surface_coupling": {"value": None, "ref": {"desc": "inactive"}},
-            "control_ehc_stability": {"value": None},
+            "control_ehc_stability": None,
             "control_ehc_initial_profile": {"value": None},
+            "resistance_ehc_indoor_wall": -2.0,
+        },
+    ),
+    (
+        "rot2",
+        {
+            "ehc_surface_coupling": "TBD",
+            "control_ehc_initial_profile": None,
             "resistance_ehc_indoor_roof": {"value": None},
         },
     ),
     (
-        "placeholder-str",
+        "rot3",
         {
-            "ehc_surface_coupling": "TBD",
+            "ehc_surface_coupling": -999,
             "control_ehc_stability": "TBD",
-            "control_ehc_initial_profile": "TBD",
+            "resistance_ehc_indoor_roof": None,
         },
     ),
     (
-        "negative-sentinel",
+        "rot4",
         {
-            "ehc_surface_coupling": -999,
-            "resistance_ehc_indoor_roof": -1.5,
-            "resistance_ehc_indoor_wall": -2.0,
+            "resistance_ehc_indoor_wall": None,
         },
     ),
 )
@@ -201,7 +227,7 @@ def test_inactive_ehc_relaxes_controls_and_resistances(
 def test_inactive_ehc_relaxes_controls_and_resistances_round_trips(
     sample_dict: dict, tmp_path: Path, group_id: str, overrides: dict[str, object]
 ) -> None:
-    """YAML and df_state round-trips preserve nulls and RefValue metadata across all EHC fields."""
+    """All 15 (field, relaxed_value) pairs round-trip YAML and df_state with mutually distinct values."""
     data = copy.deepcopy(sample_dict)
     data["model"]["physics"]["storage_heat"] = 1
     for field_name, relaxed_value in overrides.items():
@@ -217,15 +243,21 @@ def test_inactive_ehc_relaxes_controls_and_resistances_round_trips(
     for field_name, relaxed_value in overrides.items():
         assert field_name not in engine_doc["model"]["physics"]
 
-        # YAML round-trip preserves explicit null and RefValue.ref metadata.
+        # YAML round-trip preserves explicit nulls, distinct placeholders, and RefValue.ref metadata.
+        raw_val = getattr(reloaded.model.physics, field_name)
         if relaxed_value is None:
-            assert getattr(reloaded.model.physics, field_name) is None
-        elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
-            raw_val = getattr(reloaded.model.physics, field_name)
-            assert isinstance(raw_val, RefValue) and raw_val.value is None
+            assert raw_val is None
+        elif isinstance(relaxed_value, dict):
+            assert isinstance(raw_val, RefValue)
+            assert raw_val.value == relaxed_value["value"]
             if "ref" in relaxed_value:
                 assert raw_val.ref is not None
                 assert raw_val.ref.desc == "inactive"
+            else:
+                assert raw_val.ref is None
+        else:
+            actual = raw_val.value if isinstance(raw_val, RefValue) else raw_val
+            assert actual == relaxed_value
 
 
 def test_explicit_ehc_enforces_coupling_but_relaxes_implicit_controls(
@@ -608,52 +640,23 @@ def test_thermal_layer_warning_helper_gated_on_storage_heat(sample_dict: dict) -
 @pytest.mark.parametrize("inactive_sh", [0, "observed", 5])
 @pytest.mark.parametrize("relaxed_val", [None, {"value": None}, "TBD", -1])
 def test_inactive_ohm_relaxes_ohm_inc_qf(
-    sample_dict: dict,
-    spartacus_ehc_dict: dict,
-    inactive_sh: object,
-    relaxed_val: object,
-) -> None:
-    """``storage_heat`` in ``{0 (Observed), 5 (EHC)}`` does not enforce ``ohm_inc_qf``."""
-    data = copy.deepcopy(spartacus_ehc_dict if inactive_sh == 5 else sample_dict)
-    data["model"]["physics"]["storage_heat"] = inactive_sh
-    data["model"]["physics"]["ohm_inc_qf"] = copy.deepcopy(relaxed_val)
-
-    cfg = SUEWSConfig.from_dict(data)
-    cfg.validate_for_engine()
-    _assert_clean_json_dump(cfg)
-    yaml_text = config_to_engine_yaml(cfg, for_file_output=False)
-    assert isinstance(yaml_text, str) and yaml_text
-
-    # Live activation to OHM (1) rejects the relaxed ohm_inc_qf.
-    cfg.model.physics.storage_heat = 1
-    with pytest.raises(ValueError, match="ohm_inc_qf"):
-        cfg.validate_for_engine()
-
-
-@pytest.mark.parametrize(
-    ("inactive_sh", "relaxed_val"),
-    [
-        (0, None),
-        ("observed", {"value": None}),
-        (5, "TBD"),
-        (5, -1),
-    ],
-)
-def test_inactive_ohm_relaxes_ohm_inc_qf_round_trips(
-    sample_dict: dict,
+    compact_ohm_sample_dict: dict,
     spartacus_ehc_dict: dict,
     tmp_path: Path,
     inactive_sh: object,
     relaxed_val: object,
 ) -> None:
-    """YAML and df_state round-trips succeed across every inactive OHM scheme and relaxed form."""
-    data = copy.deepcopy(spartacus_ehc_dict if inactive_sh == 5 else sample_dict)
+    """``storage_heat`` in ``{0 (Observed), 5 (EHC)}`` does not enforce ``ohm_inc_qf``."""
+    data = copy.deepcopy(
+        spartacus_ehc_dict if inactive_sh == 5 else compact_ohm_sample_dict
+    )
     data["model"]["physics"]["storage_heat"] = inactive_sh
     data["model"]["physics"]["ohm_inc_qf"] = copy.deepcopy(relaxed_val)
 
     cfg = SUEWSConfig.from_dict(data)
     _assert_round_trips(cfg, tmp_path, f"ohm_inactive_{inactive_sh}")
 
+    # Live activation to OHM (1) rejects the relaxed ohm_inc_qf.
     cfg.model.physics.storage_heat = 1
     with pytest.raises(ValueError, match="ohm_inc_qf"):
         cfg.validate_for_engine()

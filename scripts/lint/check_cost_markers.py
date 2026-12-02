@@ -946,6 +946,56 @@ def _pair_cross_layout_remaining(
     }
 
 
+def _norm_node_key(node_id: str) -> str:
+    """Return canonical normalised node key ``<posix_file>[::<member>]``."""
+    file_part, member_part = _split_node_id(node_id)
+    return file_part if member_part is None else f"{file_part}::{member_part}"
+
+
+def _resolve_exact_node_matches(
+    sources: Sequence[str],
+    targets: Sequence[str],
+) -> tuple[dict[str, str], set[str], list[str]]:
+    """Reserve literal exact matches first, then unique normalised aliases."""
+    target_set = set(targets)
+    all_target_norm_keys = {_norm_node_key(tgt) for tgt in targets}
+    mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+
+    after_literal: list[str] = []
+    for src in sources:
+        if src in target_set:
+            mapping[src] = src
+            used_targets.add(src)
+        else:
+            after_literal.append(src)
+
+    norm_targets: dict[str, list[str]] = defaultdict(list)
+    for tgt in targets:
+        if tgt not in used_targets:
+            norm_targets[_norm_node_key(tgt)].append(tgt)
+
+    norm_sources: dict[str, list[str]] = defaultdict(list)
+    for src in after_literal:
+        norm_sources[_norm_node_key(src)].append(src)
+
+    unmatched_sources: list[str] = []
+    for src in after_literal:
+        norm_key = _norm_node_key(src)
+        exact_norm = norm_targets.get(norm_key, [])
+        if (
+            len(norm_sources[norm_key]) == 1
+            and len(exact_norm) == 1
+            and exact_norm[0] not in used_targets
+        ):
+            mapping[src] = exact_norm[0]
+            used_targets.add(exact_norm[0])
+        elif norm_key not in all_target_norm_keys:
+            unmatched_sources.append(src)
+
+    return mapping, used_targets, unmatched_sources
+
+
 def build_cross_layout_node_map(
     source_nodes: Iterable[str],
     target_nodes: Iterable[str],
@@ -961,31 +1011,9 @@ def build_cross_layout_node_map(
     """
     sources = list(dict.fromkeys(source_nodes))
     targets = list(dict.fromkeys(target_nodes))
-    target_set = set(targets)
-
-    norm_targets: dict[str, list[str]] = defaultdict(list)
-    for tgt in targets:
-        tgt_file, tgt_member = _split_node_id(tgt)
-        norm_key = tgt_file if tgt_member is None else f"{tgt_file}::{tgt_member}"
-        norm_targets[norm_key].append(tgt)
-
-    mapping: dict[str, str] = {}
-    used_targets: set[str] = set()
-    unmatched_sources: list[str] = []
-
-    for src in sources:
-        if src in target_set:
-            mapping[src] = src
-            used_targets.add(src)
-            continue
-        src_file, src_member = _split_node_id(src)
-        norm_key = src_file if src_member is None else f"{src_file}::{src_member}"
-        exact_norm = norm_targets.get(norm_key, [])
-        if len(exact_norm) == 1 and exact_norm[0] not in used_targets:
-            mapping[src] = exact_norm[0]
-            used_targets.add(exact_norm[0])
-            continue
-        unmatched_sources.append(src)
+    mapping, used_targets, unmatched_sources = _resolve_exact_node_matches(
+        sources, targets
+    )
 
     remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
     if unmatched_sources and remaining_targets:
@@ -1198,6 +1226,8 @@ def compute_budget_delta(
     baseline_tests: Iterable[TestCost] | None = None,
     *,
     budget_seconds: float | None = None,
+    current_layout: str | None = None,
+    baseline_layout: str | None = None,
 ) -> BudgetDelta:
     """Compute warn-only per-PR call CPU delta (per-axis-deduplicated) against optional baseline."""
     if budget_seconds is not None and (
@@ -1256,8 +1286,16 @@ def compute_budget_delta(
     ):
         raise ValueError("baseline call CPU totals overflowed to non-finite values")
 
-    curr_layout = infer_nodes_layout(t.node_id for t in curr_measured)
-    base_layout = infer_nodes_layout(t.node_id for t in base_measured)
+    curr_layout = (
+        current_layout
+        if current_layout is not None
+        else infer_nodes_layout(t.node_id for t in curr_measured)
+    )
+    base_layout = (
+        baseline_layout
+        if baseline_layout is not None
+        else infer_nodes_layout(t.node_id for t in base_measured)
+    )
     curr_nodes_by_axis: dict[str | None, list[str]] = {}
     for test in curr_measured:
         curr_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
@@ -1472,10 +1510,11 @@ def _prepare_call_baseline(
     *,
     restricted_to: tuple[str, ...] | None,
     phase: str,
-) -> list[TestCost] | None:
+    current_layout: str | None = None,
+) -> tuple[list[TestCost] | None, str | None]:
     """Materialise, validate, filter, and phase-prepare optional baseline tests."""
     if baseline_tests is None:
-        return None
+        return None, None
     raw_baseline = list(baseline_tests)
     if not raw_baseline:
         raise ValueError("baseline_tests is empty")
@@ -1489,15 +1528,24 @@ def _prepare_call_baseline(
                 f"baseline_tests entry {item.node_id!r} has invalid outcome "
                 f"{_safe_repr(item.outcome)}"
             )
+    baseline_layout = infer_nodes_layout(item.node_id for item in raw_baseline)
     if restricted_to is not None:
         base_files = [node_file(item.node_id) for item in raw_baseline]
+        eff_target_layout = (
+            current_layout
+            if current_layout is not None
+            else infer_nodes_layout(restricted_to)
+        )
         matched_files = build_cross_layout_node_map(
-            base_files, restricted_to
+            base_files,
+            restricted_to,
+            source_layout=baseline_layout,
+            target_layout=eff_target_layout,
         )
         raw_baseline = [
             item for item in raw_baseline if node_file(item.node_id) in matched_files
         ]
-    return _for_call_diagnostics(raw_baseline, phase)
+    return _for_call_diagnostics(raw_baseline, phase), baseline_layout
 
 
 def _populate_budget_delta(
@@ -1507,18 +1555,24 @@ def _populate_budget_delta(
     baseline_tests: Iterable[TestCost] | None,
     phase: str,
     safe_budget: float | None,
+    current_layout: str | None = None,
 ) -> None:
     """Materialise, validate, and compute optional PR budget delta inside an advisory boundary."""
     if baseline_tests is None and safe_budget is None:
         return
     try:
-        call_raw_baseline = _prepare_call_baseline(
-            baseline_tests, restricted_to=report.restricted_to, phase=phase
+        call_raw_baseline, baseline_layout = _prepare_call_baseline(
+            baseline_tests,
+            restricted_to=report.restricted_to,
+            phase=phase,
+            current_layout=current_layout,
         )
         report.budget_delta = compute_budget_delta(
             call_raw_tests,
             baseline_tests=call_raw_baseline,
             budget_seconds=safe_budget,
+            current_layout=current_layout,
+            baseline_layout=baseline_layout,
         )
     except Exception as exc:
         report.budget_delta = None
@@ -1586,6 +1640,7 @@ def check_costs(
         advisory_errors=advisory_errors,
     )
     raw_tests = list(tests)
+    current_layout = infer_nodes_layout(test.node_id for test in raw_tests)
     if test_files is not None:
         report.restricted_to = tuple(sorted({_posix_path(path) for path in test_files}))
         raw_tests = restrict_to_files(raw_tests, report.restricted_to)
@@ -1623,6 +1678,7 @@ def check_costs(
         baseline_tests=baseline_tests,
         phase=phase,
         safe_budget=safe_budget,
+        current_layout=current_layout,
     )
     return report
 

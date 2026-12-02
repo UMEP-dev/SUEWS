@@ -230,6 +230,47 @@ def test_cross_layout_node_map_prefers_exact_rejects_ambiguity_and_malformed_ids
         "test/unit/test_dup.py::test_x": "test/unit/test_dup.py::test_x"
     }
 
+    # Normalised aliases never consume the same target twice regardless of source order.
+    for mapper in (
+        test_layout_paths.build_cross_layout_node_map,
+        check_cost_markers.build_cross_layout_node_map,
+    ):
+        alias_first = mapper(
+            ["./test/unit/test_x.py::test_a", "test/unit/test_x.py::test_a"],
+            ["test/unit/test_x.py::test_a"],
+        )
+        literal_first = mapper(
+            ["test/unit/test_x.py::test_a", "./test/unit/test_x.py::test_a"],
+            ["test/unit/test_x.py::test_a"],
+        )
+        expected_literal = {
+            "test/unit/test_x.py::test_a": "test/unit/test_x.py::test_a"
+        }
+        assert alias_first == expected_literal
+        assert literal_first == expected_literal
+
+        # Competing non-literal aliases fail closed (order-independent).
+        assert (
+            mapper(
+                ["./test/unit/test_x.py::test_a", "test\\unit\\test_x.py::test_a"],
+                ["test/unit/test_x.py::test_a"],
+            )
+            == {}
+        )
+        # A redundant alias does not spill into cross-layout fallback when exact exists.
+        assert (
+            mapper(
+                ["./test/unit/test_x.py::test_a", "test/unit/test_x.py::test_a"],
+                ["test/unit/test_x.py::test_a", "test/core/test_x.py::test_a"],
+            )
+            == expected_literal
+        )
+        # A unique non-literal alias resolves cleanly to its canonical target.
+        assert mapper(
+            ["./test/unit/test_x.py::test_a"],
+            ["test/unit/test_x.py::test_a"],
+        ) == {"./test/unit/test_x.py::test_a": "test/unit/test_x.py::test_a"}
+
 
 @pytest.mark.core
 def test_filesystem_resolution_rejects_symlinks_absolute_and_traversal(
@@ -678,6 +719,57 @@ def test_check_cost_markers_cross_layout_budget_delta_and_file_restriction() -> 
     assert report.budget_delta.baseline_cpu_seconds == pytest.approx(1.5)
     assert report.budget_delta.delta_cpu_seconds == pytest.approx(1.5)
 
+    # Filtering a full Wave 3 run to a relocated shared `test/physics/` file preserves
+    # unfiltered current/baseline layout provenance so the legacy `test/core/` baseline matches.
+    phys_baseline = [
+        check_cost_markers.TestCost(
+            node_id="test/core/test_sample_output.py::test_energy_balance",
+            markers=("physics",),
+            cpu_seconds=4.0,
+            wall_seconds=4.2,
+            source="physics-cp312-manylinux-x86_64.json",
+            axis="physics",
+        ),
+        check_cost_markers.TestCost(
+            node_id="test/core/test_units.py::test_scale",
+            markers=("unit",),
+            cpu_seconds=1.5,
+            wall_seconds=1.6,
+            source="unit-cp312-manylinux-x86_64.json",
+            axis="unit",
+        ),
+    ]
+    phys_current = [
+        check_cost_markers.TestCost(
+            node_id="test/physics/test_sample_output.py::test_energy_balance",
+            markers=("physics",),
+            cpu_seconds=4.5,
+            wall_seconds=4.6,
+            source="physics-cp312-manylinux-x86_64.json",
+            axis="physics",
+        ),
+        check_cost_markers.TestCost(
+            node_id="test/unit/test_units.py::test_scale",
+            markers=("unit",),
+            cpu_seconds=1.5,
+            wall_seconds=1.6,
+            source="unit-cp312-manylinux-x86_64.json",
+            axis="unit",
+        ),
+    ]
+    phys_report = check_cost_markers.check_costs(
+        phys_current,
+        test_files=["test/physics/test_sample_output.py"],
+        baseline_tests=phys_baseline,
+        budget_warn_seconds=10.0,
+    )
+    assert phys_report.ok
+    assert phys_report.budget_delta is not None
+    assert phys_report.budget_delta.added_test_count == 0
+    assert phys_report.budget_delta.added_tests_cpu_seconds == pytest.approx(0.0)
+    assert phys_report.budget_delta.baseline_cpu_seconds == pytest.approx(4.0)
+    assert phys_report.budget_delta.delta_cpu_seconds == pytest.approx(0.5)
+
 
 # ---------------------------------------------------------------------------
 # scripts/lint/check_test_duration.py
@@ -741,6 +833,58 @@ def test_check_test_duration_scales_wave3_artefacts_against_legacy_baseline() ->
     assert lane_result.scaled_total_seconds == pytest.approx(12.0)
     assert len(lane_result.top_changed_tests) == 1
     assert lane_result.top_changed_tests[0].baseline_cpu_seconds == pytest.approx(2.0)
+
+    # Public check_durations infers cross-lane provenance so relocated shared
+    # `test/physics/` tests match legacy `test/core/` references automatically.
+    phys_refs = {f"test/core/test_phys_{i}.py::test_case": 2.0 for i in range(6)}
+    multi_baseline = check_test_duration.DurationBaseline(
+        schema_version=check_test_duration.MULTI_AXIS_BASELINE_SCHEMA_VERSION,
+        phase="call",
+        min_reference_seconds=1.0,
+        max_references_per_lane=200,
+        generated_from_runs=("run1",),
+        lanes={
+            "unit": baseline.lanes["unit"],
+            "physics": check_test_duration.LaneBaseline(
+                lane="physics",
+                total_cpu_seconds=12.0,
+                measured_test_count=6,
+                reference_tests=phys_refs,
+            ),
+        },
+    )
+    phys_artefact = check_test_duration.ArtefactTests(
+        source="physics-cp312-manylinux-x86_64.json",
+        lane="physics",
+        tests=tuple(
+            check_cost_markers.TestCost(
+                node_id=f"test/physics/test_phys_{i}.py::test_case",
+                markers=("physics",),
+                cpu_seconds=4.0,
+                wall_seconds=4.2,
+                source="physics-cp312-manylinux-x86_64.json",
+                axis="physics",
+            )
+            for i in range(6)
+        ),
+        exit_code=0,
+        collected_count=6,
+        recorded_outcome_count=6,
+    )
+    duration_report = check_test_duration.check_durations(
+        [artefact, phys_artefact],
+        multi_baseline,
+        changed_test_files=["test/physics/test_phys_0.py"],
+        max_regression=0.10,
+        min_reference_matches=5,
+        min_coverage_ratio=0.90,
+    )
+    phys_lane = duration_report.lanes["physics"]
+    assert duration_report.ok
+    assert duration_report.status == "ok"
+    assert phys_lane.status == "ok"
+    assert phys_lane.scaled_total_seconds == pytest.approx(12.0)
+    assert phys_lane.top_changed_tests[0].baseline_cpu_seconds == pytest.approx(2.0)
 
 
 # ---------------------------------------------------------------------------
@@ -947,13 +1091,34 @@ def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
 def test_run_optional_extras_tests_resolves_legacy_and_wave3_targets(
     tmp_path: Path,
 ) -> None:
-    """Optional-extras runner resolves legacy targets today and Wave 3 targets after move."""
+    """Optional-extras runner resolves legacy and Wave 3 targets without layout lock-in."""
+    # Live repository targets resolve uniquely to existing files in either layout.
+    for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
+        resolved = run_optional_extras_tests.resolve_suite_targets(suite, REPO_ROOT)
+        assert len(resolved) == len(suite.targets)
+        for orig, res in zip(suite.targets, resolved, strict=True):
+            orig_file, orig_member = test_layout_paths.split_node_id(orig)
+            res_file, res_member = test_layout_paths.split_node_id(res)
+            assert Path(res_file).name == Path(orig_file).name
+            assert res_member == orig_member
+            assert (REPO_ROOT / res_file).is_file()
+
+    # Synthetic legacy tree resolves verbatim to legacy suite targets.
+    legacy_root = tmp_path / "legacy"
+    for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
+        for target in suite.targets:
+            rel_file, _ = test_layout_paths.split_node_id(target)
+            path = legacy_root / rel_file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# legacy\n", encoding="utf-8")
     for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
         assert (
-            run_optional_extras_tests.resolve_suite_targets(suite, REPO_ROOT)
+            run_optional_extras_tests.resolve_suite_targets(suite, legacy_root)
             == suite.targets
         )
 
+    # Synthetic Wave 3 tree resolves legacy suite entries to moved Wave 3 locations.
+    w3_root = tmp_path / "wave3"
     w3_files = (
         "test/unit/test_units.py",
         "test/unit/test_unit_metadata.py",
@@ -962,34 +1127,34 @@ def test_run_optional_extras_tests_resolves_legacy_and_wave3_targets(
         "test/unit/test_release_compat.py",
     )
     for rel in w3_files:
-        path = tmp_path / rel
+        path = w3_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# synthetic\n", encoding="utf-8")
 
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["cf_units"], tmp_path
+        run_optional_extras_tests.SUITE_BY_NAME["cf_units"], w3_root
     ) == (
         "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
         "test/unit/test_units.py::test_compound_units_agree_with_udunits",
         "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
     )
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["pvlib"], tmp_path
+        run_optional_extras_tests.SUITE_BY_NAME["pvlib"], w3_root
     ) == ("test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",)
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["standalone_spartacus"], tmp_path
+        run_optional_extras_tests.SUITE_BY_NAME["standalone_spartacus"], w3_root
     ) == ("test/physics/test_standalone_spartacus_errors.py",)
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["release_compat"], tmp_path
+        run_optional_extras_tests.SUITE_BY_NAME["release_compat"], w3_root
     ) == ("test/unit/test_release_compat.py",)
 
     # Ambiguous cross-layout copies fail closed.
-    dup = tmp_path / "test/tooling/test_units.py"
+    dup = w3_root / "test/tooling/test_units.py"
     dup.parent.mkdir(parents=True, exist_ok=True)
     dup.write_text("# duplicate\n", encoding="utf-8")
     with pytest.raises(RuntimeError, match="Ambiguous dual-layout target"):
         run_optional_extras_tests.resolve_target(
-            "test/core/test_units.py::test_x", tmp_path
+            "test/core/test_units.py::test_x", w3_root
         )
 
 
@@ -1003,8 +1168,17 @@ def test_tolerance_spread_resolves_sample_test_dir_across_layouts(
     tmp_path: Path,
 ) -> None:
     """tolerance_spread locates test_sample_output.py safely across core and physics."""
-    assert tolerance_spread._resolve_sample_test_dir(REPO_ROOT / "test") == (
-        REPO_ROOT / "test" / "core"
+    live_dir = tolerance_spread._resolve_sample_test_dir(REPO_ROOT / "test")
+    assert live_dir in {REPO_ROOT / "test" / "core", REPO_ROOT / "test" / "physics"}
+    assert (live_dir / "test_sample_output.py").is_file()
+
+    legacy_test = tmp_path / "legacy" / "test"
+    (legacy_test / "core").mkdir(parents=True)
+    (legacy_test / "core" / "test_sample_output.py").write_text(
+        "# sample\n", encoding="utf-8"
+    )
+    assert tolerance_spread._resolve_sample_test_dir(legacy_test) == (
+        legacy_test / "core"
     )
 
     w3_test = tmp_path / "w3" / "test"

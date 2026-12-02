@@ -477,6 +477,61 @@ def _pair_cross_layout_remaining(
     }
 
 
+def _norm_node_key(node_id: str) -> str:
+    """Return canonical normalised node key ``<posix_file>[::<member>]``."""
+    file_part, member_part = split_node_id(node_id)
+    return file_part if member_part is None else f"{file_part}::{member_part}"
+
+
+def _resolve_exact_node_matches(
+    sources: Sequence[str],
+    targets: Sequence[str],
+) -> tuple[dict[str, str], set[str], list[str]]:
+    """Resolve literal exact matches first, then unique normalised aliases.
+
+    Both passes are strictly 1-to-1 and order-independent. Sources whose
+    normalised key already exists in ``targets`` are never passed forward to
+    cross-layout fallback.
+    """
+    target_set = set(targets)
+    all_target_norm_keys = {_norm_node_key(tgt) for tgt in targets}
+    mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+
+    after_literal: list[str] = []
+    for src in sources:
+        if src in target_set:
+            mapping[src] = src
+            used_targets.add(src)
+        else:
+            after_literal.append(src)
+
+    norm_targets: dict[str, list[str]] = defaultdict(list)
+    for tgt in targets:
+        if tgt not in used_targets:
+            norm_targets[_norm_node_key(tgt)].append(tgt)
+
+    norm_sources: dict[str, list[str]] = defaultdict(list)
+    for src in after_literal:
+        norm_sources[_norm_node_key(src)].append(src)
+
+    unmatched_sources: list[str] = []
+    for src in after_literal:
+        norm_key = _norm_node_key(src)
+        exact_norm = norm_targets.get(norm_key, [])
+        if (
+            len(norm_sources[norm_key]) == 1
+            and len(exact_norm) == 1
+            and exact_norm[0] not in used_targets
+        ):
+            mapping[src] = exact_norm[0]
+            used_targets.add(exact_norm[0])
+        elif norm_key not in all_target_norm_keys:
+            unmatched_sources.append(src)
+
+    return mapping, used_targets, unmatched_sources
+
+
 def build_cross_layout_node_map(
     source_nodes: Iterable[str],
     target_nodes: Iterable[str],
@@ -486,8 +541,10 @@ def build_cross_layout_node_map(
 ) -> dict[str, str]:
     """Map ``source_nodes`` onto ``target_nodes`` with exact-first cross-layout fallback.
 
-    Step 1 consumes all exact string matches (normalised POSIX paths).
-    Step 2 pairs remaining unmatched source and target entries only when they
+    Pass 1 reserves all literal exact matches.
+    Pass 2 pairs unique normalised aliases against remaining unused targets
+    (strictly 1-to-1 and order-independent).
+    Pass 3 pairs remaining unmatched source and target entries only when they
     carry valid member suffixes, share the same ``(basename, member_suffix)``,
     satisfy :func:`is_cross_layout_pair`, and form a strict 1-to-1 match.
 
@@ -511,31 +568,9 @@ def build_cross_layout_node_map(
     """
     sources = list(dict.fromkeys(source_nodes))
     targets = list(dict.fromkeys(target_nodes))
-    target_set = set(targets)
-
-    norm_targets: dict[str, list[str]] = defaultdict(list)
-    for tgt in targets:
-        tgt_file, tgt_member = split_node_id(tgt)
-        norm_key = tgt_file if tgt_member is None else f"{tgt_file}::{tgt_member}"
-        norm_targets[norm_key].append(tgt)
-
-    mapping: dict[str, str] = {}
-    used_targets: set[str] = set()
-    unmatched_sources: list[str] = []
-
-    for src in sources:
-        if src in target_set:
-            mapping[src] = src
-            used_targets.add(src)
-            continue
-        src_file, src_member = split_node_id(src)
-        norm_key = src_file if src_member is None else f"{src_file}::{src_member}"
-        exact_norm = norm_targets.get(norm_key, [])
-        if len(exact_norm) == 1 and exact_norm[0] not in used_targets:
-            mapping[src] = exact_norm[0]
-            used_targets.add(exact_norm[0])
-            continue
-        unmatched_sources.append(src)
+    mapping, used_targets, unmatched_sources = _resolve_exact_node_matches(
+        sources, targets
+    )
 
     remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
     if unmatched_sources and remaining_targets:

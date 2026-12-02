@@ -1498,16 +1498,6 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     assert check_step["env"]["TESTS_FILES"] == (
         "${{ needs.detect-changes.outputs.tests-files || '[]' }}"
     )
-    # The ready PR tier reaches the guard through env, so physics-core runs
-    # evaluate with --tier physics-core (physics skipped as tier_subset).
-    assert check_step["env"]["TEST_TIER"] == (
-        "${{ needs.determine_matrix.outputs.test_tier }}"
-    )
-    assert 'args=(--tier "$TEST_TIER")' in check_step["run"]
-    assert '"${args[@]}"' in check_step["run"]
-    # The pre-Schema-2 baseline fallback is gone: master carries Schema 2.
-    assert "BASELINE_SCHEMA" not in check_step["run"]
-    assert "GATE_AXIS_SCHEMA" not in check_step["env"]
     comment_step = next(
         s
         for s in job["steps"]
@@ -1524,6 +1514,30 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     )
     assert "scripts/lint/**" in filters["ci"]
     assert "**/*.py" in filters["encoding_audit"]
+
+
+def test_duration_guard_step_passes_the_pr_tier_to_the_script() -> None:
+    """The ready PR tier reaches --tier through env, never through ${{ }} in run."""
+    workflow = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    check_step = next(
+        s
+        for s in workflow["jobs"]["test_duration_guard"]["steps"]
+        if s.get("name") == "Check runner-normalised test durations against baseline"
+    )
+    # physics-core runs evaluate with --tier physics-core (physics skipped as
+    # tier_subset rather than reported unavailable for low coverage).
+    assert check_step["env"]["TEST_TIER"] == (
+        "${{ needs.determine_matrix.outputs.test_tier }}"
+    )
+    assert 'args=(--tier "$TEST_TIER")' in check_step["run"]
+    assert '"${args[@]}"' in check_step["run"]
+    # The pre-Schema-2 baseline fallback is gone: master carries Schema 2.
+    assert "BASELINE_SCHEMA" not in check_step["run"]
+    assert "GATE_AXIS_SCHEMA" not in check_step["env"]
 
 
 def _write_multi_axis_run(

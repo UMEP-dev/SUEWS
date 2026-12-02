@@ -2273,8 +2273,8 @@ class TestDfStateEngineYamlParityRatchet:
         ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": 5}
         ehc_facet_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
         ehc_vl = ehc_facet_dict["sites"][0]["properties"]["vertical_layers"]
-        ehc_vl["veg_scale"] = {"value": [0.1, 0.1, 0.0]}
-        ehc_vl["veg_frac"] = {"value": [0.1, 0.1, 0.0]}
+        ehc_vl["veg_scale"] = {"value": [0.1, 0.0, 0.0]}
+        ehc_vl["veg_frac"] = {"value": [0.1, 0.0, 0.0]}
         ehc_facet_df = SUEWSConfig.from_dict(ehc_facet_dict).to_df_state()
         for facet_col, attr_list in (
             ("soilstorecap_roof", "roofs"),

@@ -41,14 +41,14 @@ The parameters and their setting instructions are provided through the links bel
 Geometry-related options
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 .. hlist::
-  + :option:`nlayers`
+  + :option:`nlayer`
   + :option:`n_vegetation_region_urban`
   + :option:`height`
   + :option:`building_frac`
   + :option:`building_scale`
   + :option:`veg_frac`
   + :option:`veg_scale`
-  + :option:`veg_contact_fraction`
+  + :option:`veg_contact_fraction_const`
   + :option:`wall_specular_frac`
 
 Shortwave-related options
@@ -62,8 +62,8 @@ Shortwave-related options
   + :option:`air_ssa_sw`
   + :option:`veg_ssa_sw`
   + :option:`ground_albedo_dir_mult_fact`
-  + :option:`roof_albedo`
-  + :option:`wall_albedo`
+  + :option:`alb_roof`
+  + :option:`alb_wall`
 
 Longwave-related options
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -73,9 +73,9 @@ Longwave-related options
   + :option:`air_ext_lw`
   + :option:`air_ssa_lw`
   + :option:`veg_ssa_lw`
-  + :option:`veg_fsd`
-  + :option:`roof_emissivity`
-  + :option:`wall_emissivity`
+  + :option:`veg_fsd_const`
+  + :option:`emis_roof`
+  + :option:`emis_wall`
   + :option:`roof_albedo_dir_mult_fact`
 
 

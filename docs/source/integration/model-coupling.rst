@@ -5,12 +5,11 @@
 Model Coupling and External Interaction
 ========================================
 
-SUEWS can be coupled with external models through SuPy's low-level API functions, enabling two-way data exchange at each timestep.
+SUEWS can be coupled with external models through SuPy's :class:`~supy.SUEWSSimulation` interface. Forcing assembled or modified in Python is passed in with :meth:`~supy.SUEWSSimulation.update_forcing`, the run is executed with :meth:`~supy.SUEWSSimulation.run`, and the outputs are returned as a :class:`~supy.SUEWSOutput` object that an external model can read. For exchange during a simulation, the run can be advanced period by period: each run's typed checkpoint (``output.checkpoint``) seeds the next one through :meth:`~supy.SUEWSSimulation.from_checkpoint`, with forcing for the next period updated in between. Underneath, SuPy runs the SUEWS kernel through its compiled Rust bridge, which processes a block of forcing timesteps per call; the bridge is internal to SuPy and is not a documented coupling interface.
 
 **Key Integration Capabilities:**
 
-- **Timestep-level coupling**: Exchange forcing data and model outputs at each simulation timestep
-- **Low-level API access**: Direct access to SUEWS computation kernel through ``suews_cal_tstep``
+- **Period-by-period coupling**: Exchange forcing data and model outputs between consecutive runs chained through typed checkpoints
 - **External model integration**: Couple with building energy models, traffic emissions, atmospheric models
 - **Custom forcing**: Inject external data sources into SUEWS simulations
 
@@ -23,10 +22,6 @@ Coupling Examples
   :maxdepth: 1
 
   Coupling with WRF <wrf-suews>
-
-.. note::
-
-   **API Status**: The external model coupling examples currently require API updates due to recent changes in SuPy's internal interface. The integration patterns and concepts remain valid, but code updates are needed for compatibility with current SuPy versions.
 
 Additional Integration Examples
 -------------------------------

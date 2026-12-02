@@ -9,17 +9,16 @@ Since :ref:`v2018a <new_2018a>`, SUEWS is benchmarked against observations for a
 A site based benchmark report generation system is introduced in :ref:`v2018c <new_2018c>` to produce detailed reports for testing sites; the number of sites is expanding and more cases will be added as they are benchmarked.
 
 
-Each report includes the following parts:
+The current benchmark is a multi-release regression check. For each benchmarked site, every SUEWS release is run on the same site configuration, meteorological forcing and observations over a fixed evaluation period; only the model version changes, so any difference is attributable to the model. Each release is scored by the mean absolute error (MAE) and mean bias error (MBE) of the modelled energy-balance fluxes (:math:`K_{\uparrow}`, :math:`L_{\uparrow}`, |Qstar|, :math:`Q_H` and :math:`Q_E`) and of the near-surface air temperature, interpolated from the roughness-sublayer (RSL) profile to the tower measurement heights. Re-running a release reproduces a byte-identical statistics fingerprint, and each release is compared with the previous one to flag regressions.
 
-1. **Overall performance**:
+Each site report includes the following parts:
 
-  #. Performance Score: Large scores indicate better performance. The scores are calculated according to weighted averages of statistics for selected benchmark variables.
-  #. Detailed Statistics: Grids are coloured based relative performance between different versions: a **greener** grid indicates better performance in the chosen variable using the specific release whereas a **redder** one shows poorer performance; and those with **gray** backgrounds indicate the same performance across different releases.
+1. **Error across releases**: the full-period MAE of each energy-balance flux for every benchmarked release, side by side, so that a regression shows up as a change along a row.
 
-2. **Cross-comparison in model variables between releases**:
+2. **Release-pair comparison**: any two releases can be compared metric by metric; a change is highlighted as an improvement or a regression only when it exceeds the regression tolerance.
 
-  #. Detailed statistics tables: statistics for each variable.
-  #. Pair plots: comparison in simulation results between different version-pairs.
-  #. Time series plots: comparison in simulated monthly climatologies of diurnal cycles of each variable between different version-pairs.
+3. **Single-release detail**: for a chosen release, the energy-balance MAE and MBE for the full period, the MAE broken down by season, and the RSL air-temperature MAE and MBE at each tower height.
+
+How model results move across releases, and how that drift is tabulated, is described in :ref:`benchmark_drift`.
 
 The latest benchmark reports are available at `the SUEWS benchmark site <https://suews.io/benchmark/>`_.

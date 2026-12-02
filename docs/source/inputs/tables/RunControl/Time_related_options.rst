@@ -30,18 +30,18 @@ Time related options
 		1800 s for 30 min or 3600 s for 60 min are recommended.
 
 		.. note::
-			If `ResolutionFilesIn` is not provided, SUEWS assumes `ResolutionFilesIn` = Tstep.
+			If `ResolutionFilesIn` is not provided, the legacy table loader defaults it to 0, not to `Tstep`. The value (converted to minutes) is part of the forcing file name the loader looks for, so set it explicitly to match the forcing files.
 
 
 .. option:: ResolutionFilesInESTM
 
 	:Requirement:
-		Optional
+		Not used (ESTM is not available)
 
 	:Description:
-		Specifies the resolution of the ESTM input files [s] which SUEWS will disaggregate to the model time step.
+		Formerly specified the resolution of the ESTM input files [s]. ESTM (`StorageHeatMethod` = 4) is not available in the current version and no current SUEWS code reads this option.
 	:Configuration:
-		The same as for `ResolutionFilesIn`.
+		Not used.
 
 
 .. option:: ResolutionFilesOut

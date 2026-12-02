@@ -16,6 +16,9 @@ Recent meteorology
 	:Configuration:
 		Important to use correct value if starting in summer season If starting when external water use is not occurring it will be reset with the first rain so can just be set to 0. If unknown, SUEWS sets to zero by default. Used to model irrigation.
 
+		.. note::
+			The legacy table loader does not currently carry this value into model state: it initialises every entry of the internal ``hdd_id`` array (one entry of which holds days since rain) to zero.
+
 
 .. option:: Temp_C0
 
@@ -24,4 +27,7 @@ Recent meteorology
 	:Description:
 		Initial air temperature [degC]
 	:Configuration:
-		If unknown, SUEWS uses the mean temperature for the first day of the run.
+		If omitted, the legacy table loader uses a fixed default of 10 degC; it does not derive a value from the forcing data.
+
+		.. note::
+			The legacy table loader does not currently carry this value into model state: it initialises every entry of the internal ``hdd_id`` array (one entry of which holds this temperature) to zero.

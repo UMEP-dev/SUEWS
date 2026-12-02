@@ -6,7 +6,7 @@ SUEWS-SPARTACUS input options
 
 
 
-.. option:: nlayers
+.. option:: nlayer
 
   :Requirement:
     `MD`
@@ -18,7 +18,7 @@ SUEWS-SPARTACUS input options
     Number of vertical layers in the canopy
 
   :Configuration:
-    For maximum values, see the used soil code in `SUEWS_Soil.txt`
+    Set in the ``&dim`` group of the ``GridLayout`` namelist (not in ``SUEWS_SPARTACUS.nml``). At most 15 layers are supported by SPARTACUS; the value is unrelated to the soil settings.
 
 
 .. option:: use_sw_direct_albedo
@@ -171,7 +171,7 @@ SUEWS-SPARTACUS input options
 
 
 
-.. option:: veg_fsd
+.. option:: veg_fsd_const
 
   :Requirement:
     `MD`
@@ -184,7 +184,7 @@ SUEWS-SPARTACUS input options
     - Robin has used 0.75 in SS for the RAMI-V radiation-vegetation inter-comparison, but should be updated based on the findings.
 
 
-.. option:: veg_contact_fraction
+.. option:: veg_contact_fraction_const
 
   :Requirement:
     `MD`
@@ -217,7 +217,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers` +1)
+    Float array (dim: `nlayer` +1)
   :Description:
     Height of the layer interfaces [m]
 
@@ -229,7 +229,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Building plan area density
   :Configuration:
@@ -240,7 +240,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Tree plan area density
   :Configuration:
@@ -251,7 +251,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Building horizontal scale [m]
   :Configuration:
@@ -263,56 +263,56 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Vegetation horizontal scale [m]
   :Configuration:
     Vegetation scale. Values can be estimated from inspecting vegetation using Google street view. It is used along with veg_fraction to calculate the average vegetation perimeter length following Eq. 2 of :cite:t:`Hogan2018Jan`.
 
 
-.. option:: roof_albedo
+.. option:: alb_roof
 
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Roof albedo
   :Configuration:
     If values are not known then sensible values can be found in `SUEWS_NonVeg.txt`.
 
 
-.. option:: wall_albedo
+.. option:: alb_wall
 
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
-    Roof albedo
+    Wall albedo
   :Configuration:
     If values are not known then sensible values can be found in `SUEWS_NonVeg.txt`.
 
 
 
-.. option:: roof_emissivity
+.. option:: emis_roof
 
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Roof emissivity
   :Configuration:
     If values are not known then sensible values can be found in `SUEWS_NonVeg.txt`.
 
 
-.. option:: wall_emissivity
+.. option:: emis_wall
 
   :Requirement:
     `MU`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Wall emissivity
   :Configuration:
@@ -325,7 +325,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MD`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Ratio of the direct and diffuse albedo of the roof
   :Configuration:
@@ -338,7 +338,7 @@ SUEWS-SPARTACUS input options
   :Requirement:
     `MD`
   :Type:
-    Float array (dim: `nlayers`)
+    Float array (dim: `nlayer`)
   :Description:
     Fraction of wall reflection that is specular
   :Configuration:

@@ -654,6 +654,13 @@ def init_df_state(grid_id: int) -> pd.DataFrame:
     return df_state
 
 
+def unwrap_df_state_cell(value: Any) -> Any:
+    """Unwrap a single-element ``pandas.Series`` returned from a non-unique MultiIndex."""
+    if isinstance(value, pd.Series) and len(value) == 1:
+        return value.iloc[0]
+    return value
+
+
 # Scheme-gating validation contexts propagated from SUEWSConfig during nested
 # construction and df_state reconstruction:
 # - None: standalone model construction (no parent model.physics; stay strict).

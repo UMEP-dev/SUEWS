@@ -6,11 +6,18 @@ MCP tool consumes. Shape: ``{status, data, errors, warnings, meta}``.
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 
 import pytest
 
-from supy.cmd.json_envelope import EXIT_OK, EXIT_USER_ERROR, Envelope
+from supy.cmd.json_envelope import (
+    EXIT_OK,
+    EXIT_USER_ERROR,
+    Envelope,
+    silent_supy_logger,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -228,3 +235,37 @@ class TestExitCodes:
         # Exit codes per the plan: 0 ok, 1 user error, 2 schema/migration, 3 run, 4 env
         assert EXIT_OK == 0
         assert EXIT_USER_ERROR == 1
+
+
+def test_silent_supy_logger_suppresses_console_and_preserves_file_handler(
+    tmp_path,
+) -> None:
+    """``silent_supy_logger`` silences console stream handlers while keeping file logging."""
+    logger = logging.getLogger("SuPy")
+    buf = io.StringIO()
+    console_handler = logging.StreamHandler(buf)
+    log_file = tmp_path / "supy_test.log"
+    file_handler = logging.FileHandler(log_file, encoding="utf-8")
+    orig_handlers = list(logger.handlers)
+    orig_level = logger.level
+    try:
+        logger.handlers = [console_handler, file_handler]
+        logger.setLevel(logging.INFO)
+
+        with silent_supy_logger():
+            # Simulate a mid-block level reset (e.g. logger.setLevel(INFO)).
+            logger.setLevel(logging.INFO)
+            logger.info("info line should not appear on stdout")
+            logger.warning("warning line should not appear on stdout")
+            logger.error("error line should not appear on stdout")
+
+        assert not buf.getvalue()
+        assert console_handler.level == logging.NOTSET
+        file_handler.flush()
+        file_text = log_file.read_text(encoding="utf-8")
+        assert "info line should not appear on stdout" in file_text
+        assert "error line should not appear on stdout" in file_text
+    finally:
+        file_handler.close()
+        logger.handlers = orig_handlers
+        logger.setLevel(orig_level)

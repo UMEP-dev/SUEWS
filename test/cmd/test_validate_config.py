@@ -21,17 +21,21 @@ import copy
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import as_file, files
+import importlib.util
 from inspect import signature
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
+import sys
 from typing import Any, Callable, Dict, Iterator
 
 from click.testing import CliRunner
-from conftest import resolve_suews_cli_command
+from conftest import is_source_lane_only, resolve_suews_cli_command
 import pytest
 import yaml
 
@@ -853,6 +857,54 @@ def _run_installed_validate_subprocess(route, args, cwd):
     )
 
 
+def _expected_forcing_on_verdict() -> str:
+    """Return the documented ``--forcing on`` verdict for this environment.
+
+    ``evaluate_runtime_readiness_for_config`` promotes ``config_runnable`` to
+    ``run_ready`` only when the compiled Rust backend is present; in a
+    wheel-free source checkout (``SUEWS_SOURCE_LANE_ONLY=1`` or no compiled
+    ``suews_bridge`` extension), ``backend_readiness`` is non-blockingly
+    skipped and the verdict honestly stays ``config_runnable``.
+    """
+    if is_source_lane_only():
+        return "config_runnable"
+    # Require a concrete module loader/origin so the Rust crate source directory
+    # ``src/suews_bridge/`` (a PEP 420 namespace package when PYTHONPATH=src)
+    # is not mistaken for a compiled extension.
+    has_bridge = any(
+        (spec := importlib.util.find_spec(name)) is not None
+        and spec.loader is not None
+        and spec.origin is not None
+        for name in ("supy.suews_bridge", "suews_bridge")
+    )
+    return "run_ready" if has_bridge else "config_runnable"
+
+
+def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
+    """Assert fresh-process ``--dry-run --forcing on --format json`` stays pure JSON."""
+    expected_valid_verdict = _expected_forcing_on_verdict()
+    for name, drop_forcing, expected_rc, expected_status, expected_verdict in (
+        ("forcing_json_case", False, 0, "success", expected_valid_verdict),
+        ("missing_forcing_json_case", True, 1, "error", "cannot_run"),
+    ):
+        case_dir = tmp_path / name
+        case_dir.mkdir()
+        cfg_path = _copy_sample_data(case_dir)
+        if drop_forcing:
+            (case_dir / "Kc_2012_data_60.txt").unlink()
+        res = _run_installed_validate_subprocess(
+            route,
+            ["--dry-run", "--forcing", "on", "--format", "json", str(cfg_path)],
+            case_dir,
+        )
+        assert res.returncode == expected_rc, res.stdout + res.stderr
+        assert res.stdout.lstrip().startswith("{"), res.stdout[:200]
+        env = json.loads(res.stdout)
+        assert env["status"] == expected_status
+        assert env["data"]["is_valid"] is (expected_rc == 0)
+        assert env["data"]["verdict"] == expected_verdict
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize(
     ("route", "case", "out_format"),
@@ -893,6 +945,7 @@ def test_installed_validate_cli_subprocess_smoke(
         assert envelope["status"] == "success"
         assert envelope["data"]["is_valid"] is True
         assert envelope["errors"] == []
+        _assert_dry_run_forcing_json_subprocess(route, tmp_path)
     else:
         assert "DEPRECATED: 'suews-validate'" in result.stderr
         rendered = re.sub(r"\s+", " ", result.stdout.replace("|", " "))
@@ -2563,3 +2616,110 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     assert "rule exploded" in crashed[0]["message"]
     # The registered rules still ran alongside the faulty one.
     assert any(issue["code"].startswith("LAND_COVER.") for issue in phase_b["issues"])
+
+
+def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
+    tmp_path: Path,
+) -> None:
+    """In-process ``suews validate --dry-run --forcing on --format json`` keeps stdout pure JSON."""
+    from supy.cmd.suews_cli import (  # ruff: ignore[import-outside-top-level]
+        cli as suews_cli,
+    )
+
+    class _DynamicStdoutHandler(logging.StreamHandler):
+        """StreamHandler writing to current ``sys.stdout`` so CliRunner captures leaks."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            sys.stdout.write(self.format(record) + "\n")
+
+    runner = _make_cli_runner()
+    logger = logging.getLogger("SuPy")
+    probe_handler = _DynamicStdoutHandler()
+    orig_handlers = list(logger.handlers)
+    prev_level = logger.level
+    try:
+        logger.handlers = [probe_handler]
+        logger.setLevel(logging.INFO)
+
+        valid_dir = tmp_path / "valid_case"
+        valid_dir.mkdir()
+        valid_path = _copy_sample_data(valid_dir)
+        valid_res = runner.invoke(
+            suews_cli,
+            [
+                "validate",
+                "--dry-run",
+                "--forcing",
+                "on",
+                "--format",
+                "json",
+                str(valid_path),
+            ],
+        )
+        assert valid_res.exit_code == 0, valid_res.stdout + valid_res.stderr
+        assert valid_res.stdout.lstrip().startswith("{"), valid_res.stdout[:200]
+        valid_env = json.loads(valid_res.stdout)
+        assert valid_env["status"] == "success"
+        assert valid_env["data"]["is_valid"] is True
+        assert valid_env["data"]["verdict"] == _expected_forcing_on_verdict()
+
+        missing_dir = tmp_path / "missing_forcing_case"
+        missing_dir.mkdir()
+        missing_path = _copy_sample_data(missing_dir)
+        (missing_dir / "Kc_2012_data_60.txt").unlink()
+        missing_res = runner.invoke(
+            suews_cli,
+            [
+                "validate",
+                "--dry-run",
+                "--forcing",
+                "on",
+                "--format",
+                "json",
+                str(missing_path),
+            ],
+        )
+        assert missing_res.exit_code == 1, missing_res.stdout + missing_res.stderr
+        assert missing_res.stdout.lstrip().startswith("{"), missing_res.stdout[:200]
+        missing_env = json.loads(missing_res.stdout)
+        assert missing_env["status"] == "error"
+        assert missing_env["data"]["is_valid"] is False
+        assert missing_env["data"]["verdict"] == "cannot_run"
+    finally:
+        logger.handlers = orig_handlers
+        logger.setLevel(prev_level)
+
+
+def test_schema_info_recommended_dry_run_command_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CI/CD dry-run command printed by ``suews schema info`` runs cleanly verbatim."""
+    from supy.cmd.suews_cli import (  # ruff: ignore[import-outside-top-level]
+        cli as suews_cli,
+    )
+
+    runner = _make_cli_runner()
+    info_res = runner.invoke(suews_cli, ["schema", "info"])
+    assert info_res.exit_code == 0, info_res.output
+
+    match = re.search(r"Use with CI/CD:\s*(suews\s+.+)", info_res.stdout)
+    assert match is not None, info_res.stdout
+    recommended_cmd = match.group(1).strip()
+    assert "*.yml" not in recommended_cmd, recommended_cmd
+
+    tokens = shlex.split(recommended_cmd)
+    assert tokens[0] == "suews"
+
+    # Populate tmp_path with config.yml alongside sample_config.yml, then run
+    # the exact recommended subcommand tokens verbatim.
+    sample_path = _copy_sample_data(tmp_path)
+    config_path = tmp_path / "config.yml"
+    config_path.write_text(sample_path.read_text(encoding="utf-8"), encoding="utf-8")
+
+    monkeypatch.chdir(tmp_path)
+    run_res = runner.invoke(suews_cli, tokens[1:])
+
+    assert run_res.exit_code == 0, run_res.stdout + run_res.stderr
+    envelope = json.loads(run_res.stdout)
+    assert envelope["status"] == "success"
+    assert envelope["data"]["is_valid"] is True

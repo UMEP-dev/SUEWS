@@ -842,6 +842,11 @@ def _when_spartacus_active(view: TypedConfigView) -> bool:
     return view.physics.is_spartacus_enabled
 
 
+def _when_never(_view: TypedConfigView) -> bool:
+    """Predicate: reserved catalogue rule with no active implementation yet."""
+    return False
+
+
 # Canonical catalogue metadata for non-Phase-B rules and scientific fix rules
 # (#2348 Roadmap h / #600 carryover, strictly excluding #1973).
 STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
@@ -877,6 +882,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="invariant",
         fix="none",
         reads=("model", "sites"),
+        writes=("model", "sites"),
         when_description="always",
         level="config_runnable",
     ),
@@ -1098,7 +1104,7 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         blocking_class="advisory",
         fix="unique",
         physics=True,
-        destructive=False,
+        destructive=True,
         reads=("model.control.start_time", "sites.*.properties.lat", "sites.*.properties.land_cover", "sites.*.initial_states"),
         writes=("sites.*.initial_states",),
         depends_on=("geographic", "land_cover"),
@@ -1143,7 +1149,8 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
         reads=("model.control.start_time", "sites.*.initial_states"),
         writes=("sites.*.initial_states",),
         depends_on=("geographic",),
-        when_description="warm/cold start initial-state alignment",
+        when=_when_never,
+        when_description="never (reserved; no planner implemented yet)",
         level="config_runnable",
     ),
     "dls_timezone_fix": RuleMetadata(

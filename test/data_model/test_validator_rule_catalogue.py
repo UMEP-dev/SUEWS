@@ -34,8 +34,11 @@ from supy.data_model.validation import (
     RuleMetadata,
     ValidationReport,
     build_recheck_dependency_graph,
+    resolve_rule_execution_order,
 )
+from supy.data_model.validation.pipeline.patches import plan_seasonal_patches
 from supy.data_model.validation.pipeline.phase_b_rules import RulesRegistry
+from supy.data_model.validation.rules.typed_view import TypedConfigView
 
 pytestmark = [
     pytest.mark.unit,
@@ -671,20 +674,69 @@ def test_file_based_runtime_rules_forcing_restart_and_backend(
 def test_hot_cold_run_switch_is_declared_but_never_evaluated() -> None:
     """``hot_cold_run_switch`` has catalogue metadata but no planner behind it.
 
-    Recorded as a known gap (reported on the PR): the rule is always
-    ``skipped`` and emits nothing, whatever the initial states. If a planner is
-    wired up, this test fails and the rule moves into ``WITNESSES``.
+    Recorded as a known gap (reported on the PR): the rule's ``when`` predicate
+    returns False so metadata matches its runtime ``skipped`` status, and it
+    emits nothing whatever the initial states. If a planner is wired up, this
+    test fails and the rule moves into ``WITNESSES``.
     """
     meta = RulesRegistry.catalogue()["hot_cold_run_switch"]
     assert meta.fix == "multiple" and "sites.*.initial_states" in meta.writes
+    assert meta.when is not None
+    assert "never" in meta.when_description.lower()
 
     for mutate in (None, _enable_stebbs):
         data = _load_sample_dict()
         if mutate is not None:
             mutate(data)
+        assert meta.applies(TypedConfigView.from_mapping(data)) is False
         report = supy.validate_config(data, mode="dev", science_fixes="suggest")
         assert _rule_issues(report, "hot_cold_run_switch") == []
         assert _evaluation(report, "hot_cold_run_switch")["status"] == "skipped"
+
+
+def test_seasonal_lai_albedo_snowalb_deletion_matches_destructive_metadata() -> None:
+    """``seasonal_lai_albedo`` can delete ``snowalb``, so catalogue and adjustment declare ``destructive=True``."""
+    meta = RulesRegistry.catalogue()["seasonal_lai_albedo"]
+    assert meta.destructive is True
+    assert meta.requires_consent() is True
+
+    data = _load_sample_dict()
+    data["sites"][0]["initial_states"]["snowalb"] = {"value": 0.5}
+    plan = plan_seasonal_patches(data, start_date="2012-07-01", model_year=2012)
+
+    snow_patches = [p for p in plan.patches if p.path.endswith(".snowalb")]
+    assert len(snow_patches) == 1
+    assert snow_patches[0].action == "delete"
+
+    snow_adjustments = [adj for adj in plan.adjustments if adj.parameter == "snowalb"]
+    assert len(snow_adjustments) == 1
+    assert snow_adjustments[0].rule_id == "seasonal_lai_albedo"
+    assert snow_adjustments[0].destructive is True
+    assert snow_adjustments[0].requires_consent is True
+
+
+def test_schema_completeness_metadata_matches_phase_a_renames_and_writes() -> None:
+    """``schema_completeness`` declares ``writes`` for its Phase A key renames and keeps ``fix='none'``."""
+    catalogue = RulesRegistry.catalogue()
+    meta = catalogue["schema_completeness"]
+    assert meta.fix == "none"
+    assert "model" in meta.writes
+    assert "sites" in meta.writes
+    assert len(resolve_rule_execution_order(catalogue)) == len(catalogue)
+
+    data = _load_sample_dict()
+    # Replace canonical physics key with legacy alias that Phase A renames.
+    data["model"]["physics"]["diagmethod"] = data["model"]["physics"].pop(
+        "roughness_sublayer"
+    )
+    report = supy.validate_config(data, mode="dev", science_fixes="off")
+    renamed = [
+        i
+        for i in _rule_issues(report, "schema_completeness")
+        if i.code == "A.RENAMED_PARAM"
+    ]
+    assert renamed, report.issues
+    assert renamed[0].applied_fix is True
 
 
 def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:

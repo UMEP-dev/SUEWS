@@ -311,6 +311,7 @@ until the configuration is converted.
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
+:Writes: ``model``, ``sites``
 :Runs after: none
 
 .. _validation-rule-vertical-layer-dimensions:
@@ -875,7 +876,7 @@ In summer and in the tropics, proposes removing the initial snow albedo
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
-:Removes values: no
+:Removes values: yes
 :Needs consent: yes
 :Applies when: start_date and site latitude available
 :Readiness level: ``config_runnable``
@@ -925,7 +926,7 @@ changes nothing.
 :Changes physics: yes
 :Removes values: no
 :Needs consent: yes
-:Applies when: warm/cold start initial-state alignment
+:Applies when: never (reserved; no planner implemented yet)
 :Readiness level: ``config_runnable``
 :Reads: ``model.control.start_time``, ``sites.*.initial_states``
 :Writes: ``sites.*.initial_states``

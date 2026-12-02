@@ -1408,6 +1408,7 @@ def plan_seasonal_patches(
                     new_value="omitted (model default applies)",
                     reason=f"Removed for {season} season (no snow expected)",
                     physics=True,
+                    destructive=True,
                     rule_id="seasonal_lai_albedo",
                 )
             )

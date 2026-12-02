@@ -1201,7 +1201,11 @@ def cli(
             if forcing_source == click.core.ParameterSource.COMMANDLINE
             else "off"
         )
-        schema = generate_json_schema(version=target_version)
+        with (
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
+            silent_supy_logger() if out_format == "json" else _nullcontext(),
+        ):
+            schema = generate_json_schema(version=target_version)
 
         # Pipeline C: allow multiple files; ABC: single file
         if pipeline == "C":
@@ -1216,7 +1220,10 @@ def cli(
                 path = Path(file_path)
                 file_warnings: List = []
                 with (
-                    silent_supy_logger() if out_format == "json" else _nullcontext()
+                    redirect_stdout(io.StringIO())
+                    if out_format == "json"
+                    else _nullcontext(),
+                    silent_supy_logger() if out_format == "json" else _nullcontext(),
                 ):
                     is_valid, errors = validate_single_file(
                         path,
@@ -1290,7 +1297,10 @@ def cli(
         path = Path(files[0])
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
-        with (silent_supy_logger() if out_format == "json" else _nullcontext()):
+        with (
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
+            silent_supy_logger() if out_format == "json" else _nullcontext(),
+        ):
             is_valid, errors = validate_single_file(
                 path,
                 schema,

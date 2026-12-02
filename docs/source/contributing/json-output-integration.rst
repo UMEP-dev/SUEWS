@@ -96,8 +96,7 @@ For a dry run (``suews validate --dry-run --format json FILE`` or ``suews valida
 ``data.schema_version`` echoes ``--schema-version`` and is ``null`` when that option is not given.
 ``verdict`` is the readiness verdict of the unified validator (for example ``config_runnable``, ``partial`` or
 ``cannot_run``). The single-file dry run (no ``-p``) runs the full read-only checks but leaves out forcing checks
-unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it; with ``--forcing on``, SuPy log
-lines currently appear on stdout before the envelope, so parse from the first ``{``. The multi-file ``-p C`` dry run
+unless ``--forcing on`` is passed, so it does not report ``run_ready`` without it. The multi-file ``-p C`` dry run
 checks the schema and model contract only, never checks forcing (``--forcing`` is ignored there) and reports
 ``partial`` for a file that passes; run the single-file form on each file when the full checks are needed.
 

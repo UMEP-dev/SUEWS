@@ -636,23 +636,23 @@ def info(ctx):
 
     console.print("\n[bold]Available Versions:[/bold]")
     for version, description in SCHEMA_VERSIONS.items():
-        marker = "→" if version == CURRENT_SCHEMA_VERSION else " "
+        marker = "->" if version == CURRENT_SCHEMA_VERSION else "  "
         console.print(f"  {marker} v{version}: {description}")
 
     console.print("\n[bold]CLI Commands:[/bold]")
-    console.print("  • Check version: [cyan]suews schema version config.yml[/cyan]")
-    console.print("  • Validate configs: [cyan]suews validate config.yml[/cyan]")
-    console.print("  • Migrate: [cyan]suews schema migrate old.yml[/cyan]")
-    console.print("  • Export schema: [cyan]suews schema export -o schema.json[/cyan]")
+    console.print("  - Check version: [cyan]suews schema version config.yml[/cyan]")
+    console.print("  - Validate configs: [cyan]suews validate config.yml[/cyan]")
+    console.print("  - Migrate: [cyan]suews schema migrate old.yml[/cyan]")
+    console.print("  - Export schema: [cyan]suews schema export -o schema.json[/cyan]")
 
     console.print("\n[bold]Integration:[/bold]")
     console.print(
-        "  • Use with CI/CD: [cyan]suews validate *.yml --dry-run --format json[/cyan]"
+        "  - Use with CI/CD: [cyan]suews validate config.yml --dry-run --format json[/cyan]"
     )
     console.print(
-        "  • Batch operations: [cyan]suews schema version configs/*.yml --update[/cyan]"
+        "  - Batch operations: [cyan]suews schema version configs/*.yml --update[/cyan]"
     )
-    console.print("  • Future wizard: Will use these utilities for validation")
+    console.print("  - Future wizard: Will use these utilities for validation")
 
 
 # One coordinated operation, shared with the existing converter CLI.

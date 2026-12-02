@@ -55,14 +55,23 @@ def silent_supy_logger() -> "Iterator[None]":
     and break ``jq`` / MCP / Skill consumers. Wrap the work that
     triggers logging in this context manager whenever ``--format json``
     is active.
+
+    Disabling the logger rather than only raising its level also survives a
+    lazy import of ``supy._env`` inside the block (whose ``get_logger``
+    call resets the level to ``INFO``) and suppresses ``ERROR`` /
+    ``CRITICAL`` records that would otherwise write to ``sys.stdout``.
     """
     logger = logging.getLogger("SuPy")
+    prev_disabled = logger.disabled
     prev_level = logger.level
-    logger.setLevel(logging.ERROR)
+    logger.disabled = True
+    logger.setLevel(logging.CRITICAL + 1)
     try:
         yield
     finally:
-        logger.setLevel(prev_level)
+        logger.disabled = prev_disabled
+        if prev_level != logging.NOTSET or logger.level == logging.CRITICAL + 1:
+            logger.setLevel(prev_level)
 
 
 def _now_iso() -> str:

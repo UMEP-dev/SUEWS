@@ -6,11 +6,18 @@ MCP tool consumes. Shape: ``{status, data, errors, warnings, meta}``.
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 
 import pytest
 
-from supy.cmd.json_envelope import EXIT_OK, EXIT_USER_ERROR, Envelope
+from supy.cmd.json_envelope import (
+    EXIT_OK,
+    EXIT_USER_ERROR,
+    Envelope,
+    silent_supy_logger,
+)
 
 pytestmark = [
     pytest.mark.unit,
@@ -228,3 +235,44 @@ class TestExitCodes:
         # Exit codes per the plan: 0 ok, 1 user error, 2 schema/migration, 3 run, 4 env
         assert EXIT_OK == 0
         assert EXIT_USER_ERROR == 1
+
+
+def test_silent_supy_logger_suppresses_after_lazy_level_reset_and_error_records() -> (
+    None
+):
+    """``silent_supy_logger`` stays silent if ``SuPy`` level is reset mid-block."""
+    logger = logging.getLogger("SuPy")
+    buf = io.StringIO()
+    handler = logging.StreamHandler(buf)
+    orig_handlers = list(logger.handlers)
+    orig_level = logger.level
+    orig_disabled = logger.disabled
+    try:
+        logger.handlers = [handler]
+        logger.setLevel(logging.NOTSET)
+        logger.disabled = False
+
+        with silent_supy_logger():
+            # Simulate lazy import of supy._env calling get_logger("SuPy", INFO).
+            logger.setLevel(logging.INFO)
+            logger.info("info line should not appear")
+            logger.warning("warning line should not appear")
+            logger.error("error line should not appear")
+
+        assert not buf.getvalue()
+        assert logger.disabled is False
+        # Level configured lazily during the block is preserved on exit.
+        assert logger.level == logging.INFO
+
+        # With an explicit pre-existing level, the original level is restored.
+        logger.setLevel(logging.WARNING)
+        with silent_supy_logger():
+            logger.setLevel(logging.DEBUG)
+            logger.error("still suppressed")
+        assert not buf.getvalue()
+        assert logger.disabled is False
+        assert logger.level == logging.WARNING
+    finally:
+        logger.handlers = orig_handlers
+        logger.setLevel(orig_level)
+        logger.disabled = orig_disabled

@@ -171,7 +171,7 @@ SUEWS-SPARTACUS input options
 
 
 
-.. program:: SUEWS_SPARTACUS
+.. _spartacus_veg_fsd_const:
 
 .. option:: veg_fsd_const
 
@@ -186,6 +186,8 @@ SUEWS-SPARTACUS input options
     - Robin has used 0.75 in SS for the RAMI-V radiation-vegetation inter-comparison, but should be updated based on the findings.
 
 
+.. _spartacus_veg_contact_fraction_const:
+
 .. option:: veg_contact_fraction_const
 
   :Requirement:
@@ -199,8 +201,6 @@ SUEWS-SPARTACUS input options
     - Can be updated from 0.
     - If detailed knowledge of the canopy geometry is available.
 
-
-.. program:: None
 
 .. option:: ground_albedo_dir_mult_fact
 

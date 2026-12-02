@@ -48,7 +48,7 @@ Geometry-related options
   + :option:`building_scale`
   + :option:`veg_frac`
   + :option:`veg_scale`
-  + :option:`veg_contact_fraction_const <SUEWS_SPARTACUS veg_contact_fraction_const>`
+  + :ref:`veg_contact_fraction_const <spartacus_veg_contact_fraction_const>`
   + :option:`wall_specular_frac`
 
 Shortwave-related options
@@ -73,7 +73,7 @@ Longwave-related options
   + :option:`air_ext_lw`
   + :option:`air_ssa_lw`
   + :option:`veg_ssa_lw`
-  + :option:`veg_fsd_const <SUEWS_SPARTACUS veg_fsd_const>`
+  + :ref:`veg_fsd_const <spartacus_veg_fsd_const>`
   + :option:`emis_roof`
   + :option:`emis_wall`
   + :option:`roof_albedo_dir_mult_fact`

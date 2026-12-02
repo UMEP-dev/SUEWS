@@ -21,6 +21,7 @@ import copy
 from dataclasses import dataclass
 from functools import lru_cache
 from importlib.resources import as_file, files
+import importlib.util
 from inspect import signature
 import json
 import logging
@@ -34,7 +35,7 @@ import sys
 from typing import Any, Callable, Dict, Iterator
 
 from click.testing import CliRunner
-from conftest import resolve_suews_cli_command
+from conftest import is_source_lane_only, resolve_suews_cli_command
 import pytest
 import yaml
 
@@ -856,10 +857,34 @@ def _run_installed_validate_subprocess(route, args, cwd):
     )
 
 
+def _expected_forcing_on_verdict() -> str:
+    """Return the documented ``--forcing on`` verdict for this environment.
+
+    ``evaluate_runtime_readiness_for_config`` promotes ``config_runnable`` to
+    ``run_ready`` only when the compiled Rust backend is present; in a
+    wheel-free source checkout (``SUEWS_SOURCE_LANE_ONLY=1`` or no compiled
+    ``suews_bridge`` extension), ``backend_readiness`` is non-blockingly
+    skipped and the verdict honestly stays ``config_runnable``.
+    """
+    if is_source_lane_only():
+        return "config_runnable"
+    # Require a concrete module loader/origin so the Rust crate source directory
+    # ``src/suews_bridge/`` (a PEP 420 namespace package when PYTHONPATH=src)
+    # is not mistaken for a compiled extension.
+    has_bridge = any(
+        (spec := importlib.util.find_spec(name)) is not None
+        and spec.loader is not None
+        and spec.origin is not None
+        for name in ("supy.suews_bridge", "suews_bridge")
+    )
+    return "run_ready" if has_bridge else "config_runnable"
+
+
 def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
     """Assert fresh-process ``--dry-run --forcing on --format json`` stays pure JSON."""
+    expected_valid_verdict = _expected_forcing_on_verdict()
     for name, drop_forcing, expected_rc, expected_status, expected_verdict in (
-        ("forcing_json_case", False, 0, "success", "run_ready"),
+        ("forcing_json_case", False, 0, "success", expected_valid_verdict),
         ("missing_forcing_json_case", True, 1, "error", "cannot_run"),
     ):
         case_dir = tmp_path / name
@@ -2636,7 +2661,7 @@ def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
         valid_env = json.loads(valid_res.stdout)
         assert valid_env["status"] == "success"
         assert valid_env["data"]["is_valid"] is True
-        assert valid_env["data"]["verdict"] == "run_ready"
+        assert valid_env["data"]["verdict"] == _expected_forcing_on_verdict()
 
         missing_dir = tmp_path / "missing_forcing_case"
         missing_dir.mkdir()

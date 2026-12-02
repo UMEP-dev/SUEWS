@@ -14,7 +14,8 @@ name: Rust clippy
 #   SUEWS_BRIDGE_LINT_ONLY=1 by generating the one Rust file the sources need
 #   (output_cols.rs, produced by parsing Fortran *source* text) and returning
 #   before any compilation. This lets the gate lint the whole bridge --
-#   including the `physics`-gated FFI under --all-features -- with no gfortran,
+#   both default (no-features, gh#1990/#2498) and `--all-features` (including
+#   the `physics`-gated FFI) -- with no gfortran,
 #   no SUEWS Fortran build, and no .mod files. It uses the runner's preinstalled
 #   rustup, so the only third-party action is the SHA-pinned actions/checkout
 #   (satisfies workflow-security.yml).
@@ -127,7 +128,27 @@ jobs:
           rustc --version
           cargo clippy --version
 
-      - name: Run clippy (deny warnings)
+      - name: Run clippy (default, no features, deny warnings)
+        if: steps.bypass.outputs.bypass != 'true'
+        env:
+          # Skip native Fortran compilation/linking in build.rs (see header).
+          SUEWS_BRIDGE_LINT_ONLY: '1'
+        run: |
+          set -eu
+          if ! cargo clippy \
+                --manifest-path src/suews_bridge/Cargo.toml \
+                --all-targets \
+                -- -D warnings; then
+            echo "::error::cargo clippy (default, no features) reported warnings/errors in src/suews_bridge/."
+            echo "Reproduce locally:"
+            echo "    SUEWS_BRIDGE_LINT_ONLY=1 cargo clippy --manifest-path src/suews_bridge/Cargo.toml --all-targets -- -D warnings"
+            echo "See .claude/rules/rust/conventions.md. For a genuine false positive, add a scoped"
+            echo "#[allow] (justified allowances live at the top of src/suews_bridge/src/lib.rs),"
+            echo "or a maintainer may bypass with the '0-ci:clippy-ok' label."
+            exit 1
+          fi
+
+      - name: Run clippy (all features, deny warnings)
         if: steps.bypass.outputs.bypass != 'true'
         env:
           # Skip native Fortran compilation/linking in build.rs (see header).
@@ -138,7 +159,7 @@ jobs:
                 --manifest-path src/suews_bridge/Cargo.toml \
                 --all-features --all-targets \
                 -- -D warnings; then
-            echo "::error::cargo clippy reported warnings/errors in src/suews_bridge/."
+            echo "::error::cargo clippy (--all-features) reported warnings/errors in src/suews_bridge/."
             echo "Reproduce locally:"
             echo "    SUEWS_BRIDGE_LINT_ONLY=1 cargo clippy --manifest-path src/suews_bridge/Cargo.toml --all-features --all-targets -- -D warnings"
             echo "See .claude/rules/rust/conventions.md. For a genuine false positive, add a scoped"

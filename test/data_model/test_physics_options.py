@@ -46,7 +46,7 @@ from supy.data_model.validation.pipeline.phase_b_rules import (
 )
 from supy.data_model.validation.rules.hard_invariants import check_stebbs_qf_coupling
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-VALID", "C-ROUNDTRIP")]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ROUNDTRIP")]
 
 
 _FIXTURES = Path(__file__).parent.parent / "fixtures" / "nested_physics"

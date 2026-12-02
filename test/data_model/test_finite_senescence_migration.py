@@ -32,7 +32,7 @@ from supy.util.converter.yaml_upgrade import (
 )
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.unit,
     pytest.mark.cfg,
     pytest.mark.contract("C-VALID", "C-MIGRATE", "C-SCHEMA", "C-ERROR", "C-ROUNDTRIP"),
 ]

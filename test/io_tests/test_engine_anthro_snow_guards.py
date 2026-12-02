@@ -49,7 +49,8 @@ _ANTHRO_HEAT_DAY_PROFILES = (
 )
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.physics,
+    pytest.mark.e2e,
     pytest.mark.core,
     pytest.mark.contract("C-STRICT", "C-EMIT", "C-NATIVE-ERROR"),
 ]

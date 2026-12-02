@@ -54,43 +54,22 @@ from typing import NoReturn
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
 LEGACY_SHIM_MARKER: str = "api"
 
-# Existing master files touched by open held PRs, plus brand-new api-marked
-# files in open PRs not yet merged to master. Static lint allows legacy `api`
-# on these exact repo-relative POSIX paths, and test/conftest.py attaches the
-# mapped primary axis at collection time until those PRs land and W1-7 removes
-# the Schema-1 compatibility shim.
+# Existing master files touched by still-open pre-W1-4 held PRs. Static lint
+# allows legacy `api` on these exact repo-relative POSIX paths, and
+# test/conftest.py attaches the mapped primary axis at collection time until
+# the remaining open PR lands and W1-7 removes the Schema-1 compatibility shim.
+# Only #1759 remains open; all other pre-W1-4 PRs have merged, closed, or been
+# superseded.
 LOCKED_PR_FILE_AXES: dict[str, str] = {
-    # Existing master files touched by open PRs (pytestmark left untouched):
-    "test/core/test_check_data_interface_version_history.py": "tooling",  # #2423
-    "test/core/test_util_gap_filler_debug.py": "unit",  # #2431
-    "test/data_model/test_finite_senescence_migration.py": "unit",  # #2407
-    "test/data_model/test_hourly_profile_keys.py": "unit",  # #2407
-    "test/data_model/test_legacy_table_roundtrip.py": "unit",  # #2407
-    "test/data_model/test_physics_options.py": "unit",  # #2373
-    "test/data_model/test_validation.py": "unit",  # #2373
-    "test/data_model/test_yaml_processing.py": "unit",  # #2373
-    "test/data_model/test_yaml_upgrade.py": "unit",  # #2407
-    "test/io_tests/test_dailystate_output.py": "physics",  # #1759, #2066
-    "test/io_tests/test_engine_anthro_snow_guards.py": "physics",  # #2373, #2407
-    "test/io_tests/test_engine_bioco2_ohm_lai_guards.py": "native",  # #2066
-    "test/io_tests/test_native_spartacus_ehc_guards.py": "physics",  # #2373
-    "test/io_tests/test_yaml_annotation.py": "unit",  # #2066
-    "test/physics/test_option_sweep.py": "physics",  # #2373
-    # Brand-new api-marked files in open PRs not yet merged to master:
-    "test/core/test_util_profile_manager_csv.py": "unit",  # #2429
-    "test/data_model/test_day_night_profile_scale.py": "unit",  # #2407
-    "test/data_model/test_validator_stack2_g.py": "unit",  # #2406
-    "test/docs/test_code_examples.py": "tooling",  # #2400
+    "test/io_tests/test_dailystate_output.py": "physics",  # #1759
 }
 
 # Orthogonal markers (e.g. `e2e`) attached by test/conftest.py for locked
 # open-PR files that launch real engine subprocesses, without editing the
-# locked files themselves before those PRs merge.
-LOCKED_PR_FILE_EXTRA_MARKERS: dict[str, tuple[str, ...]] = {
-    "test/io_tests/test_engine_anthro_snow_guards.py": ("e2e",),  # #2373, #2407
-    "test/io_tests/test_engine_bioco2_ohm_lai_guards.py": ("e2e",),  # #2066
-    "test/io_tests/test_native_spartacus_ehc_guards.py": ("e2e",),  # #2373
-}
+# locked files themselves before those PRs merge. Currently empty because all
+# subprocess-launching locked files have been unlocked and carry explicit
+# `pytest.mark.e2e` declarations.
+LOCKED_PR_FILE_EXTRA_MARKERS: dict[str, tuple[str, ...]] = {}
 
 # Directories whose tests pick up their primary axis (`native`) automatically
 # via pytest_collection_modifyitems. Files under these prefixes do not declare

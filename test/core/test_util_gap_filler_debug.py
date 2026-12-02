@@ -22,7 +22,7 @@ from supy.util._gap_filler import (
     norm_ser_dt,
 )
 
-pytestmark = [pytest.mark.api, pytest.mark.contract("C-FORCING", "C-SAVE")]
+pytestmark = [pytest.mark.unit, pytest.mark.contract("C-FORCING", "C-SAVE")]
 
 
 def _make_diurnal_series(n_days: int = 4, freq: str = "1h") -> pd.Series:

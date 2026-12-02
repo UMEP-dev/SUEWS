@@ -1016,59 +1016,97 @@ def test_axis_marker_detection(
 
 def test_locked_pr_file_axes_policy_and_compatibility(tmp_path: Path, capsys) -> None:
     """LOCKED_PR_FILE_AXES maps only valid primary axes and allows legacy api on locked files."""
-    assert check_test_markers.LOCKED_PR_FILE_AXES
+    assert check_test_markers.LOCKED_PR_FILE_AXES == {
+        "test/io_tests/test_dailystate_output.py": "physics",
+    }
     for rel_path, axis in check_test_markers.LOCKED_PR_FILE_AXES.items():
         assert rel_path.startswith("test/"), rel_path
         assert axis in check_test_markers.AXIS_MARKERS, (rel_path, axis)
-
-    # Legacy `api` marker is accepted for a locked file, and migrated single axis is also accepted.
-    locked_unit = "test/core/test_util_gap_filler_debug.py"
-    locked_dual_phys = "test/io_tests/test_native_spartacus_ehc_guards.py"
-    repo = _make_repo(
-        tmp_path,
-        {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            locked_unit: LEGACY_API_TEST_SOURCE,
-            locked_dual_phys: (
-                "import pytest\n"
-                "pytestmark = [pytest.mark.api, pytest.mark.physics]\n"
-                "def test_ok():\n    assert True\n"
-            ),
-            "test/core/test_util_profile_manager_csv.py": UNIT_TEST_SOURCE,
-        },
-        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/core test/io_tests\n",
+    assert set(check_test_markers.LOCKED_PR_FILE_EXTRA_MARKERS).issubset(
+        check_test_markers.LOCKED_PR_FILE_AXES
     )
 
-    rc = _run(repo)
-    captured = capsys.readouterr()
+    # Legacy `api`, dual `[api, physics]`, and migrated single axis are accepted
+    # for the remaining locked open-PR file (#1759).
+    locked_phys = "test/io_tests/test_dailystate_output.py"
+    dual_phys_source = (
+        "import pytest\n"
+        "pytestmark = [pytest.mark.api, pytest.mark.physics]\n"
+        "def test_ok():\n    assert True\n"
+    )
+    for case_name, source in (
+        ("legacy_api", LEGACY_API_TEST_SOURCE),
+        ("dual_api_physics", dual_phys_source),
+        ("migrated_physics", PHYSICS_TEST_SOURCE),
+    ):
+        repo = _make_repo(
+            tmp_path / case_name,
+            {
+                "test/test_surface.py": NATIVE_TEST_SOURCE,
+                locked_phys: source,
+            },
+            makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
+        )
+        rc = _run(repo)
+        captured = capsys.readouterr()
+        assert rc == 0, f"{case_name}: {captured.err}"
+        assert "1 locked open-PR compatibility files" in captured.out
 
-    assert rc == 0, captured.err
-    assert "3 locked open-PR compatibility files" in captured.out
+    # Formerly locked files now reject retired `api` directly.
+    unlocked_repo = _make_repo(
+        tmp_path / "unlocked_rejects_api",
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/core/test_util_gap_filler_debug.py": LEGACY_API_TEST_SOURCE,
+        },
+        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/core\n",
+    )
+    rc = _run(unlocked_repo)
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "test/core/test_util_gap_filler_debug.py" in captured.err
+    assert "retired `api` marker" in captured.err
 
 
 def test_locked_pr_file_still_rejects_unmarked_or_dual_primary_axes(
     tmp_path: Path, capsys
 ) -> None:
     """Locked open-PR files still fail if unmarked or declaring two primary axes."""
-    locked_unit = "test/core/test_util_gap_filler_debug.py"
-    repo = _make_repo(
-        tmp_path,
+    locked_phys = "test/io_tests/test_dailystate_output.py"
+    dual_repo = _make_repo(
+        tmp_path / "dual",
         {
             "test/test_surface.py": NATIVE_TEST_SOURCE,
-            locked_unit: (
+            locked_phys: (
                 "import pytest\n"
-                "pytestmark = [pytest.mark.unit, pytest.mark.native]\n"
+                "pytestmark = [pytest.mark.unit, pytest.mark.physics]\n"
                 "def test_bad():\n    assert True\n"
             ),
         },
+        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
     )
 
-    rc = _run(repo)
+    rc = _run(dual_repo)
     captured = capsys.readouterr()
 
     assert rc == 1
-    assert locked_unit in captured.err
+    assert locked_phys in captured.err
     assert "multiple primary axis markers" in captured.err
+
+    unmarked_repo = _make_repo(
+        tmp_path / "unmarked",
+        {
+            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            locked_phys: UNMARKED_TEST_SOURCE,
+        },
+        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
+    )
+    rc = _run(unmarked_repo)
+    captured = capsys.readouterr()
+
+    assert rc == 1
+    assert locked_phys in captured.err
+    assert "missing primary axis marker" in captured.err
 
 
 def test_auto_applied_dir_rejects_explicit_axis_or_legacy_api(

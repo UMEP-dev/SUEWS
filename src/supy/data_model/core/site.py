@@ -35,6 +35,7 @@ from .type import (
     _WeakConfigRef,
     df_from_col_items,
     df_from_cols,
+    unwrap_df_state_cell,
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
     is_lambda_c_active,
@@ -554,8 +555,7 @@ class LAIPowerCoefficients(DataModelBase):
         """
         # Map each coefficient to its corresponding index, preserving missingness.
         def _opt_ref(raw: Any) -> RefValue | None:
-            if isinstance(raw, pd.Series) and len(raw) == 1:
-                raw = raw.iloc[0]
+            raw = unwrap_df_state_cell(raw)
             return None if pd.isna(raw) else RefValue(raw)
 
         coefficients = [
@@ -751,10 +751,7 @@ class LAIParams(DataModelBase):
         # Helper function to extract values from DataFrame
         def get_df_value(col_name: str, indices: Union[Tuple, int]) -> float:
             idx_str = str(indices) if isinstance(indices, int) else str(indices)
-            val = df.loc[grid_id, (col_name, idx_str)]
-            if isinstance(val, pd.Series) and len(val) == 1:
-                return val.iloc[0]
-            return val
+            return unwrap_df_state_cell(df.loc[grid_id, (col_name, idx_str)])
 
         # Extract basic LAI parameters. The DataFrame columns keep the legacy
         # fused spellings for the Fortran bridge; the keys are the canonical
@@ -981,9 +978,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             ("ie_a", "ie_a"),
             ("ie_m", "ie_m"),
         ]:
-            raw = df.loc[grid_id, (col_name, f"({surf_idx - 2},)")]
-            if isinstance(raw, pd.Series) and len(raw) == 1:
-                raw = raw.iloc[0]
+            raw = unwrap_df_state_cell(df.loc[grid_id, (col_name, f"({surf_idx - 2},)")])
             setattr(
                 instance,
                 new_attr,
@@ -1076,12 +1071,8 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         surf_idx = 2
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        fai_val = df.loc[grid_id, ("faievetree", "0")]
-        if isinstance(fai_val, pd.Series) and len(fai_val) == 1:
-            fai_val = fai_val.iloc[0]
-        h_val = df.loc[grid_id, ("evetreeh", "0")]
-        if isinstance(h_val, pd.Series) and len(h_val) == 1:
-            h_val = h_val.iloc[0]
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faievetree", "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, ("evetreeh", "0")])
         instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
 
@@ -1208,12 +1199,8 @@ class DectrProperties(VegetatedSurfaceProperties):
         surf_idx = 3
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        fai_val = df.loc[grid_id, ("faidectree", "0")]
-        if isinstance(fai_val, pd.Series) and len(fai_val) == 1:
-            fai_val = fai_val.iloc[0]
-        h_val = df.loc[grid_id, ("dectreeh", "0")]
-        if isinstance(h_val, pd.Series) and len(h_val) == 1:
-            h_val = h_val.iloc[0]
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faidectree", "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, ("dectreeh", "0")])
         instance.fai_deciduous_tree = None if pd.isna(fai_val) else RefValue(fai_val)
         instance.height_deciduous_tree = None if pd.isna(h_val) else RefValue(h_val)
         instance.porosity_min_deciduous = RefValue(df.loc[grid_id, ("pormin_dec", "0")])
@@ -1839,9 +1826,7 @@ class SnowParams(DataModelBase):
         }
         scalar_params: dict[str, Any] = {}
         for key, col in scalar_columns.items():
-            raw = df.loc[grid_id, col]
-            if isinstance(raw, pd.Series) and len(raw) == 1:
-                raw = raw.iloc[0]
+            raw = unwrap_df_state_cell(df.loc[grid_id, col])
             if _is_missing_scalar(raw):
                 scalar_params[key] = (
                     None

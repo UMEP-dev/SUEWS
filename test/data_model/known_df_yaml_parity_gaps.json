@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "description": "Shrinking parity ratchet pinning remaining to_df_state() vs config_to_engine_yaml() shadow-default divergences on sparse configs (gh#2099, gh#2309), paired with observed native SuewsSite receiver semantics across all 35 tracked column roots (retiring 33 roots whose to_df_state() now preserves missingness as NaN and retaining the 7 unread soil_density legacy -999.0 sentinels plus the 3 laimax entries tied to LAIParams.LAIMAX_DF_DEFAULT).",
+  "description": "Shrinking parity ratchet pinning remaining to_df_state() vs config_to_engine_yaml() shadow-default divergences on sparse configs (gh#2099, gh#2309), paired with observed native SuewsSite receiver semantics across all 35 tracked column roots (retiring 33 roots whose to_df_state() now preserves missingness as NaN and retaining 10 deferred gaps under open #2076: 7 unread soil_density legacy -999.0 sentinels plus 3 laimax entries tied to LAIParams.LAIMAX_DF_DEFAULT).",
   "native_receiver_accounting": {
     "alpha_bioco2": {
       "native_receiver": "retired_required_when_active_zero_when_inactive",
@@ -125,7 +125,7 @@
     },
     "faibldg": {
       "native_receiver": "retired_required_when_active_zero_when_inactive",
-      "native_member": "SuewsSite.lc_bldg.faibldg",
+      "native_member": "SuewsSite.lc_bldg.faibldg (required when fai_method == 0 and sfr > 0)",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
@@ -134,7 +134,7 @@
     },
     "faidectree": {
       "native_receiver": "retired_required_when_active_zero_when_inactive",
-      "native_member": "SuewsSite.lc_dectr.fai_deciduous_tree",
+      "native_member": "SuewsSite.lc_dectr.fai_deciduous_tree (required when fai_method == 0 and sfr > 0)",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
@@ -143,7 +143,7 @@
     },
     "faievetree": {
       "native_receiver": "retired_required_when_active_zero_when_inactive",
-      "native_member": "SuewsSite.lc_evetr.fai_evergreen_tree",
+      "native_member": "SuewsSite.lc_evetr.fai_evergreen_tree (required when fai_method == 0 and sfr > 0)",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
@@ -343,7 +343,7 @@
       "yaml_path": "sites[0].properties.land_cover.paved.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -354,7 +354,7 @@
       "yaml_path": "sites[0].properties.land_cover.bldgs.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -365,7 +365,7 @@
       "yaml_path": "sites[0].properties.land_cover.evetr.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -376,7 +376,7 @@
       "yaml_path": "sites[0].properties.land_cover.dectr.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -387,7 +387,7 @@
       "yaml_path": "sites[0].properties.land_cover.grass.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -398,7 +398,7 @@
       "yaml_path": "sites[0].properties.land_cover.bsoil.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -409,7 +409,7 @@
       "yaml_path": "sites[0].properties.land_cover.water.soil_density",
       "df_value": -999.0,
       "yaml_value": null,
-      "owner_issue": "#2309",
+      "owner_issue": "#2076",
       "native_receiver": "unread_by_native"
     },
     {
@@ -420,7 +420,7 @@
       "yaml_path": "sites[0].properties.land_cover.evetr.lai.lai_max",
       "df_value": 10.0,
       "yaml_value": null,
-      "owner_issue": "#2101",
+      "owner_issue": "#2076",
       "native_receiver": "native_required_unconditionally"
     },
     {
@@ -431,7 +431,7 @@
       "yaml_path": "sites[0].properties.land_cover.dectr.lai.lai_max",
       "df_value": 10.0,
       "yaml_value": null,
-      "owner_issue": "#2101",
+      "owner_issue": "#2076",
       "native_receiver": "native_required_unconditionally"
     },
     {
@@ -442,7 +442,7 @@
       "yaml_path": "sites[0].properties.land_cover.grass.lai.lai_max",
       "df_value": 10.0,
       "yaml_value": null,
-      "owner_issue": "#2101",
+      "owner_issue": "#2076",
       "native_receiver": "native_required_unconditionally"
     }
   ]

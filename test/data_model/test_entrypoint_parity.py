@@ -44,6 +44,7 @@ from supy.cmd.validate_config import validate_single_file
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.model import Model, ModelPhysics
 from supy.data_model.core.site import LAIParams
+from supy.data_model.core.surface import RoofLayer, VerticalLayers, WallLayer
 from supy.data_model.core.type import RefValue
 from supy.data_model.schema import generate_json_schema
 from supy.data_model.validation.pipeline.phase_a import annotate_missing_parameters
@@ -484,7 +485,7 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
             "#2077",
         ),
         _scalar_entry(
-            ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2309"
+            ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2076"
         ),
         _scalar_entry(("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"),
         _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
@@ -628,7 +629,7 @@ def _vegetation_and_morphology_mappings() -> list[dict[str, Any]]:
             ("basete", "base_temperature_senescence", "#2001"),
             ("sddfull", "sdd_full", "#2001"),
             ("laimin", "lai_min", "#2309"),
-            ("laimax", "lai_max", "#2101"),
+            ("laimax", "lai_max", "#2076"),
             ("laitype", "lai_type", "#2309"),
         ):
             entries.append(
@@ -2077,7 +2078,7 @@ class TestDfStateEngineYamlParityRatchet:
 
     @staticmethod
     def test_retired_optional_shadow_defaults_preserve_missingness_and_block_activation(
-        sample_dict,
+        sample_dict, short_sample_forcing
     ):
         """Retired shadow-default fields export NaN, restore None, and still fail when activated.
 
@@ -2116,19 +2117,9 @@ class TestDfStateEngineYamlParityRatchet:
         reloaded = SUEWSConfig.from_df_state(df)
         reloaded_df = reloaded.to_df_state()
 
-        # ASSERT 1: every retired column exports NaN (no shadow defaults) and round-trips idempotently
+        # ASSERT 1: every retired column across all surfaces, layers, depths, and
+        # vegetation slots exports NaN and round-trips idempotently.
         retired_cols = [
-            ("dz_surf", "(0, 0)"),
-            ("k_surf", "(0, 0)"),
-            ("cp_surf", "(0, 0)"),
-            ("soilstorecap_roof", "(0,)"),
-            ("dz_roof", "(0, 0)"),
-            ("k_roof", "(0, 0)"),
-            ("cp_roof", "(0, 0)"),
-            ("soilstorecap_wall", "(0,)"),
-            ("dz_wall", "(0, 0)"),
-            ("k_wall", "(0, 0)"),
-            ("cp_wall", "(0, 0)"),
             ("preciplimit", "0"),
             ("snowdensmin", "0"),
             ("snowdensmax", "0"),
@@ -2138,16 +2129,44 @@ class TestDfStateEngineYamlParityRatchet:
             ("faievetree", "0"),
             ("dectreeh", "0"),
             ("faidectree", "0"),
-            ("alpha_bioco2", "(0,)"),
-            ("beta_bioco2", "(0,)"),
-            ("theta_bioco2", "(0,)"),
-            ("resp_a", "(0,)"),
-            ("resp_b", "(0,)"),
-            ("baset", "(0,)"),
-            ("basete", "(0,)"),
-            ("gddfull", "(0,)"),
-            ("sddfull", "(0,)"),
-            ("laipower", "(0, 0)"),
+            *(
+                (f"{p}_surf", f"({s}, {d})")
+                for s in range(len(SURFACES))
+                for d in range(5)
+                for p in ("dz", "k", "cp")
+            ),
+            *(
+                (f"soilstorecap_{facet}", f"({layer},)")
+                for facet in ("roof", "wall")
+                for layer in range(2)
+            ),
+            *(
+                (f"{p}_{facet}", f"({layer}, {d})")
+                for facet in ("roof", "wall")
+                for layer in range(2)
+                for d in range(5)
+                for p in ("dz", "k", "cp")
+            ),
+            *(
+                (col, f"({v},)")
+                for v in range(len(VEG_SURFACES))
+                for col in (
+                    "alpha_bioco2",
+                    "beta_bioco2",
+                    "theta_bioco2",
+                    "resp_a",
+                    "resp_b",
+                    "baset",
+                    "basete",
+                    "gddfull",
+                    "sddfull",
+                )
+            ),
+            *(
+                ("laipower", f"({p}, {v})")
+                for v in range(len(VEG_SURFACES))
+                for p in range(4)
+            ),
         ]
         for col in retired_cols:
             assert pd.isna(df.iloc[0][col]), f"Expected NaN for omitted {col}"
@@ -2225,6 +2244,110 @@ class TestDfStateEngineYamlParityRatchet:
         react_lai.sites[0].properties.land_cover.evetr.sfr = RefValue(0.5)
         with pytest.raises(ValueError, match=r"lai_power|base_temperature"):
             react_lai.validate_for_engine()
+
+        # Tree morphology activation (evetr & dectr)
+        for surf_name, expected_pattern in (
+            ("evetr", r"height_evergreen_tree|fai_evergreen_tree"),
+            ("dectr", r"height_deciduous_tree|fai_deciduous_tree"),
+        ):
+            react_tree = reloaded.model_copy(deep=True)
+            react_tree.sites[0].properties.land_cover.paved.sfr = RefValue(0.5)
+            setattr(
+                getattr(react_tree.sites[0].properties.land_cover, surf_name),
+                "sfr",
+                RefValue(0.5),
+            )
+            with pytest.raises(ValueError, match=expected_pattern):
+                react_tree.validate_for_engine()
+
+        # Facet soil_store_capacity activation under facet-resolved EHC (storage_heat=5, net_radiation=1003):
+        # restored None stays omitted in engine YAML and is rejected by the native bridge rather
+        # than silently running with the retired 150.0 shadow default.
+        df_short = short_sample_forcing(4)
+        ehc_facet_dict = copy.deepcopy(sample_dict)
+        ehc_facet_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+        ehc_facet_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
+        ehc_vl = ehc_facet_dict["sites"][0]["properties"]["vertical_layers"]
+        ehc_vl["veg_scale"] = {"value": [0.1, 0.1, 0.0]}
+        ehc_vl["veg_frac"] = {"value": [0.1, 0.1, 0.0]}
+        ehc_facet_df = SUEWSConfig.from_dict(ehc_facet_dict).to_df_state()
+        for facet_col, attr_list in (
+            ("soilstorecap_roof", "roofs"),
+            ("soilstorecap_wall", "walls"),
+        ):
+            missing_cap_df = ehc_facet_df.copy()
+            missing_cap_df.loc[missing_cap_df.index[0], (facet_col, "(0,)")] = float(
+                "nan"
+            )
+            reloaded_cap = SUEWSConfig.from_df_state(missing_cap_df)
+            assert (
+                getattr(
+                    reloaded_cap.sites[0].properties.vertical_layers, attr_list
+                )[0].soil_store_capacity
+                is None
+            )
+            engine_cap = _normalise_engine_dict(config_to_engine_yaml(reloaded_cap))
+            assert (
+                _get_yaml_path(
+                    engine_cap,
+                    f"sites[0].properties.vertical_layers.{attr_list}[0].soil_store_capacity",
+                )
+                is None
+            )
+            sim_cap = SUEWSSimulation().update_config(
+                reloaded_cap, auto_load_forcing=False
+            )
+            sim_cap.update_forcing(df_short)
+            with pytest.raises((ValueError, RuntimeError), match="soil_store_capacity"):
+                sim_cap.run(end_date=df_short.index[-1])
+
+    @staticmethod
+    def test_standalone_vertical_layers_and_active_ehc_all_nan_thermal_roundtrip(
+        sample_dict, short_sample_forcing
+    ):
+        """Standalone ``VerticalLayers`` unwraps single-element Series; active EHC rejects all-NaN ``dz_surf``."""
+        # 1. Standalone VerticalLayers.to_df_state() produces non-unique gridiv columns,
+        # so df.loc returns single-element Series; from_df_state must preserve None cleanly.
+        vl = VerticalLayers(
+            nlayer=2,
+            height=[0.0, 10.0, 20.0],
+            veg_frac=[0.0, 0.0],
+            veg_scale=[1.0, 1.0],
+            veg_ext=[0.5, 0.5],
+            building_frac=[0.0, 0.0],
+            building_scale=[1.0, 1.0],
+            roofs=[RoofLayer(), RoofLayer()],
+            walls=[WallLayer(), WallLayer()],
+        )
+        vl_rt = VerticalLayers.from_df_state(vl.to_df_state(1), 1)
+        for facet_list in (vl_rt.roofs, vl_rt.walls):
+            for layer in facet_list:
+                assert layer.soil_store_capacity is None
+                assert layer.thermal_layers.dz is None
+                assert layer.thermal_layers.k is None
+                assert layer.thermal_layers.rho_cp is None
+
+        # 2. Under active EHC (storage_heat=5), blanking all 5 slots of dz_surf in df_state
+        # restores dz=None and is rejected by validate_for_engine(), config_to_engine_yaml(),
+        # and SUEWSSimulation.from_state() -> run().
+        ehc_dict = copy.deepcopy(sample_dict)
+        ehc_dict["model"]["physics"]["storage_heat"] = {"value": 5}
+        ehc_df = SUEWSConfig.from_dict(ehc_dict).to_df_state()
+        for depth in range(5):
+            ehc_df.loc[ehc_df.index[0], ("dz_surf", f"(0, {depth})")] = float("nan")
+
+        reloaded_ehc = SUEWSConfig.from_df_state(ehc_df)
+        assert reloaded_ehc.sites[0].properties.land_cover.paved.thermal_layers.dz is None
+        with pytest.raises(ValueError, match="thermal_layers"):
+            reloaded_ehc.validate_for_engine()
+        with pytest.raises(ValueError, match="thermal_layers"):
+            config_to_engine_yaml(reloaded_ehc)
+        with pytest.warns(DeprecationWarning, match="from_state"):
+            with pytest.raises(ValueError, match="thermal_layers"):
+                sim = SUEWSSimulation.from_state(ehc_df)
+                df_short = short_sample_forcing(4)
+                sim.update_forcing(df_short)
+                sim.run(end_date=df_short.index[-1])
 
     def test_sdd_id_null_rejected_and_finite_sentinels_shift_daily_state(
         self, compact_valid_dict, short_sample_forcing, tmp_path

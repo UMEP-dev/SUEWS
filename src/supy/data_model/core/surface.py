@@ -40,6 +40,7 @@ from .type import (
     serialise_relaxed_ref_float,
     serialise_relaxed_ref_value,
     surface_thermal_layer_contract,
+    unwrap_df_state_cell,
 )
 from ..validation.core.utils import warn_missing_params, validate_only_when_complete
 from ..._env import logger_supy
@@ -268,6 +269,15 @@ class ThermalLayers(DataModelBase):
     ) -> "ThermalLayers":
         """Reconstruct ThermalLayers instance from DataFrame.
 
+        Five NaN slots for a field represent an omitted field (``None``) rather
+        than a partially corrupt array: ``from_df_state`` restores ``None`` so
+        omitted thermal layers round-trip losslessly under schemes that do not
+        require them, while active EHC/DyOHM configurations reject the missing
+        field at ``validate_for_engine()`` and ``SUEWSSimulation.from_state()``.
+        A supplied list containing partial NaNs in a read field (or standalone
+        import) remains NaN and is refused immediately by
+        ``validate_finite_properties``.
+
         Args:
             df: DataFrame containing material-layer parameters.
             grid_id: Grid ID for the DataFrame index.
@@ -289,17 +299,16 @@ class ThermalLayers(DataModelBase):
         else:
             suffix = "surf"
 
-        def _unwrap_cell(val: Any) -> Any:
-            if isinstance(val, pd.Series) and len(val) == 1:
-                return val.iloc[0]
-            return val
-
         # Extract material-layer parameters for each of the five layers
         for i in range(5):
-            dz.append(_unwrap_cell(df.loc[grid_id, (f"dz_{suffix}", f"({idx}, {i})")]))
-            k.append(_unwrap_cell(df.loc[grid_id, (f"k_{suffix}", f"({idx}, {i})")]))
+            dz.append(
+                unwrap_df_state_cell(df.loc[grid_id, (f"dz_{suffix}", f"({idx}, {i})")])
+            )
+            k.append(
+                unwrap_df_state_cell(df.loc[grid_id, (f"k_{suffix}", f"({idx}, {i})")])
+            )
             rho_cp.append(
-                _unwrap_cell(df.loc[grid_id, (f"cp_{suffix}", f"({idx}, {i})")])
+                unwrap_df_state_cell(df.loc[grid_id, (f"cp_{suffix}", f"({idx}, {i})")])
             )
 
         if surf_type in ("roof", "wall"):
@@ -827,9 +836,7 @@ class SurfaceProperties(DataModelBase):
                 # Check if column exists (for backwards compatibility with old tables)
                 col_key = (col_name, f"({surf_idx},)")
                 if col_key in df.columns:
-                    value = df.loc[grid_id, col_key]
-                    if isinstance(value, pd.Series) and len(value) == 1:
-                        value = value.iloc[0]
+                    value = unwrap_df_state_cell(df.loc[grid_id, col_key])
                     if col_name in (
                         "soildepth",
                         "sathydraulicconduct",
@@ -1310,16 +1317,14 @@ class BuildingLayer(
         spartacus_inactive = _SPARTACUS_ACTIVE_CONTEXT.get() is False
 
         def _read_facet_val(col_key: tuple[str, str]):
-            raw = df.loc[grid_id, col_key]
-            if isinstance(raw, pd.Series) and len(raw) == 1:
-                raw = raw.iloc[0]
+            raw = unwrap_df_state_cell(df.loc[grid_id, col_key])
             if spartacus_inactive and (raw is None or pd.isna(raw)):
                 return None
             return raw
 
-        raw_soil_cap = df.loc[grid_id, (f"soilstorecap_{prefix}", layer_idx_str)]
-        if isinstance(raw_soil_cap, pd.Series) and len(raw_soil_cap) == 1:
-            raw_soil_cap = raw_soil_cap.iloc[0]
+        raw_soil_cap = unwrap_df_state_cell(
+            df.loc[grid_id, (f"soilstorecap_{prefix}", layer_idx_str)]
+        )
         params = {
             "alb": _read_facet_val((f"alb_{prefix}", layer_idx_str)),
             "emis": _read_facet_val((f"emis_{prefix}", layer_idx_str)),
@@ -1452,12 +1457,8 @@ class BldgsProperties(
         """Reconstruct building properties from DataFrame state format."""
         surf_idx = 1
         instance = super().from_df_state(df, grid_id, surf_idx)
-        bldgh_val = df.loc[grid_id, ("bldgh", "0")]
-        if isinstance(bldgh_val, pd.Series) and len(bldgh_val) == 1:
-            bldgh_val = bldgh_val.iloc[0]
-        faibldg_val = df.loc[grid_id, ("faibldg", "0")]
-        if isinstance(faibldg_val, pd.Series) and len(faibldg_val) == 1:
-            faibldg_val = faibldg_val.iloc[0]
+        bldgh_val = unwrap_df_state_cell(df.loc[grid_id, ("bldgh", "0")])
+        faibldg_val = unwrap_df_state_cell(df.loc[grid_id, ("faibldg", "0")])
         instance.bldgh = None if pd.isna(bldgh_val) else RefValue(bldgh_val)
         instance.faibldg = None if pd.isna(faibldg_val) else RefValue(faibldg_val)
         return instance

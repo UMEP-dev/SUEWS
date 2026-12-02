@@ -58,16 +58,6 @@ class RuleFormatError(ValueError):
     """The rule file does not carry a parseable record of the tier delta."""
 
 
-def _wildcard_fullmatch(text: str, pattern: str) -> bool:
-    """Match ``text`` against ``pattern`` with literal brackets and ``*``/``?`` wildcards."""
-    regex = "".join(
-        ".*" if part == "*" else "." if part == "?" else re.escape(part)
-        for part in re.split(r"([*?])", pattern)
-        if part
-    )
-    return re.fullmatch(regex, text) is not None
-
-
 def node_id_matches(node_id: str, pattern: str) -> bool:
     """Match a pytest node id against a recorded pattern.
 
@@ -75,22 +65,13 @@ def node_id_matches(node_id: str, pattern: str) -> bool:
     Square brackets are literal, unlike in `fnmatch`, because pytest writes
     parameter ids as `test_name[a-b]` and a bracket character class would
     silently change what `test_name[*]` means.
-
-    When an exact wildcard match fails, accepts a legacy <-> Wave 3 cross-layout
-    file move (`test/core/test_x.py::...` <-> `test/physics/test_x.py::...`)
-    with identical file basename and matching member pattern.
     """
-    if _wildcard_fullmatch(node_id, pattern):
-        return True
-    node_file, node_member = layout_paths.split_node_id(node_id)
-    pat_file, pat_member = layout_paths.split_node_id(pattern)
-    if node_member is None or pat_member is None:
-        return False
-    if "*" in pat_file or "?" in pat_file:
-        return False
-    return layout_paths.is_cross_layout_pair(
-        node_file, pat_file
-    ) and _wildcard_fullmatch(node_member, pat_member)
+    regex = "".join(
+        ".*" if part == "*" else "." if part == "?" else re.escape(part)
+        for part in re.split(r"([*?])", pattern)
+        if part
+    )
+    return re.fullmatch(regex, node_id) is not None
 
 
 def parse_recorded_nodes(rule_text: str) -> list[str]:
@@ -169,18 +150,71 @@ class TierDeltaReport:
         return "\n".join(parts)
 
 
-def check_tier_delta(collected: list[str], recorded: list[str]) -> TierDeltaReport:
+def _node_matches_with_file_map(
+    node_id: str,
+    pattern: str,
+    file_map: dict[str, str],
+) -> bool:
+    """Match ``node_id`` against ``pattern`` directly or via a unique file relocation."""
+    if node_id_matches(node_id, pattern):
+        return True
+    node_file, node_member = layout_paths.split_node_id(node_id)
+    pat_file, pat_member = layout_paths.split_node_id(pattern)
+    if (
+        node_member is None
+        or pat_member is None
+        or not layout_paths.is_valid_node_member(node_member)
+        or "*" in pat_file
+        or "?" in pat_file
+    ):
+        return False
+    mapped_file = file_map.get(node_file)
+    if mapped_file != pat_file or mapped_file == node_file:
+        return False
+    return node_id_matches(f"{mapped_file}::{node_member}", pattern)
+
+
+def check_tier_delta(
+    collected: list[str],
+    recorded: list[str],
+    *,
+    collected_layout: str | None = None,
+    recorded_layout: str | None = None,
+) -> TierDeltaReport:
     """Compare the collected `physics and slow and not core` node ids with the record.
 
     `collected` holds pytest node ids; `recorded` holds patterns from
-    `parse_recorded_nodes`. Order in the report follows the input order.
+    `parse_recorded_nodes`. Resolves file-level legacy <-> Wave 3 relocations
+    globally (exact file matches reserved first; ambiguous relocations rejected)
+    before applying member wildcards within the uniquely mapped file. Order in
+    the report follows the input order.
     """
+    collected_files = [layout_paths.split_node_id(node_id)[0] for node_id in collected]
+    recorded_files = [
+        pat_file
+        for pattern in recorded
+        for pat_file, pat_member in (layout_paths.split_node_id(pattern),)
+        if pat_member is not None and "*" not in pat_file and "?" not in pat_file
+    ]
+    file_map = layout_paths.build_cross_layout_node_map(
+        collected_files,
+        recorded_files,
+        source_layout=collected_layout,
+        target_layout=recorded_layout,
+    )
+
     report = TierDeltaReport()
     for node_id in collected:
-        if not any(node_id_matches(node_id, pattern) for pattern in recorded):
+        if not any(
+            _node_matches_with_file_map(node_id, pattern, file_map)
+            for pattern in recorded
+        ):
             report.unrecorded.append(node_id)
     for pattern in recorded:
-        if not any(node_id_matches(node_id, pattern) for node_id in collected):
+        if not any(
+            _node_matches_with_file_map(node_id, pattern, file_map)
+            for node_id in collected
+        ):
             report.stale.append(pattern)
     return report
 
@@ -188,7 +222,11 @@ def check_tier_delta(collected: list[str], recorded: list[str]) -> TierDeltaRepo
 def check_against_rule(collected: list[str], repo_root: Path) -> TierDeltaReport:
     """Read the rule under `repo_root` and compare it with `collected`."""
     rule_text = (repo_root / RULE_PATH).read_text(encoding="utf-8")
-    return check_tier_delta(collected, parse_recorded_nodes(rule_text))
+    return check_tier_delta(
+        collected,
+        parse_recorded_nodes(rule_text),
+        collected_layout=layout_paths.detect_repo_layout(repo_root),
+    )
 
 
 def collect_delta_nodes(repo_root: Path) -> list[str]:

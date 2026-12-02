@@ -62,7 +62,7 @@ if __package__:
         validate_schema,
     )
     from .pytest_shard import shard_of
-    from .test_layout_paths import build_cross_layout_node_map
+    from .test_layout_paths import build_cross_layout_node_map, infer_nodes_layout
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from ci_tiers import (
@@ -75,7 +75,7 @@ else:
         validate_schema,
     )
     from pytest_shard import shard_of
-    from test_layout_paths import build_cross_layout_node_map
+    from test_layout_paths import build_cross_layout_node_map, infer_nodes_layout
 
 EXACT_REFERENCE_TEST = (
     "test/core/test_sample_output_exact.py::"
@@ -241,11 +241,21 @@ def load_allowlist(path: Path) -> tuple[list[dict[str, str]], list[dict[str, str
 
 
 def check_collection_skips(
-    skips: dict[str, str], allowed: list[dict[str, str]], report: Report
+    skips: dict[str, str],
+    allowed: list[dict[str, str]],
+    report: Report,
+    *,
+    allowlist_layout: str | None = None,
+    inventory_layout: str | None = None,
 ) -> None:
     """Refuse modules that skipped at collection unless each is allowlisted."""
     raw_listed = {entry["node_id"]: entry for entry in allowed}
-    resolved_map = build_cross_layout_node_map(raw_listed.keys(), skips.keys())
+    resolved_map = build_cross_layout_node_map(
+        raw_listed.keys(),
+        skips.keys(),
+        source_layout=allowlist_layout,
+        target_layout=inventory_layout,
+    )
     listed = {
         resolved_map.get(node, node): entry for node, entry in raw_listed.items()
     }
@@ -531,12 +541,20 @@ def _resolve_lane_allowlist(
     allowlist: list[dict[str, str]],
     kind: str,
     inventory: dict[str, set[str]],
+    *,
+    allowlist_layout: str | None = None,
+    inventory_layout: str | None = None,
 ) -> dict[str, dict[str, str]]:
     """Resolve lane allowlist entries against ``inventory`` across legacy and Wave 3 layouts."""
     raw_allowed = {
         entry["node_id"]: entry for entry in allowlist if entry.get("lane") == kind
     }
-    allowed_map = build_cross_layout_node_map(raw_allowed.keys(), inventory.keys())
+    allowed_map = build_cross_layout_node_map(
+        raw_allowed.keys(),
+        inventory.keys(),
+        source_layout=allowlist_layout,
+        target_layout=inventory_layout,
+    )
     return {allowed_map.get(node, node): entry for node, entry in raw_allowed.items()}
 
 
@@ -549,6 +567,8 @@ def check_linux_lane(
     report: Report,
     *,
     schema: int = SCHEMA_V1,
+    allowlist_layout: str | None = None,
+    inventory_layout: str | None = None,
 ) -> None:
     """Check one Linux lane's selection and its core-test outcomes."""
     resolved = validate_schema(schema)
@@ -580,7 +600,13 @@ def check_linux_lane(
             unexpected,
         )
 
-    allowed = _resolve_lane_allowlist(allowlist, kind, inventory)
+    allowed = _resolve_lane_allowlist(
+        allowlist,
+        kind,
+        inventory,
+        allowlist_layout=allowlist_layout,
+        inventory_layout=inventory_layout,
+    )
     if kind == "abi3_smoke":
         _check_abi3_smoke_lane(
             name, expression, expected, outcomes, inventory, allowed, report
@@ -734,7 +760,20 @@ def run_guard(
     inventory, collection_skips = load_inventory(inventories[0])
     report.note(f"inventory: {len(inventory)} tests from {inventories[0].name}")
     allowlist, allowed_skips = load_allowlist(allowlist_path)
-    check_collection_skips(collection_skips, allowed_skips, report)
+    inventory_layout = infer_nodes_layout(
+        [*inventory.keys(), *collection_skips.keys()]
+    )
+    allowlist_layout = infer_nodes_layout([
+        *(entry["node_id"] for entry in allowlist),
+        *(entry["node_id"] for entry in allowed_skips),
+    ])
+    check_collection_skips(
+        collection_skips,
+        allowed_skips,
+        report,
+        allowlist_layout=allowlist_layout,
+        inventory_layout=inventory_layout,
+    )
 
     required = _required_lanes(
         schema=resolved,
@@ -780,7 +819,15 @@ def run_guard(
             else tier
         )
         check_linux_lane(
-            key, union, inventory, lane_tier, allowlist, report, schema=resolved
+            key,
+            union,
+            inventory,
+            lane_tier,
+            allowlist,
+            report,
+            schema=resolved,
+            allowlist_layout=allowlist_layout,
+            inventory_layout=inventory_layout,
         )
     return report
 

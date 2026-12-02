@@ -214,6 +214,7 @@ rebuild-meson:
 # one of those, run its directory directly (`pytest test/cmd`) or `make
 # test-all`. CI selects by markers and is unaffected by this default.
 TEST_DEFAULT_PATHS := test/test_api_surface.py test/core test/data_model test/physics test/io_tests
+TEST_WAVE3_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
 # Worker cap for the everyday run. pytest-xdist distributes the selection
 # across up to TEST_JOBS processes with work stealing, the same scheduler CI
 # uses; the measured local wall time drops from about 10 minutes serial to
@@ -229,7 +230,14 @@ test: lint-fortran-constants lint-python-constants
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
-	$(PYTHON) -m pytest $(TEST_DEFAULT_PATHS) -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
+	@if [ -d test/core ] || [ -d test/data_model ] || [ -d test/io_tests ]; then \
+		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
+	elif [ -d test/unit ] || [ -d test/native ] || [ -d test/tooling ] || [ -d test/e2e ]; then \
+		TEST_PATHS="$(TEST_WAVE3_DEFAULT_PATHS)"; \
+	else \
+		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
+	fi; \
+	$(PYTHON) -m pytest $$TEST_PATHS -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
 
 # Smoke tests - fast critical path tests for CI
 test-smoke:

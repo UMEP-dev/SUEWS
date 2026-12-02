@@ -746,7 +746,7 @@ def load_tests(
     return tests, sources
 
 
-LEGACY_TEST_SUBDIRS: frozenset[str] = frozenset({
+LEGACY_ONLY_SUBDIRS: frozenset[str] = frozenset({
     "core",
     "data_model",
     "io_tests",
@@ -755,15 +755,17 @@ LEGACY_TEST_SUBDIRS: frozenset[str] = frozenset({
     "knowledge",
     "mcp",
     "umep",
-    "physics",
 })
-WAVE3_TEST_SUBDIRS: frozenset[str] = frozenset({
+WAVE3_ONLY_SUBDIRS: frozenset[str] = frozenset({
     "tooling",
     "unit",
     "native",
-    "physics",
     "e2e",
 })
+SHARED_TEST_SUBDIRS: frozenset[str] = frozenset({"physics"})
+LEGACY_TEST_SUBDIRS: frozenset[str] = LEGACY_ONLY_SUBDIRS | SHARED_TEST_SUBDIRS
+WAVE3_TEST_SUBDIRS: frozenset[str] = WAVE3_ONLY_SUBDIRS | SHARED_TEST_SUBDIRS
+_VALID_LAYOUTS: frozenset[str] = frozenset({"legacy", "wave3"})
 
 
 def _posix_path(path: str) -> str:
@@ -782,8 +784,26 @@ def _split_node_id(node_id: str) -> tuple[str, str | None]:
     return _posix_path(file_part), member_part
 
 
+def _is_valid_node_member(member: str | None) -> bool:
+    """Return True when ``member`` is ``None`` or a well-formed pytest member suffix."""
+    if member is None:
+        return True
+    if not member or member != member.strip():
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in member):
+        return False
+    head, bracket, param_tail = member.partition("[")
+    if not head:
+        return False
+    if bracket and (not param_tail or not param_tail.endswith("]")):
+        return False
+    return all(seg and seg == seg.strip() for seg in head.split("::"))
+
+
 def _test_path_parts(rel_posix: str) -> tuple[str, ...] | None:
     """Return validated path segments for a relative path under ``test/``."""
+    if not rel_posix or rel_posix.startswith(("/", "\\")):
+        return None
     normalised = _posix_path(rel_posix)
     if not normalised.startswith("test/"):
         return None
@@ -793,8 +813,55 @@ def _test_path_parts(rel_posix: str) -> tuple[str, ...] | None:
     return parts
 
 
-def _is_cross_layout_pair(path_a: str, path_b: str) -> bool:
+def _path_layout_kind(parts: tuple[str, ...]) -> str:
+    """Classify a validated ``test/`` path as legacy_only, wave3_only, shared, or other."""
+    if len(parts) == 2:
+        return "legacy_only" if parts[1].endswith(".py") else "other"
+    subdir = parts[1]
+    if subdir in LEGACY_ONLY_SUBDIRS:
+        return "legacy_only"
+    if subdir in WAVE3_ONLY_SUBDIRS:
+        return "wave3_only"
+    if subdir in SHARED_TEST_SUBDIRS:
+        return "shared"
+    return "other"
+
+
+def infer_nodes_layout(nodes: Iterable[str]) -> str | None:
+    """Infer ``"legacy"`` or ``"wave3"`` from disjoint layout-identifying paths."""
+    has_legacy = False
+    has_wave3 = False
+    for node in nodes:
+        file_part, _ = _split_node_id(node)
+        parts = _test_path_parts(file_part)
+        if parts is None:
+            continue
+        kind = _path_layout_kind(parts)
+        if kind == "legacy_only":
+            has_legacy = True
+        elif kind == "wave3_only":
+            has_wave3 = True
+        if has_legacy and has_wave3:
+            return None
+    if has_legacy:
+        return "legacy"
+    if has_wave3:
+        return "wave3"
+    return None
+
+
+def _is_cross_layout_pair(
+    path_a: str,
+    path_b: str,
+    *,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
+) -> bool:
     """Return True when ``path_a`` and ``path_b`` form a legacy <-> Wave 3 file move."""
+    if source_layout is not None and source_layout not in _VALID_LAYOUTS:
+        raise ValueError(f"unknown source_layout {source_layout!r}")
+    if target_layout is not None and target_layout not in _VALID_LAYOUTS:
+        raise ValueError(f"unknown target_layout {target_layout!r}")
     parts_a = _test_path_parts(path_a)
     parts_b = _test_path_parts(path_b)
     if parts_a is None or parts_b is None or parts_a == parts_b:
@@ -805,20 +872,35 @@ def _is_cross_layout_pair(path_a: str, path_b: str) -> bool:
     sub_b = parts_b[1] if len(parts_b) >= 3 else ""
     if sub_a == sub_b:
         return False
-    leg_a = (len(parts_a) == 2 and parts_a[1].endswith(".py")) or (
-        len(parts_a) >= 3 and parts_a[1] in LEGACY_TEST_SUBDIRS
-    )
-    leg_b = (len(parts_b) == 2 and parts_b[1].endswith(".py")) or (
-        len(parts_b) >= 3 and parts_b[1] in LEGACY_TEST_SUBDIRS
-    )
-    w3_a = len(parts_a) >= 3 and parts_a[1] in WAVE3_TEST_SUBDIRS
-    w3_b = len(parts_b) >= 3 and parts_b[1] in WAVE3_TEST_SUBDIRS
-    return (leg_a and w3_b) or (w3_a and leg_b)
+    kind_a = _path_layout_kind(parts_a)
+    kind_b = _path_layout_kind(parts_b)
+    if "other" in (kind_a, kind_b) or kind_a == kind_b:
+        return False
+    if source_layout is not None and source_layout == target_layout:
+        return False
+    if kind_a == "legacy_only" and kind_b == "wave3_only":
+        return source_layout in {None, "legacy"} and target_layout in {None, "wave3"}
+    if kind_a == "wave3_only" and kind_b == "legacy_only":
+        return source_layout in {None, "wave3"} and target_layout in {None, "legacy"}
+    if source_layout == "legacy" and target_layout == "wave3":
+        return kind_a in {"legacy_only", "shared"} and kind_b in {
+            "wave3_only",
+            "shared",
+        }
+    if source_layout == "wave3" and target_layout == "legacy":
+        return kind_a in {"wave3_only", "shared"} and kind_b in {
+            "legacy_only",
+            "shared",
+        }
+    return False
 
 
 def _pair_cross_layout_remaining(
     unmatched_sources: Sequence[str],
     remaining_targets: Sequence[str],
+    *,
+    source_layout: str | None,
+    target_layout: str | None,
 ) -> dict[str, str]:
     """Pair remaining unmatched nodes strictly 1-to-1 across legacy and Wave 3 layouts."""
     targets_by_key: dict[tuple[str, str | None], list[tuple[str, str]]] = defaultdict(
@@ -826,6 +908,8 @@ def _pair_cross_layout_remaining(
     )
     for tgt in remaining_targets:
         tgt_file, tgt_member = _split_node_id(tgt)
+        if not _is_valid_node_member(tgt_member):
+            continue
         tgt_parts = _test_path_parts(tgt_file)
         if tgt_parts is None:
             continue
@@ -835,13 +919,20 @@ def _pair_cross_layout_remaining(
     tgt_candidates: dict[str, list[str]] = defaultdict(list)
     for src in unmatched_sources:
         src_file, src_member = _split_node_id(src)
+        if not _is_valid_node_member(src_member):
+            continue
         src_parts = _test_path_parts(src_file)
         if src_parts is None:
             continue
         matches = [
             tgt
             for tgt, tgt_file in targets_by_key.get((src_parts[-1], src_member), ())
-            if _is_cross_layout_pair(src_file, tgt_file)
+            if _is_cross_layout_pair(
+                src_file,
+                tgt_file,
+                source_layout=source_layout,
+                target_layout=target_layout,
+            )
         ]
         if matches:
             src_candidates[src] = matches
@@ -858,6 +949,9 @@ def _pair_cross_layout_remaining(
 def build_cross_layout_node_map(
     source_nodes: Iterable[str],
     target_nodes: Iterable[str],
+    *,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
 ) -> dict[str, str]:
     """Map ``source_nodes`` onto ``target_nodes`` with exact-first cross-layout fallback.
 
@@ -895,8 +989,19 @@ def build_cross_layout_node_map(
 
     remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
     if unmatched_sources and remaining_targets:
+        eff_src_layout = (
+            source_layout if source_layout is not None else infer_nodes_layout(sources)
+        )
+        eff_tgt_layout = (
+            target_layout if target_layout is not None else infer_nodes_layout(targets)
+        )
         mapping.update(
-            _pair_cross_layout_remaining(unmatched_sources, remaining_targets)
+            _pair_cross_layout_remaining(
+                unmatched_sources,
+                remaining_targets,
+                source_layout=eff_src_layout,
+                target_layout=eff_tgt_layout,
+            )
         )
     return mapping
 
@@ -1151,12 +1256,17 @@ def compute_budget_delta(
     ):
         raise ValueError("baseline call CPU totals overflowed to non-finite values")
 
+    curr_layout = infer_nodes_layout(t.node_id for t in curr_measured)
+    base_layout = infer_nodes_layout(t.node_id for t in base_measured)
     curr_nodes_by_axis: dict[str | None, list[str]] = {}
     for test in curr_measured:
         curr_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
     matched_by_axis: dict[str | None, dict[str, str]] = {
         axis_key: build_cross_layout_node_map(
-            curr_nodes, base_nodes_by_axis.get(axis_key, ())
+            curr_nodes,
+            base_nodes_by_axis.get(axis_key, ()),
+            source_layout=curr_layout,
+            target_layout=base_layout,
         )
         for axis_key, curr_nodes in curr_nodes_by_axis.items()
     }

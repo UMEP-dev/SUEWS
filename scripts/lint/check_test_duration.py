@@ -1727,6 +1727,8 @@ def _scale_artefact(
     changed_files: set[str],
     *,
     min_reference_matches: int,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
 ) -> tuple[ArtefactScale, list[ScaledTest], int]:
     """Normalise one artefact against unchanged reference tests in ``lane_baseline``."""
     measured = [test for test in artefact.tests if test.measured]
@@ -1735,6 +1737,8 @@ def _scale_artefact(
     node_map = cost_markers.build_cross_layout_node_map(
         (test.node_id for test in measured),
         lane_baseline.reference_tests.keys(),
+        source_layout=source_layout,
+        target_layout=target_layout,
     )
 
     ratios: list[float] = []
@@ -1982,6 +1986,8 @@ def _evaluate_lane(
     max_regression: float,
     min_reference_matches: int,
     min_coverage_ratio: float,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
 ) -> tuple[LaneResult, list[ScaledTest]]:
     """Normalise every artefact in ``lane``, aggregate across shards, and judge total."""
     precondition_failure = _check_lane_preconditions(
@@ -1998,6 +2004,8 @@ def _evaluate_lane(
             lane_baseline,
             changed_files,
             min_reference_matches=min_reference_matches,
+            source_layout=source_layout,
+            target_layout=target_layout,
         )
         artefact_scales.append(scale)
         scaled_all.extend(scaled)
@@ -2132,6 +2140,8 @@ def _evaluate_lane(
     deduped_ref_map = cost_markers.build_cross_layout_node_map(
         (item.test.node_id for item in deduped),
         lane_baseline.reference_tests.keys(),
+        source_layout=source_layout,
+        target_layout=target_layout,
     )
 
     changed_deltas: list[TestDelta] = []
@@ -2376,6 +2386,15 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
+    run_layout = cost_markers.infer_nodes_layout(
+        test.node_id for art in artefact_list for test in art.tests
+    )
+    baseline_layout = cost_markers.infer_nodes_layout(
+        node_id
+        for lane_base in active_lanes.values()
+        for node_id in lane_base.reference_tests
+    )
+
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
@@ -2392,6 +2411,8 @@ def check_durations(
             max_regression=max_regression,
             min_reference_matches=min_reference_matches,
             min_coverage_ratio=min_coverage_ratio,
+            source_layout=run_layout,
+            target_layout=baseline_layout,
         )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)

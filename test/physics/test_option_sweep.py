@@ -87,6 +87,7 @@ from supy.data_model.core.model import (
     RSLLevel,
     RSLMethod,
     SMDMethod,
+    SnowUse,
     StabilityMethod,
     StorageHeatMethod,
     WaterUseMethod,
@@ -111,6 +112,17 @@ _SURFACE_ORDER: tuple[tuple[str, str], ...] = (
     ("grass", "Grass"),
     ("bsoil", "BSoil"),
     ("water", "Water"),
+)
+
+# Snow-group columns required for snowpack and melt-water storage accounting.
+# Water has no `fr_Water` output column; its snow fraction is all-or-nothing
+# (`SWE_Water > 0`), matching `test_snow_budget.py`.
+_SNOW_WATER_BALANCE_COLUMNS: tuple[tuple[str, str], ...] = (
+    tuple(("snow", f"SWE_{surface}") for _, surface in _SURFACE_ORDER)
+    + tuple(("snow", f"MwStore_{surface}") for _, surface in _SURFACE_ORDER)
+    + tuple(
+        ("snow", f"fr_{surface}") for _, surface in _SURFACE_ORDER if surface != "Water"
+    )
 )
 
 # Values needing missing inputs or an implemented method combination.
@@ -157,11 +169,9 @@ OPTION_VALUES_REFUSED = {
 # Values that run and then violate one of the sweep's invariants.
 OPTION_VALUES_XFAIL = {
     ("snow_use", 1): (
-        "water balance does not close (max residual ~0.45 mm): snow-free "
-        "land skips its water storage on the snow path (UMEP-dev/SUEWS#1905), "
+        "water balance does not close (max residual ~0.0025 mm): "
         "open-water evaporation is not removed from the water-body store "
-        "(UMEP-dev/SUEWS#1927), and this check omits snow and melt-water "
-        "stores (UMEP-dev/SUEWS#1958)"
+        "(UMEP-dev/SUEWS#1927)"
     ),
 }
 
@@ -679,6 +689,86 @@ def _extract_surface_fractions(
     return weights
 
 
+def _snow_use_flag(
+    df_state_or_config: SUEWSConfig | pd.DataFrame,
+    *,
+    grid: int,
+) -> bool | None:
+    """Return whether ``snow_use`` is enabled for ``grid``, or ``None`` if absent."""
+    if isinstance(df_state_or_config, SUEWSConfig):
+        return int(_unwrap_value(df_state_or_config.model.physics.snow_use)) == 1
+
+    if isinstance(df_state_or_config.columns, pd.MultiIndex):
+        if ("snowuse", "0") in df_state_or_config.columns:
+            raw = df_state_or_config.loc[grid, ("snowuse", "0")]
+        elif "snowuse" in df_state_or_config.columns.get_level_values(0):
+            snowuse_slice = df_state_or_config.loc[grid, "snowuse"]
+            raw = (
+                snowuse_slice.iloc[0]
+                if isinstance(snowuse_slice, pd.Series)
+                else snowuse_slice
+            )
+        else:
+            return None
+    elif "snowuse" in df_state_or_config.columns:
+        raw = df_state_or_config.loc[grid, "snowuse"]
+    else:
+        return None
+
+    value = float(raw)
+    assert np.isfinite(value) and value.is_integer() and int(value) in {0, 1}, (
+        f"Invalid snowuse at grid={grid}: {raw!r}"
+    )
+    return int(value) == 1
+
+
+def _should_include_snow_stores(
+    df_output: pd.DataFrame,
+    df_state: SUEWSConfig | pd.DataFrame,
+    *,
+    grid: int,
+) -> bool:
+    """Decide whether water-balance accounting must include snow stores.
+
+    When ``df_state`` declares ``snow_use`` / ``snowuse``, that flag is
+    authoritative so missing or NaN snow columns fail loudly when snow is
+    enabled while inactive all-NaN snow groups from ``snow_use=0`` runs are
+    ignored. When a minimal ``df_state`` omits ``snowuse``, snow stores are
+    included whenever ``df_output`` carries populated ``snow``-group values.
+    """
+    explicit = _snow_use_flag(df_state, grid=grid)
+    if explicit is not None:
+        return explicit
+
+    if not isinstance(df_output.columns, pd.MultiIndex):
+        return False
+    if "snow" not in df_output.columns.get_level_values(0):
+        return False
+    snow_block = df_output.loc[grid, "snow"]
+    return bool(np.asarray(snow_block.notna()).any())
+
+
+def _snow_storage_mm(snow: pd.DataFrame, weights: np.ndarray) -> pd.Series:
+    """Grid-average snowpack plus melt-water storage, in mm.
+
+    Uses the exact fractional-area convention from ``test_snow_budget.py``:
+    non-water surfaces weight ``SWE_<Surf>`` and ``MwStore_<Surf>`` by
+    ``sfr_surf * fr_<Surf>``, while the water surface is all-or-nothing
+    (no ``fr_Water`` output column exists) and uses ``(SWE_Water > 0)``.
+    """
+    snow_pack = pd.Series(0.0, index=snow.index, dtype=float)
+    melt_water = pd.Series(0.0, index=snow.index, dtype=float)
+    for (_, surface), weight in zip(_SURFACE_ORDER, weights, strict=True):
+        if surface == "Water":
+            snow_frac = (snow["SWE_Water"] > 0.0).astype(float)
+        else:
+            snow_frac = snow[f"fr_{surface}"]
+        area_factor = weight * snow_frac
+        snow_pack += snow[f"SWE_{surface}"] * area_factor
+        melt_water += snow[f"MwStore_{surface}"] * area_factor
+    return snow_pack + melt_water
+
+
 def water_balance_residual_mm(
     df_output: pd.DataFrame,
     df_state: SUEWSConfig | pd.DataFrame,
@@ -687,13 +777,17 @@ def water_balance_residual_mm(
     """Largest per-timestep water-balance residual, in mm.
 
     P + I = E + RO + dS, with storage taken as the surface-fraction-weighted
-    soil store from the debug group plus the surface water state -- the same
-    accounting `test_core_physics.test_water_balance_consistency` uses.
+    soil store from the debug group plus the surface water state -- and, when
+    snow is active, the area- and snow-fraction-weighted snowpack and
+    melt-water stores across every surface (matching ``test_snow_budget.py``).
     Accepts either a `SUEWSConfig` (YAML -> Rust sweep path) or a `df_state`
     DataFrame (used by `test_core_physics.py` and assertion-control tests).
     """
+    include_snow = _should_include_snow_stores(df_output, df_state, grid=grid)
     columns = [("SUEWS", name) for name in ("State", "Rain", "Irr", "Evap", "RO")]
     columns += [("debug", f"ss_{surface}_next") for _, surface in _SURFACE_ORDER]
+    if include_snow:
+        columns += list(_SNOW_WATER_BALANCE_COLUMNS)
     missing = [col for col in columns if col not in df_output.columns]
     assert not missing, f"Missing water balance columns for grid={grid}: {missing}"
     water = df_output.loc[grid, columns]
@@ -713,6 +807,8 @@ def water_balance_residual_mm(
     suews = water["SUEWS"]
     soil_store = water["debug"].dot(weights)
     total_store = soil_store + suews.State
+    if include_snow:
+        total_store += _snow_storage_mm(water["snow"], weights)
     net_input = suews.Rain + suews.Irr - suews.Evap - suews.RO
     # Only the first output has no predecessor; inputs were checked above.
     return float((total_store.diff().iloc[1:] - net_input.iloc[1:]).abs().max())
@@ -1330,3 +1426,235 @@ def test_option_tables_name_real_values():
                 f"COUPLED_OPTION_RUNS[{case.case_id!r}] names unknown forcing "
                 f"column {col!r}"
             )
+
+
+def _synthetic_snow_water_balance_frames(
+    sample_config: SUEWSConfig,
+) -> tuple[pd.DataFrame, pd.DataFrame, SUEWSConfig, dict[str, float]]:
+    """Build a closed 4-step synthetic output with snowpack and melt-water stores.
+
+    Exercises non-water partial snow fractions (`sfr * fr`), all-or-nothing
+    water snow fraction (`sfr * (SWE_Water > 0)`), and water ice disappearance
+    leaving a non-zero `MwStore_Water` remainder (matching `test_snow_budget.py`).
+    """
+    times = pd.date_range("2012-01-01 00:05", periods=4, freq="5min")
+    index = pd.MultiIndex.from_product([[1], times], names=["grid", "datetime"])
+    sfr_by_surface = {
+        "Paved": 0.30,
+        "Bldgs": 0.10,
+        "EveTr": 0.05,
+        "DecTr": 0.10,
+        "Grass": 0.20,
+        "BSoil": 0.10,
+        "Water": 0.15,
+    }
+    columns = [("SUEWS", name) for name in ("State", "Rain", "Irr", "Evap", "RO")]
+    columns += [("debug", f"ss_{surface}_next") for _, surface in _SURFACE_ORDER]
+    columns += list(_SNOW_WATER_BALANCE_COLUMNS)
+    df_out = pd.DataFrame(0.0, index=index, columns=pd.MultiIndex.from_tuples(columns))
+
+    # Non-water snowpack and melt-water stores under partial snow cover.
+    df_out["snow", "fr_Paved"] = [0.0, 0.50, 0.50, 0.25]
+    df_out["snow", "SWE_Paved"] = [0.0, 4.0, 6.0, 2.0]
+    df_out["snow", "MwStore_Paved"] = [0.0, 0.2, 0.6, 0.4]
+
+    df_out["snow", "fr_Grass"] = [0.0, 0.25, 0.25, 0.0]
+    df_out["snow", "SWE_Grass"] = [0.0, 2.0, 4.0, 0.0]
+    df_out["snow", "MwStore_Grass"] = [0.0, 0.4, 0.8, 0.0]
+
+    # Water snowpack is all-or-nothing (no fr_Water column). At step 3, the
+    # water pack clears (SWE_Water=0) while MwStore_Water retains a remainder
+    # that must carry zero weight once SWE_Water == 0.
+    df_out["snow", "SWE_Water"] = [0.0, 4.0, 6.0, 0.0]
+    df_out["snow", "MwStore_Water"] = [0.0, 0.5, 0.2, 0.05]
+
+    # Compute independent exact area-weighted storage per step (without calling
+    # `_snow_storage_mm`) and balance via Rain / RO.
+    weights = np.array([sfr_by_surface[surface] for _, surface in _SURFACE_ORDER])
+    expected_snow_store = pd.Series(
+        [
+            0.0,
+            sfr_by_surface["Paved"] * 0.50 * (4.0 + 0.2)
+            + sfr_by_surface["Grass"] * 0.25 * (2.0 + 0.4)
+            + sfr_by_surface["Water"] * 1.0 * (4.0 + 0.5),
+            sfr_by_surface["Paved"] * 0.50 * (6.0 + 0.6)
+            + sfr_by_surface["Grass"] * 0.25 * (4.0 + 0.8)
+            + sfr_by_surface["Water"] * 1.0 * (6.0 + 0.2),
+            sfr_by_surface["Paved"] * 0.25 * (2.0 + 0.4)
+            + sfr_by_surface["Grass"] * 0.0 * (0.0 + 0.0)
+            + sfr_by_surface["Water"] * 0.0 * (0.0 + 0.05),
+        ],
+        index=times,
+        dtype=float,
+    )
+    delta_store = expected_snow_store.diff().fillna(0.0)
+    # Positive storage changes are supplied by Rain; negative changes leave as RO.
+    df_out.loc[1, ("SUEWS", "Rain")] = np.maximum(delta_store.to_numpy(), 0.0)
+    df_out.loc[1, ("SUEWS", "RO")] = np.maximum(-delta_store.to_numpy(), 0.0)
+
+    state_cols = pd.MultiIndex.from_tuples(
+        [("sfr_surf", f"({i},)") for i in range(len(_SURFACE_ORDER))]
+        + [("snowuse", "0")],
+        names=["var", "ind_dim"],
+    )
+    df_state = pd.DataFrame(
+        [[*weights.tolist(), 1]],
+        index=[1],
+        columns=state_cols,
+    )
+
+    cfg = build_sweep_config(sample_config, {"snow_use": SnowUse.ENABLED})
+    land_cover = cfg.sites[0].properties.land_cover
+    for field, surface in _SURFACE_ORDER:
+        getattr(land_cover, field).sfr = RefValue(sfr_by_surface[surface])
+
+    return df_out, df_state, cfg, sfr_by_surface
+
+
+def test_water_balance_counts_snow_and_melt_water_stores_by_area_weight(
+    sample_config_loaded,
+):
+    """Snowpack and melt-water stores weight by sfr * fr (and SWE_Water > 0)."""
+    # ARRANGE
+    df_out, df_state, cfg, sfr = _synthetic_snow_water_balance_frames(
+        sample_config_loaded
+    )
+    df_state_no_flag = df_state.drop(columns=[("snowuse", "0")])
+
+    # ACT / ASSERT: closed across config, explicit df_state, and implicit snow columns
+    assert water_balance_residual_mm(df_out, cfg) == pytest.approx(0.0, abs=1e-12)
+    assert water_balance_residual_mm(df_out, df_state) == pytest.approx(0.0, abs=1e-12)
+    assert water_balance_residual_mm(df_out, df_state_no_flag) == pytest.approx(
+        0.0, abs=1e-12
+    )
+
+    # Sensitivity controls: every snow and melt-water term contributes with its
+    # exact area and snow-fraction weight.
+    step_t1 = df_out.index[1]
+    step_t2 = df_out.index[2]
+    step_t3 = df_out.index[3]
+
+    for col, row, delta, expected in (
+        (("snow", "SWE_Paved"), step_t2, 2.0, 2.0 * sfr["Paved"] * 0.50),
+        (("snow", "MwStore_Grass"), step_t2, 4.0, 4.0 * sfr["Grass"] * 0.25),
+        (("snow", "SWE_Water"), step_t1, 2.0, 2.0 * sfr["Water"] * 1.0),
+        (("snow", "MwStore_Water"), step_t1, 2.0, 2.0 * sfr["Water"] * 1.0),
+        # Once SWE_Water == 0 at step 3, MwStore_Water carries zero snow fraction.
+        (("snow", "MwStore_Water"), step_t3, 3.0, 0.0),
+    ):
+        perturbed = df_out.copy()
+        perturbed.loc[row, col] += delta
+        assert water_balance_residual_mm(perturbed, cfg) == pytest.approx(
+            expected, abs=1e-12
+        )
+
+    # Missing or corrupted snow columns fail loudly when snow is active.
+    missing_col = df_out.drop(columns=[("snow", "MwStore_Water")])
+    with pytest.raises(AssertionError, match="Missing water balance columns"):
+        water_balance_residual_mm(missing_col, cfg)
+    with pytest.raises(AssertionError, match="Missing water balance columns"):
+        water_balance_residual_mm(missing_col, df_state_no_flag)
+
+    for bad_value in (np.nan, -999.0):
+        damaged = df_out.copy()
+        damaged.loc[step_t1, ("snow", "fr_Paved")] = bad_value
+        with pytest.raises(AssertionError, match="Invalid water balance input"):
+            water_balance_residual_mm(damaged, cfg)
+
+
+def _soil_and_surface_residual_mm(
+    df_output: pd.DataFrame,
+    config: SUEWSConfig,
+    *,
+    grid: int = 1,
+) -> float:
+    """Legacy water-balance residual counting only soil and surface water stores."""
+    weights = _extract_surface_fractions(config, grid=grid)
+    suews = df_output.loc[grid, "SUEWS"]
+    debug = df_output.loc[grid, "debug"]
+    soil_store = debug[[f"ss_{surface}_next" for _, surface in _SURFACE_ORDER]].dot(
+        weights
+    )
+    total_store = soil_store + suews["State"]
+    net_input = suews["Rain"] + suews["Irr"] - suews["Evap"] - suews["RO"]
+    return float((total_store.diff().iloc[1:] - net_input.iloc[1:]).abs().max())
+
+
+def test_water_balance_non_snow_runs_match_soil_and_surface_accounting(
+    sample_sweep_base,
+):
+    """Non-snow runs ignore inactive snow columns and keep identical residuals."""
+    # ARRANGE
+    base_config, df_forcing = sample_sweep_base
+    cfg_no_snow = build_sweep_config(base_config, {"snow_use": SnowUse.DISABLED})
+    df_output, _ = run_simulation(df_forcing, cfg_no_snow, serial_mode=True)
+    expected = _soil_and_surface_residual_mm(df_output, cfg_no_snow)
+
+    weights = _extract_surface_fractions(cfg_no_snow, grid=1)
+    state_cols = pd.MultiIndex.from_tuples(
+        [("sfr_surf", f"({i},)") for i in range(len(_SURFACE_ORDER))]
+        + [("snowuse", "0")],
+        names=["var", "ind_dim"],
+    )
+    df_state = pd.DataFrame([[*weights.tolist(), 0]], index=[1], columns=state_cols)
+    df_state_no_flag = df_state.drop(columns=[("snowuse", "0")])
+    df_output_no_snow_group = df_output.drop(columns=["snow"], level=0)
+    df_output_spurious_snow = df_output.copy()
+    df_output_spurious_snow.loc[1, ("snow", "SWE_Paved")] = 10.0
+
+    # ACT / ASSERT: exact equality across every non-snow caller form
+    assert df_output.loc[1, "snow"].isna().all().all()
+    np.testing.assert_equal(water_balance_residual_mm(df_output, cfg_no_snow), expected)
+    np.testing.assert_equal(water_balance_residual_mm(df_output, df_state), expected)
+    np.testing.assert_equal(
+        water_balance_residual_mm(df_output, df_state_no_flag), expected
+    )
+    np.testing.assert_equal(
+        water_balance_residual_mm(df_output_no_snow_group, cfg_no_snow), expected
+    )
+    np.testing.assert_equal(
+        water_balance_residual_mm(df_output_spurious_snow, cfg_no_snow), expected
+    )
+
+
+def test_water_balance_closes_on_cold_snowfall_run_with_snow_stores(sample_sweep_base):
+    """Counting snowpack and melt-water stores closes a real cold snowfall run."""
+    # ARRANGE: 2 hours of steady snowfall (-5 degC, 1 mm h-1) on the sample site
+    base_config, df_forcing = sample_sweep_base
+    cfg_snow = build_sweep_config(base_config, {"snow_use": SnowUse.ENABLED})
+    df_cold = df_forcing.iloc[:24].copy()
+    df_cold["Tair"] = -5.0
+    df_cold["rain"] = 1.0 / 12.0
+    df_cold["RH"] = 80.0
+
+    # ACT
+    df_output, _ = run_simulation(df_cold, cfg_snow, serial_mode=True)
+    residual_with_snow = water_balance_residual_mm(df_output, cfg_snow)
+    residual_without_snow = _soil_and_surface_residual_mm(df_output, cfg_snow)
+
+    # ASSERT
+    snow = df_output.loc[1, "snow"]
+    assert snow["SWE_Paved"].iloc[-1] > 1.0
+    assert snow["SWE_Water"].iloc[-1] > 1.0
+    assert residual_without_snow > 0.05
+    assert residual_with_snow < WATER_CLOSURE_TOLERANCE_MM
+
+
+def test_water_balance_snow_stores_remove_water_pack_residual_on_sample_day(
+    sample_sweep_base,
+):
+    """On the warm sample day, snow stores eliminate the ~0.062 mm water-pack peak."""
+    # ARRANGE
+    base_config, df_forcing = sample_sweep_base
+    cfg_snow = build_sweep_config(base_config, {"snow_use": SnowUse.ENABLED})
+
+    # ACT
+    df_output, _ = run_simulation(df_forcing, cfg_snow, serial_mode=True)
+    residual_with_snow = water_balance_residual_mm(df_output, cfg_snow)
+    residual_without_snow = _soil_and_surface_residual_mm(df_output, cfg_snow)
+
+    # ASSERT: snow stores remove the water-surface pack residual (~0.062 mm),
+    # leaving only the open-water evaporation defect tracked in #1927 (~0.0025 mm).
+    assert residual_without_snow > 0.05
+    assert residual_with_snow < 0.01
+    assert residual_with_snow < residual_without_snow

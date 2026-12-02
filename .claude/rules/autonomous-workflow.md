@@ -99,7 +99,7 @@ It applies in both modes; the sections below give the pipeline's detail.
 
 ### Agents (Principles 1 and 3)
 
-- An agent opens a pull request only when asked, or when the invoked skill says so.
+- An agent opens a pull request only when the person directing the session has asked for it, directly or through their standing instructions, or when the invoked skill says so. [decision: software maintainer, 2026-12-02]
 - A question the tree or the rules answer is not handed back.
   One they do not answer is decided and reported as a choice, unless it changes a model output value, changes what a user of the model sees, or cannot be undone.
 - A problem outside the goal is reported, not fixed in the same change.
@@ -157,9 +157,13 @@ without reading prose:
   `Applied:` drives the batch coverage split; `Blocking question:` / `Next:` carry
   the needs-discussion reason fix-issue echoes.
 - needs-split -> umbrella decomposition (`work-sizing.md`), not implementation.
-  The five-stage pipeline terminates here at "umbrella proposed"; a human creates
-  the umbrella and sub-issues, and sweeping the resulting waves is outside this
-  contract (each child re-enters the pipeline as its own issue).
+  The five-stage pipeline stops here at "umbrella proposed" until a maintainer
+  approves the decomposition table (`work-sizing.md`, "Canonical decomposition
+  table and minimal child template"); a maintainer creates the umbrella and
+  sub-issues, or approves that table authorising an agent to post the table
+  comment, create and link the listed sub-issues using the fixed minimal
+  template, and tick the parent checklist (each child then re-enters the
+  pipeline as its own leaf issue). [decision: software maintainer, 2026-12-02]
 - fix-issue -> audit-pr / merge: `[fix-issue] PR-ready report` with `Audit loop:`
   and `Remaining:`. fix-issue terminates at PR-ready; it never merges.
 - audit-pr -> fix-issue / split-pr: `Verdict: clean|needs-attention`,
@@ -246,8 +250,8 @@ Every stage partitions its actions into three tiers:
 The following are ALWAYS human-gated, in every stage and both modes:
 
 - Merging or enqueuing a PR (`queue-pr --enqueue` / any `gh pr merge`).
-- Closing, superseding, or marking an issue duplicate.
-- Creating issues or parent/child links (umbrella decomposition).
+- Closing, superseding, or marking an issue duplicate manually or outside merge. Placing a closing keyword (`Fixes #N`) in a PR body or commit message is covered by the human merge gate above rather than being a separate close action (`.claude/rules/pr-description.md`, "Issue links (Fixes vs Refs)"). [decision: software maintainer, 2026-12-02]
+- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table (`work-sizing.md`), which covers posting that table comment on the parent, creating and natively linking the listed sub-issues using the fixed minimal template, and ticking the parent checklist -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02]
 - Pushing to a branch the agent did not create this run (including any force-push
   or rewrite), or editing the body/metadata of a PR you do not own.
 - Posting to a reporter or onto a PR you do not own.

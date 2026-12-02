@@ -4,7 +4,7 @@ For a trivial PR (typo, one-line doc/CI tweak, mechanical pin), replace this tem
 Format prose as one line per paragraph (do not hard-wrap mid-sentence; GitHub renders single newlines as line breaks).
 -->
 
-<!-- Issue link: use Fixes #N only when merging closes the issue; otherwise Refs #N -->
+<!-- Issue link: use Fixes #N when merging resolves the issue; use Refs #N only for the five permitted cases in .claude/rules/pr-description.md -->
 
 ## Why
 
@@ -25,7 +25,7 @@ Conditional sections -- include ONLY those triggered by the diff, then delete th
 - `## Numerical change`    (label `0-numerics:change`): see `.claude/rules/physics-change-evidence.md`
 - `## Bridge contract`     (`src/suews_bridge/**` changes): see `.claude/rules/rust/bridge-contract.md`
 - `## Schema migration`    (`CURRENT_SCHEMA_VERSION` bump): see `.claude/rules/python/schema-versioning.md`
-- `## Stack`               (stacked PR series): list reading/merge order and `Refs #<original>`
+- `## Stack`               (stacked PR series): list reading/merge order; include `Refs #<original-PR>` when carved from an existing PR, plus `Refs #<issue>` on non-final children and `Fixes #<issue>` on the final stacked child (retargeted to `master` before merge)
 -->
 
 ## How to review

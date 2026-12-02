@@ -13,14 +13,18 @@ and bundled.
 
 ## A right-sized issue
 
-A good issue is one actionable concern with a clear "done":
+Calibrate **issues** and **pull requests** as two separate units: [decision: software maintainer, 2026-12-02]
+
+- **Leaf issue = unit of acceptance:** one actionable concern with a single checkable "Done" reachable by one focused PR, or -- when a split is forced -- at most a 2--3 PR stack or 2 parallel independent PRs (overturn the 2--3 PR stack bound if legitimate single-concern leaves routinely need deeper stacks).
+- **Umbrella issue = tracking parent:** a container with no single-PR "Done" state (for example a multi-subsystem sweep). It closes by its native sub-issues and checklist, never by a single PR, and **never takes direct partial-fix code PRs**. Prefer one umbrella level (umbrella -> leaf sub-issues). [decision: software maintainer, 2026-12-02]
+
+A good leaf issue:
 
 - Describes a single problem or change, not a list of separable deliverables.
 - Has an acceptance criterion (or a small, coherent set) a PR author can test
   against.
 - Points a contributor at the files, API, CLI, or docs area to inspect.
-- Can land as one focused PR, or as a short ordered series of independently
-  mergeable PRs.
+- Can land as one focused PR, or within the leaf split bounds defined above. [decision: software maintainer, 2026-12-02]
 - Is self-contained: it does not require resolving unrelated decisions first.
 
 ### Split it (readiness `needs-split`) when
@@ -58,10 +62,28 @@ A good PR is one logical change addressing one issue (or one coherent slice):
 - Minimal cross-subsystem blast radius.
 
 Soft heuristic: aim for a focused diff a reviewer can hold in their head (roughly
-a few hundred lines of meaningful change). Mechanical or generated diffs
-(formatting sweeps, regenerated artefacts, large fixture updates) do not count
-against this, but isolate them in their own commits or PRs so the semantic change
-stays small and reviewable.
+100--500 lines of meaningful change; overturn if reviewers report slices
+routinely exceed single-sitting reviewability or create avoidable merge-queue
+churn). Mechanical or generated diffs (formatting sweeps, regenerated artefacts,
+large fixture updates) do not count against this, but isolate them in their own
+commits or PRs so the semantic change stays small and reviewable. Batch
+mechanical sweeps by **coherent slice** (one subsystem or invariant group, each
+a single leaf issue) rather than per-file micro-PRs or chat-only shadow wave
+labels (`Wave X-A`, `Track 3B`): if a slice is worth naming, it is either a
+native GitHub sub-issue or one PR, never neither. [decision: software maintainer, 2026-12-02] (origin: legacy `Refs` buckets `#2366`, `#2309`, `#2165`, `#2188`; recognised from agent actions before PR creation).
+
+**No drive-by fold-ins; standalone no-issue PRs:** problems found outside the goal are
+never folded into an unrelated PR (`.claude/rules/autonomous-workflow.md`,
+"Agents"). A standalone PR with **no issue link** is permitted only for (a)
+strictly non-behavioural hygiene (typos, comments, docs wording, fixing lint
+findings -- never adding or modifying `scripts/lint/**` -- and private/internal
+dead code, excluding public Python API governed by `python/deprecation.md`), up
+to roughly 100 meaningful lines (overturn if standalone hygiene PRs introduce
+regressions or smuggle behavioural changes), still recorded under "found outside
+scope", or (b) maintainer-initiated governance rule or skill proposals
+(`.claude/**`, `.agents/skills/**`, templates). Any behavioural side-bug enters
+the decomposition/delta table or out-of-scope batch; never mislink it via `Refs`
+to an unrelated PR or pilot. [decision: software maintainer, 2026-12-02]
 
 ### Split it when
 
@@ -106,37 +128,99 @@ small preparatory refactor PR first, then the fix on top.
 ## Umbrella decomposition for large splits
 
 When a `needs-split` issue decomposes into several related children, structure it
-as a parent umbrella plus sub-issues so a human (or an automated runner that
-consumes this umbrella format) can sweep them in order. The SUEWS pipeline itself
-stops at "umbrella proposed"; creating the umbrella and running the waves is
-outside its five stages. Structure:
+as a parent umbrella plus native sub-issues so a human (or an automated runner
+that consumes this umbrella format; any automated runner must use the repo's
+tiered labels only and stop at the human merge gate in
+`.claude/rules/autonomous-workflow.md`) can sweep them in order. The SUEWS
+five-stage pipeline stops at "umbrella proposed" until a maintainer approves the
+decomposition table below; once approved, an agent may create and link the
+listed children using the fixed template, and each child re-enters the pipeline
+as its own leaf issue. [decision: software maintainer, 2026-12-02] [procedure: Principle 2]
 
-- The parent issue carries the maintainer summary, the overall "done", and the
-  preserved original report and raiser attribution.
-- Each child is a focused, independently mergeable sub-issue, linked to the parent
-  with GitHub native sub-issues (not body mentions).
-- Record the children as a checklist on the parent (`- [ ] #N <task-id>: <title>`)
-  and group them into dependency-ordered waves: each wave is a set of children
-  with no unmet dependency on a later wave.
-- Label each child with the repo's tiered labels only (`1-` type, `2-` area,
-  `3-` priority, `4-` status, and `0-` automation labels where a rule calls for
-  them). Mark a child that needs scientific or design judgement with
-  `4-needs-science` or `4-needs-discussion`, and note in the checklist any child
-  that must pause the sweep before its wave runs.
-- A status diagram (for example a mermaid graph with todo/wip/done/blocked
-  classes) on the parent is optional but helps track wave progress.
+### Canonical decomposition table and minimal child template
 
-Creating the umbrella and children is human-gated (see `triage-issue`); propose
-the structure and apply only after approval.
+The parent issue carries the maintainer summary, the overall "Done", and the
+preserved original report and raiser attribution. Before creating sub-issues for
+a `needs-split` issue or umbrella, present one compact, privacy-scrubbed table
+(no private tracker IDs, local paths, private host names, or external
+`@`-mentions) alongside the fixed minimal child body template below
+(`triage-issue` uses this exact format): [decision: software maintainer, 2026-12-02]
+
+| Column | Content |
+|---|---|
+| `Title` | Verbatim issue title |
+| `Done` | One-line checkable acceptance criterion |
+| `Wave` | Execution order (maps onto the parent checklist below, never onto GitHub issue labels) |
+| `Labels` | Tiered repo labels only (`1-`, `2-`, `3-`, `4-`, and `0-` where a rule calls for them) |
+| `Opens PR?` | `yes`, `no`, or `blocked` (`4-needs-science` / `4-needs-discussion`) |
+
+Fixed minimal child body template (no agent-invented prose, zero `@`-mentions):
+
+```markdown
+Parent: #<parent>
+Approved decomposition: <link to parent approval comment>
+
+## Done
+<verbatim Done cell from approved table>
+```
+
+Maintainer approval of the table (recorded by posting the scrubbed table with
+approver name and date as a comment on the parent issue) covers exactly four
+actions: (1) posting that table comment on the parent, (2) creating each listed
+sub-issue using the fixed minimal template above, (3) linking them via GitHub
+native `Sub-issues`, and (4) updating and ticking the parent body checklist
+(`- [ ] #N <task-id>: <title>`) as each leaf closes. Approval **never** covers
+merging, enqueueing, closing issues, or work outside a leaf's approved Done line
+(newly discovered scope enters a delta table). A status diagram (for example a
+mermaid graph with todo/wip/done/blocked classes) on the parent is optional. [decision: software maintainer, 2026-12-02] [procedure: Principle 2]
+
+### Tripwire and legacy-bucket cutoff
+
+- **3-`Refs` tripwire:** before opening a third partial-fix `Refs` PR against an
+  undecomposed issue (`subIssuesSummary.total == 0`), halt and propose a
+  decomposition table (overturn if genuinely single-concern leaves routinely
+  require three or more non-stacked partial `Refs` PRs without benefiting from
+  decomposition). Count only open or merged partial-fix PRs (Case 4 and
+  undeclared partials in `.claude/rules/pr-description.md`); exclude approved
+  stack non-final children (Case 1), umbrella pointers beside `Fixes #<native-leaf>`
+  (Case 2), context-only mentions (Case 3), post-merge-only checks (Case 5), and
+  closed-unmerged or superseded PRs. [decision: software maintainer, 2026-12-02] (origin: legacy `Refs` buckets `#2366`, `#2309`, `#2165`, `#2188`; recognised from agent actions before PR creation).
+- **No direct partial-fix PRs on decomposed umbrellas:** never open a partial-fix
+  `Refs` PR directly against an umbrella that already has native sub-issues
+  without either `Fixes #<native-leaf>` or an approved Case 1 `Refs #<native-leaf>`
+  beside it (outside Case 3 context-only mentions). [decision: software maintainer, 2026-12-02] (recognised from the PR description during `audit-pr` and agent actions before PR creation).
+- **Legacy-bucket cutoff:** `#2366`, `#2309`, `#2165`, and `#2188` take no new
+  partial-fix `Refs` PRs until a decomposition table is approved. Already-open
+  PRs finish as they are and update their link once leaves exist to follow
+  `.claude/rules/pr-description.md` (`Fixes #<leaf>`, or approved Case 1
+  `Refs #<leaf>` if part of a multi-PR leaf split, subject to the `Refs` ->
+  `Fixes` timing guard). [decision: software maintainer, 2026-12-02]
+
+### Umbrella closure check
+
+Never close an umbrella by reading only its body checklist. Before proposing or
+executing closure, verify via GitHub GraphQL `subIssuesSummary { total completed }`
+that `total > 0` and `total == completed`, confirm every non-native item in the
+parent body checklist is ticked or accounted for, and record an explicit reason
+on the parent for any sub-issue unlinked before closure. An issue with
+`total == 0` is not a decomposed umbrella: either decompose it first or handle
+it as a leaf issue. [procedure: Principle 1, 2] (origin: `#2083` / `#2349`; recognised from agent actions before closure).
 
 ---
 
 ## Default relationships
 
-- One issue -> one PR is the default.
-- One large issue -> an ordered series of small PRs (stacked), each independently
-  mergeable, tracked under the parent.
-- Avoid many issues -> one PR; bundle only trivially related changes.
+- One leaf issue -> one PR (`Fixes #N`) is the default. [decision: software maintainer, 2026-12-02]
+- One leaf issue forced to split -> an ordered stacked series within the leaf
+  stack bound ("A right-sized issue" above), final child carrying `Fixes #N`
+  (retargeted to `master` before merge); parallel independent children are
+  capped at 2 (more than 2 signals `needs-split`; overturn if genuinely
+  single-concern issues routinely require 3+ independent parallel PRs). [decision: software maintainer, 2026-12-02]
+- One large/multi-concern issue -> umbrella + native leaf sub-issues via an
+  approved decomposition table ("Canonical decomposition table and minimal
+  child template" above). [decision: software maintainer, 2026-12-02]
+- Avoid many issues -> one PR; bundle only trivially related changes within one
+  coherent leaf. [decision: software maintainer, 2026-12-02]
 
 ## Where this is checked
 

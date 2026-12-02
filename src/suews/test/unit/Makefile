@@ -4,14 +4,20 @@
 #        (from src/suews):            make test-fortran
 #        (from this directory):       make run
 #
-# The kernel subset the tests exercise is recompiled here, into ./build, with
-# runtime checks on. Nothing is read from or written to the library build's
-# objects, `mod/` or `lib/` directories, so this target cannot change what
-# `make dev` builds, and vice versa.
+# The kernel subset the tests exercise is recompiled, with runtime checks on,
+# into build/fortran-unit-tests at the repository root (BUILD_DIR below). That
+# directory sits outside src/suews, so the library's cleanup (`make -C src/suews
+# clean`, which deletes every *.o and *.mod under src/suews) and the stale-object
+# invalidation `make dev` runs when its build configuration changes can never
+# reach it; `make dev` itself writes only build/cpXY. Nothing is read from the
+# library's objects, `mod/` or `lib/` either, so neither build can change the
+# other.
 
 # Paths
-KERNEL_DIR := ../../src
-BUILD_DIR := build
+UNIT_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+REPO_ROOT := $(abspath $(UNIT_DIR)/../../../..)
+KERNEL_DIR := $(UNIT_DIR)/../../src
+BUILD_DIR := $(REPO_ROOT)/build/fortran-unit-tests
 OBJ_DIR := $(BUILD_DIR)/obj
 MOD_DIR := $(BUILD_DIR)/mod
 BIN_DIR := $(BUILD_DIR)/bin
@@ -47,6 +53,13 @@ TEST_FFLAGS := -cpp -ffree-line-length-none -frecursive -Wall -Wextra \
 	$(CHECKFLAGS) -I$(MOD_DIR) -J$(MOD_DIR)
 
 CFLAGS_C := -O0 -g -Wall
+
+# Configuration stamp: the compilers and flags that reach the compile lines.
+# It is rewritten only when its content changes, so running with a different
+# FC, CC or flag set rebuilds everything, and an unchanged rerun rebuilds
+# nothing.
+CONFIG_STAMP := $(BUILD_DIR)/config.stamp
+CONFIG_TEXT := FC=$(FC) | CC=$(CC) | KERNEL_FFLAGS=$(KERNEL_FFLAGS) | TEST_FFLAGS=$(TEST_FFLAGS) | CFLAGS_C=$(CFLAGS_C)
 
 # Kernel sources the tests depend on, in module-dependency order (the order of
 # UTILS and PHYS in ../../Makefile). Each object is chained to the one before
@@ -87,7 +100,7 @@ SELFTEST_FAILURES := 3
 
 TEST_BINS := $(addprefix $(BIN_DIR)/,$(TESTS) $(SELFTEST))
 
-.PHONY: all build run clean
+.PHONY: all build run clean FORCE
 all: run
 
 build: $(TEST_BINS)
@@ -95,22 +108,30 @@ build: $(TEST_BINS)
 $(OBJ_DIR) $(MOD_DIR) $(BIN_DIR):
 	mkdir -p $@
 
-$(OBJ_DIR)/suews_ctrl_error_tls.o: $(KERNEL_DIR)/suews_ctrl_error_tls.c Makefile | $(OBJ_DIR)
+$(CONFIG_STAMP): FORCE | $(OBJ_DIR)
+	@if [ ! -f $@ ] || [ "$$(cat $@)" != '$(CONFIG_TEXT)' ]; then \
+		printf '%s\n' '$(CONFIG_TEXT)' > $@; \
+		echo "[OK] build configuration recorded in $@; rebuilding"; \
+	fi
+
+FORCE:
+
+$(OBJ_DIR)/suews_ctrl_error_tls.o: $(KERNEL_DIR)/suews_ctrl_error_tls.c $(UNIT_DIR)/Makefile $(CONFIG_STAMP) | $(OBJ_DIR)
 	$(CC) $(CFLAGS_C) -c $< -o $@
 
 # One explicit rule per kernel object; each depends on its predecessor.
 define kernel_rule
-$(OBJ_DIR)/$(1).o: $(KERNEL_DIR)/$(1).f95 $(2) Makefile | $(OBJ_DIR) $(MOD_DIR)
+$(OBJ_DIR)/$(1).o: $(KERNEL_DIR)/$(1).f95 $(2) $(UNIT_DIR)/Makefile $(CONFIG_STAMP) | $(OBJ_DIR) $(MOD_DIR)
 	$(FC) $(KERNEL_FFLAGS) -c $$< -o $$@
 endef
 KERNEL_PREV := $(OBJ_DIR)/suews_ctrl_error_tls.o
 $(foreach src,$(KERNEL_SRC),$(eval $(call kernel_rule,$(src),$(KERNEL_PREV)))$(eval KERNEL_PREV := $(OBJ_DIR)/$(src).o))
 
-$(FRAMEWORK_OBJ): test_framework.f95 Makefile | $(OBJ_DIR) $(MOD_DIR)
+$(FRAMEWORK_OBJ): $(UNIT_DIR)/test_framework.f95 $(UNIT_DIR)/Makefile $(CONFIG_STAMP) | $(OBJ_DIR) $(MOD_DIR)
 	$(FC) $(TEST_FFLAGS) -c $< -o $@
 
 # Each test program links the framework and the whole kernel subset.
-$(BIN_DIR)/%: %.f95 $(FRAMEWORK_OBJ) $(KERNEL_OBJS) Makefile | $(BIN_DIR)
+$(BIN_DIR)/%: $(UNIT_DIR)/%.f95 $(FRAMEWORK_OBJ) $(KERNEL_OBJS) $(UNIT_DIR)/Makefile $(CONFIG_STAMP) | $(BIN_DIR)
 	$(FC) $(TEST_FFLAGS) $< $(FRAMEWORK_OBJ) $(KERNEL_OBJS) -o $@
 
 # Run every test program, then the harness self-test. Exit non-zero if any

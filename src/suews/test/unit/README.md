@@ -9,18 +9,21 @@ They complement the pytest suite, which reaches the kernel only through a full s
 make test-fortran                  # from the repository root
 make -C src/suews test-fortran     # same, from the kernel Makefile
 make -C src/suews/test/unit run    # same, from this directory
-make -C src/suews/test/unit clean  # remove build/
+make -C src/suews/test/unit clean  # remove build/fortran-unit-tests (also: make -C src/suews clean-test-fortran)
 ```
 
 Only `gfortran` (7 or later, for `-finit-derived`) and `gcc` are needed; `make dev` is not required, and this target does not touch anything `make dev` builds.
 Other compilers can be named with `FC=... CC=...` on the command line, provided they accept the flags below.
+The compilers and flags in use are recorded in `build/fortran-unit-tests/config.stamp`; when they change, the next run rebuilds everything instead of reusing objects built with the old settings.
 
 The run prints one `SUMMARY` line per suite and a final total, and exits non-zero when any assertion fails, any test program crashes or reports no `SUMMARY`, or the harness self-test does not fail in the expected way.
 
 ## How the build works
 
-`Makefile` recompiles the kernel subset the tests use (constants, the state types, `module_ctrl_type`, the error modules, `module_util_meteo`, and the stability, LUMPS and OHM modules) into `build/`, with its own module directory.
-Nothing is linked from `src/suews/src/*.o`, `mod/` or `lib/`, so the two builds cannot contaminate each other.
+`Makefile` recompiles the kernel subset the tests use (constants, the state types, `module_ctrl_type`, the error modules, `module_util_meteo`, and the stability, LUMPS and OHM modules) into `build/fortran-unit-tests/` at the repository root, with its own module directory.
+That directory is deliberately outside `src/suews/`: the library's `make -C src/suews clean` deletes every `*.o` and `*.mod` under `src/suews/`, and `make dev` clears the same objects when its build configuration changes, so test artefacts kept there could vanish mid-build.
+`make dev` writes only `build/cpXY/`, and nothing is linked from `src/suews/src/*.o`, `mod/` or `lib/`, so neither build can change the other.
+The top-level `make clean` removes the whole `build/` directory, harness included.
 The kernel subset is listed in dependency order in `KERNEL_SRC`; a test that needs another module adds it there, after the modules it `USE`s.
 
 Kernel and tests are compiled with the runtime checks and poisoning that make initialisation faults visible:
@@ -39,7 +42,7 @@ No floating-point traps are enabled, matching every shipped profile: NaN propaga
   Components without a default initialiser are reported as `[INFO] known gap` lines, not asserted.
 - `test_atmmoiststab.f95`: `cal_AtmMoist` against its definitions and physical ranges (including saturation, sub-zero and low-pressure inputs), the stability functions at neutral, the unsupported-method error (code 107), and `cal_Stab` on the neutral (`H = 0` and `|H|` below `eps_fp`), unstable, stable, clipped and near-zero-wind branches, checked against Monin-Obukhov identities, plus the non-finite-input error (code 110).
 - `test_lumps.f95`: `LUMPS_cal_QHQE` energy closure `QH + QE = Q* + QF - QS - Qm` across vegetation states and signs of `Q*`, the beta offset at zero available energy, vegetation bounds and monotonicity, absent vegetated surfaces (#2363), the snow path, and the later-iteration branch.
-- `test_ohm.f95`: `OHM_QS_cal` and the `OHM_dqndt_cal` filter (cold start, steady state, ramp slope recovered at 60 s, 300 s and 3600 s timesteps).
+- `test_ohm.f95`: `OHM_QS_cal` and the `OHM_dqndt_cal` filter (cold start, an equilibrium preserved from the cold start, exponential convergence from a displaced state past the cold start at the 0.5 h timescale, ramp slope recovered at 60 s, 300 s and 3600 s timesteps).
 - `test_selftest_failures.f95`: asserts three false things on purpose (a false condition, a NaN compared with a huge tolerance, a NaN checked for finiteness).
   The runner requires it to exit non-zero with exactly three failures, so a framework change that lets a false or NaN assertion pass fails the run.
 

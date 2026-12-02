@@ -379,8 +379,9 @@ include Makefile.deps
 	$(FC) $(FCFLAGS) -c $< -o $@
 
 # Fortran unit tests (gh#505): builds its own runtime-checked copy of the
-# kernel subset under test/unit/build, so it never touches the objects above.
-# See test/unit/README.md.
+# kernel subset under build/fortran-unit-tests at the repository root, outside
+# this directory, so `clean` here never deletes its objects and it never
+# touches the objects above. See test/unit/README.md.
 test-fortran:
 	$(MAKE) -C test/unit run
 

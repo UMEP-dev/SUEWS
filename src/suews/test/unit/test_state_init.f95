@@ -179,11 +179,23 @@ CONTAINS
       CALL check_equal_int(s%anohm_coeff_count, 0, 'anohm_coeff_count')
       CALL check_false(s%anohm_coeff_ready, 'anohm_coeff_ready')
       CALL check_all_equal(s%anohm_working_tHr, -999.0D0, 'anohm_working_tHr')
+      CALL check_all_equal(s%anohm_working_sd, -999.0D0, 'anohm_working_sd')
       CALL check_all_equal(s%anohm_working_ta, -999.0D0, 'anohm_working_ta')
+      CALL check_all_equal(s%anohm_working_rh, -999.0D0, 'anohm_working_rh')
+      CALL check_all_equal(s%anohm_working_pres, -999.0D0, 'anohm_working_pres')
+      CALL check_all_equal(s%anohm_working_ws, -999.0D0, 'anohm_working_ws')
       CALL check_all_equal(s%anohm_working_ah, -999.0D0, 'anohm_working_ah')
       CALL check_all_equal(s%anohm_coeff_tHr, -999.0D0, 'anohm_coeff_tHr')
+      CALL check_all_equal(s%anohm_coeff_sd, -999.0D0, 'anohm_coeff_sd')
+      CALL check_all_equal(s%anohm_coeff_ta, -999.0D0, 'anohm_coeff_ta')
+      CALL check_all_equal(s%anohm_coeff_rh, -999.0D0, 'anohm_coeff_rh')
+      CALL check_all_equal(s%anohm_coeff_pres, -999.0D0, 'anohm_coeff_pres')
       CALL check_all_equal(s%anohm_coeff_ws, -999.0D0, 'anohm_coeff_ws')
+      CALL check_all_equal(s%anohm_coeff_ah, -999.0D0, 'anohm_coeff_ah')
       CALL check_all_equal(s%anohm_a1_surf, -999.0D0, 'anohm_a1_surf')
+      CALL check_all_equal(s%anohm_a2_surf, -999.0D0, 'anohm_a2_surf')
+      CALL check_all_equal(s%anohm_a3_surf, -999.0D0, 'anohm_a3_surf')
+      CALL check_false(s%iter_safe, 'iter_safe')
    END SUBROUTINE test_ohm_state_defaults
 
    SUBROUTINE test_stebbs_state_defaults()
@@ -209,6 +221,7 @@ CONTAINS
       CALL check_all_equal(s%dataout_line_u_rsl, -999.0D0, 'dataout_line_u_rsl')
       CALL check_all_equal(s%dataout_line_t_rsl, -999.0D0, 'dataout_line_t_rsl')
       CALL check_all_equal(s%dataout_line_q_rsl, -999.0D0, 'dataout_line_q_rsl')
+      CALL check_false(s%iter_safe, 'iter_safe')
       CALL check_false(ALLOCATED(s%buildings), 'buildings not allocated before ALLOCATE')
    END SUBROUTINE test_stebbs_state_defaults
 

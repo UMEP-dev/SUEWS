@@ -44,13 +44,24 @@ NON_METABOLIC_TERMS = (
 )
 
 
+_BRIDGE_MODULES = ("supy.suews_bridge", "suews_bridge")
+
+
 def _rust_library_available() -> bool:
-    """Return True when the Rust Python bridge exposes run_suews()."""
-    for module_name in ("supy.suews_bridge", "suews_bridge"):
+    """Return True when the Rust Python bridge exposes run_suews().
+
+    Only a bridge module that is genuinely absent counts as "not available".
+    Any other import failure (a missing dependency inside the extension, an
+    ABI or loader error, an initialisation error) propagates, so a broken
+    compiled extension fails collection loudly instead of skipping the tests.
+    """
+    for module_name in _BRIDGE_MODULES:
         try:
             module = import_module(module_name)
-        except Exception:
-            continue
+        except ModuleNotFoundError as exc:
+            if exc.name == module_name:
+                continue
+            raise
         if hasattr(module, "run_suews"):
             return True
     return False

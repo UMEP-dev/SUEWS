@@ -2424,7 +2424,10 @@ SUBROUTINE tstep( &
       ! Occupants release metabolic_rate in total, split by ratio_metabolic_latent_sensible
       ! into a sensible part (heats indoor air) and a latent part (water vapour that leaves
       ! with the exchanged air). Both are anthropogenic heat released by the building, so
-      ! QEC_bldg carries their sum and no longer shrinks as the latent ratio grows (GH#1881).
+      ! QEC_bldg carries their sum and its metabolic contribution no longer shrinks as the
+      ! latent ratio grows (GH#1881). Only that metabolic contribution is independent of the
+      ! ratio: the sensible fraction still sets indoor air temperature and hence the
+      ! heating/cooling loads and purchased energy, so QEC_bldg as a whole can still change.
       QEC_bldg_tstepFA = QEC_heating_tstepFA + QEC_cooling_tstepFA + QEC_dhw_tstepFA &
                          + QH_metabolism_tstepFA + QE_metabolism_tstepFA &
                          + QH_appliance_tstepFA + QH_lighting_tstepFA

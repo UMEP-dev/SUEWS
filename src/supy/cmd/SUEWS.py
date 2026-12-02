@@ -4,6 +4,7 @@ import multiprocessing
 import os
 from pathlib import Path
 import sys
+import traceback
 
 import click
 
@@ -92,6 +93,88 @@ def _detect_config_format(config_path):
         return "namelist"
 
 
+def _is_debug_enabled() -> bool:
+    """Return True when ``SUEWS_DEBUG`` opts into full diagnostic tracebacks."""
+    return os.environ.get("SUEWS_DEBUG", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _format_exception_message(exc: BaseException) -> str:
+    """Format an exception message while preserving any attached ``__notes__``."""
+    base = str(exc) or type(exc).__name__
+    notes = [str(note) for note in getattr(exc, "__notes__", ()) if str(note)]
+    if notes:
+        return "\n".join([base, *notes])
+    return base
+
+
+def _expected_user_error_types() -> tuple[type[BaseException], ...]:
+    """Return exception classes representing expected user, config, or kernel errors."""
+    types: list[type[BaseException]] = [OSError, ValueError]
+    try:
+        import yaml  # ruff: ignore[import-outside-top-level]
+
+        types.append(yaml.YAMLError)
+    except ImportError:
+        pass
+    try:
+        from pydantic import ValidationError  # ruff: ignore[import-outside-top-level]
+
+        types.append(ValidationError)
+    except ImportError:
+        pass
+    try:
+        from .. import SUEWSKernelError  # ruff: ignore[import-outside-top-level]
+
+        types.append(SUEWSKernelError)
+    except ImportError:
+        pass
+    return tuple(types)
+
+
+def _check_non_mapping_yaml(config_path: Path) -> str | None:
+    """Return a clear error message if *config_path* parses to a non-mapping YAML root."""
+    try:
+        import yaml  # ruff: ignore[import-outside-top-level]
+
+        with config_path.open("r", encoding="utf-8") as handle:
+            parsed = yaml.safe_load(handle)
+    except Exception:
+        return None
+    if parsed is None:
+        return f"Configuration file '{config_path}' is empty; expected a YAML mapping."
+    if not isinstance(parsed, dict):
+        return (
+            f"Configuration file '{config_path}' must contain a YAML mapping "
+            f"(got {type(parsed).__name__})."
+        )
+    return None
+
+
+def _emit_cli_error(
+    exc: BaseException,
+    *,
+    unexpected: bool = False,
+) -> None:
+    """Write a formatted CLI error to stderr and include a traceback only in debug mode."""
+    message = _format_exception_message(exc)
+    if unexpected:
+        click.echo(
+            f"Unexpected error ({type(exc).__name__}): {message}",
+            err=True,
+        )
+    else:
+        click.echo(f"Error: {message}", err=True)
+
+    if _is_debug_enabled():
+        click.echo("\nFull traceback:", err=True)
+        click.echo(traceback.format_exc(), err=True)
+    elif unexpected:
+        click.echo(
+            "Re-run with SUEWS_DEBUG=1 to include diagnostic details.",
+            err=True,
+        )
+
+
 def _run_with_yaml(config_path):
     """Run SUEWS simulation using YAML configuration.
 
@@ -112,7 +195,13 @@ def _run_with_yaml(config_path):
     try:
         # Load configuration and run simulation
         click.echo("Loading YAML configuration ...")
-        sim = SUEWSSimulation(str(config_path))
+        try:
+            sim = SUEWSSimulation(str(config_path))
+        except TypeError as exc:
+            non_mapping_error = _check_non_mapping_yaml(config_path)
+            if non_mapping_error is not None:
+                raise ValueError(non_mapping_error) from exc
+            raise
 
         # Check if forcing is loaded
         if (
@@ -162,18 +251,14 @@ def _run_with_yaml(config_path):
 
         click.echo("\nSUEWS run successfully done!")
 
-    except FileNotFoundError as e:
-        click.echo(f"Error: {e}", err=True)
-        sys.exit(1)
     except KeyboardInterrupt:
         click.echo("\nSimulation interrupted by user.", err=True)
         sys.exit(130)
+    except _expected_user_error_types() as e:
+        _emit_cli_error(e)
+        sys.exit(1)
     except Exception as e:
-        import traceback
-
-        click.echo(f"Error running simulation: {e}", err=True)
-        click.echo("\nFull traceback:", err=True)
-        click.echo(traceback.format_exc(), err=True)
+        _emit_cli_error(e, unexpected=True)
         sys.exit(1)
 
 
@@ -282,12 +367,11 @@ def _run_with_namelist(path_runcontrol):
     except KeyboardInterrupt:
         click.echo("\nSimulation interrupted by user.", err=True)
         sys.exit(130)
+    except _expected_user_error_types() as e:
+        _emit_cli_error(e)
+        sys.exit(1)
     except Exception as e:
-        import traceback
-
-        click.echo(f"Error: {e}", err=True)
-        click.echo("\nFull traceback:", err=True)
-        click.echo(traceback.format_exc(), err=True)
+        _emit_cli_error(e, unexpected=True)
         sys.exit(1)
 
 
@@ -323,6 +407,8 @@ To migrate from namelist to YAML::
 
     $ suews convert -i RunControl.nml -o config.yml
     $ suews run config.yml
+
+Set SUEWS_DEBUG=1 to include full Python tracebacks on errors.
 
 For more information, see: https://docs.suews.io/
 """,

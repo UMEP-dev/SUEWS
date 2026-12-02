@@ -723,3 +723,76 @@
   .bm-verdict { padding: 20px; gap: 16px; }
   .bm-verdict-summary { font-size: 1.05rem; }
 }
+
+/* ========== Colour keys (legends) ==========
+ * Every shaded panel carries a visible key, so the colour meaning does
+ * not live only in the caption prose. The shade ramp mirrors the cell
+ * fill rule (mix of --bad scaled to the panel maximum). */
+.bm-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  margin-top: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+.bm-key-label { color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.1em; font-size: 0.64rem; }
+.bm-key-ramp { display: inline-flex; align-items: center; gap: 8px; }
+.bm-key-ramp i {
+  display: inline-block;
+  width: 120px;
+  height: 11px;
+  border-radius: 2px;
+  border: 1px solid var(--border-light);
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--bad) 60%, transparent));
+}
+.bm-key-ramp.bar i { background: linear-gradient(to right, color-mix(in srgb, var(--bad) 40%, transparent), color-mix(in srgb, var(--bad) 95%, transparent)); }
+.bm-key-swatch { display: inline-flex; align-items: center; gap: 6px; }
+.bm-key-swatch i { width: 11px; height: 11px; border-radius: 2px; flex-shrink: 0; }
+.bm-key-swatch.better i { background: var(--veg-green); }
+.bm-key-swatch.same i { background: var(--text-muted); }
+.bm-key-swatch.worse i { background: var(--energy-orange); }
+
+/* two-column matrix (RSL height x measurement window) */
+.bm-matrix-2 {
+  grid-template-columns: minmax(96px, auto) repeat(2, minmax(96px, 1fr));
+  max-width: 420px;
+  margin-top: 22px;
+}
+
+/* ========== Release provenance (data-versioning summary) ========== */
+.bm-vers-wrap { overflow-x: auto; }
+.bm-vers {
+  border-collapse: collapse;
+  width: 100%;
+  min-width: 640px;
+  font-size: 0.86rem;
+}
+.bm-vers caption {
+  text-align: left;
+  font-size: 0.82rem;
+  font-style: italic;
+  color: var(--text-muted);
+  padding-bottom: 10px;
+}
+.bm-vers th {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 0.64rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  text-align: left;
+  padding: 0 12px 10px 0;
+  border-bottom: 1px solid var(--border-medium);
+}
+.bm-vers td {
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--text-secondary);
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--border-light);
+  white-space: nowrap;
+}
+.bm-vers td:first-child { color: var(--text-primary); }

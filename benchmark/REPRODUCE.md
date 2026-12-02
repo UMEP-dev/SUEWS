@@ -1,10 +1,10 @@
 # SUEWS multi-version benchmark -- reproducibility across releases
 
-Reproducible energy-balance benchmark statistics for the KCL / London site (Ward et al. 2016) across SUEWS `supy` releases, holding forcing, config, observations, evaluation period and statistic definitions constant and varying only the `supy` version. This document recreates every number from scratch.
+Reproducible energy-balance and air-temperature benchmark statistics for the KCL / London site (Ward et al. 2016) across SUEWS `supy` releases, holding forcing, config, observations, evaluation period and statistic definitions constant and varying only the `supy` version. This document recreates every number from scratch.
 
 ## What this proves
 
-For each release, re-running it in its pinned environment yields a **byte-identical stats fingerprint** (SHA-256 of the rounded-to-2dp stats table). All releases consume the **same** obs hash, forcing hash, config hash and stats module, over the **same** period -- only `supy` (and the pandas it is compatible with) differs.
+For each release, re-running it in its pinned environment yields **byte-identical stats fingerprints** (SHA-256 of the rounded-to-2dp stats table; one for the energy-balance fluxes and one for the RSL air temperature). All releases consume the **same** obs hash, forcing hash, RSL obs hash and stats modules, over the **same** period; each release reads its own schema-valid config (one `config_hash` per release, all derived from the same canonical config) -- only `supy`, that config's schema, and the pandas it is compatible with differ.
 
 ## Results
 
@@ -16,12 +16,12 @@ The machine-readable per-release statistics, fingerprints and provenance are in 
 
 ## Inputs and provenance
 
-- **Config** (committable): canonical `inputs/UK-LO-KCL_Ward.yaml`, plus a per-release config `inputs/config_<release>.yml` valid in that release's own schema. `suews-convert` is NOT a YAML schema migrator (it converts old table inputs -- RunControl.nml / df_state -- to YAML), so per-release configs are produced by a load-then-dump round-trip in each release's own venv: `SUEWSSimulation(canonical).config.model_dump()` to YAML. Each release thus records its own schema (2025.10.15 / 2025.11.20 use `0.1`; 2026.1.28 / 2026.4.3 use `2025.12`; 2025.7.6 predates schema versioning). Because the run uses the release's parsed config either way, the round-trip changes no numbers -- it just makes each release's schema-valid config explicit and archivable. The per-release `config_hash` and `config_schema` are recorded in `index.json` and each `provenance.json`.
+- **Config** (committable): canonical `inputs/UK-LO-KCL_Ward.yaml`, plus a per-release config `inputs/config_<release>.yml` valid in that release's own schema. `suews-convert` is NOT a YAML schema migrator (it converts old table inputs -- RunControl.nml / df_state -- to YAML), so per-release configs are produced by a load-then-dump round-trip in each release's own venv: `SUEWSSimulation(canonical).config.model_dump()` to YAML. Each release thus records its own schema (2025.10.15 / 2025.11.20 use `0.1`; 2026.1.28 / 2026.4.3 use `2025.12`; 2026.6.5 uses `2026.5`; 2025.7.6 predates schema versioning). Because the run uses the release's parsed config either way, the round-trip changes no numbers -- it just makes each release's schema-valid config explicit and archivable. The per-release `config_hash` and `config_schema` are recorded in `index.json` and each `provenance.json`.
 - **Forcing** (sensitive, gitignored): the original `inputs/Kc1_data_ldown.txt` (27-column) is converted once to the 24-column canonical SUEWS forcing `inputs/Kc1_forcing_canonical.txt` (collapse the three `-999` per-vegetation LAI columns to one; drop the trailing `isec`).
 - **Obs** (sensitive, gitignored): `Kc1_Obs.csv`, fetched at run time from the restricted Zenodo record.
 - **Restricted archive**: a single restricted record carries the observations, the RSL profile and the canonical forcing, so a run can source both obs and forcing from it. Anonymous file fetch returns 403; a from-Zenodo run reproduces the local fingerprint exactly.
 - **Stats module** (committable): `bench_stats.py`.
-- **Period**: 2011-01-01 to 2013-12-31 (fixed).
+- **Period**: 2011-01-01 to 2013-12-31 (fixed) for the energy-balance fluxes; the RSL air-temperature observations cover two 2013 windows, 2013-01-01 to 2013-03-18 and 2013-04-28 to 2013-06-27 (`bench_rsl.WINDOWS`).
 
 ## 0. Determinism env (export for every command below)
 
@@ -47,7 +47,7 @@ done
 ## 2. Per-version pinned environments
 
 ```bash
-for V in 2025.7.6 2025.10.15 2025.11.20 2026.1.28 2026.4.3; do
+for V in 2025.7.6 2025.10.15 2025.11.20 2026.1.28 2026.4.3 2026.6.5; do
   uv venv --python 3.12 .venv-$V
   uv pip install --python .venv-$V/bin/python "supy==$V"
   case $V in 2025.*) uv pip install --python .venv-$V/bin/python "pandas<3" ;; esac
@@ -61,7 +61,7 @@ The 2025.x releases ship a forcing reader using `...diff()[-1]`, which raises `K
 ## 3. Run the benchmark (each release, full period, twice)
 
 ```bash
-for V in 2025.7.6 2025.10.15 2025.11.20 2026.1.28 2026.4.3; do
+for V in 2025.7.6 2025.10.15 2025.11.20 2026.1.28 2026.4.3 2026.6.5; do
   mkdir -p results/$V
   .venv-$V/bin/python run_benchmark.py \
     --version $V \
@@ -76,7 +76,7 @@ done
 
 `run_benchmark.py` runs supy twice and asserts the two fingerprints match. It tolerates the API differences across releases: newer releases accept `start_date` / `end_date` on `run()`; 2025.7.x do not (a plain `run()` over the full forcing, which spans exactly the fixed period, is equivalent); and 2025.7.6's `SUEWSSimulation.run()` wrapper unpacks two values from `run_supy_ser`, which returns four in that release, so the driver bypasses the wrapper and calls the engine directly, taking the model output.
 
-`--rsl-obs` enables the second axis (air temperature). From the same model run the driver takes the RSL vertical profile, interpolates the modelled temperature to the obs heights (6.5 / 12.5 / 16 m, a port of esmae's `interpolate_heights`), and scores MAE/MBE against the observed T over the two 2013 windows (Jan&ndash;Mar, Apr&ndash;Jun). It carries its own fingerprint (`rsl_fingerprint`), reproduced on the second run. The RSL axis is additive and fault-tolerant: a release whose output lacks a usable RSL profile is logged with `rsl_note` and still produces its energy-balance result.
+`--rsl-obs` enables the second axis (air temperature). From the same model run the driver takes the RSL vertical profile, interpolates the modelled temperature to the obs heights (6.5 / 12.5 / 16 m, a port of esmae's `interpolate_heights`), and scores MAE/MBE against the observed T over the two 2013 windows (2013-01-01 to 2013-03-18, 2013-04-28 to 2013-06-27). It carries its own fingerprint (`rsl_fingerprint`), reproduced on the second run. The RSL axis is additive and fault-tolerant: a release whose output lacks a usable RSL profile is logged with `rsl_note` and still produces its energy-balance result.
 
 ## 4. Build the combined index
 

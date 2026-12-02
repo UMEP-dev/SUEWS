@@ -49,6 +49,7 @@ NULLABLE = "legitimately_optional_nullable"
 BASE = "all_surfaces_baseline"
 SNOW = "snow_cold"
 EHC_SPARTACUS = "spartacus_ehc_stebbs"
+IRRIGATION = "irrigation_and_dls"
 
 LAND_COVER = {
     "PavedProperties": ("paved",),
@@ -121,6 +122,7 @@ class Case:
     mutate: Mutator | None
     path: tuple[Any, ...]
     rejected: bool
+    bare_null: bool = False
 
     @property
     def fragment(self) -> str:
@@ -131,6 +133,8 @@ class Case:
             return f"initial_states.{self.path[3]}.{self.path[4]}"
         if self.path[3] == "land_cover":
             return f"land_cover.{self.path[4]}.{self.path[5]}"
+        if self.path[3] in {"anthropogenic_emissions", "irrigation"}:
+            return ".".join(str(part) for part in self.path[3:])
         # STEBBS messages name the field within its block.
         return str(self.path[-1])
 
@@ -337,6 +341,294 @@ def _stebbs_cases(key: str, section: str) -> list[Case]:
     return cases
 
 
+def _day_profile(key: str) -> list[Case]:
+    """Witness every DayProfile field against apply_anthro_emis_overrides gates.
+
+    Gates are stated directly from the engine bridge (yaml_config.rs) rather
+    than imported from required_fields.py so removing a guard fails here.
+    """
+    _, day = key.split(".")
+
+    def _path(section: str, field: str) -> tuple[Any, ...]:
+        return (
+            "sites",
+            0,
+            "properties",
+            "anthropogenic_emissions",
+            section,
+            field,
+            day,
+        )
+
+    def _case(
+        section: str,
+        field: str,
+        label: str,
+        anchor: str,
+        mutate: Mutator | None,
+        rejected: bool,
+    ) -> Case:
+        return Case(
+            key,
+            f"{section}.{field}, {label}",
+            anchor,
+            mutate,
+            _path(section, field),
+            rejected,
+            bare_null=True,
+        )
+
+    cases: list[Case] = []
+    # Degree-day base temperatures: read under every emissions method (0 and 7 included).
+    for field in ("baset_cooling", "baset_heating"):
+        cases += [
+            _case(
+                "heat",
+                field,
+                "emissions 0",
+                BASE,
+                _physics(emissions={"value": 0}),
+                True,
+            ),
+            _case("heat", field, "emissions 2", BASE, None, True),
+            _case(
+                "heat",
+                field,
+                "emissions 7 (STEBBS)",
+                EHC_SPARTACUS,
+                _physics(emissions={"value": 7}, storage_heat={"value": 7}),
+                True,
+            ),
+        ]
+    # Read under every emissions method except 0 and 7.
+    for field in ("qf0_beu", "popdensdaytime"):
+        cases += [
+            _case("heat", field, "emissions 2", BASE, None, True),
+            _case(
+                "heat",
+                field,
+                "emissions 0",
+                BASE,
+                _physics(emissions={"value": 0}),
+                False,
+            ),
+            _case(
+                "heat",
+                field,
+                "emissions 7 (STEBBS)",
+                EHC_SPARTACUS,
+                _physics(emissions={"value": 7}, storage_heat={"value": 7}),
+                False,
+            ),
+        ]
+    # Jarvi et al. (2011) heat basis: units digit 2 or 5.
+    for field in ("qf_a", "qf_b", "qf_c"):
+        cases += [
+            _case("heat", field, "emissions 2 (J11)", BASE, None, True),
+            _case(
+                "heat",
+                field,
+                "emissions 5 (J11 detailed)",
+                BASE,
+                _physics(emissions={"value": 5}),
+                True,
+            ),
+            _case(
+                "heat",
+                field,
+                "emissions 1 (L11)",
+                BASE,
+                _physics(emissions={"value": 1}),
+                False,
+            ),
+            _case(
+                "heat",
+                field,
+                "emissions 0",
+                BASE,
+                _physics(emissions={"value": 0}),
+                False,
+            ),
+        ]
+    # Loridan et al. (2011) / updated heat basis: units digit 1, 3, 4 or 6.
+    for field in ("ah_min", "ah_slope_heating"):
+        cases += [
+            _case(
+                "heat",
+                field,
+                "emissions 1 (L11)",
+                BASE,
+                _physics(emissions={"value": 1}),
+                True,
+            ),
+            _case(
+                "heat",
+                field,
+                "emissions 4 (L11 detailed)",
+                BASE,
+                _physics(emissions={"value": 4}),
+                True,
+            ),
+            _case("heat", field, "emissions 2 (J11)", BASE, None, False),
+            _case(
+                "heat",
+                field,
+                "emissions 0",
+                BASE,
+                _physics(emissions={"value": 0}),
+                False,
+            ),
+        ]
+    # Updated L11 cooling slope: units digit 3 or 6.
+    cases += [
+        _case(
+            "heat",
+            "ah_slope_cooling",
+            "emissions 3",
+            BASE,
+            _physics(emissions={"value": 3}),
+            True,
+        ),
+        _case(
+            "heat",
+            "ah_slope_cooling",
+            "emissions 6",
+            BASE,
+            _physics(emissions={"value": 6}),
+            True,
+        ),
+        _case(
+            "heat",
+            "ah_slope_cooling",
+            "emissions 1",
+            BASE,
+            _physics(emissions={"value": 1}),
+            False,
+        ),
+        _case("heat", "ah_slope_cooling", "emissions 2", BASE, None, False),
+    ]
+    # CO2 vehicle emission factor: CO2 methods >= 11.
+    cases += [
+        _case(
+            "co2",
+            "emission_factor_co2_vehicle",
+            "emissions 12 (CO2)",
+            BASE,
+            _chain(_point_source, _physics(emissions={"value": 12})),
+            True,
+        ),
+        _case("co2", "emission_factor_co2_vehicle", "emissions 2", BASE, None, False),
+    ]
+    # Detailed traffic rate: units digit 4, 5 or 6.
+    cases += [
+        _case(
+            "co2",
+            "traffic_rate",
+            "emissions 4 (detailed)",
+            BASE,
+            _physics(emissions={"value": 4}),
+            True,
+        ),
+        _case(
+            "co2",
+            "traffic_rate",
+            "emissions 15 (CO2 detailed)",
+            BASE,
+            _chain(_point_source, _physics(emissions={"value": 15})),
+            True,
+        ),
+        _case("co2", "traffic_rate", "emissions 2", BASE, None, False),
+        _case(
+            "co2",
+            "traffic_rate",
+            "emissions 12 (CO2 non-detailed)",
+            BASE,
+            _chain(_point_source, _physics(emissions={"value": 12})),
+            False,
+        ),
+    ]
+    return cases
+
+
+def _weekly_profile(key: str) -> list[Case]:
+    """Witness every WeeklyProfile day against apply_irrigation_overrides gates."""
+    _, day = key.split(".")
+    daywat_path = ("sites", 0, "properties", "irrigation", "daywat", day)
+    daywatper_path = ("sites", 0, "properties", "irrigation", "daywatper", day)
+    return [
+        Case(
+            key,
+            "daywat, modelled water use",
+            BASE,
+            None,
+            daywat_path,
+            True,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "daywat, observed water use",
+            BASE,
+            _physics(water_use="observed"),
+            daywat_path,
+            False,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "daywatper, active watering day",
+            IRRIGATION,
+            None,
+            daywatper_path,
+            True,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "daywatper, non-watering day",
+            BASE,
+            None,
+            daywatper_path,
+            False,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "daywatper, observed water use",
+            BASE,
+            _physics(water_use="observed"),
+            daywatper_path,
+            False,
+            bare_null=True,
+        ),
+    ]
+
+
+def _stebbs_archetype_name(key: str) -> list[Case]:
+    """Witness bare null on ArchetypeProperties.archetype_name under STEBBS on/off."""
+    path = ("sites", 0, "properties", "building_archetype", "archetype_name")
+    return [
+        Case(
+            key,
+            "STEBBS on",
+            BASE,
+            _stebbs(enabled=True),
+            path,
+            True,
+            bare_null=True,
+        ),
+        Case(
+            key,
+            "STEBBS off",
+            BASE,
+            _stebbs(enabled=False),
+            path,
+            False,
+            bare_null=True,
+        ),
+    ]
+
+
 # group -> (ledger section, case builder, whether some case must reject null)
 WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_irrigation_fraction_gated": (
@@ -374,6 +666,21 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
         lambda key: _stebbs_cases(key, "stebbs"),
         True,
     ),
+    "nullable_day_profile_gated": (
+        "optional_plain_with_default",
+        _day_profile,
+        True,
+    ),
+    "nullable_weekly_profile_gated": (
+        "optional_plain_with_default",
+        _weekly_profile,
+        True,
+    ),
+    "nullable_stebbs_archetype_name_gated": (
+        "optional_plain_with_default",
+        _stebbs_archetype_name,
+        True,
+    ),
 }
 
 
@@ -402,7 +709,10 @@ ALL_CASES = _all_cases()
 
 @pytest.fixture(scope="module")
 def anchors() -> dict[str, dict[str, Any]]:
-    return {name: build_anchor_dict(name) for name in (BASE, SNOW, EHC_SPARTACUS)}
+    return {
+        name: build_anchor_dict(name)
+        for name in (BASE, SNOW, EHC_SPARTACUS, IRRIGATION)
+    }
 
 
 def test_every_witnessed_ledger_entry_has_cases() -> None:
@@ -443,7 +753,7 @@ def test_explicit_null_outcome_matches_ledger_classification(
     parent: Any = data
     for step in case.path[:-1]:
         parent = parent[step]
-    parent[case.path[-1]] = {"value": None}
+    parent[case.path[-1]] = None if case.bare_null else {"value": None}
 
     # ACT / ASSERT
     if case.rejected:

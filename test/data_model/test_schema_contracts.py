@@ -32,6 +32,7 @@ from collections.abc import Callable
 import copy
 from dataclasses import dataclass
 from enum import IntFlag
+from functools import lru_cache
 import hashlib
 import importlib
 from importlib.resources import files
@@ -91,6 +92,49 @@ VALIDATOR_DECORATORS = frozenset({
     "root_validator",
 })
 WARN_CALL_NAMES = frozenset({"warn", "warn_missing_params"})
+_YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+_YAML_DUMPER = getattr(yaml, "CSafeDumper", yaml.SafeDumper)
+
+
+def _load_yaml(text: str) -> Any:
+    """Parse YAML using libyaml when available."""
+    return yaml.load(text, Loader=_YAML_LOADER)
+
+
+def _dump_yaml(data: dict[str, Any]) -> str:
+    """Serialise *data* to YAML using libyaml when available."""
+    return yaml.dump(data, sort_keys=False, Dumper=_YAML_DUMPER)
+
+
+@lru_cache(maxsize=1)
+def _raw_sample_dict() -> dict[str, Any]:
+    """Load the packaged sample configuration once per process (read-only)."""
+    text = (
+        files("supy")
+        .joinpath("sample_data", "sample_config.yml")
+        .read_text(encoding="utf-8")
+    )
+    return _load_yaml(text)
+
+
+def _unwrap_refs(obj: Any) -> Any:
+    """Strip ``RefValue`` ``ref`` metadata to plain YAML scalars for compact test templates."""
+    if isinstance(obj, dict):
+        if "value" in obj and set(obj.keys()) <= {"value", "ref"}:
+            return _unwrap_refs(obj["value"])
+        return {k: _unwrap_refs(v) for k, v in obj.items() if k != "ref"}
+    if isinstance(obj, list):
+        return [_unwrap_refs(item) for item in obj]
+    return obj
+
+
+@lru_cache(maxsize=1)
+def _stebbs_block_template() -> dict[str, Any]:
+    """Return a compact copy of the sample ``properties.stebbs`` block (read-only)."""
+    stebbs = _unwrap_refs(_raw_sample_dict()["sites"][0]["properties"]["stebbs"])
+    stebbs.pop("profile_appliance", None)
+    stebbs.pop("profile_flow_hot_water", None)
+    return stebbs
 
 
 # =============================================================================
@@ -130,7 +174,7 @@ def _load_from_yaml(
 ) -> SUEWSConfig:
     """Write *data* to a temporary YAML file and load via ``SUEWSConfig.from_yaml``."""
     path_yaml = tmp_path / name
-    path_yaml.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    path_yaml.write_text(_dump_yaml(data), encoding="utf-8")
     return SUEWSConfig.from_yaml(str(path_yaml))
 
 
@@ -159,21 +203,38 @@ def _status_line(block: str) -> str:
 
 @pytest.fixture(scope="module")
 def full_sample_dict() -> dict[str, Any]:
-    """Full valid configuration dict derived from ``sample_config.yml``.
+    """Engine-valid configuration dict derived from ``sample_config.yml``.
 
     Preserves ``snow``, ``ohm_coef``, and ``anthropogenic_emissions.heat`` so
     specs exercising ``validate_for_engine()`` or snow OHM pass cleanly when
-    the tested field is valid or inactive.
+    the tested field is valid or inactive, while stripping ``ref`` metadata,
+    setting inactive bulky blocks (``building_archetype``, ``stebbs``,
+    ``vertical_layers``, ``spartacus``) to explicit ``None``, and dropping
+    unused 24-hour profiles so YAML serialisation stays fast.
     """
-    text = (
-        files("supy")
-        .joinpath("sample_data", "sample_config.yml")
-        .read_text(encoding="utf-8")
-    )
-    raw = yaml.safe_load(text)
+    raw = _unwrap_refs(_raw_sample_dict())
     _set_surface_fractions(
         raw, paved=0.40, bldgs=0.20, dectr=0.10, evetr=0.10, grass=0.10, water=0.10
     )
+    props = raw["sites"][0]["properties"]
+    for key in ("building_archetype", "stebbs", "vertical_layers", "spartacus"):
+        props[key] = None
+    irrigation = props.get("irrigation")
+    if isinstance(irrigation, dict):
+        irrigation.pop("wuprofa_24hr", None)
+        irrigation.pop("wuprofm_24hr", None)
+    co2 = props.get("anthropogenic_emissions", {}).get("co2")
+    if isinstance(co2, dict):
+        co2.pop("profile_traffic_24hr", None)
+        co2.pop("profile_human_activity_24hr", None)
+    return raw
+
+
+@pytest.fixture(scope="module")
+def full_doc_required_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
+    """Full ``DOC_REQUIRED_WHEN`` template without unused ``initial_states``."""
+    raw = copy.deepcopy(full_sample_dict)
+    raw["sites"][0].pop("initial_states", None)
     return raw
 
 
@@ -187,23 +248,10 @@ def compact_sample_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
     """
     raw = copy.deepcopy(full_sample_dict)
     props = raw["sites"][0]["properties"]
-    for key in ("building_archetype", "vertical_layers", "snow"):
-        props.pop(key, None)
-    stebbs = props.get("stebbs")
-    if isinstance(stebbs, dict):
-        stebbs.pop("profile_appliance", None)
-        stebbs.pop("profile_flow_hot_water", None)
-    irrigation = props.get("irrigation")
-    if isinstance(irrigation, dict):
-        irrigation.pop("wuprofa_24hr", None)
-        irrigation.pop("wuprofm_24hr", None)
+    props["snow"] = None
     anthro = props.get("anthropogenic_emissions")
     if isinstance(anthro, dict):
         anthro.pop("heat", None)
-        co2 = anthro.get("co2")
-        if isinstance(co2, dict):
-            co2.pop("profile_traffic_24hr", None)
-            co2.pop("profile_human_activity_24hr", None)
     lc = props.get("land_cover")
     if isinstance(lc, dict):
         for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
@@ -213,6 +261,20 @@ def compact_sample_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
                 if surf != "bldgs":
                     surf_block.pop("thermal_layers", None)
     return raw
+
+
+@pytest.fixture(scope="module")
+def compact_doc_required_dict(compact_sample_dict: dict[str, Any]) -> dict[str, Any]:
+    """Compact ``DOC_REQUIRED_WHEN`` template without unused ``initial_states``."""
+    raw = copy.deepcopy(compact_sample_dict)
+    raw["sites"][0].pop("initial_states", None)
+    return raw
+
+
+@pytest.fixture(scope="module")
+def active_valid_yaml_cache() -> dict[tuple[str, bool], SUEWSConfig]:
+    """Cache verified read-only positive-control configs by exact dumped YAML."""
+    return {}
 
 
 @pytest.fixture(scope="module")
@@ -408,6 +470,7 @@ def _make_thermal_layer_spec(field: str) -> RequiredRuleSpec:
     def active_missing(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["storage_heat"] = {"value": 6}
+        d["sites"][0]["properties"]["stebbs"] = copy.deepcopy(_stebbs_block_template())
         d["sites"][0]["properties"]["land_cover"]["bldgs"]["thermal_layers"].pop(
             field, None
         )
@@ -424,6 +487,7 @@ def _make_thermal_layer_spec(field: str) -> RequiredRuleSpec:
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["storage_heat"] = {"value": 6}
+        d["sites"][0]["properties"]["stebbs"] = copy.deepcopy(_stebbs_block_template())
         return d
 
     return RequiredRuleSpec(
@@ -443,27 +507,30 @@ def _make_shading_spec(
 ) -> RequiredRuleSpec:
     """Build active/inactive/valid YAML cases for ``StebbsProperties`` shading."""
 
-    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+    def _prepare_stebbs(
+        base: dict[str, Any], mode: int
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         d = copy.deepcopy(base)
         d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
-        stebbs = d["sites"][0]["properties"]["stebbs"]
-        stebbs["internal_shading"] = {"value": active_mode}
+        props = d["sites"][0]["properties"]
+        props.pop("building_archetype", None)
+        stebbs = copy.deepcopy(_stebbs_block_template())
+        stebbs["internal_shading"] = {"value": mode}
+        props["stebbs"] = stebbs
+        return d, stebbs
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d, stebbs = _prepare_stebbs(base, active_mode)
         stebbs.pop(field, None)
         return d
 
     def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
-        d = copy.deepcopy(base)
-        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
-        stebbs = d["sites"][0]["properties"]["stebbs"]
-        stebbs["internal_shading"] = {"value": inactive_mode}
+        d, stebbs = _prepare_stebbs(base, inactive_mode)
         stebbs.pop(field, None)
         return d
 
     def active_valid(base: dict[str, Any]) -> dict[str, Any]:
-        d = copy.deepcopy(base)
-        d["model"]["physics"]["stebbs"] = {"enabled": True, "parameters": 1}
-        stebbs = d["sites"][0]["properties"]["stebbs"]
-        stebbs["internal_shading"] = {"value": active_mode}
+        d, _ = _prepare_stebbs(base, active_mode)
         return d
 
     return RequiredRuleSpec(
@@ -1326,12 +1393,13 @@ def test_doc_required_when_spec_table_covers_entire_registry() -> None:
 @pytest.mark.parametrize("spec", ACTIVE_FROM_YAML_SPECS, ids=lambda s: s.case_id)
 def test_doc_required_when_end_to_end_from_yaml(
     spec: RequiredRuleSpec,
-    compact_sample_dict: dict[str, Any],
-    full_sample_dict: dict[str, Any],
+    compact_doc_required_dict: dict[str, Any],
+    full_doc_required_dict: dict[str, Any],
+    active_valid_yaml_cache: dict[tuple[str, bool], SUEWSConfig],
     tmp_path: Path,
 ) -> None:
     """Active missing raises ``ValueError`` (never warns); inactive & valid succeed."""
-    base = full_sample_dict if spec.use_full_sample else compact_sample_dict
+    base = full_doc_required_dict if spec.use_full_sample else compact_doc_required_dict
 
     # ACT / ASSERT 1: active condition + missing value -> ValueError, zero UserWarnings
     with warnings.catch_warnings(record=True) as caught:
@@ -1387,14 +1455,17 @@ def test_doc_required_when_end_to_end_from_yaml(
             cfg_alt_inactive.validate_for_engine()
 
     # ACT / ASSERT 3: active condition + explicit valid value -> succeeds cleanly
-    cfg_valid = _load_from_yaml(
-        spec.build_active_valid(base),
-        tmp_path,
-        "active_valid.yml",
-    )
+    valid_yaml = _dump_yaml(spec.build_active_valid(base))
+    cache_key = (valid_yaml, spec.handoff_only_omission)
+    cfg_valid = active_valid_yaml_cache.get(cache_key)
+    if cfg_valid is None:
+        path_valid = tmp_path / "active_valid.yml"
+        path_valid.write_text(valid_yaml, encoding="utf-8")
+        cfg_valid = SUEWSConfig.from_yaml(str(path_valid))
+        if spec.handoff_only_omission:
+            cfg_valid.validate_for_engine()
+        active_valid_yaml_cache[cache_key] = cfg_valid
     assert isinstance(cfg_valid, SUEWSConfig)
-    if spec.handoff_only_omission:
-        cfg_valid.validate_for_engine()
 
 
 @pytest.mark.parametrize(
@@ -2763,11 +2834,7 @@ def test_lai_max_fallback_contract_active_vs_inactive(
         state.pop("alb_id", None)
     # The compact fixture drops ohm_coef; the engine export below refuses
     # their omission under OHM (gh#2309), so restore the sample's blocks.
-    sample = yaml.safe_load(
-        files("supy")
-        .joinpath("sample_data", "sample_config.yml")
-        .read_text(encoding="utf-8")
-    )
+    sample = _raw_sample_dict()
     sample_lc = sample["sites"][0]["properties"]["land_cover"]
     lc_inactive = d_inactive["sites"][0]["properties"]["land_cover"]
     for surf in ("paved", "bldgs", "dectr", "evetr", "grass", "bsoil", "water"):
@@ -2779,7 +2846,7 @@ def test_lai_max_fallback_contract_active_vs_inactive(
     config_to_engine_yaml = importlib.import_module(
         "supy._run_rust"
     ).config_to_engine_yaml
-    engine_yaml = yaml.safe_load(config_to_engine_yaml(cfg))
+    engine_yaml = _load_yaml(config_to_engine_yaml(cfg))
 
     # ASSERT: ratio = 2.5 / LAIMAX_DF_DEFAULT(10.0) = 0.25
     assert float(LAIParams.LAIMAX_DF_DEFAULT) == pytest.approx(10.0)
@@ -2833,7 +2900,7 @@ def _run_window_with_output_freq(
         output_block["freq"] = freq
     case_dir.mkdir()
     cfg_path = case_dir / "input.yml"
-    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    cfg_path.write_text(_dump_yaml(raw), encoding="utf-8")
 
     sim = SUEWSSimulation()
     sim.update_config(cfg_path, auto_load_forcing=False)
@@ -2852,7 +2919,7 @@ def test_output_freq_native_hourly_fallback(
     """Native output with omitted ``output.freq`` falls back to 3600 s (hourly)."""
     # ARRANGE: two-hour slice (24 five-minute steps) -> 2 hourly / 4 half-hourly rows
     weather = one_day_short_forcing.iloc[:24].copy()
-    raw_base = yaml.safe_load(short_sample_yaml_path.read_text(encoding="utf-8"))
+    raw_base = _load_yaml(short_sample_yaml_path.read_text(encoding="utf-8"))
 
     # ACT
     saved_native: dict[int | None, bytes] = {}
@@ -2881,7 +2948,7 @@ def test_output_freq_resampled_preserves_held_interval_and_doc_parity(
     """
     # ARRANGE: one full day (288 five-minute steps)
     weather = one_day_short_forcing.copy()
-    raw_base = yaml.safe_load(short_sample_yaml_path.read_text(encoding="utf-8"))
+    raw_base = _load_yaml(short_sample_yaml_path.read_text(encoding="utf-8"))
 
     # ACT / ASSERT 1: fixed-frequency resampled output preserves 1-day interval
     for freq in (None, 3600):

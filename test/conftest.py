@@ -1483,6 +1483,7 @@ def short_sample_sim(short_sample_yaml_path):
     def _sim():
         return _import_supy().SUEWSSimulation(str(short_sample_yaml_path))
 
+    _sim._is_default_short_sample_sim = True
     return _sim
 
 
@@ -1757,12 +1758,9 @@ def _with_site_clock(config, timezone, startdls, enddls):
     return config
 
 
-def _year_crossing_forcing(sim, end=None, start=None):
-    """Relabel the January short sample forcing to run across 1 January.
-
-    With *start* or *end*, the forcing starts or stops at that row.
-    """
-    forcing = sim.forcing.df.copy()
+def _relabel_year_crossing_forcing(base_forcing, end=None, start=None):
+    """Relabel *base_forcing* to run across 1 January, sliced to ``[start, end]``."""
+    forcing = base_forcing.copy()
     forcing.index -= pd.Timedelta(days=16)
     forcing.index.freq = forcing.index[1] - forcing.index[0]
     if start is not None:
@@ -1778,6 +1776,35 @@ def _year_crossing_forcing(sim, end=None, start=None):
         if col in forcing.columns:
             forcing[col] = values
     return forcing
+
+
+def _year_crossing_forcing(sim, end=None, start=None):
+    """Relabel the January short sample forcing to run across 1 January.
+
+    With *start* or *end*, the forcing starts or stops at that row.
+    """
+    return _relabel_year_crossing_forcing(sim.forcing.df, end=end, start=start)
+
+
+@lru_cache(maxsize=1)
+def _short_sample_template():
+    """Parse the one-month short sample config and forcing once per process.
+
+    PRIVATE and READ-ONLY: callers must ``model_copy(deep=True)`` the config
+    and ``.copy()`` any forcing slice before mutating.
+    """
+    path = (
+        Path(__file__).parent / "fixtures" / "sample_short" / "sample_config_short.yml"
+    )
+    sim = _import_supy().SUEWSSimulation(str(path))
+    return sim.config, sim.forcing.df
+
+
+@lru_cache(maxsize=32)
+def _year_crossing_forcing_cached(start=None, end=None):
+    """Return a cached read-only year-crossing forcing slice for ``(start, end)``."""
+    _, base_forcing = _short_sample_template()
+    return _relabel_year_crossing_forcing(base_forcing, end=end, start=start)
 
 
 def build_year_crossing_sim(
@@ -1798,17 +1825,23 @@ def build_year_crossing_sim(
     *site_clock* is ``(timezone, startdls, enddls)`` for every site; *fmt* is
     the output format.
     """
+    from supy.data_model.core.model import ModelControl
     from supy.data_model.output import PROVISIONAL_OUTPUT_GROUPS
 
     list_groups = list(groups)
-    sim = short_sample_sim()
-    forcing = _year_crossing_forcing(sim, end=end, start=start)
-    config = sim.config
+    if getattr(short_sample_sim, "_is_default_short_sample_sim", False):
+        base_config, _ = _short_sample_template()
+        forcing = _year_crossing_forcing_cached(start=start, end=end).copy()
+        config = base_config.model_copy(deep=True)
+    else:
+        sim_src = short_sample_sim()
+        forcing = _year_crossing_forcing(sim_src, end=end, start=start)
+        config = sim_src.config.model_copy(deep=True)
     if list_gridiv is not None:
         config = _with_replicated_sites(config, list_gridiv)
     if site_clock is not None:
         config = _with_site_clock(config, *site_clock)
-    output = {
+    output_kwargs = {
         "format": fmt,
         "freq": freq_s,
         "dir": str(path_out),
@@ -1817,26 +1850,19 @@ def build_year_crossing_sim(
         "timestamp_reference": clock[1],
     }
     if stream_chunk is not None:
-        output["stream_chunk"] = stream_chunk
-    update = {
-        "model": {
-            "control": {
-                "start_time": str(forcing.index[0]),
-                "end_time": str(forcing.index[-1]),
-                "forcing": {"timestamp_reference": clock[0]},
-                "output": output,
-            }
-        }
-    }
-    if config is not sim.config:
-        # Changed sites travel in the same update, which replaces the sites
-        # list wholesale, so the state frame is built from the configuration
-        # once rather than once per change.
-        update["sites"] = [
-            site.model_dump(exclude_unset=True, round_trip=True, mode="json")
-            for site in config.sites
-        ]
-    sim.update_config(update, auto_load_forcing=False)
+        output_kwargs["stream_chunk"] = stream_chunk
+    control_data = config.model.control.model_dump(
+        exclude_unset=True, round_trip=True, mode="json"
+    )
+    forcing_data = dict(control_data.get("forcing") or {})
+    forcing_data["timestamp_reference"] = clock[0]
+    control_data["forcing"] = forcing_data
+    control_data["output"] = output_kwargs
+    control_data["start_time"] = str(forcing.index[0])
+    control_data["end_time"] = str(forcing.index[-1])
+    config.model.control = ModelControl.model_validate(control_data)
+    sim = _import_supy().SUEWSSimulation()
+    sim.update_config(config, auto_load_forcing=False)
     sim.update_forcing(forcing)
     return sim
 
@@ -1848,8 +1874,10 @@ def stream_chunk_reference_dir(short_sample_sim, tmp_path_factory):
     Computes each distinct settings tuple once per pytest session (once per
     worker under xdist):
 
-    - ``stream_chunk=None`` (default): runs ``sim.run()`` followed by
-      ``sim.save()`` (the unstreamed reference folder).
+    - ``stream_chunk=None`` (default): runs ``sim.run()`` once per distinct
+      unstreamed simulation input ``(list_gridiv, forcing_clock, end, start,
+      site_clock)`` and saves each requested ``(freq_s, groups, output_clock,
+      fmt)`` through ``sim.save()`` (the unstreamed reference folder).
     - ``stream_chunk=<int>``: runs ``sim.run()`` with ``output.stream_chunk``
       set (the uninterrupted streamed reference folder).
 
@@ -1858,7 +1886,11 @@ def stream_chunk_reference_dir(short_sample_sim, tmp_path_factory):
     writable copy of the reference folder.
     """
     require_compiled_runtime("fixture stream_chunk_reference_dir")
+    from supy.data_model.core.model import OutputControl
+    from supy.data_model.output import PROVISIONAL_OUTPUT_GROUPS
+
     dict_dir: dict = {}
+    dict_whole_sim: dict = {}
 
     def _ref_dir(
         freq_s,
@@ -1888,22 +1920,58 @@ def stream_chunk_reference_dir(short_sample_sim, tmp_path_factory):
             _record_reference_run("stream_chunk_reference_dir", repr(key))
             prefix = "whole" if stream_chunk is None else "streamed"
             path = tmp_path_factory.mktemp(prefix)
-            sim = build_year_crossing_sim(
-                short_sample_sim,
-                path,
-                freq_s,
-                stream_chunk,
-                list_gridiv=list_gridiv,
-                groups=groups,
-                clock=clock,
-                end=end,
-                start=start,
-                site_clock=site_clock,
-                fmt=fmt,
-            )
-            sim.run()
             if stream_chunk is None:
+                run_key = (
+                    tuple(list_gridiv or ()),
+                    clock[0],
+                    end,
+                    start,
+                    site_clock,
+                )
+                if run_key not in dict_whole_sim:
+                    sim = build_year_crossing_sim(
+                        short_sample_sim,
+                        path,
+                        freq_s,
+                        None,
+                        list_gridiv=list_gridiv,
+                        groups=groups,
+                        clock=clock,
+                        end=end,
+                        start=start,
+                        site_clock=site_clock,
+                        fmt=fmt,
+                    )
+                    sim.run()
+                    dict_whole_sim[run_key] = sim
+                sim = dict_whole_sim[run_key]
+                list_groups = list(groups)
+                sim.config.model.control.output = OutputControl(
+                    format=fmt,
+                    freq=freq_s,
+                    dir=str(path),
+                    groups=list_groups,
+                    include_provisional=bool(
+                        set(list_groups) & PROVISIONAL_OUTPUT_GROUPS
+                    ),
+                    timestamp_reference=clock[1],
+                )
                 sim.save()
+            else:
+                sim = build_year_crossing_sim(
+                    short_sample_sim,
+                    path,
+                    freq_s,
+                    stream_chunk,
+                    list_gridiv=list_gridiv,
+                    groups=groups,
+                    clock=clock,
+                    end=end,
+                    start=start,
+                    site_clock=site_clock,
+                    fmt=fmt,
+                )
+                sim.run()
             dict_dir[key] = path
         path_cached = dict_dir[key]
         if copy_dir:

@@ -1031,6 +1031,12 @@ def _resume(sim, dir_out, monkeypatch=None, fail_after=None):
     monkeypatch.undo()
 
 
+@pytest.fixture
+def whole_txt_clock_ref(stream_chunk_reference_dir, clock):
+    """Shared read-only hourly single-grid text reference folder for *clock*."""
+    return stream_chunk_reference_dir(3600, None, GROUPS, clock, **WINDOW)
+
+
 @_parametrize_cases(
     ("n_written", "clock"),
     {"at-year-end": N_CHUNK_2011, "mid-year": N_WRITTEN_MID_YEAR},
@@ -1038,7 +1044,7 @@ def _resume(sim, dir_out, monkeypatch=None, fail_after=None):
 )
 def test_resumed_run_matches_an_uninterrupted_run(
     short_sample_sim,
-    stream_chunk_reference_dir,
+    whole_txt_clock_ref,
     tmp_path,
     monkeypatch,
     clock,
@@ -1052,7 +1058,7 @@ def test_resumed_run_matches_an_uninterrupted_run(
     """
     # Text output is byte-identical between streamed and whole runs, so the
     # cached unstreamed reference dirs serve resume tests without rebuilding.
-    dir_full = stream_chunk_reference_dir(3600, None, GROUPS, clock, **WINDOW)
+    dir_full = whole_txt_clock_ref
 
     dir_out = tmp_path / "out"
     sim = _year_crossing_sim(short_sample_sim, dir_out, 3600, 1, clock=clock)
@@ -1425,13 +1431,14 @@ def _assert_identical(df_streamed, df_expected):
     )
 
 
-def _compare_with_whole(dir_streamed, dir_whole, groups, freq_s):
+def _compare_with_whole(dir_streamed, dir_whole, groups, freq_s, *, df_whole=None):
     """The streamed folder against a whole run saved as Parquet."""
     assert sorted(p.name for p in dir_streamed.iterdir()) == sorted(
         p.name for p in dir_whole.iterdir()
     )
     assert _output_path(dir_whole).is_file()
-    df_whole = pd.read_parquet(_output_path(dir_whole))
+    if df_whole is None:
+        df_whole = pd.read_parquet(_output_path(dir_whole))
     _assert_identical(
         _read_streamed(dir_streamed), _expected_streamed(df_whole, groups, freq_s)
     )
@@ -1466,6 +1473,32 @@ def _compare_streamed_dirs(dir_a, dir_b):
     _compare_sidecars(dir_a, dir_b)
 
 
+@pytest.fixture(scope="module")
+def whole_parquet_frame_cache() -> dict[Path, pd.DataFrame]:
+    """Read-only cache of loaded whole-run Parquet reference frames by folder."""
+    return {}
+
+
+@pytest.fixture
+def whole_parquet_follow_ref(
+    stream_chunk_reference_dir, whole_parquet_frame_cache, freq_s, list_gridiv
+):
+    """Shared read-only whole-run Parquet folder and cached frame for this case."""
+    dir_whole = stream_chunk_reference_dir(
+        freq_s,
+        list_gridiv,
+        GROUPS_PARQUET,
+        CLOCK_FOLLOW,
+        **WINDOW,
+        fmt="parquet",
+    )
+    df_whole = whole_parquet_frame_cache.get(dir_whole)
+    if df_whole is None:
+        df_whole = pd.read_parquet(_output_path(dir_whole))
+        whole_parquet_frame_cache[dir_whole] = df_whole
+    return dir_whole, df_whole
+
+
 # Chunk length, output frequency and grids: each pair of values once.
 @_parametrize_cases(
     ("stream_chunk", "freq_s", "list_gridiv"),
@@ -1486,7 +1519,7 @@ def _compare_streamed_dirs(dir_a, dir_b):
 )
 def test_parquet_matches_run_then_save(
     short_sample_sim,
-    stream_chunk_reference_dir,
+    whole_parquet_follow_ref,
     tmp_path,
     stream_chunk,
     freq_s,
@@ -1497,19 +1530,16 @@ def test_parquet_matches_run_then_save(
     Restricted to output.groups, with DailyState at its own rows (see
     ``_expected_streamed``).
     """
-    dir_whole = stream_chunk_reference_dir(
-        freq_s, list_gridiv, GROUPS_PARQUET, CLOCK_FOLLOW, **WINDOW, fmt="parquet"
-    )
+    dir_whole, df_whole = whole_parquet_follow_ref
     sim = _parquet_sim(
         short_sample_sim, tmp_path, freq_s, stream_chunk, list_gridiv=list_gridiv
     )
     output = sim.run()
 
-    df_whole = pd.read_parquet(_output_path(dir_whole))
     assert set(df_whole.index.get_level_values("datetime").year) == {2011, 2012}
     # A whole run's Parquet holds every group; the streamed one the chosen ones.
     assert set(df_whole.columns.get_level_values("group")) > set(GROUPS_PARQUET)
-    _compare_with_whole(tmp_path, dir_whole, GROUPS_PARQUET, freq_s)
+    _compare_with_whole(tmp_path, dir_whole, GROUPS_PARQUET, freq_s, df_whole=df_whole)
     assert output.groups == GROUPS_PARQUET
     provenance = read_provenance(tmp_path)
     assert provenance["run"]["stream_chunk"] == stream_chunk
@@ -1797,6 +1827,20 @@ def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, pr
     assert (dir_out / "other.parquet").read_bytes() == b"mine"
 
 
+@pytest.fixture
+def streamed_parquet_chunk1_ref(stream_chunk_reference_dir, freq_s, list_gridiv):
+    """Shared read-only chunk-1 Parquet reference folder for this resume case."""
+    return stream_chunk_reference_dir(
+        freq_s,
+        list_gridiv,
+        GROUPS_PARQUET,
+        CLOCK_FOLLOW,
+        **WINDOW,
+        fmt="parquet",
+        stream_chunk=1,
+    )
+
+
 # Output frequency, grids and failure point: each pair of values once.
 @_parametrize_cases(
     ("freq_s", "list_gridiv", "n_written"),
@@ -1812,7 +1856,7 @@ def test_fresh_parquet_run_removes_a_previous_runs_files(fresh_parquet_files, pr
 )
 def test_parquet_resumed_run_matches_an_uninterrupted_run(
     short_sample_sim,
-    stream_chunk_reference_dir,
+    streamed_parquet_chunk1_ref,
     tmp_path,
     monkeypatch,
     freq_s,
@@ -1826,15 +1870,7 @@ def test_parquet_resumed_run_matches_an_uninterrupted_run(
     repeatable. Completed parts keep their values; only the first part's
     folder-wide coverage metadata is refreshed at completion.
     """
-    dir_full = stream_chunk_reference_dir(
-        freq_s,
-        list_gridiv,
-        GROUPS_PARQUET,
-        CLOCK_FOLLOW,
-        **WINDOW,
-        fmt="parquet",
-        stream_chunk=1,
-    )
+    dir_full = streamed_parquet_chunk1_ref
 
     dir_out = tmp_path / "out"
     sim = _parquet_sim(short_sample_sim, dir_out, freq_s, 1, list_gridiv=list_gridiv)

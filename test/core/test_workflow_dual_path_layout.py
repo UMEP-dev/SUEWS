@@ -549,11 +549,11 @@ def test_path_filters_and_optional_extras_match_both_layouts() -> None:
     assert main_text.count('select(test("^test/.+\\\\.py$"))') >= 2
 
 
-_LEGACY_FILE_RE = re.compile(
-    r"test/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)/(test_[A-Za-z0-9_]+\.py)"
+_LEGACY_ANY_RE = re.compile(
+    r"\btest/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)(?:/[^\s'\"`)]*)?"
 )
-_LEGACY_DIR_RE = re.compile(
-    r"\btest/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)\b(?!/)"
+_LEGACY_TEST_FILE_RE = re.compile(
+    r"^test/(?:core|data_model|io_tests|cmd|docs|mcp|umep|knowledge)/(test_[A-Za-z0-9_]+\.py)(?:$|::)"
 )
 _WAVE3_ALL_DIRS = (
     "test/tooling",
@@ -574,7 +574,16 @@ def _check_block_dual_path(label: str, text: str) -> list[str]:
     """Return violations for any unguarded legacy test path in one executable unit."""
     body = _strip_hash_comments(text)
     errors: list[str] = []
-    for filename in sorted(set(_LEGACY_FILE_RE.findall(body))):
+    legacy_files: set[str] = set()
+    has_non_file_legacy_ref = False
+    for match in _LEGACY_ANY_RE.findall(body):
+        file_match = _LEGACY_TEST_FILE_RE.match(match)
+        if file_match:
+            legacy_files.add(file_match.group(1))
+        else:
+            has_non_file_legacy_ref = True
+
+    for filename in sorted(legacy_files):
         wave3_file_re = re.compile(
             rf"test/(?:tooling|unit|native|physics|e2e)/{re.escape(filename)}"
         )
@@ -582,11 +591,11 @@ def _check_block_dual_path(label: str, text: str) -> list[str]:
             errors.append(
                 f"{label}: legacy file {filename} lacks a Wave 3 counterpart in the same unit"
             )
-    if _LEGACY_DIR_RE.search(body):
+    if has_non_file_legacy_ref:
         missing_dirs = [d for d in _WAVE3_ALL_DIRS if d not in body]
         if missing_dirs:
             errors.append(
-                f"{label}: legacy test directories lack Wave 3 counterparts {missing_dirs} in the same unit"
+                f"{label}: legacy test directories/globs lack Wave 3 counterparts {missing_dirs} in the same unit"
             )
     return errors
 
@@ -696,12 +705,19 @@ def test_no_unguarded_legacy_test_subdir_remains_in_github_surface() -> None:
                     {
                         "name": "partial-dirs",
                         "run": "pytest test/core test/data_model test/unit",
-                    }
+                    },
+                    {
+                        "name": "trailing-slash",
+                        "run": "pytest test/core/",
+                    },
                 ]
             }
-        }
+        },
+        "on": {"pull_request": {"paths": ["test/core/**"]}},
     })
     dir_errors = _audit_yaml_dual_path("synthetic-dirs.yml", bad_partial_dirs)
     assert any("partial-dirs" in e and "test/physics" in e for e in dir_errors), (
         dir_errors
     )
+    assert any("trailing-slash" in e for e in dir_errors), dir_errors
+    assert any("on.pull_request.paths" in e for e in dir_errors), dir_errors

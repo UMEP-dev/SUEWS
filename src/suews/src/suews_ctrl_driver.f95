@@ -48,7 +48,7 @@ MODULE module_ctrl_driver
       cal_building_facet_soilstore_cap, reconcile_building_facet_ledger, &
       SUEWS_cal_SoilState, &
       SUEWS_update_SoilMoist, &
-      ReDistributeWater, SUEWS_cal_HorizontalSoilWater, &
+      ReDistributeWater, cal_waterdist_infiltration_first, SUEWS_cal_HorizontalSoilWater, &
       SUEWS_cal_WaterUse
    USE module_phys_lumps, ONLY: LUMPS_cal_QHQE
    USE module_phys_evap, ONLY: cal_evap, cal_evap_multi
@@ -3116,6 +3116,8 @@ CONTAINS
 
       REAL(KIND(1D0)), DIMENSION(6, nsurf) :: StoreDrainPrm ! drain storage capacity [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1) :: WaterDist !Within-grid water distribution to other surfaces and runoff/soil store [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1) :: WaterDist_eff !WaterDist after infiltration-first partition (gh#50) [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap !Capacity of soil store [mm]
 
       INTEGER :: is
 
@@ -3276,12 +3278,23 @@ CONTAINS
                   drain_per_tstep = DOT_PRODUCT(drain_surf(1:nsurf - 1), sfr_surf(1:nsurf - 1))/NonWaterFraction
             END IF
 
+            ! Infiltration first (gh#50): drainage from each land-pervious surface enters
+            ! its soil store up to the start-of-timestep deficit; only the remainder is
+            ! routed by the WithinGridWaterDist fractions below.
+            SoilStoreCap = [pavedPrm%soil%soil_store_capacity, bldgPrm%soil%soil_store_capacity, &
+                            evetrPrm%soil%soil_store_capacity, dectrPrm%soil%soil_store_capacity, &
+                            grassPrm%soil%soil_store_capacity, bsoilPrm%soil%soil_store_capacity, &
+                            waterPrm%soil%soil_store_capacity]
+            CALL cal_waterdist_infiltration_first( &
+               sfr_surf, drain_surf, hydroState%soil_store_surf, SoilStoreCap, WaterDist, & ! input:
+               WaterDist_eff) ! output
+
             ! Distribute water within grid, according to WithinGridWaterDist matrix (Cols 1-7)
             IF (Diagnose == 1) WRITE (*, *) 'Calling ReDistributeWater...'
             ! CALL ReDistributeWater
             !Calculates AddWater(is)
             CALL ReDistributeWater( &
-               SnowUse, WaterDist, sfr_surf, drain_surf, & ! input:
+               SnowUse, WaterDist_eff, sfr_surf, drain_surf, & ! input:
                frac_water2runoff, AddWater) ! output
 
          END ASSOCIATE

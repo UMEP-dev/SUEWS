@@ -799,10 +799,9 @@ def test_stebbs_reads_drive_initial_state_temperature_suggestions() -> None:
             fix="unique",
             writes=(written_path,),
         )
-        recheck_with_probe = build_recheck_dependency_graph({
-            **catalogue,
-            probe.rule_id: probe,
-        })
+        recheck_with_probe = build_recheck_dependency_graph(
+            {**catalogue, probe.rule_id: probe}
+        )
         assert "initial_state_temperatures" in recheck_with_probe.get(
             probe.rule_id, ()
         ), written_path

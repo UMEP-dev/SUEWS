@@ -47,31 +47,37 @@ EXIT_ENV_ERROR = 4
 
 @contextmanager
 def silent_supy_logger() -> "Iterator[None]":
-    """Suppress the ``SuPy`` logger for the duration of a JSON-emitting command.
+    """Suppress ``SuPy`` console log output for the duration of a JSON command.
 
-    The default ``SuPy`` logger handler writes to ``sys.stdout`` (see
+    The default ``SuPy`` logger console handler writes to ``sys.stdout`` (see
     ``supy/_env.py``). For commands that emit the canonical Envelope on
     stdout, those log lines would otherwise contaminate the JSON stream
     and break ``jq`` / MCP / Skill consumers. Wrap the work that
     triggers logging in this context manager whenever ``--format json``
     is active.
 
-    Disabling the logger rather than only raising its level also survives a
-    lazy import of ``supy._env`` inside the block (whose ``get_logger``
-    call resets the level to ``INFO``) and suppresses ``ERROR`` /
-    ``CRITICAL`` records that would otherwise write to ``sys.stdout``.
+    Importing ``supy._env`` up front ensures its console handler binds to the
+    real ``sys.stdout`` (before any caller-side ``redirect_stdout``) and cannot
+    lazily reset the logger level mid-block. Raising the level on non-file
+    stream handlers rather than disabling the logger keeps opt-in file logging
+    (``SUPY_LOGFILE`` / ``enable_file_logging``) intact while silencing every
+    console record including ``ERROR`` and ``CRITICAL``.
     """
-    logger = logging.getLogger("SuPy")
-    prev_disabled = logger.disabled
-    prev_level = logger.level
-    logger.disabled = True
-    logger.setLevel(logging.CRITICAL + 1)
+    from .. import _env  # ruff: ignore[import-outside-top-level]
+
+    logger = _env.logger_supy
+    saved_handlers: list[tuple[logging.Handler, int]] = []
+    for handler in logger.handlers:
+        if isinstance(handler, logging.StreamHandler) and not isinstance(
+            handler, logging.FileHandler
+        ):
+            saved_handlers.append((handler, handler.level))
+            handler.setLevel(logging.CRITICAL + 1)
     try:
         yield
     finally:
-        logger.disabled = prev_disabled
-        if prev_level != logging.NOTSET or logger.level == logging.CRITICAL + 1:
-            logger.setLevel(prev_level)
+        for handler, prev_level in saved_handlers:
+            handler.setLevel(prev_level)
 
 
 def _now_iso() -> str:

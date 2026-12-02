@@ -1202,8 +1202,8 @@ def cli(
             else "off"
         )
         with (
-            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
             silent_supy_logger() if out_format == "json" else _nullcontext(),
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
         ):
             schema = generate_json_schema(version=target_version)
 
@@ -1220,10 +1220,10 @@ def cli(
                 path = Path(file_path)
                 file_warnings: List = []
                 with (
+                    silent_supy_logger() if out_format == "json" else _nullcontext(),
                     redirect_stdout(io.StringIO())
                     if out_format == "json"
                     else _nullcontext(),
-                    silent_supy_logger() if out_format == "json" else _nullcontext(),
                 ):
                     is_valid, errors = validate_single_file(
                         path,
@@ -1298,8 +1298,8 @@ def cli(
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
         with (
-            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
             silent_supy_logger() if out_format == "json" else _nullcontext(),
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
         ):
             is_valid, errors = validate_single_file(
                 path,
@@ -1907,7 +1907,7 @@ def _execute_pipeline(
             logger.disabled = True
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
-        with redirect_stdout(io.StringIO()), silent_supy_logger():
+        with silent_supy_logger(), redirect_stdout(io.StringIO()):
             if (
                 pipeline == "ABC"
                 and not continue_on_error

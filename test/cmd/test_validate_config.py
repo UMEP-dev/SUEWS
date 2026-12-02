@@ -30,6 +30,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import sys
 from typing import Any, Callable, Dict, Iterator
 
 from click.testing import CliRunner
@@ -855,6 +856,30 @@ def _run_installed_validate_subprocess(route, args, cwd):
     )
 
 
+def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
+    """Assert fresh-process ``--dry-run --forcing on --format json`` stays pure JSON."""
+    for name, drop_forcing, expected_rc, expected_status, expected_verdict in (
+        ("forcing_json_case", False, 0, "success", "run_ready"),
+        ("missing_forcing_json_case", True, 1, "error", "cannot_run"),
+    ):
+        case_dir = tmp_path / name
+        case_dir.mkdir()
+        cfg_path = _copy_sample_data(case_dir)
+        if drop_forcing:
+            (case_dir / "Kc_2012_data_60.txt").unlink()
+        res = _run_installed_validate_subprocess(
+            route,
+            ["--dry-run", "--forcing", "on", "--format", "json", str(cfg_path)],
+            case_dir,
+        )
+        assert res.returncode == expected_rc, res.stdout + res.stderr
+        assert res.stdout.lstrip().startswith("{"), res.stdout[:200]
+        env = json.loads(res.stdout)
+        assert env["status"] == expected_status
+        assert env["data"]["is_valid"] is (expected_rc == 0)
+        assert env["data"]["verdict"] == expected_verdict
+
+
 @pytest.mark.e2e
 @pytest.mark.parametrize(
     ("route", "case", "out_format"),
@@ -895,22 +920,7 @@ def test_installed_validate_cli_subprocess_smoke(
         assert envelope["status"] == "success"
         assert envelope["data"]["is_valid"] is True
         assert envelope["errors"] == []
-        # Also verify fresh-process ``--dry-run --forcing on --format json``
-        # keeps stdout strictly valid JSON (no SuPy INFO lines before ``{``).
-        forcing_dir = tmp_path / "forcing_json_case"
-        forcing_dir.mkdir()
-        forcing_cfg = _copy_sample_data(forcing_dir)
-        forcing_res = _run_installed_validate_subprocess(
-            route,
-            ["--dry-run", "--forcing", "on", "--format", "json", str(forcing_cfg)],
-            forcing_dir,
-        )
-        assert forcing_res.returncode == 0, forcing_res.stdout + forcing_res.stderr
-        assert forcing_res.stdout.lstrip().startswith("{"), forcing_res.stdout[:200]
-        forcing_env = json.loads(forcing_res.stdout)
-        assert forcing_env["status"] == "success"
-        assert forcing_env["data"]["is_valid"] is True
-        assert forcing_env["data"]["verdict"] == "run_ready"
+        _assert_dry_run_forcing_json_subprocess(route, tmp_path)
     else:
         assert "DEPRECATED: 'suews-validate'" in result.stderr
         rendered = re.sub(r"\s+", " ", result.stdout.replace("|", " "))
@@ -2583,20 +2593,28 @@ def test_abc_reports_a_crashing_phase_b_rule(tmp_path: Path, monkeypatch) -> Non
     assert any(issue["code"].startswith("LAND_COVER.") for issue in phase_b["issues"])
 
 
-def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(tmp_path: Path) -> None:
-    """``suews validate --dry-run --forcing on --format json`` keeps stdout pure JSON."""
+def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
+    tmp_path: Path,
+) -> None:
+    """In-process ``suews validate --dry-run --forcing on --format json`` keeps stdout pure JSON."""
     from supy.cmd.suews_cli import (  # ruff: ignore[import-outside-top-level]
         cli as suews_cli,
     )
 
+    class _DynamicStdoutHandler(logging.StreamHandler):
+        """StreamHandler writing to current ``sys.stdout`` so CliRunner captures leaks."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            sys.stdout.write(self.format(record) + "\n")
+
     runner = _make_cli_runner()
     logger = logging.getLogger("SuPy")
+    probe_handler = _DynamicStdoutHandler()
+    orig_handlers = list(logger.handlers)
     prev_level = logger.level
-    prev_disabled = logger.disabled
     try:
-        # Ensure INFO logging is active so any unsilenced SuPy record would leak.
+        logger.handlers = [probe_handler]
         logger.setLevel(logging.INFO)
-        logger.disabled = False
 
         valid_dir = tmp_path / "valid_case"
         valid_dir.mkdir()
@@ -2643,11 +2661,13 @@ def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(tmp_path: Path) -
         assert missing_env["data"]["is_valid"] is False
         assert missing_env["data"]["verdict"] == "cannot_run"
     finally:
+        logger.handlers = orig_handlers
         logger.setLevel(prev_level)
-        logger.disabled = prev_disabled
 
 
-def test_schema_info_recommended_dry_run_command_succeeds(tmp_path: Path) -> None:
+def test_schema_info_recommended_dry_run_command_succeeds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The CI/CD dry-run command printed by ``suews schema info`` runs cleanly verbatim."""
     from supy.cmd.suews_cli import (  # ruff: ignore[import-outside-top-level]
         cli as suews_cli,
@@ -2665,18 +2685,14 @@ def test_schema_info_recommended_dry_run_command_succeeds(tmp_path: Path) -> Non
     tokens = shlex.split(recommended_cmd)
     assert tokens[0] == "suews"
 
-    # Place two YAML files in tmp_path so any unexpanded multi-file glob would fail.
+    # Populate tmp_path with config.yml alongside sample_config.yml, then run
+    # the exact recommended subcommand tokens verbatim.
     sample_path = _copy_sample_data(tmp_path)
     config_path = tmp_path / "config.yml"
     config_path.write_text(sample_path.read_text(encoding="utf-8"), encoding="utf-8")
 
-    # Run the exact recommended subcommand tokens in tmp_path.
-    old_cwd = Path.cwd()
-    try:
-        os.chdir(tmp_path)
-        run_res = runner.invoke(suews_cli, tokens[1:])
-    finally:
-        os.chdir(old_cwd)
+    monkeypatch.chdir(tmp_path)
+    run_res = runner.invoke(suews_cli, tokens[1:])
 
     assert run_res.exit_code == 0, run_res.stdout + run_res.stderr
     envelope = json.loads(run_res.stdout)

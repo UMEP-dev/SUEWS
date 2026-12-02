@@ -237,42 +237,35 @@ class TestExitCodes:
         assert EXIT_USER_ERROR == 1
 
 
-def test_silent_supy_logger_suppresses_after_lazy_level_reset_and_error_records() -> (
-    None
-):
-    """``silent_supy_logger`` stays silent if ``SuPy`` level is reset mid-block."""
+def test_silent_supy_logger_suppresses_console_and_preserves_file_handler(
+    tmp_path,
+) -> None:
+    """``silent_supy_logger`` silences console stream handlers while keeping file logging."""
     logger = logging.getLogger("SuPy")
     buf = io.StringIO()
-    handler = logging.StreamHandler(buf)
+    console_handler = logging.StreamHandler(buf)
+    log_file = tmp_path / "supy_test.log"
+    file_handler = logging.FileHandler(log_file, encoding="utf-8")
     orig_handlers = list(logger.handlers)
     orig_level = logger.level
-    orig_disabled = logger.disabled
     try:
-        logger.handlers = [handler]
-        logger.setLevel(logging.NOTSET)
-        logger.disabled = False
+        logger.handlers = [console_handler, file_handler]
+        logger.setLevel(logging.INFO)
 
         with silent_supy_logger():
-            # Simulate lazy import of supy._env calling get_logger("SuPy", INFO).
+            # Simulate a mid-block level reset (e.g. logger.setLevel(INFO)).
             logger.setLevel(logging.INFO)
-            logger.info("info line should not appear")
-            logger.warning("warning line should not appear")
-            logger.error("error line should not appear")
+            logger.info("info line should not appear on stdout")
+            logger.warning("warning line should not appear on stdout")
+            logger.error("error line should not appear on stdout")
 
         assert not buf.getvalue()
-        assert logger.disabled is False
-        # Level configured lazily during the block is preserved on exit.
-        assert logger.level == logging.INFO
-
-        # With an explicit pre-existing level, the original level is restored.
-        logger.setLevel(logging.WARNING)
-        with silent_supy_logger():
-            logger.setLevel(logging.DEBUG)
-            logger.error("still suppressed")
-        assert not buf.getvalue()
-        assert logger.disabled is False
-        assert logger.level == logging.WARNING
+        assert console_handler.level == logging.NOTSET
+        file_handler.flush()
+        file_text = log_file.read_text(encoding="utf-8")
+        assert "info line should not appear on stdout" in file_text
+        assert "error line should not appear on stdout" in file_text
     finally:
+        file_handler.close()
         logger.handlers = orig_handlers
         logger.setLevel(orig_level)
-        logger.disabled = orig_disabled

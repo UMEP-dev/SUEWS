@@ -378,6 +378,15 @@ include Makefile.deps
 	@echo $<
 	$(FC) $(FCFLAGS) -c $< -o $@
 
+# Fortran unit tests (gh#505): builds its own runtime-checked copy of the
+# kernel subset under test/unit/build, so it never touches the objects above.
+# See test/unit/README.md.
+test-fortran:
+	$(MAKE) -C test/unit run
+
+clean-test-fortran:
+	$(MAKE) -C test/unit clean
+
 clean: clean-obj clean-mods clean-lib clean-bin clean-ext
 
 # dist-clean: clean-tests clean-toplevel clean-utilities clean-mods dist-clean-doc
@@ -416,4 +425,4 @@ $(OTHERS): $(UTILS) $(PHYS) $(subst .o,$(suffix_code), $(OTHERS))
 $(TEST): $(subst .o,$(suffix_code), $(TEST))
 
 
-.PHONY: libutil libphys libdriver exe clean-toplevel test force
+.PHONY: libutil libphys libdriver exe clean-toplevel test test-fortran clean-test-fortran force

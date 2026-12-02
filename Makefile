@@ -1,5 +1,5 @@
 # SUEWS Simplified Makefile - Essential recipes only
-.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all audit-deps docs livehtml contracts-site clean format bridge plugin agent-plugin
+.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all test-fortran audit-deps docs livehtml contracts-site clean format bridge plugin agent-plugin
 
 # Default Python
 PYTHON := python
@@ -13,6 +13,7 @@ help:
 	@echo "  test       - Everyday dev tests (core/data_model/physics/io, no slow)"
 	@echo "  test-smoke - Run smoke tests only (fast CI validation, ~30-60 sec)"
 	@echo "  test-all   - Run ALL tests including slow and peripheral surfaces"
+	@echo "  test-fortran - Fortran unit tests (gfortran only; no Python build needed)"
 	@echo "  audit-deps - Audit Python dependencies and startup hooks"
 	@echo "  docs       - Build documentation"
 	@echo "  contracts-site - Build and validate versioned forcing/output contracts site"
@@ -242,6 +243,12 @@ test-all:
 	@echo "Running ALL tests including slow tests and peripheral surfaces..."
 	@echo ""
 	$(PYTHON) -m pytest test -v --tb=short --durations=10
+
+# Fortran unit tests (gh#505): compile a runtime-checked copy of the kernel
+# subset under test and run the pure-Fortran suites in src/suews/test/unit.
+# Needs only gfortran and gcc; independent of `make dev`.
+test-fortran:
+	$(MAKE) -C src/suews test-fortran
 
 # UMEP/QGIS compatibility tests
 test-qgis:

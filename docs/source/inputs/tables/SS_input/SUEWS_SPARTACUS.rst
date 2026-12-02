@@ -171,6 +171,8 @@ SUEWS-SPARTACUS input options
 
 
 
+.. program:: SUEWS_SPARTACUS
+
 .. option:: veg_fsd_const
 
   :Requirement:
@@ -197,6 +199,8 @@ SUEWS-SPARTACUS input options
     - Can be updated from 0.
     - If detailed knowledge of the canopy geometry is available.
 
+
+.. program:: None
 
 .. option:: ground_albedo_dir_mult_fact
 

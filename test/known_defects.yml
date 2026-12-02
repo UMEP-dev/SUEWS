@@ -184,6 +184,24 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "nullable_day_profile_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_weekly_profile_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_stebbs_archetype_name_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "debt_opt_stebbs_props"
     contract: "C-VALID"
     issue: 2309

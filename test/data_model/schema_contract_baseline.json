@@ -43,7 +43,7 @@
     },
     "debt_anthro_co2": {
       "owner_issue": "#2309",
-      "reason": "Anthropogenic CO2 parameter used under detailed CO2 emissions methods, not yet in DOC_REQUIRED_WHEN."
+      "reason": "Anthropogenic CO2 parameter not yet in DOC_REQUIRED_WHEN: eight scalars are enforced by SUEWSConfig._iter_active_ohm_co2_scalar_issues (explicit null at load, omission at validate_for_engine / df_state export under the emissions methods that read them; gh#2486), while type_traffic_rate is still checked only by the engine bridge under detailed methods (units digit 4-6)."
     },
     "debt_irrigation_no_default": {
       "owner_issue": "#2309",
@@ -55,7 +55,7 @@
     },
     "debt_ohm_coefficients": {
       "owner_issue": "#2309",
-      "reason": "OHM coefficient with default=None: snow winter_wet terms are enforced when snow storage heat calls OHM, but omitted land-cover ohm_coef terms are not yet rejected under storage heat 1, 3 or 8, where the bridge requires them (gh#2309)."
+      "reason": "OHM coefficient with default=None not yet in DOC_REQUIRED_WHEN: snow winter_wet terms are enforced at load when snow storage heat calls OHM (gh#2476), and land-cover terms under storage heat 1, 3 or 8 are rejected on explicit null at load and on omission at validate_for_engine / df_state export (gh#2486; sparse load-time omissions remain allowed for legacy configs)."
     },
     "debt_snow_no_default": {
       "owner_issue": "#1982",
@@ -63,7 +63,7 @@
     },
     "debt_storage_drain_no_default": {
       "owner_issue": "#2076",
-      "reason": "Surface interception/drainage parameter with default=None and no validator rule."
+      "reason": "StorageDrainParams parameter with default=None not yet in DOC_REQUIRED_WHEN: drain_coef_1 and drain_coef_2 are enforced by SUEWSConfig._iter_drainage_coefficient_issues on active non-water surfaces with drain_eq 1-3 (block omission rejected at engine handoff), while store_max is unread in Fortran and serves only as the fallback for store_cap."
     },
     "cond_stebbs_shading": {
       "reason": "Listed in DOC_REQUIRED_WHEN (STEBBS_SHADING_REQUIRED_MODES); explicit value required in active shading modes via model_fields_set."
@@ -94,7 +94,7 @@
     },
     "debt_opt_plain_scalars": {
       "owner_issue": "#2309",
-      "reason": "Plain Optional scalar/metadata field carrying a non-None default whose explicit null is not shown to be legitimate (DayProfile and WeeklyProfile day values; archetype_name, whose explicit null is rejected whether or not STEBBS is enabled)."
+      "reason": "Conductance.ref carries a placeholder non-None default Reference(ref='Test ref', DOI='test doi', ID='test id') instead of None like every other model's ref field; removing it requires a src/ change and fixture refresh."
     },
     "nullable_irrigation_fraction_gated": {
       "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/data_model/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
@@ -120,6 +120,15 @@
     "debt_opt_stebbs_props": {
       "owner_issue": "#2309",
       "reason": "STEBBS temperature read with STEBBS off where SUEWSConfig does not guard it: the engine bridge seeds deep_soil_temperature from temperature_air_annual_mean, and suews_update_tsurf_dyohm reads it for the diagnostic surface temperatures under every storage heat method except 8, but an explicit null is rejected only under active STEBBS, EHC or DyOHM, so under OHM it silently keeps the engine's initial value."
+    },
+    "nullable_day_profile_gated": {
+      "reason": "Anthropogenic DayProfile scalar (working_day, holiday) read under the emissions methods that consume each profile (apply_anthro_emis_overrides in the engine bridge: baset_cooling/baset_heating under every method; qf0_beu/popdensdaytime except 0 and 7; heat-basis fields by units digit; emission_factor_co2_vehicle under CO2 methods >= 11; traffic_rate under detailed units digits 4-6). SUEWSConfig._iter_active_day_profile_null_issues rejects an explicit null where read, and null is accepted elsewhere (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
+    },
+    "nullable_weekly_profile_gated": {
+      "reason": "Irrigation WeeklyProfile scalar (monday..sunday) read when water use is modelled (daywat.<day> whenever water_use=0; daywatper.<day> when water_use=0 and daywat.<day>=1, matching apply_irrigation_overrides in the engine bridge). SUEWSConfig._iter_active_day_profile_null_issues rejects an explicit null where read, and null is accepted under observed water use or non-watering days (gh#2309, gh#2490; witness: test_profile_slot_null_gating.py and test_schema_contract_nullable_witnesses.py)."
+    },
+    "nullable_stebbs_archetype_name_gated": {
+      "reason": "STEBBS ArchetypeProperties.archetype_name (plain Optional[str] with default 'SampleBuilding'; unread by the kernel and engine bridge). SUEWSConfig._validate_stebbs rejects an explicit null when STEBBS is enabled (ARCHETYPE_REQUIRED_PARAMS) and accepts it while STEBBS is off (gh#2363, gh#2309; witness: test_schema_contract_nullable_witnesses.py)."
     }
   },
   "status_no_default": {
@@ -458,11 +467,12 @@
   },
   "optional_plain_with_default": {
     "summary_counts": {
-      "legitimately_optional_nullable": 22,
-      "unclassified_debt": 11,
+      "legitimately_optional_nullable": 32,
+      "unclassified_debt": 1,
       "total": 33
     },
     "legitimately_optional_nullable": {
+      "ArchetypeProperties.archetype_name": "nullable_stebbs_archetype_name_gated",
       "ArchetypeProperties.profile_metabolism": "nullable_optional_submodels",
       "ArchetypeProperties.profile_setpoint_temperature_cooling_air": "nullable_optional_submodels",
       "ArchetypeProperties.profile_setpoint_temperature_heating_air": "nullable_optional_submodels",
@@ -472,6 +482,8 @@
       "CO2Params.profile_human_activity_24hr": "nullable_optional_submodels",
       "CO2Params.profile_traffic_24hr": "nullable_optional_submodels",
       "CO2Params.traffic_rate": "nullable_optional_submodels",
+      "DayProfile.holiday": "nullable_day_profile_gated",
+      "DayProfile.working_day": "nullable_day_profile_gated",
       "DectrProperties.ohm_coef": "nullable_optional_submodels",
       "EvetrProperties.ohm_coef": "nullable_optional_submodels",
       "GrassProperties.ohm_coef": "nullable_optional_submodels",
@@ -484,20 +496,17 @@
       "StebbsProperties.profile_flow_hot_water": "nullable_optional_submodels",
       "SurfaceProperties.ohm_coef": "nullable_optional_submodels",
       "VegetatedSurfaceProperties.ohm_coef": "nullable_optional_submodels",
-      "WaterProperties.ohm_coef": "nullable_optional_submodels"
+      "WaterProperties.ohm_coef": "nullable_optional_submodels",
+      "WeeklyProfile.friday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.monday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.saturday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.sunday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.thursday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.tuesday": "nullable_weekly_profile_gated",
+      "WeeklyProfile.wednesday": "nullable_weekly_profile_gated"
     },
     "unclassified_debt": {
-      "ArchetypeProperties.archetype_name": "debt_opt_plain_scalars",
-      "Conductance.ref": "debt_opt_plain_scalars",
-      "DayProfile.holiday": "debt_opt_plain_scalars",
-      "DayProfile.working_day": "debt_opt_plain_scalars",
-      "WeeklyProfile.friday": "debt_opt_plain_scalars",
-      "WeeklyProfile.monday": "debt_opt_plain_scalars",
-      "WeeklyProfile.saturday": "debt_opt_plain_scalars",
-      "WeeklyProfile.sunday": "debt_opt_plain_scalars",
-      "WeeklyProfile.thursday": "debt_opt_plain_scalars",
-      "WeeklyProfile.tuesday": "debt_opt_plain_scalars",
-      "WeeklyProfile.wednesday": "debt_opt_plain_scalars"
+      "Conductance.ref": "debt_opt_plain_scalars"
     }
   }
 }

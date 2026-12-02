@@ -275,7 +275,7 @@ mappings:
       ledger: "X1"
       id: "snow_use::1"
     contract: "C-BALANCE"
-    issue: 1958
+    issue: 1927
     classification: "defect"
   - selector:
       ledger: "T1"

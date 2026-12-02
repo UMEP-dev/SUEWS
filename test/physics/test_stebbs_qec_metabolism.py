@@ -10,7 +10,6 @@ The hot-water efficiency half of GH#1881 is covered by
 ``test_stebbs_parameter_wiring.py::test_hot_water_energy_consumption_uses_water_heater_efficiency``.
 """
 
-from importlib import import_module
 from pathlib import Path
 
 import numpy as np
@@ -44,34 +43,6 @@ NON_METABOLIC_TERMS = (
 )
 
 
-_BRIDGE_MODULES = ("supy.suews_bridge", "suews_bridge")
-
-
-def _rust_library_available() -> bool:
-    """Return True when the Rust Python bridge exposes run_suews().
-
-    Only a bridge module that is genuinely absent counts as "not available".
-    Any other import failure (a missing dependency inside the extension, an
-    ABI or loader error, an initialisation error) propagates, so a broken
-    compiled extension fails collection loudly instead of skipping the tests.
-    """
-    for module_name in _BRIDGE_MODULES:
-        try:
-            module = import_module(module_name)
-        except ModuleNotFoundError as exc:
-            if exc.name == module_name:
-                continue
-            raise
-        if hasattr(module, "run_suews"):
-            return True
-    return False
-
-
-requires_rust = pytest.mark.skipif(
-    not _rust_library_available(), reason="Rust backend not available"
-)
-
-
 def _run_probe(latent_ratio):
     """Run six native steps of the STEBBS fixture with the given latent ratio."""
     simulation = sp.SUEWSSimulation(STEBBS_CONFIG)
@@ -94,7 +65,6 @@ def _metabolic_share(stebbs_out):
     return stebbs_out["QEC_bldg_FA"].to_numpy() - others
 
 
-@requires_rust
 def test_qec_includes_latent_metabolism():
     """QEC_bldg adds the latent metabolic heat to the sensible part."""
     out = _run_probe(LATENT_RATIO)
@@ -111,7 +81,6 @@ def test_qec_includes_latent_metabolism():
     )
 
 
-@requires_rust
 def test_qec_metabolic_share_does_not_depend_on_latent_ratio():
     """Changing the latent/sensible split moves QH_metabolism but not the total."""
     sensible_only = _run_probe(0.0)

@@ -32,28 +32,35 @@ Regenerating the baseline
 Regenerate ``scripts/lint/test_duration_baseline.json`` after deliberate suite
 growth (e.g. a new test module) or after hotspot speed-ups land on ``master``
 so the reference stays close to current ``master`` behaviour.  Download the
-Linux cp312 API and physics artefacts (using wildcards so sharded artefacts are
-placed in separate subdirectories) from 6 or more recent green ``standard``
-runs and pass their run directories to ``--write-baseline``::
+four Linux cp312 Schema 2 lane artefacts (using wildcards so sharded artefacts
+are placed in separate subdirectories) from 6 or more recent green
+``merge_group`` runs (for the PR/merge-queue cohort) and from recent green
+scheduled nightly runs (for the stratified ``all``-tier cohort), then pass them
+to ``--write-baseline --baseline-schema 2``::
 
-    for id in <run_id_1> <run_id_2> ...; do
-      mkdir -p ".context/runs/$id/api" ".context/runs/$id/physics"
-      gh run download "$id" -p "ci-metrics-api-cp312-manylinux-x86_64*" -D ".context/runs/$id/api"
-      gh run download "$id" -p "ci-metrics-physics-cp312-manylinux-x86_64*" -D ".context/runs/$id/physics"
+    for id in <merge_queue_run_id_1> <merge_queue_run_id_2> ...; do
+      for lane in tooling unit native physics; do
+        mkdir -p ".context/runs/merge_group/$id/$lane"
+      done
+      gh run download "$id" -p "ci-metrics-tooling-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/tooling"
+      gh run download "$id" -p "ci-metrics-unit-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/unit"
+      gh run download "$id" -p "ci-metrics-native-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/native"
+      gh run download "$id" -p "ci-metrics-physics-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/physics"
     done
-    python scripts/lint/check_test_duration.py --write-baseline .context/runs/*
+    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 \
+      .context/runs/merge_group/* --all-tier-runs .context/runs/nightly/*
 
 Usage::
 
-    python scripts/lint/check_test_duration.py ci-metrics/ [--markdown SUMMARY] [--json out.json]
-    python scripts/lint/check_test_duration.py ci-metrics/ --test-file test/core/test_x.py --annotations
-    python scripts/lint/check_test_duration.py --write-baseline run_dir_1 run_dir_2 ...
+    python scripts/lint/check_test_duration.py ci-metrics/ [--tier TIER] [--markdown SUMMARY] [--json out.json]
+    python scripts/lint/check_test_duration.py ci-metrics/ --tier physics-core --test-file test/core/test_x.py --annotations
+    python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 run_dir_1 run_dir_2 ... [--all-tier-runs nightly/*]
 """
 
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -88,6 +95,9 @@ SCHEMA_REQUIRED_LANES: dict[int, tuple[str, ...]] = {
     BASELINE_SCHEMA_VERSION: LEGACY_LANES,
     MULTI_AXIS_BASELINE_SCHEMA_VERSION: MULTI_AXIS_LANES,
 }
+SUPPORTED_TIERS = ("physics-full", "standard", "physics-core", "all")
+STRATIFIED_TIER_KEYS = ("all",)
+_PHYSICS_CORE_SKIPPED_LANES = frozenset({"physics"})
 _CI_METRICS_PREFIXES = ("ci-metrics-", "ci_metrics_")
 _API_SHIM_AXES = frozenset({"tooling", "unit", "native"})
 DEFAULT_MAX_REGRESSION = 0.10
@@ -124,6 +134,15 @@ class LaneBaseline:
 
 
 @dataclass(frozen=True)
+class TierBaseline:
+    """Stratified duration baseline cohort for a non-default CI tier."""
+
+    tier: str
+    generated_from_runs: tuple[str, ...]
+    lanes: dict[str, LaneBaseline]
+
+
+@dataclass(frozen=True)
 class DurationBaseline:
     """Committed runner-normalised duration baseline across lanes."""
 
@@ -133,6 +152,7 @@ class DurationBaseline:
     max_references_per_lane: int
     generated_from_runs: tuple[str, ...]
     lanes: dict[str, LaneBaseline]
+    tiers: dict[str, TierBaseline] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -255,6 +275,7 @@ class DurationReport:
     checked_changed_tests: int
     restricted_to: tuple[str, ...] | None
     sources: list[str]
+    tier: str | None = None
 
     @property
     def regressed_lanes(self) -> list[LaneResult]:
@@ -295,6 +316,7 @@ class DurationReport:
             "ok": self.ok,
             "complete": self.complete,
             "status": self.status,
+            "tier": self.tier,
             "incomplete_lanes": [res.lane for res in self.incomplete_lanes],
             "max_regression": self.max_regression,
             "phase": self.phase,
@@ -402,8 +424,9 @@ class DurationReport:
     def message(self) -> str:
         """Return an ASCII plain-text summary of the duration guard result."""
         threshold_pct = self.max_regression * 100.0
+        tier_suffix = f", tier {self.tier}" if self.tier is not None else ""
         lines = [
-            f"Test duration guard (Linux cp312, {self.phase}-phase CPU-s, "
+            f"Test duration guard (Linux cp312{tier_suffix}, {self.phase}-phase CPU-s, "
             f"threshold +{threshold_pct:g}%, medium >= {self.medium_seconds:g} s, "
             f"slow >= {self.slow_seconds:g} s, band {self.band:g}):"
         ]
@@ -474,12 +497,13 @@ class DurationReport:
     def markdown(self) -> str:
         """Render a GitHub Actions step summary in ASCII Markdown."""
         threshold_pct = self.max_regression * 100.0
+        tier_suffix = f", tier `{self.tier}`" if self.tier is not None else ""
         lines = [
             "## Test duration guard (report-only)",
             "",
             self._markdown_headline(),
             "",
-            f"Runner-normalised `{self.phase}`-phase CPU seconds on Linux cp312 "
+            f"Runner-normalised `{self.phase}`-phase CPU seconds on Linux cp312{tier_suffix} "
             f"(lane threshold `+{threshold_pct:g}%`; cost markers "
             f"`medium >= {self.medium_seconds:g} s`, `slow >= {self.slow_seconds:g} s`, "
             f"band `{self.band:g}`).",
@@ -503,9 +527,13 @@ class DurationReport:
                     f"{res.raw_total_seconds:.1f} | n/a | {res.measured_count} |"
                 )
 
-        if self.incomplete_lanes:
+        skipped_lanes = [res for res in self.lanes.values() if res.status == "skipped"]
+        if self.incomplete_lanes or skipped_lanes:
             lines.append("")
             for res in self.incomplete_lanes:
+                reason = _sanitise_markdown_prose(res.reason or res.status)
+                lines.append(f"- `{res.lane}` ({res.status}): {reason}")
+            for res in skipped_lanes:
                 reason = _sanitise_markdown_prose(res.reason or res.status)
                 lines.append(f"- `{res.lane}` ({res.status}): {reason}")
 
@@ -1072,24 +1100,12 @@ def _extract_raw_baseline_lanes(
     return raw_lanes, expected_lanes
 
 
-def load_baseline(path: Path) -> DurationBaseline:
-    """Read and validate a committed duration baseline JSON file (schema 1 or 2)."""
-    safe_path = _sanitise_identifier(path.as_posix())
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError(f"{safe_path}: baseline root must be a JSON object")
-    version = payload.get("schema_version")
-    if (
-        not isinstance(version, int)
-        or isinstance(version, bool)
-        or version not in SCHEMA_REQUIRED_LANES
-    ):
-        supported = ", ".join(str(v) for v in SUPPORTED_BASELINE_SCHEMA_VERSIONS)
-        raise ValueError(
-            f"{safe_path}: unsupported baseline schema {version!r} "
-            f"(expected one of {supported})"
-        )
-    raw_lanes, expected_lanes = _extract_raw_baseline_lanes(payload, version, safe_path)
+def _parse_lane_baselines(
+    raw_lanes: dict[str, Any],
+    expected_lanes: tuple[str, ...],
+    safe_path: str,
+) -> dict[str, LaneBaseline]:
+    """Validate and construct ``LaneBaseline`` entries for ``expected_lanes``."""
     lanes: dict[str, LaneBaseline] = {}
     for lane_name in expected_lanes:
         lane_data = raw_lanes[lane_name]
@@ -1130,6 +1146,85 @@ def load_baseline(path: Path) -> DurationBaseline:
             measured_test_count=raw_measured_count,
             reference_tests=refs,
         )
+    return lanes
+
+
+def _parse_generated_from_runs(
+    raw_runs: Any,
+    safe_path: str,
+) -> tuple[str, ...]:
+    """Validate optional ``generated_from_runs`` list as strings."""
+    if raw_runs is None:
+        return ()
+    if not isinstance(raw_runs, list) or any(
+        not isinstance(item, str) or not item for item in raw_runs
+    ):
+        raise ValueError(
+            f"{safe_path}: generated_from_runs must be a list of non-empty strings"
+        )
+    return tuple(raw_runs)
+
+
+def _parse_tiers(
+    payload: dict[str, Any],
+    version: int,
+    safe_path: str,
+) -> dict[str, TierBaseline]:
+    """Parse optional Schema 2 stratified ``tiers`` cohorts, failing closed on invalid input."""
+    if "tiers" not in payload:
+        return {}
+    if version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
+        raise ValueError(
+            f"{safe_path}: baseline schema {version} does not support stratified 'tiers'"
+        )
+    raw_tiers = payload["tiers"]
+    if not isinstance(raw_tiers, dict):
+        raise ValueError(f"{safe_path}: 'tiers' must be a JSON object")
+    tiers: dict[str, TierBaseline] = {}
+    for tier_name, tier_payload in raw_tiers.items():
+        if not isinstance(tier_name, str) or tier_name not in STRATIFIED_TIER_KEYS:
+            raise ValueError(
+                f"{safe_path}: unexpected stratified tier {tier_name!r} "
+                f"(expected subset of {STRATIFIED_TIER_KEYS})"
+            )
+        if not isinstance(tier_payload, dict):
+            raise ValueError(f"{safe_path}: tier {tier_name!r} must be an object")
+        tier_ctx = f"{safe_path} (tier {tier_name!r})"
+        raw_tier_lanes, expected_lanes = _extract_raw_baseline_lanes(
+            tier_payload, version, tier_ctx
+        )
+        tier_lanes = _parse_lane_baselines(raw_tier_lanes, expected_lanes, tier_ctx)
+        tier_runs = _parse_generated_from_runs(
+            tier_payload.get("generated_from_runs"), tier_ctx
+        )
+        tiers[tier_name] = TierBaseline(
+            tier=tier_name,
+            generated_from_runs=tier_runs,
+            lanes=tier_lanes,
+        )
+    return tiers
+
+
+def load_baseline(path: Path) -> DurationBaseline:
+    """Read and validate a committed duration baseline JSON file (schema 1 or 2)."""
+    safe_path = _sanitise_identifier(path.as_posix())
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"{safe_path}: baseline root must be a JSON object")
+    version = payload.get("schema_version")
+    if (
+        not isinstance(version, int)
+        or isinstance(version, bool)
+        or version not in SCHEMA_REQUIRED_LANES
+    ):
+        supported = ", ".join(str(v) for v in SUPPORTED_BASELINE_SCHEMA_VERSIONS)
+        raise ValueError(
+            f"{safe_path}: unsupported baseline schema {version!r} "
+            f"(expected one of {supported})"
+        )
+    raw_lanes, expected_lanes = _extract_raw_baseline_lanes(payload, version, safe_path)
+    lanes = _parse_lane_baselines(raw_lanes, expected_lanes, safe_path)
+    tiers = _parse_tiers(payload, version, safe_path)
     min_ref = _parse_positive_finite(
         payload.get("min_reference_seconds", DEFAULT_MIN_REFERENCE_SECONDS)
     )
@@ -1142,15 +1237,17 @@ def load_baseline(path: Path) -> DurationBaseline:
         raise ValueError(
             f"{safe_path}: max_references_per_lane must be a positive integer"
         )
+    generated_from_runs = _parse_generated_from_runs(
+        payload.get("generated_from_runs"), safe_path
+    )
     return DurationBaseline(
         schema_version=version,
         phase=str(payload.get("phase", cost_markers.DEFAULT_PHASE)),
         min_reference_seconds=min_ref,
         max_references_per_lane=max_refs,
-        generated_from_runs=tuple(
-            str(item) for item in payload.get("generated_from_runs", [])
-        ),
+        generated_from_runs=generated_from_runs,
         lanes=lanes,
+        tiers=tiers,
     )
 
 
@@ -1417,44 +1514,18 @@ def _build_lane_baseline(
     )
 
 
-def build_baseline(
+def _build_cohort_lanes(
     run_paths: Sequence[Path],
     *,
-    phase: str = cost_markers.DEFAULT_PHASE,
-    min_reference_seconds: float = DEFAULT_MIN_REFERENCE_SECONDS,
-    max_references_per_lane: int = DEFAULT_MAX_REFERENCES_PER_LANE,
-    min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
-    schema_version: int = BASELINE_SCHEMA_VERSION,
-) -> DurationBaseline:
-    """Build a duration baseline from one or more run artefact directories.
-
-    Each entry in ``run_paths`` represents one CI run and must provide
-    complete, measured artefacts for every lane required by ``schema_version``
-    (schema 1: ``api`` and ``physics``; schema 2: ``tooling``, ``unit``,
-    ``native``, and ``physics``). Only the basename of each directory is
-    recorded in ``generated_from_runs`` so local filesystem paths never enter
-    the committed baseline.
-    """
-    if (
-        not isinstance(schema_version, int)
-        or isinstance(schema_version, bool)
-        or schema_version not in SCHEMA_REQUIRED_LANES
-    ):
-        supported = ", ".join(str(v) for v in SUPPORTED_BASELINE_SCHEMA_VERSIONS)
-        raise ValueError(
-            f"unsupported baseline schema {schema_version!r} "
-            f"(expected one of {supported})"
-        )
+    required_lanes: tuple[str, ...],
+    phase: str,
+    min_reference_seconds: float,
+    max_references_per_lane: int,
+    min_reference_matches: int,
+) -> tuple[tuple[str, ...], dict[str, LaneBaseline]]:
+    """Load run directories and build validated lane baselines for one cohort."""
     if not run_paths:
         raise ValueError("at least one run directory is required to build a baseline")
-    if not _is_finite_positive(min_reference_seconds):
-        raise ValueError("min_reference_seconds must be a finite positive number")
-    if max_references_per_lane < 1:
-        raise ValueError("max_references_per_lane must be at least 1")
-    if min_reference_matches < 1:
-        raise ValueError("min_reference_matches must be at least 1")
-
-    required_lanes = SCHEMA_REQUIRED_LANES[schema_version]
     per_lane_runs: dict[str, list[list[ArtefactTests]]] = {
         lane: [] for lane in required_lanes
     }
@@ -1493,15 +1564,104 @@ def build_baseline(
         )
         for lane in required_lanes
     }
+    return tuple(sorted(run_labels)), lane_baselines
+
+
+def build_baseline(
+    run_paths: Sequence[Path],
+    *,
+    phase: str = cost_markers.DEFAULT_PHASE,
+    min_reference_seconds: float = DEFAULT_MIN_REFERENCE_SECONDS,
+    max_references_per_lane: int = DEFAULT_MAX_REFERENCES_PER_LANE,
+    min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
+    schema_version: int = BASELINE_SCHEMA_VERSION,
+    tier_run_paths: Mapping[str, Sequence[Path]] | None = None,
+) -> DurationBaseline:
+    """Build a duration baseline from one or more run artefact directories.
+
+    Each entry in ``run_paths`` represents one CI run and must provide
+    complete, measured artefacts for every lane required by ``schema_version``
+    (schema 1: ``api`` and ``physics``; schema 2: ``tooling``, ``unit``,
+    ``native``, and ``physics``). Optional ``tier_run_paths`` (schema 2 only)
+    builds stratified cohorts under ``tiers`` (such as nightly ``all``). Only
+    the basename of each directory is recorded in ``generated_from_runs`` so
+    local filesystem paths never enter the committed baseline.
+    """
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version not in SCHEMA_REQUIRED_LANES
+    ):
+        supported = ", ".join(str(v) for v in SUPPORTED_BASELINE_SCHEMA_VERSIONS)
+        raise ValueError(
+            f"unsupported baseline schema {schema_version!r} "
+            f"(expected one of {supported})"
+        )
+    if not _is_finite_positive(min_reference_seconds):
+        raise ValueError("min_reference_seconds must be a finite positive number")
+    if max_references_per_lane < 1:
+        raise ValueError("max_references_per_lane must be at least 1")
+    if min_reference_matches < 1:
+        raise ValueError("min_reference_matches must be at least 1")
+
+    required_lanes = SCHEMA_REQUIRED_LANES[schema_version]
+    run_labels, lane_baselines = _build_cohort_lanes(
+        run_paths,
+        required_lanes=required_lanes,
+        phase=phase,
+        min_reference_seconds=min_reference_seconds,
+        max_references_per_lane=max_references_per_lane,
+        min_reference_matches=min_reference_matches,
+    )
+
+    tiers: dict[str, TierBaseline] = {}
+    if tier_run_paths:
+        if schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
+            raise ValueError(
+                f"stratified tier_run_paths require baseline schema "
+                f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION}"
+            )
+        for tier_name in sorted(tier_run_paths):
+            if tier_name not in STRATIFIED_TIER_KEYS:
+                raise ValueError(
+                    f"unsupported stratified tier {tier_name!r}; "
+                    f"expected subset of {STRATIFIED_TIER_KEYS}"
+                )
+            tier_labels, tier_lanes = _build_cohort_lanes(
+                tier_run_paths[tier_name],
+                required_lanes=required_lanes,
+                phase=phase,
+                min_reference_seconds=min_reference_seconds,
+                max_references_per_lane=max_references_per_lane,
+                min_reference_matches=min_reference_matches,
+            )
+            tiers[tier_name] = TierBaseline(
+                tier=tier_name,
+                generated_from_runs=tier_labels,
+                lanes=tier_lanes,
+            )
 
     return DurationBaseline(
         schema_version=schema_version,
         phase=phase,
         min_reference_seconds=min_reference_seconds,
         max_references_per_lane=max_references_per_lane,
-        generated_from_runs=tuple(sorted(run_labels)),
+        generated_from_runs=run_labels,
         lanes=lane_baselines,
+        tiers=tiers,
     )
+
+
+def _lanes_to_dict(lanes: Mapping[str, LaneBaseline]) -> dict[str, Any]:
+    """Serialise a mapping of ``LaneBaseline`` entries deterministically."""
+    return {
+        lane: {
+            "total_cpu_seconds": lane_base.total_cpu_seconds,
+            "measured_test_count": lane_base.measured_test_count,
+            "reference_tests": dict(sorted(lane_base.reference_tests.items())),
+        }
+        for lane, lane_base in lanes.items()
+    }
 
 
 def baseline_to_dict(baseline: DurationBaseline) -> dict[str, Any]:
@@ -1511,27 +1671,33 @@ def baseline_to_dict(baseline: DurationBaseline) -> dict[str, Any]:
         if baseline.schema_version != BASELINE_SCHEMA_VERSION
         else ""
     )
-    return {
+    tier_flag = (
+        " --all-tier-runs <nightly_run_dirs...>" if "all" in baseline.tiers else ""
+    )
+    payload: dict[str, Any] = {
         "schema_version": baseline.schema_version,
         "description": (
             "Runner-normalised Linux cp312 call-phase CPU baseline for the "
             "report-only CI test-duration guard. Regenerate with: "
-            f"python scripts/lint/check_test_duration.py --write-baseline{schema_flag} <run_dirs...>"
+            f"python scripts/lint/check_test_duration.py --write-baseline"
+            f"{schema_flag} <run_dirs...>{tier_flag}"
         ),
         "phase": baseline.phase,
         "metric": "cpu_seconds",
         "min_reference_seconds": baseline.min_reference_seconds,
         "max_references_per_lane": baseline.max_references_per_lane,
         "generated_from_runs": list(baseline.generated_from_runs),
-        "lanes": {
-            lane: {
-                "total_cpu_seconds": lane_base.total_cpu_seconds,
-                "measured_test_count": lane_base.measured_test_count,
-                "reference_tests": dict(sorted(lane_base.reference_tests.items())),
-            }
-            for lane, lane_base in baseline.lanes.items()
-        },
+        "lanes": _lanes_to_dict(baseline.lanes),
     }
+    if baseline.tiers:
+        payload["tiers"] = {
+            tier_name: {
+                "generated_from_runs": list(tier_base.generated_from_runs),
+                "lanes": _lanes_to_dict(tier_base.lanes),
+            }
+            for tier_name, tier_base in sorted(baseline.tiers.items())
+        }
+    return payload
 
 
 def write_baseline(baseline: DurationBaseline, path: Path) -> None:
@@ -1951,6 +2117,183 @@ def _evaluate_lane(
     return result, deduped
 
 
+def _resolve_tier_evaluation(
+    baseline: DurationBaseline,
+    tier: str | None,
+) -> tuple[dict[str, LaneBaseline], frozenset[str]]:
+    """Select the active lane baselines and intentionally skipped lanes for ``tier``."""
+    if tier is None:
+        return baseline.lanes, frozenset()
+    if not isinstance(tier, str) or tier not in SUPPORTED_TIERS:
+        raise ValueError(
+            f"unsupported tier {tier!r}; expected one of {SUPPORTED_TIERS}"
+        )
+    if (
+        tier in {"physics-core", "all"}
+        and baseline.schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION
+    ):
+        raise ValueError(
+            f"tier {tier!r} requires baseline schema "
+            f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION} "
+            f"(loaded schema {baseline.schema_version})"
+        )
+    if tier == "physics-core":
+        return baseline.lanes, _PHYSICS_CORE_SKIPPED_LANES
+    if tier == "all":
+        tier_base = baseline.tiers.get("all")
+        if tier_base is None:
+            raise ValueError("baseline does not define a stratified 'all' tier cohort")
+        return tier_base.lanes, frozenset()
+    return baseline.lanes, frozenset()
+
+
+def _skipped_tier_failure(
+    lane: str,
+    *,
+    status: str,
+    baseline_total: float,
+    raw_total: float,
+    measured_count: int,
+    unmeasured_count: int,
+    reason: str,
+    reason_code: str,
+    reason_details: dict[str, Any],
+) -> LaneResult:
+    """Build a fail-closed ``missing`` or ``unavailable`` result for a skipped tier lane."""
+    return LaneResult(
+        lane=lane,
+        status=status,
+        baseline_total_seconds=baseline_total,
+        raw_total_seconds=raw_total,
+        scaled_total_seconds=None,
+        delta_ratio=None,
+        regressed=False,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_count,
+        artefacts=(),
+        reason=reason,
+        reason_code=reason_code,
+        reason_details=reason_details,
+    )
+
+
+def _evaluate_skipped_tier_lane(
+    lane: str,
+    lane_artefacts: list[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    *,
+    tier: str,
+) -> LaneResult:
+    """Validate a witness-only tier lane and mark it ``skipped`` rather than incomplete.
+
+    Still fails closed as ``missing`` or ``unavailable`` when the artefact is
+    absent, carries non-finite timings, records an incomplete pytest session or
+    shard set, or has zero measured tests.
+    """
+    if not _is_finite_positive(lane_baseline.total_cpu_seconds):
+        return _skipped_tier_failure(
+            lane,
+            status="unavailable",
+            baseline_total=0.0,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=0,
+            reason="invalid or non-finite baseline values",
+            reason_code="invalid_baseline",
+            reason_details={},
+        )
+    if not lane_artefacts:
+        return _skipped_tier_failure(
+            lane,
+            status="missing",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=0,
+            reason="no metrics artefacts found for lane",
+            reason_code="no_artefacts",
+            reason_details={},
+        )
+    invalid_measurements = _check_measurement_validity(lane_artefacts)
+    if invalid_measurements is not None:
+        code, details, reason = invalid_measurements
+        return _skipped_tier_failure(
+            lane,
+            status="unavailable",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=0,
+            reason=reason,
+            reason_code=code,
+            reason_details=details,
+        )
+    raw_by_node: dict[str, float] = {}
+    unmeasured_total = 0
+    for artefact in lane_artefacts:
+        for test in artefact.tests:
+            if test.measured:
+                prev = raw_by_node.get(test.node_id)
+                if prev is None or test.cpu_seconds > prev:
+                    raw_by_node[test.node_id] = test.cpu_seconds
+            else:
+                unmeasured_total += 1
+    raw_total = sum(raw_by_node.values())
+    measured_count = len(raw_by_node)
+    incomplete = (
+        (
+            "invalid_measurements",
+            {"artefact_count": len(lane_artefacts)},
+            "invalid or non-finite CPU measurements in lane total",
+        )
+        if not _is_finite_nonneg(raw_total)
+        else _check_artefact_and_shard_completeness(lane_artefacts)
+    )
+    if incomplete is not None:
+        code, details, reason = incomplete
+        return _skipped_tier_failure(
+            lane,
+            status="unavailable",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=raw_total if _is_finite_nonneg(raw_total) else 0.0,
+            measured_count=measured_count,
+            unmeasured_count=unmeasured_total,
+            reason=reason,
+            reason_code=code,
+            reason_details=details,
+        )
+    if measured_count == 0:
+        return _skipped_tier_failure(
+            lane,
+            status="unavailable",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=unmeasured_total,
+            reason=f"no measured {lane} tests in {tier} artefact",
+            reason_code="no_measured_tests",
+            reason_details={"tier": tier},
+        )
+    return LaneResult(
+        lane=lane,
+        status="skipped",
+        baseline_total_seconds=lane_baseline.total_cpu_seconds,
+        raw_total_seconds=raw_total,
+        scaled_total_seconds=None,
+        delta_ratio=None,
+        regressed=False,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_total,
+        artefacts=(),
+        reason=(
+            f"{tier} tier runs {measured_count} witness test(s); full {lane} "
+            "baseline comparison deferred to physics-full/merge-queue"
+        ),
+        reason_code="tier_subset",
+        reason_details={"tier": tier, "measured_count": measured_count},
+    )
+
+
 def check_durations(
     artefacts: Iterable[ArtefactTests],
     baseline: DurationBaseline,
@@ -1962,6 +2305,7 @@ def check_durations(
     band: float = cost_markers.BAND,
     min_reference_matches: int = DEFAULT_MIN_REFERENCE_MATCHES,
     min_coverage_ratio: float = DEFAULT_MIN_COVERAGE_RATIO,
+    tier: str | None = None,
 ) -> DurationReport:
     """Evaluate normalised lane totals and cost markers of changed tests.
 
@@ -1991,6 +2335,12 @@ def check_durations(
     min_coverage_ratio : float, optional
         Minimum fraction of ``baseline.lanes[lane].measured_test_count``
         required before a lane total is judged, by default ``0.90``.
+    tier : str | None, optional
+        CI test tier being evaluated (``physics-full``, ``standard``,
+        ``physics-core``, or ``all``). Under Schema 2, ``physics-core`` checks
+        ``tooling``/``unit``/``native`` and marks a valid ``physics`` witness
+        artefact as ``skipped`` rather than incomplete; ``all`` selects the
+        stratified nightly cohort in ``baseline.tiers["all"]``.
 
     Returns
     -------
@@ -2019,6 +2369,8 @@ def check_durations(
     if not (_is_finite_nonneg(min_coverage_ratio) and min_coverage_ratio <= 1.0):
         raise ValueError("min_coverage_ratio must be a finite number in [0, 1]")
 
+    active_lanes, skipped_lanes = _resolve_tier_evaluation(baseline, tier)
+
     artefact_list = list(artefacts)
     restricted_to: tuple[str, ...] | None = None
     changed_set: set[str] = set()
@@ -2028,14 +2380,20 @@ def check_durations(
         )
         changed_set = set(restricted_to)
 
-    by_lane: dict[str, list[ArtefactTests]] = {lane: [] for lane in baseline.lanes}
+    by_lane: dict[str, list[ArtefactTests]] = {lane: [] for lane in active_lanes}
     for artefact in artefact_list:
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
-    for lane, lane_baseline in baseline.lanes.items():
+    for lane, lane_baseline in active_lanes.items():
+        if lane in skipped_lanes:
+            assert tier is not None
+            lane_results[lane] = _evaluate_skipped_tier_lane(
+                lane, by_lane[lane], lane_baseline, tier=tier
+            )
+            continue
         result, scaled_lane = _evaluate_lane(
             lane,
             by_lane[lane],
@@ -2105,6 +2463,7 @@ def check_durations(
         sources=[
             artefact.source for artefact in artefact_list if artefact.lane in by_lane
         ],
+        tier=tier,
     )
 
 
@@ -2142,6 +2501,30 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
             "baseline schema version when generating a baseline with "
             "--write-baseline (1 = api/physics, 2 = tooling/unit/native/physics; "
             f"default {BASELINE_SCHEMA_VERSION})"
+        ),
+    )
+    parser.add_argument(
+        "--all-tier-runs",
+        action="extend",
+        nargs="+",
+        type=Path,
+        default=None,
+        metavar="RUN_DIR",
+        help=(
+            "run directories (typically green scheduled nightly runs) used to "
+            "populate the stratified 'all'-tier cohort in a schema 2 baseline "
+            "when generating with --write-baseline"
+        ),
+    )
+    parser.add_argument(
+        "--tier",
+        choices=SUPPORTED_TIERS,
+        default=None,
+        help=(
+            "CI test tier being evaluated (physics-full, standard, "
+            "physics-core, or all); physics-core checks tooling/unit/native "
+            "and skips the full physics lane total when the witness artefact "
+            "is valid, while all selects the stratified nightly cohort"
         ),
     )
     parser.add_argument(
@@ -2288,31 +2671,60 @@ def _emit_cli_error(prefix: str, exc: BaseException, *, emit_annotations: bool) 
         print(f"::{stop_token}::")
 
 
+def _run_write_baseline(args: argparse.Namespace) -> int:
+    """Handle ``--write-baseline`` mode and return the CLI exit code."""
+    if args.tier is not None:
+        _emit_cli_error(
+            "",
+            ValueError("--tier cannot be combined with --write-baseline"),
+            emit_annotations=args.annotations,
+        )
+        return 2
+    tier_run_paths = {"all": args.all_tier_runs} if args.all_tier_runs else None
+    try:
+        baseline = build_baseline(
+            args.paths,
+            min_reference_seconds=args.min_reference_seconds,
+            max_references_per_lane=args.max_references,
+            min_reference_matches=args.min_reference_matches,
+            schema_version=args.baseline_schema,
+            tier_run_paths=tier_run_paths,
+        )
+        write_baseline(baseline, args.baseline)
+    except (OSError, ValueError, cost_markers.UnsupportedMetricsSchema) as exc:
+        _emit_cli_error("", exc, emit_annotations=args.annotations)
+        return 2
+    summary = ", ".join(
+        f"{lane}: {lb.total_cpu_seconds:.1f} s ({len(lb.reference_tests)} refs)"
+        for lane, lb in baseline.lanes.items()
+    )
+    tier_note = ""
+    if baseline.tiers:
+        tier_parts = [
+            f"{t_name}: {len(tb.generated_from_runs)} run(s)"
+            for t_name, tb in sorted(baseline.tiers.items())
+        ]
+        tier_note = f"; stratified tiers: {', '.join(tier_parts)}"
+    print(
+        f"[OK] wrote {_sanitise_identifier(args.baseline.as_posix())} from "
+        f"{len(baseline.generated_from_runs)} run(s): {summary}{tier_note}"
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI to check or regenerate test-duration baselines."""
     args = _parse_args(argv)
     if args.write_baseline:
-        try:
-            baseline = build_baseline(
-                args.paths,
-                min_reference_seconds=args.min_reference_seconds,
-                max_references_per_lane=args.max_references,
-                min_reference_matches=args.min_reference_matches,
-                schema_version=args.baseline_schema,
-            )
-            write_baseline(baseline, args.baseline)
-        except (OSError, ValueError, cost_markers.UnsupportedMetricsSchema) as exc:
-            _emit_cli_error("", exc, emit_annotations=args.annotations)
-            return 2
-        summary = ", ".join(
-            f"{lane}: {lb.total_cpu_seconds:.1f} s ({len(lb.reference_tests)} refs)"
-            for lane, lb in baseline.lanes.items()
+        return _run_write_baseline(args)
+
+    if args.all_tier_runs:
+        _emit_cli_error(
+            "",
+            ValueError("--all-tier-runs requires --write-baseline"),
+            emit_annotations=args.annotations,
         )
-        print(
-            f"[OK] wrote {_sanitise_identifier(args.baseline.as_posix())} from "
-            f"{len(baseline.generated_from_runs)} run(s): {summary}"
-        )
-        return 0
+        return 2
 
     try:
         baseline = load_baseline(args.baseline)
@@ -2342,17 +2754,22 @@ def main(argv: list[str] | None = None) -> int:
     else:
         changed_test_files = None
 
-    report = check_durations(
-        artefacts,
-        baseline,
-        changed_test_files=changed_test_files,
-        max_regression=args.max_regression,
-        medium_seconds=args.medium_seconds,
-        slow_seconds=args.slow_seconds,
-        band=args.band,
-        min_reference_matches=args.min_reference_matches,
-        min_coverage_ratio=args.min_coverage_ratio,
-    )
+    try:
+        report = check_durations(
+            artefacts,
+            baseline,
+            changed_test_files=changed_test_files,
+            max_regression=args.max_regression,
+            medium_seconds=args.medium_seconds,
+            slow_seconds=args.slow_seconds,
+            band=args.band,
+            min_reference_matches=args.min_reference_matches,
+            min_coverage_ratio=args.min_coverage_ratio,
+            tier=args.tier,
+        )
+    except ValueError as exc:
+        _emit_cli_error("", exc, emit_annotations=args.annotations)
+        return 2
     _emit_cli_output(report, skipped, emit_annotations=args.annotations)
     if args.markdown:
         args.markdown.parent.mkdir(parents=True, exist_ok=True)

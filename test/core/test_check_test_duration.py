@@ -1427,6 +1427,13 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     for lane, lb in baseline.lanes.items():
         assert lb.total_cpu_seconds > 0.0, lane
         assert len(lb.reference_tests) >= 50, lane
+    assert "all" in baseline.tiers
+    all_tier = baseline.tiers["all"]
+    assert set(all_tier.lanes) == {"tooling", "unit", "native", "physics"}
+    assert len(all_tier.generated_from_runs) >= 3
+    for lane, lb in all_tier.lanes.items():
+        assert lb.total_cpu_seconds > 0.0, lane
+        assert len(lb.reference_tests) >= 50, lane
 
     # Documented baseline refresh uses wildcard for both API and physics.
     assert '-p "ci-metrics-physics-cp312-manylinux-x86_64*"' in (guard.__doc__ or "")
@@ -1991,3 +1998,337 @@ def test_mixed_foreign_lane_generic_artefact_fails_closed_under_schema2(
     assert payload["lanes"]["physics"]["status"] == "missing"
     assert payload["lanes"]["physics"]["regressed"] is False
     assert "results.json" not in payload["sources"]
+
+
+def _write_stratified_nightly_run(
+    root: Path,
+    *,
+    factor: float = 1.0,
+    extra_unit_slow_cpu: float = 40.0,
+) -> None:
+    """Write an unsharded Schema 2 nightly ``all``-tier run with extra slow unit cost."""
+    _write_multi_axis_run(
+        root,
+        factors={"tooling": factor, "native": factor, "physics": factor},
+        unit_shard_factors=(factor, factor),
+        extra_unit=(
+            "test/data_model/test_nightly_slow.py::test_exhaustive_slow",
+            extra_unit_slow_cpu,
+        ),
+    )
+
+
+def _build_stratified_schema2_baseline(tmp_path: Path) -> Path:
+    """Build a Schema 2 baseline containing both PR/merge-queue and nightly ``all`` cohorts."""
+    unit_factors = {"tooling": 1.0, "native": 1.0, "physics": 1.0}
+    mg1 = tmp_path / "mg" / "3001"
+    mg2 = tmp_path / "mg" / "3002"
+    _write_multi_axis_run(mg1, factors=unit_factors, unit_shard_factors=(0.8, 1.2))
+    _write_multi_axis_run(mg2, factors=unit_factors, unit_shard_factors=(1.2, 0.8))
+    n1 = tmp_path / "nightly" / "4001"
+    n2 = tmp_path / "nightly" / "4002"
+    _write_stratified_nightly_run(n1, factor=0.9)
+    _write_stratified_nightly_run(n2, factor=1.1)
+
+    baseline_path = tmp_path / "baseline_stratified.json"
+    rc = guard.main([
+        "--write-baseline",
+        "--baseline-schema",
+        "2",
+        "--baseline",
+        str(baseline_path),
+        str(mg1),
+        str(mg2),
+        "--all-tier-runs",
+        str(n1),
+        str(n2),
+    ])
+    assert rc == 0
+    return baseline_path
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_stratified_all_tier_baseline_build_roundtrip_and_eval(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--all-tier-runs` writes a stratified `all` cohort that round-trips and evaluates nightlies."""
+    baseline_path = _build_stratified_schema2_baseline(tmp_path)
+    out = capsys.readouterr().out
+    assert "stratified tiers: all: 2 run(s)" in out
+
+    loaded = guard.load_baseline(baseline_path)
+    assert "all" in loaded.tiers
+    assert loaded.tiers["all"].generated_from_runs == ("4001", "4002")
+    assert loaded.tiers["all"].lanes["unit"].total_cpu_seconds == pytest.approx(100.0)
+    assert loaded.lanes["unit"].total_cpu_seconds == pytest.approx(60.0)
+
+    roundtrip = tmp_path / "roundtrip.json"
+    guard.write_baseline(loaded, roundtrip)
+    assert roundtrip.read_bytes() == baseline_path.read_bytes()
+
+    nightly_ok = tmp_path / "eval_nightly_ok"
+    _write_stratified_nightly_run(nightly_ok, factor=1.35)
+    ok_json = tmp_path / "nightly_ok.json"
+    ok_md = tmp_path / "nightly_ok.md"
+    rc_ok = guard.main([
+        str(nightly_ok),
+        "--baseline",
+        str(baseline_path),
+        "--tier",
+        "all",
+        "--no-changed-test-files",
+        "--json",
+        str(ok_json),
+        "--markdown",
+        str(ok_md),
+    ])
+    capsys.readouterr()
+    assert rc_ok == 0
+    ok_payload = json.loads(ok_json.read_text(encoding="utf-8"))
+    assert ok_payload["ok"] is True
+    assert ok_payload["tier"] == "all"
+    assert "tier `all`" in ok_md.read_text(encoding="utf-8")
+
+    # Nightly slowdown over the stratified `all` baseline is caught cleanly.
+    nightly_reg = tmp_path / "eval_nightly_reg"
+    _write_stratified_nightly_run(nightly_reg, factor=1.0, extra_unit_slow_cpu=60.0)
+    reg_json = tmp_path / "nightly_reg.json"
+    rc_reg = guard.main([
+        str(nightly_reg),
+        "--baseline",
+        str(baseline_path),
+        "--tier",
+        "all",
+        "--no-changed-test-files",
+        "--json",
+        str(reg_json),
+    ])
+    capsys.readouterr()
+    assert rc_reg == 1
+    reg_payload = json.loads(reg_json.read_text(encoding="utf-8"))
+    assert reg_payload["lanes"]["unit"]["regressed"] is True
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_physics_core_tier_skips_valid_witness_and_fails_closed_on_defects(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--tier physics-core` checks tooling/unit/native and validates before skipping physics."""
+    baseline_path = _build_schema2_baseline_file(tmp_path / "base")
+    capsys.readouterr()
+
+    pc_run = tmp_path / "eval_pc"
+    _write_multi_axis_run(
+        pc_run,
+        factors={"tooling": 1.2, "native": 0.9, "physics": 1.0},
+        unit_shard_factors=(0.8, 1.3),
+    )
+    # Replace full physics with a 2-test witness artefact (far below 90% of full physics).
+    _write_artefact(
+        pc_run / "physics" / "physics-cp312-manylinux-x86_64-pytest.json",
+        [
+            _record(
+                "test/core/test_sample_output_exact.py::test_exact",
+                call=25.0,
+                markers=("physics",),
+            ),
+            _record(
+                "test/physics/test_anohm_revival.py::test_anohm",
+                call=0.8,
+                markers=("physics", "smoke"),
+            ),
+        ],
+    )
+    pc_json = tmp_path / "pc.json"
+    pc_md = tmp_path / "pc.md"
+    rc = guard.main([
+        str(pc_run),
+        "--baseline",
+        str(baseline_path),
+        "--tier",
+        "physics-core",
+        "--no-changed-test-files",
+        "--json",
+        str(pc_json),
+        "--markdown",
+        str(pc_md),
+        "--annotations",
+    ])
+    cli_out = capsys.readouterr().out
+    assert rc == 0
+    assert "::warning" not in cli_out
+    payload = json.loads(pc_json.read_text(encoding="utf-8"))
+    assert payload["ok"] is True
+    assert payload["complete"] is True
+    assert payload["tier"] == "physics-core"
+    assert payload["lanes"]["physics"]["status"] == "skipped"
+    assert payload["lanes"]["physics"]["reason_code"] == "tier_subset"
+    assert payload["lanes"]["physics"]["measured_count"] == 2
+    assert "tier `physics-core`" in pc_md.read_text(encoding="utf-8")
+
+    # Missing physics artefact still fails closed even under physics-core.
+    (pc_run / "physics" / "physics-cp312-manylinux-x86_64-pytest.json").unlink()
+    miss_json = tmp_path / "pc_missing.json"
+    rc_miss = guard.main([
+        str(pc_run),
+        "--baseline",
+        str(baseline_path),
+        "--tier",
+        "physics-core",
+        "--no-changed-test-files",
+        "--json",
+        str(miss_json),
+    ])
+    capsys.readouterr()
+    assert rc_miss == 1
+    assert (
+        json.loads(miss_json.read_text(encoding="utf-8"))["lanes"]["physics"]["status"]
+        == "missing"
+    )
+
+    # Zero measured physics tests (all skipped) and incomplete session both fail closed.
+    _write_artefact(
+        pc_run / "physics" / "physics-cp312-manylinux-x86_64-pytest.json",
+        [
+            _record(
+                "test/physics/test_s.py::test_skip",
+                call=0.0,
+                markers=("physics",),
+                outcome="skipped",
+            )
+        ],
+    )
+    zero_json = tmp_path / "pc_zero.json"
+    assert (
+        guard.main([
+            str(pc_run),
+            "--baseline",
+            str(baseline_path),
+            "--tier",
+            "physics-core",
+            "--no-changed-test-files",
+            "--json",
+            str(zero_json),
+        ])
+        == 1
+    )
+    capsys.readouterr()
+    assert (
+        json.loads(zero_json.read_text(encoding="utf-8"))["lanes"]["physics"][
+            "reason_code"
+        ]
+        == "no_measured_tests"
+    )
+
+    (pc_run / "physics" / "physics-cp312-manylinux-x86_64-pytest.json").write_text(
+        json.dumps({
+            "schema_version": 2,
+            "tests": [
+                _record(
+                    "test/physics/test_p.py::test_a", call=1.0, markers=("physics",)
+                )
+            ],
+            "result": {"exit_code": 2},
+        }),
+        encoding="utf-8",
+    )
+    bad_json = tmp_path / "pc_bad_exit.json"
+    assert (
+        guard.main([
+            str(pc_run),
+            "--baseline",
+            str(baseline_path),
+            "--tier",
+            "physics-core",
+            "--no-changed-test-files",
+            "--json",
+            str(bad_json),
+        ])
+        == 1
+    )
+    capsys.readouterr()
+    assert (
+        json.loads(bad_json.read_text(encoding="utf-8"))["lanes"]["physics"][
+            "reason_code"
+        ]
+        == "incomplete_session_exit_code"
+    )
+
+
+@pytest.mark.smoke
+@pytest.mark.core
+def test_stratified_tiers_and_cli_options_fail_closed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Invalid tier schemas, missing `all` cohorts, and conflicting CLI flags fail closed."""
+    v2_path = _build_schema2_baseline_file(tmp_path / "v2")
+    v1_path = tmp_path / "v1.json"
+    guard.write_baseline(_synthetic_baseline(), v1_path)
+    capsys.readouterr()
+
+    # Requesting --tier all against a baseline without a stratified `all` cohort exits 2.
+    assert guard.main([str(tmp_path), "--baseline", str(v2_path), "--tier", "all"]) == 2
+    assert "does not define a stratified 'all' tier cohort" in capsys.readouterr().out
+
+    # Schema 1 rejects --tier physics-core and --tier all.
+    for tier in ("physics-core", "all"):
+        assert (
+            guard.main([str(tmp_path), "--baseline", str(v1_path), "--tier", tier]) == 2
+        )
+        assert "requires baseline schema 2" in capsys.readouterr().out
+
+    # Conflicting CLI flag combinations exit 2.
+    assert guard.main(["--write-baseline", "--tier", "all", str(tmp_path)]) == 2
+    assert "--tier cannot be combined with --write-baseline" in capsys.readouterr().out
+    assert (
+        guard.main([
+            str(tmp_path),
+            "--baseline",
+            str(v2_path),
+            "--all-tier-runs",
+            str(tmp_path),
+        ])
+        == 2
+    )
+    assert "--all-tier-runs requires --write-baseline" in capsys.readouterr().out
+    assert (
+        guard.main([
+            "--write-baseline",
+            "--baseline-schema",
+            "1",
+            "--baseline",
+            str(tmp_path / "out.json"),
+            str(tmp_path),
+            "--all-tier-runs",
+            str(tmp_path),
+        ])
+        == 2
+    )
+    capsys.readouterr()
+
+    # Schema 1 JSON with `tiers`, unknown tier key, or non-dict `tiers` fail closed on load.
+    v1_raw = json.loads(v1_path.read_text(encoding="utf-8"))
+    bad_v1_tiers = tmp_path / "v1_tiers.json"
+    bad_v1_tiers.write_text(json.dumps({**v1_raw, "tiers": {}}), encoding="utf-8")
+    with pytest.raises(ValueError, match="does not support stratified 'tiers'"):
+        guard.load_baseline(bad_v1_tiers)
+
+    v2_raw = json.loads(v2_path.read_text(encoding="utf-8"))
+    bad_tier_key = tmp_path / "v2_bad_tier.json"
+    bad_tier_key.write_text(
+        json.dumps({**v2_raw, "tiers": {"bogus": {"lanes": v2_raw["lanes"]}}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="unexpected stratified tier 'bogus'"):
+        guard.load_baseline(bad_tier_key)
+
+    bad_runs = tmp_path / "v2_bad_runs.json"
+    bad_runs.write_text(
+        json.dumps({**v2_raw, "generated_from_runs": [123]}), encoding="utf-8"
+    )
+    with pytest.raises(
+        ValueError, match="generated_from_runs must be a list of non-empty strings"
+    ):
+        guard.load_baseline(bad_runs)

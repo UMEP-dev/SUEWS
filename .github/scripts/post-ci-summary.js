@@ -646,9 +646,10 @@ function formatIncompleteLaneReason(lane) {
 
 // Render a skipped-lane reason from trusted reason_code + numeric fields.
 // `check_test_duration.py --tier physics-core` reports the physics lane as
-// `skipped` (`tier_subset`) because that tier runs only a smoke witness; the
-// full physics comparison happens on physics-full pull requests and in the
-// merge queue.
+// `skipped` (`tier_subset`) because that tier runs only a smoke witness; this
+// guard runs only on pull requests, so the full physics-lane comparison
+// happens on physics-full pull requests (the merge queue runs full physics
+// tests but no duration comparison).
 function formatSkippedLaneReason(lane) {
   const d = lane && typeof lane.reason_details === 'object' && lane.reason_details !== null
     ? lane.reason_details
@@ -658,7 +659,7 @@ function formatSkippedLaneReason(lane) {
     const tier = typeof d.tier === 'string' && d.tier ? sanitiseInlineText(d.tier) : null;
     const runs = measured === null ? 'a witness subset' : plural(measured, 'witness test');
     const prefix = tier ? `\`${tier}\` tier runs ${runs}` : `tier runs ${runs}`;
-    return `${prefix}; full comparison deferred to physics-full / merge queue`;
+    return `${prefix}; full lane comparison runs only on physics-full pull requests`;
   }
   return 'not compared at this tier';
 }

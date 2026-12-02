@@ -805,7 +805,7 @@ test('duration-guard section names a skipped tier_subset lane on a clean physics
   assert.match(line, /within \+10% of baseline \(tooling \+2\.0%, unit -1\.0%, native \+0\.5%; runner-normalised\)\./);
   assert.match(
     line,
-    /Not compared: physics skipped \(`physics-core` tier runs 5 witness tests; full comparison deferred to physics-full \/ merge queue\)\./,
+    /Not compared: physics skipped \(`physics-core` tier runs 5 witness tests; full lane comparison runs only on physics-full pull requests\)\./,
   );
 });
 

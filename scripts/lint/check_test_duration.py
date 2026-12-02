@@ -1603,6 +1603,22 @@ def build_baseline(
         raise ValueError("max_references_per_lane must be at least 1")
     if min_reference_matches < 1:
         raise ValueError("min_reference_matches must be at least 1")
+    if tier_run_paths:
+        if schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
+            raise ValueError(
+                f"stratified tier_run_paths require baseline schema "
+                f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION}"
+            )
+        for tier_name in sorted(tier_run_paths):
+            if tier_name not in STRATIFIED_TIER_KEYS:
+                raise ValueError(
+                    f"unsupported stratified tier {tier_name!r}; "
+                    f"expected subset of {STRATIFIED_TIER_KEYS}"
+                )
+            if not tier_run_paths[tier_name]:
+                raise ValueError(
+                    f"at least one run directory is required for stratified tier {tier_name!r}"
+                )
 
     required_lanes = SCHEMA_REQUIRED_LANES[schema_version]
     run_labels, lane_baselines = _build_cohort_lanes(
@@ -1616,17 +1632,7 @@ def build_baseline(
 
     tiers: dict[str, TierBaseline] = {}
     if tier_run_paths:
-        if schema_version != MULTI_AXIS_BASELINE_SCHEMA_VERSION:
-            raise ValueError(
-                f"stratified tier_run_paths require baseline schema "
-                f"{MULTI_AXIS_BASELINE_SCHEMA_VERSION}"
-            )
         for tier_name in sorted(tier_run_paths):
-            if tier_name not in STRATIFIED_TIER_KEYS:
-                raise ValueError(
-                    f"unsupported stratified tier {tier_name!r}; "
-                    f"expected subset of {STRATIFIED_TIER_KEYS}"
-                )
             tier_labels, tier_lanes = _build_cohort_lanes(
                 tier_run_paths[tier_name],
                 required_lanes=required_lanes,
@@ -1809,6 +1815,154 @@ def _dedupe_scaled(scaled_tests: Iterable[ScaledTest]) -> list[ScaledTest]:
     return [best[node_id] for node_id in sorted(best)]
 
 
+def _lane_failure(
+    lane: str,
+    *,
+    status: str,
+    baseline_total: float,
+    raw_total: float,
+    measured_count: int,
+    unmeasured_count: int,
+    reason: str,
+    reason_code: str,
+    reason_details: dict[str, Any],
+    artefacts: tuple[ArtefactScale, ...] = (),
+) -> LaneResult:
+    """Build a fail-closed ``missing`` or ``unavailable`` ``LaneResult``."""
+    return LaneResult(
+        lane=lane,
+        status=status,
+        baseline_total_seconds=baseline_total,
+        raw_total_seconds=raw_total,
+        scaled_total_seconds=None,
+        delta_ratio=None,
+        regressed=False,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_count,
+        artefacts=artefacts,
+        reason=reason,
+        reason_code=reason_code,
+        reason_details=reason_details,
+    )
+
+
+def _check_lane_preconditions(
+    lane: str,
+    lane_artefacts: list[ArtefactTests],
+    lane_baseline: LaneBaseline,
+) -> LaneResult | None:
+    """Validate baseline finiteness, artefact presence, and measurement validity."""
+    if not _is_finite_positive(lane_baseline.total_cpu_seconds):
+        return _lane_failure(
+            lane,
+            status="unavailable",
+            baseline_total=0.0,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=0,
+            reason="invalid or non-finite baseline values",
+            reason_code="invalid_baseline",
+            reason_details={},
+        )
+    if not lane_artefacts:
+        return _lane_failure(
+            lane,
+            status="missing",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=0.0,
+            measured_count=0,
+            unmeasured_count=0,
+            reason="no metrics artefacts found for lane",
+            reason_code="no_artefacts",
+            reason_details={},
+        )
+    invalid_measurements = _check_measurement_validity(lane_artefacts)
+    if invalid_measurements is None:
+        return None
+    code, details, reason = invalid_measurements
+    valid_raw: dict[str, float] = {}
+    unmeasured_total = 0
+    for artefact in lane_artefacts:
+        for test in artefact.tests:
+            if test.measured and _is_finite_nonneg(test.cpu_seconds):
+                prev = valid_raw.get(test.node_id)
+                if prev is None or test.cpu_seconds > prev:
+                    valid_raw[test.node_id] = test.cpu_seconds
+            elif not test.measured:
+                unmeasured_total += 1
+    raw_sum = sum(valid_raw.values())
+    return _lane_failure(
+        lane,
+        status="unavailable",
+        baseline_total=lane_baseline.total_cpu_seconds,
+        raw_total=raw_sum if math.isfinite(raw_sum) else 0.0,
+        measured_count=len(valid_raw),
+        unmeasured_count=unmeasured_total,
+        reason=reason,
+        reason_code=code,
+        reason_details=details,
+    )
+
+
+def _collect_raw_lane_totals(
+    lane_artefacts: Sequence[ArtefactTests],
+) -> tuple[float, int, int]:
+    """Deduplicate raw call CPU by node ID and return ``(raw_total, measured, unmeasured)``."""
+    raw_by_node: dict[str, float] = {}
+    unmeasured_total = 0
+    for artefact in lane_artefacts:
+        for test in artefact.tests:
+            if test.measured:
+                prev = raw_by_node.get(test.node_id)
+                if prev is None or test.cpu_seconds > prev:
+                    raw_by_node[test.node_id] = test.cpu_seconds
+            else:
+                unmeasured_total += 1
+    return sum(raw_by_node.values()), len(raw_by_node), unmeasured_total
+
+
+def _check_lane_raw_and_completeness(
+    lane: str,
+    lane_artefacts: Sequence[ArtefactTests],
+    lane_baseline: LaneBaseline,
+    *,
+    raw_total: float,
+    measured_count: int,
+    unmeasured_count: int,
+    artefacts: tuple[ArtefactScale, ...] = (),
+) -> LaneResult | None:
+    """Validate raw total finiteness and session/shard completeness."""
+    if not _is_finite_nonneg(raw_total):
+        return _lane_failure(
+            lane,
+            status="unavailable",
+            baseline_total=lane_baseline.total_cpu_seconds,
+            raw_total=0.0,
+            measured_count=measured_count,
+            unmeasured_count=unmeasured_count,
+            reason="invalid or non-finite CPU measurements in lane total",
+            reason_code="invalid_measurements",
+            reason_details={"artefact_count": len(lane_artefacts)},
+            artefacts=artefacts,
+        )
+    incomplete = _check_artefact_and_shard_completeness(lane_artefacts)
+    if incomplete is None:
+        return None
+    code, details, reason = incomplete
+    return _lane_failure(
+        lane,
+        status="unavailable",
+        baseline_total=lane_baseline.total_cpu_seconds,
+        raw_total=raw_total,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_count,
+        reason=reason,
+        reason_code=code,
+        reason_details=details,
+        artefacts=artefacts,
+    )
+
+
 def _evaluate_lane(
     lane: str,
     lane_artefacts: list[ArtefactTests],
@@ -1820,91 +1974,16 @@ def _evaluate_lane(
     min_coverage_ratio: float,
 ) -> tuple[LaneResult, list[ScaledTest]]:
     """Normalise every artefact in ``lane``, aggregate across shards, and judge total."""
-    if not _is_finite_positive(lane_baseline.total_cpu_seconds):
-        return (
-            LaneResult(
-                lane=lane,
-                status="unavailable",
-                baseline_total_seconds=0.0,
-                raw_total_seconds=0.0,
-                scaled_total_seconds=None,
-                delta_ratio=None,
-                regressed=False,
-                measured_count=0,
-                unmeasured_count=0,
-                artefacts=(),
-                reason="invalid or non-finite baseline values",
-                reason_code="invalid_baseline",
-                reason_details={},
-            ),
-            [],
-        )
-
-    if not lane_artefacts:
-        return (
-            LaneResult(
-                lane=lane,
-                status="missing",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
-                raw_total_seconds=0.0,
-                scaled_total_seconds=None,
-                delta_ratio=None,
-                regressed=False,
-                measured_count=0,
-                unmeasured_count=0,
-                artefacts=(),
-                reason="no metrics artefacts found for lane",
-                reason_code="no_artefacts",
-                reason_details={},
-            ),
-            [],
-        )
-
-    invalid_measurements = _check_measurement_validity(lane_artefacts)
-    if invalid_measurements is not None:
-        code, details, reason = invalid_measurements
-        valid_raw: dict[str, float] = {}
-        unmeasured_total = 0
-        for artefact in lane_artefacts:
-            for test in artefact.tests:
-                if test.measured and _is_finite_nonneg(test.cpu_seconds):
-                    prev = valid_raw.get(test.node_id)
-                    if prev is None or test.cpu_seconds > prev:
-                        valid_raw[test.node_id] = test.cpu_seconds
-                elif not test.measured:
-                    unmeasured_total += 1
-        raw_sum = sum(valid_raw.values())
-        return (
-            LaneResult(
-                lane=lane,
-                status="unavailable",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
-                raw_total_seconds=raw_sum if math.isfinite(raw_sum) else 0.0,
-                scaled_total_seconds=None,
-                delta_ratio=None,
-                regressed=False,
-                measured_count=len(valid_raw),
-                unmeasured_count=unmeasured_total,
-                artefacts=(),
-                reason=reason,
-                reason_code=code,
-                reason_details=details,
-            ),
-            [],
-        )
+    precondition_failure = _check_lane_preconditions(
+        lane, lane_artefacts, lane_baseline
+    )
+    if precondition_failure is not None:
+        return precondition_failure, []
 
     artefact_scales: list[ArtefactScale] = []
     scaled_all: list[ScaledTest] = []
-    unmeasured_total = 0
-    raw_by_node: dict[str, float] = {}
-
     for artefact in lane_artefacts:
-        for test in artefact.tests:
-            if test.measured:
-                prev = raw_by_node.get(test.node_id)
-                if prev is None or test.cpu_seconds > prev:
-                    raw_by_node[test.node_id] = test.cpu_seconds
-        scale, scaled, unmeasured = _scale_artefact(
+        scale, scaled, _unmeasured = _scale_artefact(
             artefact,
             lane_baseline,
             changed_files,
@@ -1912,51 +1991,26 @@ def _evaluate_lane(
         )
         artefact_scales.append(scale)
         scaled_all.extend(scaled)
-        unmeasured_total += unmeasured
 
-    raw_total = sum(raw_by_node.values())
-    if not _is_finite_nonneg(raw_total):
-        return (
-            LaneResult(
-                lane=lane,
-                status="unavailable",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
-                raw_total_seconds=0.0,
-                scaled_total_seconds=None,
-                delta_ratio=None,
-                regressed=False,
-                measured_count=len(raw_by_node),
-                unmeasured_count=unmeasured_total,
-                artefacts=tuple(artefact_scales),
-                reason="invalid or non-finite CPU measurements in lane total",
-                reason_code="invalid_measurements",
-                reason_details={"artefact_count": len(lane_artefacts)},
-            ),
-            [],
+    raw_total, measured_count, unmeasured_total = _collect_raw_lane_totals(
+        lane_artefacts
+    )
+    completeness_failure = _check_lane_raw_and_completeness(
+        lane,
+        lane_artefacts,
+        lane_baseline,
+        raw_total=raw_total,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_total,
+        artefacts=tuple(artefact_scales),
+    )
+    if completeness_failure is not None:
+        scaled_partial = (
+            []
+            if completeness_failure.reason_code == "invalid_measurements"
+            else _dedupe_scaled(scaled_all)
         )
-    measured_count = len(raw_by_node)
-
-    incomplete = _check_artefact_and_shard_completeness(lane_artefacts)
-    if incomplete is not None:
-        code, details, reason = incomplete
-        return (
-            LaneResult(
-                lane=lane,
-                status="unavailable",
-                baseline_total_seconds=lane_baseline.total_cpu_seconds,
-                raw_total_seconds=raw_total,
-                scaled_total_seconds=None,
-                delta_ratio=None,
-                regressed=False,
-                measured_count=measured_count,
-                unmeasured_count=unmeasured_total,
-                artefacts=tuple(artefact_scales),
-                reason=reason,
-                reason_code=code,
-                reason_details=details,
-            ),
-            _dedupe_scaled(scaled_all),
-        )
+        return completeness_failure, scaled_partial
 
     if (
         lane_baseline.measured_test_count > 0
@@ -2147,36 +2201,6 @@ def _resolve_tier_evaluation(
     return baseline.lanes, frozenset()
 
 
-def _skipped_tier_failure(
-    lane: str,
-    *,
-    status: str,
-    baseline_total: float,
-    raw_total: float,
-    measured_count: int,
-    unmeasured_count: int,
-    reason: str,
-    reason_code: str,
-    reason_details: dict[str, Any],
-) -> LaneResult:
-    """Build a fail-closed ``missing`` or ``unavailable`` result for a skipped tier lane."""
-    return LaneResult(
-        lane=lane,
-        status=status,
-        baseline_total_seconds=baseline_total,
-        raw_total_seconds=raw_total,
-        scaled_total_seconds=None,
-        delta_ratio=None,
-        regressed=False,
-        measured_count=measured_count,
-        unmeasured_count=unmeasured_count,
-        artefacts=(),
-        reason=reason,
-        reason_code=reason_code,
-        reason_details=reason_details,
-    )
-
-
 def _evaluate_skipped_tier_lane(
     lane: str,
     lane_artefacts: list[ArtefactTests],
@@ -2186,84 +2210,30 @@ def _evaluate_skipped_tier_lane(
 ) -> LaneResult:
     """Validate a witness-only tier lane and mark it ``skipped`` rather than incomplete.
 
-    Still fails closed as ``missing`` or ``unavailable`` when the artefact is
-    absent, carries non-finite timings, records an incomplete pytest session or
-    shard set, or has zero measured tests.
+    Reuses the same baseline, presence, measurement-validity, and session/shard
+    completeness checks as ``_evaluate_lane``, and additionally fails closed if
+    zero measured tests are present.
     """
-    if not _is_finite_positive(lane_baseline.total_cpu_seconds):
-        return _skipped_tier_failure(
-            lane,
-            status="unavailable",
-            baseline_total=0.0,
-            raw_total=0.0,
-            measured_count=0,
-            unmeasured_count=0,
-            reason="invalid or non-finite baseline values",
-            reason_code="invalid_baseline",
-            reason_details={},
-        )
-    if not lane_artefacts:
-        return _skipped_tier_failure(
-            lane,
-            status="missing",
-            baseline_total=lane_baseline.total_cpu_seconds,
-            raw_total=0.0,
-            measured_count=0,
-            unmeasured_count=0,
-            reason="no metrics artefacts found for lane",
-            reason_code="no_artefacts",
-            reason_details={},
-        )
-    invalid_measurements = _check_measurement_validity(lane_artefacts)
-    if invalid_measurements is not None:
-        code, details, reason = invalid_measurements
-        return _skipped_tier_failure(
-            lane,
-            status="unavailable",
-            baseline_total=lane_baseline.total_cpu_seconds,
-            raw_total=0.0,
-            measured_count=0,
-            unmeasured_count=0,
-            reason=reason,
-            reason_code=code,
-            reason_details=details,
-        )
-    raw_by_node: dict[str, float] = {}
-    unmeasured_total = 0
-    for artefact in lane_artefacts:
-        for test in artefact.tests:
-            if test.measured:
-                prev = raw_by_node.get(test.node_id)
-                if prev is None or test.cpu_seconds > prev:
-                    raw_by_node[test.node_id] = test.cpu_seconds
-            else:
-                unmeasured_total += 1
-    raw_total = sum(raw_by_node.values())
-    measured_count = len(raw_by_node)
-    incomplete = (
-        (
-            "invalid_measurements",
-            {"artefact_count": len(lane_artefacts)},
-            "invalid or non-finite CPU measurements in lane total",
-        )
-        if not _is_finite_nonneg(raw_total)
-        else _check_artefact_and_shard_completeness(lane_artefacts)
+    precondition_failure = _check_lane_preconditions(
+        lane, lane_artefacts, lane_baseline
     )
-    if incomplete is not None:
-        code, details, reason = incomplete
-        return _skipped_tier_failure(
-            lane,
-            status="unavailable",
-            baseline_total=lane_baseline.total_cpu_seconds,
-            raw_total=raw_total if _is_finite_nonneg(raw_total) else 0.0,
-            measured_count=measured_count,
-            unmeasured_count=unmeasured_total,
-            reason=reason,
-            reason_code=code,
-            reason_details=details,
-        )
+    if precondition_failure is not None:
+        return precondition_failure
+    raw_total, measured_count, unmeasured_total = _collect_raw_lane_totals(
+        lane_artefacts
+    )
+    completeness_failure = _check_lane_raw_and_completeness(
+        lane,
+        lane_artefacts,
+        lane_baseline,
+        raw_total=raw_total,
+        measured_count=measured_count,
+        unmeasured_count=unmeasured_total,
+    )
+    if completeness_failure is not None:
+        return completeness_failure
     if measured_count == 0:
-        return _skipped_tier_failure(
+        return _lane_failure(
             lane,
             status="unavailable",
             baseline_total=lane_baseline.total_cpu_seconds,
@@ -2388,8 +2358,7 @@ def check_durations(
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
-        if lane in skipped_lanes:
-            assert tier is not None
+        if lane in skipped_lanes and tier is not None:
             lane_results[lane] = _evaluate_skipped_tier_lane(
                 lane, by_lane[lane], lane_baseline, tier=tier
             )

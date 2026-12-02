@@ -2259,6 +2259,85 @@ def test_physics_core_tier_skips_valid_witness_and_fails_closed_on_defects(
 
 @pytest.mark.smoke
 @pytest.mark.core
+def test_physics_core_tier_fails_closed_on_invalid_timings_and_missing_shards(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--tier physics-core` fails closed on non-finite timings and incomplete shard sets."""
+    baseline_path = _build_schema2_baseline_file(tmp_path / "base")
+    capsys.readouterr()
+
+    pc_run = tmp_path / "eval_pc_defects"
+    _write_multi_axis_run(
+        pc_run,
+        factors={"tooling": 1.0, "native": 1.0, "physics": 1.0},
+        unit_shard_factors=(1.0, 1.0),
+    )
+    phys_file = pc_run / "physics" / "physics-cp312-manylinux-x86_64-pytest.json"
+
+    # Non-finite (negative) timing in physics artefact must fail closed as invalid_measurements.
+    phys_file.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "tests": [
+                _record(
+                    "test/physics/test_p.py::test_bad", call=-1.0, markers=("physics",)
+                )
+            ],
+        }),
+        encoding="utf-8",
+    )
+    nan_json = tmp_path / "pc_invalid.json"
+    assert (
+        guard.main([
+            str(pc_run),
+            "--baseline",
+            str(baseline_path),
+            "--tier",
+            "physics-core",
+            "--no-changed-test-files",
+            "--json",
+            str(nan_json),
+        ])
+        == 1
+    )
+    capsys.readouterr()
+    nan_payload = json.loads(nan_json.read_text(encoding="utf-8"))
+    assert nan_payload["complete"] is False
+    assert nan_payload["lanes"]["physics"]["status"] == "unavailable"
+    assert nan_payload["lanes"]["physics"]["reason_code"] == "invalid_measurements"
+
+    # Incomplete physics shard set (1 of 2) must fail closed as missing_shards.
+    phys_file.unlink()
+    _write_artefact(
+        pc_run
+        / "physics"
+        / "ci-metrics-physics-cp312-manylinux-x86_64-shard-1-of-2"
+        / "physics-cp312-manylinux-x86_64-shard-1-of-2-pytest.json",
+        [_record("test/physics/test_p.py::test_ok", call=1.0, markers=("physics",))],
+    )
+    shard_json = tmp_path / "pc_missing_shard.json"
+    assert (
+        guard.main([
+            str(pc_run),
+            "--baseline",
+            str(baseline_path),
+            "--tier",
+            "physics-core",
+            "--no-changed-test-files",
+            "--json",
+            str(shard_json),
+        ])
+        == 1
+    )
+    capsys.readouterr()
+    shard_payload = json.loads(shard_json.read_text(encoding="utf-8"))
+    assert shard_payload["complete"] is False
+    assert shard_payload["lanes"]["physics"]["status"] == "unavailable"
+    assert shard_payload["lanes"]["physics"]["reason_code"] == "missing_shards"
+
+
+@pytest.mark.smoke
+@pytest.mark.core
 def test_stratified_tiers_and_cli_options_fail_closed(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -2306,7 +2385,9 @@ def test_stratified_tiers_and_cli_options_fail_closed(
         ])
         == 2
     )
-    capsys.readouterr()
+    assert "stratified tier_run_paths require baseline schema 2" in (
+        capsys.readouterr().out
+    )
 
     # Schema 1 JSON with `tiers`, unknown tier key, or non-dict `tiers` fail closed on load.
     v1_raw = json.loads(v1_path.read_text(encoding="utf-8"))

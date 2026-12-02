@@ -96,6 +96,28 @@ skills directly.
    questions if the issue lacks expected behaviour, reproduction, affected
    versions, or safe implementation scope. The verdict-driven abort in step 3 and
    these prose questions are one gate, not two.
+6. **Closure Plan (before writing code):**
+   - Re-verify `#<issue>` against current `origin/master` HEAD (earlier merges may
+     have resolved part or all of it).
+   - List `#<issue>`'s acceptance criteria (flag any inferred criterion).
+   - Check `.claude/rules/work-sizing.md` ("Tripwire and legacy-bucket cutoff"):
+     do not open a direct partial-fix PR against a decomposed umbrella without
+     either `Fixes #<native-leaf>` or an approved Case 1 `Refs #<native-leaf>`
+     beside it, and halt before a third partial-fix `Refs` PR on an undecomposed
+     issue (`subIssuesSummary.total == 0`) or any new partial-fix `Refs` PR on a
+     frozen legacy bucket (`#2366`, `#2309`, `#2165`, `#2188`).
+   - If this PR satisfies every criterion, plan `Fixes #<issue>` (regardless of
+     Draft status, `0-physics:change`, or pending review). If it is an approved
+     Case 1 multi-PR leaf split (non-final stacked child or one of two parallel
+     independent children per `.claude/rules/pr-description.md`), plan
+     `Refs #<issue>` naming the tip or sibling PR. If it is an **approved**
+     partial fix whose remainder is already a filed issue `#M` (Case 4), plan
+     `Refs #<issue>; remainder is #M` (or Case 5 post-merge-only check).
+     Otherwise, if it is partial without an approved split or an approved
+     partial scope with a filed remainder, **stop** and propose either narrowing
+     `#<issue>` (preserving the original report) or a canonical decomposition
+     table (`.claude/rules/work-sizing.md`) before implementing. Blocked parts
+     belong in their own `4-needs-*` sub-issue, never as an implied remainder.
 
 ### 2. Scope And Implement
 
@@ -139,7 +161,14 @@ skills directly.
    stop and propose a split rather than growing the diff. Add or update a
    regression test that
    would have failed before the fix, unless the issue is docs-only or testing is
-   impractical; explain any exception.
+   impractical; explain any exception. **Side-bugs found mid-task:** never fold
+   an unrelated fix into this PR (no drive-by edits). Strictly non-behavioural
+   hygiene (typos, comments, docs wording, fixing lint findings -- never editing
+   `scripts/lint/**` -- or private/internal dead code, up to ~100 meaningful
+   lines) may ship in a separate PR with no issue link and must still be reported
+   under "found outside scope". Any behavioural side-bug goes into the
+   out-of-scope / delta-table batch for issue approval; never mislink it via
+   `Refs` to an unrelated PR or pilot.
 6. For SUEWS configs or simulation workflows, use structured SUEWS CLI/MCP
    outputs. Do not scrape prose or invent parameter values.
 
@@ -191,9 +220,10 @@ read from the base branch.
    branch/PR you do not own. Then push to `origin`.
 5. If the branch already has a PR you own, update the PR body when needed.
    Otherwise create one with a concise, human-authored title (no AI branding)
-   and a description following `.claude/rules/pr-description.md` (`Fixes #<issue>`
-   only when merging closes it; otherwise `Refs #<issue>`, `## Why`,
-   `## What changed` with known limits, `## How to review`, PR-specific
+   and a description following `.claude/rules/pr-description.md` (including
+   "Issue links (Fixes vs Refs)" for mandatory `Fixes #<issue>`, the five
+   permitted `Refs` cases, and the PR-body plus commit-message negation guard;
+   `## Why`, `## What changed` with known limits, `## How to review`, PR-specific
    `## Verification`, and any conditional section such as
    `## Scientific evidence` or `## Numerical change` per
    `.claude/rules/physics-change-evidence.md`). Format posted GitHub prose as

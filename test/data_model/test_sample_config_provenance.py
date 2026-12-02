@@ -1,21 +1,30 @@
-"""Every site value in the shipped sample configuration states its source (gh#2323).
+"""Every site parameter in the shipped sample configuration states its provenance (gh#2323).
 
-Each ``{value: ...}`` leaf under ``sites`` carries a ``ref`` with a non-empty
-``desc`` naming one of: a SUEWS-database record (matched against
-``UMEP-dev/SUEWS-database`` at commit ``7492ea2``), a derivation from other
-values in the file, an initial condition, a site-specific input, a ``-999``
-disabled sentinel, or an explicit ``Unsourced`` placeholder stating its basis.
-Explicit markers keep remaining gaps visible and searchable rather than silent.
-Hourly, daily and weekly profiles, whose entries are bare numbers, carry one
-ref on the profile block.
+Under ``sites[0].properties`` (STEBBS blocks excluded), each ``{value: ...}``
+leaf and each profile block carries either:
 
-STEBBS (``properties.stebbs`` and ``properties.building_archetype``) is
-inactive in the sample and is not yet covered. A few site fields are plain
-values in the schema, with no ``ref`` slot; they are listed in
-``PLAIN_FIELDS`` so that a new plain value is noticed rather than skipped.
+- no ``ref`` when it is a ``-999`` disabled sentinel, or
+- a ``ref`` in one of four explicit forms:
+  1. a SUEWS-database record (``ID`` matching ``records/...``, optional
+     ``DOI`` when published, and an ASCII ``desc`` giving the publication
+     locator or noting that the database record is unreferenced),
+  2. a direct literature citation (valid ``DOI``, no ``ID``, and an ASCII
+     ``desc`` naming the article and table/section),
+  3. a morphological derivation (no ``ID``/``DOI``, ``desc`` starting with
+     ``Derived from site morphology: ``), or
+  4. an explicit unreferenced placeholder (no ``ID``/``DOI``, ``desc``
+     starting with ``Unreferenced: ``).
+
+Start-of-run values under ``sites[0].initial_states`` carry no ``ref``.
+A few site fields are plain values in the schema, with no ``ref`` slot; they
+are listed in ``PLAIN_FIELDS`` so that a new plain value is noticed rather
+than skipped.
 """
 
 from __future__ import annotations
+
+import math
+import re
 
 import pytest
 import yaml
@@ -43,40 +52,63 @@ PROFILE_KEYS = {
     "saturday",
     "sunday",
 }
-VALID_DESC_PREFIXES = (
-    "SUEWS-database records/",
-    "Derived (gh#2323):",
-    "Initial condition (gh#2323):",
-    "Site input (gh#2323):",
-    "Sentinel (gh#2323):",
-    "Unsourced (gh#2323):",
-)
+RECORD_ID_RE = re.compile(r"^records/[a-z0-9_./-]+$")
+DOI_RE = re.compile(r"^10\.\d{4,9}/\S+$")
 
 
-def _check_ref(ref, path: str, problems: list[str]) -> None:
+def _is_minus999_sentinel(val) -> bool:
+    if isinstance(val, dict):
+        return bool(val) and all(_is_minus999_sentinel(v) for v in val.values())
+    if isinstance(val, list):
+        return bool(val) and all(_is_minus999_sentinel(v) for v in val)
+    if isinstance(val, (int, float)) and not isinstance(val, bool):
+        return math.isclose(float(val), -999.0, abs_tol=1e-9)
+    return False
+
+
+def _check_ref(ref, val, path: str, problems: list[str]) -> None:
+    if path.startswith("sites[0].initial_states.") or _is_minus999_sentinel(val):
+        if ref is not None:
+            problems.append(
+                f"{path}: initial states and -999 sentinels must omit ref"
+            )
+        return
+
     if not isinstance(ref, dict):
         problems.append(f"{path}: missing ref mapping")
         return
+
     desc = str(ref.get("desc") or "").strip()
     if not desc:
         problems.append(f"{path}: empty ref.desc")
-        return
-    if not desc.isascii():
+    elif not desc.isascii():
         problems.append(f"{path}: non-ASCII ref.desc")
-        return
-    if not desc.startswith(VALID_DESC_PREFIXES):
-        problems.append(f"{path}: unrecognised ref.desc prefix: {desc!r}")
-        return
-    if desc.startswith("SUEWS-database records/"):
-        ref_id = str(ref.get("ID") or "").strip()
-        if not ref_id:
-            problems.append(f"{path}: SUEWS-database ref missing ID")
-        elif ref_id == "unreferenced" and "gives no source" not in desc:
+    elif "gh#" in desc.lower():
+        problems.append(f"{path}: internal issue tag in ref.desc: {desc!r}")
+    else:
+        _check_ref_identifiers(ref, desc, path, problems)
+
+
+def _check_ref_identifiers(ref: dict, desc: str, path: str, problems: list[str]) -> None:
+    ref_id = ref.get("ID")
+    doi = ref.get("DOI")
+
+    if ref_id is not None:
+        if not isinstance(ref_id, str) or not RECORD_ID_RE.match(ref_id):
             problems.append(
-                f"{path}: unreferenced SUEWS-database ref must state it gives no source"
+                f"{path}: ref.ID must be a canonical SUEWS-database record path "
+                f"(records/...), got {ref_id!r}"
             )
-    elif ref.get("ID") or ref.get("DOI"):
-        problems.append(f"{path}: non-database ref must not carry ID or DOI: {ref!r}")
+        if doi is not None and (not isinstance(doi, str) or not DOI_RE.match(doi)):
+            problems.append(f"{path}: invalid DOI {doi!r}")
+    elif doi is not None:
+        if not isinstance(doi, str) or not DOI_RE.match(doi):
+            problems.append(f"{path}: invalid DOI {doi!r}")
+    elif not desc.startswith(("Derived from site morphology: ", "Unreferenced: ")):
+        problems.append(
+            f"{path}: ref without ID or DOI must start with "
+            f"'Derived from site morphology: ' or 'Unreferenced: ', got {desc!r}"
+        )
 
 
 def _collect_refs(node, path: str, problems: list[str], plain: list[str]) -> None:
@@ -90,10 +122,11 @@ def _collect_refs(node, path: str, problems: list[str], plain: list[str]) -> Non
         return
     keys = set(node) - {"ref"}
     if "value" in keys and keys == {"value"}:
-        _check_ref(node.get("ref"), path, problems)
+        _check_ref(node.get("ref"), node["value"], path, problems)
         return
     if keys and keys <= PROFILE_KEYS:
-        _check_ref(node.get("ref"), path, problems)
+        val = {k: node[k] for k in sorted(keys)}
+        _check_ref(node.get("ref"), val, path, problems)
         return
     for key, child in node.items():
         if key == "ref" or key in NOT_YET_COVERED:
@@ -101,8 +134,8 @@ def _collect_refs(node, path: str, problems: list[str], plain: list[str]) -> Non
         _collect_refs(child, f"{path}.{key}", problems, plain)
 
 
-def test_every_site_value_has_a_reference():
-    """No site value or profile in the sample is left without a stated source."""
+def test_every_site_value_has_a_valid_reference():
+    """Every active site parameter in the sample carries a valid structured ref."""
     text = (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
         encoding="utf-8"
     )

@@ -48,6 +48,7 @@ when a guide here disagrees with a rule, skill or agent file, follow the higher 
 
 - **[exercise-docs pilots](exercise-docs-pilots/)** - Summaries of `exercise-docs` pilot runs on hand-written pages
   - [Getting Started](exercise-docs-pilots/getting-started.md): known-answer comparison and water-balance check (#2167)
+  - [Transition Guide](exercise-docs-pilots/20261130-transition-guide-pilot.md): negative-control check and unsigned-YAML finding (#2164)
 
 - **[Maintainers](../MAINTAINERS.md)** - Who holds each role
   - The maintainers, and the owners and reviewers of each module

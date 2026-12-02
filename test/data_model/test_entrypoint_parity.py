@@ -2212,6 +2212,11 @@ class TestDfStateEngineYamlParityRatchet:
                 assert getattr(obj, attr) is None, (
                     f"Expected {type(obj).__name__}.{attr} to stay None after round-trip"
                 )
+        assert all(math.isnan(v) for v in lc.evetr.lai.lai_power.to_list())
+
+        # Positive control: the reloaded sparse config passes validate_for_engine()
+        # before any inactive surface or scheme is switched back on.
+        reloaded.validate_for_engine()
 
         # ASSERT 3: activating previously inactive surfaces/schemes on the reloaded
         # config is rejected instead of silently running on fabricated shadow defaults.

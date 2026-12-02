@@ -502,12 +502,16 @@ class LAIPowerCoefficients(DataModelBase):
 
     def to_list(self) -> List[float]:
         """Convert to list format for Fortran interface"""
-        return [
-            self.growth_lai if self.growth_lai is not None else 0.1,
-            self.growth_gdd if self.growth_gdd is not None else 0.1,
-            self.senescence_lai if self.senescence_lai is not None else 0.1,
-            self.senescence_sdd if self.senescence_sdd is not None else 0.1,
-        ]
+        vals = []
+        for field_val in (
+            self.growth_lai,
+            self.growth_gdd,
+            self.senescence_lai,
+            self.senescence_sdd,
+        ):
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            vals.append(float("nan") if val is None else val)
+        return vals
 
     def _to_df_state_cols(self, grid_id: int, veg_idx: int) -> dict:
         cols = {("gridiv", "0"): grid_id}
@@ -910,12 +914,12 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
-        defaults = {
-            "beta_bioco2": float("nan"),
-            "alpha_bioco2": float("nan"),
-            "resp_a": float("nan"),
-            "resp_b": float("nan"),
-            "theta_bioco2": float("nan"),
+        optional_bioco2_cols = {
+            "beta_bioco2",
+            "alpha_bioco2",
+            "resp_a",
+            "resp_b",
+            "theta_bioco2",
         }
         for attr, col_name in (
             ("beta_bio_co2", "beta_bioco2"),
@@ -933,10 +937,10 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             field_val = getattr(self, attr)
             if field_val is not None:
                 val = field_val.value if isinstance(field_val, RefValue) else field_val
-                if val is None and col_name in defaults:
+                if val is None and col_name in optional_bioco2_cols:
                     val = float("nan")
             else:
-                val = defaults.get(col_name, 0.0)
+                val = float("nan") if col_name in optional_bioco2_cols else 0.0
             items.append(((col_name, f"({surf_idx - 2},)"), val))
         items.extend(self.lai._to_df_state_cols(grid_id, surf_idx).items())
         items.sort(key=lambda kv: kv[0])

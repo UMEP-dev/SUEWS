@@ -52,6 +52,12 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "optional_store_max_fallback"
+    contract: "C-SCHEMA"
+    issue: 2083
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "debt_soil_non_water"
     contract: "C-SCHEMA"
     issue: 2076
@@ -70,45 +76,9 @@ mappings:
     classification: "defect"
   - selector:
       ledger: "S"
-      group: "debt_biogenic_co2"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
       group: "debt_anthro_co2"
     contract: "C-VALID"
     issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_irrigation_no_default"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_lai_power"
-    contract: "C-VALID"
-    issue: 2076
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_ohm_coefficients"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_snow_no_default"
-    contract: "C-VALID"
-    issue: 1982
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_storage_drain_no_default"
-    contract: "C-VALID"
-    issue: 2076
     classification: "defect"
   - selector:
       ledger: "S"

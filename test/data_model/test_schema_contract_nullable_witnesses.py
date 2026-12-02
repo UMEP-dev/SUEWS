@@ -629,6 +629,23 @@ def _stebbs_archetype_name(key: str) -> list[Case]:
     ]
 
 
+def _store_max_optional(key: str) -> list[Case]:
+    """Witness wrapped and bare null on unread StorageDrainParams.store_max."""
+    path = (
+        "sites",
+        0,
+        "properties",
+        "land_cover",
+        "paved",
+        "storage_drain_params",
+        "store_max",
+    )
+    return [
+        Case(key, "wrapped null", BASE, None, path, False, bare_null=False),
+        Case(key, "bare null", BASE, None, path, False, bare_null=True),
+    ]
+
+
 # group -> (ledger section, case builder, whether some case must reject null)
 WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
     "nullable_irrigation_fraction_gated": (
@@ -680,6 +697,11 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
         "optional_plain_with_default",
         _stebbs_archetype_name,
         True,
+    ),
+    "optional_store_max_fallback": (
+        "status_no_default",
+        _store_max_optional,
+        False,
     ),
 }
 
@@ -762,4 +784,6 @@ def test_explicit_null_outcome_matches_ledger_classification(
         ):
             SUEWSConfig.from_dict(data)
     else:
-        SUEWSConfig.from_dict(data)
+        cfg = SUEWSConfig.from_dict(data)
+        if case.key == "StorageDrainParams.store_max":
+            cfg.validate_for_engine()

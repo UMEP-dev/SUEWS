@@ -25,6 +25,9 @@
     "optional_soil_obs_bulk_density": {
       "reason": "Optional dry fine-earth bulk density used only when converting gravimetric soil observations."
     },
+    "optional_store_max_fallback": {
+      "reason": "StorageDrainParams.store_max is unread by Fortran (StoreDrainPrm row 5) and never required by the engine bridge; it serves only as the optional fallback when store_cap is omitted (native-run proof in known_mutation_gaps.json; witness: test_schema_contract_nullable_witnesses.py)."
+    },
     "debt_soil_non_water": {
       "owner_issue": "#2076",
       "reason": "Remaining non-water surface soil parameter without default or DOC_REQUIRED_WHEN entry (soil_density plus intermediate NonVegetatedSurfaceProperties/VegetatedSurfaceProperties mixins after PR #2080 graduated the 28 active soil fields)."
@@ -37,33 +40,9 @@
       "owner_issue": "#2076",
       "reason": "BuildingLayer soil_store_capacity has no default and no validator rule."
     },
-    "debt_biogenic_co2": {
-      "owner_issue": "#2309",
-      "reason": "Biogenic CO2 parameter enforced by SUEWSConfig._iter_vegetated_scheme_issues under the biogenic families that read it (BIOGENIC_CO2_REQUIRED_FAMILIES, gh#2309) but not yet described in DOC_REQUIRED_WHEN, so the documentation still reports it as having no default."
-    },
     "debt_anthro_co2": {
       "owner_issue": "#2309",
-      "reason": "Anthropogenic CO2 parameter not yet in DOC_REQUIRED_WHEN: eight scalars are enforced by SUEWSConfig._iter_active_ohm_co2_scalar_issues (explicit null at load, omission at validate_for_engine / df_state export under the emissions methods that read them; gh#2486), while type_traffic_rate is still checked only by the engine bridge under detailed methods (units digit 4-6)."
-    },
-    "debt_irrigation_no_default": {
-      "owner_issue": "#2309",
-      "reason": "Water-use parameter enforced by SUEWSConfig._iter_active_snow_irrigation_issues under modelled irrigation or observed water use (IRRIGATION_*_REQUIRED_FIELDS, gh#2309) but not yet described in DOC_REQUIRED_WHEN."
-    },
-    "debt_lai_power": {
-      "owner_issue": "#2076",
-      "reason": "LAI power coefficient enforced by SUEWSConfig._iter_vegetated_scheme_issues under modelled LAI (LAI_POWER_REQUIRED, gh#2309) but not yet described in DOC_REQUIRED_WHEN."
-    },
-    "debt_ohm_coefficients": {
-      "owner_issue": "#2309",
-      "reason": "OHM coefficient with default=None not yet in DOC_REQUIRED_WHEN: snow winter_wet terms are enforced at load when snow storage heat calls OHM (gh#2476), and land-cover terms under storage heat 1, 3 or 8 are rejected on explicit null at load and on omission at validate_for_engine / df_state export (gh#2486; sparse load-time omissions remain allowed for legacy configs)."
-    },
-    "debt_snow_no_default": {
-      "owner_issue": "#1982",
-      "reason": "Snow parameter enforced by SUEWSConfig._iter_active_snow_irrigation_issues when snow is enabled (SNOW_ACTIVE_REQUIRED_FIELDS, gh#2309) but not yet described in DOC_REQUIRED_WHEN."
-    },
-    "debt_storage_drain_no_default": {
-      "owner_issue": "#2076",
-      "reason": "StorageDrainParams parameter with default=None not yet in DOC_REQUIRED_WHEN: drain_coef_1 and drain_coef_2 are enforced by SUEWSConfig._iter_drainage_coefficient_issues on active non-water surfaces with drain_eq 1-3 (block omission rejected at engine handoff), while store_max is unread in Fortran and serves only as the fallback for store_cap."
+      "reason": "CO2Params.type_traffic_rate is checked only by the engine bridge under detailed emissions methods (units digit 4-6) and is not yet enforced in Python SUEWSConfig (the eight enforced anthropogenic CO2 scalars graduated to DOC_REQUIRED_WHEN under #2309)."
     },
     "cond_stebbs_shading": {
       "reason": "Listed in DOC_REQUIRED_WHEN (STEBBS_SHADING_REQUIRED_MODES); explicit value required in active shading modes via model_fields_set."
@@ -134,9 +113,9 @@
   "status_no_default": {
     "summary_counts": {
       "derived_runtime": 5,
-      "legitimately_optional_nullable": 5,
-      "unclassified_debt": 69,
-      "total": 79
+      "legitimately_optional_nullable": 6,
+      "unclassified_debt": 26,
+      "total": 37
     },
     "derived_runtime": {
       "ModelControl.end_time": "derived_run_bounds",
@@ -150,72 +129,30 @@
       "Reference.DOI": "optional_reference_metadata",
       "Reference.ID": "optional_reference_metadata",
       "Reference.desc": "optional_reference_metadata",
-      "SoilObservationConfig.bulk_density": "optional_soil_obs_bulk_density"
+      "SoilObservationConfig.bulk_density": "optional_soil_obs_bulk_density",
+      "StorageDrainParams.store_max": "optional_store_max_fallback"
     },
     "unclassified_debt": {
       "BldgsProperties.soil_density": "debt_soil_non_water",
       "BsoilProperties.soil_density": "debt_soil_non_water",
       "BuildingLayer.soil_store_capacity": "debt_building_layer_soil",
-      "CO2Params.emission_co2_metabolism_max": "debt_anthro_co2",
-      "CO2Params.emission_co2_metabolism_min": "debt_anthro_co2",
-      "CO2Params.emission_factor_co2_fuel": "debt_anthro_co2",
-      "CO2Params.emission_factor_energy_vehicle": "debt_anthro_co2",
-      "CO2Params.emission_heat_metabolism_max": "debt_anthro_co2",
-      "CO2Params.emission_heat_metabolism_min": "debt_anthro_co2",
-      "CO2Params.fraction_fossil_fuel_heating": "debt_anthro_co2",
-      "CO2Params.fraction_fossil_fuel_non_heating": "debt_anthro_co2",
       "CO2Params.type_traffic_rate": "debt_anthro_co2",
-      "DectrProperties.alpha_bio_co2": "debt_biogenic_co2",
-      "DectrProperties.beta_bio_co2": "debt_biogenic_co2",
-      "DectrProperties.resp_a": "debt_biogenic_co2",
-      "DectrProperties.resp_b": "debt_biogenic_co2",
       "DectrProperties.soil_density": "debt_soil_non_water",
-      "DectrProperties.theta_bio_co2": "debt_biogenic_co2",
-      "EvetrProperties.alpha_bio_co2": "debt_biogenic_co2",
-      "EvetrProperties.beta_bio_co2": "debt_biogenic_co2",
-      "EvetrProperties.resp_a": "debt_biogenic_co2",
-      "EvetrProperties.resp_b": "debt_biogenic_co2",
       "EvetrProperties.soil_density": "debt_soil_non_water",
-      "EvetrProperties.theta_bio_co2": "debt_biogenic_co2",
-      "GrassProperties.alpha_bio_co2": "debt_biogenic_co2",
-      "GrassProperties.beta_bio_co2": "debt_biogenic_co2",
-      "GrassProperties.resp_a": "debt_biogenic_co2",
-      "GrassProperties.resp_b": "debt_biogenic_co2",
       "GrassProperties.soil_density": "debt_soil_non_water",
-      "GrassProperties.theta_bio_co2": "debt_biogenic_co2",
-      "IrrigationParams.h_maintain": "debt_irrigation_no_default",
-      "IrrigationParams.internalwateruse_h": "debt_irrigation_no_default",
-      "LAIPowerCoefficients.growth_gdd": "debt_lai_power",
-      "LAIPowerCoefficients.growth_lai": "debt_lai_power",
-      "LAIPowerCoefficients.senescence_lai": "debt_lai_power",
-      "LAIPowerCoefficients.senescence_sdd": "debt_lai_power",
       "NonVegetatedSurfaceProperties.saturated_hydraulic_conductivity": "debt_soil_non_water",
       "NonVegetatedSurfaceProperties.soil_density": "debt_soil_non_water",
       "NonVegetatedSurfaceProperties.soil_depth": "debt_soil_non_water",
       "NonVegetatedSurfaceProperties.soil_field_capacity": "debt_soil_non_water",
       "NonVegetatedSurfaceProperties.soil_store_capacity": "debt_soil_non_water",
-      "OHMCoefficients.a1": "debt_ohm_coefficients",
-      "OHMCoefficients.a2": "debt_ohm_coefficients",
-      "OHMCoefficients.a3": "debt_ohm_coefficients",
       "PavedProperties.soil_density": "debt_soil_non_water",
       "RoofLayer.soil_store_capacity": "debt_building_layer_soil",
-      "SnowParams.snow_density_max": "debt_snow_no_default",
-      "SnowParams.snow_density_min": "debt_snow_no_default",
-      "SnowParams.temperature_rain_snow_threshold": "debt_snow_no_default",
-      "StorageDrainParams.drain_coef_1": "debt_storage_drain_no_default",
-      "StorageDrainParams.drain_coef_2": "debt_storage_drain_no_default",
-      "StorageDrainParams.store_max": "debt_storage_drain_no_default",
       "SurfaceProperties.soil_density": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.alpha_bio_co2": "debt_biogenic_co2",
-      "VegetatedSurfaceProperties.beta_bio_co2": "debt_biogenic_co2",
-      "VegetatedSurfaceProperties.resp_a": "debt_biogenic_co2",
-      "VegetatedSurfaceProperties.resp_b": "debt_biogenic_co2",
       "VegetatedSurfaceProperties.saturated_hydraulic_conductivity": "debt_soil_non_water",
       "VegetatedSurfaceProperties.soil_density": "debt_soil_non_water",
       "VegetatedSurfaceProperties.soil_depth": "debt_soil_non_water",
       "VegetatedSurfaceProperties.soil_field_capacity": "debt_soil_non_water",
       "VegetatedSurfaceProperties.soil_store_capacity": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.theta_bio_co2": "debt_biogenic_co2",
       "WallLayer.soil_store_capacity": "debt_building_layer_soil",
       "WaterProperties.saturated_hydraulic_conductivity": "debt_soil_water",
       "WaterProperties.soil_density": "debt_soil_water",

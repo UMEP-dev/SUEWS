@@ -58,10 +58,18 @@ from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
     validate_irrigation_doy,
 )
 from supy.data_model.validation.required_fields import (
+    BIOGENIC_CO2_REQUIRED,
+    CO2_ONLY_SCALARS,
+    CO2_VEHICLE_ENERGY_SCALAR,
     CONDUCTANCE_REQUIRED,
     DOC_REQUIRED_WHEN,
+    DRAINAGE_COEFFICIENTS_REQUIRED,
     DYOHM_BUILDING_LAYERS_REQUIRED,
+    HEAT_METABOLISM_SCALARS,
     LAI_CALCULATED_ONLY_REQUIRED,
+    LAI_POWER_REQUIRED,
+    OHM_COEF_TERMS,
+    SNOW_ACTIVE_REQUIRED_FIELDS,
     SOIL_OBSERVED_REQUIRED,
     SOIL_REQUIRED,
     WATER_DISTRIBUTION_REQUIRED,
@@ -150,12 +158,12 @@ def _status_line(block: str) -> str:
 
 
 @pytest.fixture(scope="module")
-def compact_sample_dict() -> dict[str, Any]:
-    """Compact valid configuration dict derived from ``sample_config.yml``.
+def full_sample_dict() -> dict[str, Any]:
+    """Full valid configuration dict derived from ``sample_config.yml``.
 
-    Drops bulky inactive sub-blocks and 24-hour/10-minute profiles so loading
-    all ``DOC_REQUIRED_WHEN`` YAML cases through ``SUEWSConfig.from_yaml``
-    stays fast while still exercising the real full schema.
+    Preserves ``snow``, ``ohm_coef``, and ``anthropogenic_emissions.heat`` so
+    specs exercising ``validate_for_engine()`` or snow OHM pass cleanly when
+    the tested field is valid or inactive.
     """
     text = (
         files("supy")
@@ -163,6 +171,21 @@ def compact_sample_dict() -> dict[str, Any]:
         .read_text(encoding="utf-8")
     )
     raw = yaml.safe_load(text)
+    _set_surface_fractions(
+        raw, paved=0.40, bldgs=0.20, dectr=0.10, evetr=0.10, grass=0.10, water=0.10
+    )
+    return raw
+
+
+@pytest.fixture(scope="module")
+def compact_sample_dict(full_sample_dict: dict[str, Any]) -> dict[str, Any]:
+    """Compact valid configuration dict derived from ``sample_config.yml``.
+
+    Drops bulky inactive sub-blocks and 24-hour/10-minute profiles so loading
+    all ``DOC_REQUIRED_WHEN`` YAML cases through ``SUEWSConfig.from_yaml``
+    stays fast while still exercising the real full schema.
+    """
+    raw = copy.deepcopy(full_sample_dict)
     props = raw["sites"][0]["properties"]
     for key in ("building_archetype", "vertical_layers", "snow"):
         props.pop(key, None)
@@ -189,9 +212,6 @@ def compact_sample_dict() -> dict[str, Any]:
                 surf_block.pop("ohm_coef", None)
                 if surf != "bldgs":
                     surf_block.pop("thermal_layers", None)
-    _set_surface_fractions(
-        raw, paved=0.40, bldgs=0.20, dectr=0.10, evetr=0.10, grass=0.10, water=0.10
-    )
     return raw
 
 
@@ -237,6 +257,9 @@ class RequiredRuleSpec:
     build_inactive_missing: Callable[[dict[str, Any]], dict[str, Any]]
     build_active_valid: Callable[[dict[str, Any]], dict[str, Any]]
     build_alt_inactive_missing: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    build_active_explicit_null: Callable[[dict[str, Any]], dict[str, Any]] | None = None
+    use_full_sample: bool = False
+    handoff_only_omission: bool = False
 
 
 def _make_conductance_spec(field: str) -> RequiredRuleSpec:
@@ -742,6 +765,425 @@ def _routing_spec(surface: str, field: str) -> RequiredRuleSpec:
     )
 
 
+VEGETATED_BIOGENIC_MODELS: tuple[tuple[str, str], ...] = (
+    # VegetatedSurfaceProperties is the shared base model in DOC_REQUIRED_WHEN;
+    # map it to grass alongside all three concrete vegetated subclasses.
+    ("VegetatedSurfaceProperties", "grass"),
+    ("EvetrProperties", "evetr"),
+    ("DectrProperties", "dectr"),
+    ("GrassProperties", "grass"),
+)
+
+
+def _make_biogenic_co2_spec(
+    model_name: str, surface: str, field: str
+) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a biogenic CO2 parameter."""
+    other = "paved"
+    active_em = 22 if field == "theta_bio_co2" else 12
+    # Choose an emissions code that is inactive for *field* while keeping
+    # the surface present, plus a second inactive branch (non-biogenic or
+    # sub-threshold sfr for respiration).
+    if field == "theta_bio_co2":
+        inactive_em = 12
+    elif field == "alpha_bio_co2":
+        inactive_em = 42
+    else:
+        inactive_em = 2
+
+    def _prepare(
+        base: dict[str, Any], *, em_code: int, surf_sfr: float, drop: bool
+    ) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, **{other: 1.0 - surf_sfr, surface: surf_sfr})
+        d["model"]["physics"]["emissions"] = {"value": em_code}
+        d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+            "emission_co2_point_source"
+        ] = {"value": 0.0}
+        if drop:
+            d["sites"][0]["properties"]["land_cover"][surface].pop(field, None)
+        return d
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        return _prepare(base, em_code=active_em, surf_sfr=0.25, drop=True)
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        return _prepare(base, em_code=inactive_em, surf_sfr=0.25, drop=True)
+
+    def alt_inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        if field in {"resp_a", "resp_b"}:
+            # Below BIOGENIC_RESPIRATION_SFR_MIN (0.005) while biogenic CO2 is active.
+            return _prepare(base, em_code=active_em, surf_sfr=0.004, drop=True)
+        return _prepare(base, em_code=active_em, surf_sfr=0.0, drop=True)
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        return _prepare(base, em_code=active_em, surf_sfr=0.25, drop=False)
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.{field}",
+        model_name=model_name,
+        field_name=field,
+        active_method=f"{surface}.sfr > 0 and emissions={active_em}",
+        error_pattern=rf"land_cover\.{re.escape(surface)}\.{re.escape(field)} is None",
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=alt_inactive_missing,
+    )
+
+
+def _make_lai_power_spec(field: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a ``LAIPowerCoefficients`` field."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        d["model"]["physics"]["leaf_area_index"] = "modelled"
+        d["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_power"].pop(
+            field, None
+        )
+        return d
+
+    def inactive_observed(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        d["model"]["physics"]["leaf_area_index"] = "observed"
+        d["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_power"].pop(
+            field, None
+        )
+        return d
+
+    def inactive_zero_sfr(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=1.0)
+        d["model"]["physics"]["leaf_area_index"] = "modelled"
+        d["sites"][0]["properties"]["land_cover"]["grass"]["lai"]["lai_power"].pop(
+            field, None
+        )
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        d["model"]["physics"]["leaf_area_index"] = "modelled"
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"LAIPowerCoefficients.{field}",
+        model_name="LAIPowerCoefficients",
+        field_name=field,
+        active_method="grass.sfr > 0 and laimethod=1 (MODELLED)",
+        error_pattern=rf"land_cover\.grass\.lai\.lai_power\.{re.escape(field)} is None",
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_observed,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=inactive_zero_sfr,
+    )
+
+
+def _make_snow_required_spec(field: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a ``SnowParams`` required field."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "enabled"
+        d["sites"][0]["properties"]["snow"].pop(field, None)
+        return d
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "disabled"
+        d["sites"][0]["properties"]["snow"].pop(field, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "enabled"
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"SnowParams.{field}",
+        model_name="SnowParams",
+        field_name=field,
+        active_method="snow_use=1 (ENABLED)",
+        error_pattern=rf"snow\.{re.escape(field)} \(None\) must be a finite number",
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+        use_full_sample=True,
+    )
+
+
+def _set_all_daywat(d: dict[str, Any], value: float) -> None:
+    daywat = d["sites"][0]["properties"]["irrigation"]["daywat"]
+    for day in (
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+    ):
+        daywat[day] = value
+
+
+def _make_irrigation_required_spec(
+    field: str, *, mode: str = "modelled"
+) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for ``h_maintain`` / ``internalwateruse_h``."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        if mode == "observed":
+            d["model"]["physics"]["water_use"] = {"value": 1}
+            _set_all_daywat(d, 0.0)
+        else:
+            d["model"]["physics"]["water_use"] = {"value": 0}
+            _set_all_daywat(d, 0.0)
+            d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+        d["sites"][0]["properties"]["irrigation"].pop(field, None)
+        return d
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["water_use"] = {"value": 0}
+        _set_all_daywat(d, 0.0)
+        d["sites"][0]["properties"]["irrigation"].pop(field, None)
+        return d
+
+    def alt_inactive_observed(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["water_use"] = {"value": 1}
+        d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+        d["sites"][0]["properties"]["irrigation"].pop(field, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        if mode == "observed":
+            d["model"]["physics"]["water_use"] = {"value": 1}
+            _set_all_daywat(d, 0.0)
+        else:
+            d["model"]["physics"]["water_use"] = {"value": 0}
+            _set_all_daywat(d, 0.0)
+            d["sites"][0]["properties"]["irrigation"]["daywat"]["monday"] = 1.0
+        return d
+
+    suffix = f"[{mode}]" if field == "internalwateruse_h" else ""
+    return RequiredRuleSpec(
+        case_id=f"IrrigationParams.{field}{suffix}",
+        model_name="IrrigationParams",
+        field_name=field,
+        active_method=(
+            "water_use=1 (OBSERVED)" if mode == "observed" else "modelled irrigation"
+        ),
+        error_pattern=rf"irrigation\.{re.escape(field)} \(None\) must be a finite number",
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=(
+            alt_inactive_observed if field == "h_maintain" else None
+        ),
+    )
+
+
+def _make_drainage_coef_spec(field: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for ``StorageDrainParams`` coefficients."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        sdp = d["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"]
+        sdp["drain_eq"] = {"value": 1}
+        sdp.pop(field, None)
+        return d
+
+    def inactive_zero_sfr(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, grass=1.0)
+        sdp = d["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"]
+        sdp["drain_eq"] = {"value": 1}
+        sdp.pop(field, None)
+        return d
+
+    def inactive_drain_eq_zero(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        sdp = d["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"]
+        sdp["drain_eq"] = {"value": 0}
+        sdp.pop(field, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        _set_surface_fractions(d, paved=0.75, grass=0.25)
+        sdp = d["sites"][0]["properties"]["land_cover"]["paved"]["storage_drain_params"]
+        sdp["drain_eq"] = {"value": 1}
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"StorageDrainParams.{field}",
+        model_name="StorageDrainParams",
+        field_name=field,
+        active_method="paved.sfr > 0 and drain_eq=1",
+        error_pattern=(
+            rf"land_cover\.paved\.storage_drain_params\.{re.escape(field)}: "
+            r"A finite drainage coefficient is required"
+        ),
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_zero_sfr,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=inactive_drain_eq_zero,
+    )
+
+
+def _make_snow_ohm_coef_spec(term: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for ``snow.ohm_coef.winter_wet``."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "enabled"
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
+        return d
+
+    def inactive_snow_off(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "disabled"
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
+        return d
+
+    def inactive_storage_observed(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "enabled"
+        d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["sites"][0]["properties"]["snow"]["ohm_coef"]["winter_wet"].pop(term, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["snow"] = "enabled"
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"OHMCoefficients.{term}[snow_winter_wet]",
+        model_name="OHMCoefficients",
+        field_name=term,
+        active_method="snow_use=1 and storage_heat=1 (snow.ohm_coef.winter_wet)",
+        error_pattern=(
+            rf"snow\.ohm_coef\.winter_wet\.{re.escape(term)} \(None\) must be a finite number"
+        ),
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_snow_off,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=inactive_storage_observed,
+        use_full_sample=True,
+    )
+
+
+def _make_land_cover_ohm_coef_spec(term: str) -> RequiredRuleSpec:
+    """Build explicit-null (load) and omission (handoff) cases for land-cover OHM."""
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"][
+            "summer_dry"
+        ].pop(term, None)
+        return d
+
+    def active_explicit_null(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"]["summer_dry"][
+            term
+        ] = {"value": None}
+        return d
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["storage_heat"] = {"value": 0}
+        d["sites"][0]["properties"]["land_cover"]["paved"]["ohm_coef"][
+            "summer_dry"
+        ].pop(term, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["storage_heat"] = {"value": 1}
+        return d
+
+    return RequiredRuleSpec(
+        case_id=f"OHMCoefficients.{term}[land_cover]",
+        model_name="OHMCoefficients",
+        field_name=term,
+        active_method="storage_heat=1 (land_cover.paved.ohm_coef.summer_dry)",
+        error_pattern=(
+            rf"land_cover\.paved\.ohm_coef\.summer_dry\.{re.escape(term)} needs a number"
+        ),
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+        build_active_explicit_null=active_explicit_null,
+        use_full_sample=True,
+        handoff_only_omission=True,
+    )
+
+
+def _make_co2_scalar_spec(
+    field: str, *, active_em: int, inactive_em: int, suffix: str = ""
+) -> RequiredRuleSpec:
+    """Build explicit-null (load) and omission (handoff) cases for a CO2 scalar."""
+
+    def _base(base: dict[str, Any], em_code: int) -> dict[str, Any]:
+        d = copy.deepcopy(base)
+        d["model"]["physics"]["emissions"] = {"value": em_code}
+        if em_code >= 11:
+            d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+                "emission_co2_point_source"
+            ] = {"value": 0.0}
+        return d
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = _base(base, active_em)
+        d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(field, None)
+        return d
+
+    def active_explicit_null(base: dict[str, Any]) -> dict[str, Any]:
+        d = _base(base, active_em)
+        d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][field] = {
+            "value": None
+        }
+        return d
+
+    def inactive_missing(base: dict[str, Any]) -> dict[str, Any]:
+        d = _base(base, inactive_em)
+        d["sites"][0]["properties"]["anthropogenic_emissions"]["co2"].pop(field, None)
+        return d
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        return _base(base, active_em)
+
+    return RequiredRuleSpec(
+        case_id=f"CO2Params.{field}{suffix}",
+        model_name="CO2Params",
+        field_name=field,
+        active_method=f"model.physics.emissions={active_em}",
+        error_pattern=(
+            rf"anthropogenic_emissions\.co2\.{re.escape(field)} needs a number"
+        ),
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_missing,
+        build_active_valid=active_valid,
+        build_active_explicit_null=active_explicit_null,
+        use_full_sample=True,
+        handoff_only_omission=True,
+    )
+
+
 ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     *(_routing_spec(surface, field) for surface, field in ROUTING_RULES),
     *(_make_conductance_spec(field) for field in CONDUCTANCE_REQUIRED),
@@ -820,6 +1262,36 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     _make_dls_spec("enddls", "startdls", daylight_clock=False),
     _make_irrigation_spec("ie_start", "ie_end"),
     _make_irrigation_spec("ie_end", "ie_start"),
+    _make_irrigation_required_spec("h_maintain", mode="modelled"),
+    _make_irrigation_required_spec("internalwateruse_h", mode="modelled"),
+    _make_irrigation_required_spec("internalwateruse_h", mode="observed"),
+    *(
+        _make_biogenic_co2_spec(model_name, surface, field)
+        for model_name, surface in VEGETATED_BIOGENIC_MODELS
+        for field in BIOGENIC_CO2_REQUIRED
+    ),
+    *(_make_lai_power_spec(field) for field in LAI_POWER_REQUIRED),
+    *(_make_snow_required_spec(field) for field in SNOW_ACTIVE_REQUIRED_FIELDS),
+    *(_make_drainage_coef_spec(field) for field in DRAINAGE_COEFFICIENTS_REQUIRED),
+    *(_make_snow_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
+    *(_make_land_cover_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
+    *(
+        _make_co2_scalar_spec(field, active_em=12, inactive_em=2)
+        for field in CO2_ONLY_SCALARS
+    ),
+    _make_co2_scalar_spec(
+        CO2_VEHICLE_ENERGY_SCALAR, active_em=12, inactive_em=2, suffix="[co2]"
+    ),
+    _make_co2_scalar_spec(
+        CO2_VEHICLE_ENERGY_SCALAR,
+        active_em=4,
+        inactive_em=2,
+        suffix="[statistical_heat]",
+    ),
+    *(
+        _make_co2_scalar_spec(field, active_em=2, inactive_em=0)
+        for field in HEAT_METABOLISM_SCALARS
+    ),
 )
 
 
@@ -853,18 +1325,39 @@ def test_doc_required_when_spec_table_covers_entire_registry() -> None:
 
 @pytest.mark.parametrize("spec", ACTIVE_FROM_YAML_SPECS, ids=lambda s: s.case_id)
 def test_doc_required_when_end_to_end_from_yaml(
-    spec: RequiredRuleSpec, compact_sample_dict: dict[str, Any], tmp_path: Path
+    spec: RequiredRuleSpec,
+    compact_sample_dict: dict[str, Any],
+    full_sample_dict: dict[str, Any],
+    tmp_path: Path,
 ) -> None:
     """Active missing raises ``ValueError`` (never warns); inactive & valid succeed."""
+    base = full_sample_dict if spec.use_full_sample else compact_sample_dict
+
     # ACT / ASSERT 1: active condition + missing value -> ValueError, zero UserWarnings
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        with pytest.raises(ValueError, match=spec.error_pattern):
-            _load_from_yaml(
-                spec.build_active_missing(compact_sample_dict),
+        if spec.handoff_only_omission:
+            assert spec.build_active_explicit_null is not None
+            with pytest.raises(ValueError, match=spec.error_pattern):
+                _load_from_yaml(
+                    spec.build_active_explicit_null(base),
+                    tmp_path,
+                    "active_explicit_null.yml",
+                )
+            cfg_omitted = _load_from_yaml(
+                spec.build_active_missing(base),
                 tmp_path,
                 "active_missing.yml",
             )
+            with pytest.raises(ValueError, match=spec.error_pattern):
+                cfg_omitted.validate_for_engine()
+        else:
+            with pytest.raises(ValueError, match=spec.error_pattern):
+                _load_from_yaml(
+                    spec.build_active_missing(base),
+                    tmp_path,
+                    "active_missing.yml",
+                )
     user_warnings = [
         str(w.message) for w in caught if issubclass(w.category, UserWarning)
     ]
@@ -875,27 +1368,33 @@ def test_doc_required_when_end_to_end_from_yaml(
 
     # ACT / ASSERT 2: inactive condition + missing value -> succeeds cleanly
     cfg_inactive = _load_from_yaml(
-        spec.build_inactive_missing(compact_sample_dict),
+        spec.build_inactive_missing(base),
         tmp_path,
         "inactive_missing.yml",
     )
     assert isinstance(cfg_inactive, SUEWSConfig)
+    if spec.handoff_only_omission:
+        cfg_inactive.validate_for_engine()
 
     if spec.build_alt_inactive_missing is not None:
         cfg_alt_inactive = _load_from_yaml(
-            spec.build_alt_inactive_missing(compact_sample_dict),
+            spec.build_alt_inactive_missing(base),
             tmp_path,
             "alt_inactive_missing.yml",
         )
         assert isinstance(cfg_alt_inactive, SUEWSConfig)
+        if spec.handoff_only_omission:
+            cfg_alt_inactive.validate_for_engine()
 
     # ACT / ASSERT 3: active condition + explicit valid value -> succeeds cleanly
     cfg_valid = _load_from_yaml(
-        spec.build_active_valid(compact_sample_dict),
+        spec.build_active_valid(base),
         tmp_path,
         "active_valid.yml",
     )
     assert isinstance(cfg_valid, SUEWSConfig)
+    if spec.handoff_only_omission:
+        cfg_valid.validate_for_engine()
 
 
 @pytest.mark.parametrize(

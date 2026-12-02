@@ -1732,9 +1732,19 @@ def _scale_artefact(
     measured = [test for test in artefact.tests if test.measured]
     unmeasured = len(artefact.tests) - len(measured)
 
+    node_map = cost_markers.build_cross_layout_node_map(
+        (test.node_id for test in measured),
+        lane_baseline.reference_tests.keys(),
+    )
+
     ratios: list[float] = []
     for test in measured:
-        base_cpu = lane_baseline.reference_tests.get(test.node_id)
+        base_key = node_map.get(test.node_id)
+        base_cpu = (
+            lane_baseline.reference_tests.get(base_key)
+            if base_key is not None
+            else None
+        )
         if not _is_finite_positive(base_cpu) or not _is_finite_positive(
             test.cpu_seconds
         ):
@@ -2119,37 +2129,48 @@ def _evaluate_lane(
         )
     regressed = delta_ratio > max_regression
 
-    changed_deltas = [
-        TestDelta(
-            node_id=item.test.node_id,
-            lane=lane,
-            scaled_cpu_seconds=item.scaled_cpu_seconds,
-            baseline_cpu_seconds=lane_baseline.reference_tests.get(item.test.node_id),
-            delta_seconds=(
-                None
-                if item.test.node_id not in lane_baseline.reference_tests
-                else item.scaled_cpu_seconds
-                - lane_baseline.reference_tests[item.test.node_id]
-            ),
+    deduped_ref_map = cost_markers.build_cross_layout_node_map(
+        (item.test.node_id for item in deduped),
+        lane_baseline.reference_tests.keys(),
+    )
+
+    changed_deltas: list[TestDelta] = []
+    for item in deduped:
+        if cost_markers.node_file(item.test.node_id) not in changed_files:
+            continue
+        base_key = deduped_ref_map.get(item.test.node_id)
+        base_cpu = (
+            lane_baseline.reference_tests[base_key] if base_key is not None else None
         )
-        for item in deduped
-        if cost_markers.node_file(item.test.node_id) in changed_files
-    ]
+        changed_deltas.append(
+            TestDelta(
+                node_id=item.test.node_id,
+                lane=lane,
+                scaled_cpu_seconds=item.scaled_cpu_seconds,
+                baseline_cpu_seconds=base_cpu,
+                delta_seconds=(
+                    None if base_cpu is None else item.scaled_cpu_seconds - base_cpu
+                ),
+            )
+        )
     changed_deltas.sort(key=lambda td: (-td.scaled_cpu_seconds, td.node_id))
 
-    ref_increases = [
-        TestDelta(
-            node_id=item.test.node_id,
-            lane=lane,
-            scaled_cpu_seconds=item.scaled_cpu_seconds,
-            baseline_cpu_seconds=lane_baseline.reference_tests[item.test.node_id],
-            delta_seconds=item.scaled_cpu_seconds
-            - lane_baseline.reference_tests[item.test.node_id],
-        )
-        for item in deduped
-        if item.test.node_id in lane_baseline.reference_tests
-        and item.scaled_cpu_seconds > lane_baseline.reference_tests[item.test.node_id]
-    ]
+    ref_increases: list[TestDelta] = []
+    for item in deduped:
+        base_key = deduped_ref_map.get(item.test.node_id)
+        if base_key is None:
+            continue
+        base_cpu = lane_baseline.reference_tests[base_key]
+        if item.scaled_cpu_seconds > base_cpu:
+            ref_increases.append(
+                TestDelta(
+                    node_id=item.test.node_id,
+                    lane=lane,
+                    scaled_cpu_seconds=item.scaled_cpu_seconds,
+                    baseline_cpu_seconds=base_cpu,
+                    delta_seconds=item.scaled_cpu_seconds - base_cpu,
+                )
+            )
     ref_increases.sort(
         key=lambda td: (-(td.delta_seconds or 0.0), td.node_id)
     )

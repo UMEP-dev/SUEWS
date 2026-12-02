@@ -53,11 +53,18 @@ from typing import NoReturn
 
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
 RETIRED_AXIS_MARKERS: frozenset[str] = frozenset({"api"})
+WAVE3_LAYOUT_DIRS: tuple[str, ...] = (
+    "test/tooling",
+    "test/unit",
+    "test/native",
+    "test/physics",
+    "test/e2e",
+)
 
 # Directories whose tests pick up their primary axis (`native`) automatically
 # via pytest_collection_modifyitems. Files under these prefixes do not declare
 # a module-level axis (but are still checked for conflicts and lane coverage).
-AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/umep/",)
+AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/umep/", "test/native/umep/")
 
 # Documented peripheral test surfaces intentionally excluded from Makefile's
 # TEST_DEFAULT_PATHS (see Makefile and .claude/rules/00-project-essentials.md).
@@ -67,6 +74,7 @@ PERIPHERAL_TEST_DIRS: tuple[str, ...] = (
     "test/docs",
     "test/knowledge",
     "test/umep",
+    "test/native/umep",
 )
 
 # Make parser regexes (applied to leading-whitespace-trimmed non-recipe lines).
@@ -838,6 +846,71 @@ def is_auto_applied(rel: Path) -> bool:
     """
     rel_posix = rel.as_posix()
     return any(rel_posix.startswith(prefix) for prefix in AUTO_APPLIED_DIRS)
+
+
+def expected_wave3_dir(primary_axis: str, *, is_e2e: bool = False) -> str:
+    """Return the Wave 3 top-level test directory for ``primary_axis`` and ``e2e``.
+
+    Optional helper hook for Wave 3 (#2368); not enforced by ``main()`` until
+    files move into ``test/{tooling,unit,native,physics,e2e}/``.
+
+    Parameters
+    ----------
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str
+        Expected Wave 3 directory prefix (for example ``"test/unit"`` or
+        ``"test/e2e"``).
+    """
+    if primary_axis not in AXIS_MARKERS:
+        raise ValueError(
+            f"unknown primary axis {primary_axis!r}; expected one of {sorted(AXIS_MARKERS)}"
+        )
+    return "test/e2e" if is_e2e else f"test/{primary_axis}"
+
+
+def check_wave3_directory_bijection(
+    rel_posix: str,
+    primary_axis: str,
+    *,
+    is_e2e: bool = False,
+) -> str | None:
+    """Check whether ``rel_posix`` matches its Wave 3 axis-bijection directory.
+
+    Optional non-enforced helper hook for Wave 3 (#2368). Returns ``None`` when
+    ``rel_posix`` lies under :func:`expected_wave3_dir`, or an ASCII diagnostic
+    otherwise.
+
+    Parameters
+    ----------
+    rel_posix : str
+        Repository-relative POSIX path to a test file.
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str | None
+        ``None`` when the path matches the Wave 3 bijection, else a diagnostic.
+    """
+    expected = expected_wave3_dir(primary_axis, is_e2e=is_e2e)
+    normalised = rel_posix.replace("\\", "/")
+    while normalised.startswith("./"):
+        normalised = normalised[2:]
+    if normalised.startswith(f"{expected}/"):
+        return None
+    marker_desc = f"{primary_axis}+e2e" if is_e2e else primary_axis
+    return (
+        f"{normalised}: Wave 3 directory bijection expects '{expected}/' "
+        f"for marker '{marker_desc}'"
+    )
 
 
 def _has_odd_trailing_backslashes(line: str) -> bool:

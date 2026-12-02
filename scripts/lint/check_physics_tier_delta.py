@@ -36,6 +36,14 @@ import re
 import subprocess
 import sys
 
+try:
+    from scripts.suews import test_layout_paths as layout_paths
+except ImportError:
+    _SUEWS_SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "suews"
+    if str(_SUEWS_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(_SUEWS_SCRIPTS_DIR))
+    import test_layout_paths as layout_paths  # type: ignore[no-redef]
+
 RULE_PATH = Path(".claude/rules/physics-change-evidence.md")
 RULE_BEGIN = "<!-- physics-full-only nodes: begin -->"
 RULE_END = "<!-- physics-full-only nodes: end -->"
@@ -50,6 +58,16 @@ class RuleFormatError(ValueError):
     """The rule file does not carry a parseable record of the tier delta."""
 
 
+def _wildcard_fullmatch(text: str, pattern: str) -> bool:
+    """Match ``text`` against ``pattern`` with literal brackets and ``*``/``?`` wildcards."""
+    regex = "".join(
+        ".*" if part == "*" else "." if part == "?" else re.escape(part)
+        for part in re.split(r"([*?])", pattern)
+        if part
+    )
+    return re.fullmatch(regex, text) is not None
+
+
 def node_id_matches(node_id: str, pattern: str) -> bool:
     """Match a pytest node id against a recorded pattern.
 
@@ -57,13 +75,22 @@ def node_id_matches(node_id: str, pattern: str) -> bool:
     Square brackets are literal, unlike in `fnmatch`, because pytest writes
     parameter ids as `test_name[a-b]` and a bracket character class would
     silently change what `test_name[*]` means.
+
+    When an exact wildcard match fails, accepts a legacy <-> Wave 3 cross-layout
+    file move (`test/core/test_x.py::...` <-> `test/physics/test_x.py::...`)
+    with identical file basename and matching member pattern.
     """
-    regex = "".join(
-        ".*" if part == "*" else "." if part == "?" else re.escape(part)
-        for part in re.split(r"([*?])", pattern)
-        if part
-    )
-    return re.fullmatch(regex, node_id) is not None
+    if _wildcard_fullmatch(node_id, pattern):
+        return True
+    node_file, node_member = layout_paths.split_node_id(node_id)
+    pat_file, pat_member = layout_paths.split_node_id(pattern)
+    if node_member is None or pat_member is None:
+        return False
+    if "*" in pat_file or "?" in pat_file:
+        return False
+    return layout_paths.is_cross_layout_pair(
+        node_file, pat_file
+    ) and _wildcard_fullmatch(node_member, pat_member)
 
 
 def parse_recorded_nodes(rule_text: str) -> list[str]:

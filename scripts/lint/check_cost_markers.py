@@ -79,7 +79,8 @@ Usage::
 from __future__ import annotations
 
 import argparse
-from collections.abc import Iterable, Iterator, Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 import math
@@ -745,12 +746,159 @@ def load_tests(
     return tests, sources
 
 
+LEGACY_TEST_SUBDIRS: frozenset[str] = frozenset({
+    "core",
+    "data_model",
+    "io_tests",
+    "cmd",
+    "docs",
+    "knowledge",
+    "mcp",
+    "umep",
+    "physics",
+})
+WAVE3_TEST_SUBDIRS: frozenset[str] = frozenset({
+    "tooling",
+    "unit",
+    "native",
+    "physics",
+    "e2e",
+})
+
+
 def _posix_path(path: str) -> str:
     """Return a repository-relative path in the form pytest writes into a node id."""
     path = path.replace("\\", "/")
     while path.startswith("./"):
         path = path[2:]
     return path
+
+
+def _split_node_id(node_id: str) -> tuple[str, str | None]:
+    """Split a pytest node id into ``(normalised_file_path, member_suffix)``."""
+    if "::" not in node_id:
+        return _posix_path(node_id), None
+    file_part, member_part = node_id.split("::", 1)
+    return _posix_path(file_part), member_part
+
+
+def _test_path_parts(rel_posix: str) -> tuple[str, ...] | None:
+    """Return validated path segments for a relative path under ``test/``."""
+    normalised = _posix_path(rel_posix)
+    if not normalised.startswith("test/"):
+        return None
+    parts = tuple(normalised.split("/"))
+    if any(not part or part in {".", ".."} for part in parts):
+        return None
+    return parts
+
+
+def _is_cross_layout_pair(path_a: str, path_b: str) -> bool:
+    """Return True when ``path_a`` and ``path_b`` form a legacy <-> Wave 3 file move."""
+    parts_a = _test_path_parts(path_a)
+    parts_b = _test_path_parts(path_b)
+    if parts_a is None or parts_b is None or parts_a == parts_b:
+        return False
+    if parts_a[-1] != parts_b[-1]:
+        return False
+    sub_a = parts_a[1] if len(parts_a) >= 3 else ""
+    sub_b = parts_b[1] if len(parts_b) >= 3 else ""
+    if sub_a == sub_b:
+        return False
+    leg_a = (len(parts_a) == 2 and parts_a[1].endswith(".py")) or (
+        len(parts_a) >= 3 and parts_a[1] in LEGACY_TEST_SUBDIRS
+    )
+    leg_b = (len(parts_b) == 2 and parts_b[1].endswith(".py")) or (
+        len(parts_b) >= 3 and parts_b[1] in LEGACY_TEST_SUBDIRS
+    )
+    w3_a = len(parts_a) >= 3 and parts_a[1] in WAVE3_TEST_SUBDIRS
+    w3_b = len(parts_b) >= 3 and parts_b[1] in WAVE3_TEST_SUBDIRS
+    return (leg_a and w3_b) or (w3_a and leg_b)
+
+
+def _pair_cross_layout_remaining(
+    unmatched_sources: Sequence[str],
+    remaining_targets: Sequence[str],
+) -> dict[str, str]:
+    """Pair remaining unmatched nodes strictly 1-to-1 across legacy and Wave 3 layouts."""
+    targets_by_key: dict[tuple[str, str | None], list[tuple[str, str]]] = defaultdict(
+        list
+    )
+    for tgt in remaining_targets:
+        tgt_file, tgt_member = _split_node_id(tgt)
+        tgt_parts = _test_path_parts(tgt_file)
+        if tgt_parts is None:
+            continue
+        targets_by_key[tgt_parts[-1], tgt_member].append((tgt, tgt_file))
+
+    src_candidates: dict[str, list[str]] = {}
+    tgt_candidates: dict[str, list[str]] = defaultdict(list)
+    for src in unmatched_sources:
+        src_file, src_member = _split_node_id(src)
+        src_parts = _test_path_parts(src_file)
+        if src_parts is None:
+            continue
+        matches = [
+            tgt
+            for tgt, tgt_file in targets_by_key.get((src_parts[-1], src_member), ())
+            if _is_cross_layout_pair(src_file, tgt_file)
+        ]
+        if matches:
+            src_candidates[src] = matches
+            for tgt in matches:
+                tgt_candidates[tgt].append(src)
+
+    return {
+        src: matches[0]
+        for src, matches in src_candidates.items()
+        if len(matches) == 1 and len(tgt_candidates[matches[0]]) == 1
+    }
+
+
+def build_cross_layout_node_map(
+    source_nodes: Iterable[str],
+    target_nodes: Iterable[str],
+) -> dict[str, str]:
+    """Map ``source_nodes`` onto ``target_nodes`` with exact-first cross-layout fallback.
+
+    Self-contained so sparse-checkout CI jobs that check out only
+    ``scripts/lint/check_cost_markers.py`` (and optionally
+    ``scripts/lint/check_test_duration.py``) never depend on ``scripts/suews/``.
+    """
+    sources = list(dict.fromkeys(source_nodes))
+    targets = list(dict.fromkeys(target_nodes))
+    target_set = set(targets)
+
+    norm_targets: dict[str, list[str]] = defaultdict(list)
+    for tgt in targets:
+        tgt_file, tgt_member = _split_node_id(tgt)
+        norm_key = tgt_file if tgt_member is None else f"{tgt_file}::{tgt_member}"
+        norm_targets[norm_key].append(tgt)
+
+    mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+    unmatched_sources: list[str] = []
+
+    for src in sources:
+        if src in target_set:
+            mapping[src] = src
+            used_targets.add(src)
+            continue
+        src_file, src_member = _split_node_id(src)
+        norm_key = src_file if src_member is None else f"{src_file}::{src_member}"
+        exact_norm = norm_targets.get(norm_key, [])
+        if len(exact_norm) == 1 and exact_norm[0] not in used_targets:
+            mapping[src] = exact_norm[0]
+            used_targets.add(exact_norm[0])
+            continue
+        unmatched_sources.append(src)
+
+    remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
+    if unmatched_sources and remaining_targets:
+        mapping.update(
+            _pair_cross_layout_remaining(unmatched_sources, remaining_targets)
+        )
+    return mapping
 
 
 def node_file(node_id: str) -> str:
@@ -992,9 +1140,10 @@ def compute_budget_delta(
     if not _all_call_measurements_finite(base_measured):
         raise ValueError("baseline metrics contain non-finite call CPU/wall values")
     base_total = float(sum(t.effective_call_cpu for t in base_measured))
-    base_keys = {(t.axis, t.node_id) for t in base_measured}
+    base_nodes_by_axis: dict[str | None, list[str]] = {}
     base_by_axis: dict[str, float] = {}
     for test in base_measured:
+        base_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
         axis = test.axis if test.axis is not None else "unattributed"
         base_by_axis[axis] = base_by_axis.get(axis, 0.0) + test.effective_call_cpu
     if not math.isfinite(base_total) or not all(
@@ -1002,7 +1151,18 @@ def compute_budget_delta(
     ):
         raise ValueError("baseline call CPU totals overflowed to non-finite values")
 
-    added_tests = [t for t in curr_measured if (t.axis, t.node_id) not in base_keys]
+    curr_nodes_by_axis: dict[str | None, list[str]] = {}
+    for test in curr_measured:
+        curr_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
+    matched_by_axis: dict[str | None, dict[str, str]] = {
+        axis_key: build_cross_layout_node_map(
+            curr_nodes, base_nodes_by_axis.get(axis_key, ())
+        )
+        for axis_key, curr_nodes in curr_nodes_by_axis.items()
+    }
+    added_tests = [
+        t for t in curr_measured if t.node_id not in matched_by_axis.get(t.axis, {})
+    ]
     added_cpu = float(sum(t.effective_call_cpu for t in added_tests))
     delta_total = curr_total - base_total
     if not (math.isfinite(delta_total) and math.isfinite(added_cpu)):
@@ -1220,7 +1380,13 @@ def _prepare_call_baseline(
                 f"{_safe_repr(item.outcome)}"
             )
     if restricted_to is not None:
-        raw_baseline = restrict_to_files(raw_baseline, restricted_to)
+        base_files = [node_file(item.node_id) for item in raw_baseline]
+        matched_files = build_cross_layout_node_map(
+            base_files, restricted_to
+        )
+        raw_baseline = [
+            item for item in raw_baseline if node_file(item.node_id) in matched_files
+        ]
     return _for_call_diagnostics(raw_baseline, phase)
 
 

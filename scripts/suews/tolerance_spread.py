@@ -46,14 +46,33 @@ SCHEMA_VERSION = 1
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEST_DIR = PROJECT_ROOT / "test"
 TEST_CORE_DIR = TEST_DIR / "core"
+TEST_PHYSICS_DIR = TEST_DIR / "physics"
 # The full-year test allows the engine this long; the spread run is the same run.
 ENGINE_TIMEOUT_SECONDS = 1800
 BUILD_PROFILE_ENV = "SUEWS_BUILD_PROFILE"
 
 
+def _resolve_sample_test_dir(test_dir: Path = TEST_DIR) -> Path:
+    """Locate the directory containing ``test_sample_output.py`` across layouts."""
+    candidates = (test_dir / "core", test_dir / "physics")
+    matches = [
+        directory
+        for directory in candidates
+        if (directory / "test_sample_output.py").is_file()
+    ]
+    if len(matches) > 1:
+        found = ", ".join(str(path) for path in matches)
+        raise RuntimeError(f"Ambiguous test_sample_output.py locations: {found}")
+    if len(matches) == 1:
+        return matches[0]
+    searched = ", ".join(str(path / "test_sample_output.py") for path in candidates)
+    raise FileNotFoundError(f"test_sample_output.py not found in: {searched}")
+
+
 def _import_sample_test():
     """Import the sample-output test module so its helpers are reused, not copied."""
-    for path in (TEST_DIR, TEST_CORE_DIR):
+    sample_dir = _resolve_sample_test_dir(TEST_DIR)
+    for path in (TEST_DIR, sample_dir):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
     import test_sample_output as sample  # noqa: PLC0415

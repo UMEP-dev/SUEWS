@@ -256,7 +256,8 @@ test-qgis:
 	@echo "Target runtime is Windows + Python 3.12 (current QGIS 3 LTR / QGIS 4)."
 	@echo "Other platforms/interpreters collect these tests as skipped."
 	@echo ""
-	$(PYTHON) -m pytest test/umep -m "qgis and native" -v --tb=short --durations=10
+	@QGIS_PATH=$$(if [ -d test/umep ]; then echo test/umep; elif [ -d test/native/umep ]; then echo test/native/umep; else echo test; fi); \
+	$(PYTHON) -m pytest "$$QGIS_PATH" -m "qgis and native" -v --tb=short --durations=10
 
 # Audit installed dependency hooks and declared dependency advisories
 audit-deps:
@@ -354,7 +355,8 @@ test-rss-growth:
 	$(PYTHON) scripts/suews/rss_growth.py $(RSS_GROWTH_ARGS)
 
 test-rss-growth-contract:
-	$(PYTHON) -m pytest test/core/test_rss_growth.py -q
+	@RSS_TEST=$$(if [ -f test/core/test_rss_growth.py ]; then echo test/core/test_rss_growth.py; elif [ -f test/tooling/test_rss_growth.py ]; then echo test/tooling/test_rss_growth.py; else echo test/core/test_rss_growth.py; fi); \
+	$(PYTHON) -m pytest "$$RSS_TEST" -q
 
 .PHONY: lint-fortran-constants lint-python-constants
 lint-fortran-constants:

@@ -62,6 +62,7 @@ if __package__:
         validate_schema,
     )
     from .pytest_shard import shard_of
+    from .test_layout_paths import build_cross_layout_node_map
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from ci_tiers import (
@@ -74,10 +75,16 @@ else:
         validate_schema,
     )
     from pytest_shard import shard_of
+    from test_layout_paths import build_cross_layout_node_map
 
 EXACT_REFERENCE_TEST = (
     "test/core/test_sample_output_exact.py::"
     "test_sample_run_reproduces_reference_exactly"
+)
+EXACT_REFERENCE_TEST_CANDIDATES: tuple[str, ...] = (
+    EXACT_REFERENCE_TEST,
+    "test/physics/test_sample_output_exact.py::"
+    "test_sample_run_reproduces_reference_exactly",
 )
 LINUX = ("manylinux", "x86_64")
 DEFAULT_ALLOWLIST = Path(__file__).resolve().parent / "core_guard_allowlist.json"
@@ -237,7 +244,11 @@ def check_collection_skips(
     skips: dict[str, str], allowed: list[dict[str, str]], report: Report
 ) -> None:
     """Refuse modules that skipped at collection unless each is allowlisted."""
-    listed = {entry["node_id"]: entry for entry in allowed}
+    raw_listed = {entry["node_id"]: entry for entry in allowed}
+    resolved_map = build_cross_layout_node_map(raw_listed.keys(), skips.keys())
+    listed = {
+        resolved_map.get(node, node): entry for node, entry in raw_listed.items()
+    }
     unlisted = [
         f"{node}: {reason}"
         for node, reason in sorted(skips.items())
@@ -469,6 +480,18 @@ def _check_allowlist_entries(
             report.error(f"{name}: allowlist entry now passes; remove it: {node}")
 
 
+def _resolve_exact_reference_test(
+    inventory: dict[str, set[str]],
+) -> tuple[str, list[str]]:
+    """Return the live exact-reference test node id and all matching candidates."""
+    present = [
+        candidate for candidate in EXACT_REFERENCE_TEST_CANDIDATES if candidate in inventory
+    ]
+    if len(present) == 1:
+        return present[0], present
+    return EXACT_REFERENCE_TEST, present
+
+
 def _check_exact_reference(
     name: str,
     inventory: dict[str, set[str]],
@@ -477,22 +500,44 @@ def _check_exact_reference(
     report: Report,
 ) -> None:
     """Verify the exact sample-output reference witness is present, unallowlisted, and passed."""
-    markers = inventory.get(EXACT_REFERENCE_TEST)
+    exact_ref, present = _resolve_exact_reference_test(inventory)
+    if len(present) > 1:
+        report.error(
+            f"{name}: multiple exact reference tests found in inventory",
+            present,
+        )
+        return
+    markers = inventory.get(exact_ref)
     if markers is None:
-        report.error(f"{name}: {EXACT_REFERENCE_TEST} is not in the inventory")
+        report.error(f"{name}: {exact_ref} is not in the inventory")
     elif "core" not in markers or "physics" not in markers:
         report.error(
-            f"{name}: {EXACT_REFERENCE_TEST} lost its physics or core marker"
+            f"{name}: {exact_ref} lost its physics or core marker"
             f" (markers: {sorted(markers)})"
         )
-    elif EXACT_REFERENCE_TEST in allowed:
-        report.error(f"{name}: {EXACT_REFERENCE_TEST} may not be allowlisted")
+    elif exact_ref in allowed or any(
+        candidate in allowed for candidate in EXACT_REFERENCE_TEST_CANDIDATES
+    ):
+        report.error(f"{name}: {exact_ref} may not be allowlisted")
     else:
-        outcome = outcomes.get(EXACT_REFERENCE_TEST, "not run")
+        outcome = outcomes.get(exact_ref, "not run")
         if outcome == "passed":
-            report.note(f"{name}: {EXACT_REFERENCE_TEST} passed")
+            report.note(f"{name}: {exact_ref} passed")
         else:
-            report.error(f"{name}: {EXACT_REFERENCE_TEST} {outcome}")
+            report.error(f"{name}: {exact_ref} {outcome}")
+
+
+def _resolve_lane_allowlist(
+    allowlist: list[dict[str, str]],
+    kind: str,
+    inventory: dict[str, set[str]],
+) -> dict[str, dict[str, str]]:
+    """Resolve lane allowlist entries against ``inventory`` across legacy and Wave 3 layouts."""
+    raw_allowed = {
+        entry["node_id"]: entry for entry in allowlist if entry.get("lane") == kind
+    }
+    allowed_map = build_cross_layout_node_map(raw_allowed.keys(), inventory.keys())
+    return {allowed_map.get(node, node): entry for node, entry in raw_allowed.items()}
 
 
 def check_linux_lane(
@@ -516,8 +561,9 @@ def check_linux_lane(
     is_physics_core = (
         resolved == SCHEMA_V2 and kind == "physics" and tier == "physics-core"
     )
-    if is_physics_core and EXACT_REFERENCE_TEST in inventory:
-        expected.add(EXACT_REFERENCE_TEST)
+    exact_ref, exact_present = _resolve_exact_reference_test(inventory)
+    if is_physics_core and len(exact_present) == 1:
+        expected.add(exact_ref)
     if resolved == SCHEMA_V2 and not expected:
         report.error(f"{name}: -m '{expression}' selected 0 tests from the inventory")
     ran = set(outcomes)
@@ -534,9 +580,7 @@ def check_linux_lane(
             unexpected,
         )
 
-    allowed = {
-        entry["node_id"]: entry for entry in allowlist if entry.get("lane") == kind
-    }
+    allowed = _resolve_lane_allowlist(allowlist, kind, inventory)
     if kind == "abi3_smoke":
         _check_abi3_smoke_lane(
             name, expression, expected, outcomes, inventory, allowed, report

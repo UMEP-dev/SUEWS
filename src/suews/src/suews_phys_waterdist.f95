@@ -5,6 +5,7 @@ MODULE module_phys_waterdist
                             PavSurf, BldgSurf, &
                             ConifSurf, DecidSurf, GrassSurf, &
                             BSoilSurf, WaterSurf, ExcessSurf
+   USE module_ctrl_const_options, ONLY: SHM_EHC
    USE module_ctrl_error_state, ONLY: supy_error_flag
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_type, ONLY: SUEWS_STATE
@@ -417,8 +418,9 @@ CONTAINS
       ev_surf_in, state_surf_in, soilstore_surf_in, &
       runoffAGimpervious_grid, runoffAGveg_grid, runoffPipes_grid, runoffWaterBody_grid, & ! inout
       ev_surf_out, state_surf_out, soilstore_surf_out, & ! output:
-      runoff_surf &
-      ) !output:
+      runoff_surf, & !output:
+      ev_bldg_facet, state_bldg_facet, soilstore_bldg_facet, runoff_bldg_facet & ! optional input:
+      )
       IMPLICIT NONE
 
       !Stores flood water when surface state_id exceeds storage capacity [mm]
@@ -457,6 +459,16 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: soilstore_surf_out !Wetness status of each surface type [mm]
 
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(out) :: runoff_surf !Runoff from each surface type [mm]
+
+      ! Building water balance already resolved by the roof and wall facets
+      ! (cal_water_storage_building, gh#2196), per unit building plan area [mm].
+      ! When present, the building surface takes these values in place of the
+      ! single-store impervious balance and only its runoff is routed.
+      REAL(KIND(1D0)), INTENT(in), OPTIONAL :: ev_bldg_facet
+      REAL(KIND(1D0)), INTENT(in), OPTIONAL :: state_bldg_facet
+      REAL(KIND(1D0)), INTENT(in), OPTIONAL :: soilstore_bldg_facet
+      REAL(KIND(1D0)), INTENT(in), OPTIONAL :: runoff_bldg_facet
+
       REAL(KIND(1D0)), DIMENSION(nsurf) :: soilstore !Soil moisture of each surface type [mm]
       REAL(KIND(1D0)), DIMENSION(2) :: ev_shortfall_imperv !Evaporation shortfall that impervious surfaces could not supply [mm]
 
@@ -485,7 +497,18 @@ CONTAINS
       state_surf_out = 0
 
       DO is = 1, nsurf !For each surface in turn
-         IF (SnowFrac_in(is) == 0 .AND. sfr_surf(is) > 0) THEN
+         IF (is == BldgSurf .AND. PRESENT(runoff_bldg_facet)) THEN
+            IF (sfr_surf(is) > 0) THEN
+               ev_surf(is) = ev_bldg_facet
+               state_surf_out(is) = state_bldg_facet
+               soilstore(is) = soilstore_bldg_facet
+               runoff_surf(is) = runoff_bldg_facet
+               CALL updateFlood( &
+                  is, runoff_surf, & ! input:
+                  sfr_surf, PipeCapacity, RunoffToWater, &
+                  runoffAGimpervious_grid, surplusWaterBody, runoffAGveg_grid, runoffPipes_grid) ! inout:
+            END IF
+         ELSEIF (SnowFrac_in(is) == 0 .AND. sfr_surf(is) > 0) THEN
 
             !Surface water balance and soil store updates (can modify ev, updates state_id)
             CALL cal_water_storage( &
@@ -509,44 +532,134 @@ CONTAINS
 
    END SUBROUTINE cal_water_storage_surf
 
+   FUNCTION use_building_facet_hydrology(storage_heat_method, net_radiation_method, snow_use, sfr_bldg) &
+      RESULT(flag)
+      ! Whether the building surface water balance is carried by the multi-layer
+      ! roof and wall stores (EHC storage heat with SPARTACUS facets, gh#2196).
+      ! The snow path keeps the single-store building balance of SnowCalc.
+      IMPLICIT NONE
+      INTEGER, INTENT(in) :: storage_heat_method
+      INTEGER, INTENT(in) :: net_radiation_method
+      INTEGER, INTENT(in) :: snow_use
+      REAL(KIND(1D0)), INTENT(in) :: sfr_bldg ! building plan-area fraction [-]
+      LOGICAL :: flag
+
+      flag = storage_heat_method == SHM_EHC .AND. net_radiation_method > 1000 &
+             .AND. snow_use == 0 .AND. sfr_bldg > 0.0D0
+   END FUNCTION use_building_facet_hydrology
+
+   FUNCTION cal_building_facet_soilstore_cap( &
+      nlayer, sfr_bldg, sfr_roof, SoilStoreCap_roof, sfr_wall, SoilStoreCap_wall) RESULT(cap_building)
+      ! Soil-store capacity of all roof and wall facets, per unit building plan area [mm].
+      ! Shared by the facet water balance and the grid soil-moisture capacity so the two
+      ! use one definition (gh#2196).
+      IMPLICIT NONE
+      INTEGER, INTENT(in) :: nlayer
+      REAL(KIND(1D0)), INTENT(in) :: sfr_bldg ! building plan-area fraction [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof ! roof area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_roof ! [mm]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall ! wall area per grid area [-]
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_wall ! [mm]
+      REAL(KIND(1D0)) :: cap_building
+
+      IF (sfr_bldg > 0.0D0) THEN
+         cap_building = (DOT_PRODUCT(SoilStoreCap_roof, sfr_roof) + DOT_PRODUCT(SoilStoreCap_wall, sfr_wall))/sfr_bldg
+      ELSE
+         cap_building = 0.0D0
+      END IF
+   END FUNCTION cal_building_facet_soilstore_cap
+
+   SUBROUTINE cal_facet_water_balance( &
+      p_in, threshold, infil_frac, state_in, soilstore_in, soilstore_cap, & ! input:
+      ev, & ! inout:
+      state_out, soilstore_out, runoff) ! output:
+      ! Water balance of one roof or wall facet, all depths per unit facet area [mm].
+      ! Closes exactly: state_out + soilstore_out - state_in - soilstore_in = p_in - ev - runoff.
+      IMPLICIT NONE
+      REAL(KIND(1D0)), INTENT(in) :: p_in ! water reaching the facet [mm]
+      REAL(KIND(1D0)), INTENT(in) :: threshold ! input above which water runs off at once [mm]
+      REAL(KIND(1D0)), INTENT(in) :: infil_frac ! fraction of surface water entering the soil store [-]
+      REAL(KIND(1D0)), INTENT(in) :: state_in ! surface water at the start of the step [mm]
+      REAL(KIND(1D0)), INTENT(in) :: soilstore_in ! soil store at the start of the step [mm]
+      REAL(KIND(1D0)), INTENT(in) :: soilstore_cap ! soil store capacity [mm]
+      REAL(KIND(1D0)), INTENT(inout) :: ev ! evaporation, limited by available water [mm]
+      REAL(KIND(1D0)), INTENT(out) :: state_out ! surface water at the end of the step [mm]
+      REAL(KIND(1D0)), INTENT(out) :: soilstore_out ! soil store at the end of the step [mm]
+      REAL(KIND(1D0)), INTENT(out) :: runoff ! water leaving the facet [mm]
+
+      REAL(KIND(1D0)) :: infil ! surface water moved to the soil store [mm]
+
+      ! intense input runs off without reaching the surface store
+      runoff = MAX(p_in - threshold, 0.0D0)
+
+      ! infiltration to replenish the soil store, taken from the surface water
+      infil = infil_frac*state_in
+      soilstore_out = soilstore_in + infil
+      state_out = state_in + (p_in - runoff) - ev - infil
+
+      IF (state_out < 0.0D0) THEN
+         IF (soilstore_out + state_out >= 0.0D0) THEN
+            ! the soil store supplies the surface deficit
+            soilstore_out = soilstore_out + state_out
+         ELSE
+            ! not enough water: limit evaporation to what the surface held
+            ev = ev + state_out
+         END IF
+         state_out = 0.0D0
+      END IF
+
+      ! a saturated soil store sheds its excess as runoff
+      IF (soilstore_out > soilstore_cap) THEN
+         runoff = runoff + (soilstore_out - soilstore_cap)
+         soilstore_out = soilstore_cap
+      END IF
+   END SUBROUTINE cal_facet_water_balance
+
    SUBROUTINE cal_water_storage_building( &
-      pin, nsh_real, nlayer, &
-      sfr_roof, StateLimit_roof, SoilStoreCap_roof, WetThresh_roof, & ! input:
+      pin, nsh_real, nlayer, sfr_bldg, water_in_bldg, & ! input:
+      sfr_roof, StateLimit_roof, SoilStoreCap_roof, & ! input:
       ev_roof, state_roof_in, soilstore_roof_in, & ! input:
-      sfr_wall, StateLimit_wall, SoilStoreCap_wall, WetThresh_wall, & ! input:
+      sfr_wall, StateLimit_wall, SoilStoreCap_wall, & ! input:
       ev_wall, state_wall_in, soilstore_wall_in, & ! input:
-      !       ev_roof_out,
       state_roof_out, soilstore_roof_out, runoff_roof, & ! general output:
-      !       ev_wall_out,
       state_wall_out, soilstore_wall_out, runoff_wall, & ! general output:
-      state_building, soilstore_building, runoff_building, SoilStoreCap_building)
+      state_building, soilstore_building, runoff_building, ev_building, SoilStoreCap_building)
+      ! Mass-conserving water balance of the multi-layer roof and wall facets (gh#2196).
+      !
+      ! Facet depths are per unit facet area; sfr_roof and sfr_wall convert them to
+      ! volumes per unit grid area. The building aggregates are returned per unit
+      ! building plan area (sfr_bldg), the convention of every other surface in the
+      ! seven-surface ledger, so that
+      !   d(state_building + soilstore_building) = pin + water_in_bldg - ev_building - runoff_building.
+      ! Rain and water arriving on the building fall on the roofs (the plan-projected
+      ! building area); roof runoff of each layer drains on to the wall of that layer
+      ! as a volume, and leaves the building as runoff where that layer has no wall.
 
       IMPLICIT NONE
 
       INTEGER, INTENT(in) :: nlayer !number of layers
-      REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval
+      REAL(KIND(1D0)), INTENT(in) :: pin !Rain per time interval [mm]
       REAL(KIND(1D0)), INTENT(in) :: nsh_real !timesteps per hour
+      REAL(KIND(1D0)), INTENT(in) :: sfr_bldg ! building plan-area fraction [-]
+      REAL(KIND(1D0)), INTENT(in) :: water_in_bldg ! water use and drainage from other surfaces on to buildings [mm]
 
       ! input for generic roof facets
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_roof ! roof area per grid area [-]
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: StateLimit_roof !Limit for state_id of each surface type [mm] (specified in input files)
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: WetThresh_roof
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_roof
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_roof_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_roof_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(inout) :: ev_roof
 
       ! input for generic wall facets
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall
+      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: sfr_wall ! wall area per grid area [-]
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: StateLimit_wall
-      REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: WetThresh_wall
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: SoilStoreCap_wall
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: state_wall_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(in) :: soilstore_wall_in
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(inout) :: ev_wall
 
       ! output for generic roof facets
-!       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: ev_roof
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: state_roof_out
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: soilstore_roof_out
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: runoff_roof
@@ -556,155 +669,77 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: soilstore_wall_out
       REAL(KIND(1D0)), DIMENSION(nlayer), INTENT(out) :: runoff_wall
 
-      REAL(KIND(1D0)), INTENT(out) :: state_building !aggregated surface water of building facets [mm]
-      REAL(KIND(1D0)), INTENT(out) :: soilstore_building ! aggregated soilstore of building facets[mm]
-      REAL(KIND(1D0)), INTENT(out) :: runoff_building !aggregated Runoff of building facets [mm]
-      REAL(KIND(1D0)), INTENT(out) :: SoilStoreCap_building
-
-      REAL(KIND(1D0)) :: precip_excess_roof !precipitation excess above IPThreshold_mmhr [mm]
-      REAL(KIND(1D0)) :: precip_excess_wall !precipitation excess above limit [mm]
-      REAL(KIND(1D0)) :: pin_wall !input water to wall facet [mm]
-
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: chang_roof !Runoff from each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: chang_wall !Runoff from each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: drain_roof !drainage to sewer [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: drain_wall !drainage to sewer [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: infil_roof !infiltration to replenish soil water [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: infil_wall !infiltration to replenish soil water [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: evap_roof !evapotranpiration from each surface type [mm]
-      REAL(KIND(1D0)), DIMENSION(nlayer) :: evap_wall !evapotranpiration from each surface type [mm]
+      ! aggregates per unit building plan area
+      REAL(KIND(1D0)), INTENT(out) :: state_building !surface water of building facets [mm]
+      REAL(KIND(1D0)), INTENT(out) :: soilstore_building !soil store of building facets [mm]
+      REAL(KIND(1D0)), INTENT(out) :: runoff_building !runoff leaving the building facets [mm]
+      REAL(KIND(1D0)), INTENT(out) :: ev_building !evaporation from building facets [mm]
+      REAL(KIND(1D0)), INTENT(out) :: SoilStoreCap_building !soil store capacity of building facets [mm]
 
       !Threshold for intense precipitation [mm hr-1]
       REAL(KIND(1D0)), PARAMETER :: IPThreshold_mmhr = 10 ! NB:this should be an input and can be specified. SG 25 Apr 2018
-      REAL(KIND(1D0)) :: IPThreshold ! NB:this should be an input and can be specified. SG 25 Apr 2018
+      ! fractions of surface water infiltrating the facet soil store per timestep [-]
+      REAL(KIND(1D0)), PARAMETER :: INFIL_FRAC_ROOF = 0.3D0
+      REAL(KIND(1D0)), PARAMETER :: INFIL_FRAC_WALL = 0.1D0
 
-      INTEGER :: n_layer, i_layer
+      REAL(KIND(1D0)) :: IPThreshold ! intense-precipitation threshold per timestep [mm]
+      REAL(KIND(1D0)) :: sfr_roof_total ! total roof area per grid area [-]
+      REAL(KIND(1D0)) :: p_roof ! water reaching each roof [mm]
+      REAL(KIND(1D0)) :: p_wall ! roof runoff reaching the wall of the same layer [mm]
+      REAL(KIND(1D0)) :: runoff_vol ! runoff leaving the building per grid area [mm]
+      INTEGER :: i_layer
 
-      ! Threshold for intense precipitation in each timestep
       IPThreshold = IPThreshold_mmhr/nsh_real
+      sfr_roof_total = SUM(sfr_roof)
+      runoff_vol = 0.0D0
 
-      ! precipitation excess above IPThreshold_mmhr
-      precip_excess_roof = pin - IPThreshold
+      ! water reaching the building plan area falls on the roofs
+      IF (sfr_roof_total > 0.0D0) THEN
+         p_roof = (pin + water_in_bldg)*sfr_bldg/sfr_roof_total
+      ELSE
+         p_roof = 0.0D0
+         runoff_vol = (pin + water_in_bldg)*sfr_bldg
+      END IF
 
-      ! n_layer = SIZE(sfr_roof)
       DO i_layer = 1, nlayer
-
          ! ===== roof part =====
-         ! initialize temporary variables
-         runoff_roof(i_layer) = 0.0
-         chang_roof(i_layer) = 0.0
-
-         ! let's assume so for now
-         ! TODO: introduce a more sophisticated drinage function for green roofs
-         drain_roof(i_layer) = state_roof_in(i_layer)*.0
-
-         ! infiltration to replenish soil water
-         infil_roof(i_layer) = state_roof_in(i_layer)*.3
-
-         IF (precip_excess_roof > 0) THEN
-            ! runoff generated from roof
-            runoff_roof(i_layer) = precip_excess_roof
-            chang_roof(i_layer) = IPThreshold - ev_roof(i_layer) - drain_roof(i_layer) - infil_roof(i_layer)
-         ELSE
-            chang_roof(i_layer) = pin - ev_roof(i_layer) - drain_roof(i_layer) - infil_roof(i_layer)
-         END IF
-
-         ! change in surface water
-         state_roof_out(i_layer) = state_roof_in(i_layer) + chang_roof(i_layer)
-
-         ! Check state_id is within physical limits between zero (dry) and max. storage capacity
-         IF (state_roof_out(i_layer) < 0.0) THEN ! Cannot have a negative surface state_id
-            ! If there is not sufficient water on the surface, then remove water from soilstore
-            ! Allow evaporation until soilstore_id is depleted and surface is dry
-            IF ((soilstore_roof_in(i_layer) + state_roof_out(i_layer)) >= 0) THEN
-               ! update soilstore with deficit in surface state
-               soilstore_roof_out(i_layer) = soilstore_roof_in(i_layer) + state_roof_out(i_layer)
-               ! If there is not sufficient water on the surface or soilstore, then don't allow this evaporation to happen
-            ELSE
-               ev_roof(i_layer) = ev_roof(i_layer) - ABS(state_roof_out(i_layer)) !Limit evaporation according to water availability
-            END IF
-            ! force surface to dry
-            state_roof_out(i_layer) = 0.0
-         ELSE
-            ! If there is sufficient water on the surface, then allow surface water to replenish soilstore
-            IF (soilstore_roof_in(i_layer) + infil_roof(i_layer) > SoilStoreCap_roof(i_layer)) THEN
-               ! cap soilstore_id at max. storage capacity if saturated
-               soilstore_roof_out(i_layer) = SoilStoreCap_roof(i_layer)
-
-               ! excessive infiltration goes into runoff
-               runoff_roof = runoff_roof + (soilstore_roof_in(i_layer) + infil_roof(i_layer) - SoilStoreCap_roof(i_layer))
-            ELSE
-               soilstore_roof_out(i_layer) = soilstore_roof_in(i_layer) + infil_roof(i_layer)
-            END IF
-
-         END IF
+         CALL cal_facet_water_balance( &
+            p_roof, IPThreshold, INFIL_FRAC_ROOF, & ! input:
+            state_roof_in(i_layer), soilstore_roof_in(i_layer), SoilStoreCap_roof(i_layer), &
+            ev_roof(i_layer), & ! inout:
+            state_roof_out(i_layer), soilstore_roof_out(i_layer), runoff_roof(i_layer)) ! output:
 
          ! ===== wall part =====
-         ! initialize temporary variables
-         runoff_wall(i_layer) = 0.0
-         chang_wall(i_layer) = 0.0
-         pin_wall = 0.0
-
-         ! runoff from roof goes into wall as water supply
-         ! NB: only a fraction of precipitation is diverted to the wall
-         pin_wall = runoff_roof(i_layer) + pin*.2
-         precip_excess_wall = pin_wall - StateLimit_wall(i_layer)
-
-         ! let's assume so for now
-         ! TODO: introduce a more sophisticated drinage function for green roofs
-         drain_wall(i_layer) = state_wall_in(i_layer)*.0
-
-         ! infiltration to replenish soil water
-         infil_wall(i_layer) = state_wall_in(i_layer)*.1
-
-         IF (precip_excess_wall > 0) THEN
-            ! runoff generated from roof
-            runoff_wall(i_layer) = precip_excess_wall
-            chang_wall(i_layer) = StateLimit_wall(i_layer) - ev_wall(i_layer) - drain_wall(i_layer) - infil_wall(i_layer)
+         ! roof runoff drains on to the wall of the same layer, converted from roof to wall area
+         IF (sfr_wall(i_layer) > 0.0D0) THEN
+            p_wall = runoff_roof(i_layer)*sfr_roof(i_layer)/sfr_wall(i_layer)
          ELSE
-            chang_wall(i_layer) = pin_wall - ev_wall(i_layer) - drain_wall(i_layer) - infil_wall(i_layer)
+            p_wall = 0.0D0
+            runoff_vol = runoff_vol + runoff_roof(i_layer)*sfr_roof(i_layer)
          END IF
-
-         ! change in surface water
-         state_wall_out(i_layer) = state_wall_in(i_layer) + chang_wall(i_layer)
-
-         ! Check state_id is within physical limits between zero (dry) and max. storage capacity
-         IF (state_wall_out(i_layer) < 0.0) THEN ! Cannot have a negative surface state_id
-            ! If there is not sufficient water on the surface, then remove water from soilstore
-            ! Allow evaporation until soilstore_id is depleted and surface is dry
-            IF ((soilstore_wall_in(i_layer) + state_wall_out(i_layer)) >= 0) THEN
-               ! update soilstore with deficit in surface state
-               soilstore_wall_out(i_layer) = soilstore_wall_in(i_layer) + state_wall_out(i_layer)
-               ! If there is not sufficient water on the surface or soilstore, then don't allow this evaporation to happen
-            ELSE
-               ev_wall(i_layer) = ev_wall(i_layer) - ABS(state_wall_out(i_layer)) !Limit evaporation according to water availability
-            END IF
-            ! force surface to dry
-            state_wall_out(i_layer) = 0.0
-         ELSE
-            ! If there is sufficient water on the surface, then allow surface water to replenish soilstore
-            IF (soilstore_wall_in(i_layer) + infil_wall(i_layer) > SoilStoreCap_wall(i_layer)) THEN
-               ! cap soilstore_id at max. storage capacity if saturated
-               soilstore_wall_out(i_layer) = SoilStoreCap_wall(i_layer)
-
-               ! excessive infiltration goes into runoff
-               runoff_wall(i_layer) = &
-                  runoff_wall(i_layer) + &
-                  (soilstore_wall_in(i_layer) + infil_wall(i_layer) - SoilStoreCap_wall(i_layer))
-            ELSE
-               soilstore_wall_out(i_layer) = soilstore_wall_in(i_layer) + infil_wall(i_layer)
-            END IF
-
-         END IF
-
+         CALL cal_facet_water_balance( &
+            p_wall, StateLimit_wall(i_layer), INFIL_FRAC_WALL, & ! input:
+            state_wall_in(i_layer), soilstore_wall_in(i_layer), SoilStoreCap_wall(i_layer), &
+            ev_wall(i_layer), & ! inout:
+            state_wall_out(i_layer), soilstore_wall_out(i_layer), runoff_wall(i_layer)) ! output:
+         runoff_vol = runoff_vol + runoff_wall(i_layer)*sfr_wall(i_layer)
       END DO
 
-      ! aggregated values
-      state_building = DOT_PRODUCT(state_roof_out, sfr_roof) + DOT_PRODUCT(state_wall_out, sfr_wall)
-      soilstore_building = DOT_PRODUCT(soilstore_roof_out, sfr_roof) + DOT_PRODUCT(soilstore_wall_out, sfr_wall)
-      SoilStoreCap_building = DOT_PRODUCT(SoilStoreCap_roof, sfr_roof) + DOT_PRODUCT(SoilStoreCap_wall, sfr_wall)
-      ! only allow runoff from walls
-      runoff_building = DOT_PRODUCT(runoff_wall, sfr_wall)
+      ! aggregated values per unit building plan area
+      SoilStoreCap_building = cal_building_facet_soilstore_cap( &
+                              nlayer, sfr_bldg, sfr_roof, SoilStoreCap_roof, sfr_wall, SoilStoreCap_wall)
+      IF (sfr_bldg > 0.0D0) THEN
+         state_building = (DOT_PRODUCT(state_roof_out, sfr_roof) + DOT_PRODUCT(state_wall_out, sfr_wall))/sfr_bldg
+         soilstore_building = (DOT_PRODUCT(soilstore_roof_out, sfr_roof) &
+                               + DOT_PRODUCT(soilstore_wall_out, sfr_wall))/sfr_bldg
+         ev_building = (DOT_PRODUCT(ev_roof, sfr_roof) + DOT_PRODUCT(ev_wall, sfr_wall))/sfr_bldg
+         runoff_building = runoff_vol/sfr_bldg
+      ELSE
+         state_building = 0.0D0
+         soilstore_building = 0.0D0
+         ev_building = 0.0D0
+         runoff_building = 0.0D0
+      END IF
 
    END SUBROUTINE cal_water_storage_building
 
@@ -865,6 +900,15 @@ CONTAINS
             SoilStoreCap(5) = grassPrm%soil%soil_store_capacity
             SoilStoreCap(6) = bsoilPrm%soil%soil_store_capacity
             SoilStoreCap(7) = waterPrm%soil%soil_store_capacity
+            ! Under EHC + SPARTACUS facets the building soil store is the roof and wall
+            ! facet stores (gh#2196), so its capacity is theirs.
+            IF (use_building_facet_hydrology( &
+                config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, sfr_surf(BldgSurf))) THEN
+               SoilStoreCap(BldgSurf) = cal_building_facet_soilstore_cap( &
+                                        siteInfo%nlayer, sfr_surf(BldgSurf), &
+                                        siteInfo%sfr_roof, siteInfo%ehc%soil_store_capacity_roof, &
+                                        siteInfo%sfr_wall, siteInfo%ehc%soil_store_capacity_wall)
+            END IF
 
             SoilMoistCap = 0 !Maximum capacity of soil store [mm] for whole surface
             SoilState = 0 !Area-averaged soil moisture [mm] for whole surface

@@ -19,10 +19,7 @@ Every active perturbation checks three properties:
 2. Physically expected sign where deterministic, and
 3. Surface energy-balance conservation on both baseline and perturbed runs, plus
    water-balance conservation except where a documented pre-existing hydrology
-   exception applies (snow-path runs under gh#1905/#1927/#1958, and active
-   ``bldgs.sfr > 0`` combined EHC + SPARTACUS runs where ``SUEWS_cal_QE``
-   routes building storage through ``cal_water_storage_building`` rather than
-   the 7-surface soil-store ledger checked by ``water_balance_residual_mm``).
+   exception applies (snow-path runs under gh#1905/#1927/#1958).
 
 Every inactive perturbation (disabled physics module or ``sfr == 0`` surface)
 verifies strict invariance (``max|dFlux| == 0.0``) across grid-level fluxes.
@@ -919,10 +916,8 @@ def test_ehc_spartacus_zero_facet_soil_capacity_keeps_soil_outputs_finite(
         wall.soil_store_capacity = 0.0
 
     # ACT & ASSERT: full active-output finiteness (including SMDBldgs, SMD,
-    # TotCh, and debug.ss_Bldgs_next) and strict surface energy-balance closure.
-    df_out = _run_and_verify_conservation(
-        cfg, sensitivity_env["df_rain_day"], check_water_balance=False
-    )
+    # TotCh, and debug.ss_Bldgs_next) and strict energy and water closure.
+    df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
     suews = df_out.loc[1, "SUEWS"]
     for col in ("SMDBldgs", "SMD", "TotCh"):
         strict_finite_array(suews[col], label=f"ehc_spartacus_zero_cap.{col}")
@@ -956,17 +951,10 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
         wall.thermal_layers.rho_cp.value = [4.0e6] * 5
     df_dry = sensitivity_env["df_dry_day"]
 
-    # ACT
-    # Multi-layer building facet water storage under EHC + SPARTACUS routes
-    # through cal_water_storage_building rather than the 7-surface soil-store
-    # ledger checked by water_balance_residual_mm; assert full output
-    # finiteness and strict surface energy-balance closure.
-    df_out_base = _run_and_verify_conservation(
-        cfg_base, df_dry, check_water_balance=False
-    )
-    df_out_pert = _run_and_verify_conservation(
-        cfg_pert, df_dry, check_water_balance=False
-    )
+    # ACT: the roof and wall stores carry the building water balance in the
+    # seven-surface ledger (gh#2196), so water closure is asserted as well.
+    df_out_base = _run_and_verify_conservation(cfg_base, df_dry)
+    df_out_pert = _run_and_verify_conservation(cfg_pert, df_dry)
 
     # ASSERT
     s_base = df_out_base.loc[1, "SUEWS"]
@@ -980,6 +968,56 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
     assert strict_max_abs(d_kup, label="ehc_spartacus_bldg.dKup") > 10.0
     assert strict_max_abs(d_qs, label="ehc_spartacus_bldg.dQS") > 5.0
     assert strict_max_abs(d_qh, label="ehc_spartacus_bldg.dQH") > 5.0
+
+
+@pytest.mark.core
+@pytest.mark.parametrize(
+    "facet_soil_capacity",
+    [None, 1.0],
+    ids=["default_capacity", "saturating_capacity"],
+)
+def test_ehc_spartacus_building_facets_close_water_balance_under_rain(
+    sensitivity_env, facet_soil_capacity
+):
+    """Multi-layer roof and wall stores must conserve water in the grid ledger (gh#2196).
+
+    The morning pulse (1.5 mm per 5-min step) exceeds the 10 mm h-1 roof
+    threshold, so roof runoff drains on to the walls of each layer; a 1 mm
+    facet soil capacity also drives saturation excess into runoff.
+    """
+    # ARRANGE
+    cfg = copy.deepcopy(sensitivity_env["base_cfg"])
+    cfg.model.physics.net_radiation = NetRadiationMethod.LDOWN_SS_AIR
+    cfg.model.physics.storage_heat = StorageHeatMethod.EHC
+    bldg_sfr = cfg.sites[0].properties.land_cover.bldgs.sfr.value
+    assert bldg_sfr > 0.0
+    vl = cfg.sites[0].properties.vertical_layers
+    n_layer = len(vl.roofs)
+    assert n_layer > 1, "Multi-layer facets are needed to exercise layer routing"
+    vl.building_frac.value[0] = bldg_sfr
+    vl.veg_frac.value[2] = 0.0
+    vl.veg_scale.value[2] = 0.0
+    if facet_soil_capacity is not None:
+        for facet in (*vl.roofs, *vl.walls):
+            facet.soil_store_capacity = facet_soil_capacity
+
+    # ACT: energy and water closure are asserted inside the helper.
+    df_out = _run_and_verify_conservation(cfg, sensitivity_env["df_rain_day"])
+
+    # ASSERT: the facet stores were exercised, not merely left dry.
+    ehc = df_out.loc[1, "EHC"]
+    st_wall = ehc[[f"St_Wall_{i}" for i in range(1, n_layer + 1)]].to_numpy()
+    ss_roof = ehc[[f"SS_Roof_{i}" for i in range(1, n_layer + 1)]].to_numpy()
+    assert strict_max_abs(st_wall, label="ehc_facets_rain.St_Wall") > 0.0, (
+        "Roof runoff never reached the walls"
+    )
+    assert strict_max_abs(np.diff(ss_roof, axis=0), label="ehc_facets_rain.dSS_Roof") > 0.0
+    if facet_soil_capacity is not None:
+        ss_facets = np.concatenate(
+            [ss_roof, ehc[[f"SS_Wall_{i}" for i in range(1, n_layer + 1)]].to_numpy()],
+            axis=1,
+        )
+        assert float(np.max(ss_facets)) <= facet_soil_capacity + 1e-12
 
 
 @pytest.fixture(

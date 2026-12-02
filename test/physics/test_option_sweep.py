@@ -1131,7 +1131,6 @@ def test_yaml_rust_option_combinations_run_finite_and_conserve_water(
     )
 
 
-@pytest.mark.api
 def test_yaml_roundtrip_matches_in_memory_config_run(sample_sweep_base, tmp_path):
     """On-disk YAML and in-memory SUEWSConfig produce identical engine output.
 

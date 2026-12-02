@@ -180,16 +180,10 @@ def test_schema1_api_shim_and_locked_pr_axis_mapping(tmp_path: Path) -> None:
         "import pytest\npytestmark = pytest.mark.physics\ndef test_p():\n    assert True\n",
         encoding="utf-8",
     )
-    locked_file = test_root / "core" / "test_util_gap_filler_debug.py"
-    locked_file.parent.mkdir(parents=True, exist_ok=True)
-    locked_file.write_text(
-        "import pytest\npytestmark = pytest.mark.api\ndef test_locked():\n    assert True\n",
-        encoding="utf-8",
-    )
-    locked_engine = test_root / "io_tests" / "test_engine_anthro_snow_guards.py"
-    locked_engine.parent.mkdir(parents=True, exist_ok=True)
-    locked_engine.write_text(
-        "import pytest\npytestmark = pytest.mark.api\ndef test_locked_engine():\n    assert True\n",
+    locked_dailystate = test_root / "io_tests" / "test_dailystate_output.py"
+    locked_dailystate.parent.mkdir(parents=True, exist_ok=True)
+    locked_dailystate.write_text(
+        "import pytest\npytestmark = pytest.mark.api\ndef test_locked_dailystate():\n    assert True\n",
         encoding="utf-8",
     )
     umep_dir = test_root / "umep"
@@ -227,27 +221,62 @@ def test_schema1_api_shim_and_locked_pr_axis_mapping(tmp_path: Path) -> None:
         "test/test_tooling.py::test_t",
         "test/test_unit.py::test_u",
         "test/test_native.py::test_n",
-        "test/core/test_util_gap_filler_debug.py::test_locked",
-        "test/io_tests/test_engine_anthro_snow_guards.py::test_locked_engine",
+        "test/io_tests/test_dailystate_output.py::test_locked_dailystate",
         "test/umep/test_umep_sample.py::test_umep",
     }
     assert set(_collect("physics")) == {
         "test/test_physics.py::test_p",
-        "test/io_tests/test_engine_anthro_snow_guards.py::test_locked_engine",
-    }
-    assert set(_collect("e2e")) == {
-        "test/io_tests/test_engine_anthro_snow_guards.py::test_locked_engine",
+        "test/io_tests/test_dailystate_output.py::test_locked_dailystate",
     }
     assert set(_collect("tooling")) == {"test/test_tooling.py::test_t"}
-    assert set(_collect("unit")) == {
-        "test/test_unit.py::test_u",
-        "test/core/test_util_gap_filler_debug.py::test_locked",
-    }
+    assert set(_collect("unit")) == {"test/test_unit.py::test_u"}
     assert set(_collect("native")) == {
         "test/test_native.py::test_n",
         "test/umep/test_umep_sample.py::test_umep",
     }
     assert set(_collect("os_compat")) == {"test/umep/test_umep_sample.py::test_umep"}
+
+
+def test_locked_pr_extra_markers_attached_at_collection(tmp_path: Path) -> None:
+    """LOCKED_PR_FILE_EXTRA_MARKERS attaches orthogonal markers during collection."""
+    test_root = _setup_synthetic_repo(tmp_path)
+    lint_dir = tmp_path / "scripts" / "lint"
+    lint_dir.mkdir(parents=True, exist_ok=True)
+    (lint_dir / "check_test_markers.py").write_text(
+        'AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})\n'
+        'LOCKED_PR_FILE_AXES = {"test/io_tests/test_locked_engine.py": "physics"}\n'
+        'LOCKED_PR_FILE_EXTRA_MARKERS = {"test/io_tests/test_locked_engine.py": ("e2e",)}\n',
+        encoding="utf-8",
+    )
+    locked_engine = test_root / "io_tests" / "test_locked_engine.py"
+    locked_engine.parent.mkdir(parents=True, exist_ok=True)
+    locked_engine.write_text(
+        "import pytest\npytestmark = pytest.mark.api\ndef test_locked_engine():\n    assert True\n",
+        encoding="utf-8",
+    )
+
+    for expr in ("physics", "e2e"):
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "--collect-only",
+                "-q",
+                "-m",
+                expr,
+                "test/",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, (
+            f"-m {expr!r} failed:\n{proc.stdout}\n{proc.stderr}"
+        )
+        nodes = {line.strip() for line in proc.stdout.splitlines() if "::" in line}
+        assert nodes == {"test/io_tests/test_locked_engine.py::test_locked_engine"}
 
 
 def test_marker_hook_stays_out_of_way_for_single_file_run(tmp_path: Path) -> None:

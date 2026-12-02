@@ -46,7 +46,8 @@ _OHM_DEFAULT_KEYS = (
 _BIOCO2_DEFAULT_KEYS = ("beta_enh_bioco2", "alpha_enh_bioco2", "min_res_bioco2")
 
 pytestmark = [
-    pytest.mark.api,
+    pytest.mark.native,
+    pytest.mark.e2e,
     pytest.mark.core,
     pytest.mark.contract("C-STRICT", "C-EMIT", "C-NATIVE-ERROR"),
 ]

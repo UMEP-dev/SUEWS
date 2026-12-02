@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -28,7 +29,6 @@ markers = [
     "physics: physics test",
     "os_compat: os compat slice",
     "e2e: subprocess e2e slice",
-    "api: temporary Schema-1 compatibility shim",
     "qgis: UMEP/QGIS test",
     "contract(*ids): test-contract ids",
 ]
@@ -61,7 +61,7 @@ def _setup_synthetic_repo(tmp_path: Path, *, include_lint_script: bool = False) 
         (["-k", "foo", "--timeout", "60", "test/"], True),
         (["test/core/test_conftest_marker_hook.py"], False),
         (["test/core/test_conftest_marker_hook.py::test_x"], False),
-        (["-m", "api", "test/core/"], False),
+        (["-m", "native", "test/core/"], False),
         (["test/", "test/core/"], False),
     ],
 )
@@ -85,7 +85,7 @@ def test_invocation_targets_full_test_tree_handles_option_values(
         ["test/"],
         ["-m", "physics", "test/"],
         ["-m", "unit", "test/"],
-        ["-m", "api", "test/"],
+        ["-m", "native", "test/"],
         ["-k", "test_marked", "test/"],
     ],
 )
@@ -161,8 +161,12 @@ def test_marker_hook_rejects_dual_primary_axis_item(tmp_path: Path) -> None:
     assert "physics, unit" in combined, combined
 
 
-def test_schema1_api_shim_and_locked_pr_axis_mapping(tmp_path: Path) -> None:
-    """Schema-1 api shim covers tooling/unit/native (not physics) and maps locked PR files."""
+def test_four_plus_one_axes_collect_without_retired_api_shim(tmp_path: Path) -> None:
+    """Primary axes and UMEP auto-applied markers collect cleanly with no api shim attached."""
+    assert not hasattr(root_conftest, "LOCKED_PR_FILE_AXES")
+    assert not hasattr(root_conftest, "LOCKED_PR_FILE_EXTRA_MARKERS")
+    assert not hasattr(root_conftest, "NON_PHYSICS_AXIS_MARKERS")
+
     test_root = _setup_synthetic_repo(tmp_path, include_lint_script=True)
     (test_root / "test_tooling.py").write_text(
         "import pytest\npytestmark = pytest.mark.tooling\ndef test_t():\n    assert True\n",
@@ -180,12 +184,6 @@ def test_schema1_api_shim_and_locked_pr_axis_mapping(tmp_path: Path) -> None:
         "import pytest\npytestmark = pytest.mark.physics\ndef test_p():\n    assert True\n",
         encoding="utf-8",
     )
-    locked_dailystate = test_root / "io_tests" / "test_dailystate_output.py"
-    locked_dailystate.parent.mkdir(parents=True, exist_ok=True)
-    locked_dailystate.write_text(
-        "import pytest\npytestmark = pytest.mark.api\ndef test_locked_dailystate():\n    assert True\n",
-        encoding="utf-8",
-    )
     umep_dir = test_root / "umep"
     umep_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(TEST_DIR / "umep" / "conftest.py", umep_dir / "conftest.py")
@@ -194,89 +192,98 @@ def test_schema1_api_shim_and_locked_pr_axis_mapping(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    def _collect(expr: str) -> list[str]:
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "--collect-only",
-                "-q",
-                "-m",
-                expr,
-                "test/",
-            ],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, (
-            f"-m {expr!r} failed:\n{proc.stdout}\n{proc.stderr}"
-        )
-        return [line.strip() for line in proc.stdout.splitlines() if "::" in line]
-
-    api_nodes = set(_collect("api"))
-    assert api_nodes == {
-        "test/test_tooling.py::test_t",
-        "test/test_unit.py::test_u",
-        "test/test_native.py::test_n",
-        "test/io_tests/test_dailystate_output.py::test_locked_dailystate",
-        "test/umep/test_umep_sample.py::test_umep",
-    }
-    assert set(_collect("physics")) == {
-        "test/test_physics.py::test_p",
-        "test/io_tests/test_dailystate_output.py::test_locked_dailystate",
-    }
-    assert set(_collect("tooling")) == {"test/test_tooling.py::test_t"}
-    assert set(_collect("unit")) == {"test/test_unit.py::test_u"}
-    assert set(_collect("native")) == {
-        "test/test_native.py::test_n",
-        "test/umep/test_umep_sample.py::test_umep",
-    }
-    assert set(_collect("os_compat")) == {"test/umep/test_umep_sample.py::test_umep"}
-
-
-def test_locked_pr_extra_markers_attached_at_collection(tmp_path: Path) -> None:
-    """LOCKED_PR_FILE_EXTRA_MARKERS attaches orthogonal markers during collection."""
-    test_root = _setup_synthetic_repo(tmp_path)
-    lint_dir = tmp_path / "scripts" / "lint"
-    lint_dir.mkdir(parents=True, exist_ok=True)
-    (lint_dir / "check_test_markers.py").write_text(
-        'AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})\n'
-        'LOCKED_PR_FILE_AXES = {"test/io_tests/test_locked_engine.py": "physics"}\n'
-        'LOCKED_PR_FILE_EXTRA_MARKERS = {"test/io_tests/test_locked_engine.py": ("e2e",)}\n',
-        encoding="utf-8",
+    # Run all marker-expression probes inside one Python subprocess so pytest
+    # and conftest dependencies are imported once (keeps call CPU well below 10 s).
+    probe_script = (
+        "import io, json, sys, contextlib, pytest\n"
+        "exprs = json.loads(sys.argv[1])\n"
+        "results = {}\n"
+        "for expr in exprs:\n"
+        "    buf = io.StringIO()\n"
+        "    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):\n"
+        "        rc = int(pytest.main(['--collect-only', '-q', '-m', expr, 'test/']))\n"
+        "    out = buf.getvalue()\n"
+        "    nodes = sorted(line.strip() for line in out.splitlines() if '::' in line)\n"
+        "    results[expr] = {'rc': rc, 'nodes': nodes, 'out': out}\n"
+        "print(json.dumps(results))\n"
     )
-    locked_engine = test_root / "io_tests" / "test_locked_engine.py"
-    locked_engine.parent.mkdir(parents=True, exist_ok=True)
-    locked_engine.write_text(
-        "import pytest\npytestmark = pytest.mark.api\ndef test_locked_engine():\n    assert True\n",
-        encoding="utf-8",
+    exprs = [
+        "tooling",
+        "unit",
+        "native",
+        "physics",
+        "os_compat",
+        "qgis and native",
+        "api",
+    ]
+    proc = subprocess.run(
+        [sys.executable, "-c", probe_script, json.dumps(exprs)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    results = json.loads(proc.stdout)
+
+    for expr, expected in (
+        ("tooling", ["test/test_tooling.py::test_t"]),
+        ("unit", ["test/test_unit.py::test_u"]),
+        (
+            "native",
+            [
+                "test/test_native.py::test_n",
+                "test/umep/test_umep_sample.py::test_umep",
+            ],
+        ),
+        ("physics", ["test/test_physics.py::test_p"]),
+        ("os_compat", ["test/umep/test_umep_sample.py::test_umep"]),
+        ("qgis and native", ["test/umep/test_umep_sample.py::test_umep"]),
+    ):
+        entry = results[expr]
+        assert entry["rc"] == 0, f"-m {expr!r} failed:\n{entry['out']}"
+        assert entry["nodes"] == expected
+
+    # Retired `api` shim is no longer auto-attached to any item.
+    api_entry = results["api"]
+    assert api_entry["rc"] == int(pytest.ExitCode.NO_TESTS_COLLECTED), api_entry["out"]
+    assert api_entry["nodes"] == []
+
+
+@pytest.mark.parametrize(
+    ("rel_path", "source"),
+    [
+        (
+            "io_tests/test_dailystate_output.py",
+            "import pytest\npytestmark = pytest.mark.api\ndef test_retired():\n    assert True\n",
+        ),
+        (
+            "test_unit_with_api.py",
+            "import pytest\npytestmark = [pytest.mark.unit, pytest.mark.api]\ndef test_retired():\n    assert True\n",
+        ),
+    ],
+)
+def test_marker_hook_rejects_retired_api_marker_on_full_tree(
+    tmp_path: Path, rel_path: str, source: str
+) -> None:
+    """Full-tree collection rejects retired `api` markers even on formerly locked files."""
+    test_root = _setup_synthetic_repo(tmp_path, include_lint_script=True)
+    target = test_root / rel_path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(source, encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "test/"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
     )
 
-    for expr in ("physics", "e2e"):
-        proc = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "pytest",
-                "--collect-only",
-                "-q",
-                "-m",
-                expr,
-                "test/",
-            ],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert proc.returncode == 0, (
-            f"-m {expr!r} failed:\n{proc.stdout}\n{proc.stderr}"
-        )
-        nodes = {line.strip() for line in proc.stdout.splitlines() if "::" in line}
-        assert nodes == {"test/io_tests/test_locked_engine.py::test_locked_engine"}
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == pytest.ExitCode.USAGE_ERROR, combined
+    assert "retired axis marker" in combined, combined
+    assert "test_retired" in combined, combined
 
 
 def test_marker_hook_stays_out_of_way_for_single_file_run(tmp_path: Path) -> None:

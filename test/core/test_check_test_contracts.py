@@ -73,7 +73,7 @@ def test_valid_tree_and_json_report(tree, capsys):
     "source",
     [
         'pytestmark = pytest.mark.contract("C-A", "C-B")\n',
-        'pytestmark = [pytest.mark.api, pytest.mark.contract("C-A", "C-B")]\n',
+        'pytestmark = [pytest.mark.unit, pytest.mark.contract("C-A", "C-B")]\n',
         'pytestmark: list = [pytest.mark.contract("C-A"), pytest.mark.contract("C-B")]\n',
         '@pytest.mark.contract("C-A", "C-B")\ndef test_example(): pass\n',
         '@pytest.mark.contract("C-A", "C-B")\nclass TestExample: pass\n',

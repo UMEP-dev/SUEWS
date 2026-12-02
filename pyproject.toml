@@ -216,9 +216,9 @@ faulthandler_timeout = 300
 #   cost:       medium | slow                     -- absence means fast; CPU seconds
 #               on the Linux reference runner, checked nightly by
 #               scripts/lint/check_cost_markers.py (see .claude/rules/tests/patterns.md)
-# Every test file under test/ must declare exactly one primary axis in
-# {tooling, unit, native, physics}. `api` remains registered as a temporary
-# Schema-1 compatibility shim auto-attached by test/conftest.py until W1-7.
+# Every test file under test/ (outside test/umep/, auto-applied via
+# test/umep/conftest.py) must declare exactly one primary axis in
+# {tooling, unit, native, physics}.
 markers = [
     "contract(*ids): test-contract ids from test/contracts.yml",
     # Dependency axis (gh#2349 W1-4) -- every test file declares exactly one.
@@ -229,8 +229,6 @@ markers = [
     # Orthogonal cross-axis slices (gh#2349 W1-4)
     "os_compat: OS-sensitive slice (paths, encodings, symlinks/junctions, POSIX permissions, process spawning) run on Windows and macOS as well as Linux",
     "e2e: Tests that spawn subprocesses for CLI entry points (suews, suews-validate, suews-mcp) or the suews-engine binary",
-    # Temporary Schema-1 compatibility shim (gh#1300; retired in gh#2349 W1-7)
-    "api: Temporary Schema-1 compatibility shim auto-attached by test/conftest.py for non-physics axes until W1-7",
     # Importance markers
     "smoke: Minimal wheel validation (~6 tests, ~60s)",
     "smoke_bridge: Bridge-loading subset run across cp312..cp3xx after a single abi3 build",

@@ -148,22 +148,18 @@ declaration is needed there (`AUTO_APPLIED_DIRS`). [fact: git grep -n 'AUTO_APPL
 These remain needed with the Rust backend because they guard the UMEP/QGIS
 plugin-facing API contracts rather than model physics.
 
-**Enforcement and legacy `api` compatibility shim:**
+**Enforcement:**
 
 - **Static AST lint (`scripts/lint/check_test_markers.py`):** checks every
   pytest-discoverable file under `test/` (outside `AUTO_APPLIED_DIRS`) to
   enforce exactly one primary axis from
   `AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})` at
-  module level, reject conflicting nested axis decorators, and reject directly
-  authored `api` markers outside `LOCKED_PR_FILE_AXES`. [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n "LEGACY_SHIM_MARKER" scripts/lint/check_test_markers.py]
+  module level, reject conflicting nested axis decorators, and reject any
+  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
-  item (every collected test carries exactly one marker in `AXIS_MARKERS`). [fact: git grep -n "def pytest_collection_finish" test/conftest.py && git grep -n "if len(axes) == 1:" test/conftest.py]
-- **Locked-PR compatibility mapping (`LOCKED_PR_FILE_AXES`):** exact
-  repo-relative paths for still-open pre-`W1-4` pull requests may keep legacy
-  `pytestmark = pytest.mark.api`; `test/conftest.py::pytest_collection_modifyitems`
-  attaches their mapped primary axis (and any `LOCKED_PR_FILE_EXTRA_MARKERS`)
-  at collection time until those PRs land. [fact: git grep -n 'LOCKED_PR_FILE_AXES' scripts/lint/check_test_markers.py test/conftest.py]
+  item (every collected test carries exactly one marker in `AXIS_MARKERS` and
+  none in `RETIRED_AXIS_MARKERS`). [fact: git grep -n "def pytest_collection_finish" test/conftest.py && git grep -n "if len(axes) == 1:" test/conftest.py && git grep -n "RETIRED_AXIS_MARKERS" test/conftest.py]
 
 If the lint fires on a new or edited test file, add
 `pytestmark = pytest.mark.<axis>` using one of the four primary axes -- do not

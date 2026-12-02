@@ -647,7 +647,7 @@ def run_simulation(
 
 
 # =============================================================================
-# gh#2349 W1-4 — dependency-axis contract, locked-PR mapping, and Schema-1 shim.
+# gh#2349 -- dependency-axis contract (4+1 primary axes).
 # =============================================================================
 
 _DEFAULT_AXIS_MARKERS: frozenset[str] = frozenset({
@@ -656,14 +656,13 @@ _DEFAULT_AXIS_MARKERS: frozenset[str] = frozenset({
     "native",
     "physics",
 })
+_DEFAULT_RETIRED_AXIS_MARKERS: frozenset[str] = frozenset({"api"})
 
 
-def _load_marker_policy() -> tuple[
-    frozenset[str], dict[str, str], dict[str, tuple[str, ...]]
-]:
+def _load_marker_policy() -> tuple[frozenset[str], frozenset[str]]:
     """Load marker policy constants from the static lint script.
 
-    Falls back to the canonical axis set and empty locked-PR maps only when
+    Falls back to the canonical axis and retired-marker sets only when
     ``scripts/lint/check_test_markers.py`` is absent beside ``test/`` (e.g.
     isolated synthetic ``tmp_path`` conftest tests).
     """
@@ -674,7 +673,7 @@ def _load_marker_policy() -> tuple[
         / "check_test_markers.py"
     )
     if not lint_script.is_file():
-        return (_DEFAULT_AXIS_MARKERS, {}, {})
+        return (_DEFAULT_AXIS_MARKERS, _DEFAULT_RETIRED_AXIS_MARKERS)
     spec = importlib.util.spec_from_file_location(
         "_suews_check_test_markers_policy", lint_script
     )
@@ -682,16 +681,11 @@ def _load_marker_policy() -> tuple[
         raise RuntimeError(f"Unable to load marker policy module from {lint_script}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    extra_raw = getattr(module, "LOCKED_PR_FILE_EXTRA_MARKERS", {})
-    return (
-        frozenset(module.AXIS_MARKERS),
-        dict(module.LOCKED_PR_FILE_AXES),
-        {k: tuple(v) for k, v in extra_raw.items()},
-    )
+    retired_raw = getattr(module, "RETIRED_AXIS_MARKERS", _DEFAULT_RETIRED_AXIS_MARKERS)
+    return (frozenset(module.AXIS_MARKERS), frozenset(retired_raw))
 
 
-AXIS_MARKERS, LOCKED_PR_FILE_AXES, LOCKED_PR_FILE_EXTRA_MARKERS = _load_marker_policy()
-NON_PHYSICS_AXIS_MARKERS: frozenset[str] = AXIS_MARKERS - {"physics"}
+AXIS_MARKERS, RETIRED_AXIS_MARKERS = _load_marker_policy()
 
 
 def _item_repo_rel_posix(item, repo_root: Path) -> str:
@@ -705,8 +699,8 @@ def _item_repo_rel_posix(item, repo_root: Path) -> str:
         return ""
 
 
-def pytest_collection_modifyitems(items, config=None):
-    """Attach locked-PR axes + Schema-1 ``api`` shim and run ``test_api_surface`` first.
+def pytest_collection_modifyitems(items):
+    """Run ``test_api_surface`` first so broken imports fail fast.
 
     Native simulation calls own fresh state at the Rust/Fortran boundary.  Tests
     that need continuation pass the previous state explicitly, so reference and
@@ -716,36 +710,10 @@ def pytest_collection_modifyitems(items, config=None):
     bounded real-node set has an executable collection regression in
     ``test_api_surface.py``.
     """
-    repo_root = (
-        Path(str(config.rootpath)).resolve()
-        if config is not None
-        else Path(__file__).resolve().parents[1]
-    )
     api_surface_tests = []
     other_tests = []
 
     for item in items:
-        if hasattr(item, "iter_markers") and hasattr(item, "add_marker"):
-            marker_names = {m.name for m in item.iter_markers()}
-            rel_posix = _item_repo_rel_posix(item, repo_root)
-            mapped_axis = LOCKED_PR_FILE_AXES.get(rel_posix)
-            if mapped_axis is not None and not (marker_names & AXIS_MARKERS):
-                item.add_marker(getattr(pytest.mark, mapped_axis))
-                marker_names.add(mapped_axis)
-            for extra_mark in LOCKED_PR_FILE_EXTRA_MARKERS.get(rel_posix, ()):
-                if extra_mark not in marker_names:
-                    item.add_marker(getattr(pytest.mark, extra_mark))
-                    marker_names.add(extra_mark)
-            # Temporary Schema-1 compatibility shim (removed in gh#2349 W1-7):
-            # non-physics dependency axes automatically carry `api` so Schema-1
-            # `-m api` lanes and core-guard checks remain 100% green until W1-6.
-            if (
-                (marker_names & NON_PHYSICS_AXIS_MARKERS)
-                and "physics" not in marker_names
-                and "api" not in marker_names
-            ):
-                item.add_marker(pytest.mark.api)
-
         if "test_api_surface" in str(item.fspath):
             api_surface_tests.append(item)
         else:
@@ -864,8 +832,13 @@ def pytest_collection_finish(session):
     repo_root = Path(str(session.config.rootpath)).resolve()
     missing_files = []
     multi_axis_items = []
+    retired_items = []
     for item in all_items:
-        axes = {m.name for m in item.iter_markers()} & AXIS_MARKERS
+        marker_names = {m.name for m in item.iter_markers()}
+        retired = marker_names & RETIRED_AXIS_MARKERS
+        if retired:
+            retired_items.append(f"{item.nodeid} ({', '.join(sorted(retired))})")
+        axes = marker_names & AXIS_MARKERS
         if len(axes) == 1:
             continue
         if not axes:
@@ -876,6 +849,13 @@ def pytest_collection_finish(session):
             multi_axis_items.append(f"{item.nodeid} ({', '.join(sorted(axes))})")
 
     errors = []
+    if retired_items:
+        bullet = "\n  - ".join(retired_items)
+        errors.append(
+            "gh#2349 marker lint: these test items use retired axis marker(s). "
+            "Declare exactly one primary dependency axis marker from "
+            "`tooling`, `unit`, `native`, or `physics` instead:\n  - " + bullet
+        )
     if missing_files:
         bullet = "\n  - ".join(missing_files)
         errors.append(

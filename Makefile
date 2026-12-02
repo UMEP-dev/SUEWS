@@ -249,7 +249,7 @@ test-qgis:
 	@echo "Target runtime is Windows + Python 3.12 (current QGIS 3 LTR / QGIS 4)."
 	@echo "Other platforms/interpreters collect these tests as skipped."
 	@echo ""
-	$(PYTHON) -m pytest test/umep -m "qgis and api" -v --tb=short --durations=10
+	$(PYTHON) -m pytest test/umep -m "qgis and native" -v --tb=short --durations=10
 
 # Audit installed dependency hooks and declared dependency advisories
 audit-deps:

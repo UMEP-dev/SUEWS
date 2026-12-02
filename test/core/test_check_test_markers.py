@@ -166,7 +166,7 @@ def test_default_paths_and_all_peripheral_dirs_pass(tmp_path: Path, capsys) -> N
         "test/mcp/test_mcp_tool.py": API_TEST_SOURCE,
         "test/docs/test_doc_links.py": API_TEST_SOURCE,
         "test/knowledge/test_kb.py": API_TEST_SOURCE,
-        # test/umep/ picks up `api` automatically via AUTO_APPLIED_DIRS.
+        # test/umep/ picks up `native` automatically via AUTO_APPLIED_DIRS.
         "test/umep/test_plugin.py": UNMARKED_TEST_SOURCE,
     }
     repo = _make_repo(tmp_path, files)
@@ -793,6 +793,21 @@ def test_trailing_backslash_at_eof_without_newline_is_rejected(
         (
             "import pytest\n"
             "pytestmark = pytest.mark.unit\n"
+            '@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.api)])\n'
+            "def test_param_retired_api(x):\n    assert x == 1\n",
+            False,
+        ),
+        (
+            "import pytest\n"
+            "pytestmark = pytest.mark.unit\n"
+            "class TestClassRetiredApi:\n"
+            "    pytestmark = pytest.mark.api\n"
+            "    def test_in_class(self):\n        assert True\n",
+            False,
+        ),
+        (
+            "import pytest\n"
+            "pytestmark = pytest.mark.unit\n"
             '@pytest.mark.parametrize("x", [pytest.param(1, marks=pytest.mark.physics)])\n'
             "def test_param_conflict(x):\n    assert x == 1\n",
             False,
@@ -1014,102 +1029,61 @@ def test_axis_marker_detection(
         assert captured.err.isascii()
 
 
-def test_locked_pr_file_axes_policy_and_compatibility(tmp_path: Path, capsys) -> None:
-    """LOCKED_PR_FILE_AXES maps only valid primary axes and allows legacy api on locked files."""
-    assert check_test_markers.LOCKED_PR_FILE_AXES == {
-        "test/io_tests/test_dailystate_output.py": "physics",
-    }
-    for rel_path, axis in check_test_markers.LOCKED_PR_FILE_AXES.items():
-        assert rel_path.startswith("test/"), rel_path
-        assert axis in check_test_markers.AXIS_MARKERS, (rel_path, axis)
-    assert set(check_test_markers.LOCKED_PR_FILE_EXTRA_MARKERS).issubset(
-        check_test_markers.LOCKED_PR_FILE_AXES
-    )
+def test_retired_api_shim_and_locked_scaffolding_removed(
+    tmp_path: Path, capsys
+) -> None:
+    """Locked-PR maps and legacy shim constants are removed; every file requires a 4+1 axis."""
+    assert not hasattr(check_test_markers, "LOCKED_PR_FILE_AXES")
+    assert not hasattr(check_test_markers, "LOCKED_PR_FILE_EXTRA_MARKERS")
+    assert not hasattr(check_test_markers, "LEGACY_SHIM_MARKER")
+    assert set(check_test_markers.RETIRED_AXIS_MARKERS) == {"api"}
 
-    # Legacy `api`, dual `[api, physics]`, and migrated single axis are accepted
-    # for the remaining locked open-PR file (#1759).
-    locked_phys = "test/io_tests/test_dailystate_output.py"
-    dual_phys_source = (
+    formerly_locked = "test/io_tests/test_dailystate_output.py"
+    dual_api_physics = (
         "import pytest\n"
         "pytestmark = [pytest.mark.api, pytest.mark.physics]\n"
         "def test_ok():\n    assert True\n"
     )
-    for case_name, source in (
-        ("legacy_api", LEGACY_API_TEST_SOURCE),
-        ("dual_api_physics", dual_phys_source),
-        ("migrated_physics", PHYSICS_TEST_SOURCE),
+    for case_name, source, expected_fragment in (
+        ("retired_api", LEGACY_API_TEST_SOURCE, "retired axis marker(s) (api)"),
+        ("dual_api_physics", dual_api_physics, "retired axis marker(s) (api)"),
+        (
+            "dual_primary",
+            "import pytest\npytestmark = [pytest.mark.unit, pytest.mark.physics]\ndef test_bad():\n    assert True\n",
+            "multiple primary axis markers",
+        ),
+        ("unmarked", UNMARKED_TEST_SOURCE, "missing primary axis marker"),
     ):
         repo = _make_repo(
             tmp_path / case_name,
             {
                 "test/test_surface.py": NATIVE_TEST_SOURCE,
-                locked_phys: source,
+                formerly_locked: source,
             },
             makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
         )
         rc = _run(repo)
         captured = capsys.readouterr()
-        assert rc == 0, f"{case_name}: {captured.err}"
-        assert "1 locked open-PR compatibility files" in captured.out
+        assert rc == 1, f"{case_name} unexpectedly passed: {captured.out}"
+        assert formerly_locked in captured.err
+        assert expected_fragment in captured.err
 
-    # Formerly locked files now reject retired `api` directly.
-    unlocked_repo = _make_repo(
-        tmp_path / "unlocked_rejects_api",
+    valid_repo = _make_repo(
+        tmp_path / "valid_physics",
         {
             "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_util_gap_filler_debug.py": LEGACY_API_TEST_SOURCE,
-        },
-        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/core\n",
-    )
-    rc = _run(unlocked_repo)
-    captured = capsys.readouterr()
-    assert rc == 1
-    assert "test/core/test_util_gap_filler_debug.py" in captured.err
-    assert "retired `api` marker" in captured.err
-
-
-def test_locked_pr_file_still_rejects_unmarked_or_dual_primary_axes(
-    tmp_path: Path, capsys
-) -> None:
-    """Locked open-PR files still fail if unmarked or declaring two primary axes."""
-    locked_phys = "test/io_tests/test_dailystate_output.py"
-    dual_repo = _make_repo(
-        tmp_path / "dual",
-        {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            locked_phys: (
-                "import pytest\n"
-                "pytestmark = [pytest.mark.unit, pytest.mark.physics]\n"
-                "def test_bad():\n    assert True\n"
-            ),
+            formerly_locked: PHYSICS_TEST_SOURCE,
         },
         makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
     )
-
-    rc = _run(dual_repo)
+    rc = _run(valid_repo)
     captured = capsys.readouterr()
-
-    assert rc == 1
-    assert locked_phys in captured.err
-    assert "multiple primary axis markers" in captured.err
-
-    unmarked_repo = _make_repo(
-        tmp_path / "unmarked",
-        {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            locked_phys: UNMARKED_TEST_SOURCE,
-        },
-        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
-    )
-    rc = _run(unmarked_repo)
-    captured = capsys.readouterr()
-
-    assert rc == 1
-    assert locked_phys in captured.err
-    assert "missing primary axis marker" in captured.err
+    assert rc == 0, captured.err
+    assert "[OK] 2 test files satisfy the single-axis marker contract;" in captured.out
+    assert "locked open-PR" not in captured.out
 
 
-def test_auto_applied_dir_rejects_explicit_axis_or_legacy_api(
+def test_auto_applied_dir_rejects_explicit_axis_or_retired_api(
     tmp_path: Path, capsys
 ) -> None:
     """Files under test/umep/ must not declare explicit axis or retired api markers."""
@@ -1130,7 +1104,7 @@ def test_auto_applied_dir_rejects_explicit_axis_or_legacy_api(
 
 
 def test_suffix_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -> None:
-    """Files named ``*_test.py`` are also checked for physics/api markers."""
+    """Files named ``*_test.py`` are also checked for primary axis markers."""
     repo = _make_repo(
         tmp_path,
         {
@@ -1920,52 +1894,30 @@ def test_subprocess_e2e_negative_non_triggers(source: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("source", "locked_extra"),
+    "source",
     [
-        (
-            "import subprocess, pytest\n"
-            "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
-            'def test_a():\n    subprocess.run(["suews-validate"])\n',
-            {},
-        ),
-        (
-            "import subprocess, pytest\n"
-            "pytestmark = pytest.mark.native\n"
-            "class TestCli:\n"
-            "    pytestmark = pytest.mark.e2e\n"
-            '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
-            {},
-        ),
-        (
-            "import subprocess, pytest\n"
-            "pytestmark = pytest.mark.native\n"
-            "@pytest.mark.e2e\n"
-            "class TestCli:\n"
-            '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
-            {},
-        ),
-        (
-            "import subprocess, pytest\n"
-            "pytestmark = pytest.mark.native\n"
-            "@pytest.mark.e2e\n"
-            'def test_a():\n    subprocess.run(["suews-validate"])\n',
-            {},
-        ),
-        (
-            "import subprocess, pytest\n"
-            "pytestmark = pytest.mark.native\n"
-            'def test_a():\n    subprocess.run(["suews-validate"])\n',
-            {"test/core/test_x.py": ("e2e",)},
-        ),
+        "import subprocess, pytest\n"
+        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+        'def test_a():\n    subprocess.run(["suews-validate"])\n',
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "class TestCli:\n"
+        "    pytestmark = pytest.mark.e2e\n"
+        '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "@pytest.mark.e2e\n"
+        "class TestCli:\n"
+        '    def test_a(self):\n        subprocess.run(["suews-validate"])\n',
+        "import subprocess, pytest\n"
+        "pytestmark = pytest.mark.native\n"
+        "@pytest.mark.e2e\n"
+        'def test_a():\n    subprocess.run(["suews-validate"])\n',
     ],
 )
-def test_subprocess_e2e_marker_levels_accepted(
-    source: str, locked_extra: dict[str, tuple[str, ...]]
-) -> None:
-    """Module, class, function, and locked-PR e2e markers satisfy the guard."""
-    scan = check_test_markers.scan_file_ast_guards(
-        "test/core/test_x.py", source, locked_extra_markers=locked_extra
-    )
+def test_subprocess_e2e_marker_levels_accepted(source: str) -> None:
+    """Module, class, and function e2e markers satisfy the guard."""
+    scan = check_test_markers.scan_file_ast_guards("test/core/test_x.py", source)
     assert scan.unmarked_e2e == {}
     assert scan.e2e_command_counts == {"suews-validate": 1}
 

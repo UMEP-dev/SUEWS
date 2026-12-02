@@ -267,7 +267,6 @@ def test_write_forcing_published_snapshot_workflow_and_overwrite_protection(
         write_forcing_published_snapshot("2.2.0", fake_repo)
 
 
-@pytest.mark.medium
 def test_publish_rejects_unrelated_destination_and_handles_permissions_and_cleanup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -414,7 +413,6 @@ def test_knowledge_pack_excludes_contract_artefacts(tmp_path: Path) -> None:
     )
 
 
-@pytest.mark.medium
 def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> None:
     """Build every registered release and matching ``latest`` aliases with valid schemas."""
     out_dir = tmp_path / "contracts"
@@ -467,7 +465,6 @@ def test_publish_materialises_versioned_and_latest_artefacts(tmp_path: Path) -> 
     assert _snapshot_tree(preserved_dir) == _snapshot_tree(out_dir)
 
 
-@pytest.mark.medium
 def test_publish_preserves_historical_releases_and_keeps_destination_atomic(
     tmp_path: Path,
     published_site: Callable[[Path], Path],
@@ -598,7 +595,6 @@ def test_validator_forbids_external_schema_refs_offline(
         validate_published_contracts(base, base_url="https://suews.io")
 
 
-@pytest.mark.medium
 def test_validate_checks_discovery_metadata_and_latest_drift(
     tmp_path: Path,
     published_site: Callable[[Path], Path],
@@ -723,7 +719,6 @@ def test_corrupted_packaged_output_content_rejected_by_loader_and_cli(
     assert json.loads(res.output)["status"] == "error"
 
 
-@pytest.mark.medium
 def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -786,7 +781,6 @@ def test_standalone_script_builds_validates_and_ignores_stale_installed_supy(
     assert report["interfaces"]["output"]["current_version"] == CURRENT_OUTPUT_VERSION
 
 
-@pytest.mark.medium
 def test_publish_dotdot_destination_alias_normalises_and_rolls_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -985,7 +979,6 @@ def test_standalone_script_text_mode_surfaces_backup_cleanup_warnings(
                 real_rmtree(p)
 
 
-@pytest.mark.medium
 def test_concurrent_thread_publishers_preserve_historical_releases(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1125,7 +1118,6 @@ def test_concurrent_process_publishers_preserve_historical_releases(
     validate_published_contracts(dest, base_url="https://suews.io")
 
 
-@pytest.mark.medium
 def test_commit_keyboard_interrupt_rolls_back_destination(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1152,7 +1144,6 @@ def test_commit_keyboard_interrupt_rolls_back_destination(
     validate_published_contracts(dest, base_url="https://suews.io/before")
 
 
-@pytest.mark.medium
 def test_publish_recovers_orphaned_backup_after_crash_window(
     tmp_path: Path, published_site: Callable[[Path], Path]
 ) -> None:
@@ -1208,3 +1199,120 @@ def test_forcing_contract_artefacts_gitattributes_enforce_lf() -> None:
     if proc.returncode == 0:
         assert "text: set" in proc.stdout
         assert "eol: lf" in proc.stdout
+
+
+def test_validation_caches_reuse_compiled_validators_on_repeated_runs(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published_site: Callable[[Path], Path],
+) -> None:
+    """Repeated site validation reuses compiled validators and verified bundles."""
+    base = published_site(tmp_path / "contracts")
+    contracts_mod._clear_validation_caches()
+
+    counts = {"check_schema": 0, "validate": 0}
+    orig_check_schema = Draft202012Validator.check_schema
+    orig_validate = Draft202012Validator.validate
+
+    def counting_check_schema(schema, *args, **kwargs):
+        counts["check_schema"] += 1
+        return orig_check_schema(schema, *args, **kwargs)
+
+    def counting_validate(self, instance, *args, **kwargs):
+        counts["validate"] += 1
+        return orig_validate(self, instance, *args, **kwargs)
+
+    monkeypatch.setattr(
+        Draft202012Validator, "check_schema", staticmethod(counting_check_schema)
+    )
+    monkeypatch.setattr(Draft202012Validator, "validate", counting_validate)
+
+    # First validation compiles unique schemas once and validates each release once.
+    validate_published_contracts(base, base_url="https://suews.io")
+    first_checks = counts["check_schema"]
+    first_validates = counts["validate"]
+    expected_releases = len(FORCING_VERSIONS) + len(OUTPUT_VERSIONS)
+    assert first_validates == expected_releases
+    assert 0 < first_checks <= expected_releases
+    assert contracts_mod._compile_schema_validator.cache_info().misses == first_checks
+
+    # Second validation of the identical site hits the validated-bundle cache.
+    validate_published_contracts(base, base_url="https://suews.io")
+    assert counts["check_schema"] == first_checks
+    assert counts["validate"] == first_validates
+
+    # Reusing a cached schema against a new malformed historical catalogue still fails
+    # without recompiling the schema and never caches the failure.
+    schema_bytes = (base / "forcing" / "1.0.0" / "catalogue.schema.json").read_bytes()
+    bad_cat_bytes = canonical_json_bytes({"unexpected": "invalid-catalogue"})
+    _add_indexed_historical_release(
+        base, "forcing", "0.5.0", bad_cat_bytes, schema_bytes
+    )
+    before_hits = contracts_mod._compile_schema_validator.cache_info().hits
+    for _ in range(2):
+        with pytest.raises(ContractPublicationError, match="fails schema validation"):
+            validate_published_contracts(base, base_url="https://suews.io")
+    assert counts["check_schema"] == first_checks
+    assert contracts_mod._compile_schema_validator.cache_info().hits == before_hits + 2
+    assert counts["validate"] == first_validates + 2
+
+
+def test_validation_caches_never_weaken_malformed_contract_rejections(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    published_site: Callable[[Path], Path],
+) -> None:
+    """Invalid schemas, non-object schemas, and tampered packaged bundles fail every time."""
+    base = published_site(tmp_path / "contracts")
+    validate_published_contracts(base, base_url="https://suews.io")
+
+    # Invalid Draft 2020-12 schema fails on repeated calls and is never cached.
+    bad_schema_bytes = canonical_json_bytes({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "not-a-json-schema-type",
+    })
+    _add_indexed_historical_release(
+        base, "forcing", "0.5.0", canonical_json_bytes({}), bad_schema_bytes
+    )
+    before_schema_size = contracts_mod._compile_schema_validator.cache_info().currsize
+    before_bundle_size = len(contracts_mod._VALIDATED_BUNDLE_CACHE)
+    for _ in range(2):
+        with pytest.raises(ContractPublicationError, match="fails schema validation"):
+            validate_published_contracts(base, base_url="https://suews.io")
+    assert (
+        contracts_mod._compile_schema_validator.cache_info().currsize
+        == before_schema_size
+    )
+    assert len(contracts_mod._VALIDATED_BUNDLE_CACHE) == before_bundle_size
+
+    # Non-object JSON Schema raises the exact schema-object error.
+    _add_indexed_historical_release(
+        base, "forcing", "0.5.0", canonical_json_bytes({}), b"[1, 2]\n"
+    )
+    with pytest.raises(ContractPublicationError, match="schema must be a JSON object"):
+        validate_published_contracts(base, base_url="https://suews.io")
+
+    # Corrupted packaged catalogue still raises ContractError via load_contract_bundle_bytes.
+    fake_output_pkg = tmp_path / "fake_output_schema_fail"
+    dst_ver_dir = fake_output_pkg / "artefacts/1.0.0"
+    shutil.copytree(
+        PROJECT_ROOT / "src/supy/data_model/output/artefacts/1.0.0", dst_ver_dir
+    )
+    bad_out_cat = canonical_json_bytes({"not": "an-output-catalogue"})
+    out_schema = (dst_ver_dir / "catalogue.schema.json").read_bytes()
+    rebuilt_manifest = canonical_json_bytes({
+        "files": {
+            "catalogue.json": sha256_digest(bad_out_cat),
+            "catalogue.schema.json": sha256_digest(out_schema),
+        },
+        "interface": "output",
+        "version": "1.0.0",
+    })
+    (dst_ver_dir / "catalogue.json").write_bytes(bad_out_cat)
+    (dst_ver_dir / "manifest.json").write_bytes(rebuilt_manifest)
+    monkeypatch.setattr(contracts_mod, "_resource_root", lambda _iface: fake_output_pkg)
+    monkeypatch.setitem(
+        contracts_mod.OUTPUT_VERSIONS, "1.0.0", sha256_digest(rebuilt_manifest)
+    )
+    with pytest.raises(ContractError, match="fails schema validation"):
+        load_contract_bundle_bytes("output", "1.0.0")

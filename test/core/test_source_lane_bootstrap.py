@@ -44,7 +44,6 @@ markers = [
     "physics: physics test",
     "os_compat: os compat slice",
     "e2e: subprocess e2e slice",
-    "api: temporary Schema-1 compatibility shim",
     "qgis: UMEP/QGIS test",
     "contract(*ids): test-contract ids",
 ]

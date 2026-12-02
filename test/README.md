@@ -108,101 +108,88 @@ pytest test/physics/test_core_physics.py -v  # Physics checks
 
 ## Markers
 
-Markers sit on two orthogonal axes (gh#1300). Every test file must carry at
-least one marker from the **nature** axis; markers from the **tier** axis
-compose on top.
+Markers follow the `4+1` dependency-axis contract (gh#1300, gh#2349). Every
+pytest-discoverable file under `test/` (except `test/umep/`, which receives its
+markers automatically via `test/umep/conftest.py`) must declare **exactly one**
+primary dependency axis at module level via `pytestmark`; orthogonal cross-axis
+slices (`os_compat`, `e2e`) and importance/cost markers compose on top. Full
+policy and CI lane topology live in `.claude/rules/tests/patterns.md` and
+`.claude/rules/ci/conventions.md`.
 
-### Nature axis — what is the test actually exercising?
+### Dependency axes (4+1)
 
-- `physics` — numerical / binary correctness. Outputs are determined by the
-  compiled artefact and CPU floating-point, so running once per
-  `(OS, arch)` on the canonical Python is sufficient. Examples: mass /
-  energy balance, DailyState accumulation, surface-temperature regression.
-- `api` — Python wrapper correctness. Exercises the pandas / numpy /
-  pydantic surface, config validation, CLI UX, or `SUEWSSimulation`
-  methods. Runs across `(platform × Python)` because the dependency
-  surface varies per interpreter.
+- `tooling` -- repository scripts, lints, CI helpers, and documentation checks;
+  runs from source without compiled code.
+- `unit` -- pure-Python `supy` / `suews_mcp` tests (data model, validation,
+  converters, helpers); runs from source without compiled code.
+- `native` -- compiled extension or standalone `suews-engine` binary contract,
+  bridge, I/O, or guard checks (not physics output oracles).
+- `physics` -- model output values from a compiled run (balances, oracles,
+  reference outputs).
 
-Rare files belong on **both** axes (e.g. the main integration test that
-runs the model *and* heavily exercises the wrapper). Use list form:
+Orthogonal cross-axis slices compose with any primary axis:
 
-```python
-pytestmark = [pytest.mark.physics, pytest.mark.api]
-```
+- `os_compat` -- OS-sensitive behaviour (paths, encodings, symlinks/junctions,
+  POSIX permissions, process spawning), run on Windows and macOS as well as Linux.
+- `e2e` -- tests that spawn subprocesses for CLI entry points or the standalone
+  `suews-engine` binary.
 
-UMEP tests pick up `api` automatically via `test/umep/conftest.py`; they
-are gated to Windows + Python 3.12 by the existing `qgis` marker. This matches
-the current Windows runtime for both QGIS 3 LTR and QGIS 4; the Qt/PyQt
-difference is outside this repository's direct test surface.
+UMEP tests (`test/umep/*.py`) pick up `native`, `os_compat`, and `qgis`
+automatically via `test/umep/conftest.py` and do not declare a module-level
+axis marker.
 
-### Importance and cost — independent properties
+### Importance and cost -- independent properties
 
-- `smoke` — minimal wheel validation (~6 tests, ~60s).
-- `smoke_bridge` — legacy marker for the bridge-loading subset; still
-  registered, but CI no longer selects on it directly. Post-gh#1300,
-  cross-CPython coverage is driven by `-m "api and <tier>"` in each
-  platform's `API cross-CPython tests` lane (chained behind that platform's
-  wheel build inside `build-wheels-reusable.yml`).
-- `core` — essential physics and logic contracts (Fortran, driver), independent
+- `smoke` -- minimal wheel validation (~6 tests, ~60s).
+- `smoke_bridge` -- minimal installed-wheel bridge-loading subset run across
+  non-floor CPython versions (`abi3_smoke`).
+- `core` -- essential physics and logic contracts (Fortran, driver), independent
   of cost.
-- `rust` — Rust bridge backend tests (requires `suews_bridge` with the
+- `rust` -- Rust bridge backend tests (requires `suews_bridge` with the
   `physics` feature).
-- `util` — utility function tests (non-critical).
-- `cfg` — config / schema validation tests.
-- `medium` — test body of 10 to 30 CPU seconds on the Linux reference runner
+- `util` -- utility function tests (non-critical).
+- `cfg` -- config / schema validation tests.
+- `medium` -- test body of 10 to 30 CPU seconds on the Linux reference runner
   (cp312), as recorded per test in the nightly `ci-metrics-*` artefacts.
-- `slow` — test body of 30 CPU seconds or more on that runner, or unsuitable for
+- `slow` -- test body of 30 CPU seconds or more on that runner, or unsuitable for
   routine PR runs for a reason other than CPU, stated as
   `pytest.mark.slow(reason="...")`. `core` + `slow` means expensive but
   essential before merge. `scripts/lint/check_cost_markers.py` checks every
   marker against the measurement each night; thresholds and reasoning are in
   `.claude/rules/tests/patterns.md`.
-- `qgis` — UMEP plugin tests in `test/umep/` (Windows + Python 3.12 target).
+- `qgis` -- UMEP plugin tests in `test/umep/` (Windows + Python 3.12 target).
 
 ### Selecting a subset
 
 ```bash
-pytest -m physics                  # numerical / binary correctness only
-pytest -m api                      # wrapper surface only
+pytest -m tooling                                       # repo scripts, lints, docs checks
+pytest -m unit                                          # pure-Python supy/suews_mcp tests
+pytest -m native                                        # compiled bridge/contract/I/O tests
+pytest -m physics                                       # numerical / model output checks
 pytest -m "physics and smoke and not (medium or slow)"  # smoke physics
-pytest -m "api and (core or not slow)"  # standard wrapper selection
-pytest -m "physics and api"        # files that straddle both axes
+pytest -m "unit and (core or not slow) and not qgis"    # ready unit selection
+pytest -m "qgis and native"                             # UMEP/QGIS compatibility slice
 ```
-
-### PR/CR placement rules
-
-- Put numerical guardrails in `test/physics/` or a clearly named physics file
-  under `test/core/`, mark them `physics`, and add `core` when they are
-  essential before merge. Add `medium` or `slow` independently for cost.
-- Put pandas / numpy / pydantic / CLI / wrapper behaviour in `api` tests. These
-  run across the CPython bookends because the dependency surface varies by
-  interpreter.
-- Mark the measured middle band `medium`; it remains in `standard` but is
-  excluded from `smoke`. Mark long regression or reproduction tests `slow`.
-  Slow tests run in `test-all`, scheduled builds, release builds, or explicit
-  manual validation unless they also carry `core`, in which case ready PR and
-  merge-queue `standard` selection retains them. Draft `core`, `cfg`, and local
-  `make test` still exclude `slow`.
-- Keep UMEP/QGIS tests under `test/umep/` with the auto-applied `api` + `qgis`
-  markers. They run in `all` validation on the Windows + Python 3.12 cell or
-  through `make test-qgis`; keep them out of normal PR/CR tiers unless a change
-  directly touches the UMEP/QGIS integration contract.
-- Keep `smoke` tiny: imports, one short model run, and the minimum output
-  validation needed to fail fast.
 
 ### Adding a new test file
 
-Decide which axis the file belongs on, then add one of:
+Pick the cheapest primary dependency axis the file needs (when two fit, pick
+the more expensive one: `native` over `unit`, `physics` over `native`) and
+declare it at module level:
 
 ```python
-pytestmark = pytest.mark.api        # or pytest.mark.physics
-# or, for a file that straddles both axes:
-pytestmark = [pytest.mark.physics, pytest.mark.api]
+import pytest
+
+pytestmark = pytest.mark.unit  # or tooling, native, physics
+# with orthogonal slice(s) when needed:
+pytestmark = [pytest.mark.native, pytest.mark.e2e]
 ```
 
-A collection-time lint in `test/conftest.py` fails any full-tree
-invocation that encounters a test file lacking both `physics` and `api`.
-Subset runs (`pytest test/core/test_x.py`) are unaffected.
+Both the static lint (`scripts/lint/check_test_markers.py`) and the full-tree
+collection hook (`test/conftest.py::pytest_collection_finish`) enforce that
+every test carries exactly one primary axis in `{tooling, unit, native, physics}`
+and reject the retired `api` marker. Subset runs (`pytest test/core/test_x.py`)
+do not trigger the full-tree hook.
 
 ## Test Order
 

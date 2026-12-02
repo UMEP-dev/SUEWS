@@ -5,9 +5,9 @@ Complements ``test/conftest.py`` without importing ``supy`` so CI can lint
 marker presence, lane coverage, and test-cost AST guards without a build.
 
 Checks four invariants under ``test/``:
-1. Every discoverable file outside ``AUTO_APPLIED_DIRS`` declares one primary
-   axis in ``AXIS_MARKERS`` via module ``pytestmark`` (``LOCKED_PR_FILE_AXES``
-   compatibility for open held PRs).
+1. Every discoverable file outside ``AUTO_APPLIED_DIRS`` declares exactly one
+   primary axis in ``AXIS_MARKERS`` via module ``pytestmark`` and uses no
+   retired axis marker in ``RETIRED_AXIS_MARKERS``.
 2. Every discoverable file lies inside ``Makefile``'s ``TEST_DEFAULT_PATHS`` or
    ``PERIPHERAL_TEST_DIRS`` (literal assignments only; dynamic Make fails closed).
 3. ``parametrised_simulation``: parametrised tests do not run simulations directly.
@@ -52,24 +52,7 @@ import sys
 from typing import NoReturn
 
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
-LEGACY_SHIM_MARKER: str = "api"
-
-# Existing master files touched by still-open pre-W1-4 held PRs. Static lint
-# allows legacy `api` on these exact repo-relative POSIX paths, and
-# test/conftest.py attaches the mapped primary axis at collection time until
-# the remaining open PR lands and W1-7 removes the Schema-1 compatibility shim.
-# Only #1759 remains open; all other pre-W1-4 PRs have merged, closed, or been
-# superseded.
-LOCKED_PR_FILE_AXES: dict[str, str] = {
-    "test/io_tests/test_dailystate_output.py": "physics",  # #1759
-}
-
-# Orthogonal markers (e.g. `e2e`) attached by test/conftest.py for locked
-# open-PR files that launch real engine subprocesses, without editing the
-# locked files themselves before those PRs merge. Currently empty because all
-# subprocess-launching locked files have been unlocked and carry explicit
-# `pytest.mark.e2e` declarations.
-LOCKED_PR_FILE_EXTRA_MARKERS: dict[str, tuple[str, ...]] = {}
+RETIRED_AXIS_MARKERS: frozenset[str] = frozenset({"api"})
 
 # Directories whose tests pick up their primary axis (`native`) automatically
 # via pytest_collection_modifyitems. Files under these prefixes do not declare
@@ -704,26 +687,27 @@ def inspect_file_axis_markers(
     source: str,
     *,
     tree: ast.Module | None = None,
-) -> tuple[set[str], set[str], bool, bool, str | None, list[str]]:
-    """Inspect module-level and nested axis/legacy markers in Python source.
+) -> tuple[set[str], set[str], set[str], str | None, list[str]]:
+    """Inspect module-level and nested primary/retired axis markers in Python source.
 
     Returns
     -------
-    tuple[set[str], set[str], bool, bool, str | None, list[str]]
-        ``(mod_axes, dec_axes, mod_has_api, dec_has_api, syntax_error,
-        unsupported_forms)`` where ``mod_axes`` are primary axes referenced in
-        module-level ``pytestmark``, ``dec_axes`` are primary axes referenced in
+    tuple[set[str], set[str], set[str], str | None, list[str]]
+        ``(mod_axes, dec_axes, retired_axes, syntax_error, unsupported_forms)``
+        where ``mod_axes`` are primary axes referenced in module-level
+        ``pytestmark``, ``dec_axes`` are primary axes referenced in
         class-level ``pytestmark``, class/function decorators, or
-        ``pytest.param(..., marks=...)`` calls, ``mod_has_api`` and
-        ``dec_has_api`` report retired ``api`` usage, ``syntax_error`` holds any
-        ``SyntaxError`` message, and ``unsupported_forms`` records dynamic,
-        reassigned, mutated, aliased, or conditional marker declarations.
+        ``pytest.param(..., marks=...)`` calls, ``retired_axes`` reports any
+        retired axis markers in ``RETIRED_AXIS_MARKERS``, ``syntax_error``
+        holds any ``SyntaxError`` message, and ``unsupported_forms`` records
+        dynamic, reassigned, mutated, aliased, or conditional marker
+        declarations.
     """
     if tree is None:
         try:
             tree = ast.parse(source)
         except SyntaxError as exc:
-            return (set(), set(), False, False, exc.msg or "invalid syntax", [])
+            return (set(), set(), set(), exc.msg or "invalid syntax", [])
 
     mod_env = _build_single_assign_env(tree)
     mod_markers, unsupported = _extract_scope_pytestmark(tree.body)
@@ -753,72 +737,24 @@ def inspect_file_axis_markers(
     return (
         mod_markers & AXIS_MARKERS,
         dec_markers & AXIS_MARKERS,
-        LEGACY_SHIM_MARKER in mod_markers,
-        LEGACY_SHIM_MARKER in dec_markers,
+        (mod_markers | dec_markers) & RETIRED_AXIS_MARKERS,
         None,
         unsupported,
     )
-
-
-def _check_locked_file_axis(
-    rel_posix: str,
-    expected_locked_axis: str,
-    mod_axes: set[str],
-    dec_axes: set[str],
-    mod_has_api: bool,
-) -> str | None:
-    """Validate a locked open-PR file against its mapped primary axis."""
-    error: str | None = None
-    if expected_locked_axis not in AXIS_MARKERS:
-        error = (
-            f"{rel_posix}: invalid LOCKED_PR_FILE_AXES mapping {expected_locked_axis!r}"
-        )
-    elif len(mod_axes) > 1:
-        error = (
-            f"{rel_posix}: declares multiple primary axis markers "
-            f"({', '.join(sorted(mod_axes))}); declare exactly one"
-        )
-    elif not mod_axes and not mod_has_api:
-        error = (
-            f"{rel_posix}: missing primary axis marker or legacy "
-            f"`{LEGACY_SHIM_MARKER}` marker (locked open-PR file)"
-        )
-    elif len(mod_axes) == 1:
-        declared = next(iter(mod_axes))
-        extra_dec = sorted(dec_axes - mod_axes)
-        if mod_has_api and declared != expected_locked_axis:
-            error = (
-                f"{rel_posix}: locked file declares `{declared}` alongside "
-                f"legacy `{LEGACY_SHIM_MARKER}` but maps to `{expected_locked_axis}`"
-            )
-        elif extra_dec:
-            error = (
-                f"{rel_posix}: declares conflicting decorator axis marker(s) "
-                f"({', '.join(extra_dec)}); module axis is `{declared}`"
-            )
-    else:
-        extra_dec = sorted(dec_axes - {expected_locked_axis})
-        if extra_dec:
-            error = (
-                f"{rel_posix}: locked file declares conflicting decorator axis "
-                f"marker(s) ({', '.join(extra_dec)}); mapped axis is "
-                f"`{expected_locked_axis}`"
-            )
-    return error
 
 
 def _check_regular_file_axis(
     rel_posix: str,
     mod_axes: set[str],
     dec_axes: set[str],
-    mod_has_api: bool,
-    dec_has_api: bool,
+    retired_axes: set[str],
 ) -> str | None:
-    """Validate a non-locked, non-auto-applied test file's primary axis."""
+    """Validate a non-auto-applied test file's primary dependency-axis marker."""
     error: str | None = None
-    if mod_has_api or dec_has_api:
+    if retired_axes:
         error = (
-            f"{rel_posix}: uses retired `{LEGACY_SHIM_MARKER}` marker directly; "
+            f"{rel_posix}: uses retired axis marker(s) "
+            f"({', '.join(sorted(retired_axes))}); "
             f"declare exactly one primary axis marker ({', '.join(sorted(AXIS_MARKERS))})"
         )
     elif not mod_axes:
@@ -846,17 +782,15 @@ def check_file_axis_markers(
     rel_posix: str,
     source: str,
     *,
-    locked_axes: Mapping[str, str] = LOCKED_PR_FILE_AXES,
     auto_applied: bool = False,
     tree: ast.Module | None = None,
 ) -> str | None:
     """Validate a single test file's primary dependency-axis marker declaration.
 
-    Returns ``None`` when the file satisfies the Schema-2 single-axis contract
-    (or the ``LOCKED_PR_FILE_AXES`` compatibility rule for open held PRs), or an
+    Returns ``None`` when the file satisfies the single-axis contract, or an
     ASCII-safe error string explaining the violation.
     """
-    mod_axes, dec_axes, mod_has_api, dec_has_api, syntax_error, unsupported = (
+    mod_axes, dec_axes, retired_axes, syntax_error, unsupported = (
         inspect_file_axis_markers(source, tree=tree)
     )
     if syntax_error is not None:
@@ -869,37 +803,24 @@ def check_file_axis_markers(
         )
 
     if auto_applied:
-        bad_auto = sorted(mod_axes | dec_axes)
-        if bad_auto or mod_has_api or dec_has_api:
-            found = [
-                *bad_auto,
-                *([LEGACY_SHIM_MARKER] if (mod_has_api or dec_has_api) else []),
-            ]
+        bad_auto = sorted(mod_axes | dec_axes | retired_axes)
+        if bad_auto:
             return (
                 f"{rel_posix}: auto-applied directory file must not declare explicit "
-                f"axis or legacy api markers ({', '.join(found)})"
+                f"or retired axis markers ({', '.join(bad_auto)})"
             )
         return None
 
-    expected_locked_axis = locked_axes.get(rel_posix)
-    if expected_locked_axis is not None:
-        return _check_locked_file_axis(
-            rel_posix, expected_locked_axis, mod_axes, dec_axes, mod_has_api
-        )
-
-    return _check_regular_file_axis(
-        rel_posix, mod_axes, dec_axes, mod_has_api, dec_has_api
-    )
+    return _check_regular_file_axis(rel_posix, mod_axes, dec_axes, retired_axes)
 
 
 def file_has_valid_axis_marker(
     source: str,
     *,
     rel_posix: str = "",
-    locked_axes: Mapping[str, str] = LOCKED_PR_FILE_AXES,
 ) -> bool:
     """Return ``True`` when ``source`` satisfies the single-axis marker rule."""
-    return check_file_axis_markers(rel_posix, source, locked_axes=locked_axes) is None
+    return check_file_axis_markers(rel_posix, source) is None
 
 
 def is_auto_applied(rel: Path) -> bool:
@@ -2539,7 +2460,6 @@ def scan_file_ast_guards(
     source: str,
     *,
     tree: ast.Module | None = None,
-    locked_extra_markers: Mapping[str, tuple[str, ...]] = LOCKED_PR_FILE_EXTRA_MARKERS,
 ) -> AstGuardScan:
     """Scan one test file for parametrised-simulation and subprocess ``e2e`` guards."""
     scan = AstGuardScan()
@@ -2552,7 +2472,7 @@ def scan_file_ast_guards(
         except SyntaxError:
             return scan
     mod_markers, _ = _extract_scope_pytestmark(tree.body)
-    mod_e2e = "e2e" in mod_markers or "e2e" in locked_extra_markers.get(rel_posix, ())
+    mod_e2e = "e2e" in mod_markers
     sc = _FileAstScanner(tree)
     for fn, qual, cdecs, ce2e in sc.iter_tests():
         is_param, count, dec_dims, direct_params = sc.parametrize_info([
@@ -2738,14 +2658,12 @@ def compare_ast_guards_against_baseline(
 def _check_axis_markers(
     repo_root: Path,
     test_files: list[Path],
-    *,
-    locked_axes: Mapping[str, str] = LOCKED_PR_FILE_AXES,
-) -> tuple[int, int, int, list[str], list[str], AstGuardScan]:
+) -> tuple[int, int, list[str], list[str], AstGuardScan]:
     """Scan test files for single-axis markers and syntactic AST guards in one pass."""
     violations: list[str] = []
     read_errors: list[str] = []
     ast_scan = AstGuardScan()
-    checked = auto_applied = locked_count = 0
+    checked = auto_applied = 0
     for path in test_files:
         rel = path.relative_to(repo_root)
         rel_posix = rel.as_posix()
@@ -2767,14 +2685,12 @@ def _check_axis_markers(
             auto_applied += 1
         else:
             checked += 1
-            if rel_posix in locked_axes:
-                locked_count += 1
         try:
             tree: ast.Module | None = ast.parse(source)
         except SyntaxError:
             tree = None
         err = check_file_axis_markers(
-            rel_posix, source, locked_axes=locked_axes, auto_applied=is_auto, tree=tree
+            rel_posix, source, auto_applied=is_auto, tree=tree
         )
         if err is not None:
             violations.append(err)
@@ -2787,7 +2703,7 @@ def _check_axis_markers(
                 ast_scan.e2e_command_counts[cmd] = (
                     ast_scan.e2e_command_counts.get(cmd, 0) + cnt
                 )
-    return (checked, auto_applied, locked_count, violations, read_errors, ast_scan)
+    return (checked, auto_applied, violations, read_errors, ast_scan)
 
 
 def _eval_ast_baseline(
@@ -2847,8 +2763,8 @@ def main(argv: list[str]) -> int:
     test_files, lane_errors, orphans = _check_lane_coverage(
         repo_root, test_root=test_root
     )
-    checked, auto_applied, locked_count, violations, read_errors, ast_scan = (
-        _check_axis_markers(repo_root, test_files)
+    checked, auto_applied, violations, read_errors, ast_scan = _check_axis_markers(
+        repo_root, test_files
     )
     baseline_path, ast_errors = _eval_ast_baseline(
         ast_scan, repo_root, args.ast_baseline, args.update_ast_baseline
@@ -2938,8 +2854,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     print(
-        f"[OK] {checked} test files satisfy the single-axis marker contract "
-        f"({locked_count} locked open-PR compatibility files); "
+        f"[OK] {checked} test files satisfy the single-axis marker contract; "
         f"{auto_applied} files pick up a marker via conftest auto-apply; "
         f"all {len(test_files)} test files are covered by Makefile "
         "TEST_DEFAULT_PATHS or peripheral surfaces; "

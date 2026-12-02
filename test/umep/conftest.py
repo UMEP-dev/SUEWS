@@ -31,10 +31,8 @@ def pytest_collection_modifyitems(items):
     UMEP tests exercise the QGIS plugin-facing wrapper surface including
     ``SUEWSSimulation.run()`` in ``test_processor.py``, so they carry the
     ``native`` primary dependency axis alongside ``qgis`` and ``os_compat``
-    (gh#2349 W1-4). Root ``test/conftest.py`` attaches the temporary Schema-1
-    ``api`` compatibility shim automatically until W1-7. The ``qgis`` tier
-    gates them to Windows + Python 3.12; the platform skip below enforces
-    that at runtime.
+    (gh#2349). The ``qgis`` tier gates them to Windows + Python 3.12; the
+    platform skip below enforces that at runtime.
     """
     for item in items:
         # Only apply to tests in test/umep/

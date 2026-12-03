@@ -62,7 +62,11 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
             "held interval when saving fixed-frequency resampled output"
         ),
         "dir": "the current working directory when omitted",
-        "groups": "``['SUEWS', 'DailyState']`` when omitted",
+        "groups": (
+            "``['SUEWS', 'DailyState']`` when omitted, for text output and "
+            "streamed Parquet output; Parquet saved after an unstreamed run "
+            "holds every group"
+        ),
     },
     "ModelControl": {
         "start_time": "the first row of the forcing data when omitted",
@@ -75,8 +79,8 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
 
 _SOIL_DENSITY_UNUSED = "not read by the model"
 _WATER_SOIL_UNUSED = (
-    "not read for the water surface (the soil store is modelled only for "
-    "non-water surfaces)"
+    "no effect on results for the water surface (the soil store is "
+    "modelled only for non-water surfaces)"
 )
 _REFERENCE_UNUSED = "bibliographic metadata, not read by the model"
 

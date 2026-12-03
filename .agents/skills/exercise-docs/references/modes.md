@@ -78,8 +78,8 @@ coverage acceptance never reports a blocked page as passing. [procedure: Princip
 Triage the full labelled inventory. Exercise pages with executable steps in
 rank order. For pages without executable steps, check factual statements against
 pinned code; route CLI help/docstring restatements through the code-text handoff
-(`scripts/lint/check_code_text.py --revision <REV> --output <report.json>` in a
-fresh environment containing the matching installed `supy` and `numpydoc`, per
+(`python scripts/lint/check_code_text.py --revision <REV> --output <report.json>`
+in a fresh environment containing the matching installed `supy` and `numpydoc`, per
 `scripts/lint/code_text_checks.md`). Retain citations, observations and
 unsupported/needs-reading/untested claims without treating non-zero-finding exit
 0 as passing; record the code-text check as `not run` only when exercising an

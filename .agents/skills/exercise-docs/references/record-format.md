@@ -131,10 +131,13 @@ in a separate corrective-comparison section. [procedure: Principle 1]
 Each finding has `observation`, `observation_status` (`reported` or `confirmed`),
 `attribution` (`observed` or `inferred`), `cause` (`page`, `software`, `compile`,
 or unresolved), `evidence`, `premise`, `next_check` and `reproduction` (null until
-available). Record a page-caused block (a step blocked at compile time or
-execution time because an earlier step on the same page failed to create or
-omitted creating its promised local input) as a finding with `cause: "page"`
-while still listing downstream unexecuted steps in `unrun` and `untested_scope`.
+available). Record a missing-input block caused by an earlier step on the same
+page (at compile time or execution time, as distinct from a missing external
+declared input) as a finding rather than parking it solely as unrun scope: use
+`cause: "page"` when the page omitted creating or misnamed the local input, or
+attribute `cause` (`page` vs `software`) from execution and code evidence when an
+earlier page step ran and failed to produce its promised output, while still
+listing downstream unexecuted steps in `unrun` and `untested_scope`.
 Retain post-run `stderr` warning checks and static identifier checks on
 defined-but-uncalled page code (e.g. checking output names against
 `OUTPUT_REGISTRY` without inventing synthetic calls) in the diagnosis record.

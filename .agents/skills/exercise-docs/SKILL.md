@@ -137,7 +137,7 @@ Apply all of these compilation rules: [procedure: Principle 1]
   coordinator) from a page-caused block, where a step requires an input that an
   earlier step on the same page promised to create or omitted creating without
   declaring an external prerequisite; keep the block visible for diagnosis as a
-  page finding rather than only parking it as unrun scope.
+  finding (section 5) rather than only parking it as unrun scope.
 - When a page defines helper functions or snippets that the page never calls,
   compile their definitions faithfully without inventing synthetic calls; flag
   them for read-only static verification of referenced software identifiers
@@ -293,13 +293,16 @@ Attribute each failure with evidence to one of three causes:
 
 - **Page**: an instruction or promise does not match what the software does,
   such as a missing step or wrong file name. A step blocked at compile time or
-  execution time because an earlier step on the same page failed to create, or
-  never created, its promised or referenced local input (a **page-caused block**,
-  distinct from an external reader-supplied prerequisite declared missing by the
-  coordinator) MUST be recorded as a **page finding** (`observed`/`inferred`
-  cause attribution per section 6), rather than silently parked solely as unrun
-  scope; still list the downstream unexecuted steps in `unrun` and
-  `untested_scope`. Draft a documentation finding.
+  execution time because an earlier step on the same page omitted creating or
+  misnamed a referenced local input (distinct from an external reader-supplied
+  prerequisite declared missing by the coordinator) MUST be recorded as a
+  **page finding** (`observed`/`inferred` cause attribution per section 6),
+  rather than silently parked solely as unrun scope. Where an earlier page step
+  ran and failed to produce its promised output, still record the resulting
+  missing-input block as a finding rather than unrun scope, and attribute its
+  cause (`page` vs `software`) from the execution and code evidence; in both
+  cases, list the downstream unexecuted steps in `unrun` and `untested_scope`.
+  Draft a documentation finding when attributed to the page.
 - **Software**: the page describes intended behaviour and software breaks it.
   Cite evidence of that intent, not merely the failed assertion. Draft a code finding.
 - **Compile**: the agent misread the page. Recompile with failure feedback at
@@ -382,11 +385,11 @@ decision. [procedure: Principle 1]
 
 Use [pilot.md](references/pilot.md) (coordinator-only; never read by compilers,
 diagnosticians or comparators) for the transition guide and Getting Started
-acceptance procedure. Retain the labels (#2181, merged on master), code-text
-checks (#2182, merged on master) and filed findings (#2177, #2178, #2179). After
-the pilot, draft revised texts for #2164, #2167 and #2161 for the software
-maintainer to inspect before any posting; then run optional API triage and
-prioritised agent journeys. Any necessary shared implementation is its own small
-proposed PR with a stated reason, never an addition made while exercising pages
-or drafting their reports.
+acceptance procedure. Retain the labels (#2181), code-text checks (#2182) and
+filed findings (#2177, #2178, #2179). After the pilot, draft revised texts for
+#2164, #2167 and #2161 for the software maintainer to inspect before any posting;
+then run optional API triage and prioritised agent journeys. Any necessary
+shared implementation is its own small proposed PR with a stated reason, never
+an addition made while exercising pages or drafting their reports.
 [decision: software maintainer, 2026-11-21]
+(The #2181 and #2182 deliverables are present on master as checked in section 1.)

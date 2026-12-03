@@ -126,58 +126,7 @@ Error Codes
 On the dry-run path, the integer ``code`` and its ``code_name`` come from the ``ErrorCode`` enumeration in
 ``src/supy/cmd/json_output.py``:
 
-.. list-table:: Error Code Reference
-   :header-rows: 1
-   :widths: 20 40 40
-
-   * - Code
-     - Name
-     - Description
-   * - 1001
-     - VALIDATION_FAILED
-     - General validation failure
-   * - 1002
-     - MISSING_REQUIRED_FIELD
-     - A required field is missing
-   * - 1003
-     - INVALID_VALUE
-     - Value is outside valid range or invalid
-   * - 1004
-     - TYPE_ERROR
-     - Value has wrong type
-   * - 1005
-     - PHYSICS_INCOMPATIBLE
-     - Physics options are incompatible
-   * - 1006
-     - SCIENTIFIC_INVALID
-     - Scientific validation failed
-   * - 2001
-     - FILE_NOT_FOUND
-     - Configuration file not found
-   * - 2002
-     - FILE_READ_ERROR
-     - Error reading file
-   * - 2003
-     - FILE_WRITE_ERROR
-     - Error writing file
-   * - 2004
-     - INVALID_YAML
-     - YAML syntax error
-   * - 3001, 3002, 3003
-     - PHASE_A_FAILED, PHASE_B_FAILED, PHASE_C_FAILED
-     - Legacy phase failures (deprecated with the phase selector)
-   * - 3004
-     - PROCESSING_ERROR
-     - Processing error
-   * - 4001
-     - SCHEMA_VERSION_MISMATCH
-     - The configuration targets a different schema version
-   * - 4002
-     - MIGRATION_FAILED
-     - Schema migration failed
-   * - 4003
-     - SCHEMA_NOT_FOUND
-     - Requested schema version not found
+.. include:: _generated/error_codes_table.rst.inc
 
 Pipeline Results
 ----------------

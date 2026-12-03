@@ -7,7 +7,7 @@ from pydantic import ValidationError
 import pytest
 
 from supy.data_model.output import OUTPUT_REGISTRY, get_output_contract_catalogue
-from supy.data_model.output.variables import OutputVariable
+from supy.data_model.output.variables import OutputLevel, OutputVariable
 from supy.units import parse_unit
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-OUTPUT")]
@@ -40,7 +40,7 @@ def test_registry_cf_metadata(variable):
 
 
 def test_only_water_flux_fields_change_from_previous_contract():
-    """Keep stores, names and layouts unchanged across 1.1.9 -> 2.0.0, append only EHC diagnostics in 2.1.0, and change only the Tsurf/Ts description and level in 2.1.1."""
+    """Keep stores, names and layouts unchanged across 1.1.9 -> 2.0.0, append only EHC diagnostics in 2.1.0, and change only the Tsurf/Ts description and Tsurf level in 3.0.0."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v119 = json.loads(artefacts.joinpath("1.1.9/catalogue.json").read_text(encoding="utf-8"))
     v200 = json.loads(artefacts.joinpath("2.0.0/catalogue.json").read_text(encoding="utf-8"))
@@ -61,15 +61,20 @@ def test_only_water_flux_fields_change_from_previous_contract():
 
     v200_by_key = {(v["group"], v["name"]): v for v in v200["variables"]}
     current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
-    # 2.1.1 deprecates Tsurf (moved to the extended level) and rewrites the
+    # 3.0.0 deprecates Tsurf (moved to OutputLevel.EXTENDED) and rewrites the
     # Ts description; nothing else about either column may change.
-    dict_changed = {("SUEWS", "Tsurf"): {"description", "level"}, ("SUEWS", "Ts"): {"description"}}
+    dict_changed = {
+        ("SUEWS", "Tsurf"): {"description", "level"},
+        ("SUEWS", "Ts"): {"description"},
+    }
     for key, before in v200_by_key.items():
         after = current_by_key[key]
         if key in dict_changed:
             assert {k for k in before if before[k] != after[k]} == dict_changed[key]
         else:
             assert after == before
+    assert v200_by_key["SUEWS", "Tsurf"]["level"] == OutputLevel.DEFAULT
+    assert current_by_key["SUEWS", "Tsurf"]["level"] == OutputLevel.EXTENDED
     added = set(current_by_key) - set(v200_by_key)
     assert added == {
         ("EHC", "dUdt_EHC"),

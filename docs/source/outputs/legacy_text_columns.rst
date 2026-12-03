@@ -144,7 +144,7 @@ The variables included in the main output file are determined according to :opti
 **Surface Temperature Variables:**
 
 - **Ts**: Grid-scale surface temperature (degC). Without EHC it is the aerodynamic surface temperature diagnosed from the sensible heat flux, ``Tair + QH*RA_h/(rho*cp)``; with EHC it is the area-weighted solved surface temperature. It is not a radiometric (satellite-type) surface temperature.
-- **Tsurf**: Deprecated internal surface temperature of the net radiation scheme, to be removed in a future release; use ``Ts`` instead. With the default NARP methods it is an empirical radiometric temperature computed from air temperature and incoming shortwave radiation for the outgoing longwave term, and does not respond to the turbulent or storage heat fluxes.
+- **Tsurf**: Deprecated internal surface temperature of the net radiation scheme, to be removed in a future release; use ``Ts`` instead. With the default NARP methods it is an empirical radiometric temperature computed from air temperature and incoming shortwave radiation for the outgoing longwave term, and does not respond to the turbulent or storage heat fluxes. From output contract ``3.0.0``, ``Tsurf`` is assigned to the extended output level and omitted from legacy ``output_level=2`` text files (it remains in levels ``0`` and ``1`` and in OOP DataFrame output; older historical files listed in the table below wrote it under ``WriteOutOption`` ``0,1,2``).
 - **Ts_[Surface]**: Surface temperatures (°C) for specific surface types (e.g., Ts_Paved, Ts_Bldgs, Ts_Grass) available in both EHC and debug output groups
 
 .. note::

@@ -51,10 +51,12 @@ and layout unchanged. Output contract `2.0.0` converts written water fluxes to
 interval-mean `kg m-2 s-1` rates. Output contract `2.1.0` appends seven EHC
 diagnostics to the end of the EHC group (`dUdt_EHC`, `QBot_EHC`, `QIndoor_EHC`,
 `QF_Bldg`, `QF_Air`, `T_Indoor_EHC`, `T_Deep_EHC`); existing columns are
-unchanged. Output contract `2.1.1` marks `Tsurf` as deprecated, moves it from the
-default to the extended output level, and describes `Ts` as the aerodynamic
-surface temperature (with EHC, the area-weighted solved surface temperature),
-leaving every value, name, unit, group and layout unchanged. A group is covered when that group is
+unchanged. Output contract `3.0.0` marks `Tsurf` as deprecated, moves it from the
+default to the extended output level (so legacy `output_level=2` text files drop
+`Tsurf`, making this a major release), and describes `Ts` as the aerodynamic
+surface temperature (with EHC, the area-weighted solved surface temperature);
+`output_level=0` and `output_level=1` text layouts, OOP DataFrame columns,
+values, names, units, groups and catalogue ordinals are unchanged. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

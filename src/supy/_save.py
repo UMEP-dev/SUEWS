@@ -790,7 +790,9 @@ def _gen_df_year(
         vars_to_keep = [
             v for v in dict_level_var[output_level] if v in df_grid_group.columns
         ]
-        if vars_to_keep:
+        if vars_to_keep or any(
+            v in ser_level_var.index for v in df_grid_group.columns
+        ):
             columns = vars_to_keep
     if idx_asfreq is not None:
         idx_year = pd.DataFrame(index=idx_asfreq).loc[f"{year}"].index

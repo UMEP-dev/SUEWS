@@ -55,6 +55,13 @@ PROFILE_CLASSES: dict[str, type[BaseModel]] = {
     )
 }
 
+_BASE_PROFILE_CLASSES: tuple[type[BaseModel], ...] = (
+    profile.DayProfile,
+    profile.WeeklyProfile,
+    profile.HourlyProfile,
+    profile.TenMinuteProfile,
+)
+
 ABBREVIATIONS: dict[str, str] = {
     "anthropogenic_emissions.heat.": "heat.",
     "anthropogenic_emissions.co2.": "co2.",
@@ -232,7 +239,14 @@ def _collect_profile_fields(
     for name, field in model.model_fields.items():
         path = f"{prefix}{name}"
         for sub in _models_in(field.annotation):
-            if sub.__name__ in PROFILE_CLASSES and PROFILE_CLASSES[sub.__name__] is sub:
+            if issubclass(sub, _BASE_PROFILE_CLASSES):
+                if (
+                    sub.__name__ not in PROFILE_CLASSES
+                    or PROFILE_CLASSES[sub.__name__] is not sub
+                ):
+                    raise ValueError(
+                        f"{path}: unregistered profile subclass {sub.__name__}"
+                    )
                 default_value = field.get_default(call_default_factory=True)
                 if path in collected:
                     raise ValueError(f"Duplicate profile field path: {path}")
@@ -259,7 +273,7 @@ def _format_number(value: float) -> str:
         return "1/144"
     if fval.is_integer():
         return str(int(fval))
-    return f"{fval:g}"
+    return f"{fval:.12g}"
 
 
 def _all_close(values: list[float]) -> bool:
@@ -410,7 +424,7 @@ def render_temporal_profiles_table() -> str:
             )
         default_from_field = _format_default(field_default, path)
         default_from_site = _format_default(live_value, path)
-        if default_from_field != default_from_site:
+        if field_default != live_value or default_from_field != default_from_site:
             raise ValueError(
                 f"{path}: field default ({default_from_field!r}) differs from "
                 f"SiteProperties() default ({default_from_site!r})"

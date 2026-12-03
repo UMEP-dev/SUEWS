@@ -44,6 +44,13 @@ PROFILE_CLASSES = {
     )
 }
 
+_BASE_PROFILE_CLASSES = (
+    profile.DayProfile,
+    profile.WeeklyProfile,
+    profile.HourlyProfile,
+    profile.TenMinuteProfile,
+)
+
 ABBREVIATIONS = {
     "heat.": "anthropogenic_emissions.heat.",
     "co2.": "anthropogenic_emissions.co2.",
@@ -101,7 +108,7 @@ def _profile_fields(
     for name, field in model.model_fields.items():
         path = f"{prefix}{name}"
         for sub in _models_in(field.annotation):
-            if sub.__name__ in PROFILE_CLASSES and PROFILE_CLASSES[sub.__name__] is sub:
+            if issubclass(sub, _BASE_PROFILE_CLASSES):
                 result.add((path, sub.__name__))
             else:
                 result |= _profile_fields(sub, f"{path}.", next_seen)
@@ -151,22 +158,25 @@ def _resolve_site_attr(site: SiteProperties, path: str) -> object:
     return obj
 
 
+def _parse_day_type_values(default_text: str) -> tuple[float, float]:
+    if " / " in default_text:
+        wd_str, hol_str = (part.strip() for part in default_text.split(" / ", 1))
+        return float(Fraction(wd_str)), float(Fraction(hol_str))
+    value = float(Fraction(default_text))
+    return value, value
+
+
 def _assert_live_default_matches(
     live_prof: object, default_text: str, path: str
 ) -> None:
     if isinstance(live_prof, profile.DayProfile):
-        if "/" in default_text:
-            wd_str, hol_str = (part.strip() for part in default_text.split("/", 1))
-            assert live_prof.working_day == pytest.approx(float(Fraction(wd_str))), path
-            assert live_prof.holiday == pytest.approx(float(Fraction(hol_str))), path
-        else:
-            expected = float(Fraction(default_text))
-            assert live_prof.working_day == pytest.approx(expected), path
-            assert live_prof.holiday == pytest.approx(expected), path
+        expected_wd, expected_hol = _parse_day_type_values(default_text)
+        assert live_prof.working_day == pytest.approx(expected_wd), path
+        assert live_prof.holiday == pytest.approx(expected_hol), path
         return
 
-    expected = float(Fraction(default_text))
     if isinstance(live_prof, profile.WeeklyProfile):
+        expected = float(Fraction(default_text))
         for day in (
             "monday",
             "tuesday",
@@ -187,7 +197,10 @@ def _assert_live_default_matches(
             profile.TenMinuteProfile,
         ),
     ):
-        for day_type in ("working_day", "holiday"):
+        expected_by_day = dict(
+            zip(("working_day", "holiday"), _parse_day_type_values(default_text))
+        )
+        for day_type, expected in expected_by_day.items():
             day_map = getattr(live_prof, day_type)
             assert isinstance(day_map, dict) and day_map, (path, day_type)
             for slot_val in day_map.values():
@@ -267,3 +280,36 @@ def test_temporal_profiles_table_matches_data_model() -> None:
         live_prof = _resolve_site_attr(default_site, path)
         assert type(live_prof).__name__ == cls_name
         _assert_live_default_matches(live_prof, default_text, path)
+
+
+def test_collector_rejects_unregistered_profile_subclass() -> None:
+    generator = _load_generator()
+
+    class CustomHourlyProfile(profile.HourlyProfile):
+        pass
+
+    class DummyContainer(BaseModel):
+        custom: CustomHourlyProfile
+
+    with pytest.raises(ValueError, match="unregistered profile subclass"):
+        generator._collect_profile_fields(DummyContainer)
+
+
+def test_default_formatting_and_verification_round_trip_edge_cases() -> None:
+    generator = _load_generator()
+
+    uniform_day = profile.DayProfile(working_day=1.0 / 24.0, holiday=1.0 / 24.0)
+    assert generator._format_default(uniform_day, "day") == "1/24"
+    _assert_live_default_matches(uniform_day, "1/24", "day")
+
+    split_hourly = profile.HourlyProfile(
+        working_day={str(h): 1.0 for h in range(1, 25)},
+        holiday={str(h): 2.0 for h in range(1, 25)},
+    )
+    assert generator._format_default(split_hourly, "hourly") == "1 / 2"
+    _assert_live_default_matches(split_hourly, "1 / 2", "hourly")
+
+    high_precision_day = profile.DayProfile(working_day=1.234567, holiday=1.234567)
+    formatted = generator._format_default(high_precision_day, "precision")
+    assert formatted == "1.234567"
+    _assert_live_default_matches(high_precision_day, formatted, "precision")

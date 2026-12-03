@@ -2013,6 +2013,7 @@ CONTAINS
       dataOutLineSPARTACUS) ! output
       USE module_phys_narp, ONLY: RadMethod, NARP
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
+      USE module_phys_stebbs, ONLY: stebbs_facet_optics
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
                                SUEWS_FORCING, SUEWS_SITE, &
@@ -2062,6 +2063,12 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof_local, tsfc_wall_local
       REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_surf_storage
 
+      ! Roof and facade optical properties passed to SPARTACUS: the vertical-layer
+      ! values, or the STEBBS envelope values when STEBBS is the facet model (gh#1101, gh#1102).
+      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: alb_roof_use, emis_roof_use, alb_wall_use, emis_wall_use
+      REAL(KIND(1D0)) :: alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs
+      LOGICAL :: stebbs_facets
+
       ASSOCIATE ( &
          solarState => modState%solarState, &
          atmState => modState%atmState, &
@@ -2108,6 +2115,24 @@ CONTAINS
             tsfc_roof_local = heatState%tsfc_roof
             tsfc_wall_local = heatState%tsfc_wall
          END IF
+         ! STEBBS is the facet model when it supplies the roof and wall surface
+         ! temperatures above; SPARTACUS then takes the envelope optics from the
+         ! same building so both schemes see one albedo and one emissivity.
+         stebbs_facets = config%StorageHeatMethod == SHM_STEBBS &
+                         .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED)
+         alb_roof_use = siteInfo%spartacus_layer%alb_roof
+         emis_roof_use = siteInfo%spartacus_layer%emis_roof
+         alb_wall_use = siteInfo%spartacus_layer%alb_wall
+         emis_wall_use = siteInfo%spartacus_layer%emis_wall
+         IF (stebbs_facets) THEN
+            CALL stebbs_facet_optics(siteInfo%building_archtype, &
+                                     alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs)
+            alb_roof_use = alb_roof_stebbs
+            emis_roof_use = emis_roof_stebbs
+            alb_wall_use = alb_wall_stebbs
+            emis_wall_use = emis_wall_stebbs
+         END IF
+
          tsfc_surf_storage = heatState%tsfc_surf
          IF (config%StorageHeatMethod == SHM_DYOHM .OR. config%StorageHeatMethod == SHM_STEBBS) THEN
             tsfc_surf_storage = heatState%tsfc_surf_dyohm
@@ -2180,10 +2205,10 @@ CONTAINS
                veg_frac => spartacusLayerPrm%veg_frac, &
                building_scale => spartacusLayerPrm%building_scale, &
                veg_scale => spartacusLayerPrm%veg_scale, &
-               alb_roof => spartacusLayerPrm%alb_roof, &
-               emis_roof => spartacusLayerPrm%emis_roof, &
-               alb_wall => spartacusLayerPrm%alb_wall, &
-               emis_wall => spartacusLayerPrm%emis_wall, &
+               alb_roof => alb_roof_use, &
+               emis_roof => emis_roof_use, &
+               alb_wall => alb_wall_use, &
+               emis_wall => emis_wall_use, &
                roof_albedo_dir_mult_fact => spartacusLayerPrm%roof_albedo_dir_mult_fact, &
                wall_specular_frac => spartacusLayerPrm%wall_specular_frac, &
                n_vegetation_region_urban => spartacusPrm%n_vegetation_region_urban, &

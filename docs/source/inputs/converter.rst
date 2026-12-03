@@ -22,22 +22,19 @@ The output is a YAML file in the current schema; there is no option to choose a 
 Command-Line Usage
 ------------------
 
-.. code-block:: bash
-
-   suews convert [-f FROM_VERSION] [-d DEBUG_DIR] [--no-profile-validation] [--format text|json] -i INPUT_FILE -o OUTPUT.yml
-
-The complete option list, including the coordinated soil-moisture options, is generated from the command definition in :ref:`api_command_line`; ``suews convert --help`` prints the same list.
+Run ``suews convert -i INPUT_FILE -o OUTPUT.yml`` to convert a legacy table set,
+``df_state`` snapshot, or older YAML file to the current YAML schema.
 
 Parameters
 ----------
 
-- ``-i, --input`` (required): Input file. Pass ``RunControl.nml`` for a legacy table set, a ``*.csv``, ``*.pkl`` or ``*.pickle`` file for a df_state snapshot, or a ``*.yml``/``*.yaml`` file for an older YAML configuration.
-- ``-o, --output`` (required): Output YAML file path. A path not ending in ``.yml`` or ``.yaml`` triggers a warning.
-- ``-f, --from``: Source version. For ``.nml`` inputs, a table release (e.g. ``2020a``, ``2024a``); an unsupported release is rejected with the list of supported ones. For YAML inputs, a SuPy release tag (e.g. ``2026.1.28``) or a schema version. Auto-detected when omitted. Ignored, with a note, for df_state inputs.
-- ``-d, --debug-dir``: Directory in which to keep intermediate table-conversion files (legacy table inputs only; it has no effect on df_state inputs or YAML upgrades).
-- ``--no-profile-validation``: Disable automatic profile validation and creation of missing profiles (legacy table inputs only).
-- ``--format text|json``: Output format for the command's own report. ``json`` emits the standard SUEWS JSON envelope on stdout.
-- ``--forcing`` and its companion options: convert an older YAML that uses observed soil moisture together with its legacy ``xsmd`` forcing file; see :ref:`units_migration_observed_soil`.
+The complete synopsis, options, and defaults (including ``-i``/``--input``,
+``-o``/``--output``, ``-f``/``--from``, ``-d``/``--debug-dir``,
+``--no-profile-validation``, ``--format``, and the ``--forcing`` options for
+observed soil moisture) are generated from the command definition in
+:ref:`api_command_line`; ``suews convert --help`` prints the same reference,
+and :ref:`units_migration_observed_soil` covers the coordinated soil-moisture
+conversion options.
 
 Examples
 --------

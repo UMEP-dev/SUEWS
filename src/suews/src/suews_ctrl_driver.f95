@@ -44,7 +44,8 @@ MODULE module_ctrl_driver
    USE module_phys_dailystate, ONLY: update_DailyStateLine, SUEWS_cal_DailyState
    USE module_phys_waterdist, ONLY: &
       drainage, cal_water_storage, cal_water_storage_surf, &
-      cal_water_storage_building, &
+      cal_water_storage_building, use_building_facet_hydrology, &
+      cal_building_facet_soilstore_cap, reconcile_building_facet_ledger, &
       SUEWS_cal_SoilState, &
       SUEWS_update_SoilMoist, &
       ReDistributeWater, SUEWS_cal_HorizontalSoilWater, &
@@ -321,6 +322,18 @@ CONTAINS
                   RETURN
                END IF
             END IF
+
+            ! Under EHC + SPARTACUS facets the roof and wall stores are the building
+            ! water (gh#2196): align the building ledger entries with them before the
+            ! timestep-start snapshot and before any process reads them, so the first
+            ! step measures its storage change from the facet stores. A no-op once the
+            ! facet balance has written the aggregate, and outside this regime.
+            CALL reconcile_building_facet_ledger( &
+               config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, siteInfo%nlayer, &
+               siteInfo%sfr_surf, siteInfo%sfr_roof, siteInfo%sfr_wall, &
+               modState%hydroState%state_roof, modState%hydroState%soil_store_roof, &
+               modState%hydroState%state_wall, modState%hydroState%soil_store_wall, &
+               modState%hydroState%state_surf, modState%hydroState%soil_store_surf)
 
             ! save initial values of model states
             modState_tstepstart = modState
@@ -3253,6 +3266,16 @@ CONTAINS
 
             drain_surf(WaterSurf) = 0 ! Set drainage from water body to zero
 
+            ! Under EHC + SPARTACUS facets the roof and wall stores hold the building
+            ! water and do not drain to other surfaces (gh#2196): the single-store
+            ! building drainage would move water those stores never released.
+            IF (use_building_facet_hydrology( &
+                config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, sfr_surf(BldgSurf))) THEN
+               drain_surf(BldgSurf) = 0.0D0
+               IF (NonWaterFraction /= 0) &
+                  drain_per_tstep = DOT_PRODUCT(drain_surf(1:nsurf - 1), sfr_surf(1:nsurf - 1))/NonWaterFraction
+            END IF
+
             ! Distribute water within grid, according to WithinGridWaterDist matrix (Cols 1-7)
             IF (Diagnose == 1) WRITE (*, *) 'Calling ReDistributeWater...'
             ! CALL ReDistributeWater
@@ -3755,14 +3778,17 @@ CONTAINS
 
       REAL(KIND(1D0)) :: pin !Rain per time interval
       REAL(KIND(1D0)) :: tlv !Latent heat of vapourisation per timestep [J kg-1 s-1]
-      REAL(KIND(1D0)) :: state_building !aggregated surface water of building facets [mm]
-      REAL(KIND(1D0)) :: soilstore_building !aggregated soilstore of building facets[mm]
-      REAL(KIND(1D0)) :: capStore_builing ! aggregated storage capacity of building facets[mm]
-      REAL(KIND(1D0)) :: runoff_building !aggregated Runoff of building facets [mm]
-      REAL(KIND(1D0)) :: qe_building !aggregated qe of building facets[W m-2]
-      REAL(KIND(1D0)) :: ev_building !aggregated evaporation of building facets [mm]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: drain
+      ! building facet aggregates, per unit building plan area
+      REAL(KIND(1D0)) :: state_building !surface water of building facets [mm]
+      REAL(KIND(1D0)) :: soilstore_building !soil store of building facets [mm]
+      REAL(KIND(1D0)) :: SoilStoreCap_building !soil store capacity of building facets [mm]
+      REAL(KIND(1D0)) :: runoff_building !runoff leaving building facets [mm]
+      REAL(KIND(1D0)) :: ev_building !evaporation of building facets [mm]
       REAL(KIND(1D0)), DIMENSION(7) :: capStore_surf ! current storage capacity [mm]
+      ! soil store capacities seen by the grid soil-moisture ledger and by the
+      ! horizontal soil-water exchange [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap_ledger
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap_lateral
       LOGICAL :: use_building_facets_for_ehc
 
       ! CALL hydroState_next%allocHydro(nlayer)
@@ -3773,14 +3799,13 @@ CONTAINS
 
       ! load dim constants
       nlayer = siteInfo%nlayer
-      use_building_facets_for_ehc = config%StorageHeatMethod == SHM_EHC &
-                                    .AND. config%NetRadiationMethod > 1000 &
-                                    .AND. siteInfo%sfr_surf(BldgSurf) > 0.0D0
+      use_building_facets_for_ehc = use_building_facet_hydrology( &
+                                    config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, &
+                                    siteInfo%sfr_surf(BldgSurf))
       state_building = 0.0D0
       soilstore_building = 0.0D0
-      capStore_builing = 0.0D0
+      SoilStoreCap_building = 0.0D0
       runoff_building = 0.0D0
-      qe_building = 0.0D0
       ev_building = 0.0D0
 
       ALLOCATE (rss_roof(nlayer))
@@ -3950,7 +3975,7 @@ CONTAINS
                   rss_surf, ev0_surf, qe0_surf) !output
 
                ! MP: Use EHC
-               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
+               IF (use_building_facets_for_ehc) THEN
                      ! --- roofs ---
                      ! net available energy for evaporation
                      qn_e_roof = qn_roof - qs_roof ! qn1 changed to qn1_snowfree, lj in May 2013
@@ -3971,55 +3996,66 @@ CONTAINS
 
                   ! == calculate water balance ==
                   ! --- building facets: roofs and walls ---
+                  ! The roof and wall stores carry the whole building water balance:
+                  ! rain, water use and drainage from other surfaces on to buildings
+                  ! enter them, and their aggregates replace the single-store building
+                  ! balance in the seven-surface ledger (gh#2196).
                   CALL cal_water_storage_building( &
-                     pin, nsh_real, nlayer, &
-                     sfr_roof, StateLimit_roof, SoilStoreCap_roof, WetThresh_roof, & ! input:
+                     pin, nsh_real, nlayer, sfr_surf(BldgSurf), & ! input:
+                     WU_surf(BldgSurf) + AddWater_surf(BldgSurf), & ! input:
+                     sfr_roof, StateLimit_roof, SoilStoreCap_roof, & ! input:
                      ev_roof, state_roof_in, soilstore_roof_in, & ! input:
-                     sfr_wall, StateLimit_wall, SoilStoreCap_wall, WetThresh_wall, & ! input:
+                     sfr_wall, StateLimit_wall, SoilStoreCap_wall, & ! input:
                      ev_wall, state_wall_in, soilstore_wall_in, & ! input:
-                     !                      ev_roof,
                      state_roof, soilstore_roof, runoff_roof, & ! general output:
-                     !                      ev_wall,
                      state_wall, soilstore_wall, runoff_wall, & ! general output:
-                     state_building, soilstore_building, runoff_building, capStore_builing)
+                     state_building, soilstore_building, runoff_building, ev_building, & ! aggregates:
+                     SoilStoreCap_building)
 
                   ! update QE based on the water balance
                   qe_roof = tlv*ev_roof
                   qe_wall = tlv*ev_wall
 
-                  IF (sfr_surf(BldgSurf) < 1.0E-8) THEN
-                     qe_building = 0.0D0
-                     ev_building = 0.0D0
-                  ELSE
-                     qe_building = (DOT_PRODUCT(qe_roof, sfr_roof) + DOT_PRODUCT(qe_wall, sfr_wall))/sfr_surf(BldgSurf)
-                     ev_building = (DOT_PRODUCT(ev_roof, sfr_roof) + DOT_PRODUCT(ev_wall, sfr_wall))/sfr_surf(BldgSurf)
-                  END IF
+                  ! --- general suews surfaces, with the building taken from its facets ---
+                  CALL cal_water_storage_surf( &
+                     pin, nsh_real, SnowFrac_in, &
+                     PipeCapacity, RunoffToWater, & ! input:
+                     addImpervious, addVeg, addWaterBody, FlowChange, &
+                     SoilStoreCap_surf, StateLimit_surf, &
+                     sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
+                     ev0_surf, state_surf_in, soilstore_surf_in, &
+                     runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
+                     ev_surf, state_surf, soilstore_surf, & ! output:
+                     runoff_surf, &
+                     ev_bldg_facet=ev_building, state_bldg_facet=state_building, &
+                     soilstore_bldg_facet=soilstore_building, runoff_bldg_facet=runoff_building)
+                  IF (supy_error_flag()) RETURN
+               ELSE
+                  ! --- general suews surfaces ---
+                  CALL cal_water_storage_surf( &
+                     pin, nsh_real, SnowFrac_in, &
+                     PipeCapacity, RunoffToWater, & ! input:
+                     addImpervious, addVeg, addWaterBody, FlowChange, &
+                     SoilStoreCap_surf, StateLimit_surf, &
+                     sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
+                     ev0_surf, state_surf_in, soilstore_surf_in, &
+                     runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
+                     ev_surf, state_surf, soilstore_surf, & ! output:
+                     runoff_surf)
+                  IF (supy_error_flag()) RETURN
                END IF
-               ! --- general suews surfaces ---
-               CALL cal_water_storage_surf( &
-                  pin, nsh_real, SnowFrac_in, &
-                  PipeCapacity, RunoffToWater, & ! input:
-                  addImpervious, addVeg, addWaterBody, FlowChange, &
-                  SoilStoreCap_surf, StateLimit_surf, &
-                  sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
-                  ev0_surf, state_surf_in, soilstore_surf_in, &
-                  runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
-                  ev_surf, state_surf, soilstore_surf, & ! output:
-                  runoff_surf)
 
                ! update QE based on the water balance
                qe_surf = tlv*ev_surf
 
-               ! --- update building related ---
-               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
-                  ! update building specific values
-                  qe_surf(BldgSurf) = qe_building
-                  ev_surf(BldgSurf) = ev_building
-                  state_surf(BldgSurf) = state_building
-                  IF (capStore_builing > 0.0D0) THEN
-                     soilstore_surf(BldgSurf) = soilstore_building/capStore_builing*capStore_surf(BldgSurf)
-                  END IF
-                  runoff_surf(BldgSurf) = runoff_building
+               ! soil store capacities for the soil-moisture ledger and the lateral exchange
+               SoilStoreCap_ledger = SoilStoreCap_surf
+               SoilStoreCap_lateral = SoilStoreCap_surf
+               IF (use_building_facets_for_ehc) THEN
+                  ! the building soil store is the facet stores: their capacity, and no
+                  ! lateral exchange with ground soil (a zero capacity excludes a surface)
+                  SoilStoreCap_ledger(BldgSurf) = SoilStoreCap_building
+                  SoilStoreCap_lateral(BldgSurf) = 0.0D0
                END IF
 
                ! aggregate all surface water fluxes/amounts
@@ -4050,17 +4086,16 @@ CONTAINS
 
                ! state_id_out = state_id_out
                ! soilstore_id_out = soilstore_id
-               IF (storageheatmethod == SHM_EHC) THEN
+               IF (use_building_facets_for_ehc) THEN
                   IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE soilstore_building = ', soilstore_building
-                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_builing = ', capStore_builing
-                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_surf(BldgSurf) = ', capStore_surf(BldgSurf)
+                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE SoilStoreCap_building = ', SoilStoreCap_building
                END IF
                IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE soilstore_id = ', soilstore_surf
 
                !=== Horizontal movement between soil stores ===
                CALL SUEWS_cal_HorizontalSoilWater( &
                   sfr_surf, & ! input: ! surface fractions
-                  SoilStoreCap_surf, & !Capacity of soil store for each surface [mm]
+                  SoilStoreCap_lateral, & !Capacity of soil store for each surface [mm]
                   SoilDepth_surf, & !Depth of sub-surface soil store for each surface [mm]
                   SatHydraulicConduct_surf, & !Saturated hydraulic conductivity for each soil subsurface [mm s-1]
                   SurfaceArea, & !Surface area of the study area [m2]
@@ -4074,7 +4109,7 @@ CONTAINS
                !========== Calculate soil moisture of a whole grid ============
                CALL SUEWS_cal_SoilState( &
                   SMDMethod, xsmd, NonWaterFraction, SoilMoistCap, & !input
-                  SoilStoreCap_surf, surf_chang_per_tstep, &
+                  SoilStoreCap_ledger, surf_chang_per_tstep, &
                   soilstore_surf, soilstore_surf_in, sfr_surf, &
                   smd, smd_surf, tot_chang_per_tstep, SoilState, & !output
                   modState)

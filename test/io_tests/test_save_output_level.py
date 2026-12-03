@@ -150,3 +150,70 @@ def test_save_df_output_preserves_custom_unknown_suews_columns(tmp_path: Path) -
     ]
     np.testing.assert_allclose(df_saved["CustomA"].to_numpy(), [1.25, 2.5, 3.75])
     np.testing.assert_allclose(df_saved["CustomB"].to_numpy(), [4.0, 5.0, 6.0])
+
+
+@pytest.mark.parametrize("excluded_var", ["Tsurf", "SWE"])
+def test_save_df_output_mixed_excluded_and_custom_suews_columns(
+    tmp_path: Path,
+    excluded_var: str,
+) -> None:
+    """At level 2, disallowed known SUEWS columns are dropped while custom columns stay."""
+    df_output = _make_suews_frame({
+        excluded_var: [14.25, 15.5, 16.75],
+        "CustomA": [1.25, 2.5, 3.75],
+    })
+
+    list_paths = save_df_output(
+        df_output,
+        freq_s=3600,
+        site="Kc",
+        path_dir_save=tmp_path,
+        output_level=2,
+        output_groups=["SUEWS"],
+    )
+
+    assert [p.name for p in list_paths] == ["Kc1_2012_SUEWS_60.txt"]
+    df_saved = pd.read_csv(list_paths[0], sep=r"\s+")
+    assert list(df_saved.columns) == [
+        "Year",
+        "DOY",
+        "Hour",
+        "Min",
+        "Dectime",
+        "CustomA",
+    ]
+    np.testing.assert_allclose(df_saved["CustomA"].to_numpy(), [1.25, 2.5, 3.75])
+
+
+def test_save_df_output_mixed_allowed_excluded_and_custom_suews_columns(
+    tmp_path: Path,
+) -> None:
+    """At level 2, allowed known columns and custom columns are both kept."""
+    df_output = _make_suews_frame({
+        "Tsurf": [11.25, 12.5, 13.75],
+        "Ts": [21.5, 24.0, 26.25],
+        "CustomA": [1.25, 2.5, 3.75],
+    })
+
+    list_paths = save_df_output(
+        df_output,
+        freq_s=3600,
+        site="Kc",
+        path_dir_save=tmp_path,
+        output_level=2,
+        output_groups=["SUEWS"],
+    )
+
+    assert [p.name for p in list_paths] == ["Kc1_2012_SUEWS_60.txt"]
+    df_saved = pd.read_csv(list_paths[0], sep=r"\s+")
+    assert list(df_saved.columns) == [
+        "Year",
+        "DOY",
+        "Hour",
+        "Min",
+        "Dectime",
+        "Ts",
+        "CustomA",
+    ]
+    np.testing.assert_allclose(df_saved["Ts"].to_numpy(), [21.5, 24.0, 26.25])
+    np.testing.assert_allclose(df_saved["CustomA"].to_numpy(), [1.25, 2.5, 3.75])

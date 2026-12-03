@@ -67,12 +67,17 @@ undeclared or ad-hoc files during execution; if an assumed input cannot be
 obtained from the repository or a documented prerequisite without inventing data,
 block the dependent steps instead. [procedure: Principle 1]
 
-Hand CLI help and docstrings to the #2168 code-text checker (#2182), using its
-own documented interface at an identified revision. Its planned path is
-`scripts/lint/check_code_text.py` (not yet present at this skill revision). Until
-it is on master, report the code-text part as `not run`. Verify availability
-before invocation and record a blocker if unavailable at the selected revision.
-Preserve its unsupported/needs-reading statuses. Commands in a hand-written page
+Hand CLI help and docstrings to the #2168 code-text checker (#2182) at
+`scripts/lint/check_code_text.py`, following `scripts/lint/code_text_checks.md`
+(`python scripts/lint/check_code_text.py --revision <REV> --output <report.json>`
+in a fresh environment containing the matching installed `supy` and `numpydoc`).
+[fact: test -f scripts/lint/check_code_text.py && git grep -n "parser.add_argument" scripts/lint/check_code_text.py]
+Verify availability at the selected revision before invocation
+(`git cat-file -e REV:scripts/lint/check_code_text.py`); if exercising an earlier
+revision where the script is absent, report the code-text part as `not run` with
+the reason. Preserve its `unsupported` and `needs-reading` statuses alongside
+`mismatch` and `format` findings (note that findings exit 0; inspect the JSON
+output rather than treating exit 0 as passing). Commands in a hand-written page
 still belong to that page's journey.
 [procedure: Principle 1]
 
@@ -82,7 +87,7 @@ no spend beyond it. [procedure: Principle 1]
 
 ## 2. Reuse or compile
 
-Compile-instruction version: `v13.5`. Change it whenever the compilation rules
+Compile-instruction version: `v14.0`. Change it whenever the compilation rules
 in this skill or its references change. [procedure: Principle 1]
 
 The cache key is the tuple
@@ -127,12 +132,25 @@ Apply all of these compilation rules: [procedure: Principle 1]
   pass.
 - Inventory examples, explanations, conditions and exclusions. Displayed YAML
   is not automatically a file-writing instruction. Keep unsatisfied prerequisites
-  visible; block dependent steps instead of silently filling them.
+  visible; block dependent steps instead of silently filling them. Distinguish
+  missing external reader-supplied prerequisites (declared absent by the
+  coordinator) from a page-caused block, where a step requires an input that an
+  earlier step on the same page promised to create or omitted creating without
+  declaring an external prerequisite; keep the block visible for diagnosis as a
+  page finding rather than only parking it as unrun scope.
+- When a page defines helper functions or snippets that the page never calls,
+  compile their definitions faithfully without inventing synthetic calls; flag
+  them for read-only static verification of referenced software identifiers
+  (such as output group, variable and column names against
+  `supy.data_model.output.OUTPUT_REGISTRY`, and CLI/API option names) outside
+  the run.
 - Turn every promise into a mechanical assertion quoting the exact sentence
   (or code comment) making it, with the same source coordinates. Distinguish
   completion, file creation, content and scientific acceptability. Mark implicit
   expectations as inferred; record promises without an adequate oracle untested.
-  A file-existence check cannot establish that its contents are correct.
+  A file-existence check cannot establish that its contents are correct. Expect
+  clean execution without unexpected deprecation or fallback warnings unless the
+  page explicitly documents a warning or failure.
 - Compile every documented alternative as its own journey, with common
   prerequisites repeated in its fresh environment. List branches run and unrun,
   including combinations not covered and why the budget prevented them.
@@ -247,11 +265,26 @@ the page's revision. [procedure: Principle 1]
 Run the frozen script mechanically using the persistent Python process, fresh
 shells and per-step inventories defined in record-format.md (Execution mechanics).
 For every step retain its command, exit code,
-stdout/stderr, and files created or changed, plus assertion outcomes. Preserve
-non-zero exits, timeouts, the first failed assertion and all unrun dependent
-steps. Record deleted files too so later consumers can be explained. Retain the
-script with the full record, not just a summary. Use the reference schema; this
-is a record convention, not a new repository implementation. [procedure: Principle 1]
+stdout/stderr, and files created or changed, plus assertion outcomes. Inspect
+captured stderr across CLI and Python steps for emitted warnings (such as
+`DeprecationWarning`, `UserWarning`, or silent fallback warnings even when exit
+code is 0), and never treat exit 0 with an unexpected warning as silent success.
+Preserve non-zero exits, timeouts, the first failed assertion and all unrun
+dependent steps. Record deleted files too so later consumers can be explained.
+Retain the script with the full record, not just a summary. Use the reference
+schema; this is a record convention, not a new repository implementation.
+[procedure: Principle 1]
+
+Raw run records, snapshots, logs and compiled scripts remain uncommitted in git.
+Where durable, shareable evidence is attached to a tracking issue (such as
+`#2188`), full sanitised run records, dual-compile comparisons and diagnostician
+reports may be uploaded as GitHub Issue Artifacts via `gh issue artifact create`
+(subject to outward-action authorisation and `.claude/rules/autonomous-workflow.md`):
+artifact names must start and end with an alphanumeric character and contain
+only letters, numbers, spaces, periods, hyphens and underscores, and a mandatory
+privacy scan before upload must confirm zero private hostnames, absolute local
+paths, internal tracker IDs or private channel names. Keep any unedited raw
+archive separately offline without overwriting it. [procedure: Principle 1, 2]
 
 ## 5. Diagnose outside the run
 
@@ -259,13 +292,29 @@ Attribute each failure with evidence to one of three causes:
 [decision: software maintainer, 2026-11-21]
 
 - **Page**: an instruction or promise does not match what the software does,
-  such as a missing step or wrong file name. Draft a documentation finding.
+  such as a missing step or wrong file name. A step blocked at compile time or
+  execution time because an earlier step on the same page failed to create, or
+  never created, its promised or referenced local input (a **page-caused block**,
+  distinct from an external reader-supplied prerequisite declared missing by the
+  coordinator) MUST be recorded as a **page finding** (`observed`/`inferred`
+  cause attribution per section 6), rather than silently parked solely as unrun
+  scope; still list the downstream unexecuted steps in `unrun` and
+  `untested_scope`. Draft a documentation finding.
 - **Software**: the page describes intended behaviour and software breaks it.
   Cite evidence of that intent, not merely the failed assertion. Draft a code finding.
 - **Compile**: the agent misread the page. Recompile with failure feedback at
   most twice per compiler per page (each compiler's initial compile plus two
   corrective recompiles), retaining every failed attempt. If still unsettled,
   report the page as unclear. [procedure: Principle 1]
+
+During post-run diagnosis, inspect captured step `stderr` across all executed CLI
+and Python runs (including exit-0 steps) for emitted deprecation, user or
+fallback warnings triggered by verbatim page code, and statically verify
+variable, column, group and option names referenced inside defined-but-uncalled
+page code or functions against the installed software's live registries (such as
+`supy.data_model.output.OUTPUT_REGISTRY`) without inventing synthetic calls.
+Record emitted unexpected warnings and static identifier mismatches as findings
+with their exact source lines and check evidence. [procedure: Principle 1]
 
 Record the failed observation, competing causes, attribution evidence and next
 discriminating step. Keep infrastructure/setup blockers separate; do not force
@@ -289,6 +338,10 @@ For scientific thresholds or unresolved intended behaviour, use the owner and
 fallback routes in `MAINTAINERS.md`. Record the question, evidence and decision
 needed; never invent a tolerance or weaken a promise. A missing tolerance is a
 pending decision, not automatically a documentation defect. [procedure: Principle 2]
+For water-balance closure checks (such as on the Getting Started sample
+simulation), the adopted tolerance is `1e-4` mm per timestep, matching
+`test/physics/test_core_physics.py::test_water_balance_consistency`.
+[decision: software maintainer, 2026-12-01]
 
 ## 6. Draft findings and hand off
 
@@ -303,20 +356,37 @@ result, reruns them and supplies its own output. Link both records and identify
 the reproducer. A repeated claim or compile agreement is not confirmation.
 [procedure: Principle 1]
 
+Every finding drafted as a proposed GitHub issue for maintainer approval MUST
+follow `.claude/rules/issue-description.md`: use
+`.github/ISSUE_TEMPLATE/docs-issue-report.md` for documentation bugs (`page`
+cause) or `.github/ISSUE_TEMPLATE/bug_report.md` for software bugs (`software`
+cause), check for near-duplicates first, format GitHub Markdown as one line per
+paragraph, keep text public-safe, assign tiered labels per `.claude/rules/labels.md`,
+and NEVER use PR-style headings (`## Why`, `## What to change`, `## What changed`,
+`## How to review`, `## Verification`, or a bare `Refs #N` lead line). Place the
+provenance and evidence fields above inside the template's context, reproduction
+or log sections (`**Additional context**`, `**To reproduce**`, or
+`**Screenshots or logs**`). [procedure: Principle 1, 2]
+
 Use the exact handoff format in record-format.md for the selected mode. Counts
 must not conceal unrun targets. Scrub private paths, hosts and identifiers from
-the shareable report; retain raw evidence without overwriting it. Decision
-records name the recorded owner role and date, never an invented decision.
-[procedure: Principle 1]
+the shareable report; retain raw evidence without overwriting it. Where full
+sanitised run records, dual-compile comparisons or diagnostician reports are
+stored on a tracking issue as GitHub Issue Artifacts (via `gh issue artifact
+create` after the mandatory privacy scan), cite those durable artifact pointers
+in the report or baseline `evidence` array rather than scratch paths or raw logs.
+Decision records name the recorded owner role and date, never an invented
+decision. [procedure: Principle 1]
 
 ## 7. Pilot and follow-up boundary
 
 Use [pilot.md](references/pilot.md) (coordinator-only; never read by compilers,
 diagnosticians or comparators) for the transition guide and Getting Started
-acceptance procedure. Retain the labels (#2181), code-text checks (#2182) and
-filed findings (#2177, #2178, #2179). After the pilot, draft revised texts for
-#2164, #2167 and #2161 for the software maintainer to inspect before any posting;
-then run optional API triage and prioritised agent journeys. Any necessary
-shared implementation is its own small proposed PR with a stated reason, never
-an addition made while exercising pages or drafting their reports.
+acceptance procedure. Retain the labels (#2181, merged on master), code-text
+checks (#2182, merged on master) and filed findings (#2177, #2178, #2179). After
+the pilot, draft revised texts for #2164, #2167 and #2161 for the software
+maintainer to inspect before any posting; then run optional API triage and
+prioritised agent journeys. Any necessary shared implementation is its own small
+proposed PR with a stated reason, never an addition made while exercising pages
+or drafting their reports.
 [decision: software maintainer, 2026-11-21]

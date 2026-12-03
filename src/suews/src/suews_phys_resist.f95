@@ -2,7 +2,7 @@
 MODULE module_phys_resist
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
-   USE module_ctrl_const_physconst, ONLY: eps_fp
+   USE module_ctrl_const_physconst, ONLY: eps_fp, porosity_evetr, fai_coef_tree_crown
    IMPLICIT NONE
 
    ! Numerical guard only [m s-1]: rb divides by UStar. Not a physical limit.
@@ -540,7 +540,6 @@ CONTAINS
       INTEGER, PARAMETER :: GrassSurf = 5 !New surface classes: Grass = 5th/7 surfaces
       INTEGER, PARAMETER :: BSoilSurf = 6 !New surface classes: Bare soil = 6th/7 surfaces
       INTEGER, PARAMETER :: WaterSurf = 7
-      REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! assumed porosity of evergreen trees, ref: Lai et al. (2022), http://dx.doi.org/10.2139/ssrn.4058842
 
       TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
@@ -720,11 +719,12 @@ CONTAINS
                   ! buildings
                   FAIBldg_use = SQRT(sfr_surf(BldgSurf)/surfaceArea)*bldgH
 
+                  ! trees: cylindrical crowns, frontal area reduced by crown porosity (#192)
                   ! evergreen trees
-                  FAIEveTree_use = 1.07*sfr_surf(ConifSurf)
+                  FAIEveTree_use = fai_coef_tree_crown*(1 - porosity_evetr)*sfr_surf(ConifSurf)
 
                   ! deciduous trees
-                  FAIDecTree_use = 1.66*(1 - porosity_dectr)*sfr_surf(DecidSurf)
+                  FAIDecTree_use = fai_coef_tree_crown*(1 - porosity_dectr)*sfr_surf(DecidSurf)
 
                END IF
                FAI = SUM(MERGE([FAIBldg_use, FAIEveTree_use, FAIDecTree_use], &

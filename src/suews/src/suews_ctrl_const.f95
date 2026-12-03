@@ -10,6 +10,7 @@ END MODULE module_ctrl_const_mathconst
 
 !----------------------------------------------------------------------------------
 MODULE module_ctrl_const_physconst
+   USE module_ctrl_const_mathconst, ONLY: pi
 
    IMPLICIT NONE
 
@@ -27,6 +28,16 @@ MODULE module_ctrl_const_physconst
    REAL(KIND(1D0)), PARAMETER :: HPA_TO_PA = 100.0D0 ! SI hecto prefix: Pa per hPa
    REAL(KIND(1D0)), PARAMETER :: p_ref_pa_d0 = 101325.0D0 ! Standard atmosphere [Pa], SI defining value
    REAL(KIND(1D0)), PARAMETER :: eps_fp = 1.0D-12 !Epsilon for floating-point near-zero comparisons
+
+   ! Tree crown morphology used by the roughness and RSL schemes (gh#192, gh#754).
+   ! Values from Lai et al. (2022, Sci. Rep. 12:21475, doi:10.1038/s41598-022-25960-2):
+   ! mean windward optical porosity of seven evergreen species, and crown length and
+   ! crown radius as fractions of tree height from their Table 1.
+   REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32D0 ! evergreen crown porosity [-]
+   REAL(KIND(1D0)), PARAMETER :: crown_height_ratio = 0.65D0 ! crown length / tree height [-]
+   REAL(KIND(1D0)), PARAMETER :: crown_radius_ratio = 0.25D0 ! crown radius / tree height [-]
+   ! Frontal-to-plan area ratio of a solid cylindrical crown: 2*h_crown/(pi*r_crown) [-] (gh#192)
+   REAL(KIND(1D0)), PARAMETER :: fai_coef_tree_crown = 2.0D0*crown_height_ratio/(pi*crown_radius_ratio)
 
 END MODULE module_ctrl_const_physconst
 

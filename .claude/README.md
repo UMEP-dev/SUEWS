@@ -11,6 +11,7 @@ Shared governance, path-scoped rules, skills, review subagents, hooks, and valid
 |   |-- autonomous-workflow.md
 |   |-- code-design.md
 |   |-- dependency-safety.md
+|   |-- issue-description.md
 |   |-- labels.md
 |   |-- naming-convention.md
 |   |-- physics-change-evidence.md

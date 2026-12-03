@@ -24,8 +24,8 @@ The ``suews schema`` command is installed with SuPy:
 Available Commands
 ------------------
 
-Run ``suews schema --help`` or see :ref:`api_command_line` for the complete,
-generated synopsis, subcommand options, and defaults:
+Run ``suews schema <subcommand> --help`` or see :ref:`api_command_line` for the
+complete, generated synopsis, subcommand options, and defaults:
 
 - ``suews schema info``: display the current and historical schema versions known
   to this SuPy installation (combine with group option ``--quiet`` to print only

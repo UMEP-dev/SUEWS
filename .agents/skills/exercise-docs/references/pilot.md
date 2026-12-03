@@ -52,7 +52,8 @@ runtime, compilation effort, cache reuse and unresolved questions. Following the
 (section 3). [procedure: Principle 2]
 
 Keep #2177, #2178 and #2179 as existing findings, not issues to duplicate. The
-labels (#2181) and code-text checks (#2182) remain separate dependencies. Draft
+labels (#2181) and code-text checks (#2182) remain separate dependencies
+(checked on master per `SKILL.md`, section 1). Draft
 new texts for #2164, #2167 and #2161 only after the pilot evidence is available;
 the software maintainer sees the exact text before anything is posted. API
 triage and prioritised agent runs follow within a stated budget. No issue edits,

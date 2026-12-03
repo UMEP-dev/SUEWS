@@ -41,9 +41,9 @@ When preparing meteorological files for legacy ``RunControl.nml`` workflows:
 SSss_YYYY_data_tt.txt
 ~~~~~~~~~~~~~~~~~~~~~
 
-Canonical forcing columns, units, valid ranges, legacy 24-column positions,
-and physics-conditional requirements are defined in the generated
-:ref:`df_forcing_var` reference rather than duplicated here.
+Canonical forcing columns, units, valid ranges, and physics-conditional
+requirements are defined in the generated :ref:`df_forcing_var` reference, and
+the historical 24-column positional order is shown in :ref:`met_forcing`.
 
 .. _prepare_forcing_data:
 

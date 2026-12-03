@@ -1085,7 +1085,7 @@ def check_roughness_element_morphology(
     site_name: str,
     present_tol: float = BUILDING_PRESENT_SFR_TOL,
 ) -> list[InvariantViolation]:
-    """Reject a present roughness element with no height or no frontal area (#753).
+    """Reject plan fraction, height and frontal area that contradict each other (#753).
 
     A building or tree surface with ``sfr > present_tol`` covers part of the
     plan area, so it must stand above the ground and present some frontal
@@ -1096,10 +1096,15 @@ def check_roughness_element_morphology(
     the supplied FAI (``frontal_area_index: observed``); under the
     ``modelled`` scheme the kernel derives FAI itself.
 
+    Conversely, a surface with ``sfr <= present_tol`` has no plan area, so a
+    supplied frontal area index above zero describes elements that are not
+    there. Under ``observed`` this is reported too: the kernel drops that
+    FAI, so the value the user gave is silently not used. Its height is not
+    checked.
+
     Missing (``None``) values are not reported here: the ``land_cover`` rule
-    already reports a missing parameter on an active surface. Surfaces with
-    ``sfr <= present_tol`` are not checked, matching the kernel, which
-    ignores their height and FAI.
+    already reports a missing parameter on an active surface, and a null FAI
+    is the way to give none for an absent one.
 
     Parameters
     ----------
@@ -1124,8 +1129,29 @@ def check_roughness_element_morphology(
     list of InvariantViolation
         One violation per contradiction found (empty when consistent).
     """
-    if sfr is None or sfr <= present_tol:
+    if sfr is None:
         return []
+    if sfr <= present_tol:
+        if not (fai_is_read and fai is not None and fai > 0.0):
+            return []
+        return [
+            InvariantViolation(
+                code="LAND_COVER.MORPHOLOGY.FAI_WITHOUT_SURFACE",
+                category="LAND_COVER",
+                parameter=f"{surface}.{fai_field}",
+                message=(
+                    f"Site '{site_name}': {surface}.{fai_field} = {fai:g} but "
+                    f"{surface}.sfr = {sfr:g}, so there are no {label} to present "
+                    "that frontal area. With frontal_area_index: observed, "
+                    "SUEWS ignores the frontal area index of a surface with no "
+                    "plan fraction, so this value is not used."
+                ),
+                suggested_value=(
+                    f"Set {surface}.{fai_field} to 0 (or leave it null) if there "
+                    f"are no {label}, or set {surface}.sfr above 0 if there are."
+                ),
+            )
+        ]
 
     violations: list[InvariantViolation] = []
     if height is not None and height <= 0.0:

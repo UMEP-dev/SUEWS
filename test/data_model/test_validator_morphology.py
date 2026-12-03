@@ -110,6 +110,20 @@ def test_absent_element_is_not_checked(sfr: float | None) -> None:
     assert _morphology("evetr", sfr=sfr, height=0.0, fai=0.0) == []
 
 
+@pytest.mark.parametrize("sfr", [0.0, 1e-7])
+def test_fai_on_an_absent_element_is_a_violation_when_fai_is_read(sfr: float) -> None:
+    """A frontal area index above zero describes elements that are not there."""
+    violations = _morphology("evetr", sfr=sfr, height=0.0, fai=0.3)
+
+    assert [(v.code, v.parameter) for v in violations] == [
+        ("LAND_COVER.MORPHOLOGY.FAI_WITHOUT_SURFACE", "evetr.fai_evergreen_tree")
+    ]
+
+
+def test_fai_on_an_absent_element_is_not_a_violation_when_fai_is_not_read() -> None:
+    assert _morphology("evetr", sfr=0.0, fai=0.3, fai_is_read=False) == []
+
+
 def test_missing_height_and_fai_are_left_to_the_land_cover_rule() -> None:
     """``None`` values are reported elsewhere, not twice."""
     assert _morphology("dectr", height=None, fai=None) == []
@@ -252,17 +266,35 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     assert warnings == ([] if surface == "bldgs" else ["bldgs.faibldg"])
 
 
-def test_evergreen_trees_absent_from_the_sample_are_not_checked() -> None:
-    """evetr.sfr = 0 in the sample, so its height and FAI are not checked."""
+def test_sample_absent_evergreen_trees_carry_a_zero_fai_and_are_quiet() -> None:
+    """evetr.sfr = 0 in the sample; its FAI placeholder is 0, its height unchecked."""
     data = _sample()
     evetr = _land_cover(data)["evetr"]
     assert evetr["sfr"]["value"] == pytest.approx(0.0)
+    assert evetr["fai_evergreen_tree"]["value"] == pytest.approx(0.0)
     evetr["height_evergreen_tree"]["value"] = 0.0
-    evetr["fai_evergreen_tree"]["value"] = 0.0
 
     _, issues = _rule_issues(data)
 
     assert not [i for i in issues if i.yaml_path.startswith("evetr.")]
+
+
+def test_fai_given_for_absent_evergreen_trees_blocks() -> None:
+    data = _sample()
+    _land_cover(data)["evetr"]["fai_evergreen_tree"]["value"] = 0.3
+
+    report, issues = _rule_issues(data)
+
+    assert [
+        (i.severity, i.code, i.yaml_path) for i in issues if i.severity == "ERROR"
+    ] == [
+        (
+            "ERROR",
+            "LAND_COVER.MORPHOLOGY.FAI_WITHOUT_SURFACE",
+            "evetr.fai_evergreen_tree",
+        )
+    ]
+    assert report.verdict == "cannot_run"
 
 
 def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:

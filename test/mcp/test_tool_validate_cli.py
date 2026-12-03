@@ -54,7 +54,7 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     """Real installed CLI through MCP verifies valid, structural, scientific, and public-mode cases with zero writes."""
     from suews_mcp.tools import validate_config
 
-    # 1. Valid configuration returns a success envelope with provenance and zero writes.
+    # 1. Valid configuration returns a valid envelope with provenance and zero writes.
     valid_dir = tmp_path / "valid"
     valid_dir.mkdir()
     valid_cfg = _write_config(valid_dir / "config.yml", _load_sample_config_dict())
@@ -62,7 +62,9 @@ def test_real_cli_validate_config_valid_struct_science_and_public_mode(
 
     valid_env = validate_config(str(valid_cfg), project_root=str(valid_dir))
     assert set(valid_dir.rglob("*")) == before_valid
-    assert valid_env["status"] == "success", valid_env
+    # The sample's faibldg sits below its building geometry, which the
+    # validator reports as one advisory (#753); the config still validates.
+    assert valid_env["status"] == "warning", valid_env
     assert valid_env["data"]["is_valid"] is True
     assert valid_env["data"]["verdict"] == "config_runnable"
     assert valid_env["errors"] == []

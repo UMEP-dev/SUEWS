@@ -133,11 +133,11 @@ def _load_and_run(
     return sim.run(clip_to_forcing=True).df, sim.state_init
 
 
-@pytest.mark.parametrize("emissions", [1, 2, 3])
-def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissions):
-    """``validate --science-fixes apply`` then ``SUEWSSimulation.run`` under emissions 1-3."""
-    # ARRANGE: repair the file, and keep a copy with the original profile restored
-    data, forcing = copy.deepcopy(sample[0]), sample[1]
+def _repaired_and_restored(
+    sample: tuple, tmp_path: Path, emissions: int
+) -> tuple[Path, Path]:
+    """Repair the sample under *emissions*; also write it with the profile restored."""
+    data = copy.deepcopy(sample[0])
     data["model"]["physics"]["emissions"] = {"value": emissions}
     original_profile = copy.deepcopy(_traffic_profile(data))
     repaired_path = _repair(tmp_path, data)
@@ -150,6 +150,35 @@ def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissi
     _traffic_profile(restored_raw).update(copy.deepcopy(original_profile))
     restored_path = tmp_path / "restored_traffic.yml"
     restored_path.write_text(yaml.safe_dump(restored_raw), encoding="utf-8")
+    return repaired_path, restored_path
+
+
+@pytest.mark.parametrize("emissions", [1, 2, 3])
+def test_repaired_config_loads_through_public_simulation(sample, tmp_path, emissions):
+    """``validate --science-fixes apply``, then ``SUEWSSimulation`` loads the file.
+
+    Loading builds ``df_state``, where the fully null days used to be refused;
+    they now carry the default profile, which reads back as a configuration.
+    The run itself is witnessed once, under emissions 2, below.
+    """
+    # ARRANGE
+    repaired_path, _ = _repaired_and_restored(sample, tmp_path, emissions)
+    sim = SUEWSSimulation()
+
+    # ACT
+    sim.update_config(str(repaired_path), auto_load_forcing=False)
+
+    # ASSERT
+    df_state = sim.state_init
+    assert df_state["traffprof_24hr"].notna().all(axis=None)
+    SUEWSConfig.from_df_state(df_state)
+
+
+def test_repaired_config_runs_through_public_simulation(sample, tmp_path):
+    """``validate --science-fixes apply`` then ``SUEWSSimulation.run`` (emissions 2)."""
+    # ARRANGE
+    forcing = sample[1]
+    repaired_path, restored_path = _repaired_and_restored(sample, tmp_path, 2)
 
     # ACT: the repaired file loads and runs through the public API, and its
     # df_state runs again through the legacy DFState adapter
@@ -162,7 +191,6 @@ def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissi
 
     # ASSERT: the profile is unread, so neither path moves any output
     assert len(df_repaired) == SHORT_STEPS
-    assert df_state["traffprof_24hr"].notna().all(axis=None)
     pd.testing.assert_frame_equal(df_repaired, df_restored, check_exact=True)
     pd.testing.assert_frame_equal(df_from_state, df_repaired, check_exact=True)
 

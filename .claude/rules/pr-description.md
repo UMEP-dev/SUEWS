@@ -28,14 +28,14 @@ Every pull request in UMEP-dev/SUEWS -- whether opened by a person or drafted wi
 
 ### Trivial or mechanical PR
 
-For a genuinely small change -- a typo fix, a one-line doc or CI tweak, or a mechanical dependency pin -- write one short paragraph covering **why**, **what changed**, and **how it was verified**, plus any issue link (`Fixes #N` or `Refs #N`). [decision: software maintainer, 2026-11-19]
+For a genuinely small change -- a typo fix, a one-line doc or CI tweak, a mechanical dependency pin, or a strictly non-behavioural hygiene side-PR (`.claude/rules/work-sizing.md`) -- write one short paragraph covering **why**, **what changed**, and **how it was verified**, plus `Fixes #N` when resolving an issue (or `Refs #N` only under the five permitted cases below; a strictly non-behavioural hygiene side-PR may carry no issue link). [decision: software maintainer, 2026-11-19; amended 2026-12-02]
 Do not pad a trivial PR with empty headings. [decision: software maintainer, 2026-11-19]
 
 ### Substantive PR
 
 For any bug fix, feature, refactor, physics or numerical change, bridge or schema change, or governance/rule change, use the canonical sections below and omit conditional sections that do not apply. [decision: software maintainer, 2026-11-19]
 
-1. **Issue link line** (top or bottom): `Fixes #N` only when merging closes the issue; otherwise `Refs #N`. [decision: software maintainer, 2026-11-19]
+1. **Issue link line** (top or bottom): follow `## Issue links (Fixes vs Refs)` below. [decision: software maintainer, 2026-12-02]
 2. **`## Why`**: the problem, failure mode, or motivation in plain language, including how it arises and why it should land now. [decision: software maintainer, 2026-11-19]
    If a linked issue already carries the full background and reproduction, give a brief recap and point to that issue rather than repeating it. [decision: software maintainer, 2026-11-20]
    A PR that adds or amends a standing rule states its origin here (the pull requests, issues, incident, or maintainer decision it comes from, per `.claude/rules/autonomous-workflow.md`, "Statements in rules"). [procedure: Principle 2]
@@ -56,10 +56,27 @@ For any bug fix, feature, refactor, physics or numerical change, bridge or schem
    - Anything skipped, deferred to CI or another platform, or only observed on a combined integration branch.
    - Reference-fixture status (unchanged, or refreshed per `.claude/rules/physics-change-evidence.md`).
 
+## Issue links (Fixes vs Refs)
+
+Canonical closing-keyword contract for PR descriptions and commit messages in `UMEP-dev/SUEWS`. Other skills and templates point here rather than restating the rule. [decision: software maintainer, 2026-12-02]
+
+- **`Fixes #N` is mandatory when merging resolves `#N`.** Whenever merging the pull request satisfies every acceptance criterion of `#N`, use `Fixes #N` (`Closes #N` and `Resolves #N` are equivalent GitHub closing keywords; `Fixes #N` is preferred). Draft status, `0-physics:change`, pending domain-owner sign-off, and auto-merge being off are irrelevant: merge is already human-gated (`.claude/rules/autonomous-workflow.md`, "Gating model"), so never downgrade `Fixes #N` to `Refs #N` to protect review or human decision-making. [decision: software maintainer, 2026-12-02] (origin: defensive `Refs` on PRs `#2517` and `#2519`; recognised from the PR description and commit messages).
+- **`Refs #N` is permitted only in five cases:** [decision: software maintainer, 2026-12-02]
+  1. **Approved multi-PR leaf split:** either (a) a non-final child in an approved stacked series addressing `#N` (the final tip child carries `Fixes #N` and is retargeted to `master` before merge), or (b) either PR of an approved two-PR parallel independent split (`split-pr`), each naming its sibling PR, where the remaining PR switches to `Fixes #N` only after its sibling merges into `master`.
+  2. **Umbrella pointer beside a native leaf:** `Refs #<umbrella>` paired with either `Fixes #<native-leaf>` or an approved Case 1 `Refs #<native-leaf>`, where `#<native-leaf>` is a **native sub-issue** of `#<umbrella>` (otherwise the umbrella mention is Case 3 context-only).
+  3. **Context-only mention:** citing an issue for background that the PR does not address.
+  4. **Approved partial fix with filed remainder:** a partial fix whose remaining work already exists as a filed issue (`Refs #N; remainder is #M`).
+  5. **Post-merge-only observable acceptance:** an issue whose acceptance criterion can only be verified after merge (for example a Read the Docs publish, a release wheel/artefact, or a nightly/post-merge CI tier), naming the exact post-merge check that triggers closure.
+- **One-line non-closure justification:** every `Refs`-only PR outside Case 3 states in one line why it does not close `#N` and which issue, PR, or post-merge check will; a Case 3 context-only mention states in one line that `#N` is cited for background only. Never place a closing keyword targeting `#N` on a multi-part issue before any unaddressed remainder of `#N` is filed. [procedure: Principle 1, 3]
+- **Timing guard for editing `Refs` <-> `Fixes`:** changing `Fixes` -> `Refs` on an agent-authored PR needs no fresh approval, provided both the PR body and commit messages (`git log origin/<base>..HEAD`) are checked so no closing keyword remains on either surface. Changing `Refs` -> `Fixes` is permitted only before merge approval or arming `gh pr merge --auto`; once merge is approved or auto-merge is armed, disarm auto-merge (`gh pr merge --disable-auto`) and obtain fresh approval of the edited link line before switching. If the PR is already in the merge queue, do not dequeue it -- stop and ask a maintainer. [procedure: Principle 2]
+- **Negation and commit-message guard:** Never place any of the nine GitHub closing forms (`close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved`) adjacent to `#N` in PR prose or commit messages (`git log origin/<base>..HEAD`) unless merging should close `#N`; write "leaves `#N` open" or "`#N` is not fully addressed". [decision: software maintainer, 2026-12-02] (origin: PR `#2505` and PR `#2497`; recognised from the PR description and `git log origin/<base>..HEAD`).
+
+---
+
 ### Skeleton
 
 ```markdown
-Refs #N  <!-- use Fixes #N only when merging closes the issue -->
+Fixes #N  <!-- use Refs #N only for the five permitted cases in "Issue links" above -->
 
 ## Why
 
@@ -101,6 +118,7 @@ PR description quality is enforced by human review and `/audit-pr`, not by a mec
 During `/audit-pr`: [procedure: Principle 1, 2]
 
 - Missing `## Why`, `## How to review`, or PR-specific `## Verification` on a substantive PR -- or copy-pasted batch-integration boilerplate standing in for PR-specific proof -- is `[major]`. [decision: software maintainer, 2026-11-19]
+- Issue-link contract violations (scanned across both the PR body and `git log origin/<base>..HEAD`) are `[major]`: a `Refs`-only PR (outside Case 3 context-only mentions) missing its one-line non-closure justification or naming no closing issue/PR/post-merge check (or a Case 3 mention omitting its one-line background note); a partial-fix `Refs` targeting an umbrella that has native sub-issues without either `Fixes #<native-leaf>` or an approved Case 1 `Refs #<native-leaf>` beside it; any of the nine GitHub closing forms with a negator within five preceding words (overturn window if false positives/negatives show another bound is needed) or targeting the same `#N` on a PR carrying `Refs #N`; or a `Refs`-only PR that satisfies every explicit acceptance criterion of `#N` (or admits `Refs` is for review gating). When `#N` has no explicit acceptance criteria, raise suspected defensive `Refs` as a `[minor]` question to the author. [decision: software maintainer, 2026-12-02]
 - Missing required `## Scientific evidence` or `## Numerical change` is `[blocking]` (`.claude/rules/physics-change-evidence.md`). [decision: software maintainer, 2026-11-19]
 - Any privacy leak (internal tracker ID, local path, private host name) is `[blocking]` (`.claude/rules/autonomous-workflow.md`). [procedure: Principle 2]
 - Phrasing polish or minor structure improvements are `[minor]`. [decision: software maintainer, 2026-11-19]

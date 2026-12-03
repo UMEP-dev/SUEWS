@@ -326,7 +326,7 @@ Longer explanation if needed.
 
 Fixes #123
 ```
-Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`. Do not add AI agent branding prefixes to PR titles.
+Types: `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`. Follow [`.claude/rules/pr-description.md`](../.claude/rules/pr-description.md) ("Issue links (Fixes vs Refs)") for commit-message closing keywords and negation hygiene. Do not add AI agent branding prefixes to PR titles.
 
 ### 7.3 `CHANGELOG.md` Format
 

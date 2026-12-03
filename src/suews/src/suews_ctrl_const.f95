@@ -33,7 +33,10 @@ MODULE module_ctrl_const_physconst
    ! Values from Lai et al. (2022, Sci. Rep. 12:21475, doi:10.1038/s41598-022-25960-2):
    ! mean windward optical porosity of seven evergreen species, and crown length and
    ! crown radius as fractions of tree height from their Table 1.
-   REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32D0 ! evergreen crown porosity [-]
+   ! Kept as the default-real literal 0.32 that the three former local copies used, so
+   ! runs with supplied FAI (FAIMethod = 0) are unchanged bit for bit; promoting it to
+   ! 0.32D0 is a separate numerical change.
+   REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! evergreen crown porosity [-]
    REAL(KIND(1D0)), PARAMETER :: crown_height_ratio = 0.65D0 ! crown length / tree height [-]
    REAL(KIND(1D0)), PARAMETER :: crown_radius_ratio = 0.25D0 ! crown radius / tree height [-]
    ! Frontal-to-plan area ratio of a solid cylindrical crown: 2*h_crown/(pi*r_crown) [-] (gh#192)

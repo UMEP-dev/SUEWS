@@ -33,8 +33,10 @@ generated synopsis, subcommand options, and defaults:
 - ``suews schema version FILES``: check or restamp ``schema_version`` labels
   without modifying other fields (use ``migrate`` to upgrade file content).
 - ``suews schema migrate FILES``: apply all registered migration handlers in one
-  call to upgrade configurations between schema versions (see
-  :ref:`schema_dev12_water_routing` for a worked migration example).
+  call to upgrade configurations between schema versions (use an ``--output-dir``
+  different from the input directory, or existing input files are overwritten;
+  see :ref:`schema_dev12_water_routing` for a worked migration example and
+  :doc:`/api/python-cli-equivalents/schema` for Python equivalents).
 - ``suews schema export``: export the JSON or YAML Schema (``--version``
   relabels the current model schema rather than reconstructing an older schema;
   validate older files by migrating them first).

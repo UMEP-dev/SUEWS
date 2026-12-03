@@ -370,11 +370,25 @@ or more, or unsuitable for routine fast runs for a stated non-CPU reason
 (`pytest.mark.slow(reason="...")`). Absence of either cost marker means fast.
 The nightly `cost_markers` job (`scripts/lint/check_cost_markers.py`, also on
 `workflow_dispatch` with the `cost_markers` input) checks all four Linux
-`cp312` lanes (`tooling`, `unit`, `native`, `physics`), reports every marker
-that disagrees with the measurement, and never gates; on a pull request that
-changes test files, `cost_markers_pr` runs the same lint on those files alone
-and adds the result to the CI summary comment, again without gating. [fact: git grep -n "cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml] The
-thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
+`cp312` lanes (`tooling`, `unit`, `native`, `physics`) with
+`continue-on-error: true`, reports every marker that disagrees with the
+measurement, and never gates or reddens the nightly. [decision: software maintainer, 2026-12-03] [fact: git grep -n "cost_markers:" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 15 "^  cost_markers:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true"]
+On `pull_request` events, `cost_markers_pr` runs the same cost-marker lint
+restricted to changed test files (`--test-file`), and `test_duration_guard`
+(`scripts/lint/check_test_duration.py`, comparing ready-tier Linux `cp312`
+lanes against `scripts/lint/test_duration_baseline.json`) checks
+runner-normalised lane durations and changed-test cost thresholds, posting both
+results to the CI summary comment. [fact: git grep -n "cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml && git grep -n "test_duration_guard:" .github/workflows/build-publish_to_pypi.yml && git grep -n "scripts/lint/test_duration_baseline.json" .github/workflows/build-publish_to_pypi.yml]
+Under Gate G6 (#2366, #2349), `cost_markers_pr` and `test_duration_guard` on
+`pull_request` events are promoted from warn-only to blocking PR gates wired
+into `pr-gate` (reporting through `PR build validation`, calibrated from
+post-`03bdde1fe2` hosted runs; if runner noise or false positives recur later,
+handle in a dedicated follow-up issue or PR rather than silently reverting to
+warn-only). [decision: software maintainer, 2026-12-03]
+On the current workflow tree, `cost_markers_pr` and `test_duration_guard` still
+carry job-level `continue-on-error: true` and are not yet listed in `pr-gate`'s
+`needs:` block. [fact: git grep -n -A 16 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && git grep -n -A 16 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && ! git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -qE "cost_markers_pr|test_duration_guard"]
+The thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
 
 ---
 
@@ -538,7 +552,7 @@ trusted, which is what the alert job below is for.
 | `build_wheels_checked` | `schedule` only | `checked-cp*` wheels, built `-O0 -fcheck=all`, running the full physics tier | whoever investigates a Fortran runtime error; the release-profile run in the same night is the comparison |
 | `python_coverage` | `schedule`, or `workflow_dispatch` with the `python_coverage` input | the `python-coverage` artefact (`coverage.json`, `coverage.xml`, 30-day retention) and a job-summary table of line and branch coverage per package, for `supy` and `suews_mcp` on the Linux cp312 wheel, over the test selection of the job's "Run the suite under coverage" step in `build-wheels-reusable.yml` (all but `qgis` and the exhaustive validator mutation sweep, which the nightly unit lane runs) [fact: git grep -n -- "--deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix" .github/workflows/build-wheels-reusable.yml] | whoever asks which code no test reaches; `pytest --cov` with that selection reproduces it locally from the `[tool.coverage.*]` tables in `pyproject.toml` |
 | `tolerance_spread` | `schedule`, or `workflow_dispatch` with the `tolerance_spread` input | one `tolerance-spread-<platform>-<arch>-<cpXY>` JSON per matrix cell, 30-day retention | the tolerance derivation for `test/core/test_sample_output.py`, via `tolerance_spread.py summarise` (see `.claude/rules/tests/patterns.md`) |
-| `cost_markers` | `schedule`, or `workflow_dispatch` with the `cost_markers` input | a step-summary table and histogram of every `medium` / `slow` marker that disagrees with the measured CPU seconds, and a drift status and count that `report_scheduled_run` prints in its job summary | whoever adds or changes a cost marker; thresholds in `.claude/rules/tests/patterns.md`. Pull requests get the same check on the test files they change from `cost_markers_pr`, in the CI summary comment |
+| `cost_markers` | `schedule`, or `workflow_dispatch` with the `cost_markers` input | a step-summary table and histogram of every `medium` / `slow` marker that disagrees with the measured CPU seconds, and a drift status and count that `report_scheduled_run` prints in its job summary | whoever adds or changes a cost marker; thresholds in `.claude/rules/tests/patterns.md`. Pull requests get the same check on changed test files from `cost_markers_pr` (alongside `test_duration_guard`), promoted under Gate G6 to blocking PR gates in `pr-gate` (see "Test Tier Definitions" above), while nightly `cost_markers` stays advisory |
 | `report_scheduled_run` | `schedule` only | the cost-marker drift line in its job summary; it no longer writes issues | whoever reads the run |
 | `scheduled-run-tracker.yml` (separate workflow, `workflow_run` completed) | every finished scheduled run of every scheduled workflow | one `2-infra:ci` tracking issue per workflow ("Nightly scheduled run is failing" for this one), assigned to the maintainer named in `NIGHTLY_ASSIGNEE`, listing the failed job leaves and the PRs merged since the last green scheduled run (`.github/scripts/nightly-tracker.js`) | the assignee, notified by GitHub; everyone else through the issue. The first green scheduled run closes it |
 
@@ -569,7 +583,10 @@ run `success` and never opens the issue: a wide spread, a drifted marker or
 lower coverage is information to act on, not a red night. A recording job that
 is cancelled or times out does turn the run red, and the report lists it marked
 "recording job", so the cure is to fix its runtime or timeout, not to ignore
-the alert. Neither feeds `pr-gate`. A new recording job must be wired the same
+the alert. None of these nightly recording jobs feeds `pr-gate` (nightly
+`cost_markers` remains advisory/recording with `continue-on-error: true` even
+though Gate G6 promotes the PR-only `cost_markers_pr` and `test_duration_guard`
+jobs into `pr-gate`; see "Test Tier Definitions" above). [decision: software maintainer, 2026-12-03] A new recording job must be wired the same
 way, or the nightly stops being trusted and the fast PR tier stops being
 defensible. `scripts/suews/nightly_streak.py` lists recording-job failures
 separately from gating ones.

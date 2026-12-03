@@ -331,15 +331,28 @@ schema version this lint does not read stops the check with an error rather
 than being skipped, so a schema bump cannot read as no drift. The nightly
 `cost_markers` job in `build-publish_to_pypi.yml` runs the check after the four
 Linux `cp312` lanes (`tooling`, `unit`, `native`, `physics`; also on
-`workflow_dispatch` with the `cost_markers` input) with `continue-on-error`, so
-drift is reported in the step summary and never reddens the run;
+`workflow_dispatch` with the `cost_markers` input) with `continue-on-error: true`, so
+drift is reported in the step summary and never gates or reddens the run;
 `report_scheduled_run` prints the drift count in its own summary, and drift
-never counts as a failure. [fact: git grep -n "cost_markers:" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml]
+never counts as a failure. [decision: software maintainer, 2026-12-03] [fact: git grep -n "cost_markers:" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 15 "^  cost_markers:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true"]
 On a pull request that changes test files, the `cost_markers_pr` job runs the
 same check restricted to those files (`--test-file`) on the PR's own Linux
-`cp312` metrics and adds the result to the CI summary comment; it never gates,
-and it cannot judge tests the PR tier does not run (non-core `slow` tests on
-non-physics lanes, or non-smoke physics tests under `physics-core`). [fact: git grep -n "cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml] Run it locally on downloaded artefacts:
+`cp312` metrics and adds the result to the CI summary comment (it still cannot
+judge tests the PR tier does not run: non-core `slow` tests on non-physics
+lanes, or non-smoke physics tests under `physics-core`). [fact: git grep -n "cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml]
+On ready `pull_request` tiers, `test_duration_guard`
+(`scripts/lint/check_test_duration.py`) likewise checks runner-normalised
+Linux `cp312` lane durations and changed-test cost thresholds against
+`scripts/lint/test_duration_baseline.json` and adds its result to the CI
+summary comment. [fact: git grep -n "test_duration_guard:" .github/workflows/build-publish_to_pypi.yml && git grep -n "scripts/lint/test_duration_baseline.json" .github/workflows/build-publish_to_pypi.yml]
+Under the 2026-12-03 Gate G6 decision (#2366, #2349; CI gating policy and
+current workflow wiring live in `.claude/rules/ci/conventions.md`, "Test Tier
+Definitions"), both `cost_markers_pr` and `test_duration_guard` on
+`pull_request` events are promoted from warn-only to blocking PR gates wired
+into `pr-gate` (calibrated from post-`03bdde1fe2` hosted runs; if runner noise
+or false positives recur later, handle in a dedicated follow-up issue or PR),
+while nightly `cost_markers` remains advisory/recording. [decision: software maintainer, 2026-12-03]
+Run `check_cost_markers.py` locally on downloaded artefacts:
 
 ```bash
 for axis in tooling unit native physics; do

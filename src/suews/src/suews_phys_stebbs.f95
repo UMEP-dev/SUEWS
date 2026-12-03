@@ -579,9 +579,9 @@ CONTAINS
       ! `1 - absorptivity - transmissivity` for windows.
       ! The wall facet seen by SPARTACUS is the whole facade, so its albedo and
       ! emissivity are the opaque-wall and window values weighted by the
-      ! window-to-wall ratio. Using these values in SPARTACUS makes the shortwave
-      ! and longwave that SPARTACUS removes from the canyon equal to what STEBBS
-      ! takes into the building envelope.
+      ! window-to-wall ratio. With these values, the shortwave SPARTACUS removes
+      ! from the canyon at a facet equals what STEBBS takes in at its exterior
+      ! boundary there, and SPARTACUS emits longwave with the STEBBS emissivities.
       USE module_ctrl_type, ONLY: BUILDING_ARCHETYPE_PRM
       IMPLICIT NONE
       TYPE(BUILDING_ARCHETYPE_PRM), INTENT(IN) :: building_archtype

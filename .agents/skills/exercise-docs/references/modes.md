@@ -18,9 +18,12 @@ never count uncertainty as no. Rank 1 is first, with a reason for each rank.
 [procedure: Principle 1]
 
 A maintainer-accepted structural/manual inventory audit covering every
-`:doc-source: hand-written` page and attached to `#2188` as a GitHub Issue
-Artifact satisfies `#2188` triage when recorded alongside its `$0` bare-API
-spend. [decision: software maintainer, 2026-12-03]
+`:doc-source: hand-written` page at the pinned inventory commit (recording
+per-page executable-steps classification and execution ranking) and attached to
+`#2188` as a GitHub Issue Artifact satisfies `#2188` triage in place of the
+bare-API `Triage` JSON schema above when recorded alongside its `$0` bare-API
+spend (without fabricating API model, prompt or token counts).
+[decision: software maintainer, 2026-12-03]
 
 ## PR selection and comparison
 
@@ -77,14 +80,16 @@ coverage acceptance never reports a blocked page as passing. [procedure: Princip
 
 Triage the full labelled inventory. Exercise pages with executable steps in
 rank order. For pages without executable steps, check factual statements against
-pinned code; route CLI help/docstring restatements through the code-text handoff
-(`python scripts/lint/check_code_text.py --revision <REV> --output <report.json>`
-in a fresh environment containing the matching installed `supy` and `numpydoc`, per
-`scripts/lint/code_text_checks.md`). Retain citations, observations and
-unsupported/needs-reading/untested claims without treating non-zero-finding exit
-0 as passing; record the code-text check as `not run` only when exercising an
-earlier revision where `scripts/lint/check_code_text.py` is absent.
+pinned code; route CLI help/docstring restatements through the code-text handoff.
+Retain citations, observations and unsupported/untested claims.
 [decision: software maintainer, 2026-11-21] (#2188)
+Run `python scripts/lint/check_code_text.py --revision <REV> --output <report.json>`
+in a fresh environment containing the matching installed `supy` and `numpydoc`
+(per `scripts/lint/code_text_checks.md`), preserving `unsupported` and
+`needs-reading` statuses alongside `mismatch` and `format` findings without
+treating non-zero-finding exit 0 as passing; record the code-text check as
+`not run` only when exercising an earlier revision where
+`scripts/lint/check_code_text.py` is absent. [procedure: Principle 1]
 
 Prepare one JSON entry per page using record-format.md. The planned directory
 `dev-ref/docs-baseline/` does not exist as part of this procedure change; create
@@ -110,11 +115,11 @@ Supply pinned source hashes,
 independent compile comparison, run/factual-check evidence, finding disposition
 and untested scope for that sign-off. Every retained finding must link a filed
 issue or record `declined: <reason>` from the maintainer; do not invent a decision
-or file an issue through this skill. Any finding drafted as a proposed GitHub
-issue for maintainer approval MUST follow `.claude/rules/issue-description.md`
-(`.github/ISSUE_TEMPLATE/docs-issue-report.md` for documentation bugs or
-`.github/ISSUE_TEMPLATE/bug_report.md` for software bugs; never PR-style headings
-such as `## Why`, `## What changed`, or `Refs #N`). Remove resolved findings
-only with the PR report's resolution evidence; keep their history in git and
-that report.
+or file an issue through this skill. Remove resolved findings only with the PR
+report's resolution evidence; keep their history in git and that report.
 [decision: software maintainer, 2026-11-21] (#2188)
+Any finding drafted as a proposed GitHub issue for maintainer approval MUST
+follow `.claude/rules/issue-description.md` (`.github/ISSUE_TEMPLATE/docs-issue-report.md`
+for documentation bugs or `.github/ISSUE_TEMPLATE/bug_report.md` for software
+bugs; never PR-style headings such as `## Why`, `## What changed`, or
+`Refs #N`). [procedure: Principle 1, 2]

@@ -64,15 +64,33 @@ except ImportError:
         """Fall back to recording no runtime derivation."""
         return ""
 
+try:
+    from supy.data_model.validation.derived_fields import unused_when_omitted
+except ImportError:
+    print(
+        "WARNING: the installed supy has no registry of fields unused when "
+        "omitted, so those fields will be documented as unchecked inputs in "
+        "the generated configuration reference. Rebuild supy from this "
+        "checkout (make dev) to include them.",
+        file=sys.stderr,
+    )
+
+    def unused_when_omitted(model_name: str, field_name: str) -> str:
+        """Fall back to recording no field as unused when omitted."""
+        return ""
+
 
 # Every parameter entry carries one "Status" line:
 # required by its type, required under a condition the validation layer
 # records (see supy.data_model.validation.required_fields), optional because a
-# literal or runtime-derived default exists, or without a default and unchecked.
+# literal or runtime-derived default exists or because the model does not read
+# the omitted value (see supy.data_model.validation.derived_fields), or without
+# a default and unchecked.
 STATUS_LABEL = "Status"
 STATUS_REQUIRED = "Required"
 STATUS_REQUIRED_WHEN = "Required when {condition}"
 STATUS_DERIVED = "Optional; derived from {source}"
+STATUS_UNUSED_WHEN_OMITTED = "Optional; {reason}"
 STATUS_OPTIONAL = "Optional"
 # A parameter with no default that no validator checks. Such parameters are
 # declared Optional only so that a partial configuration still loads, which is
@@ -1034,6 +1052,8 @@ class RSTGenerator:
           ``"Required when ..."``, whether or not they carry a default
         - Fields whose omitted value is derived from other inputs at runtime:
           ``"Optional; derived from ..."``
+        - Fields the model does not read when omitted: ``"Optional; ..."``
+          with the recorded reason
         - Other fields with a default: ``"Optional"``
         - Other fields with ``default=None``: ``STATUS_NO_DEFAULT``
         - Nested models: ``None``, as the structure link describes them
@@ -1041,7 +1061,8 @@ class RSTGenerator:
         Args:
             field_doc: Field documentation dictionary
             model_name: Name of the model declaring the field, used to look up
-                a conditional requirement or derived default. Omitted for
+                a conditional requirement, derived default or unused-when-omitted
+                reason. Omitted for
                 callers that have no model context, which simply skips those
                 lookups.
         """
@@ -1058,8 +1079,18 @@ class RSTGenerator:
             return STATUS_REQUIRED_WHEN.format(condition=condition)
 
         source = derived_default(model_name, field_name)
-        if source:
-            return STATUS_DERIVED.format(source=source)
+        reason = unused_when_omitted(model_name, field_name)
+        # Both say why an omitted value needs nothing from the user; a runtime
+        # derivation takes precedence over "not read".
+        omitted_status = (
+            STATUS_DERIVED.format(source=source)
+            if source
+            else STATUS_UNUSED_WHEN_OMITTED.format(reason=reason)
+            if reason
+            else None
+        )
+        if omitted_status is not None:
+            return omitted_status
 
         if default is None:
             return STATUS_NO_DEFAULT

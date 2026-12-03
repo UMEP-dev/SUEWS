@@ -40,6 +40,7 @@ from supy.data_model.core.site import (
 from supy.data_model.core.surface import (
     BldgsProperties,
     BsoilProperties,
+    NonVegetatedSurfaceProperties,
     PavedProperties,
     SurfaceProperties,
     ThermalLayers,
@@ -83,6 +84,7 @@ MODELS = {
     "LAIParams": LAIParams,
     "LAIPowerCoefficients": LAIPowerCoefficients,
     "SurfaceProperties": SurfaceProperties,
+    "NonVegetatedSurfaceProperties": NonVegetatedSurfaceProperties,
     "VegetatedSurfaceProperties": VegetatedSurfaceProperties,
     "PavedProperties": PavedProperties,
     "BldgsProperties": BldgsProperties,

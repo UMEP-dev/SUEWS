@@ -694,6 +694,9 @@ NON_WATER_SOIL_MODELS: tuple[tuple[str, str], ...] = (
     # SurfaceProperties is the shared base model in DOC_REQUIRED_WHEN; map it
     # to a concrete non-water surface (bsoil) alongside all six concrete subclasses.
     ("SurfaceProperties", "bsoil"),
+    # The two intermediate base models are mapped the same way (gh#2076).
+    ("NonVegetatedSurfaceProperties", "paved"),
+    ("VegetatedSurfaceProperties", "grass"),
     ("PavedProperties", "paved"),
     ("BldgsProperties", "bldgs"),
     ("EvetrProperties", "evetr"),

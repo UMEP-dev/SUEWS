@@ -136,6 +136,29 @@ def test_choice_list_both_directions():
     )
 
 
+def test_choice_list_ok_and_no_explicit_list():
+    """Matching exhaustive lists return ok; bare prose needs reading."""
+    status, detail = checks.choice_check(
+        ["alpha", "beta", "gamma"],
+        "One of: alpha, beta, or gamma.",
+    )
+    assert status == "ok"
+    assert detail == {"missing_from_text": [], "extra_in_text": []}
+    status_ci, detail_ci = checks.choice_check(
+        ["text", "json"],
+        "Choices: TEXT, JSON.",
+        case_sensitive=False,
+    )
+    assert status_ci == "ok"
+    assert detail_ci == {"missing_from_text": [], "extra_in_text": []}
+    status_bare, detail_bare = checks.choice_check(
+        ["alpha", "beta"],
+        "Select an option.",
+    )
+    assert status_bare == "needs-reading"
+    assert detail_bare == {"reason": "no explicit exhaustive choice list"}
+
+
 def test_options_both_directions():
     """Missing and stale documented option names are independent findings."""
     assert checks.option_difference({"--help", "--new"}, {"--help", "--old"}) == {
@@ -171,7 +194,7 @@ def test_help_aliases_and_generic_documentation():
 
 
 def test_real_public_object_and_cli():
-    """Bind a passing public utility and real exhaustive CLI choice help to Git."""
+    """Bind a passing public utility and real CLI option help findings to Git."""
     revision = checks.Revision(ROOT, "HEAD")
     source = revision.locate(supy.util.cal_des_dta)
     status, _ = checks.parameter_check(
@@ -184,20 +207,18 @@ def test_real_public_object_and_cli():
         for f in findings
         if f["object"] == "suews validate" and f["check"] == "choices:--science-fixes"
     )
-    assert choice["status"] == "ok"
-    assert choice["detail"] == {"missing_from_text": [], "extra_in_text": []}
+    assert choice["status"] == "needs-reading"
+    assert choice["detail"] == {"reason": "no explicit exhaustive choice list"}
     assert choice["revision"] == revision.sha
     assert choice["file"] == "src/supy/cmd/validate_config.py"
     assert "--science-fixes" in choice["source"]
     assert any(f["object"] == "suews schema export" for f in findings)
     conditional = next(f for f in findings if f["check"] == "choices:--source-unit")
     assert conditional["status"] == "needs-reading"
-    effective = next(
-        f
+    assert not any(
+        f["object"] == "suews schema" and f["check"] == "default:--version"
         for f in findings
-        if f["object"] == "suews schema" and f["check"] == "default:--version"
     )
-    assert effective["status"] == "needs-reading"
 
 
 def test_export_scope_includes_private_implementation():

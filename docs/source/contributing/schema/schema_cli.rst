@@ -202,8 +202,8 @@ older release, use ``suews convert -i old.yml -o new.yml -f <release-tag>`` (see
 Coordinated Soil-Observation Conversion
 ---------------------------------------
 
-Legacy observed soil-moisture configurations (``xsmd``) must be converted
-together with their YAML configuration rather than by schema migration alone.
+Legacy observed soil-moisture forcing (``xsmd``) must be converted
+together with its YAML configuration rather than by schema migration alone.
 ``suews schema convert-soil`` exposes the same coordinated conversion workflow
 as ``suews convert --forcing``; see :ref:`units_migration_observed_soil` for
 the full procedure and :ref:`api_command_line` for the generated option list.

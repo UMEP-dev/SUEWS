@@ -1,0 +1,121 @@
+"""A null traffic profile under emissions 1-3 passes the engine bridge handoff (gh#2491).
+
+``suews_phys_anthro.f95`` reads ``TraffProf_24hr`` only under ``use_detailed_qf``
+(emissions units digit 4-6), and ``suews validate --science-fixes apply`` nulls
+``co2.profile_traffic_24hr`` under emissions 1-3 for that reason. The engine
+bridge used to require the profile whenever emissions was not 0, so the repaired
+configuration was refused at the native handoff. These witnesses hand a null
+traffic profile to the bridge and check that it is unread there: restoring the
+profile leaves every output unchanged.
+"""
+
+import copy
+from pathlib import Path
+
+from click.testing import CliRunner
+import pandas as pd
+import pytest
+import yaml
+
+from supy import SUEWSSimulation
+from supy._run_rust import run_suews_rust  # ruff: ignore[import-private-name]
+from supy.cmd.validate_config import cli as validate_cli
+from supy.data_model.core import SUEWSConfig
+
+pytestmark = [
+    pytest.mark.physics,
+    pytest.mark.core,
+    pytest.mark.rust,
+    pytest.mark.contract("C-VALID", "C-BIND"),
+]
+
+SHORT_STEPS = 12
+DAYS = ("working_day", "holiday")
+
+
+@pytest.fixture(scope="module")
+def sample():
+    sim = SUEWSSimulation.from_sample_data()
+    return (
+        sim.config.model_dump(mode="json"),
+        sim.forcing.df.iloc[:SHORT_STEPS].copy(),
+    )
+
+
+def _traffic_profile(data: dict) -> dict:
+    return data["sites"][0]["properties"]["anthropogenic_emissions"]["co2"][
+        "profile_traffic_24hr"
+    ]
+
+
+def _repair(tmp_path: Path, data: dict) -> Path:
+    """Write ``data`` and return the path of the science-fixes-repaired YAML."""
+    path = tmp_path / "traffic.yml"
+    SUEWSConfig.from_dict(data).to_yaml(str(path))
+    result = CliRunner().invoke(
+        validate_cli,
+        [
+            str(path),
+            "--pipeline",
+            "BC",
+            "--science-fixes",
+            "apply",
+            "--forcing",
+            "off",
+            "--mode",
+            "dev",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    return tmp_path / "updated_traffic.yml"
+
+
+def _bridge_run(config: SUEWSConfig, forcing: pd.DataFrame) -> pd.DataFrame:
+    df_output, _, _ = run_suews_rust(config, forcing)
+    return df_output
+
+
+@pytest.mark.parametrize("emissions", [1, 2, 3])
+def test_repaired_traffic_profile_passes_bridge_handoff(sample, tmp_path, emissions):
+    """The science-fixes-repaired config runs through the bridge; the profile is unread."""
+    # ARRANGE: the science fixes null every traffic slot under units digit 1-3
+    data, forcing = copy.deepcopy(sample[0]), sample[1]
+    data["model"]["physics"]["emissions"] = {"value": emissions}
+    original_profile = copy.deepcopy(_traffic_profile(data))
+    repaired_path = _repair(tmp_path, data)
+    repaired_raw = yaml.safe_load(repaired_path.read_text(encoding="utf-8"))
+    for day in DAYS:
+        slots = _traffic_profile(repaired_raw)[day]
+        assert slots is None or all(v is None for v in slots.values()), (
+            f"emissions={emissions}: science fixes left {day} populated: {slots}"
+        )
+    repaired = SUEWSConfig.from_yaml(str(repaired_path))
+    restored_raw = copy.deepcopy(repaired_raw)
+    _traffic_profile(restored_raw).update(copy.deepcopy(original_profile))
+    restored = SUEWSConfig.from_dict(restored_raw)
+
+    # ACT
+    df_repaired = _bridge_run(repaired, forcing)
+    df_restored = _bridge_run(restored, forcing)
+
+    # ASSERT: the bridge accepts the null profile and the kernel does not read it
+    assert len(df_repaired) == SHORT_STEPS
+    pd.testing.assert_frame_equal(df_repaired, df_restored, check_exact=True)
+
+
+def test_null_traffic_slot_runs_through_public_simulation(sample):
+    """``SUEWSSimulation.run`` accepts a null traffic slot under emissions 2 unchanged."""
+    # ARRANGE
+    data, forcing = copy.deepcopy(sample[0]), sample[1]
+    data["model"]["physics"]["emissions"] = {"value": 2}
+    perturbed = copy.deepcopy(data)
+    _traffic_profile(perturbed)["working_day"]["7"] = None
+
+    def run(config_data: dict) -> pd.DataFrame:
+        sim = SUEWSSimulation.from_sample_data()
+        sim.update_config(SUEWSConfig.from_dict(config_data), auto_load_forcing=False)
+        sim.update_forcing(forcing)
+        return sim.run(clip_to_forcing=True).df
+
+    # ACT / ASSERT
+    pd.testing.assert_frame_equal(run(perturbed), run(data), check_exact=True)

@@ -10,6 +10,7 @@ Validates:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from copy import deepcopy
 from importlib.resources import files
 import json
@@ -1008,22 +1009,70 @@ def test_registered_command_names_match_click_name() -> None:
     assert not mismatches, f"Command .name differs from registered CLI name: {mismatches}"
 
 
+def _has_redundant_choice_enumeration(help_text: str, choices: Sequence[str]) -> bool:
+    """Return True when ``help_text`` repeats ``choices`` as a bare prose list."""
+    if re.search(
+        r"\b(?:(?:valid|allowed)\s+)?choices\s*:"
+        r"|\b(?:valid|allowed)\s+(?:values|options)\s*:",
+        help_text,
+        re.IGNORECASE,
+    ):
+        return True
+    if len(choices) < 2:
+        return False
+
+    ordered = sorted((str(c) for c in choices), key=len, reverse=True)
+    token_alts = "|".join(re.escape(c) for c in ordered)
+    quoted_token = rf"(?:['\"`]?)(?:{token_alts})(?:['\"`]?)"
+    sep = r"(?:\s*(?:,|/|\||;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)"
+    list_pattern = re.compile(
+        rf"(?<![\w`'.-]){quoted_token}(?:{sep}{quoted_token}){{{len(choices) - 1},}}(?![\w`'.-])",
+        re.IGNORECASE,
+    )
+    token_re = re.compile(
+        rf"(?<![\w`'.-])['\"`]?({token_alts})['\"`]?(?![\w`'.-])",
+        re.IGNORECASE,
+    )
+    expected = {str(c).casefold() for c in choices}
+    for match in list_pattern.finditer(help_text):
+        found = {m.group(1).casefold() for m in token_re.finditer(match.group(0))}
+        if found == expected:
+            return True
+    return False
+
+
 def test_cli_options_use_show_default_instead_of_handwritten_default_prose() -> None:
-    """Non-flag options with defaults enable Click show_default and avoid '(default: ...)' prose."""
+    """Options/commands rely on Click show_default and avoid residual default prose."""
     unset = getattr(click.core, "UNSET", None)
-    handwritten_default = re.compile(r"\(\s*default\s*:", re.IGNORECASE)
+    residual_option_default = re.compile(
+        r"(?:\(\s*default\s*:|\bdefault\s*:|\bdefaults?\s+to\b"
+        r"|\bthe\s+default\s+is\b|\bby\s+default\b"
+        r"|\b(?:when|if)\s+omitted\b|\bomit\s+to\b)",
+        re.IGNORECASE,
+    )
+    residual_command_default = re.compile(
+        r"(?:\(\s*default\s*:|\bdefault\s*:|\bdefaults?\s+to\b"
+        r"|\bthe\s+default\s+is\b|\bby\s+default\b)",
+        re.IGNORECASE,
+    )
     missing_show_default: list[str] = []
-    duplicated_prose: list[str] = []
+    duplicated_option_prose: list[str] = []
+    duplicated_command_prose: list[str] = []
 
     for path, cmd in _walk_click_tree(suews_cli_root):
         cmd_label = " ".join(("suews", *path))
         cmd_show_default = bool((cmd.context_settings or {}).get("show_default"))
+        cmd_help = cmd.help or ""
+        if residual_command_default.search(cmd_help):
+            duplicated_command_prose.append(f"{cmd_label}: {cmd_help!r}")
         for param in cmd.params:
             if not isinstance(param, click.Option) or param.hidden:
                 continue
             help_text = param.help or ""
-            if handwritten_default.search(help_text):
-                duplicated_prose.append(f"{cmd_label} {param.opts[0]}: {help_text!r}")
+            if residual_option_default.search(help_text):
+                duplicated_option_prose.append(
+                    f"{cmd_label} {param.opts[0]}: {help_text!r}"
+                )
             has_default = param.default is not None and param.default is not unset
             if not param.is_flag and has_default:
                 effective_show = (
@@ -1036,9 +1085,42 @@ def test_cli_options_use_show_default_instead_of_handwritten_default_prose() -> 
                         f"{cmd_label} {param.opts[0]} (default={param.default!r})"
                     )
 
-    assert not duplicated_prose, f"Hand-written default prose in help=: {duplicated_prose}"
+    assert not duplicated_option_prose, (
+        f"Hand-written default prose in option help=: {duplicated_option_prose}"
+    )
+    assert not duplicated_command_prose, (
+        f"Hand-written default prose in command help=: {duplicated_command_prose}"
+    )
     assert not missing_show_default, (
         f"Options with defaults missing show_default: {missing_show_default}"
+    )
+
+
+def test_cli_choice_options_do_not_duplicate_choices_in_prose() -> None:
+    """``click.Choice`` options enable ``show_choices`` and avoid prose choice lists."""
+    disabled_show_choices: list[str] = []
+    duplicated_choice_prose: list[str] = []
+
+    for path, cmd in _walk_click_tree(suews_cli_root):
+        cmd_label = " ".join(("suews", *path))
+        for param in cmd.params:
+            if not isinstance(param, click.Option) or param.hidden:
+                continue
+            if not isinstance(param.type, click.Choice):
+                continue
+            if not param.show_choices:
+                disabled_show_choices.append(f"{cmd_label} {param.opts[0]}")
+            help_text = param.help or ""
+            if _has_redundant_choice_enumeration(help_text, param.type.choices):
+                duplicated_choice_prose.append(
+                    f"{cmd_label} {param.opts[0]}: {help_text!r}"
+                )
+
+    assert not disabled_show_choices, (
+        f"click.Choice options with show_choices disabled: {disabled_show_choices}"
+    )
+    assert not duplicated_choice_prose, (
+        f"click.Choice options repeating choices in help=: {duplicated_choice_prose}"
     )
 
 
@@ -1048,6 +1130,8 @@ def test_validate_help_renders_click_defaults_from_code() -> None:
     result = runner.invoke(suews_cli_root, ["validate", "--help"], terminal_width=240)
     assert result.exit_code == 0, result.output
     assert "(default: on)" not in result.output
+    assert "suggest, apply, or off" not in result.output
+    assert "[suggest|apply|off]" in result.output
     for expected in (
         "[default: ABC]",
         "[default: public]",
@@ -1056,6 +1140,57 @@ def test_validate_help_renders_click_defaults_from_code() -> None:
         "[default: suggest]",
     ):
         assert expected in result.output, result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "expected_snippets", "forbidden_snippets"),
+    [
+        (
+            ["schema", "--help"],
+            ("[default: (current version)]",),
+            ("Defaults to the current schema version",),
+        ),
+        (
+            ["schema", "migrate", "--help"],
+            ("[default: (current installed schema)]",),
+            ("omit to migrate to the current installed schema",),
+        ),
+        (
+            ["convert", "--help"],
+            ("[default: (auto-detect)]",),
+            ("Auto-detected when omitted",),
+        ),
+        (
+            ["schema", "convert-soil", "--help"],
+            ("[default: (auto-detect)]",),
+            ("Auto-detected when omitted",),
+        ),
+        (
+            ["summarise", "--help"],
+            ("[default: (every numeric column)]",),
+            ("the default is every numeric column",),
+        ),
+        (
+            ["contracts", "export", "--help"],
+            ("[default: (stdout for single artefact)]",),
+            ("Omit to write a single artefact to stdout", "Choices:"),
+        ),
+    ],
+)
+def test_cli_dynamic_defaults_and_choices_render_from_click(
+    args: list[str],
+    expected_snippets: tuple[str, ...],
+    forbidden_snippets: tuple[str, ...],
+) -> None:
+    """Dynamic-default and Choice options render via Click rather than prose."""
+    runner = CliRunner()
+    result = runner.invoke(suews_cli_root, args, terminal_width=240)
+    assert result.exit_code == 0, result.output
+    normalised = " ".join(result.output.split())
+    for expected in expected_snippets:
+        assert expected in normalised, result.output
+    for forbidden in forbidden_snippets:
+        assert forbidden not in normalised, result.output
 
 
 def test_command_line_rst_uses_sphinx_click() -> None:

@@ -154,10 +154,8 @@ def validate_file_against_schema(
     "--version",
     "schema_version",
     default=None,
-    help=(
-        "Schema version to expose. Defaults to the current schema version. "
-        "Only consulted when no subcommand is given."
-    ),
+    show_default="current version",
+    help="Schema version to expose. Only consulted when no subcommand is given.",
 )
 @click.option(
     "--format",
@@ -406,10 +404,9 @@ def _migrate_capturing_older_target_warning(
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
 @click.option(
     "--target-version",
-    help=(
-        "Target schema version for migration "
-        "(omit to migrate to the current installed schema)"
-    ),
+    default=None,
+    show_default="current installed schema",
+    help="Target schema version for migration",
 )
 @click.option(
     "--output-dir", "-o", type=click.Path(), help="Output directory for migrated files"

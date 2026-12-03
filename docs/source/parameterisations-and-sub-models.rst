@@ -528,8 +528,9 @@ SUEWS-SS Characteristics
 
 -  Roof and wall albedo and emissivity come from the vertical layers (``vertical_layers.roofs[i]`` and ``vertical_layers.walls[i]``), except when STEBBS is the facet model (``storage_heat: stebbs``, method 7, with STEBBS enabled). SPARTACUS then takes them from the STEBBS building archetype, so that both schemes see the same building envelope, and the vertical-layer values are not used:
 
-   -  roof albedo is :math:`1 - a_{roof} - t_{roof}` and roof emissivity is the external roof emissivity, where :math:`a` and :math:`t` are the external absorptivity and transmissivity;
-   -  the wall facet is the whole facade, so its albedo is :math:`(1 - f_w)(1 - a_{wall} - t_{wall}) + f_w(1 - a_{win} - t_{win})` and its emissivity is :math:`(1 - f_w)\varepsilon_{wall} + f_w\varepsilon_{win}`, where :math:`f_w` is ``ratio_window_to_wall``;
+   -  roof albedo is :math:`1 - a_{roof}` and roof emissivity is the external roof emissivity, where :math:`a` is the external absorptivity; STEBBS takes up no shortwave through opaque transmissivity, so that value does not enter;
+   -  the wall facet is the whole facade, so its albedo is :math:`(1 - f_w)(1 - a_{wall}) + f_w(1 - a_{win} - t_{win})`, where :math:`t_{win}` is the window transmissivity, and its emissivity is :math:`(1 - f_w)\varepsilon_{wall} + f_w\varepsilon_{win}`, where :math:`f_w` is ``ratio_window_to_wall``;
+   -  the roof direct-beam albedo multiplier (``roof_albedo_dir_mult_fact``) is not applied, because STEBBS uses one absorptivity for all roof shortwave;
    -  the facade temperature passed to SPARTACUS is the radiative temperature that, with that emissivity, emits the same longwave as the opaque wall and the windows at their own STEBBS temperatures.
 
 -  Vegetation (leaf) temperatures are currently set equal to the SPARTACUS vegetation-air temperature. When a valid RSL temperature profile is available, this temperature is interpolated to a representative vegetation height; otherwise it falls back to the forcing air temperature ``Temp_C``. The current implementation does not resolve separate leaf temperatures by canopy layer.

@@ -2066,6 +2066,7 @@ CONTAINS
       ! Roof and facade optical properties passed to SPARTACUS: the vertical-layer
       ! values, or the STEBBS envelope values when STEBBS is the facet model (gh#1101, gh#1102).
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: alb_roof_use, emis_roof_use, alb_wall_use, emis_wall_use
+      REAL(KIND(1D0)), DIMENSION(:, :), ALLOCATABLE :: roof_dir_mult_use
       REAL(KIND(1D0)) :: alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs
       LOGICAL :: stebbs_facets
 
@@ -2120,17 +2121,23 @@ CONTAINS
          ! same building so both schemes see one albedo and one emissivity.
          stebbs_facets = config%StorageHeatMethod == SHM_STEBBS &
                          .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED)
-         alb_roof_use = siteInfo%spartacus_layer%alb_roof
-         emis_roof_use = siteInfo%spartacus_layer%emis_roof
-         alb_wall_use = siteInfo%spartacus_layer%alb_wall
-         emis_wall_use = siteInfo%spartacus_layer%emis_wall
-         IF (stebbs_facets) THEN
-            CALL stebbs_facet_optics(siteInfo%building_archtype, &
-                                     alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs)
-            alb_roof_use = alb_roof_stebbs
-            emis_roof_use = emis_roof_stebbs
-            alb_wall_use = alb_wall_stebbs
-            emis_wall_use = emis_wall_stebbs
+         ! STEBBS applies one absorptivity to the total roof irradiance, so the
+         ! roof direct-beam albedo multiplier is neutral in that mode.
+         IF (ALLOCATED(siteInfo%spartacus_layer%alb_roof)) THEN
+            alb_roof_use = siteInfo%spartacus_layer%alb_roof
+            emis_roof_use = siteInfo%spartacus_layer%emis_roof
+            alb_wall_use = siteInfo%spartacus_layer%alb_wall
+            emis_wall_use = siteInfo%spartacus_layer%emis_wall
+            roof_dir_mult_use = siteInfo%spartacus_layer%roof_albedo_dir_mult_fact
+            IF (stebbs_facets) THEN
+               CALL stebbs_facet_optics(siteInfo%building_archtype, &
+                                        alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs)
+               alb_roof_use = alb_roof_stebbs
+               emis_roof_use = emis_roof_stebbs
+               alb_wall_use = alb_wall_stebbs
+               emis_wall_use = emis_wall_stebbs
+               roof_dir_mult_use = 1.0D0
+            END IF
          END IF
 
          tsfc_surf_storage = heatState%tsfc_surf
@@ -2209,7 +2216,7 @@ CONTAINS
                emis_roof => emis_roof_use, &
                alb_wall => alb_wall_use, &
                emis_wall => emis_wall_use, &
-               roof_albedo_dir_mult_fact => spartacusLayerPrm%roof_albedo_dir_mult_fact, &
+               roof_albedo_dir_mult_fact => roof_dir_mult_use, &
                wall_specular_frac => spartacusLayerPrm%wall_specular_frac, &
                n_vegetation_region_urban => spartacusPrm%n_vegetation_region_urban, &
                n_vegetation_region_forest => spartacusPrm%n_vegetation_region_forest, &

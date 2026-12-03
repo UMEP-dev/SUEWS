@@ -327,7 +327,7 @@ module module_type_stebbs
       REAL(KIND(1D0)), DIMENSION(45) :: energy_exchanges = 0.0D0
 
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textwall_C  ! Facade (opaque wall + windows) radiative temperature from STEBBS, passed to SPARTACUS [degC]
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textroof_C ! Roof external surface temperature from STEBBS[K]
+      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textroof_C ! Roof external surface temperature from STEBBS, passed to SPARTACUS [degC]
       LOGICAL :: wall_surface_active = .TRUE. ! depends on WWR
       LOGICAL :: window_surface_active = .TRUE.! depends on WWR
       ! flag for iteration safety - YES

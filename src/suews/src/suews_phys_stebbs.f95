@@ -572,9 +572,11 @@ CONTAINS
       ! Outdoor optical properties of the STEBBS building envelope as seen by
       ! the urban radiation scheme (gh#1101, gh#1102).
       !
-      ! STEBBS absorbs `absorptivity * K_in` on opaque facets and admits
-      ! `(absorptivity + transmissivity) * K_in` through windows, so the
-      ! shortwave a facet does not take up is `1 - absorptivity - transmissivity`.
+      ! STEBBS absorbs `absorptivity * K_in` on opaque facets (it does not use
+      ! an opaque transmissivity) and admits `(absorptivity + transmissivity) * K_in`
+      ! through windows, so the shortwave a facet does not take up is
+      ! `1 - absorptivity` for opaque wall and roof and
+      ! `1 - absorptivity - transmissivity` for windows.
       ! The wall facet seen by SPARTACUS is the whole facade, so its albedo and
       ! emissivity are the opaque-wall and window values weighted by the
       ! window-to-wall ratio. Using these values in SPARTACUS makes the shortwave
@@ -593,9 +595,9 @@ CONTAINS
       REAL(KIND(1D0)) :: alb_window ! window albedo [-]
 
       frac_window = building_archtype%WWR
-      alb_roof = 1.0D0 - building_archtype%roof_absorptivity - building_archtype%roof_transmissivity
+      alb_roof = 1.0D0 - building_archtype%roof_absorptivity
       emis_roof = building_archtype%roof_external_emissivity
-      alb_opaque_wall = 1.0D0 - building_archtype%wall_absorptivity - building_archtype%wall_transmissivity
+      alb_opaque_wall = 1.0D0 - building_archtype%wall_absorptivity
       alb_window = 1.0D0 - building_archtype%window_absorptivity - building_archtype%window_transmissivity
       alb_wall = (1.0D0 - frac_window)*alb_opaque_wall + frac_window*alb_window
       emis_wall = (1.0D0 - frac_window)*building_archtype%wall_external_emissivity &
@@ -2519,6 +2521,7 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
       STEBBS_DEFAULT, STEBBS_PROVIDED
    USE module_ctrl_error_state, ONLY: supy_error_flag
    USE module_phys_stebbs_func, ONLY: calculate_x1
+   USE module_phys_stebbs, ONLY: stebbs_facade_radiative_temperature
    USE module_ctrl_const_physconst, ONLY: C2K, sec_per_hour
    IMPLICIT NONE
 
@@ -2541,7 +2544,6 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
       RETURN
    END IF
 
-   self%Textwall_C = stebbsState%wall_outdoor_surface_temperature
    self%Textroof_C = stebbsState%roof_outdoor_surface_temperature
 
    self%QHload_heating_tstepFA = 0.0 ! currently only sensible but this needs to be  split into sensible and latent heat components
@@ -2677,6 +2679,11 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
    self%t_ext_roof = stebbsState%roof_outdoor_surface_temperature + C2K ! # Roof outdoor surface temperature (K)
    self%t_int_window = stebbsState%window_indoor_surface_temperature + C2K ! # Window indoor surface temperature (K)
    self%t_ext_window = stebbsState%window_outdoor_surface_temperature + C2K ! # Window outdoor surface temperature (K)
+   ! Facade (opaque wall + windows) radiative temperature passed to SPARTACUS,
+   ! formed as in the timestep update (gh#1101, gh#1102).
+   self%Textwall_C = stebbs_facade_radiative_temperature( &
+                     self%ratio_window_wall, self%emissivity_extwall, &
+                     self%emissivity_extwindow, self%t_ext_wall, self%t_ext_window) - C2K
    self%t_int_ground_floor = stebbsState%ground_floor_indoor_surface_temperature + C2K ! # Ground floor indoor surface temperature (K)
    self%t_ext_ground_floor = stebbsState%ground_floor_outdoor_surface_temperature + C2K ! # Ground floor outdoor surface temperature (K)
    IF (config%setpointmethod == SETPOINT_SCHEDULED) THEN

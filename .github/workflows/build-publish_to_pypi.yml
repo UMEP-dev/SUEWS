@@ -908,19 +908,23 @@ jobs:
             echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
           fi
 
-  # Pull requests: the cost_markers lint restricted to the test files the PR
-  # adds or changes, with the result added to the CI summary comment that
-  # post-ci-summary writes, so a heavy test without a cost marker is named
-  # while its author is still on the PR (the 42 tests the nightly of
-  # 14 November 2026 flagged all sat in one file #1894 had added, and the
-  # nightly told nobody). It informs and never gates: every step that can fail
-  # carries continue-on-error, so does the job, and pr-gate does not need it.
-  # The lint and the comment script come from the base branch, as in
-  # post-ci-summary, because the job holds a write token; the metrics
-  # artefacts and file names it reads are data. PR tiers do not run `slow`
-  # tests (smoke skips `medium` too), so the comment states how many tests it
-  # measured and says nothing when none of the changed tests ran. A fork PR's
-  # token is read-only, so there the comment step is skipped and a notice
+  # Pull requests: blocking Gate G6 cost-marker check (#2366, #2536) restricted
+  # to the test files the PR adds or changes, wired into pr-gate (PR build
+  # validation) and adding its result to the CI summary comment that
+  # post-ci-summary writes. Neither the job nor the lint step carries
+  # continue-on-error, so drifted cost markers in changed test files fail the
+  # job and block pr-gate. Artifact downloads keep continue-on-error so a lane
+  # that legitimately did not produce metrics does not abort the job before
+  # check_cost_markers.py inspects the remaining lanes (and fails closed if no
+  # per-test records exist). The lint and the comment script come from the base
+  # branch, as in post-ci-summary, because the job holds a write token; the
+  # metrics artefacts and file names it reads are data. PR tiers do not run
+  # `slow` tests (physics-core skips non-smoke physics tests too), so the
+  # comment states how many tests it measured and says nothing when none of the
+  # changed tests ran. Sticky PR-comment updates run on success() || failure()
+  # with continue-on-error on same-repository PRs so findings still post when
+  # the gate fails without letting a comment error mask a green run; a fork
+  # PR's token is read-only, so there the comment step is skipped and a notice
   # says the result is in the job summary.
   cost_markers_pr:
     name: Cost markers of changed tests
@@ -936,7 +940,6 @@ jobs:
         needs.build_wheels.result == 'success' || needs.build_wheels.result == 'failure'
       )
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 10
     permissions:
       contents: read
@@ -989,11 +992,11 @@ jobs:
           path: ci-metrics/physics
 
       - name: Check the cost markers of the changed test files
-        continue-on-error: true
         shell: bash
         env:
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-files || '[]' }}
         run: |
+          mkdir -p ci-metrics
           # File names are PR data: read them into an array through jq, never
           # into the text of a command.
           mapfile -t files < <(printf '%s' "$TESTS_FILES" | jq -r '.[] | select(test("^test/.+\\.py$"))')
@@ -1007,7 +1010,7 @@ jobs:
             --json cost-markers.json --markdown "$GITHUB_STEP_SUMMARY"
 
       - name: Add the result to the CI summary comment
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: (success() || failure()) && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
@@ -1026,21 +1029,24 @@ jobs:
       # A fork PR's token cannot edit comments (GitHub restricts it to read),
       # so say where the result is instead of failing the comment step.
       - name: Explain why a fork PR gets no comment
-        if: github.event.pull_request.head.repo.full_name != github.repository
+        if: (success() || failure()) && github.event.pull_request.head.repo.full_name != github.repository
         shell: bash
         run: |
           echo "::notice title=Cost markers::This pull request comes from a fork, whose workflow token is read-only, so the CI summary comment is not edited. The cost-marker result is in this job's summary."
 
-  # Pull requests (ready tiers): report-only guard that checks whether the PR
-  # makes the Linux cp312 tooling, unit, native, or physics lanes slower by more
-  # than 10% relative to the unchanged reference cohort in the committed
-  # baseline (`scripts/lint/test_duration_baseline.json`), or leaves new/changed
-  # tests over the repository's cost-marker thresholds without the matching
-  # marker. It downloads both unsharded and N-sharded lane artefacts into
-  # separate subdirectories (aggregating across shards after per-shard scaling),
-  # emits warning annotations and a job summary, and adds an advisory section to
-  # the CI summary comment. It never gates: continue-on-error is true on the job
-  # and steps, and neither pr-gate nor report_scheduled_run depends on it.
+  # Pull requests (ready tiers): blocking Gate G6 duration guard (#2366, #2536)
+  # that checks whether the PR makes the Linux cp312 tooling, unit, native, or
+  # physics lanes slower by more than 10% relative to the unchanged reference
+  # cohort in the calibrated Schema-2 baseline
+  # (`scripts/lint/test_duration_baseline.json`), or leaves new/changed tests
+  # over the repository's cost-marker thresholds without the matching marker.
+  # It downloads both unsharded and N-sharded lane artefacts into separate
+  # subdirectories (aggregating across shards after per-shard scaling), emits
+  # annotations and a job summary, and updates the CI summary comment on
+  # same-repository PRs (with continue-on-error on the comment step; fork PRs
+  # receive the job summary and a notice). Neither the job nor the evaluation
+  # step carries continue-on-error, and pr-gate depends on it on pull_request
+  # (report_scheduled_run does not).
   # Ordering post-ci-summary -> cost_markers_pr -> test_duration_guard (with
   # always()) prevents concurrent updates to the sticky PR comment.
   test_duration_guard:
@@ -1057,7 +1063,6 @@ jobs:
       (needs.build_wheels.result == 'success' || needs.build_wheels.result == 'failure') &&
       (needs.cost_markers_pr.result == 'success' || needs.cost_markers_pr.result == 'failure' || needs.cost_markers_pr.result == 'skipped')
     runs-on: ubuntu-latest
-    continue-on-error: true
     timeout-minutes: 10
     permissions:
       contents: read
@@ -1113,7 +1118,6 @@ jobs:
           path: ci-metrics/physics
 
       - name: Check runner-normalised test durations against baseline
-        continue-on-error: true
         shell: bash
         env:
           TESTS_FILES: ${{ needs.detect-changes.outputs.tests-files || '[]' }}
@@ -1144,7 +1148,7 @@ jobs:
             --markdown "$GITHUB_STEP_SUMMARY"
 
       - name: Add the duration-guard result to the CI summary comment
-        if: github.event.pull_request.head.repo.full_name == github.repository
+        if: (success() || failure()) && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
@@ -1171,7 +1175,7 @@ jobs:
             });
 
       - name: Explain why a fork PR gets no duration-guard comment
-        if: github.event.pull_request.head.repo.full_name != github.repository
+        if: (success() || failure()) && github.event.pull_request.head.repo.full_name != github.repository
         shell: bash
         run: |
           echo "::notice title=Test duration guard::This pull request comes from a fork, whose workflow token is read-only, so the CI summary comment is not edited. The duration-guard result is in this job's summary."
@@ -1575,6 +1579,8 @@ jobs:
       - build_wheels
       - build_mcp
       - core_guard
+      - cost_markers_pr
+      - test_duration_guard
       - check_test_markers
       - check_physics_label
       - detect-changes
@@ -1656,6 +1662,8 @@ jobs:
           # wheel build (#2284).
           LOWEST_DIRECT_DEPS_RESULT: ${{ steps.lowest-direct-result.outputs.result }}
           LOWEST_DIRECT_DEPS_REQUIRED: ${{ needs.build_wheels.result == 'success' && needs.detect-changes.outputs.dependency-audit-changed == 'true' }}
+          COST_MARKERS_PR_RESULT: ${{ needs.cost_markers_pr.result }}
+          DURATION_GUARD_RESULT: ${{ needs.test_duration_guard.result }}
           RUST_TEST_RESULT: ${{ needs.rust_test.result }}
           RUST_TEST_CHANGED: ${{ needs.detect-changes.outputs.rust-test-changed }}
           RUST_CLIPPY_RESULT: ${{ needs.rust_clippy.result }}

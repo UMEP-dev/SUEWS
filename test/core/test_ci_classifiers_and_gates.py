@@ -2245,3 +2245,99 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
         check=False,
     )
     assert witness not in collect_smoke.stdout
+
+
+def test_gate_g6_promotes_pr_guards_and_keeps_nightly_advisory_and_fork_safe() -> None:
+    """Gate G6 blocks pr-gate on cost_markers_pr and test_duration_guard while keeping nightly advisory and fork PRs safe."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    jobs = wf["jobs"]
+
+    # 1. Nightly cost_markers stays advisory (continue-on-error: true) and outside pr-gate.
+    nightly_cost = jobs["cost_markers"]
+    assert nightly_cost["continue-on-error"] is True
+    assert "cost_markers" not in jobs["pr-gate"]["needs"]
+    assert "cost_markers" in jobs["report_scheduled_run"]["needs"]
+
+    # 2. PR guards run without job-level or check-step continue-on-error and wire into pr-gate.
+    pr_gate = jobs["pr-gate"]
+    pr_gate_step = next(
+        s for s in pr_gate["steps"] if s.get("name") == "Check build results"
+    )
+    for job_id, check_step_name, comment_step_name, fork_step_name, env_var in (
+        (
+            "cost_markers_pr",
+            "Check the cost markers of the changed test files",
+            "Add the result to the CI summary comment",
+            "Explain why a fork PR gets no comment",
+            "COST_MARKERS_PR_RESULT",
+        ),
+        (
+            "test_duration_guard",
+            "Check runner-normalised test durations against baseline",
+            "Add the duration-guard result to the CI summary comment",
+            "Explain why a fork PR gets no duration-guard comment",
+            "DURATION_GUARD_RESULT",
+        ),
+    ):
+        job = jobs[job_id]
+        assert not job.get("continue-on-error", False), job_id
+        assert job_id in pr_gate["needs"], job_id
+        assert pr_gate_step["env"][env_var] == f"${{{{ needs.{job_id}.result }}}}"
+        assert job_id not in jobs["report_scheduled_run"]["needs"], job_id
+
+        check_step = next(s for s in job["steps"] if s.get("name") == check_step_name)
+        assert not check_step.get("continue-on-error", False), job_id
+        assert "${{" not in check_step["run"], job_id
+
+        # Artifact downloads stay resilient when a subset of lanes did not run.
+        download_steps = [
+            s
+            for s in job["steps"]
+            if str(s.get("uses", "")).startswith("actions/download-artifact@")
+        ]
+        assert len(download_steps) == 4, job_id
+        for dl in download_steps:
+            assert dl.get("continue-on-error") is True, (job_id, dl.get("name"))
+
+        # Sticky-comment updates and fork notices run on failure as well as success,
+        # and fork PRs never fail on read-only comment permissions.
+        comment_step = next(
+            s for s in job["steps"] if s.get("name") == comment_step_name
+        )
+        assert comment_step.get("continue-on-error") is True, job_id
+        assert "success() || failure()" in comment_step["if"], job_id
+        assert (
+            "github.event.pull_request.head.repo.full_name == github.repository"
+            in comment_step["if"]
+        ), job_id
+
+        fork_step = next(s for s in job["steps"] if s.get("name") == fork_step_name)
+        assert "success() || failure()" in fork_step["if"], job_id
+        assert (
+            "github.event.pull_request.head.repo.full_name != github.repository"
+            in fork_step["if"]
+        ), job_id
+
+    # 3. Job dependency graph remains acyclic with sticky-comment serialisation preserved.
+    assert "post-ci-summary" in jobs["cost_markers_pr"]["needs"]
+    assert "cost_markers_pr" in jobs["test_duration_guard"]["needs"]
+    visited: dict[str, int] = {}
+
+    def _visit(node: str) -> None:
+        state = visited.get(node, 0)
+        assert state != 1, f"circular job dependency involving {node}"
+        if state == 2:
+            return
+        visited[node] = 1
+        raw_needs = jobs[node].get("needs", [])
+        deps = [raw_needs] if isinstance(raw_needs, str) else list(raw_needs)
+        for dep in deps:
+            _visit(dep)
+        visited[node] = 2
+
+    for job_id in jobs:
+        _visit(job_id)

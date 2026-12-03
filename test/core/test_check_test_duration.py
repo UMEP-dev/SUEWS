@@ -1418,7 +1418,7 @@ def test_derived_arithmetic_overflow_in_evaluation_and_baseline_is_handled_clean
 
 @pytest.mark.smoke
 def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> None:
-    """Committed baseline is valid; CI job is report-only, standard-PR-only, and path-filtered."""
+    """Committed baseline is valid; PR guard jobs gate pr-gate on ready PR tiers and stay path-filtered."""
     baseline_path = REPO_ROOT / "scripts/lint/test_duration_baseline.json"
     baseline = guard.load_baseline(baseline_path)
     assert baseline.schema_version == 2
@@ -1445,9 +1445,12 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     )
     job = workflow["jobs"]["test_duration_guard"]
     cost_job = workflow["jobs"]["cost_markers_pr"]
-    # Report-only and never wired into pr-gate or report_scheduled_run.
-    assert job["continue-on-error"] is True
-    assert "test_duration_guard" not in workflow["jobs"]["pr-gate"]["needs"]
+    # Gate G6 (#2366, #2536): PR guards block pr-gate on pull_request and never feed
+    # report_scheduled_run; nightly cost_markers stays advisory.
+    assert not job.get("continue-on-error") and not cost_job.get("continue-on-error")
+    assert {"cost_markers_pr", "test_duration_guard"} <= set(
+        workflow["jobs"]["pr-gate"]["needs"]
+    )
     assert (
         "test_duration_guard"
         not in workflow["jobs"]["report_scheduled_run"]["needs"]
@@ -1488,13 +1491,14 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
         assert "name" not in dl["with"]
         assert not dl["with"].get("merge-multiple")
 
-    # PR test-file list is passed via env + jq, never interpolated into the command.
+    # PR test-file list is passed via env + jq, never interpolated into the command,
+    # and the check step itself is blocking (no continue-on-error).
     check_step = next(
         s
         for s in job["steps"]
         if s.get("name") == "Check runner-normalised test durations against baseline"
     )
-    assert "${{" not in check_step["run"]
+    assert not check_step.get("continue-on-error") and "${{" not in check_step["run"]
     assert check_step["env"]["TESTS_FILES"] == (
         "${{ needs.detect-changes.outputs.tests-files || '[]' }}"
     )
@@ -1502,6 +1506,9 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
         s
         for s in job["steps"]
         if s.get("name") == "Add the duration-guard result to the CI summary comment"
+    )
+    assert comment_step["continue-on-error"] is True and (
+        "success() || failure()" in comment_step["if"]
     )
     assert comment_step["env"]["TEST_TIER"] == (
         "${{ needs.determine_matrix.outputs.test_tier }}"

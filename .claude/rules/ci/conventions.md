@@ -394,9 +394,10 @@ into `pr-gate` (reporting through `PR build validation`, calibrated from
 post-`03bdde1fe2` hosted runs; if runner noise or false positives recur later,
 handle in a dedicated follow-up issue or PR rather than silently reverting to
 warn-only). [decision: software maintainer, 2026-12-03]
-On the current workflow tree, `cost_markers_pr` and `test_duration_guard` still
-carry job-level `continue-on-error: true` and are not yet listed in `pr-gate`'s
-`needs:` block. [fact: git grep -n -A 16 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && git grep -n -A 16 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && ! git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -qE "cost_markers_pr|test_duration_guard"]
+On the current workflow tree, `cost_markers_pr` and `test_duration_guard` run
+without job-level `continue-on-error: true`, are listed in `pr-gate`'s `needs:`
+block, and pass `COST_MARKERS_PR_RESULT` and `DURATION_GUARD_RESULT` to
+`pr-gate.sh`. [fact: ! git grep -n -A 16 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && ! git grep -n -A 16 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "continue-on-error: true" && git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -q "cost_markers_pr" && git grep -n -A 25 "^  pr-gate:" .github/workflows/build-publish_to_pypi.yml | grep -q "test_duration_guard" && git grep -n "COST_MARKERS_PR_RESULT:" .github/workflows/build-publish_to_pypi.yml && git grep -n "DURATION_GUARD_RESULT:" .github/workflows/build-publish_to_pypi.yml]
 The thresholds and their reasoning are in `.claude/rules/tests/patterns.md`.
 
 ---

@@ -1021,30 +1021,26 @@ def _has_redundant_choice_enumeration(help_text: str, choices: Sequence[str]) ->
     if len(choices) < 2:
         return False
 
+    unwrapped = re.sub(
+        r"``([^`]+)``|`([^`]+)`|(?<!\w)'([^']+)'|\"([^\"]+)\"",
+        lambda match: next(g for g in match.groups() if g is not None),
+        help_text,
+    )
     ordered = sorted((str(c) for c in choices), key=len, reverse=True)
     token_alts = "|".join(re.escape(c) for c in ordered)
-    quoted_token = (
-        rf"(?:``(?:{token_alts})``|`(?:{token_alts})`"
-        rf"|'(?:{token_alts})'|\"(?:{token_alts})\")"
-    )
-    bare_token = rf"(?<![\w`'.-])(?:{token_alts})(?![\w`'-]|\.\w)"
-    any_token = rf"(?:{quoted_token}|{bare_token})"
+    bare_token = rf"(?<![\w.-])(?:{token_alts})(?![\w-]|\.\w)"
     sep = r"(?:\s*(?:,|/|\||;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)"
     list_pattern = re.compile(
-        rf"{any_token}(?:{sep}{any_token}){{{len(choices) - 1},}}",
+        rf"{bare_token}(?:{sep}{bare_token}){{{len(choices) - 1},}}",
         re.IGNORECASE,
     )
     token_re = re.compile(
-        rf"(?:``({token_alts})``|`({token_alts})`|'({token_alts})'"
-        rf"|\"({token_alts})\"|(?<![\w`'.-])({token_alts})(?![\w`'-]|\.\w))",
+        rf"(?<![\w.-])({token_alts})(?![\w-]|\.\w)",
         re.IGNORECASE,
     )
     expected = {str(c).casefold() for c in choices}
-    for match in list_pattern.finditer(help_text):
-        found = {
-            next(group for group in m.groups() if group is not None).casefold()
-            for m in token_re.finditer(match.group(0))
-        }
+    for match in list_pattern.finditer(unwrapped):
+        found = {m.group(1).casefold() for m in token_re.finditer(match.group(0))}
         if found == expected:
             return True
     return False
@@ -1074,7 +1070,9 @@ def test_cli_options_use_show_default_instead_of_handwritten_default_prose() -> 
     for path, cmd in _walk_click_tree(suews_cli_root):
         cmd_label = " ".join(("suews", *path))
         cmd_show_default = bool((cmd.context_settings or {}).get("show_default"))
-        cmd_help = cmd.help or ""
+        cmd_help = "\n".join(
+            text for text in (cmd.help or "", cmd.short_help or "") if text
+        )
         if residual_command_default.search(cmd_help):
             duplicated_command_prose.append(f"{cmd_label}: {cmd_help!r}")
         for param in cmd.params:
@@ -1141,6 +1139,34 @@ def test_cli_choice_options_do_not_duplicate_choices_in_prose() -> None:
     assert not duplicated_choice_prose, (
         f"click.Choice options repeating choices in help=: {duplicated_choice_prose}"
     )
+
+
+@pytest.mark.parametrize(
+    ("help_text", "choices", "expected"),
+    [
+        ("Output format. Choices: text, json.", ("text", "json"), True),
+        ("Choose ``text``, ``json``.", ("text", "json"), True),
+        ("Output format: ``text|json``.", ("text", "json"), True),
+        ("Handle Phase B: suggest, apply, or off", ("suggest", "apply", "off"), True),
+        (
+            "'time' aligns on timestamps; 'positional' compares rows by order.",
+            ("time", "positional"),
+            False,
+        ),
+        (
+            "1.0.0-1.2.0 carry legacy xsmd, 2.0.0 carries sm.",
+            ("1.0.0", "1.1.0", "1.2.0", "2.0.0"),
+            False,
+        ),
+    ],
+)
+def test_choice_enumeration_guard_witnesses(
+    help_text: str,
+    choices: tuple[str, ...],
+    expected: bool,
+) -> None:
+    """Choice guard catches quoted/bare lists without flagging semantic prose."""
+    assert _has_redundant_choice_enumeration(help_text, choices) is expected
 
 
 def test_validate_help_renders_click_defaults_from_code() -> None:

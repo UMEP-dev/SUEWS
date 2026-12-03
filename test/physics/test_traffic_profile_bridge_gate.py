@@ -6,7 +6,9 @@
 bridge used to require the profile whenever emissions was not 0, so the repaired
 configuration was refused at the native handoff. These witnesses hand a null
 traffic profile to the bridge and check that it is unread there: restoring the
-profile leaves every output unchanged.
+profile leaves every output unchanged. The public ``SUEWSSimulation`` path also
+builds ``df_state``, where a fully null day used to be refused; it now carries
+the default profile there, so the repaired file loads, runs and round-trips.
 """
 
 import copy
@@ -119,3 +121,42 @@ def test_null_traffic_slot_runs_through_public_simulation(sample):
 
     # ACT / ASSERT
     pd.testing.assert_frame_equal(run(perturbed), run(data), check_exact=True)
+
+
+def _load_and_run(
+    path: Path, forcing: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Load a YAML file through ``SUEWSSimulation`` and return its output and ``df_state``."""
+    sim = SUEWSSimulation()
+    sim.update_config(str(path), auto_load_forcing=False)
+    sim.update_forcing(forcing)
+    return sim.run(clip_to_forcing=True).df, sim.state_init
+
+
+@pytest.mark.parametrize("emissions", [1, 2, 3])
+def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissions):
+    """``validate --science-fixes apply`` then ``SUEWSSimulation.run`` under emissions 1-3."""
+    # ARRANGE: repair the file, and keep a copy with the original profile restored
+    data, forcing = copy.deepcopy(sample[0]), sample[1]
+    data["model"]["physics"]["emissions"] = {"value": emissions}
+    original_profile = copy.deepcopy(_traffic_profile(data))
+    repaired_path = _repair(tmp_path, data)
+    restored_raw = yaml.safe_load(repaired_path.read_text(encoding="utf-8"))
+    _traffic_profile(restored_raw).update(copy.deepcopy(original_profile))
+    restored_path = tmp_path / "restored_traffic.yml"
+    restored_path.write_text(yaml.safe_dump(restored_raw), encoding="utf-8")
+
+    # ACT: the repaired file loads and runs through the public API, and its
+    # df_state runs again through the legacy DFState adapter
+    df_repaired, df_state = _load_and_run(repaired_path, forcing)
+    df_restored, _ = _load_and_run(restored_path, forcing)
+    with pytest.warns(DeprecationWarning, match="legacy DFState"):
+        sim_state = SUEWSSimulation.from_state(df_state)
+    sim_state.update_forcing(forcing)
+    df_from_state = sim_state.run(clip_to_forcing=True).df
+
+    # ASSERT: the profile is unread, so neither path moves any output
+    assert len(df_repaired) == SHORT_STEPS
+    assert df_state["traffprof_24hr"].notna().all(axis=None)
+    pd.testing.assert_frame_equal(df_repaired, df_restored, check_exact=True)
+    pd.testing.assert_frame_equal(df_from_state, df_repaired, check_exact=True)

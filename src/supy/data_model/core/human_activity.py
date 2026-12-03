@@ -408,10 +408,53 @@ def _normalise_inactive_hourly_profile(
     return (True, inst)
 
 
+def _fill_unread_null_days(
+    profile: HourlyProfile | None, default: HourlyProfile
+) -> HourlyProfile | None:
+    """Replace each fully null day of an unread *profile* with *default*'s day."""
+    if profile is None:
+        return None
+    if not isinstance(profile, HourlyProfile):
+        return profile
+    days: dict[str, Any] = {}
+    replaced = False
+    for day_key in ("working_day", "holiday"):
+        day_map = getattr(profile, day_key, None)
+        fully_null = day_map is None or (
+            isinstance(day_map, Mapping)
+            and len(day_map) > 0
+            and all(v is None for v in day_map.values())
+        )
+        if fully_null:
+            days[day_key] = dict(getattr(default, day_key))
+            replaced = True
+        else:
+            days[day_key] = day_map
+    if not replaced:
+        return profile
+    return type(profile).model_construct(**days, ref=profile.ref)
+
+
 def _hourly_profile_to_df_state_cols(
-    profile: Optional[HourlyProfile], grid_id: int, param_name: str
+    profile: HourlyProfile | None,
+    grid_id: int,
+    param_name: str,
+    *,
+    unread_default: HourlyProfile | None = None,
 ) -> dict:
+    """Return the ``df_state`` columns of an hourly profile.
+
+    All-NaN columns encode ``profile=None``, and an all-NaN day encodes that
+    day as ``None``, so a day whose slots are all null cannot be exported as
+    such. *unread_default* is given only when the selected scheme does not
+    read the profile: a fully null day (``None`` or every slot null) is then
+    exported as the matching day of *unread_default*, which the kernel never
+    sees, instead of being refused (gh#2491). Without it the export stays
+    strict.
+    """
     cols = {("gridiv", "0"): grid_id}
+    if unread_default is not None:
+        profile = _fill_unread_null_days(profile, unread_default)
     if profile is None:
         for day_idx in (0, 1):
             for hour in range(24):
@@ -1489,6 +1532,32 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             object.__setattr__(self, "_parent_config_ref", _WeakConfigRef(config))
         object.__setattr__(self, "_emissions_validation_active", active)
 
+    def _is_traffic_profile_unread_while_active(self) -> bool:
+        """Return True when emissions are on but the kernel skips the traffic profile.
+
+        ``suews_phys_anthro.f95`` reads ``TraffProf_24hr`` only under the
+        detailed QF methods (units digit 4-6), which is also the condition
+        under which the data model refuses a null slot
+        (``HOURLY_PROFILE_NULL_SLOT_DIGITS``). Without a parent configuration
+        the emissions code is unknown and the profile is treated as read.
+        """
+        from ..validation.required_fields import (  # ruff: ignore[import-outside-top-level]
+            HOURLY_PROFILE_NULL_SLOT_DIGITS,
+        )
+
+        parent_ref = getattr(self, "_parent_config_ref", None)
+        parent_cfg = parent_ref.get() if parent_ref is not None else None
+        if parent_cfg is None:
+            return False
+        physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+        em_code = resolve_emissions_code(physics)
+        if em_code is None or not is_anthropogenic_emissions_active(em_code):
+            return False
+        read_digits = HOURLY_PROFILE_NULL_SLOT_DIGITS[
+            "anthropogenic_emissions.co2.profile_traffic_24hr"
+        ]
+        return em_code % 10 not in read_digits
+
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_co2_params(cls, data: Any, handler: Any) -> "CO2Params":
@@ -1888,16 +1957,29 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
                 cols, profile._to_df_state_cols(grid_id, param_name), fill_na=True
             )
 
-        hourly_profiles = {
-            "traffprof_24hr": self.profile_traffic_24hr,
-            "humactivity_24hr": self.profile_human_activity_24hr,
-        }
-        for param_name, profile in hourly_profiles.items():
-            merge_df_state_cols(
-                cols,
-                _hourly_profile_to_df_state_cols(profile, grid_id, param_name),
-                fill_na=True,
-            )
+        # Under emissions units digit 1-3 the kernel never reads the traffic
+        # profile, and --science-fixes apply nulls it there; a fully null day
+        # is exported as the default profile rather than refused (gh#2491).
+        traffic_default = (
+            HourlyProfile() if self._is_traffic_profile_unread_while_active() else None
+        )
+        merge_df_state_cols(
+            cols,
+            _hourly_profile_to_df_state_cols(
+                self.profile_traffic_24hr,
+                grid_id,
+                "traffprof_24hr",
+                unread_default=traffic_default,
+            ),
+            fill_na=True,
+        )
+        merge_df_state_cols(
+            cols,
+            _hourly_profile_to_df_state_cols(
+                self.profile_human_activity_24hr, grid_id, "humactivity_24hr"
+            ),
+            fill_na=True,
+        )
 
         return dict(sorted(cols.items()))
 

@@ -177,8 +177,8 @@ def cli(ctx, verbose, quiet, schema_version, out_format):
     including version checking, migration between versions, and schema export.
 
     When invoked without a subcommand (``suews schema [--version V]
-    [--format json|text]``), it returns a single envelope wrapping the
-    JSON Schema for the requested (or current) version.
+    [--format F]``), it returns a single envelope wrapping the
+    JSON Schema for the requested version.
     """
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose

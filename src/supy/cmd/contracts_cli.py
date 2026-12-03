@@ -150,7 +150,7 @@ def show_cmd(
     artefact: str,
     output_format: str,
 ) -> None:
-    """Inspect a forcing or output contract catalogue, schema, or manifest."""
+    """Inspect a forcing or output contract artefact."""
     started_at = _now_iso()
     command = "suews contracts show"
     iface = interface.lower()

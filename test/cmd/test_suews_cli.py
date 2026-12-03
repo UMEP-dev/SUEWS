@@ -1023,19 +1023,28 @@ def _has_redundant_choice_enumeration(help_text: str, choices: Sequence[str]) ->
 
     ordered = sorted((str(c) for c in choices), key=len, reverse=True)
     token_alts = "|".join(re.escape(c) for c in ordered)
-    quoted_token = rf"(?:['\"`]?)(?:{token_alts})(?:['\"`]?)"
+    quoted_token = (
+        rf"(?:``(?:{token_alts})``|`(?:{token_alts})`"
+        rf"|'(?:{token_alts})'|\"(?:{token_alts})\")"
+    )
+    bare_token = rf"(?<![\w`'.-])(?:{token_alts})(?![\w`'-]|\.\w)"
+    any_token = rf"(?:{quoted_token}|{bare_token})"
     sep = r"(?:\s*(?:,|/|\||;)\s*(?:(?:or|and)\s+)?|\s+(?:or|and)\s+)"
     list_pattern = re.compile(
-        rf"(?<![\w`'.-]){quoted_token}(?:{sep}{quoted_token}){{{len(choices) - 1},}}(?![\w`'.-])",
+        rf"{any_token}(?:{sep}{any_token}){{{len(choices) - 1},}}",
         re.IGNORECASE,
     )
     token_re = re.compile(
-        rf"(?<![\w`'.-])['\"`]?({token_alts})['\"`]?(?![\w`'.-])",
+        rf"(?:``({token_alts})``|`({token_alts})`|'({token_alts})'"
+        rf"|\"({token_alts})\"|(?<![\w`'.-])({token_alts})(?![\w`'-]|\.\w))",
         re.IGNORECASE,
     )
     expected = {str(c).casefold() for c in choices}
     for match in list_pattern.finditer(help_text):
-        found = {m.group(1).casefold() for m in token_re.finditer(match.group(0))}
+        found = {
+            next(group for group in m.groups() if group is not None).casefold()
+            for m in token_re.finditer(match.group(0))
+        }
         if found == expected:
             return True
     return False
@@ -1047,12 +1056,15 @@ def test_cli_options_use_show_default_instead_of_handwritten_default_prose() -> 
     residual_option_default = re.compile(
         r"(?:\(\s*default\s*:|\bdefault\s*:|\bdefaults?\s+to\b"
         r"|\bthe\s+default\s+is\b|\bby\s+default\b"
-        r"|\b(?:when|if)\s+omitted\b|\bomit\s+to\b)",
+        r"|\b(?:when|if)\s+omitted\b|\bomit\s+to\b"
+        r"|\(\s*or\s+current\b)",
         re.IGNORECASE,
     )
     residual_command_default = re.compile(
         r"(?:\(\s*default\s*:|\bdefault\s*:|\bdefaults?\s+to\b"
-        r"|\bthe\s+default\s+is\b|\bby\s+default\b)",
+        r"|\bthe\s+default\s+is\b|\bby\s+default\b"
+        r"|\b(?:when|if)\s+omitted\b|\bomit\s+to\b"
+        r"|\(\s*or\s+current\b)",
         re.IGNORECASE,
     )
     missing_show_default: list[str] = []
@@ -1103,6 +1115,9 @@ def test_cli_choice_options_do_not_duplicate_choices_in_prose() -> None:
 
     for path, cmd in _walk_click_tree(suews_cli_root):
         cmd_label = " ".join(("suews", *path))
+        cmd_help = "\n".join(
+            text for text in (cmd.help or "", cmd.short_help or "") if text
+        )
         for param in cmd.params:
             if not isinstance(param, click.Option) or param.hidden:
                 continue
@@ -1114,6 +1129,10 @@ def test_cli_choice_options_do_not_duplicate_choices_in_prose() -> None:
             if _has_redundant_choice_enumeration(help_text, param.type.choices):
                 duplicated_choice_prose.append(
                     f"{cmd_label} {param.opts[0]}: {help_text!r}"
+                )
+            if _has_redundant_choice_enumeration(cmd_help, param.type.choices):
+                duplicated_choice_prose.append(
+                    f"{cmd_label} (command help for {param.opts[0]}): {cmd_help!r}"
                 )
 
     assert not disabled_show_choices, (

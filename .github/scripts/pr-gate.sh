@@ -60,6 +60,14 @@
 #                                   permits skipped without weakening >=3.12 PR enforcement)
 #   ABI3_SMOKE_REQUIRED          -- Schema 2: optional 'true'|'false' (cannot suppress
 #                                   mandatory abi3_smoke coverage)
+#
+# Optional Gate G6 PR guard gates (#2366 / #2349 W1-10b):
+#   COST_MARKERS_PR_RESULT       -- needs.cost_markers_pr.result (optional; defaults to
+#                                   skipped when unset or empty for un-rebased callers
+#                                   and merge_group runs)
+#   DURATION_GUARD_RESULT        -- needs.test_duration_guard.result (optional; defaults
+#                                   to skipped when unset or empty for un-rebased callers
+#                                   and merge_group runs)
 
 set -euo pipefail
 
@@ -82,6 +90,8 @@ CHECK_MARKERS_RESULT="${CHECK_MARKERS_RESULT:-skipped}"
 PHYSICS_LABEL_RESULT="${PHYSICS_LABEL_RESULT:-skipped}"
 LOWEST_DIRECT_DEPS_RESULT="${LOWEST_DIRECT_DEPS_RESULT:-skipped}"
 LOWEST_DIRECT_DEPS_REQUIRED="${LOWEST_DIRECT_DEPS_REQUIRED:-false}"
+COST_MARKERS_PR_RESULT="${COST_MARKERS_PR_RESULT:-skipped}"
+DURATION_GUARD_RESULT="${DURATION_GUARD_RESULT:-skipped}"
 BUILD_MCP_RESULT="${BUILD_MCP_RESULT:-skipped}"
 PHYSICS_CHANGE="${PHYSICS_CHANGE:-false}"
 CORE_GUARD_RESULT="${CORE_GUARD_RESULT-unset}"
@@ -139,6 +149,8 @@ echo "core_guard: ${CORE_GUARD_RESULT} (test_tier=${TEST_TIER:-unset})"
 echo "check_test_markers: ${CHECK_MARKERS_RESULT}"
 echo "check_physics_label: ${PHYSICS_LABEL_RESULT}"
 echo "lowest_direct_deps: ${LOWEST_DIRECT_DEPS_RESULT} (required=${LOWEST_DIRECT_DEPS_REQUIRED})"
+echo "cost_markers_pr: ${COST_MARKERS_PR_RESULT}"
+echo "test_duration_guard: ${DURATION_GUARD_RESULT}"
 echo "schema_version_audit: ${SCHEMA_AUDIT_RESULT}"
 echo "data_interface_audit: ${DATA_INTERFACE_AUDIT_RESULT}"
 echo "rust_test: ${RUST_TEST_RESULT} (changed=${RUST_TEST_CHANGED})"
@@ -244,6 +256,37 @@ else
   echo "  lowest_direct_deps: ${LOWEST_DIRECT_DEPS_RESULT}"
   VALIDATION_PASSED=false
 fi
+
+# Gate G6 PR guard checks (#2366 / #2349 W1-10b): cost_markers_pr and
+# test_duration_guard only run on pull_request events (and legitimately skip on
+# docs-only or non-qualifying PRs, on merge_group, and for un-rebased callers
+# that do not yet pass these variables). Accept success or skipped; fail closed
+# on failure, cancelled, timed_out, or any other unexpected status.
+check_pr_guard_gate() {
+  local name="$1"
+  local status="$2"
+  local skip_reason="$3"
+
+  if [[ "${status}" == "success" ]]; then
+    echo "[OK] ${name}: success"
+  elif [[ "${status}" == "skipped" ]]; then
+    if [[ "${EVENT_NAME}" == "pull_request" ]]; then
+      echo "[OK] ${name}: skipped (${skip_reason})"
+    elif [[ "${EVENT_NAME}" == "merge_group" ]]; then
+      echo "[OK] ${name}: skipped (pull_request only)"
+    else
+      echo "[OK] ${name}: skipped (not a pull_request run)"
+    fi
+  else
+    echo "[X] PR guard gate '${name}' did not succeed (status=${status})"
+    echo "  ${name}: ${status}"
+    VALIDATION_PASSED=false
+  fi
+}
+
+echo "Validating Gate G6 PR guard checks (cost_markers_pr, test_duration_guard)..."
+check_pr_guard_gate "cost_markers_pr" "${COST_MARKERS_PR_RESULT}" "tests unchanged or not reported"
+check_pr_guard_gate "test_duration_guard" "${DURATION_GUARD_RESULT}" "not required for this run or not reported"
 
 check_schema2_lane() {
   local name="$1"

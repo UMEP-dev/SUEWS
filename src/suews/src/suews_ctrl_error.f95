@@ -27,6 +27,7 @@
 !   119: RSL - Invalid or non-finite forcing height relative to effective RSL canopy or displacement height in RSLProfile (GH#1883, PR#2415)
 !   120: STEBBS QF - Invalid EmissionsMethod 7 coupling configuration or non-finite/negative STEBBS QEC in SUEWS_cal_Qs (GH#2373)
 !   121: Water balance - Building facet aggregates partially supplied to cal_water_storage_surf (GH#2196, PR#2517)
+!   122: STEBBS-SPARTACUS - STEBBS roof or facade albedo/emissivity passed to SPARTACUS outside [0,1] in SUEWS_cal_Qn (GH#1101, GH#1102)
 !
 ! Thread Safety:
 !   Fatal errors live in thread-local storage provided by suews_ctrl_error_tls.c

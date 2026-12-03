@@ -628,6 +628,41 @@ CONTAINS
       END IF
    END FUNCTION stebbs_facade_radiative_temperature
 
+   PURE SUBROUTINE stebbs_facet_temperatures( &
+      building_initialised, building, stebbsState, building_archtype, & ! input
+      t_roof_c, t_wall_c) ! output
+      ! Roof and facade temperatures [degC] that SPARTACUS radiates from when
+      ! STEBBS is the facet model (gh#1101, gh#1102). The facade emits as opaque
+      ! wall and windows at their own STEBBS temperatures, with the facade
+      ! emissivity of `stebbs_facet_optics`. Once the building is initialised
+      ! the temperatures are those STEBBS carries from the previous timestep
+      ! (persisted in checkpoints); before that, on the first timestep of a
+      ! cold start, they are the configured initial outdoor surface temperatures.
+      USE module_ctrl_type, ONLY: BUILDING_ARCHETYPE_PRM, STEBBS_STATE, STEBBS_BLDG
+      USE module_ctrl_const_physconst, ONLY: C2K
+      IMPLICIT NONE
+      LOGICAL, INTENT(IN) :: building_initialised ! STEBBS building state set up [-]
+      TYPE(STEBBS_BLDG), INTENT(IN) :: building
+      TYPE(STEBBS_STATE), INTENT(IN) :: stebbsState
+      TYPE(BUILDING_ARCHETYPE_PRM), INTENT(IN) :: building_archtype
+      REAL(KIND(1D0)), INTENT(OUT) :: t_roof_c ! roof external surface temperature [degC]
+      REAL(KIND(1D0)), INTENT(OUT) :: t_wall_c ! facade radiative temperature [degC]
+
+      IF (building_initialised) THEN
+         t_roof_c = building%t_ext_roof - C2K
+         t_wall_c = stebbs_facade_radiative_temperature( &
+                    building%ratio_window_wall, building%emissivity_extwall, &
+                    building%emissivity_extwindow, building%t_ext_wall, building%t_ext_window) - C2K
+      ELSE
+         t_roof_c = stebbsState%roof_outdoor_surface_temperature
+         t_wall_c = stebbs_facade_radiative_temperature( &
+                    building_archtype%WWR, building_archtype%wall_external_emissivity, &
+                    building_archtype%window_external_emissivity, &
+                    stebbsState%wall_outdoor_surface_temperature + C2K, &
+                    stebbsState%window_outdoor_surface_temperature + C2K) - C2K
+      END IF
+   END SUBROUTINE stebbs_facet_temperatures
+
    SUBROUTINE stebbsonlinecouple( &
       clock, config, forcing, siteInfo, &
       modState, & ! Input/Output
@@ -1021,12 +1056,8 @@ CONTAINS
                )
             ! END DO
 
-            ! SPARTACUS sees one facade per layer, so pass it the radiative
-            ! temperature of opaque wall and windows together (gh#1102).
             DO i_layer = 1, nlayer
-               buildings(1)%textwall_c(i_layer) = stebbs_facade_radiative_temperature( &
-                  buildings(1)%ratio_window_wall, buildings(1)%emissivity_extwall, &
-                  buildings(1)%emissivity_extwindow, Textwall, Textwindow) - C2K
+               buildings(1)%textwall_c(i_layer) = Textwall - C2K
                buildings(1)%textroof_c(i_layer) = Textroof - C2K
             END DO
 
@@ -2521,7 +2552,6 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
       STEBBS_DEFAULT, STEBBS_PROVIDED
    USE module_ctrl_error_state, ONLY: supy_error_flag
    USE module_phys_stebbs_func, ONLY: calculate_x1
-   USE module_phys_stebbs, ONLY: stebbs_facade_radiative_temperature
    USE module_ctrl_const_physconst, ONLY: C2K, sec_per_hour
    IMPLICIT NONE
 
@@ -2544,6 +2574,7 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
       RETURN
    END IF
 
+   self%Textwall_C = stebbsState%wall_outdoor_surface_temperature
    self%Textroof_C = stebbsState%roof_outdoor_surface_temperature
 
    self%QHload_heating_tstepFA = 0.0 ! currently only sensible but this needs to be  split into sensible and latent heat components
@@ -2679,11 +2710,6 @@ SUBROUTINE gen_building(stebbsState, stebbsPrm, building_archtype, config, self,
    self%t_ext_roof = stebbsState%roof_outdoor_surface_temperature + C2K ! # Roof outdoor surface temperature (K)
    self%t_int_window = stebbsState%window_indoor_surface_temperature + C2K ! # Window indoor surface temperature (K)
    self%t_ext_window = stebbsState%window_outdoor_surface_temperature + C2K ! # Window outdoor surface temperature (K)
-   ! Facade (opaque wall + windows) radiative temperature passed to SPARTACUS,
-   ! formed as in the timestep update (gh#1101, gh#1102).
-   self%Textwall_C = stebbs_facade_radiative_temperature( &
-                     self%ratio_window_wall, self%emissivity_extwall, &
-                     self%emissivity_extwindow, self%t_ext_wall, self%t_ext_window) - C2K
    self%t_int_ground_floor = stebbsState%ground_floor_indoor_surface_temperature + C2K ! # Ground floor indoor surface temperature (K)
    self%t_ext_ground_floor = stebbsState%ground_floor_outdoor_surface_temperature + C2K ! # Ground floor outdoor surface temperature (K)
    IF (config%setpointmethod == SETPOINT_SCHEDULED) THEN

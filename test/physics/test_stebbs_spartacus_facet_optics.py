@@ -8,7 +8,8 @@ from the canyon must equal what STEBBS takes in, and the longwave SPARTACUS
 emits must follow from the STEBBS temperatures and emissivities.
 
 The vertical-layer albedo and emissivity are set well away from the archetype
-values, so a run that still used them would fail every test here.
+values, and the opaque transmissivity and roof direct-beam albedo multiplier
+are made active, so a run that did not take its optics from STEBBS would fail.
 """
 
 from pathlib import Path
@@ -37,15 +38,25 @@ KIN_MIN = 50.0
 # Absorbed shortwave fractions agree to round-off once the optics are shared.
 SW_FRACTION_ATOL = 1e-3
 
-# SPARTACUS emits from the facet temperatures STEBBS wrote at the end of the
-# previous timestep, so its net longwave is reproduced from that step's STEBBS
+# SPARTACUS emits from the facet temperatures STEBBS carries from the end of
+# the previous timestep (on the first timestep, the configured initial outdoor
+# surface temperature), so its net longwave is reproduced from those
 # temperatures and the archetype emissivities to round-off [W m-2].
 LW_NET_ATOL = 1e-6
+
+C2K = 273.15  # [K]
 
 # Vertical-layer optics deliberately unlike the archetype (0.345 to 0.655
 # albedo, 0.9 emissivity), so that using them would fail every comparison.
 LAYER_ALB = 0.05
 LAYER_EMIS = 0.6
+
+# STEBBS takes up no shortwave through opaque transmissivity and applies one
+# absorptivity to all roof shortwave. A non-zero opaque transmissivity and an
+# active, non-unit roof direct-beam albedo multiplier would each make
+# SPARTACUS absorb a different fraction if it did not follow STEBBS.
+OPAQUE_TRANSMISSIVITY = 0.1
+ROOF_DIRECT_ALBEDO_FACTOR = 1.3
 
 STEFAN_BOLTZMANN = 5.670374419e-8  # [W m-2 K-4]
 
@@ -54,9 +65,12 @@ STEFAN_BOLTZMANN = 5.670374419e-8  # [W m-2 K-4]
 def stebbs_spartacus_run():
     """Run the STEBBS fixture configuration (SPARTACUS 1003) for part of a day."""
     config_path = STEBBS_TEST_DIR / "sample_config.yml"
-    archetype = yaml.safe_load(config_path.read_text(encoding="utf-8"))["sites"][0][
+    properties = yaml.safe_load(config_path.read_text(encoding="utf-8"))["sites"][0][
         "properties"
-    ]["building_archetype"]
+    ]
+    archetype = properties["building_archetype"]
+    # STEBBS starts every outdoor surface at this temperature [degC].
+    t_initial = properties["stebbs"]["temperature_air_outdoor_initial"]["value"]
     simulation = sp.SUEWSSimulation(config_path)
     df_forcing = simulation.forcing.df.loc[RUN_START:RUN_END].copy()
     # The fixture forcing uses -999 as a dry-period rain sentinel.
@@ -66,6 +80,12 @@ def stebbs_spartacus_run():
     for facet in [*layers.roofs, *layers.walls]:
         facet.alb.value = LAYER_ALB
         facet.emis.value = LAYER_EMIS
+    for roof in layers.roofs:
+        roof.roof_albedo_dir_mult_fact.value = ROOF_DIRECT_ALBEDO_FACTOR
+    config.sites[0].properties.spartacus.use_sw_direct_albedo.value = 1.0
+    building = config.sites[0].properties.building_archetype
+    building.transmissivity_wall_external.value = OPAQUE_TRANSMISSIVITY
+    building.transmissivity_roof_external.value = OPAQUE_TRANSMISSIVITY
     simulation.update_config(config, auto_load_forcing=False)
     simulation.update_forcing(df_forcing)
     output = simulation.run(
@@ -81,7 +101,9 @@ def stebbs_spartacus_run():
         "emissivity_window_external",
         "emissivity_roof_external",
     )
-    return df_output, {key: archetype[key]["value"] for key in keys}
+    params = {key: archetype[key]["value"] for key in keys}
+    params["t_initial"] = t_initial + C2K
+    return df_output, params
 
 
 def _matching_layer(df_spartacus, prefix, stebbs_input, mask):
@@ -150,18 +172,15 @@ def test_spartacus_emits_from_stebbs_facade(stebbs_spartacus_run):
     emis_window = arch["emissivity_window_external"]
     emis_facade = (1 - frac_window) * emis_wall + frac_window * emis_window
     # STEBBS facet temperatures [K] at the end of the previous timestep.
-    t_wall = df_stebbs["Textwall"].shift()
-    t_window = df_stebbs["Textwindow"].shift()
+    t_wall = df_stebbs["Textwall"].shift(fill_value=arch["t_initial"])
+    t_window = df_stebbs["Textwindow"].shift(fill_value=arch["t_initial"])
     expected = emis_facade * df_spartacus[f"LIn_Wall_{layer}"] - STEFAN_BOLTZMANN * (
         (1 - frac_window) * emis_wall * t_wall**4
         + frac_window * emis_window * t_window**4
     )
 
-    # The first timestep has no STEBBS temperature from a previous step.
     np.testing.assert_allclose(
-        df_spartacus[f"LNet_Wall_{layer}"].iloc[1:],
-        expected.iloc[1:],
-        atol=LW_NET_ATOL,
+        df_spartacus[f"LNet_Wall_{layer}"], expected, atol=LW_NET_ATOL
     )
 
 
@@ -175,13 +194,30 @@ def test_spartacus_emits_from_stebbs_roof(stebbs_spartacus_run):
         df_spartacus, "LIn_Roof_", df_stebbs["Lroof_in"], every_step
     )
     emis_roof = arch["emissivity_roof_external"]
-    t_roof = df_stebbs["Textroof"].shift()
+    t_roof = df_stebbs["Textroof"].shift(fill_value=arch["t_initial"])
     expected = emis_roof * (
         df_spartacus[f"LIn_Roof_{layer}"] - STEFAN_BOLTZMANN * t_roof**4
     )
 
     np.testing.assert_allclose(
-        df_spartacus[f"LNet_Roof_{layer}"].iloc[1:],
-        expected.iloc[1:],
-        atol=LW_NET_ATOL,
+        df_spartacus[f"LNet_Roof_{layer}"], expected, atol=LW_NET_ATOL
     )
+
+
+def test_unphysical_window_optics_are_rejected():
+    """A facade albedo below zero stops the run with an actionable error."""
+    simulation = sp.SUEWSSimulation(STEBBS_TEST_DIR / "sample_config.yml")
+    df_forcing = simulation.forcing.df.loc[RUN_START:"2017-08-26 00:55"].copy()
+    df_forcing["rain"] = df_forcing["rain"].clip(lower=0)
+    config = simulation.config
+    building = config.sites[0].properties.building_archetype
+    # Window absorptivity + transmissivity = 1.3: window albedo -0.3, and with
+    # windows covering 90% of the facade the facade albedo is negative.
+    building.absorptivity_window_external.value = 0.5
+    building.transmissivity_window_external.value = 0.8
+    building.ratio_window_to_wall.value = 0.9
+    simulation.update_config(config, auto_load_forcing=False)
+    simulation.update_forcing(df_forcing)
+
+    with pytest.raises(sp.SUEWSKernelError, match="window absorptivity"):
+        simulation.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])

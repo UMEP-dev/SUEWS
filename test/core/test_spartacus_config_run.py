@@ -22,10 +22,6 @@ def test_spartacus_config_patch_runs_and_reports_radiation(
     # EHC replaces the sample's OHM.
     config["model"]["physics"]["storage_heat"] = {"value": 5}
     config["model"]["physics"]["kdown_split_method"] = split_method
-    layers = config["sites"][0]["properties"]["vertical_layers"]
-    # Its 15-22 m layer is above both 13.1 m tree crowns.
-    layers["veg_frac"]["value"][2] = 0.0
-    layers["veg_scale"]["value"][2] = 0.0
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         config.pop(key, None)
     sim.update_config(config, auto_load_forcing=False)

@@ -15,7 +15,7 @@ import yaml
 
 import supy as sp
 
-pytestmark = pytest.mark.physics
+pytestmark = [pytest.mark.physics, pytest.mark.contract("C-BALANCE", "C-BIND")]
 
 STEBBS_TEST_DIR = (
     Path(__file__).parent.parent / "fixtures" / "data_test" / "stebbs_test"

@@ -165,3 +165,33 @@ def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissi
     assert df_state["traffprof_24hr"].notna().all(axis=None)
     pd.testing.assert_frame_equal(df_repaired, df_restored, check_exact=True)
     pd.testing.assert_frame_equal(df_from_state, df_repaired, check_exact=True)
+
+
+def test_null_traffic_days_run_with_co2_calculation_on(sample, tmp_path):
+    """Emissions 12 (CO2 on, traffic unread): fully null days load, run and round-trip.
+
+    The science fixes keep the profile under CO2 methods, so the null days are
+    written by hand here.
+    """
+    # ARRANGE
+    data, forcing = copy.deepcopy(sample[0]), sample[1]
+    data["model"]["physics"]["emissions"] = {"value": 12}
+    nulled = copy.deepcopy(data)
+    for day in DAYS:
+        _traffic_profile(nulled)[day] = {str(h): None for h in range(1, 25)}
+    nulled_path = tmp_path / "nulled.yml"
+    SUEWSConfig.from_dict(nulled).to_yaml(str(nulled_path))
+    original_path = tmp_path / "original.yml"
+    SUEWSConfig.from_dict(data).to_yaml(str(original_path))
+
+    # ACT
+    df_nulled, df_state = _load_and_run(nulled_path, forcing)
+    df_original, _ = _load_and_run(original_path, forcing)
+    with pytest.warns(DeprecationWarning, match="legacy DFState"):
+        sim_state = SUEWSSimulation.from_state(df_state)
+    sim_state.update_forcing(forcing)
+    df_from_state = sim_state.run(clip_to_forcing=True).df
+
+    # ASSERT
+    pd.testing.assert_frame_equal(df_nulled, df_original, check_exact=True)
+    pd.testing.assert_frame_equal(df_from_state, df_nulled, check_exact=True)

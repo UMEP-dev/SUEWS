@@ -426,11 +426,11 @@ def _hourly_profile_to_df_state_cols(
     All-NaN columns encode ``profile=None`` and an all-NaN day encodes that
     day as ``None``, so a complete day whose 24 slots are all null is refused,
     and a ``None`` day is written as all-NaN. *unread_default* is given only
-    when the selected scheme does not read the profile: a ``None`` day or a
-    complete all-null day is then exported as the matching day of
-    *unread_default*, which the kernel never sees (gh#2491). A day with
-    missing hour keys is refused either way. Without *unread_default* the
-    export is unchanged.
+    when the selected scheme does not read the profile: a ``None`` day, or a
+    day of exactly the 24 hour keys all null, is then exported as the
+    matching day of *unread_default*, which the kernel never sees (gh#2491).
+    A day with missing or extra hour keys is refused as before. Without
+    *unread_default* the export is unchanged.
     """
     cols = {("gridiv", "0"): grid_id}
     if profile is None:
@@ -471,7 +471,11 @@ def _hourly_profile_to_df_state_cols(
                     f"complete 24-hour mapping, or export via to_yaml()."
                 )
             day_vals = [day_map[str(h)] for h in range(1, 25)]
-            if all(v is None for v in day_vals) and unread_default is not None:
+            if (
+                all(v is None for v in day_vals)
+                and unread_default is not None
+                and len(day_map) == 24
+            ):
                 day_vals = _unread_default_day(unread_default, day_key)
             elif all(v is None for v in day_vals):
                 raise ValueError(

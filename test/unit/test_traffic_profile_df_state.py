@@ -71,6 +71,9 @@ def test_unread_all_null_days_export_as_default(sample_dict, emissions):
     assert len(traffic) == 48
     assert traffic.notna().all()
     assert (traffic == UNIFORM).all()
+    source = cfg.sites[0].properties.anthropogenic_emissions.co2.profile_traffic_24hr
+    for day in DAYS:  # the export does not fill the configuration in place
+        assert all(v is None for v in getattr(source, day).values())
     reread = SUEWSConfig.from_df_state(df_state)
     profile = reread.sites[
         0
@@ -211,3 +214,18 @@ def test_co2_export_fills_where_unread_while_active(sample_dict, emissions):
 
     # ASSERT
     assert list(traffic) == pytest.approx([UNIFORM] * 48)
+
+
+def test_unread_default_does_not_fill_a_day_with_extra_keys():
+    """A null day carrying a key beyond 1..24 is refused rather than replaced."""
+    # ARRANGE
+    working_day = {**_null_day(), "25": 0.5}
+    profile = HourlyProfile.model_construct(
+        working_day=working_day, holiday={str(h): UNIFORM for h in range(1, 25)}
+    )
+
+    # ACT / ASSERT
+    with pytest.raises(ValueError, match=r"all-null traffprof_24hr\.working_day"):
+        _hourly_profile_to_df_state_cols(
+            profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+        )

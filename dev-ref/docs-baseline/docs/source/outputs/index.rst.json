@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/outputs/index.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "c6bc5be06ea8b83c625ba2304ef35a256701fb7ab57da9deabadf75ed384220d",
+  "cache_key": [
+    "c6bc5be06ea8b83c625ba2304ef35a256701fb7ab57da9deabadf75ed384220d",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "published-contracts-url-404",
+      "summary": "Line 31 links https://suews.io/contracts/output/ which returns HTTP 404 Not Found.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Compiler B J3 S3 urllib.request.urlopen('https://suews.io/contracts/output/') exited 1 with HTTPError: HTTP Error 404: Not Found."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    },
+    {
+      "id": "suews-diagnose-missing-run-dir",
+      "summary": "Line 263 names `suews diagnose` in prose without its required RUN_DIR positional argument.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Compiler B J8 S11 bare `suews diagnose` exited 2 (`Error: Missing argument 'RUN_DIR'`), whereas `suews diagnose Output --format json` exited 0 with `provenance_present: true`."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "make contracts-site packaged release build (line 32; Compiler B J4 blocked without repo build checkout).",
+    "Mid-year checkpoint continuation and legacy checkpoint schema v1-3 regeneration errors (lines 101-108, 180-199).",
+    "output.timestamp_reference: daylight with startdls/enddls boundaries (lines 316-319).",
+    "Ten-year eight-grid streaming memory/timing benchmarks (lines 207-216) and suews://runs/{run_id}/provenance MCP resource (line 264)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Dual blind compiles: antigravity (2/2 steps passed, 2/2 assertions passed) and gpt-6-astra medium (12/14 non-blocked steps passed, 2 blocked, 7/7 executable assertions passed).",
+    "Static verification on supy==2026.12.3.dev20: OUTPUT_REGISTRY (13 groups, 1324 vars) and CURRENT_CHECKPOINT_SCHEMA_VERSION == 4."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/sub-tutorials/suews-simulation-tutorial.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "0d699fd2ca62dbf7f4442749dd1a05c07b56e853b68e43b1d4d011880c05636d",
+  "cache_key": [
+    "0d699fd2ca62dbf7f4442749dd1a05c07b56e853b68e43b1d4d011880c05636d",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "SST-F1",
+      "summary": "Instantiating SUEWSSimulation on benchmark1.yml emits DeprecationWarning because forcing.file.value points to a directory.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/sub-tutorials/suews-simulation-tutorial.rst lines 59-64, A[j1_main.s2] and B[j2.s1] stderr",
+        "Observed DeprecationWarning: Loading forcing data from directory '.../test/fixtures/benchmark1/forcing' is deprecated."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    },
+    {
+      "id": "SST-F2",
+      "summary": "Saving benchmark1.yml results emits FutureWarning for non-streaming Parquet output without stream_chunk.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/sub-tutorials/suews-simulation-tutorial.rst lines 132-136, A[j1_main.s5] and B[j2.s4] stderr",
+        "Observed FutureWarning: Non-streaming Parquet output is deprecated and will be removed in the next release."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Interactive GUI plot window display (matplotlib plt.show() executed with non-interactive Agg backend)",
+    "Unknown-key ValueError validation in sim.update_config",
+    "Overlapping forcing deduplication, ForcingConflictError, and on_conflict='first'/'last' conflict resolution",
+    "Error-handling FileNotFoundError and missing-forcing RuntimeError branches",
+    "suews init starter-file generation (prose references config.yml/forcing_data.txt whereas suews init writes sample_config.yml/Kc_2012_data_60.txt)"
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03) at commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328 with supy==2026.12.3.dev20 (sha256:12c1559735dc336426af23591b8b4c7947746bbb10d79fbb58f73eb692923dd0)",
+    "Primary compile cache key: [0d699fd2ca62dbf7f4442749dd1a05c07b56e853b68e43b1d4d011880c05636d, v14.0, antigravity-gemini-primary]; cross-family independent compile: gpt-6-astra (effort medium, blind attempt 1)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

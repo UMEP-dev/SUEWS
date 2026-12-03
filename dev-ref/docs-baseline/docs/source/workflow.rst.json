@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/workflow.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "1a03cb2dbd4ecaada86d52a66ef4c716d66d48ee9e8487d890258de0461292ef",
+  "cache_key": [
+    "1a03cb2dbd4ecaada86d52a66ef4c716d66d48ee9e8487d890258de0461292ef",
+    "v14.0",
+    "antigravity-gemini"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "WF-1",
+      "summary": "workflow.rst:189 and SUEWSSimulation.output docstring claim sim.output returns the same SUEWSOutput object, whereas property access constructs a new wrapper instance (sim.output is output is False).",
+      "evidence": [
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst, j1_s2_from_sample_data_run / step_2, src/supy/suews_sim.py:2596-2645)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    },
+    {
+      "id": "WF-2",
+      "summary": "workflow.rst:115 plotting snippet (monthly_energy.plot(kind='bar')) emits 42 MatplotlibDeprecationWarning warnings (locs attribute deprecated in Matplotlib 3.11) in the wheel dependency environment.",
+      "evidence": [
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst, j1_s4_plot / step_5)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Live PyPI pip install supy (lines 34-35, separated from pinned wheel verification)",
+    "Checkpoint continuation template with external forcing_next_period.txt (lines 357-365)",
+    "Multi-site Pool template with external config_london/manchester/birmingham.yml (lines 450-492)",
+    "Climate-change scenario template with external config_baseline/rcp45/rcp85.yml (lines 507-546)",
+    "Legacy RunControl.nml migration template with external legacy_input_dir/RunControl.nml (lines 689-713)",
+    "Cold-start internal-state initialisation claims (lines 388-403)"
+  ],
+  "evidence": [
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst)",
+    "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) + water-balance closure 1.38e-12 <= 1e-4 mm/step + energy-balance closure 5.68e-14 W m-2 + 12/12 OUTPUT_REGISTRY static checks in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

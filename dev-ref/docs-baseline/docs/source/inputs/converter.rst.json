@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/converter.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "0322e9a9a51e44e9a07d17af5e24cd536982c6ebb3300dbdcbc1625a345bc9de",
+  "cache_key": [
+    "0322e9a9a51e44e9a07d17af5e24cd536982c6ebb3300dbdcbc1625a345bc9de",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "INCONV-F1",
+      "summary": "suews convert -i df_state.csv -o config.yml exits 0 while emitting [WARNING] Validation warning: 'Level var not found' to stderr.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/inputs/converter.rst line 58, A[j3_main.s3] and B[j5.s5] stderr",
+        "Observed rc=0 with stderr: [WARNING] Validation warning: 'Level var not found'."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Deprecated suews-convert alias and its stderr deprecation notice (lines 16-17)",
+    "Coordinated soil-moisture conversion (--forcing and companion options, line 14)",
+    "df_state .pkl/.pickle conversion variants (line 11)",
+    "convert_table path-handling variants (absolute, parent-relative, symlink escape, aliasing toDir ValueError, external FileOutputPath, search order)"
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03) at commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328 with supy==2026.12.3.dev20 (sha256:12c1559735dc336426af23591b8b4c7947746bbb10d79fbb58f73eb692923dd0)",
+    "Primary compile cache key: [0322e9a9a51e44e9a07d17af5e24cd536982c6ebb3300dbdcbc1625a345bc9de, v14.0, antigravity-gemini-primary]; cross-family independent compile: gpt-6-astra (effort medium, blind attempt 1)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

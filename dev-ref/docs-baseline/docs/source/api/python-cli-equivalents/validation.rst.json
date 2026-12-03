@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/python-cli-equivalents/validation.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "f5101e7111eb4253dfe578e46ceed144332e843db5ab2aaf0c247c0226f218aa",
+  "cache_key": [
+    "f5101e7111eb4253dfe578e46ceed144332e843db5ab2aaf0c247c0226f218aa",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "suews validate exit-1 unrunnable configuration path",
+    "Deprecated -p/--pipeline phase selector stderr warning",
+    "supy.validate_config with dict and SUEWSConfig inputs",
+    "check_readiness() restart/forcing failure case"
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03) at commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328 with supy==2026.12.3.dev20 (sha256:12c1559735dc336426af23591b8b4c7947746bbb10d79fbb58f73eb692923dd0)",
+    "Primary compile cache key: [f5101e7111eb4253dfe578e46ceed144332e843db5ab2aaf0c247c0226f218aa, v14.0, antigravity-gemini-primary]; cross-family independent compile: gpt-6-astra (effort medium, blind attempt 1)",
+    "Compiled and executed as part of composite parent docs/source/api/python-cli-equivalents.rst (closure hash 75adc30024acccc69df94b31d5e3178459aae9b96d1d96bcbd3732dbe78b5308)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/contributing/json-output-integration.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "8ed4dc77c9202feb0963508d34be7cb077d2146ab90d00284ff2851d46b9f035",
+  "cache_key": [
+    "8ed4dc77c9202feb0963508d34be7cb077d2146ab90d00284ff2851d46b9f035",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "jq-empty-errors-uncoded-count",
+      "summary": "Line 231 `jq '[.errors[].code_name // \"UNCODED\"] | group_by(.) | map({(.[0]): length}) | add'` outputs `{\"UNCODED\": 1}` when `.errors` is empty.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Both Compiler A J1 S5 and Compiler B J8 S10 observed stdout `{\"UNCODED\": 1}` on a valid configuration with `\"errors\": []` because `// \"UNCODED\"` triggers on jq's empty stream."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Invalid-configuration integer ErrorCode payloads (`bad.yml` illustrative example, lines 108-121, absent from repository).",
+    "Jenkins Groovy pipeline wrapper (lines 193-210; shell command verified in Compiler B J5 S6).",
+    "Pipeline startup-failure `cannot_run`/`incomplete` envelope shape (lines 151-155) and `suews schema export --format json` non-envelope exception (lines 15-16)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Verified include_closure and page_hash across `docs/source/contributing/json-output-integration.rst` and `docs/source/contributing/_generated/error_codes_table.rst.inc` via pr-2484 check_exercise_docs.py.",
+    "Static verification confirmed all 17 ErrorCode enum values (1001-4003) in supy.cmd.json_output match _generated/error_codes_table.rst.inc.",
+    "Dual blind compiles: antigravity (6/6 valid-path steps + expected exit-2 usage error S7, 7/7 assertions passed) and gpt-6-astra medium (11/11 non-blocked steps passed, 2 blocked, 22/22 executable assertions passed)."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

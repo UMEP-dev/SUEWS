@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/outputs/parquet_format.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "ad0ba70c43923a255567ec4c6f62ff7cc814aa122f23237c5b1623d8df5b8931",
+  "cache_key": [
+    "ad0ba70c43923a255567ec4c6f62ff7cc814aa122f23237c5b1623d8df5b8931",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "sample-config-output-dir-mismatch",
+      "summary": "Lines 77-78 and 98 claim `KCL_SUEWS_output.parquet/` is read from cwd without noting `sample_config.yml` sets `output.dir: ./Output`.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Compiler B J1 S3 and J2 S3 ran `pd.read_parquet('KCL_SUEWS_output.parquet')` after running `sample_config.yml` and failed with FileNotFoundError because outputs were written to `Output/KCL_SUEWS_output.parquet/`; Compiler A J1 set `output.dir = '.'` and passed."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Deprecated in-memory `save(format='parquet')` path (lines 46-48; Compiler B J3 blocked).",
+    "Explicit `_UTC`, `_STANDARD`, and `_DAYLIGHT` output/metadata filename suffixes (lines 84-87).",
+    "Provisional output groups with `include_provisional: true` (lines 61-62) and non-Python readers (R, MATLAB, Julia; line 109)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Dual blind compiles: antigravity (2/2 steps passed, 2/2 assertions passed) and gpt-6-astra medium (4/6 non-blocked steps passed, 5 blocked, FutureWarning confirmed on J2 S2)."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

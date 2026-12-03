@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/python-cli-equivalents/run.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "d812ff4e0276eb072bd58889d9e8e2d5079fff512102f41bc4d3aba918913e8c",
+  "cache_key": [
+    "d812ff4e0276eb072bd58889d9e8e2d5079fff512102f41bc4d3aba918913e8c",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "PCE-RUN-F1",
+      "summary": "suews run path/to/RunControl.nml fails on pre-2025a legacy namelists (KeyError: ('n_buildings', 'base', 'base')) without documenting 2025a-only requirement.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/python-cli-equivalents/run.rst line 27, A[j4_composite.s12] and B[j10.s17] stderr",
+        "Verified in src/supy/cmd/SUEWS.py:296 that _run_with_namelist expects 2025a tables directly; YAML runs in A[j4_run_fresh] and B[j8,j9,j11] passed cleanly."
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Default root RunControl.nml fallback precedence when config.yml is absent",
+    "Deprecated suews run -p flag",
+    "suews init starter-file generation",
+    "update_forcing with path or list-of-paths arguments (only DataFrame example is shown)"
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03) at commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328 with supy==2026.12.3.dev20 (sha256:12c1559735dc336426af23591b8b4c7947746bbb10d79fbb58f73eb692923dd0)",
+    "Primary compile cache key: [d812ff4e0276eb072bd58889d9e8e2d5079fff512102f41bc4d3aba918913e8c, v14.0, antigravity-gemini-primary]; cross-family independent compile: gpt-6-astra (effort medium, blind attempt 1)",
+    "Compiled and executed as part of composite parent docs/source/api/python-cli-equivalents.rst (closure hash 75adc30024acccc69df94b31d5e3178459aae9b96d1d96bcbd3732dbe78b5308)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

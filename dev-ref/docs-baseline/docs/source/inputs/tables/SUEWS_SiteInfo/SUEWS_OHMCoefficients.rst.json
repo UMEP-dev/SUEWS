@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "4530e1cbaf00935c05cadfb891a21efd6afe48748c1f0c329c41f9ac306d6998",
+  "cache_key": [
+    "4530e1cbaf00935c05cadfb891a21efd6afe48748c1f0c329c41f9ac306d6998",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "SUEWS_OHMCoefficients-F1",
+      "summary": "Python OHM workflow is not runnable as written: Step 2 reads undeclared 'surface_measurements.csv' (FileNotFoundError) and Step 3 Option A passes undefined 'df_forcing'.",
+      "evidence": [
+        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 8 (Compiler A S1 failed with FileNotFoundError on surface_measurements.csv; Compiler B blocked S4/S6/S8/S9 citing missing CSV and undefined df_forcing)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    },
+    {
+      "id": "SUEWS_OHMCoefficients-F2",
+      "summary": "Page uses deprecated pandas frequency alias df.asfreq('H') (FutureWarning in pandas 2.3.3) and deprecated SUEWSSimulation.from_state() (DeprecationWarning).",
+      "evidence": [
+        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 8 (observed in diagnostic run on pandas==2.3.3 and supy==2026.12.3.dev20)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    },
+    {
+      "id": "SUEWS_OHMCoefficients-F3",
+      "summary": "Option B instructs adding custom codes 10 and 11, which collide with codes 10 and 11 already used for Canyon surfaces in the included sample-table/SUEWS_OHMCoefficients.txt.",
+      "evidence": [
+        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 8 (SUEWS_OHMCoefficients.rst lines 193-194 vs sample-table/SUEWS_OHMCoefficients.txt lines 3-4; caught by Compiler B and verified at d39e44089c)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 2 draft PR"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Numerical execution of derive_ohm_coef(ser_QS, ser_QN) and sim_ohm(ser_QN, a1, a2, a3) (blocked by missing reader dataset surface_measurements.csv)",
+    "simulation.update_forcing(df_forcing) and simulation.run() in Step 3 Option A (df_forcing undefined on page)",
+    "Interactive validation plotting (plt.show()) and legacy RunControl.nml / SUEWS_OHMCoefficients.txt Option B manual editing"
+  ],
+  "evidence": [
+    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 8 (docs/source/inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients.rst)",
+    "Dual independent blind compiles (antigravity + gpt-6-astra) executed in fresh Python 3.12 uv venvs; AST check on src/supy/util/_ohm.py also noted uncalled compare_heat_storage"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 2 baseline draft PR"
+  }
+}

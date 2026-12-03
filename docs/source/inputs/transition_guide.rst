@@ -1554,6 +1554,30 @@ YAML validation enforces three rules:
    ``to_grass`` across two assignments so the final sum is ``1.0``) remain
    supported.
 
+How pervious drainage is routed
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+On a pervious surface (``evetr``, ``dectr``, ``grass``, ``bsoil``), drainage
+from the surface store first infiltrates into that surface's soil store, up to
+the room left in the store (``soil_store_capacity`` minus the current soil
+store) at the start of the timestep. The ``waterdist`` fractions then route
+only the drainage that did not infiltrate: the lateral shares
+(``to_paved`` ... ``to_water``) send it to the other surfaces, and the
+``to_soilstore`` share enters the existing soil-storage and overflow
+calculation. Because soil-supported evaporation in the same timestep can free
+room in the store before its capacity is enforced, that share is not
+necessarily all lost as runoff; whatever still exceeds the capacity leaves as
+runoff.
+
+So ``to_soilstore`` on a pervious surface no longer gates infiltration. A
+surface with ``to_soilstore: 0`` still recharges its soil store, and lateral
+routing from a pervious surface happens only once its soil store is full.
+When the soil-store deficit at the start of the timestep accommodates all of
+the drainage, the routing fractions of a pervious surface do not change the
+result. Impervious surfaces (``paved``, ``bldgs``) are
+unchanged: their drainage is routed by ``to_runoff`` and the lateral shares as
+before.
+
 Forcing and output units
 ------------------------
 

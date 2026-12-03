@@ -868,6 +868,66 @@ CONTAINS
    !------------------------------------------------------------------------------
 
    !------------------------------------------------------------------------------
+   SUBROUTINE cal_waterdist_infiltration_first( &
+      sfr_surf, drain_surf, soilstore_surf, SoilStoreCap_surf, WaterDist_in, & ! input:
+      WaterDist_eff) ! output:
+      !------------------------------------------------------------------------------
+      ! Infiltration before within-grid redistribution on pervious surfaces (gh#50).
+      !
+      ! Drainage from a land-pervious surface (ConifSurf:BSoilSurf) first enters
+      ! that surface's soil store, up to the deficit of the store at the start of
+      ! the timestep. Only the drainage left over after infiltration is routed by
+      ! the WithinGridWaterDist fractions: its lateral shares go to the other
+      ! surfaces, and its to_soilstore share enters the existing soil-storage and
+      ! overflow calculation. Soil-supported evaporation in the same timestep can
+      ! free room before the capacity clamp, so that share is not necessarily all
+      ! runoff; only what still exceeds the capacity leaves through the overflow.
+      ! When the start-of-step deficit accommodates all drainage, the configured
+      ! fractions of that surface do not change the result.
+      !
+      ! This is expressed as a per-timestep effective distribution matrix: for each
+      ! pervious contributor with drainage, the lateral rows are scaled by the
+      ! post-infiltration share of drainage and the soil-store row takes the rest,
+      ! so each column still sums to the same total. Downstream routines
+      ! (ReDistributeWater, cal_water_storage, SnowCalc) are unchanged.
+      !
+      ! Two limits reproduce the previous behaviour exactly: a saturated soil store
+      ! (deficit = 0) leaves the column unchanged, and to_soilstore = 1 has no
+      ! lateral rows to scale. Impervious and water columns are never modified.
+      !------------------------------------------------------------------------------
+      IMPLICIT NONE
+
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: sfr_surf !Surface fractions [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: drain_surf !Drainage of each surface type [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: soilstore_surf !Soil store at the start of the timestep [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: SoilStoreCap_surf !Capacity of soil store [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1), INTENT(in) :: WaterDist_in !Configured within-grid water distribution [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1), INTENT(out) :: WaterDist_eff !Effective distribution for this timestep [-]
+
+      INTEGER :: is
+      REAL(KIND(1D0)) :: deficit !Soil store deficit [mm]
+      REAL(KIND(1D0)) :: infil !Drainage infiltrated before redistribution [mm]
+      REAL(KIND(1D0)) :: share_excess !Share of drainage left after infiltration [-]
+      REAL(KIND(1D0)) :: lateral_in !Configured lateral share (rows 1:nsurf) [-]
+
+      WaterDist_eff = WaterDist_in
+
+      DO is = ConifSurf, BSoilSurf
+         IF (sfr_surf(is) <= 0.0D0 .OR. drain_surf(is) <= 0.0D0) CYCLE
+
+         deficit = MAX(SoilStoreCap_surf(is) - soilstore_surf(is), 0.0D0)
+         infil = MIN(drain_surf(is), deficit)
+         share_excess = (drain_surf(is) - infil)/drain_surf(is)
+
+         lateral_in = SUM(WaterDist_in(1:nsurf, is))
+         WaterDist_eff(1:nsurf, is) = WaterDist_in(1:nsurf, is)*share_excess
+         WaterDist_eff(nsurf + 1, is) = WaterDist_in(nsurf + 1, is) + lateral_in*(1.0D0 - share_excess)
+      END DO
+
+   END SUBROUTINE cal_waterdist_infiltration_first
+   !------------------------------------------------------------------------------
+
+   !------------------------------------------------------------------------------
    SUBROUTINE ReDistributeWater( &
       SnowUse, WaterDist, sfr_surf, Drain, & ! input:
       AddWaterRunoff, AddWater) ! output:

@@ -8,16 +8,16 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "d2e4921",
-    "source_ref": "d2e49211bf6b7b71b9e62ea6673b0ccb14891ce8",
-    "source_tree": "e6626cdef020f5c04e6d89265c6d0d271525e800",
-    "supy_version": "2026.12.1.dev30"
+    "git_commit": "db1ee4f",
+    "source_ref": "db1ee4fbe7a482ce0eb8bfb872e7be2816c45621",
+    "source_tree": "e4d1b431daf52f5fc8f168c0cf5239ce07869413",
+    "supy_version": "2026.12.3.dev11"
   },
   "column_names_sha256": "1f6b28f98506b531b5c6531dd353feb033ee62d67e879e6dd941b7a63b26bc31",
   "columns": 113,
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-12-02T00:03:47Z",
+  "generated_utc": "2026-12-03T10:36:47Z",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",
@@ -29,63 +29,63 @@
   "shards": [
     {
       "name": "sample_output_2012-01.csv",
-      "sha256": "7472797bfb0d6dae74cc5e91b1653a4969b3cffbd2944fbb40780909858509a4",
-      "size_bytes": 6768561
+      "sha256": "5d9a7d4a23768a9e99884e192ccf6362c799a2ffe76ac0b8306ef67983a4bebd",
+      "size_bytes": 6768182
     },
     {
       "name": "sample_output_2012-02.csv",
-      "sha256": "47973ff410efb6c58195f462b558f58518a16b2b018b5f6a48909af74a90a764",
-      "size_bytes": 6306056
+      "sha256": "cf197979845679c04a9279b8d28d27b84cc36410471b1c4d99f006866a40ec4b",
+      "size_bytes": 6305875
     },
     {
       "name": "sample_output_2012-03.csv",
-      "sha256": "88f00007cf0070f6b97bb6e4ac8e104f3ac0d102d169e885dd3f05832bc89be2",
-      "size_bytes": 6661214
+      "sha256": "44f3463593932677e92375da04080252665413bfecb714e7afeddf78fcf914c7",
+      "size_bytes": 6661356
     },
     {
       "name": "sample_output_2012-04.csv",
-      "sha256": "82b5a167c3e61cfcd5c298173e46f3b76b11dc349239cba4086605408540fa2f",
-      "size_bytes": 6737963
+      "sha256": "b83a2de42420568955af2b3fad91f69dd11f9311a7d636e22a61748c91eb3013",
+      "size_bytes": 6737601
     },
     {
       "name": "sample_output_2012-05.csv",
-      "sha256": "8f6a24b825c6fd4e675296695c9cb33e46cd8985d0571100674e934a49fd0a93",
-      "size_bytes": 6730053
+      "sha256": "7878ebb56011c4451060fbbee58adafacacbb755366ff604fec2f679213ff8cd",
+      "size_bytes": 6729799
     },
     {
       "name": "sample_output_2012-06.csv",
-      "sha256": "314d5a2f90521661a4a58504c9bcd22f1ce51f90a60d899369db83197c980074",
-      "size_bytes": 6604381
+      "sha256": "96f84b16f6fcdf0c1ba1d79dbad45cdee3e4020c744c2d0ff1eade13161f5ebe",
+      "size_bytes": 6603915
     },
     {
       "name": "sample_output_2012-07.csv",
-      "sha256": "8d2de1acc0b7c413164f30a53451c39f9869c7ea80c6acf66f61bee056ecc337",
-      "size_bytes": 6838216
+      "sha256": "dce7ef8fdfe1b459e16e95043cc83e866a31e18edf3cedecbf4e3bae0773631c",
+      "size_bytes": 6837968
     },
     {
       "name": "sample_output_2012-08.csv",
-      "sha256": "e26e734be4dd85e0660051ae6c3a7a680dbe031395bd18f0883feeeb3ad4a282",
-      "size_bytes": 6698321
+      "sha256": "7797f866cc41195a9e333701a2775b87f076d1d2937254c65e84bde9510d1037",
+      "size_bytes": 6697990
     },
     {
       "name": "sample_output_2012-09.csv",
-      "sha256": "5feec71f22f03bb796541c2510aacf3693853a21c90632ae1c827da8ab8497dd",
-      "size_bytes": 6488893
+      "sha256": "89b81c2b7d08faaa5c4e4d60f9697a1ef16b701d30d3a8804d3affbbc6ddd840",
+      "size_bytes": 6488445
     },
     {
       "name": "sample_output_2012-10.csv",
-      "sha256": "619fedde6215cf92ba60cf6bcab4d7760f3a2f01d2f2e91b779bccd533c8d78d",
-      "size_bytes": 6930433
+      "sha256": "b949521836366778f728c73e0ce6fe31e3f934b712dbaf94f69a3cf8682556ec",
+      "size_bytes": 6930157
     },
     {
       "name": "sample_output_2012-11.csv",
-      "sha256": "a174bdaa476d57c3df55500b17b404ba2ccd91201dcf3be159f6e9786debd9e8",
-      "size_bytes": 6706667
+      "sha256": "6d5b77d0b8caccf09cc4d3db621c91518548ced53d19e9292ab5e83e27d673fb",
+      "size_bytes": 6706733
     },
     {
       "name": "sample_output_2012-12.csv",
-      "sha256": "eba0876105e17df8774602aa0c9db356280c97098e4e7887c29442b759a6ad63",
-      "size_bytes": 6935386
+      "sha256": "adbea1e79e45c9ed00273ed4a206f76fe86f3920c5ebf4ce205a88441056763a",
+      "size_bytes": 6937180
     }
   ]
 }

@@ -786,12 +786,14 @@ def _gen_df_year(
     """
     columns = None
     if group == "SUEWS":
-        # select output variables in `SUEWS` based on output level
+        # select output variables in `SUEWS` based on output level while
+        # preserving any custom columns outside the SUEWS registry
+        known_vars = ser_level_var.index
         vars_to_keep = [
             v for v in dict_level_var[output_level] if v in df_grid_group.columns
         ]
-        if vars_to_keep:
-            columns = vars_to_keep
+        custom_vars = [v for v in df_grid_group.columns if v not in known_vars]
+        columns = vars_to_keep + custom_vars
     if idx_asfreq is not None:
         idx_year = pd.DataFrame(index=idx_asfreq).loc[f"{year}"].index
         df_year = df_grid_group.reindex(index=idx_year, columns=columns)

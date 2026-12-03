@@ -50,12 +50,19 @@ SUEWS_VARIABLES = [
         name="Tsurf",
         unit="degC",
         description=(
-            "Bulk surface temperature from the net radiation scheme, area-weighted "
-            "over the surfaces (snow-covered parts at the snow surface temperature)"
+            "Deprecated, to be removed in a future release; use Ts for the "
+            "grid-scale surface temperature. Internal surface temperature of the "
+            "net radiation scheme: with the standard NARP options (the default) an "
+            "empirical radiometric temperature from air temperature, incoming "
+            "shortwave radiation, albedo and emissivity, used only to compute "
+            "outgoing longwave radiation and blind to the turbulent and storage "
+            "heat fluxes; with the NARP surface-temperature variants and "
+            "SPARTACUS the area-weighted surface temperature iterate "
+            "(snow-covered parts at the snow surface temperature), close to Ts"
         ),
         aggregation=AggregationMethod.AVERAGE,
         group=OutputGroup.SUEWS,
-        level=OutputLevel.DEFAULT,
+        level=OutputLevel.EXTENDED,
     ),
     # Energy balance components
     OutputVariable(
@@ -730,9 +737,12 @@ SUEWS_VARIABLES = [
         name="Ts",
         unit="degC",
         description=(
-            "Surface temperature diagnosed from the sensible heat flux: air "
-            "temperature plus QH times the aerodynamic resistance over the "
-            "volumetric heat capacity of air"
+            "Grid-scale surface temperature. Without EHC, the aerodynamic surface "
+            "temperature diagnosed from the sensible heat flux: air temperature "
+            "plus QH times the aerodynamic resistance for heat over the "
+            "volumetric heat capacity of air (Tair + QH*RA_h/(rho*cp)); with EHC, "
+            "the area-weighted solved surface temperature. Not a radiometric "
+            "(satellite-type) surface temperature"
         ),
         aggregation=AggregationMethod.AVERAGE,
         group=OutputGroup.SUEWS,

@@ -282,17 +282,19 @@ plt.tight_layout()
 # Temperature Analysis
 # --------------------
 #
-# Analyse air and surface temperature patterns.
+# Analyse air and surface temperature patterns. ``Ts`` is the grid-scale
+# surface temperature, diagnosed from the sensible heat flux and the
+# aerodynamic resistance (an aerodynamic, not radiometric, temperature).
 
 t2 = get_var(output, "T2")
-tsurf = get_var(output, "Tsurf")
+ts = get_var(output, "Ts")
 
 fig, axes = plt.subplots(2, 2, figsize=(14, 10))
 
 # 1. Temperature time series
 ax = axes[0, 0]
 t2.resample("D").mean().plot(ax=ax, label="T2 (2m air)")
-tsurf.resample("D").mean().plot(ax=ax, label="Tsurf (surface)")
+ts.resample("D").mean().plot(ax=ax, label="Ts (surface)")
 ax.set_ylabel("Temperature (degC)")
 ax.set_title("Daily Mean Temperatures")
 ax.legend()
@@ -300,7 +302,7 @@ ax.legend()
 # 2. Temperature distribution
 ax = axes[0, 1]
 ax.hist(t2.dropna(), bins=50, alpha=0.7, label="T2", density=True)
-ax.hist(tsurf.dropna(), bins=50, alpha=0.7, label="Tsurf", density=True)
+ax.hist(ts.dropna(), bins=50, alpha=0.7, label="Ts", density=True)
 ax.set_xlabel("Temperature (degC)")
 ax.set_ylabel("Density")
 ax.set_title("Temperature Distribution")
@@ -326,11 +328,11 @@ ax.legend()
 
 # 4. Surface-air temperature difference
 ax = axes[1, 1]
-delta_t = tsurf - t2
+delta_t = ts - t2
 delta_t_hourly = delta_t.groupby(delta_t.index.hour).mean()
 ax.plot(delta_t_hourly.index, delta_t_hourly.values, "ko-")
 ax.set_xlabel("Hour of Day")
-ax.set_ylabel("Tsurf - T2 (degC)")
+ax.set_ylabel("Ts - T2 (degC)")
 ax.set_title("Surface-Air Temperature Difference")
 ax.axhline(y=0, color="r", linestyle="--", alpha=0.5)
 ax.fill_between(

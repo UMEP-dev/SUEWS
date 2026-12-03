@@ -23,7 +23,7 @@
     }
   ],
   "untested_scope": [
-    "Example 2 with -f 2024a (lines 82-85; no 2024a legacy table fixture in repository)",
+    "Example 2 with -f 2024a (lines 82-85; not exercised against repository test/fixtures/legacy_format/2024a/RunControl.nml during the packaged-wheel run)",
     "Standalone signed YAML fixtures for every individual intermediate schema version (2026.6.dev1..dev24, 2026.4, 2026.1, 2025.12; exercised cumulatively via 2026.5, 2026.6.dev5, and --from 2026.4.3/2026.1.28/2025.11.20)",
     "Full-period suews validate after --from 2026.4.3 conversion (manifest forcing covers 2012 only while 2026.4.3.yml spans 2011-2013; --dry-run passed)",
     "Legacy bulk Wuh conversion equations (lines 171-210), 11.2 mm rain waterdist example (lines 654-680), orthogonal physics decompositions (lines 1419-1476), and waterdist live-mutation invariants (lines 1544-1579)"

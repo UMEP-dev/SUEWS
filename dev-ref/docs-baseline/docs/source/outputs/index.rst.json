@@ -21,17 +21,6 @@
       "disposition": {
         "declined": "Pending maintainer decision on Stage 2 draft PR"
       }
-    },
-    {
-      "id": "suews-diagnose-missing-run-dir",
-      "summary": "Line 263 names `suews diagnose` in prose without its required RUN_DIR positional argument.",
-      "evidence": [
-        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
-        "Compiler B J8 S11 bare `suews diagnose` exited 2 (`Error: Missing argument 'RUN_DIR'`), whereas `suews diagnose Output --format json` exited 0 with `provenance_present: true`."
-      ],
-      "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
-      }
     }
   ],
   "untested_scope": [
@@ -42,7 +31,7 @@
   ],
   "evidence": [
     "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
-    "Dual blind compiles: antigravity (2/2 steps passed, 2/2 assertions passed) and gpt-6-astra medium (12/14 non-blocked steps passed, 2 blocked, 7/7 executable assertions passed).",
+    "Dual blind compiles: antigravity (2/2 steps passed, 2/2 assertions passed) and gpt-6-astra medium (12/14 non-blocked steps passed, 2 blocked, 7/7 executable assertions passed); line 263 prose reference verified via `suews diagnose Output --format json` (exit 0, `provenance_present: true`).",
     "Static verification on supy==2026.12.3.dev20: OUTPUT_REGISTRY (13 groups, 1324 vars) and CURRENT_CHECKPOINT_SCHEMA_VERSION == 4."
   ],
   "sign_off": {

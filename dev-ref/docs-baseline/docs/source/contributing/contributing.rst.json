@@ -4,8 +4,8 @@
   "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
   "page_hash": "982d8b1b7d7bb822fbcda26b55c35bf96e3176b7a0d5e71e32698c6863325457",
   "cache_key": null,
-  "status": "no-executable-steps",
-  "blocking_reason": null,
+  "status": "blocked",
+  "blocking_reason": "Executable command 'python scripts/lint/check_doc_sources.py' requires a full repository checkout and is unavailable inside the packaged wheel venv used by the blind compile runners.",
   "findings": [],
   "untested_scope": [
     "Repository-root execution of 'python scripts/lint/check_doc_sources.py' (requires repository checkout)",

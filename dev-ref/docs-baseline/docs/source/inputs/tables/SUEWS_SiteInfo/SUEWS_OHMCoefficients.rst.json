@@ -13,7 +13,7 @@
   "findings": [
     {
       "id": "SUEWS_OHMCoefficients-F1",
-      "summary": "Python OHM workflow is not runnable as written: Step 2 reads undeclared 'surface_measurements.csv' (FileNotFoundError) and Step 3 Option A passes undefined 'df_forcing'.",
+      "summary": "Python OHM workflow omits a runnable sample CSV for external user file 'surface_measurements.csv' and leaves 'df_forcing' undefined before simulation.update_forcing(df_forcing) in Step 3 Option A.",
       "evidence": [
         "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 8 (Compiler A S1 failed with FileNotFoundError on surface_measurements.csv; Compiler B blocked S4/S6/S8/S9 citing missing CSV and undefined df_forcing)"
       ],

@@ -10,24 +10,13 @@
   ],
   "status": "exercised",
   "blocking_reason": null,
-  "findings": [
-    {
-      "id": "legacy_diagnostics-F1",
-      "summary": "Verbatim bash snippet 'grep -E \"Warning|ERROR\" suews-run.log' exits 1 on a clean simulation run emitting zero warnings or errors.",
-      "evidence": [
-        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 6 (Compiler B J1 S1 exited 1 when running lines 63-67 verbatim on a clean sample_config_short.yml simulation)"
-      ],
-      "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
-      }
-    }
-  ],
+  "findings": [],
   "untested_scope": [
     "Legacy RunControl.nml diagnostic files (problems.txt, warnings.txt, SS_FileChoices.txt) and SuppressWarnings = 1 option"
   ],
   "evidence": [
     "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 6 (docs/source/outputs/legacy_diagnostics.rst)",
-    "Dual independent blind compiles (antigravity + gpt-6-astra) running suews run config.yml with 1-month sample_config_short.yml in fresh Python 3.12 uv venvs"
+    "Dual independent blind compiles (antigravity + gpt-6-astra) running suews run config.yml with 1-month sample_config_short.yml in fresh Python 3.12 uv venvs; note that `grep -E \"Warning|ERROR\" suews-run.log` exited 1 solely because clean runs emitted zero matching warnings/errors (standard POSIX grep behaviour)."
   ],
   "sign_off": {
     "maintainer": "@sunt05",

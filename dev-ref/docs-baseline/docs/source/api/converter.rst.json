@@ -13,7 +13,7 @@
   "findings": [
     {
       "id": "APICONV-F1",
-      "summary": "Example calls convert_to_yaml without from_ver claiming auto-detection, crashing with KeyError: 'n_buildings' on 2024a tables.",
+      "summary": "Example calls convert_to_yaml without from_ver claiming auto-detection, failing on 2024a tables with RuntimeError wrapping missing key ('n_buildings',).",
       "evidence": [
         "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/converter.rst lines 51-55, A[j5_main.s1] and B[j1.s1] stderr",
         "Observed RuntimeError: Failed to load SUEWS tables: ('n_buildings',); src/supy/util/converter/yaml.py:29,182 skips version detection when from_ver is None."

@@ -13,7 +13,7 @@
   "findings": [
     {
       "id": "APISIM-F1",
-      "summary": "Quick Example re-runs starter EHC/DyOHM configuration at tstep=600, emitting 105,408 kernel stability warnings in output.kernel_warnings.",
+      "summary": "Quick Example re-runs starter EHC/DyOHM configuration at tstep=600, raising 105,408 kernel stability warnings (512 retained in output.kernel_warnings).",
       "evidence": [
         "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/simulation.rst lines 179-181, B[j1.s7] a12 and remote Linux x86_64 probe",
         "Observed 105408 kernel warnings raised (512 recorded in sim.output.kernel_warnings): cal_tsfc_dyohm: time step may be too large for stability."

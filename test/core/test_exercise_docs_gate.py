@@ -615,6 +615,8 @@ NEW_FINDING = {**KNOWN, "id": "guide-F2", "classification": "new", "baseline_id"
             ),
             "must start with the page_hash",
         ),
+        (False, lambda r: r.update(verdict=[]), "unknown verdict"),
+        (False, lambda r: r["pages"][0].update(path=[]), "path must be"),
     ],
 )
 def test_malformed_report_fails(pr, with_new: bool, mutate, message: str) -> None:
@@ -696,6 +698,11 @@ def test_committed_baseline_entries_are_valid() -> None:
         ({"page": "docs/source/x.rst"}, "expected 'docs/source/guide.rst'"),
         ({"sign_off": {"maintainer": "", "evidence": "x"}}, "sign_off"),
         ({"cache_key": None}, "exercised entry needs a cache_key"),
+        (
+            {"cache_key": ["1" * 64, "v13.5", "model-a"]},
+            "must match page_hash",
+        ),
+        ({"status": "no-executable-steps"}, "must have cache_key null"),
     ],
 )
 def test_invalid_baseline_entry_is_reported(change: dict, message: str) -> None:
@@ -746,12 +753,16 @@ def test_enforcing_mode_fails_and_passes(pr, tmp_path: Path) -> None:
     assert _cli(repo, head, signed, tmp_path, "--enforce") == 0
 
 
-def test_enforcing_requires_full_baseline_coverage(git_env, tmp_path: Path) -> None:
+def test_enforcing_requires_full_baseline_coverage(
+    git_env, tmp_path: Path, capsys
+) -> None:
     repo = _make_repo(tmp_path, baselines=False)
     repo.write("src/module.py", "x = 1\n")
     head = repo.commit("code only")
     assert _cli(repo, head, _snapshot("no_report"), tmp_path) == 0
+    capsys.readouterr()
     assert _cli(repo, head, _snapshot("no_report"), tmp_path, "--enforce") == 1
+    assert "Exercise-docs gate: FAIL" in capsys.readouterr().out
 
 
 def test_summary_is_ascii(pr) -> None:

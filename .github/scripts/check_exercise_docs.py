@@ -297,10 +297,11 @@ def validate_report(report: Any) -> list[str]:
             errors,
             f"report: {key} must be a full lower-case commit",
         )
+    verdict = report["verdict"]
     _err_if(
-        report["verdict"] not in _VERDICTS,
+        not isinstance(verdict, str) or verdict not in _VERDICTS,
         errors,
-        f"report: unknown verdict {report['verdict']!r}",
+        f"report: unknown verdict {verdict!r}",
     )
     new_count = report["new_findings"]
     _err_if(
@@ -312,7 +313,11 @@ def validate_report(report: Any) -> list[str]:
     pages = report["pages"]
     if not isinstance(pages, list):
         return [*errors, "report: pages must be an array"]
-    paths = [p.get("path") for p in pages if isinstance(p, dict)]
+    paths = [
+        p.get("path")
+        for p in pages
+        if isinstance(p, dict) and isinstance(p.get("path"), str)
+    ]
     _err_if(len(paths) != len(set(paths)), errors, "report: page paths must be unique")
     for i, page in enumerate(pages):
         where = f"report.pages[{i}]"
@@ -389,7 +394,7 @@ def _validate_page(page: dict, where: str) -> list[str]:
         f"{where}: page_hash must be a SHA-256 hex digest",
     )
     _err_if(
-        page["status"] not in _STATUSES,
+        not isinstance(page["status"], str) or page["status"] not in _STATUSES,
         errors,
         f"{where}: unknown status {page['status']!r}",
     )
@@ -643,6 +648,16 @@ def validate_baseline(entry: Any, page: str) -> list[str]:
         errors,
         f"{where}: cache_key must be null or [hash, version, model]",
     )
+    if (
+        entry["cache_key"] is not None
+        and _is_cache_key(entry["cache_key"])
+        and _is_hash(entry["page_hash"])
+    ):
+        _err_if(
+            entry["cache_key"][0] != entry["page_hash"],
+            errors,
+            f"{where}: cache_key hash must match page_hash",
+        )
     for key in ("untested_scope", "evidence"):
         _err_if(
             not _is_str_list(entry[key]),
@@ -664,7 +679,11 @@ def validate_baseline(entry: Any, page: str) -> list[str]:
 def _validate_baseline_status(entry: dict, where: str) -> list[str]:
     errors: list[str] = []
     status = entry["status"]
-    _err_if(status not in _STATUSES, errors, f"{where}: unknown status {status!r}")
+    _err_if(
+        not isinstance(status, str) or status not in _STATUSES,
+        errors,
+        f"{where}: unknown status {status!r}",
+    )
     if status == "blocked":
         _err_if(
             not _is_str(entry["blocking_reason"]) or not entry["untested_scope"],
@@ -681,6 +700,11 @@ def _validate_baseline_status(entry: dict, where: str) -> list[str]:
         status == "exercised" and entry["cache_key"] is None,
         errors,
         f"{where}: an exercised entry needs a cache_key",
+    )
+    _err_if(
+        status == "no-executable-steps" and entry["cache_key"] is not None,
+        errors,
+        f"{where}: a no-executable-steps entry must have cache_key null",
     )
     return errors
 
@@ -1149,7 +1173,7 @@ def fetch_snapshot(repo: str, number: int) -> dict:
 
 def render(result: Result, enforce: bool) -> str:
     """Render a Markdown summary (ASCII only)."""
-    if (not result.changed and not result.removed) or result.passed:
+    if result.passed:
         state = "PASS"
     else:
         state = "FAIL" if enforce else "WOULD FAIL (report-only)"

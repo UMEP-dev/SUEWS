@@ -1,7 +1,8 @@
 """Exercise a targeted SPARTACUS configuration change on the existing sample.
 
 This checks validation and execution, not agreement with observations.
-The test-local geometry changes are not a new scientific reference dataset.
+The test changes only the radiation, storage-heat and diffuse-split options;
+the vertical-layer geometry is the packaged sample's own.
 """
 
 import numpy as np

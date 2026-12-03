@@ -63,9 +63,6 @@ def spartacus_midday_window():
     base_dict["model"]["physics"]["storage_heat"] = {"value": 5}
     site_props = base_dict["sites"][0]["properties"]
     site_props["spartacus"]["use_sw_direct_albedo"] = {"value": 1.0}
-    # Sample top layer (15-22 m) sits above both tree crowns (13.1 m).
-    site_props["vertical_layers"]["veg_frac"]["value"][2] = 0.0
-    site_props["vertical_layers"]["veg_scale"]["value"][2] = 0.0
     return base_dict, window_forcing
 
 

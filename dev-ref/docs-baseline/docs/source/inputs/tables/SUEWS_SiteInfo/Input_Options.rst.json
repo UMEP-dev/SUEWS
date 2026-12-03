@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SUEWS_SiteInfo/Input_Options.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "9f2df17bc969e80e00d7e1e1211721845e13b4c941423ae44067170f4f8f3ad0",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [],
+  "evidence": [
+    "Static archive check at 08f3be5abaa869a0fe4f2f028eac56160608e775: deprecated legacy table/column archive page with no executable user journey (#2541 removed stale Soil YAML snippet).",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+  }
+}

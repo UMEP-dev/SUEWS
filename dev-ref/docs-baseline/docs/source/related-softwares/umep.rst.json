@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/related-softwares/umep.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "fe052ba1b1c2841fb9155ada8b2dff17673ec50ddf51d39a15bb19f34bbf7a06",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "UM-01",
+      "summary": "Lines 14-15 state UMEP contains the complete SUEWS model with all manual options available, and line 102 links SUEWS (Advanced) to an external SUEWS.BLUEWS URL despite BLUEWS being disabled (#2172).",
+      "evidence": [
+        "docs/source/related-softwares/umep.rst:14-15,102 vs MAINTAINERS.md:55 (BLUEWS disabled in SUEWS since gh#2172) and external UMEP release cadence.",
+        "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2547"
+      }
+    }
+  ],
+  "untested_scope": [],
+  "evidence": [
+    "Static code-fact check at 08f3be5abaa869a0fe4f2f028eac56160608e775: UMEP overview and external UMEP documentation links inspected, with finding UM-01 surfaced for complete-model claim (lines 14-15) and SUEWS.BLUEWS link (line 102) relative to disabled BLUEWS (#2172).",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+  }
+}

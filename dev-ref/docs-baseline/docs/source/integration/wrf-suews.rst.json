@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/integration/wrf-suews.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "8ce93f509825e5da23b42cc806e7bcd05fcfe80adfe34e2562163381db958ddf",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "Requires external WRF source checkout (Urban-Meteorology-Reading/WRF-SUEWS), HPC/MPI/NetCDF/HDF5 toolchain, and coupled WRF-SUEWS compilation outside UMEP-dev/SUEWS, plus conceptual future wrfsuews Python API examples not present in supy.",
+  "findings": [],
+  "untested_scope": [
+    "git clone --recurse-submodules https://github.com/Urban-Meteorology-Reading/WRF-SUEWS.git (external repository)",
+    "conda env create --file=wrf_suews.yml && conda activate wrf_suews (external environment)",
+    "WPS preprocessing commands (./geogrid.exe, ./ungrib.exe, ./metgrid.exe)",
+    "WRF-SUEWS execution (./real.exe, mpirun -np <cores> ./wrf.exe)",
+    "Conceptual future Python snippets importing unimplemented wrfsuews module (lines 133-146, 165-171)"
+  ],
+  "evidence": [
+    "Static inspection at 08f3be5abaa869a0fe4f2f028eac56160608e775 confirming external repository and WRF/WPS binary prerequisites plus conceptual wrfsuews snippets.",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+  }
+}

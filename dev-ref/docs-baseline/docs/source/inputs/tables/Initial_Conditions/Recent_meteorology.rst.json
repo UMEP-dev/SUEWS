@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/Initial_Conditions/Recent_meteorology.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "a1200a7c8f92e980b17a216bdf0af5ed962d2e9ce8789701265b9a1aa6f590ba",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [],
+  "evidence": [
+    "Static archive check at 08f3be5abaa869a0fe4f2f028eac56160608e775: deprecated legacy table/column archive page with no executable user journey (#2541 removed stale Soil YAML snippet).",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 1 baseline draft PR (Refs https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  }
+}

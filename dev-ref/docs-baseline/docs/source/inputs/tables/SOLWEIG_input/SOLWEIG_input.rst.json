@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/tables/SOLWEIG_input/SOLWEIG_input.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "ca0cab5d41206060c244691ef9e34ecff16df98ca74b0d3bcec6356a82d80004",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "SLW-01",
+      "summary": "Orphan legacy page lacks legacy-banner.txt or a v2019a SOLWEIG-removal notice and cites non-existent SOLWEIGout=1 in line 7.",
+      "evidence": [
+        "docs/source/inputs/tables/SOLWEIG_input/SOLWEIG_input.rst:1-13 vs docs/source/inputs/tables/SOLWEIG_input/SOLWEIGinput.rst:10 (includes legacy-banner.txt), docs/source/inputs/tables/RunControl/scheme_options.rst:164-176 (SOLWEIGUse deprecated v2020a), and git grep 'SOLWEIGout' returning no code match at 08f3be5abaa869a0fe4f2f028eac56160608e775.",
+        "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+      ],
+      "disposition": {
+        "declined": "Pending maintainer decision on Stage 1 draft PR (file archive-banner issue vs decline as frozen orphan historical page)"
+      }
+    }
+  ],
+  "untested_scope": [],
+  "evidence": [
+    "Static archive check at 08f3be5abaa869a0fe4f2f028eac56160608e775: deprecated legacy table/column archive page with no executable user journey (#2541 removed stale Soil YAML snippet).",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Pending maintainer sign-off on Stage 1 baseline draft PR (Refs https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  }
+}

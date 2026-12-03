@@ -73,8 +73,10 @@ The sample values shown here come from
 :meth:`~supy.SUEWSSimulation.from_sample_data` and change with the sample
 configuration.
 
-For example, ``ohm_coef`` has dimension {8, 4, 3} according to
-:option:`its description <ohm_coef>`. The flattened representation:
+For example, ``ohm_coef`` has dimension ``(8, 4, 3)`` in ``df_state_init``
+(8 surface/snow types, 4 season/wetness states, and 3 OHM coefficients; see
+:input:option:`ohm_coef` for the YAML parameter definition). The flattened
+representation:
 
 .. code-block:: python
 

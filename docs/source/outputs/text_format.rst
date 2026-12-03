@@ -95,39 +95,14 @@ controlled by ``groups`` in the output block of your YAML configuration:
            - DailyState
            - snow  # if snow module enabled
 
-``freq`` is in seconds. When ``groups`` is omitted, ``SUEWS`` and
-``DailyState`` are saved. The allowed values and defaults are listed in the
-generated :ref:`OutputControl reference <outputcontrol>`, and every variable of
-every group in :doc:`variables/index`.
+``freq`` is in seconds. Allowed values, default groups, and provisional-group
+rules are defined in the generated :ref:`OutputControl reference <outputcontrol>`,
+and every group and variable is documented in :doc:`variables/index`.
 
-**Default Groups**
-
-- :ref:`SUEWS <output-suews>` - Main energy and water balance outputs
-- :ref:`DailyState <output-dailystate>` - Daily state variables
-
-**Optional Groups**
-
-- :ref:`snow <output-snow>` - Snow module outputs
-- :ref:`RSL <output-rsl>` - Roughness sublayer profiles
-- :ref:`BL <output-bl>` - Convective boundary layer outputs
-- :ref:`ESTM <output-estm>` - Element Surface Temperature Method (not
-  available in the current version)
-- ``debug`` - Debugging diagnostics (not for production use); see
-  :ref:`debug_output`
-
-**Provisional Groups**
-
-The variables of these groups may change between releases. Naming one in
-``groups`` stops the save with an error unless ``include_provisional: true``
-is also set in the output block; with it, the save goes ahead with a warning.
-
-- :ref:`SPARTACUS <output-spartacus>` - SPARTACUS-Surface radiation outputs
-- ``EHC`` - Explicit heat conduction diagnostics; see :ref:`ehc_output` and
-  :doc:`ehc`
-- ``BEERS`` - BEERS radiation outputs; see :ref:`beers_output` and
-  :ref:`beers_scheme`
-- ``STEBBS`` - Building energy outputs; see :ref:`stebbs_output`
-- ``NHood`` - Neighbourhood outputs; see :ref:`nhood_output`
+For groups classified as provisional in :ref:`OutputControl <outputcontrol>`,
+variable definitions may change between releases: naming one in ``groups``
+stops the save with an error unless ``include_provisional: true`` is also set
+in the output block, in which case the save proceeds with a warning.
 
 A group whose rows hold no data at all over the saved period is not written:
 for example, ``snow`` with the snow module disabled, or ``ESTM``, writes no
@@ -137,8 +112,9 @@ file even when it is listed in ``groups``.
 Group Details
 ~~~~~~~~~~~~~
 
-The lists below summarise each group; the generated pages linked above hold
-the names, units and descriptions of the individual variables.
+The notes below highlight group-specific behaviour and file-level conventions;
+the generated pages under :doc:`variables/index` hold the complete variable
+lists, units, and descriptions.
 
 .. _output-suews:
 

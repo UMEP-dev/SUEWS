@@ -1060,3 +1060,111 @@ def check_land_cover_fraction_sum(
             ),
         ),
     )
+
+
+# Roughness elements whose plan fraction, height and frontal area index the
+# kernel combines into zH and FAI (``SUEWS_cal_RoughnessParameters`` in
+# ``suews_phys_resist.f95``): (surface key, height field, FAI field, label).
+ROUGHNESS_ELEMENT_FIELDS: tuple[tuple[str, str, str, str], ...] = (
+    ("bldgs", "bldgh", "faibldg", "buildings"),
+    ("evetr", "height_evergreen_tree", "fai_evergreen_tree", "evergreen trees"),
+    ("dectr", "height_deciduous_tree", "fai_deciduous_tree", "deciduous trees"),
+)
+
+
+def check_roughness_element_morphology(
+    surface: str,
+    *,
+    sfr: float | None,
+    height: float | None,
+    fai: float | None,
+    fai_is_read: bool,
+    height_field: str,
+    fai_field: str,
+    label: str,
+    site_name: str,
+    present_tol: float = BUILDING_PRESENT_SFR_TOL,
+) -> list[InvariantViolation]:
+    """Reject a present roughness element with no height or no frontal area (#753).
+
+    A building or tree surface with ``sfr > present_tol`` covers part of the
+    plan area, so it must stand above the ground and present some frontal
+    area to the wind. A height of zero (or below) contradicts the plan
+    fraction for every momentum roughness method, because the kernel weights
+    the element heights by ``sfr`` to form the canopy height zH. A frontal
+    area index of zero (or below) contradicts it only when the kernel reads
+    the supplied FAI (``frontal_area_index: observed``); under the
+    ``modelled`` scheme the kernel derives FAI itself.
+
+    Missing (``None``) values are not reported here: the ``land_cover`` rule
+    already reports a missing parameter on an active surface. Surfaces with
+    ``sfr <= present_tol`` are not checked, matching the kernel, which
+    ignores their height and FAI.
+
+    Parameters
+    ----------
+    surface : str
+        Land-cover key (``bldgs``, ``evetr`` or ``dectr``).
+    sfr, height, fai : float or None
+        Unwrapped finite values, or ``None`` when absent or not numeric.
+    fai_is_read : bool
+        Whether the kernel reads the supplied FAI (``frontal_area_index``
+        resolves to 0, ``observed``).
+    height_field, fai_field : str
+        YAML field names of the height and FAI on this surface.
+    label : str
+        Plain-language name of the surface for messages.
+    site_name : str
+        Site label for messages.
+    present_tol : float, optional
+        Fraction above which the surface counts as present.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per contradiction found (empty when consistent).
+    """
+    if sfr is None or sfr <= present_tol:
+        return []
+
+    violations: list[InvariantViolation] = []
+    if height is not None and height <= 0.0:
+        violations.append(
+            InvariantViolation(
+                code="LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE",
+                category="LAND_COVER",
+                parameter=f"{surface}.{height_field}",
+                message=(
+                    f"Site '{site_name}': {label} cover part of the site "
+                    f"({surface}.sfr = {sfr:g}) but {surface}.{height_field} = "
+                    f"{height:g} m. A surface with a plan fraction above zero "
+                    "must have a height above zero; SUEWS weights this height "
+                    "by sfr to form the roughness-element height zH."
+                ),
+                suggested_value=(
+                    f"Set {surface}.{height_field} to the mean {label} height "
+                    f"in metres, or set {surface}.sfr to 0 if there are no {label}."
+                ),
+            )
+        )
+    if fai_is_read and fai is not None and fai <= 0.0:
+        violations.append(
+            InvariantViolation(
+                code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+                category="LAND_COVER",
+                parameter=f"{surface}.{fai_field}",
+                message=(
+                    f"Site '{site_name}': {label} cover part of the site "
+                    f"({surface}.sfr = {sfr:g}) but {surface}.{fai_field} = "
+                    f"{fai:g}. With frontal_area_index: observed, SUEWS uses "
+                    "this value directly, and elements with a plan fraction "
+                    "above zero must present frontal area above zero."
+                ),
+                suggested_value=(
+                    f"Set {surface}.{fai_field} to the frontal area index of the "
+                    f"{label}, set {surface}.sfr to 0 if there are no {label}, "
+                    "or use frontal_area_index: modelled to let SUEWS estimate it."
+                ),
+            )
+        )
+    return violations

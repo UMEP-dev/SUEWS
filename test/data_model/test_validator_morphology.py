@@ -1,0 +1,277 @@
+"""Tests for the ``morphology`` Phase B rule: sfr, height and FAI consistency (#753).
+
+The kernel combines the plan fraction, height and frontal area index (FAI) of
+buildings and trees into the roughness-element height zH and the total FAI
+(``SUEWS_cal_RoughnessParameters`` in ``suews_phys_resist.f95``). The rule
+rejects contradictions between them and warns when a supplied building FAI is
+far from the value the plan geometry implies. It never changes a value.
+"""
+
+from __future__ import annotations
+
+import copy
+from functools import lru_cache
+from importlib.resources import files
+import math
+
+import pytest
+import yaml
+
+import supy
+from supy.data_model.validation.rules.advisory import (
+    BUILDING_FAI_GEOMETRY_FACTOR,
+    check_building_fai_geometry_advisory,
+    estimate_building_fai,
+)
+from supy.data_model.validation.rules.hard_invariants import (
+    ROUGHNESS_ELEMENT_FIELDS,
+    check_roughness_element_morphology,
+)
+
+pytestmark = [
+    pytest.mark.unit,
+    pytest.mark.cfg,
+    pytest.mark.contract("C-VALID"),
+]
+
+RULE_ID = "morphology"
+
+
+@lru_cache(maxsize=1)
+def _sample_text() -> str:
+    return (files("supy") / "sample_data" / "sample_config.yml").read_text(
+        encoding="utf-8"
+    )
+
+
+def _sample() -> dict:
+    return copy.deepcopy(yaml.safe_load(_sample_text()))
+
+
+def _land_cover(data: dict) -> dict:
+    return data["sites"][0]["properties"]["land_cover"]
+
+
+def _rule_issues(data: dict) -> list:
+    report = supy.validate_config(data, mode="dev", science_fixes="suggest")
+    return report, [i for i in report.issues if i.rule_id == RULE_ID]
+
+
+def _morphology(surface: str, **kwargs) -> list:
+    _, height_field, fai_field, label = next(
+        row for row in ROUGHNESS_ELEMENT_FIELDS if row[0] == surface
+    )
+    params = {
+        "sfr": 0.3,
+        "height": 10.0,
+        "fai": 0.3,
+        "fai_is_read": True,
+        "height_field": height_field,
+        "fai_field": fai_field,
+        "label": label,
+        "site_name": "s",
+    }
+    params.update(kwargs)
+    return check_roughness_element_morphology(surface, **params)
+
+
+# ---------------------------------------------------------------------------
+# Hard contradictions (kernel)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("surface", ["bldgs", "evetr", "dectr"])
+def test_present_element_with_zero_height_is_a_violation(surface: str) -> None:
+    """An element covering part of the site must stand above the ground."""
+    violations = _morphology(surface, height=0.0)
+
+    assert [v.code for v in violations] == ["LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"]
+    assert violations[0].parameter.startswith(f"{surface}.")
+
+
+@pytest.mark.parametrize("surface", ["bldgs", "evetr", "dectr"])
+def test_present_element_with_zero_fai_is_a_violation_when_fai_is_read(
+    surface: str,
+) -> None:
+    """Under ``frontal_area_index: observed`` a zero FAI contradicts sfr > 0."""
+    violations = _morphology(surface, fai=0.0)
+
+    assert [v.code for v in violations] == ["LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"]
+
+
+def test_zero_fai_is_not_a_violation_when_the_model_derives_fai() -> None:
+    """Under ``frontal_area_index: modelled`` the supplied FAI is not read."""
+    assert _morphology("bldgs", fai=0.0, fai_is_read=False) == []
+
+
+@pytest.mark.parametrize("sfr", [0.0, None])
+def test_absent_element_is_not_checked(sfr: float | None) -> None:
+    """The kernel ignores height and FAI of a surface with sfr = 0."""
+    assert _morphology("evetr", sfr=sfr, height=0.0, fai=0.0) == []
+
+
+def test_missing_height_and_fai_are_left_to_the_land_cover_rule() -> None:
+    """``None`` values are reported elsewhere, not twice."""
+    assert _morphology("dectr", height=None, fai=None) == []
+
+
+def test_consistent_element_passes() -> None:
+    assert _morphology("bldgs") == []
+
+
+# ---------------------------------------------------------------------------
+# Geometry estimate and advisory (kernel)
+# ---------------------------------------------------------------------------
+
+
+def test_single_building_estimate_matches_the_modelled_fai_scheme() -> None:
+    """n = 1 reproduces ``SQRT(sfr_surf(BldgSurf)/surfaceArea)*bldgH``."""
+    height, sfr, area = 22.0, 0.38, 785000.0
+
+    assert estimate_building_fai(height, sfr, area) == pytest.approx(
+        math.sqrt(sfr / area) * height, rel=1e-15
+    )
+
+
+def test_estimate_for_n_square_buildings() -> None:
+    """n equal squares of side L give FAI = sfr * H / L with L = sqrt(sfr * A / n)."""
+    height, sfr, area, n = 22.0, 0.38, 785000.0, 150
+    side = math.sqrt(sfr * area / n)
+
+    assert estimate_building_fai(height, sfr, area, n) == pytest.approx(
+        sfr * height / side, rel=1e-12
+    )
+
+
+def _advisory(fai: float | None, n_buildings: float | None = 150.0, **kwargs) -> list:
+    params = {
+        "fai": fai,
+        "height": 22.0,
+        "sfr": 0.38,
+        "surface_area": 785000.0,
+        "n_buildings": n_buildings,
+        "site_name": "s",
+    }
+    params.update(kwargs)
+    return check_building_fai_geometry_advisory(**params)
+
+
+def test_fai_within_the_geometry_range_is_quiet() -> None:
+    estimate = estimate_building_fai(22.0, 0.38, 785000.0, 150.0)
+
+    assert _advisory(estimate) == []
+    assert _advisory(estimate / BUILDING_FAI_GEOMETRY_FACTOR * 1.001) == []
+    assert _advisory(estimate * BUILDING_FAI_GEOMETRY_FACTOR * 0.999) == []
+
+
+@pytest.mark.parametrize("factor", [0.5, 2.0])
+def test_fai_outside_the_geometry_range_warns_and_reports_the_estimate(
+    factor: float,
+) -> None:
+    estimate = estimate_building_fai(22.0, 0.38, 785000.0, 150.0)
+
+    findings = _advisory(estimate * factor)
+
+    assert len(findings) == 1
+    assert findings[0].status == "WARNING"
+    assert findings[0].parameter == "bldgs.faibldg"
+    assert f"{estimate:.3f}" in findings[0].message
+    assert f"{estimate:.3f}" in findings[0].suggested_value
+
+
+@pytest.mark.parametrize("n_buildings", [1.0, None])
+def test_without_a_building_count_only_the_single_building_bound_applies(
+    n_buildings: float | None,
+) -> None:
+    """More buildings raise the estimate, so with n unknown only a floor holds."""
+    floor = estimate_building_fai(22.0, 0.38, 785000.0)
+
+    assert _advisory(floor * 0.9, n_buildings=n_buildings)
+    assert _advisory(floor * 1.1, n_buildings=n_buildings) == []
+    assert _advisory(0.9, n_buildings=n_buildings) == []
+
+
+def test_range_never_drops_below_the_single_building_floor() -> None:
+    """With two buildings estimate / factor is under the floor; the floor wins."""
+    floor = estimate_building_fai(22.0, 0.38, 785000.0)
+    estimate = estimate_building_fai(22.0, 0.38, 785000.0, 2.0)
+    assert estimate / BUILDING_FAI_GEOMETRY_FACTOR < floor
+
+    assert _advisory(floor * 0.99, n_buildings=2.0)
+    assert _advisory(floor * 1.01, n_buildings=2.0) == []
+
+
+@pytest.mark.parametrize("missing", ["fai", "height", "sfr", "surface_area"])
+def test_advisory_skips_when_geometry_is_incomplete(missing: str) -> None:
+    params = {"fai": 0.01, missing: None}
+
+    assert _advisory(**params) == []
+
+
+# ---------------------------------------------------------------------------
+# The rule through the public entry point
+# ---------------------------------------------------------------------------
+
+
+def test_sample_building_fai_warns_against_its_geometry_and_is_unchanged() -> None:
+    """The bundled sample's faibldg (0.11) sits below 0.187 / 1.5."""
+    data = _sample()
+
+    report, issues = _rule_issues(data)
+
+    assert [(i.severity, i.yaml_path) for i in issues] == [("WARNING", "bldgs.faibldg")]
+    assert "0.187" in issues[0].message
+    assert report.verdict == "config_runnable"
+    assert not issues[0].applied_fix
+    assert _land_cover(data)["bldgs"]["faibldg"]["value"] == pytest.approx(0.11)
+
+
+@pytest.mark.parametrize(
+    ("surface", "field", "code"),
+    [
+        ("bldgs", "bldgh", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
+        ("dectr", "height_deciduous_tree", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
+        ("bldgs", "faibldg", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
+        ("dectr", "fai_deciduous_tree", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
+    ],
+)
+def test_zero_height_or_fai_on_an_active_surface_blocks(
+    surface: str, field: str, code: str
+) -> None:
+    data = _sample()
+    _land_cover(data)[surface][field]["value"] = 0.0
+
+    report, issues = _rule_issues(data)
+
+    errors = [i for i in issues if i.severity == "ERROR"]
+    assert [(i.code, i.yaml_path) for i in errors] == [(code, f"{surface}.{field}")]
+    assert any(e.rule_id == RULE_ID for e in report.errors)
+    # A zero bldgh or faibldg suppresses the building geometry warning; a
+    # contradiction on the trees leaves it in place.
+    warnings = [i.yaml_path for i in issues if i.severity == "WARNING"]
+    assert warnings == ([] if surface == "bldgs" else ["bldgs.faibldg"])
+
+
+def test_evergreen_trees_absent_from_the_sample_are_not_checked() -> None:
+    """evetr.sfr = 0 in the sample, so its height and FAI are not checked."""
+    data = _sample()
+    evetr = _land_cover(data)["evetr"]
+    assert evetr["sfr"]["value"] == pytest.approx(0.0)
+    evetr["height_evergreen_tree"]["value"] = 0.0
+    evetr["fai_evergreen_tree"]["value"] = 0.0
+
+    _, issues = _rule_issues(data)
+
+    assert not [i for i in issues if i.yaml_path.startswith("evetr.")]
+
+
+def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
+    data = _sample()
+    data["model"]["physics"]["frontal_area_index"] = "modelled"
+    bldgs = _land_cover(data)["bldgs"]
+    bldgs["faibldg"]["value"] = 0.0
+    bldgs["bldgh"]["value"] = 0.0
+
+    _, issues = _rule_issues(data)
+
+    assert [(i.severity, i.yaml_path) for i in issues] == [("ERROR", "bldgs.bldgh")]

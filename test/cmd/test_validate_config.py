@@ -880,11 +880,25 @@ def _expected_forcing_on_verdict() -> str:
     return "run_ready" if has_bridge else "config_runnable"
 
 
+# The bundled sample's faibldg (0.11) sits below the range its own building
+# geometry implies (#753), so a dry run of the unmodified sample that reaches
+# Phase B is valid with exactly this one warning.
+_SAMPLE_GEOMETRY_WARNING_CODES = ["LAND_COVER.BLDGS_FAIBLDG"]
+
+
+def _assert_sample_geometry_warning_only(envelope: dict) -> None:
+    """Assert a dry-run envelope of the bundled sample carries only the FAI warning."""
+    assert envelope["status"] == "warning"
+    assert [w["issue_code"] for w in envelope["warnings"]] == (
+        _SAMPLE_GEOMETRY_WARNING_CODES
+    )
+
+
 def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
     """Assert fresh-process ``--dry-run --forcing on --format json`` stays pure JSON."""
     expected_valid_verdict = _expected_forcing_on_verdict()
     for name, drop_forcing, expected_rc, expected_status, expected_verdict in (
-        ("forcing_json_case", False, 0, "success", expected_valid_verdict),
+        ("forcing_json_case", False, 0, "warning", expected_valid_verdict),
         ("missing_forcing_json_case", True, 1, "error", "cannot_run"),
     ):
         case_dir = tmp_path / name
@@ -901,6 +915,8 @@ def _assert_dry_run_forcing_json_subprocess(route: str, tmp_path: Path) -> None:
         assert res.stdout.lstrip().startswith("{"), res.stdout[:200]
         env = json.loads(res.stdout)
         assert env["status"] == expected_status
+        if expected_rc == 0:
+            _assert_sample_geometry_warning_only(env)
         assert env["data"]["is_valid"] is (expected_rc == 0)
         assert env["data"]["verdict"] == expected_verdict
 
@@ -992,7 +1008,10 @@ def test_public_validate_dry_run_reports_field_reason_without_writes(
 
     if out_format == "json":
         envelope = json.loads(result.stdout)
-        assert envelope["status"] == ("success" if valid else "error")
+        if valid and "B" in pipeline:
+            _assert_sample_geometry_warning_only(envelope)
+        else:
+            assert envelope["status"] == ("success" if valid else "error")
         assert envelope["data"]["is_valid"] is valid
         record, = envelope["data"]["files"]
         assert record["valid"] is valid
@@ -2659,7 +2678,7 @@ def test_dry_run_forcing_on_format_json_emits_pure_json_stdout(
         assert valid_res.exit_code == 0, valid_res.stdout + valid_res.stderr
         assert valid_res.stdout.lstrip().startswith("{"), valid_res.stdout[:200]
         valid_env = json.loads(valid_res.stdout)
-        assert valid_env["status"] == "success"
+        _assert_sample_geometry_warning_only(valid_env)
         assert valid_env["data"]["is_valid"] is True
         assert valid_env["data"]["verdict"] == _expected_forcing_on_verdict()
 
@@ -2721,5 +2740,5 @@ def test_schema_info_recommended_dry_run_command_succeeds(
 
     assert run_res.exit_code == 0, run_res.stdout + run_res.stderr
     envelope = json.loads(run_res.stdout)
-    assert envelope["status"] == "success"
+    _assert_sample_geometry_warning_only(envelope)
     assert envelope["data"]["is_valid"] is True

@@ -49,6 +49,7 @@ DEFAULT_RULE_ORDER = (
     "same_albedo",
     "same_emissivity",
     "forcing_height",
+    "morphology",
     "veg_albedo",
 )
 

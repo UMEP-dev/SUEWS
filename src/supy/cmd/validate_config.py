@@ -1136,7 +1136,7 @@ def _append_dry_run_engine_errors(
     type=click.Choice(["suggest", "apply", "off"]),
     default="suggest",
     show_default=True,
-    help="Handle Phase B scientific transformations: suggest, apply, or off",
+    help="Handle Phase B scientific transformations",
 )
 @click.option(
     "--continue-on-error",

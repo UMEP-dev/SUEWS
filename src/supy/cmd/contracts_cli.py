@@ -75,7 +75,7 @@ def contracts_group() -> None:
     type=_FORMAT_CHOICE,
     default="text",
     show_default=True,
-    help="Output format. Choices: text, json.",
+    help="Output format.",
 )
 def info_cmd(
     interface: str | None,
@@ -134,7 +134,7 @@ def info_cmd(
     type=_SHOW_ARTEFACT_CHOICE,
     default="catalogue",
     show_default=True,
-    help="Contract artefact to inspect. Choices: catalogue, schema, manifest.",
+    help="Contract artefact to inspect.",
 )
 @click.option(
     "--format",
@@ -142,7 +142,7 @@ def info_cmd(
     type=_FORMAT_CHOICE,
     default="text",
     show_default=True,
-    help="Output format. Choices: text, json.",
+    help="Output format.",
 )
 def show_cmd(
     interface: str,
@@ -150,7 +150,7 @@ def show_cmd(
     artefact: str,
     output_format: str,
 ) -> None:
-    """Inspect a forcing or output contract catalogue, schema, or manifest."""
+    """Inspect a forcing or output contract artefact."""
     started_at = _now_iso()
     command = "suews contracts show"
     iface = interface.lower()
@@ -226,7 +226,7 @@ def show_cmd(
     type=_EXPORT_ARTEFACT_CHOICE,
     default="catalogue",
     show_default=True,
-    help="Artefact to export. Choices: catalogue, schema, manifest, bundle.",
+    help="Artefact to export.",
 )
 @click.option(
     "--output",
@@ -234,9 +234,9 @@ def show_cmd(
     "output_path",
     type=click.Path(path_type=Path),
     default=None,
+    show_default="stdout for single artefact",
     help=(
-        "Destination file path, or destination directory for bundle exports. "
-        "Omit to write a single artefact to stdout."
+        "Destination file path, or destination directory (required for bundle exports)."
     ),
 )
 @click.option(
@@ -245,10 +245,7 @@ def show_cmd(
     type=_FORMAT_CHOICE,
     default="text",
     show_default=True,
-    help=(
-        "Status output format when writing to --output, or envelope mode on stdout. "
-        "Choices: text, json."
-    ),
+    help="Status output format when writing to --output, or envelope mode on stdout.",
 )
 def export_cmd(
     interface: str,
@@ -375,7 +372,7 @@ def export_cmd(
     type=_FORMAT_CHOICE,
     default="text",
     show_default=True,
-    help="Output format. Choices: text, json.",
+    help="Output format.",
 )
 def publish_cmd(
     output_dir: Path,
@@ -446,7 +443,7 @@ def publish_cmd(
     type=_FORMAT_CHOICE,
     default="text",
     show_default=True,
-    help="Output format. Choices: text, json.",
+    help="Output format.",
 )
 def validate_cmd(
     contracts_dir: Path,

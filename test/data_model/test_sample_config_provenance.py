@@ -16,6 +16,9 @@ leaf and each profile block carries either:
      starting with ``Unreferenced: ``).
 
 Start-of-run values under ``sites[0].initial_states`` carry no ``ref``.
+Container-level ``ref`` annotations on grouping blocks (such as ``properties``,
+``conductance``, and ``land_cover``) are outside leaf/profile validation and
+left unchanged.
 A few site fields are plain values in the schema, with no ``ref`` slot; they
 are listed in ``PLAIN_FIELDS`` so that a new plain value is noticed rather
 than skipped.
@@ -69,9 +72,7 @@ def _is_minus999_sentinel(val) -> bool:
 def _check_ref(ref, val, path: str, problems: list[str]) -> None:
     if path.startswith("sites[0].initial_states.") or _is_minus999_sentinel(val):
         if ref is not None:
-            problems.append(
-                f"{path}: initial states and -999 sentinels must omit ref"
-            )
+            problems.append(f"{path}: initial states and -999 sentinels must omit ref")
         return
 
     if not isinstance(ref, dict):
@@ -89,7 +90,9 @@ def _check_ref(ref, val, path: str, problems: list[str]) -> None:
         _check_ref_identifiers(ref, desc, path, problems)
 
 
-def _check_ref_identifiers(ref: dict, desc: str, path: str, problems: list[str]) -> None:
+def _check_ref_identifiers(
+    ref: dict, desc: str, path: str, problems: list[str]
+) -> None:
     ref_id = ref.get("ID")
     doi = ref.get("DOI")
 
@@ -101,9 +104,19 @@ def _check_ref_identifiers(ref: dict, desc: str, path: str, problems: list[str])
             )
         if doi is not None and (not isinstance(doi, str) or not DOI_RE.match(doi)):
             problems.append(f"{path}: invalid DOI {doi!r}")
+        if desc.startswith(("Derived from site morphology: ", "Unreferenced: ")):
+            problems.append(
+                f"{path}: ref.ID must not be paired with an unreferenced/derived "
+                f"prefix, got {desc!r}"
+            )
     elif doi is not None:
         if not isinstance(doi, str) or not DOI_RE.match(doi):
             problems.append(f"{path}: invalid DOI {doi!r}")
+        if desc.startswith(("Derived from site morphology: ", "Unreferenced: ")):
+            problems.append(
+                f"{path}: ref.DOI must not be paired with an unreferenced/derived "
+                f"prefix, got {desc!r}"
+            )
     elif not desc.startswith(("Derived from site morphology: ", "Unreferenced: ")):
         problems.append(
             f"{path}: ref without ID or DOI must start with "
@@ -143,7 +156,5 @@ def test_every_site_value_has_a_valid_reference():
     problems: list[str] = []
     plain: list[str] = []
     _collect_refs(sites, "sites", problems, plain)
-    assert not problems, (
-        f"{len(problems)} sample ref problems, e.g. {problems[:10]}"
-    )
+    assert not problems, f"{len(problems)} sample ref problems, e.g. {problems[:10]}"
     assert set(plain) == PLAIN_FIELDS

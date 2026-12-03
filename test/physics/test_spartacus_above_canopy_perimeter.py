@@ -30,12 +30,12 @@ pytestmark = [
 STEBBS_FIXTURE_DIR = (
     Path(__file__).resolve().parents[1] / "fixtures" / "data_test" / "stebbs_test"
 )
-# Native SPARTACUS LW integration leaves a ~0.002-0.008 W m-2 closure residual;
-# unpatched above-canopy runs fail by ~6.3-45.3 W m-2.
+# Native SPARTACUS LW integration leaves a small (~0.002-0.008 W m-2) closure
+# residual, whereas unpatched above-canopy runs break LW closure by O(10 W m-2).
 LW_BUDGET_ATOL = 0.02
 SW_BUDGET_ATOL = 1e-8
 # Near-black canopy (albedo = 1e-5) keeps upward reflected SW from lower layers
-# below ~1e-2 W m-2, whereas unpatched radsurf_urban_sw shifts KIn_Wall_3 by ~93 W m-2.
+# below ~1e-2 W m-2, whereas unpatched radsurf_urban_sw causes large KIn_Wall_3 errors.
 NEAR_BLACK_ALBEDO = 1e-5
 NEAR_BLACK_SW_ATOL = 0.05
 NUM_CANOPY_LAYERS = 3

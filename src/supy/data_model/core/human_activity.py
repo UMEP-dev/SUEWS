@@ -408,31 +408,10 @@ def _normalise_inactive_hourly_profile(
     return (True, inst)
 
 
-def _fill_unread_null_days(
-    profile: HourlyProfile | None, default: HourlyProfile
-) -> HourlyProfile | None:
-    """Replace each fully null day of an unread *profile* with *default*'s day."""
-    if profile is None:
-        return None
-    if not isinstance(profile, HourlyProfile):
-        return profile
-    days: dict[str, Any] = {}
-    replaced = False
-    for day_key in ("working_day", "holiday"):
-        day_map = getattr(profile, day_key, None)
-        fully_null = day_map is None or (
-            isinstance(day_map, Mapping)
-            and len(day_map) > 0
-            and all(v is None for v in day_map.values())
-        )
-        if fully_null:
-            days[day_key] = dict(getattr(default, day_key))
-            replaced = True
-        else:
-            days[day_key] = day_map
-    if not replaced:
-        return profile
-    return type(profile).model_construct(**days, ref=profile.ref)
+def _unread_default_day(default: HourlyProfile, day_key: str) -> list[float]:
+    """Return the 24 values of *default*'s *day_key*, in hour order."""
+    day_map = getattr(default, day_key)
+    return [float(day_map[str(h)]) for h in range(1, 25)]
 
 
 def _hourly_profile_to_df_state_cols(
@@ -444,17 +423,16 @@ def _hourly_profile_to_df_state_cols(
 ) -> dict:
     """Return the ``df_state`` columns of an hourly profile.
 
-    All-NaN columns encode ``profile=None``, and an all-NaN day encodes that
-    day as ``None``, so a day whose slots are all null cannot be exported as
-    such. *unread_default* is given only when the selected scheme does not
-    read the profile: a fully null day (``None`` or every slot null) is then
-    exported as the matching day of *unread_default*, which the kernel never
-    sees, instead of being refused (gh#2491). Without it the export stays
-    strict.
+    All-NaN columns encode ``profile=None`` and an all-NaN day encodes that
+    day as ``None``, so a complete day whose 24 slots are all null is refused,
+    and a ``None`` day is written as all-NaN. *unread_default* is given only
+    when the selected scheme does not read the profile: a ``None`` day or a
+    complete all-null day is then exported as the matching day of
+    *unread_default*, which the kernel never sees (gh#2491). A day with
+    missing hour keys is refused either way. Without *unread_default* the
+    export is unchanged.
     """
     cols = {("gridiv", "0"): grid_id}
-    if unread_default is not None:
-        profile = _fill_unread_null_days(profile, unread_default)
     if profile is None:
         for day_idx in (0, 1):
             for hour in range(24):
@@ -467,7 +445,7 @@ def _hourly_profile_to_df_state_cols(
         )
     wd_map = getattr(profile, "working_day", None)
     hol_map = getattr(profile, "holiday", None)
-    if wd_map is None and hol_map is None:
+    if wd_map is None and hol_map is None and unread_default is None:
         raise ValueError(
             f"Cannot export {param_name} with both working_day=None and holiday=None "
             f"to df_state because all-NaN encodes {param_name}=None; "
@@ -477,7 +455,11 @@ def _hourly_profile_to_df_state_cols(
         (0, "working_day", wd_map),
         (1, "holiday", hol_map),
     ):
-        if day_map is None:
+        if day_map is None and unread_default is not None:
+            day_vals = _unread_default_day(unread_default, day_key)
+            for hour, val in enumerate(day_vals):
+                cols[(param_name, f"({hour}, {day_idx})")] = val
+        elif day_map is None:
             for hour in range(24):
                 cols[(param_name, f"({hour}, {day_idx})")] = None
         elif isinstance(day_map, Mapping):
@@ -489,7 +471,9 @@ def _hourly_profile_to_df_state_cols(
                     f"complete 24-hour mapping, or export via to_yaml()."
                 )
             day_vals = [day_map[str(h)] for h in range(1, 25)]
-            if all(v is None for v in day_vals):
+            if all(v is None for v in day_vals) and unread_default is not None:
+                day_vals = _unread_default_day(unread_default, day_key)
+            elif all(v is None for v in day_vals):
                 raise ValueError(
                     f"Cannot export all-null {param_name}.{day_key} mapping to df_state "
                     f"because all-NaN encodes {day_key}=None; use {day_key}=None or "
@@ -1516,12 +1500,18 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     _emissions_validation_active: bool = PrivateAttr(default=True)
     _parent_config_ref: _WeakConfigRef | None = PrivateAttr(default=None)
 
-    def _is_emissions_validation_active(self) -> bool:
+    def _parent_emissions_code(self) -> tuple[bool, int | None]:
+        """Return (has a live parent configuration, its resolved emissions code)."""
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            em_code = resolve_emissions_code(physics)
+        if parent_cfg is None:
+            return (False, None)
+        physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
+        return (True, resolve_emissions_code(physics))
+
+    def _is_emissions_validation_active(self) -> bool:
+        has_parent, em_code = self._parent_emissions_code()
+        if has_parent:
             return is_anthropogenic_emissions_active(em_code)
         return bool(getattr(self, "_emissions_validation_active", True))
 
@@ -1545,12 +1535,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             HOURLY_PROFILE_NULL_SLOT_DIGITS,
         )
 
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is None:
+        has_parent, em_code = self._parent_emissions_code()
+        if not has_parent:
             return False
-        physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-        em_code = resolve_emissions_code(physics)
         if em_code is None or not is_anthropogenic_emissions_active(em_code):
             return False
         read_digits = HOURLY_PROFILE_NULL_SLOT_DIGITS[

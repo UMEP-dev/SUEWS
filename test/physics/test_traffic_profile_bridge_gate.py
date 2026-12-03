@@ -142,6 +142,11 @@ def test_repaired_config_runs_through_public_simulation(sample, tmp_path, emissi
     original_profile = copy.deepcopy(_traffic_profile(data))
     repaired_path = _repair(tmp_path, data)
     restored_raw = yaml.safe_load(repaired_path.read_text(encoding="utf-8"))
+    for day in DAYS:
+        slots = _traffic_profile(restored_raw)[day]
+        assert len(slots) == 24 and all(v is None for v in slots.values()), (
+            f"emissions={emissions}: science fixes left {day} populated: {slots}"
+        )
     _traffic_profile(restored_raw).update(copy.deepcopy(original_profile))
     restored_path = tmp_path / "restored_traffic.yml"
     restored_path.write_text(yaml.safe_dump(restored_raw), encoding="utf-8")

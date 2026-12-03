@@ -2013,8 +2013,7 @@ CONTAINS
       dataOutLineSPARTACUS) ! output
       USE module_phys_narp, ONLY: RadMethod, NARP
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
-      USE module_phys_stebbs, ONLY: stebbs_facet_optics, stebbs_facet_temperatures
-      USE, INTRINSIC :: ieee_arithmetic, ONLY: IEEE_IS_FINITE
+      USE module_phys_stebbs, ONLY: stebbs_spartacus_envelope
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
                                SUEWS_FORCING, SUEWS_SITE, &
@@ -2070,6 +2069,7 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(:, :), ALLOCATABLE :: roof_dir_mult_use
       REAL(KIND(1D0)) :: alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs
       REAL(KIND(1D0)) :: t_roof_stebbs, t_wall_stebbs ! STEBBS roof and facade temperatures [degC]
+      INTEGER :: envelope_status ! 0 if the STEBBS envelope passed to SPARTACUS is valid
       LOGICAL :: stebbs_facets
 
       ASSOCIATE ( &
@@ -2100,15 +2100,16 @@ CONTAINS
              .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) &
              .AND. ALLOCATED(stebbsState%buildings)) THEN
             IF (SIZE(stebbsState%buildings) >= 1) THEN
-               ! STEBBS is the facet model: SPARTACUS radiates from the STEBBS
-               ! roof and facade (opaque wall + windows) temperatures (gh#1102).
-               CALL stebbs_facet_temperatures( &
-                  modState%flagState%stebbs_bldg_init == 1, stebbsState%buildings(1), &
-                  stebbsState, siteInfo%building_archtype, t_roof_stebbs, t_wall_stebbs)
-               tsfc_roof_local = heatState%tsfc_roof
-               tsfc_wall_local = heatState%tsfc_wall
-               tsfc_roof_local = t_roof_stebbs
-               tsfc_wall_local = t_wall_stebbs
+               IF (ALLOCATED(stebbsState%buildings(1)%Textroof_C)) THEN
+                  tsfc_roof_local = stebbsState%buildings(1)%Textroof_C
+               ELSE
+                  tsfc_roof_local = heatState%tsfc_roof
+               END IF
+               IF (ALLOCATED(stebbsState%buildings(1)%Textwall_C)) THEN
+                  tsfc_wall_local = stebbsState%buildings(1)%Textwall_C
+               ELSE
+                  tsfc_wall_local = heatState%tsfc_wall
+               END IF
             ELSE
                tsfc_roof_local = heatState%tsfc_roof
                tsfc_wall_local = heatState%tsfc_wall
@@ -2117,9 +2118,9 @@ CONTAINS
             tsfc_roof_local = heatState%tsfc_roof
             tsfc_wall_local = heatState%tsfc_wall
          END IF
-         ! STEBBS is the facet model when it supplies the roof and wall surface
-         ! temperatures above; SPARTACUS then also takes the envelope optics from
-         ! the same building, so both schemes see one albedo and one emissivity.
+         ! When STEBBS is the facet model, SPARTACUS takes the roof and facade
+         ! optics and temperatures from the STEBBS building (see the SPARTACUS
+         ! branch below), so both schemes see one envelope (gh#1101, gh#1102).
          stebbs_facets = config%StorageHeatMethod == SHM_STEBBS &
                          .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED)
 
@@ -2325,16 +2326,21 @@ CONTAINS
                      ! applies one absorptivity to all roof shortwave, so the roof
                      ! direct-beam albedo multiplier is neutral in that mode.
                      IF (stebbs_facets) THEN
-                        CALL stebbs_facet_optics(siteInfo%building_archtype, &
-                                                 alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs)
-                        IF (.NOT. (IEEE_IS_FINITE(alb_roof_stebbs) .AND. IEEE_IS_FINITE(alb_wall_stebbs) &
-                                   .AND. IEEE_IS_FINITE(emis_roof_stebbs) .AND. IEEE_IS_FINITE(emis_wall_stebbs)) &
-                            .OR. MIN(alb_roof_stebbs, alb_wall_stebbs, emis_roof_stebbs, emis_wall_stebbs) < 0.0D0 &
-                            .OR. MAX(alb_roof_stebbs, alb_wall_stebbs, emis_roof_stebbs, emis_wall_stebbs) > 1.0D0) THEN
+                        CALL stebbs_spartacus_envelope( &
+                           modState%flagState%stebbs_bldg_init == 1, stebbsState, siteInfo%building_archtype, &
+                           alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs, &
+                           t_roof_stebbs, t_wall_stebbs, envelope_status)
+                        IF (envelope_status /= 0) THEN
                            dataOutLineSPARTACUS = -999.0D0
-                           CALL set_supy_error(122, &
-                              'SUEWS_cal_Qn: STEBBS roof or facade albedo/emissivity for SPARTACUS outside [0,1]; '// &
-                              'check that window absorptivity + transmissivity does not exceed 1')
+                           IF (envelope_status == 2) THEN
+                              CALL set_supy_error(122, &
+                                 'SUEWS_cal_Qn: STEBBS building flagged initialised but absent; '// &
+                                 'cannot pass its envelope to SPARTACUS')
+                           ELSE
+                              CALL set_supy_error(122, &
+                                 'SUEWS_cal_Qn: STEBBS envelope for SPARTACUS has a coefficient outside [0, 1]; '// &
+                                 'check that window absorptivity + transmissivity does not exceed 1')
+                           END IF
                            RETURN
                         END IF
                         ALLOCATE (alb_roof_use(nlayer), source=alb_roof_stebbs)
@@ -2342,6 +2348,8 @@ CONTAINS
                         ALLOCATE (alb_wall_use(nlayer), source=alb_wall_stebbs)
                         ALLOCATE (emis_wall_use(nlayer), source=emis_wall_stebbs)
                         ALLOCATE (roof_dir_mult_use(nspec, nlayer), source=1.0D0)
+                        tsfc_roof = t_roof_stebbs
+                        tsfc_wall = t_wall_stebbs
                      ELSE
                         alb_roof_use = alb_roof
                         emis_roof_use = emis_roof

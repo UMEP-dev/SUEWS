@@ -179,8 +179,9 @@ def test_spartacus_emits_from_stebbs_facade(stebbs_spartacus_run):
         + frac_window * emis_window * t_window**4
     )
 
+    assert np.isfinite(expected).all()
     np.testing.assert_allclose(
-        df_spartacus[f"LNet_Wall_{layer}"], expected, atol=LW_NET_ATOL
+        df_spartacus[f"LNet_Wall_{layer}"], expected, rtol=0, atol=LW_NET_ATOL
     )
 
 
@@ -199,25 +200,43 @@ def test_spartacus_emits_from_stebbs_roof(stebbs_spartacus_run):
         df_spartacus[f"LIn_Roof_{layer}"] - STEFAN_BOLTZMANN * t_roof**4
     )
 
+    assert np.isfinite(expected).all()
     np.testing.assert_allclose(
-        df_spartacus[f"LNet_Roof_{layer}"], expected, atol=LW_NET_ATOL
+        df_spartacus[f"LNet_Roof_{layer}"], expected, rtol=0, atol=LW_NET_ATOL
     )
 
 
-def test_unphysical_window_optics_are_rejected():
-    """A facade albedo below zero stops the run with an actionable error."""
+def _run_with_window(absorptivity, transmissivity, ratio_window_to_wall):
+    """Run one hour of the fixture with the given window optics."""
     simulation = sp.SUEWSSimulation(STEBBS_TEST_DIR / "sample_config.yml")
     df_forcing = simulation.forcing.df.loc[RUN_START:"2017-08-26 00:55"].copy()
     df_forcing["rain"] = df_forcing["rain"].clip(lower=0)
     config = simulation.config
     building = config.sites[0].properties.building_archetype
-    # Window absorptivity + transmissivity = 1.3: window albedo -0.3, and with
-    # windows covering 90% of the facade the facade albedo is negative.
-    building.absorptivity_window_external.value = 0.5
-    building.transmissivity_window_external.value = 0.8
-    building.ratio_window_to_wall.value = 0.9
+    building.absorptivity_window_external.value = absorptivity
+    building.transmissivity_window_external.value = transmissivity
+    building.ratio_window_to_wall.value = ratio_window_to_wall
     simulation.update_config(config, auto_load_forcing=False)
     simulation.update_forcing(df_forcing)
+    return simulation.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
 
+
+# Window absorptivity + transmissivity = 1.3 in both tests below.
+
+
+def test_unphysical_window_is_rejected_when_facade_hides_it():
+    """At a window-to-wall ratio of 0.25 the facade albedo is still 0.18."""
     with pytest.raises(sp.SUEWSKernelError, match="window absorptivity"):
-        simulation.run(start_date=df_forcing.index[0], end_date=df_forcing.index[-1])
+        _run_with_window(0.5, 0.8, 0.25)
+
+
+def test_unphysical_window_is_rejected_when_facade_albedo_is_negative():
+    """At a window-to-wall ratio of 0.9 the facade albedo itself is negative."""
+    with pytest.raises(sp.SUEWSKernelError, match="window absorptivity"):
+        _run_with_window(0.5, 0.8, 0.9)
+
+
+def test_non_reflecting_window_is_accepted():
+    """A window that takes up all its shortwave (0.8 + 0.2) is valid at any ratio."""
+    output = _run_with_window(0.8, 0.2, 1.0)
+    assert np.isfinite(output.df["SUEWS"]["QN"]).all()

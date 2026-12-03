@@ -490,6 +490,79 @@ def test_check_test_markers_wave3_bijection_helper_is_opt_in_and_accurate() -> N
         check_test_markers.expected_wave3_dir("api")
 
 
+@pytest.mark.core
+def test_parse_makefile_test_default_paths_switches_by_tree_layout(
+    tmp_path: Path,
+) -> None:
+    """parse_makefile_test_default_paths selects Wave 3 or legacy defaults by test/ layout."""
+    live_makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    expected_legacy = [
+        "test/test_api_surface.py",
+        "test/core",
+        "test/data_model",
+        "test/physics",
+        "test/io_tests",
+    ]
+    expected_wave3 = [
+        "test/tooling",
+        "test/unit",
+        "test/native",
+        "test/physics",
+        "test/e2e",
+    ]
+
+    legacy_repo = tmp_path / "legacy"
+    (legacy_repo / "test" / "core").mkdir(parents=True)
+    (legacy_repo / "Makefile").write_text(live_makefile, encoding="utf-8")
+
+    w3_repo = tmp_path / "wave3"
+    for entry in expected_wave3:
+        (w3_repo / entry).mkdir(parents=True, exist_ok=True)
+    (w3_repo / "Makefile").write_text(live_makefile, encoding="utf-8")
+
+    assert (
+        check_test_markers.parse_makefile_test_default_paths(legacy_repo / "Makefile")
+        == expected_legacy
+    )
+    w3_entries = check_test_markers.parse_makefile_test_default_paths(
+        w3_repo / "Makefile"
+    )
+    assert w3_entries == expected_wave3
+    for entry in w3_entries:
+        assert (w3_repo / entry).exists()
+
+    # Explicit test_root overrides take precedence over neighbouring test/ layout.
+    assert (
+        check_test_markers.parse_makefile_test_default_paths(
+            w3_repo / "Makefile", test_root=legacy_repo / "test"
+        )
+        == expected_legacy
+    )
+    assert (
+        check_test_markers.parse_makefile_test_default_paths(
+            legacy_repo / "Makefile", test_root=w3_repo / "test"
+        )
+        == expected_wave3
+    )
+
+    # Wave 3 tree without TEST_WAVE3_DEFAULT_PATHS falls back to TEST_DEFAULT_PATHS.
+    fallback_mk = w3_repo / "Makefile.legacy_only"
+    fallback_mk.write_text("TEST_DEFAULT_PATHS := test/unit\n", encoding="utf-8")
+    assert check_test_markers.parse_makefile_test_default_paths(fallback_mk) == [
+        "test/unit"
+    ]
+
+    # Standalone Makefile with no neighbouring test/ directory returns TEST_DEFAULT_PATHS.
+    standalone_dir = tmp_path / "standalone"
+    standalone_dir.mkdir()
+    standalone_mk = standalone_dir / "Makefile"
+    standalone_mk.write_text(live_makefile, encoding="utf-8")
+    assert (
+        check_test_markers.parse_makefile_test_default_paths(standalone_mk)
+        == expected_legacy
+    )
+
+
 # ---------------------------------------------------------------------------
 # scripts/lint/check_test_contracts.py
 # ---------------------------------------------------------------------------
@@ -887,6 +960,143 @@ def test_check_test_duration_scales_wave3_artefacts_against_legacy_baseline() ->
     assert phys_lane.top_changed_tests[0].baseline_cpu_seconds == pytest.approx(2.0)
 
 
+@pytest.mark.core
+def test_check_test_duration_rejects_cross_shard_competing_relocations() -> None:
+    """Competing cross-layout candidates spanning shards never double-claim a reference."""
+    ref_tests = {
+        **{f"test/core/test_s1_{i}.py::test_case": 2.0 for i in range(4)},
+        **{f"test/core/test_s2_{i}.py::test_case": 2.0 for i in range(5)},
+        "test/core/test_contested.py::test_x": 2.0,
+    }
+    lane_baseline = check_test_duration.LaneBaseline(
+        lane="physics",
+        total_cpu_seconds=22.0,
+        measured_test_count=11,
+        reference_tests=ref_tests,
+    )
+    shard1 = check_test_duration.ArtefactTests(
+        source="physics-cp312-manylinux-x86_64-shard1.json",
+        lane="physics",
+        shard=(1, 2),
+        tests=(
+            *(
+                check_cost_markers.TestCost(
+                    node_id=f"test/physics/test_s1_{i}.py::test_case",
+                    markers=("physics",),
+                    cpu_seconds=4.0,
+                    wall_seconds=4.1,
+                    source="physics-cp312-manylinux-x86_64-shard1.json",
+                    axis="physics",
+                )
+                for i in range(4)
+            ),
+            check_cost_markers.TestCost(
+                node_id="test/physics/test_contested.py::test_x",
+                markers=("physics",),
+                cpu_seconds=40.0,
+                wall_seconds=40.1,
+                source="physics-cp312-manylinux-x86_64-shard1.json",
+                axis="physics",
+            ),
+        ),
+        exit_code=0,
+        collected_count=5,
+        recorded_outcome_count=5,
+    )
+    shard2 = check_test_duration.ArtefactTests(
+        source="physics-cp312-manylinux-x86_64-shard2.json",
+        lane="physics",
+        shard=(2, 2),
+        tests=(
+            *(
+                check_cost_markers.TestCost(
+                    node_id=f"test/e2e/test_s2_{i}.py::test_case",
+                    markers=("physics",),
+                    cpu_seconds=4.0,
+                    wall_seconds=4.1,
+                    source="physics-cp312-manylinux-x86_64-shard2.json",
+                    axis="physics",
+                )
+                for i in range(5)
+            ),
+            check_cost_markers.TestCost(
+                node_id="test/e2e/test_contested.py::test_x",
+                markers=("physics",),
+                cpu_seconds=40.0,
+                wall_seconds=40.1,
+                source="physics-cp312-manylinux-x86_64-shard2.json",
+                axis="physics",
+            ),
+        ),
+        exit_code=0,
+        collected_count=6,
+        recorded_outcome_count=6,
+    )
+
+    # With min_reference_matches=5, shard1 only has 4 unambiguous references because
+    # test_contested.py::test_x is contested by shard2's test/e2e/test_contested.py::test_x.
+    fail_lane, _ = check_test_duration._evaluate_lane(
+        "physics",
+        [shard1, shard2],
+        lane_baseline,
+        changed_files=set(),
+        max_regression=0.10,
+        min_reference_matches=5,
+        min_coverage_ratio=0.90,
+        source_layout="wave3",
+        target_layout="legacy",
+    )
+    assert fail_lane.status == "unavailable"
+    assert fail_lane.reason_code == "insufficient_references"
+    assert fail_lane.artefacts[0].matched_references == 4
+    assert fail_lane.artefacts[0].runner_factor is None
+    assert fail_lane.artefacts[1].matched_references == 5
+    assert fail_lane.artefacts[1].runner_factor == pytest.approx(2.0)
+
+    # With min_reference_matches=4, neither shard claims the contested reference and
+    # neither contested test receives a baseline_cpu_seconds match in changed_deltas.
+    ok_lane, scaled = check_test_duration._evaluate_lane(
+        "physics",
+        [shard1, shard2],
+        lane_baseline,
+        changed_files={
+            "test/physics/test_contested.py",
+            "test/e2e/test_contested.py",
+        },
+        max_regression=5.0,
+        min_reference_matches=4,
+        min_coverage_ratio=0.90,
+        source_layout="wave3",
+        target_layout="legacy",
+    )
+    assert ok_lane.status == "ok"
+    assert len(scaled) == 11
+    assert ok_lane.artefacts[0].matched_references == 4
+    assert ok_lane.artefacts[0].runner_factor == pytest.approx(2.0)
+    assert ok_lane.artefacts[1].matched_references == 5
+    assert ok_lane.artefacts[1].runner_factor == pytest.approx(2.0)
+    assert len(ok_lane.top_changed_tests) == 2
+    assert all(
+        delta.baseline_cpu_seconds is None for delta in ok_lane.top_changed_tests
+    )
+
+    # Standalone _scale_artefact remains usable without an explicit node_map.
+    standalone_scale, standalone_scaled, unmeasured = (
+        check_test_duration._scale_artefact(
+            shard2,
+            lane_baseline,
+            set(),
+            min_reference_matches=5,
+            source_layout="wave3",
+            target_layout="legacy",
+        )
+    )
+    assert unmeasured == 0
+    assert len(standalone_scaled) == 6
+    assert standalone_scale.matched_references == 6
+    assert standalone_scale.runner_factor == pytest.approx(2.0)
+
+
 # ---------------------------------------------------------------------------
 # scripts/lint/check_physics_tier_delta.py
 # ---------------------------------------------------------------------------
@@ -1092,60 +1302,47 @@ def test_run_optional_extras_tests_resolves_legacy_and_wave3_targets(
     tmp_path: Path,
 ) -> None:
     """Optional-extras runner resolves legacy and Wave 3 targets without layout lock-in."""
-    # Live repository targets resolve uniquely to existing files in either layout.
-    for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
-        resolved = run_optional_extras_tests.resolve_suite_targets(suite, REPO_ROOT)
-        assert len(resolved) == len(suite.targets)
-        for orig, res in zip(suite.targets, resolved, strict=True):
-            orig_file, orig_member = test_layout_paths.split_node_id(orig)
-            res_file, res_member = test_layout_paths.split_node_id(res)
-            assert Path(res_file).name == Path(orig_file).name
-            assert res_member == orig_member
-            assert (REPO_ROOT / res_file).is_file()
-
-    # Synthetic legacy tree resolves verbatim to legacy suite targets.
-    legacy_root = tmp_path / "legacy"
+    # Live repository OPTIONAL_TEST_SUITES resolve directly to existing files on import.
     for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
         for target in suite.targets:
-            rel_file, _ = test_layout_paths.split_node_id(target)
-            path = legacy_root / rel_file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("# legacy\n", encoding="utf-8")
-    for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
+            target_file, _ = test_layout_paths.split_node_id(target)
+            assert (REPO_ROOT / target_file).is_file()
         assert (
-            run_optional_extras_tests.resolve_suite_targets(suite, legacy_root)
+            run_optional_extras_tests.resolve_suite_targets(suite, REPO_ROOT)
             == suite.targets
         )
 
-    # Synthetic Wave 3 tree resolves legacy suite entries to moved Wave 3 locations.
+    # Synthetic Wave 3 tree resolves legacy suite specs to moved Wave 3 locations.
     w3_root = tmp_path / "wave3"
-    w3_files = (
+    for rel in (
         "test/unit/test_units.py",
         "test/unit/test_unit_metadata.py",
         "test/native/test_gen_epw_resample.py",
         "test/physics/test_standalone_spartacus_errors.py",
         "test/unit/test_release_compat.py",
-    )
-    for rel in w3_files:
+    ):
         path = w3_root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("# synthetic\n", encoding="utf-8")
 
+    spec_by_name = {
+        spec.name: spec for spec in run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS
+    }
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["cf_units"], w3_root
+        spec_by_name["cf_units"], w3_root
     ) == (
         "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
         "test/unit/test_units.py::test_compound_units_agree_with_udunits",
         "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
     )
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["pvlib"], w3_root
+        spec_by_name["pvlib"], w3_root
     ) == ("test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",)
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["standalone_spartacus"], w3_root
+        spec_by_name["standalone_spartacus"], w3_root
     ) == ("test/physics/test_standalone_spartacus_errors.py",)
     assert run_optional_extras_tests.resolve_suite_targets(
-        run_optional_extras_tests.SUITE_BY_NAME["release_compat"], w3_root
+        spec_by_name["release_compat"], w3_root
     ) == ("test/unit/test_release_compat.py",)
 
     # Ambiguous cross-layout copies fail closed.
@@ -1156,6 +1353,75 @@ def test_run_optional_extras_tests_resolves_legacy_and_wave3_targets(
         run_optional_extras_tests.resolve_target(
             "test/core/test_units.py::test_x", w3_root
         )
+
+
+@pytest.mark.core
+def test_run_optional_extras_tests_builds_wave3_suites_and_overrides(
+    tmp_path: Path, capsys
+) -> None:
+    """build_optional_test_suites resolves Wave 3 targets on import and supports overrides."""
+    legacy_root = tmp_path / "legacy"
+    for spec in run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS:
+        for target in spec.targets:
+            rel_file, _ = test_layout_paths.split_node_id(target)
+            path = legacy_root / rel_file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("# legacy\n", encoding="utf-8")
+    legacy_suites = run_optional_extras_tests.build_optional_test_suites(legacy_root)
+    assert legacy_suites == run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS
+
+    w3_root = tmp_path / "wave3"
+    for rel in (
+        "test/unit/test_units.py",
+        "test/unit/test_unit_metadata.py",
+        "test/native/test_gen_epw_resample.py",
+        "test/e2e/test_standalone_spartacus_errors.py",
+        "test/unit/test_release_compat.py",
+    ):
+        path = w3_root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# synthetic\n", encoding="utf-8")
+
+    w3_suites = run_optional_extras_tests.build_optional_test_suites(w3_root)
+    w3_by_name = {suite.name: suite for suite in w3_suites}
+    assert w3_by_name["cf_units"].targets == (
+        "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
+        "test/unit/test_units.py::test_compound_units_agree_with_udunits",
+        "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
+    )
+    assert w3_by_name["pvlib"].targets == (
+        "test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",
+    )
+    assert w3_by_name["standalone_spartacus"].targets == (
+        "test/e2e/test_standalone_spartacus_errors.py",
+    )
+    assert w3_by_name["release_compat"].targets == ("test/unit/test_release_compat.py",)
+    for suite in w3_suites:
+        for target in suite.targets:
+            target_file, _ = test_layout_paths.split_node_id(target)
+            assert (w3_root / target_file).is_file()
+
+    # Explicit repo_root override resolves Wave 3 suites against legacy_root and vice versa.
+    legacy_by_name = {suite.name: suite for suite in legacy_suites}
+    for name, w3_suite in w3_by_name.items():
+        legacy_suite = legacy_by_name[name]
+        assert (
+            run_optional_extras_tests.resolve_suite_targets(w3_suite, legacy_root)
+            == legacy_suite.targets
+        )
+        assert (
+            run_optional_extras_tests.resolve_suite_targets(legacy_suite, w3_root)
+            == w3_suite.targets
+        )
+
+    # CLI --list honours --repo-root override against a Wave 3 tree.
+    rc = run_optional_extras_tests.main(["--list", "--repo-root", str(w3_root)])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "test/unit/test_units.py::test_compound_units_agree_with_udunits" in (
+        captured.out
+    )
+    assert "test/e2e/test_standalone_spartacus_errors.py" in captured.out
 
 
 # ---------------------------------------------------------------------------

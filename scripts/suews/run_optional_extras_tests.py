@@ -60,7 +60,7 @@ class OptionalTestSuite:
     allow_dev_release_skip: bool = False
 
 
-OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
+_OPTIONAL_TEST_SUITE_SPECS: tuple[OptionalTestSuite, ...] = (
     OptionalTestSuite(
         name="cf_units",
         targets=(
@@ -87,10 +87,6 @@ OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
         allow_dev_release_skip=True,
     ),
 )
-
-SUITE_BY_NAME: dict[str, OptionalTestSuite] = {
-    suite.name: suite for suite in OPTIONAL_TEST_SUITES
-}
 
 
 def resolve_target(target: str, repo_root: Path = REPO_ROOT) -> str:
@@ -134,6 +130,43 @@ def resolve_suite_targets(
         resolve_dual_layout_test_target(target, resolved_root)
         for target in suite.targets
     )
+
+
+def build_optional_test_suites(
+    repo_root: Path = REPO_ROOT,
+) -> tuple[OptionalTestSuite, ...]:
+    """Build optional-extras suite definitions resolved against ``repo_root``.
+
+    Parameters
+    ----------
+    repo_root : Path, optional
+        Repository root directory used to resolve canonical suite targets
+        across legacy and Wave 3 ``test/`` layouts.
+
+    Returns
+    -------
+    tuple[OptionalTestSuite, ...]
+        Resolved suite definitions preserving canonical order and metadata.
+    """
+    resolved_root = repo_root.resolve()
+    return tuple(
+        OptionalTestSuite(
+            name=spec.name,
+            targets=resolve_suite_targets(spec, resolved_root),
+            min_expected_passed=spec.min_expected_passed,
+            allow_dev_release_skip=spec.allow_dev_release_skip,
+        )
+        for spec in _OPTIONAL_TEST_SUITE_SPECS
+    )
+
+
+OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = build_optional_test_suites(
+    REPO_ROOT
+)
+
+SUITE_BY_NAME: dict[str, OptionalTestSuite] = {
+    suite.name: suite for suite in OPTIONAL_TEST_SUITES
+}
 
 
 @dataclass(frozen=True)
@@ -619,6 +652,22 @@ def _resolve_spartacus_binary(explicit: Path | None, repo_root: Path) -> Path:
     )
 
 
+def _select_suites(
+    names: Sequence[str],
+    repo_root: Path,
+) -> list[OptionalTestSuite]:
+    """Select suites resolved for ``repo_root`` in requested or canonical order."""
+    suites = (
+        OPTIONAL_TEST_SUITES
+        if repo_root.resolve() == REPO_ROOT.resolve()
+        else build_optional_test_suites(repo_root)
+    )
+    if not names:
+        return list(suites)
+    suite_by_name = {suite.name: suite for suite in suites}
+    return [suite_by_name[name] for name in names]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the optional-extras zero-skip verification CLI.
 
@@ -633,11 +682,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         Exit status (``0`` if every suite passed without unexpected skips, ``1`` otherwise).
     """
     args = build_parser().parse_args(argv)
-    selected = (
-        [SUITE_BY_NAME[name] for name in args.suites]
-        if args.suites
-        else list(OPTIONAL_TEST_SUITES)
-    )
+    selected = _select_suites(args.suites, args.repo_root)
 
     if args.list:
         for suite in selected:

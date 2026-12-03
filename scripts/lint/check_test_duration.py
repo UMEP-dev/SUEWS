@@ -1475,6 +1475,15 @@ def _build_lane_baseline(
     scaled_totals: list[float] = []
     measured_counts: list[int] = []
     for run_artefacts in run_artefacts_list:
+        run_node_map = cost_markers.build_cross_layout_node_map(
+            (
+                test.node_id
+                for artefact in run_artefacts
+                for test in artefact.tests
+                if test.measured
+            ),
+            provisional.reference_tests.keys(),
+        )
         scaled_run: list[ScaledTest] = []
         for artefact in run_artefacts:
             scale, scaled, _unmeasured = _scale_artefact(
@@ -1482,6 +1491,7 @@ def _build_lane_baseline(
                 provisional,
                 set(),
                 min_reference_matches=min_reference_matches,
+                node_map=run_node_map,
             )
             if scale.runner_factor is None:
                 raise ValueError(
@@ -1729,17 +1739,19 @@ def _scale_artefact(
     min_reference_matches: int,
     source_layout: str | None = None,
     target_layout: str | None = None,
+    node_map: Mapping[str, str] | None = None,
 ) -> tuple[ArtefactScale, list[ScaledTest], int]:
     """Normalise one artefact against unchanged reference tests in ``lane_baseline``."""
     measured = [test for test in artefact.tests if test.measured]
     unmeasured = len(artefact.tests) - len(measured)
 
-    node_map = cost_markers.build_cross_layout_node_map(
-        (test.node_id for test in measured),
-        lane_baseline.reference_tests.keys(),
-        source_layout=source_layout,
-        target_layout=target_layout,
-    )
+    if node_map is None:
+        node_map = cost_markers.build_cross_layout_node_map(
+            (test.node_id for test in measured),
+            lane_baseline.reference_tests.keys(),
+            source_layout=source_layout,
+            target_layout=target_layout,
+        )
 
     ratios: list[float] = []
     for test in measured:
@@ -1996,6 +2008,18 @@ def _evaluate_lane(
     if precondition_failure is not None:
         return precondition_failure, []
 
+    lane_node_map = cost_markers.build_cross_layout_node_map(
+        (
+            test.node_id
+            for artefact in lane_artefacts
+            for test in artefact.tests
+            if test.measured
+        ),
+        lane_baseline.reference_tests.keys(),
+        source_layout=source_layout,
+        target_layout=target_layout,
+    )
+
     artefact_scales: list[ArtefactScale] = []
     scaled_all: list[ScaledTest] = []
     for artefact in lane_artefacts:
@@ -2006,6 +2030,7 @@ def _evaluate_lane(
             min_reference_matches=min_reference_matches,
             source_layout=source_layout,
             target_layout=target_layout,
+            node_map=lane_node_map,
         )
         artefact_scales.append(scale)
         scaled_all.extend(scaled)
@@ -2137,18 +2162,11 @@ def _evaluate_lane(
         )
     regressed = delta_ratio > max_regression
 
-    deduped_ref_map = cost_markers.build_cross_layout_node_map(
-        (item.test.node_id for item in deduped),
-        lane_baseline.reference_tests.keys(),
-        source_layout=source_layout,
-        target_layout=target_layout,
-    )
-
     changed_deltas: list[TestDelta] = []
     for item in deduped:
         if cost_markers.node_file(item.test.node_id) not in changed_files:
             continue
-        base_key = deduped_ref_map.get(item.test.node_id)
+        base_key = lane_node_map.get(item.test.node_id)
         base_cpu = (
             lane_baseline.reference_tests[base_key] if base_key is not None else None
         )
@@ -2167,7 +2185,7 @@ def _evaluate_lane(
 
     ref_increases: list[TestDelta] = []
     for item in deduped:
-        base_key = deduped_ref_map.get(item.test.node_id)
+        base_key = lane_node_map.get(item.test.node_id)
         if base_key is None:
             continue
         base_cpu = lane_baseline.reference_tests[base_key]

@@ -1172,35 +1172,55 @@ def _parse_makefile_path_var(
     return [_validate_relative_token(token, var_name) for token in raw_tokens]
 
 
-def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
-    """Parse ``TEST_DEFAULT_PATHS`` directly from a ``Makefile``.
+def parse_makefile_test_default_paths(
+    makefile_path: Path,
+    *,
+    test_root: Path | None = None,
+) -> list[str]:
+    """Parse active default test paths directly from a ``Makefile``.
+
+    Returns ``TEST_WAVE3_DEFAULT_PATHS`` when the inspected ``test/`` tree
+    (``test_root`` or ``makefile_path.parent / "test"``) is in the Wave 3
+    layout and ``TEST_WAVE3_DEFAULT_PATHS`` is declared; otherwise returns
+    ``TEST_DEFAULT_PATHS``.
 
     Parameters
     ----------
     makefile_path : Path
         Path to the repository ``Makefile``.
+    test_root : Path | None, optional
+        Explicit ``test/`` directory used to determine layout; defaults to the
+        neighbouring ``makefile_path.parent / "test"`` directory.
 
     Returns
     -------
     list[str]
-        Normalised repository-relative POSIX paths declared in
-        ``TEST_DEFAULT_PATHS``.
+        Normalised repository-relative POSIX paths declared for the active
+        layout in ``makefile_path``.
 
     Raises
     ------
     ValueError
-        If ``TEST_DEFAULT_PATHS`` is missing, empty, uses unsupported Make
-        syntax (conditionals, variable references, ``include``, ``eval``,
-        ``call``, ``define``, ``export``, ``unexport``, ``undefine``,
-        ``vpath``, ``.RECIPEPREFIX``, directive prefixes, ``:::=``/``!=``,
-        target-specific assignments, computed variable names, or tab-indented
-        assignments outside a recipe), or contains an invalid path token.
+        If ``TEST_DEFAULT_PATHS`` (or ``TEST_WAVE3_DEFAULT_PATHS`` when active)
+        is missing, empty, uses unsupported Make syntax (conditionals, variable
+        references, ``include``, ``eval``, ``call``, ``define``, ``export``,
+        ``unexport``, ``undefine``, ``vpath``, ``.RECIPEPREFIX``, directive
+        prefixes, ``:::=``/``!=``, target-specific assignments, computed
+        variable names, or tab-indented assignments outside a recipe), or
+        contains an invalid path token.
     """
-    result = _parse_makefile_path_var(
+    default_paths = _parse_makefile_path_var(
         makefile_path, "TEST_DEFAULT_PATHS", required=True
     )
-    assert result is not None
-    return result
+    assert default_paths is not None
+    effective_test_root = (
+        test_root if test_root is not None else makefile_path.parent / "test"
+    )
+    if _detect_test_tree_layout(effective_test_root) == "wave3":
+        wave3_paths = parse_makefile_wave3_default_paths(makefile_path)
+        if wave3_paths is not None:
+            return wave3_paths
+    return default_paths
 
 
 def parse_makefile_wave3_default_paths(makefile_path: Path) -> list[str] | None:
@@ -1346,7 +1366,10 @@ def _check_lane_coverage(
         )
 
     try:
-        default_paths = parse_makefile_test_default_paths(makefile)
+        default_paths = _parse_makefile_path_var(
+            makefile, "TEST_DEFAULT_PATHS", required=True
+        )
+        assert default_paths is not None
         wave3_paths = parse_makefile_wave3_default_paths(makefile)
     except (OSError, UnicodeError, ValueError) as exc:
         return (discovered_files, [*walk_errors, str(exc)], [])

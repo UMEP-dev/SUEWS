@@ -1118,8 +1118,8 @@ def test_dry_run_preserves_spartacus_land_cover_morphology_warnings(
     data["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
     vl = data["sites"][0]["properties"]["vertical_layers"]
     vl["building_frac"] = {"value": [0.2, 0.15, 0.1]}
-    vl["veg_frac"] = {"value": [0.3, 0.1, 0.0]}
-    vl["veg_scale"] = {"value": [0.1, 0.1, 0.0]}
+    vl["veg_frac"] = {"value": [0.3, 0.0, 0.0]}
+    vl["veg_scale"] = {"value": [0.1, 0.0, 0.0]}
     cfg_path = _write_yaml(tmp_path / "spartacus_mismatch.yml", data)
 
     py_report = supy.validate_config(

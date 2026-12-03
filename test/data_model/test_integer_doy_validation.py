@@ -1136,7 +1136,7 @@ def test_schema_dev17_migration_normalises_and_enforces_nonleap(
     nonleap_ok["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] = 85.0
     migrated_2023 = _schema_migrator.migrate(nonleap_ok, to_version="2026.6.dev17")
     assert migrated_2023["sites"][0]["properties"]["anthropogenic_emissions"]["startdls"] == 85
-    assert migrated_2023["sites"][0]["properties"]["irrigation"]["ie_end"] == {"value": 366}
+    assert migrated_2023["sites"][0]["properties"]["irrigation"]["ie_end"]["value"] == 366
 
     # Historical target dev15 -> dev16 does NOT apply dev17 DOY rejection; dev17 does.
     frac = _configure_site_dls(

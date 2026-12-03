@@ -15,10 +15,10 @@
       "id": "YI-1",
       "summary": "index.rst:228-235 switches from my_site/sample_config.yml created in Quick Start to bare config.yml without creating or declaring config.yml on the page.",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 4 (docs/source/inputs/yaml/index.rst, Compiler B step_4..step_6 page-caused-missing-input)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 4 (docs/source/inputs/yaml/index.rst, Compiler B step_4..step_6 page-caused-missing-input)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2561"
       }
     }
   ],
@@ -28,7 +28,7 @@
     "Placeholder command suews init <directory> (line 336)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 4 (docs/source/inputs/yaml/index.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 4 (docs/source/inputs/yaml/index.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) executing suews init, suews validate, SUEWSSimulation.run(), and --dry-run --format json in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
   ],
   "sign_off": {

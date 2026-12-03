@@ -19,7 +19,7 @@
         "Compiler B J1 S3 and J2 S3 ran `pd.read_parquet('KCL_SUEWS_output.parquet')` after running `sample_config.yml` and failed with FileNotFoundError because outputs were written to `Output/KCL_SUEWS_output.parquet/`; Compiler A J1 set `output.dir = '.'` and passed."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2562"
       }
     }
   ],

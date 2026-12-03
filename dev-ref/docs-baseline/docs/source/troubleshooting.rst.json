@@ -19,7 +19,7 @@
         "Compiler B J11 S1 and J12 S1 failed with `ImportError: cannot import name 'SUEWSConfig' from 'supy'`; Compiler A J1 S6 imported from `supy.data_model` and passed."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
       }
     },
     {
@@ -30,7 +30,7 @@
         "Static OUTPUT_REGISTRY check on supy==2026.12.3.dev20: SUEWS.FcPhoto is present while g_dq, g_ta, g_smd, g_kdown are absent from OUTPUT_REGISTRY (located in src/suews/src/suews_ctrl_driver.f95)."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
       }
     }
   ],

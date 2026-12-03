@@ -19,7 +19,7 @@
         "Observed rc=0 with stderr: [WARNING] Validation warning: 'Level var not found'."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2554"
       }
     }
   ],

@@ -19,7 +19,7 @@
         "Both Compiler A J1 S5 and Compiler B J8 S10 observed stdout `{\"UNCODED\": 1}` on a valid configuration with `\"errors\": []` because `// \"UNCODED\"` triggers on jq's empty stream."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2562"
       }
     }
   ],

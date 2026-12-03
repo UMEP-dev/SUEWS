@@ -19,7 +19,7 @@
         "Observed DeprecationWarning: Loading forcing data from directory '.../test/fixtures/benchmark1/forcing' is deprecated."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2565"
       }
     },
     {
@@ -30,7 +30,7 @@
         "Observed FutureWarning: Non-streaming Parquet output is deprecated and will be removed in the next release."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2565"
       }
     }
   ],

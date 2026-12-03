@@ -19,7 +19,7 @@
         "Verified in src/supy/cmd/SUEWS.py:296 that _run_with_namelist expects 2025a tables directly; YAML runs in A[j4_run_fresh] and B[j8,j9,j11] passed cleanly."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2553"
       }
     }
   ],

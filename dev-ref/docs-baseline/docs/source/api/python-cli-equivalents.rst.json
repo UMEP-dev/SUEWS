@@ -19,7 +19,7 @@
         "conversion.rst writes config.yml without forcing.file, causing subsequent suews run and SUEWSSimulation('config.yml') to fail until starter config.yml is restored."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2562"
       }
     },
     {
@@ -29,7 +29,7 @@
         "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/python-cli-equivalents/conversion.rst lines 14, 49-52; A[j4_composite.s7-s8], B[j5.s10], B[j6.s13]"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2554"
       }
     },
     {
@@ -40,7 +40,7 @@
         "Verified in src/supy/cmd/SUEWS.py:296 that _run_with_namelist does not run version detection or table upgrade."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2553"
       }
     }
   ],

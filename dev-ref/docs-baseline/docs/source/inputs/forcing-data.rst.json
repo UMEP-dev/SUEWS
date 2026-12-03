@@ -15,20 +15,20 @@
       "id": "FD-1",
       "summary": "forcing-data.rst:80 lists supy.load_forcing_grid as a supported units= entry point without noting it is deprecated and emits FutureWarning.",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 6 (docs/source/inputs/forcing-data.rst, j1_s3_units_entrypoints, src/supy/_supy_module.py:52,176)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 6 (docs/source/inputs/forcing-data.rst, j1_s3_units_entrypoints, src/supy/_supy_module.py:52,176)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2560"
       }
     },
     {
       "id": "FD-2",
       "summary": "forcing-data.rst:359-360 and 696-699 reference config.yml and df_forcing without creating or declaring them (and lines 675-677 reference absent forcing/Kc_2020_data_60.txt).",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 6 (docs/source/inputs/forcing-data.rst, Compiler B step_1/step_6/step_7/step_8)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 6 (docs/source/inputs/forcing-data.rst, Compiler B step_1/step_6/step_7/step_8)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2561"
       }
     }
   ],
@@ -40,7 +40,7 @@
     "fill_gap_all prose mention (line 620) and direct suews-engine populated sm rejection (lines 783-785)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 6 (docs/source/inputs/forcing-data.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 6 (docs/source/inputs/forcing-data.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) verifying pres kPa->hPa conversion, kPa DataFrame rejection, named/shuffled/per-landcover forcing, extras dict, unknown column UserWarning, runtime forcing.file: null, contracts export, and soil_moisture_to_content"
   ],
   "sign_off": {

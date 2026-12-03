@@ -12,7 +12,7 @@
     "External links (GitHub Issues, SUEWS Community Discourse, ReadTheDocs, 'Suggest an edit' button, dev-ref/building-locally.md)"
   ],
   "evidence": [
-    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 7 (docs/source/contributing/contributing.rst)",
+    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 7 (docs/source/contributing/contributing.rst)",
     "Dual independent blind inspections (antigravity + gpt-6-astra) confirming 0 pip-venv runnable steps; static verification at d39e44089c confirmed scripts/lint/check_doc_sources.py, docs/source/conf.py (doc_source_tool_outputs), dev-ref/README.md, and dev-ref/building-locally.md exist"
   ],
   "sign_off": {

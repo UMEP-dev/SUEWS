@@ -15,20 +15,20 @@
       "id": "UM-1",
       "summary": "units_migration_guide.rst:60 lists supy.load_forcing_grid as a supported units= entry point without noting it is deprecated and emits FutureWarning.",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 7 (docs/source/inputs/units_migration_guide.rst, src/supy/_supy_module.py:52,176)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 7 (docs/source/inputs/units_migration_guide.rst, src/supy/_supy_module.py:52,176)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2560"
       }
     },
     {
       "id": "UM-2",
       "summary": "units_migration_guide.rst:251 and 405 reference undeclared Kc1_2012_SUEWS_60.txt(.units.json) while sample output writes KCL1_2012_SUEWS_60.txt, and line 405 calls open() without with (ResourceWarning).",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 7 (docs/source/inputs/units_migration_guide.rst, j2_s1_output_units_and_sidecars, Compiler B step_7/step_13)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 7 (docs/source/inputs/units_migration_guide.rst, j2_s1_output_units_and_sidecars, Compiler B step_7/step_13)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2561"
       }
     }
   ],
@@ -40,7 +40,7 @@
     "Per-value verification of all 71 saved water-flux columns (lines 228-237; static count of 71 confirmed in 3.0.0/catalogue.json)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 7 (docs/source/inputs/units_migration_guide.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 7 (docs/source/inputs/units_migration_guide.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) verifying bare-rain ValueError, mm h-1 acceptance, 6 units= error cases, observed-soil conversion, .units.json sidecars, to_units, resample('ME'), calendar-save refusal, Parquet FutureWarning, and 71-variable registry count"
   ],
   "sign_off": {

@@ -19,7 +19,7 @@
         "Observed RuntimeError: Failed to load SUEWS tables: ('n_buildings',); src/supy/util/converter/yaml.py:29,182 skips version detection when from_ver is None."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2553"
       }
     },
     {
@@ -30,7 +30,7 @@
         "Observed stdout: Conversion failed: Failed to load SUEWS tables: ('n_buildings',)."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2553"
       }
     }
   ],

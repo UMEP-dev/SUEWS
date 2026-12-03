@@ -19,7 +19,7 @@
         "Observed KeyError on ('ah_min', (0,)) and ('version', 0); live columns use string ind_dim keys ('0', '(0,)', '(0, 0, 0)')."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
       }
     },
     {
@@ -30,7 +30,7 @@
         "Observed sim.results.equals(output.df) == True, sim.results is output.df == False, DeprecationWarning cites version 2026.1 on 2026.12.3.dev20."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2557"
       }
     }
   ],

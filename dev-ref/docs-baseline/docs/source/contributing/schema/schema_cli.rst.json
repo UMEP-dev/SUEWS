@@ -15,10 +15,10 @@
       "id": "schema_cli-F1",
       "summary": "suews schema export -o docs/schema.json and --format yaml -o docs/schema.yaml fail with FileNotFoundError when docs/ does not already exist.",
       "evidence": [
-        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (Compiler A J2 S10/S11 exit=1: No such file or directory 'docs/schema.json'; Compiler B pre-created docs/)"
+        "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 1 (Compiler A J2 S10/S11 exit=1: No such file or directory 'docs/schema.json'; Compiler B pre-created docs/)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2552"
       }
     }
   ],
@@ -27,7 +27,7 @@
     "Coordinated observed-soil conversion 'suews schema convert-soil' (requires legacy observed soil-moisture forcing xsmd; delegated to units_migration_observed_soil)"
   ],
   "evidence": [
-    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/contributing/schema/schema_cli.rst)",
+    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 1 (docs/source/contributing/schema/schema_cli.rst)",
     "Dual independent blind compiles (antigravity + gpt-6-astra) executed in fresh isolated Python 3.12 uv venvs against supy==2026.12.3.dev20"
   ],
   "sign_off": {

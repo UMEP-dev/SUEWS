@@ -16,7 +16,7 @@
     "Live HTTPS URLs under https://suews.io/contracts/"
   ],
   "evidence": [
-    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 3 (docs/source/contributing/schema/data_interface_versioning.rst)",
+    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 3 (docs/source/contributing/schema/data_interface_versioning.rst)",
     "Dual independent blind compiles (antigravity + gpt-6-astra) executing all suews contracts CLI subcommands plus static OUTPUT_REGISTRY 3.0.0 verification (1324 group-qualified entries across 1271 unique variable names in 13 groups)"
   ],
   "sign_off": {

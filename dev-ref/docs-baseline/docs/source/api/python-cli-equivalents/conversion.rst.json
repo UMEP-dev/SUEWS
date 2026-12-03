@@ -18,7 +18,7 @@
         "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/python-cli-equivalents/conversion.rst lines 14, 49-52; A[j4_composite.s7-s8], B[j5.s10], B[j6.s13]"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2554"
       }
     }
   ],

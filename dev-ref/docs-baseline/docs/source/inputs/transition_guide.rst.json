@@ -15,10 +15,10 @@
       "id": "TG-1",
       "summary": "suews convert -i .../RunControl.nml -o <newdir>/config.yml fails with FileNotFoundError ([Errno 2]) when the output parent directory does not pre-exist (convert_to_yaml lacks mkdir).",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 2 (docs/source/inputs/transition_guide.rst, j1_s1/j1_s2/j1_s4, src/supy/util/converter/yaml.py:326, attempt 2 discriminating check)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 2 (docs/source/inputs/transition_guide.rst, j1_s1/j1_s2/j1_s4, src/supy/util/converter/yaml.py:326, attempt 2 discriminating check)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2552"
       }
     }
   ],
@@ -29,7 +29,7 @@
     "Legacy bulk Wuh conversion equations (lines 171-210), 11.2 mm rain waterdist example (lines 654-680), orthogonal physics decompositions (lines 1419-1476), and waterdist live-mutation invariants (lines 1544-1579)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 2 (docs/source/inputs/transition_guide.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 2 (docs/source/inputs/transition_guide.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) executing convert_table, suews convert, suews schema migrate, observed-soil conversion, and nested physics checks in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
   ],
   "sign_off": {

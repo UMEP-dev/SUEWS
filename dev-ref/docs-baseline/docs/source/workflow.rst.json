@@ -15,20 +15,20 @@
       "id": "WF-1",
       "summary": "workflow.rst:189 and SUEWSSimulation.output docstring claim sim.output returns the same SUEWSOutput object, whereas property access constructs a new wrapper instance (sim.output is output is False).",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst, j1_s2_from_sample_data_run / step_2, src/supy/suews_sim.py:2596-2645)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 1 (docs/source/workflow.rst, j1_s2_from_sample_data_run / step_2, src/supy/suews_sim.py:2596-2645)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
       }
     },
     {
       "id": "WF-2",
       "summary": "workflow.rst:115 plotting snippet (monthly_energy.plot(kind='bar')) emits 42 MatplotlibDeprecationWarning warnings (locs attribute deprecated in Matplotlib 3.11) in the wheel dependency environment.",
       "evidence": [
-        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst, j1_s4_plot / step_5)"
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 1 (docs/source/workflow.rst, j1_s4_plot / step_5)"
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "declined": "Upstream pandas/Matplotlib 3.11 deprecation warning inside DataFrame.plot(kind='bar') rather than a SUEWS code or documentation defect (maintainer decision 2026-12-03)."
       }
     }
   ],
@@ -41,7 +41,7 @@
     "Cold-start internal-state initialisation claims (lines 388-403)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 1 (docs/source/workflow.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 1 (docs/source/workflow.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) + water-balance closure 1.38e-12 <= 1e-4 mm/step + energy-balance closure 5.68e-14 W m-2 + 12/12 OUTPUT_REGISTRY static checks in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
   ],
   "sign_off": {

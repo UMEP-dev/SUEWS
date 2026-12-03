@@ -21,7 +21,7 @@
     "Cross-platform macOS/Windows testing coverage and 80x faster uv claim (lines 53-71, 118)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 3 (docs/source/installation.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 3 (docs/source/installation.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) verifying Python version check, platform.machine(), warning filter, and uv dry-run resolution in fresh Python 3.12 uv venvs"
   ],
   "sign_off": {

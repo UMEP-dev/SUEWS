@@ -19,7 +19,7 @@
         "Observed 105408 kernel warnings raised (512 recorded in sim.output.kernel_warnings): cal_tsfc_dyohm: time step may be too large for stability."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2558"
       }
     }
   ],

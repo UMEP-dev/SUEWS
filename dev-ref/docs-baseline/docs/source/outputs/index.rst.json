@@ -19,7 +19,7 @@
         "Compiler B J3 S3 urllib.request.urlopen('https://suews.io/contracts/output/') exited 1 with HTTPError: HTTP Error 404: Not Found."
       ],
       "disposition": {
-        "declined": "Pending maintainer decision on Stage 2 draft PR"
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2559"
       }
     }
   ],

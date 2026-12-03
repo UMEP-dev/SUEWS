@@ -16,7 +16,7 @@
     "Static benchmark site rendering (site/benchmark/drift/index.html, noted on page as not yet populated)"
   ],
   "evidence": [
-    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 5 (docs/source/benchmark/drift.rst)",
+    "Issue Artifact #5 (Stage 2 Batch 4 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 5 (docs/source/benchmark/drift.rst)",
     "Dual independent blind compiles (antigravity + gpt-6-astra) executing supy.list_model_versions, supy.schema_for, and supy.model_version_info in fresh Python 3.12 uv venvs"
   ],
   "sign_off": {

@@ -17,7 +17,7 @@
     "Standalone native suews-engine run coordinate requirement (lines 139-142)"
   ],
   "evidence": [
-    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 \u2014 Section 5 (docs/source/inputs/yaml/validation.rst)",
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 5 (docs/source/inputs/yaml/validation.rst)",
     "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) executing suews validate CLI flags, --format json envelopes, exit codes 0/1/2, deprecated -p C stderr notice, supy.validate_config, and check_readiness() in fresh Python 3.12 uv venvs"
   ],
   "sign_off": {

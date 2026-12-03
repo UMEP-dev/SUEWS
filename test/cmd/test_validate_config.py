@@ -461,6 +461,7 @@ def _soil_input_warning(key, canonical):
     return pytest.warns(DeprecationWarning, match=re.escape(message))
 
 
+@pytest.mark.medium
 @pytest.mark.parametrize("entry", ["cli-ABC", "standalone-ABC", "orchestrator-ABC"])
 @pytest.mark.parametrize("mode", ["public", "dev"])
 def test_supported_alias_atomic_report_repeats_once_per_section(

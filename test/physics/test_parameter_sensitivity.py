@@ -987,8 +987,6 @@ def _check_building_facet_water_under_rain(sensitivity_env, facet_soil_capacity)
     n_layer = len(vl.roofs)
     assert n_layer > 1, "Multi-layer facets are needed to exercise layer routing"
     vl.building_frac.value[0] = bldg_sfr
-    vl.veg_frac.value[2] = 0.0
-    vl.veg_scale.value[2] = 0.0
     if facet_soil_capacity is not None:
         for facet in (*vl.roofs, *vl.walls):
             facet.soil_store_capacity = facet_soil_capacity
@@ -1055,8 +1053,6 @@ def _ehc_spartacus_facet_cfg(base_cfg):
     vl = cfg.sites[0].properties.vertical_layers
     assert len(vl.roofs) > 1, "Multi-layer facets are needed to exercise layer routing"
     vl.building_frac.value[0] = bldg_sfr
-    vl.veg_frac.value[2] = 0.0
-    vl.veg_scale.value[2] = 0.0
     return cfg
 
 

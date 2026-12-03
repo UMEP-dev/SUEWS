@@ -499,6 +499,10 @@ CONTAINS
          state_surf_out = -999.0D0
          soilstore_surf_out = -999.0D0
          runoff_surf = -999.0D0
+         runoffAGimpervious_grid = -999.0D0
+         runoffAGveg_grid = -999.0D0
+         runoffPipes_grid = -999.0D0
+         runoffWaterBody_grid = -999.0D0
          RETURN
       END IF
 

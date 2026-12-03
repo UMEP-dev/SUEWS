@@ -4029,6 +4029,7 @@ CONTAINS
                      runoff_surf, &
                      ev_bldg_facet=ev_building, state_bldg_facet=state_building, &
                      soilstore_bldg_facet=soilstore_building, runoff_bldg_facet=runoff_building)
+                  IF (supy_error_flag()) RETURN
                ELSE
                   ! --- general suews surfaces ---
                   CALL cal_water_storage_surf( &
@@ -4041,6 +4042,7 @@ CONTAINS
                      runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
                      ev_surf, state_surf, soilstore_surf, & ! output:
                      runoff_surf)
+                  IF (supy_error_flag()) RETURN
                END IF
 
                ! update QE based on the water balance

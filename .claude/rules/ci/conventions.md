@@ -378,13 +378,16 @@ true`) so cost-marker drift or lint failure never gates merges or reddens the
 nightly (only cancellation or timeout can turn a recording job red; see "What
 may redden the nightly" below). [decision: software maintainer, 2026-12-03]
 On `pull_request` events, `cost_markers_pr` runs when `tests-changed == 'true'`
-and passes changed test files (`--test-file`) to `check_cost_markers.py`, while
-`test_duration_guard` runs on ready tiers (`standard`, `physics-core`,
-`physics-full`) and invokes `scripts/lint/check_test_duration.py` against
+and passes changed test files (`--test-file`) to `check_cost_markers.py` over
+the PR's own Linux `cp312` metrics artefacts (so tests omitted by the PR tier
+above -- non-core `slow` tests on non-physics lanes, or non-smoke physics tests
+under `physics-core` -- are not measured there), while `test_duration_guard`
+runs on ready tiers (`standard`, `physics-core`, `physics-full`) and invokes
+`scripts/lint/check_test_duration.py` against
 `scripts/lint/test_duration_baseline.json`; both write job summaries and update
 the CI summary comment (`postCostMarkers` / `postDurationGuard`) on
 same-repository PRs (fork PRs receive the job summary and a notice because
-their token is read-only). [fact: git grep -n -A 12 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "tests-changed == 'true'" && git grep -n -- "--test-file" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 10 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "test_tier == 'physics-full'" && git grep -n "scripts/lint/check_test_duration.py" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--baseline scripts/lint/test_duration_baseline.json" .github/workflows/build-publish_to_pypi.yml && git grep -n "postCostMarkers" .github/workflows/build-publish_to_pypi.yml && git grep -n "postDurationGuard" .github/workflows/build-publish_to_pypi.yml && git grep -n "head.repo.full_name == github.repository" .github/workflows/build-publish_to_pypi.yml]
+their token is read-only). [fact: git grep -n -A 12 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "tests-changed == 'true'" && git grep -n -A 65 "^  cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml | grep -q "ci-metrics-physics-cp312-manylinux-x86_64" && git grep -n -- "--test-file" .github/workflows/build-publish_to_pypi.yml && git grep -n -A 10 "^  test_duration_guard:" .github/workflows/build-publish_to_pypi.yml | grep -q "test_tier == 'physics-full'" && git grep -n "scripts/lint/check_test_duration.py" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--baseline scripts/lint/test_duration_baseline.json" .github/workflows/build-publish_to_pypi.yml && git grep -n "postCostMarkers" .github/workflows/build-publish_to_pypi.yml && git grep -n "postDurationGuard" .github/workflows/build-publish_to_pypi.yml && git grep -n "head.repo.full_name == github.repository" .github/workflows/build-publish_to_pypi.yml]
 Under Gate G6 (#2366, #2349), `cost_markers_pr` and `test_duration_guard` on
 `pull_request` events are promoted from warn-only to blocking PR gates wired
 into `pr-gate` (reporting through `PR build validation`, calibrated from

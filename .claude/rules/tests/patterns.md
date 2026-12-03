@@ -331,19 +331,17 @@ schema version this lint does not read stops the check with an error rather
 than being skipped, so a schema bump cannot read as no drift.
 
 How CI runs these checks (`cost_markers` on `schedule` / `workflow_dispatch`,
-plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events) and
-their current workflow wiring are specified in `.claude/rules/ci/conventions.md`
-("Test Tier Definitions" and "The Nightly as the Scientific Tier"). Under the
-2026-12-03 Gate G6 decision (#2366, #2349), nightly `cost_markers` remains an
-advisory recording job (`continue-on-error: true`) so cost-marker drift or lint
-failure never gates merges or reddens the nightly, whereas `cost_markers_pr`
-and `test_duration_guard` on `pull_request` events are promoted from warn-only
-to blocking PR gates wired into `pr-gate` (calibrated from post-`03bdde1fe2`
-hosted runs; if runner noise or false positives recur later, handle in a
-dedicated follow-up issue or PR). [decision: software maintainer, 2026-12-03]
-Note that `cost_markers_pr` still cannot judge tests the PR tier does not run
-(non-core `slow` tests on non-physics lanes, or non-smoke physics tests under
-`physics-core`). Run `check_cost_markers.py` locally on downloaded artefacts:
+plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events),
+which tests a PR tier covers, and their current workflow wiring are specified in
+`.claude/rules/ci/conventions.md` ("Test Tier Definitions" and "The Nightly as
+the Scientific Tier"). Under the 2026-12-03 Gate G6 decision (#2366, #2349),
+nightly `cost_markers` remains an advisory recording job (`continue-on-error:
+true`) so cost-marker drift or lint failure never gates merges or reddens the
+nightly, whereas `cost_markers_pr` and `test_duration_guard` on `pull_request`
+events are promoted from warn-only to blocking PR gates wired into `pr-gate`
+(calibrated from post-`03bdde1fe2` hosted runs; if runner noise or false
+positives recur later, handle in a dedicated follow-up issue or PR). [decision: software maintainer, 2026-12-03]
+Run `check_cost_markers.py` locally on downloaded artefacts:
 
 ```bash
 for axis in tooling unit native physics; do

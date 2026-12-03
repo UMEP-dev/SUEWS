@@ -57,6 +57,8 @@ _ALL_CONSOLIDATED_ENV_VARS = (
     "TEST_TIER",
     "LOWEST_DIRECT_DEPS_RESULT",
     "LOWEST_DIRECT_DEPS_REQUIRED",
+    "COST_MARKERS_PR_RESULT",
+    "DURATION_GUARD_RESULT",
     *_UNCONDITIONAL_RESULT_VARS,
     *(var for pair in _PATH_FILTERED_PRODUCERS for var in pair),
     *_SCHEMA2_LANE_VARS,
@@ -686,3 +688,153 @@ class GateTests(unittest.TestCase):
         self.assertEqual(
             res_bad_bridge.returncode, 1, res_bad_bridge.stdout + res_bad_bridge.stderr
         )
+
+    def test_gate_g6_pr_guards_backward_compatible_when_unset_or_empty(self):
+        """Unset or empty COST_MARKERS_PR_RESULT / DURATION_GUARD_RESULT default to skipped."""
+        base_envs = (
+            ("schema2-pr", _schema2_green_env("pull_request", "physics-core")),
+            ("schema2-mq", _schema2_green_env("merge_group", "physics-full")),
+            ("schema1-pr", _stage2_green_env("pull_request")),
+            ("schema1-mq", _stage2_green_env("merge_group")),
+            ("legacy-unset-event", {}),
+        )
+        for label, base in base_envs:
+            with self.subTest(caller=label, mode="unset"):
+                res = _run_pr_gate(base)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("cost_markers_pr: skipped", res.stdout)
+                self.assertIn("test_duration_guard: skipped", res.stdout)
+                self.assertIn("[OK] cost_markers_pr: skipped", res.stdout)
+                self.assertIn("[OK] test_duration_guard: skipped", res.stdout)
+
+            with self.subTest(caller=label, mode="empty"):
+                res = _run_pr_gate({
+                    **base,
+                    "COST_MARKERS_PR_RESULT": "",
+                    "DURATION_GUARD_RESULT": "",
+                })
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertIn("[OK] cost_markers_pr: skipped", res.stdout)
+                self.assertIn("[OK] test_duration_guard: skipped", res.stdout)
+
+    def test_gate_g6_pr_guards_pull_request_pass_and_fail_closed(self):
+        """On pull_request, success/skipped pass while failure/cancelled/timed_out/unknown fail."""
+        for schema_label, base in (
+            ("schema2", _schema2_green_env("pull_request", "physics-core")),
+            ("schema1", _stage2_green_env("pull_request")),
+        ):
+            for cm_status, dg_status in (
+                ("success", "success"),
+                ("skipped", "skipped"),
+                ("success", "skipped"),
+                ("skipped", "success"),
+            ):
+                with self.subTest(
+                    schema=schema_label,
+                    cost_markers_pr=cm_status,
+                    test_duration_guard=dg_status,
+                ):
+                    res = _run_pr_gate({
+                        **base,
+                        "COST_MARKERS_PR_RESULT": cm_status,
+                        "DURATION_GUARD_RESULT": dg_status,
+                    })
+                    self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                    self.assertIn(f"[OK] cost_markers_pr: {cm_status}", res.stdout)
+                    self.assertIn(f"[OK] test_duration_guard: {dg_status}", res.stdout)
+
+            for env_var, job_name in (
+                ("COST_MARKERS_PR_RESULT", "cost_markers_pr"),
+                ("DURATION_GUARD_RESULT", "test_duration_guard"),
+            ):
+                for bad_status in (
+                    "failure",
+                    "cancelled",
+                    "timed_out",
+                    "unknown",
+                    " ",
+                ):
+                    with self.subTest(
+                        schema=schema_label, var=env_var, status=bad_status
+                    ):
+                        res = _run_pr_gate({**base, env_var: bad_status})
+                        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+                        self.assertIn(
+                            f"[X] PR guard gate '{job_name}' did not succeed (status={bad_status})",
+                            res.stdout,
+                        )
+                        self.assertIn(f"  {job_name}: {bad_status}", res.stdout)
+
+        # Simultaneous failures report both gate jobs without short-circuiting.
+        res_both = _run_pr_gate({
+            **_schema2_green_env("pull_request", "physics-core"),
+            "COST_MARKERS_PR_RESULT": "failure",
+            "DURATION_GUARD_RESULT": "timed_out",
+        })
+        self.assertEqual(res_both.returncode, 1, res_both.stdout + res_both.stderr)
+        self.assertIn(
+            "PR guard gate 'cost_markers_pr' did not succeed", res_both.stdout
+        )
+        self.assertIn(
+            "PR guard gate 'test_duration_guard' did not succeed", res_both.stdout
+        )
+
+    def test_gate_g6_pr_guards_merge_group_and_legacy_event_behaviour(self):
+        """merge_group and legacy callers accept skipped/success and still fail closed on errors."""
+        for label, base, expected_skip_note in (
+            (
+                "schema2-merge_group",
+                _schema2_green_env("merge_group", "physics-full"),
+                "pull_request only",
+            ),
+            (
+                "schema1-merge_group",
+                _stage2_green_env("merge_group"),
+                "pull_request only",
+            ),
+            (
+                "legacy-unset-event",
+                {},
+                "not a pull_request run",
+            ),
+        ):
+            with self.subTest(caller=label, status="skipped"):
+                res_skip = _run_pr_gate({
+                    **base,
+                    "COST_MARKERS_PR_RESULT": "skipped",
+                    "DURATION_GUARD_RESULT": "skipped",
+                })
+                self.assertEqual(
+                    res_skip.returncode, 0, res_skip.stdout + res_skip.stderr
+                )
+                self.assertIn(
+                    f"[OK] cost_markers_pr: skipped ({expected_skip_note})",
+                    res_skip.stdout,
+                )
+                self.assertIn(
+                    f"[OK] test_duration_guard: skipped ({expected_skip_note})",
+                    res_skip.stdout,
+                )
+
+            with self.subTest(caller=label, status="success"):
+                res_ok = _run_pr_gate({
+                    **base,
+                    "COST_MARKERS_PR_RESULT": "success",
+                    "DURATION_GUARD_RESULT": "success",
+                })
+                self.assertEqual(res_ok.returncode, 0, res_ok.stdout + res_ok.stderr)
+
+            for env_var, job_name in (
+                ("COST_MARKERS_PR_RESULT", "cost_markers_pr"),
+                ("DURATION_GUARD_RESULT", "test_duration_guard"),
+            ):
+                for bad_status in ("failure", "cancelled", "timed_out"):
+                    with self.subTest(caller=label, var=env_var, status=bad_status):
+                        res_fail = _run_pr_gate({**base, env_var: bad_status})
+                        self.assertEqual(
+                            res_fail.returncode, 1, res_fail.stdout + res_fail.stderr
+                        )
+                        self.assertIn(
+                            f"[X] PR guard gate '{job_name}' did not succeed (status={bad_status})",
+                            res_fail.stdout,
+                        )

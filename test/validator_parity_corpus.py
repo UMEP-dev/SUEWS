@@ -251,6 +251,8 @@ def write_case(name: str, dest_dir: Path) -> Path:
 
 _TMP_RE = re.compile(r"(/[^\s'\"]*?)?/(tmp|var/folders)[^\s'\"]*")
 _SCRUBBED_PATH_RE = re.compile(r"<tmp>[^\s'\"]*")
+# The CLI stages its evidence in a randomly named hidden directory.
+_STAGING_RE = re.compile(r"\.suews-validate-[A-Za-z0-9_]+")
 
 
 def _scrub(text: Any, case_dir: Path | None = None) -> Any:
@@ -264,6 +266,7 @@ def _scrub(text: Any, case_dir: Path | None = None) -> Any:
         for form in sorted(forms, key=len, reverse=True):
             text = text.replace(form, "<tmp>")
     text = _TMP_RE.sub("<tmp>", text)
+    text = _STAGING_RE.sub(".suews-validate-<id>", text)
     # Windows separators inside a scrubbed path read the same as POSIX ones.
     return _SCRUBBED_PATH_RE.sub(lambda m: m.group(0).replace("\\", "/"), text)
 
@@ -274,23 +277,55 @@ def _field(issue: Any, name: str) -> Any:
     return getattr(issue, name)
 
 
+_FLOAT_RE = re.compile(r"-?\d+\.\d+(?:[eE][-+]?\d+)?")
+
+
+def _stable(value: Any, case_dir: Path | None = None) -> Any:
+    """Return *value* with floats rounded and temporary paths scrubbed.
+
+    Floats keep six significant figures, so a last-digit difference between
+    platforms does not read as a behaviour change.
+    """
+    if isinstance(value, bool) or value is None or isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return float(f"{value:.6g}")
+    if isinstance(value, str):
+        return _scrub(value, case_dir)
+    if isinstance(value, dict):
+        return {str(k): _stable(v, case_dir) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_stable(v, case_dir) for v in value]
+    return _scrub(str(value), case_dir)
+
+
+def _digest(value: Any, case_dir: Path | None = None) -> str:
+    """Return a short digest of *value* after :func:`_stable`."""
+    text = json.dumps(_stable(value, case_dir), sort_keys=True, default=str)
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+
+
 def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
     """Return one issue as a stable ``|``-joined row.
 
-    The message is stored as a short digest to keep the snapshot small; a
-    changed digest means the wording moved, and the check run prints the
-    new wording.
+    The message and the suggested value are stored as short digests to keep
+    the snapshot small; a changed digest means the wording or the proposal
+    moved, and the check run prints the new wording.
     """
     message = _scrub(_field(issue, "message"), case_dir) or ""
     digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:10]
+    suggested = _field(issue, "suggested_value")
     fields = [
         _field(issue, "phase"),
         _field(issue, "severity"),
         _field(issue, "code"),
         _field(issue, "yaml_path"),
+        _field(issue, "site_index"),
+        _field(issue, "site_gridid"),
         _field(issue, "rule_id"),
         _field(issue, "verdict"),
         "fixed" if _field(issue, "applied_fix") else "",
+        "" if suggested is None else _digest(suggested, case_dir),
         digest,
     ]
     return "|".join("" if f is None else str(f) for f in fields)
@@ -301,6 +336,7 @@ _LAST_MESSAGES: dict[str, str] = {}
 
 def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
     case_dir = cfg_path.parent
+    input_digest = _artefact_digest(cfg_path, case_dir)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         report = validate_config(str(cfg_path), **profile)
@@ -320,24 +356,81 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
         "verdict": report.verdict,
         "phases_run": [phase.phase for phase in report.phases],
         "issues": issues,
+        "input_unchanged": _artefact_digest(cfg_path, case_dir) == input_digest,
     }
 
 
-def _find_report(node: Any) -> dict[str, Any] | None:
-    """Return the first mapping in a JSON envelope that carries ``phases``."""
+def _find_report(node: Any, path: str = "") -> tuple[str, dict[str, Any]] | None:
+    """Return ``(dotted path, mapping)`` for the first mapping carrying ``phases``.
+
+    The path is recorded in the snapshot, so moving the report inside the
+    envelope is a visible change rather than something the search absorbs.
+    """
     if isinstance(node, dict):
         if isinstance(node.get("phases"), list):
-            return node
-        for value in node.values():
-            found = _find_report(value)
+            return path or "<root>", node
+        for key, value in node.items():
+            found = _find_report(value, f"{path}.{key}" if path else str(key))
             if found is not None:
                 return found
     elif isinstance(node, list):
-        for value in node:
-            found = _find_report(value)
+        for index, value in enumerate(node):
+            found = _find_report(value, f"{path}[{index}]")
             if found is not None:
                 return found
     return None
+
+
+def _key_paths(node: Any, path: str = "") -> list[str]:
+    """Return the dotted key paths of an envelope, without the report's phases.
+
+    Values are left out: the ``meta`` block carries versions and times. The
+    set of keys is the shape a JSON consumer depends on.
+    """
+    paths: list[str] = []
+    if isinstance(node, dict):
+        for key, value in node.items():
+            child = f"{path}.{key}" if path else str(key)
+            paths.append(child)
+            if key != "phases":
+                paths.extend(_key_paths(value, child))
+    return paths
+
+
+def _message_rows(entries: Any, case_dir: Path) -> list[str]:
+    """Return envelope ``errors`` or ``warnings`` as stable rows."""
+    return sorted(
+        "|".join((
+            str(entry.get("phase") or ""),
+            str(entry.get("severity") or ""),
+            str(entry.get("code") or ""),
+            str(entry.get("yaml_path") or ""),
+            hashlib.sha1(
+                (_scrub(str(entry.get("message") or ""), case_dir) or "").encode(
+                    "utf-8"
+                )
+            ).hexdigest()[:10],
+        ))
+        for entry in entries or []
+        if isinstance(entry, dict)
+    )
+
+
+def _artefact_digest(path: Path, case_dir: Path) -> str:
+    """Return a digest of a written file's content, normalised for platforms.
+
+    YAML and JSON are compared as data (comments and key order do not count);
+    text is compared line by line with paths scrubbed and floats rounded.
+    """
+    if not path.is_file():
+        return "not-a-file"
+    text = path.read_text(encoding="utf-8")
+    if path.suffix in {".yml", ".yaml"}:
+        return _digest(yaml.safe_load(text), case_dir)
+    if path.suffix == ".json":
+        return _digest(json.loads(text), case_dir)
+    text = _FLOAT_RE.sub(lambda m: f"{float(m.group(0)):.6g}", _scrub(text, case_dir))
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
 
 
 def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
@@ -354,30 +447,23 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
 
     case_dir = cfg_path.parent
     before = {p.name for p in case_dir.iterdir()}
+    input_digest = _artefact_digest(cfg_path, case_dir)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = CliRunner().invoke(
             validate_cli, [str(cfg_path), "--format", "json", *args]
         )
     try:
-        envelope = json.loads(result.output)
+        # stdout alone: a consumer pipes stdout into a JSON parser, so an
+        # envelope that moves to stderr must not parse here.
+        envelope = json.loads(result.stdout)
     except json.JSONDecodeError:
         # Recorded, not swallowed: a crash before the JSON envelope must
         # differ from every snapshot taken while the command still answered.
         envelope = {"status": "invalid_json", "errors": [{"message": result.output}]}
-    report = _find_report(envelope) or {}
+    report_at, report = _find_report(envelope) or ("", {})
     phases = report.get("phases") or []
     data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
-    envelope_errors = sorted(
-        "|".join((
-            str(err.get("code") or ""),
-            hashlib.sha1(
-                (_scrub(str(err.get("message") or ""), case_dir) or "").encode("utf-8")
-            ).hexdigest()[:10],
-        ))
-        for err in envelope.get("errors") or []
-        if isinstance(err, dict)
-    )
     issues = sorted(
         _issue_row(issue, case_dir)
         for phase in phases
@@ -389,18 +475,28 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         for phase in phases
         for issue in phase.get("issues") or []
     })
-    written = sorted(
-        p.name
-        for p in case_dir.iterdir()
+    written = {
+        p.name: _artefact_digest(p, case_dir)
+        for p in sorted(case_dir.iterdir())
         if p.name not in before and not p.name.startswith(".")
-    )
+    }
     return {
         "status": envelope.get("status"),
-        "verdict": report.get("verdict", data.get("verdict")),
+        "verdict": report.get("verdict"),
+        "data": {
+            key: _stable(value, case_dir)
+            for key, value in sorted(data.items())
+            if key != "validation_report"
+        },
+        "report_at": report_at,
+        "envelope_keys": sorted(_key_paths(envelope)),
         "phases_run": [phase.get("phase") for phase in phases],
         "issues": issues,
-        "errors": envelope_errors,
+        "errors": _message_rows(envelope.get("errors"), case_dir),
+        "warnings": _message_rows(envelope.get("warnings"), case_dir),
         "exit_code": result.exit_code,
+        "stderr_empty": not result.stderr.strip(),
+        "input_unchanged": _artefact_digest(cfg_path, case_dir) == input_digest,
         "written": written,
     }
 
@@ -465,7 +561,8 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
                 lines.append(
                     f"{case}/{prof}: phases {a['phases_run']} -> {b['phases_run']}"
                 )
-            for key in ("status", "errors", "exit_code", "written"):
+            # Every recorded field except the issue rows, which are listed below.
+            for key in sorted((set(a) | set(b)) - {"verdict", "phases_run", "issues"}):
                 if a.get(key) != b.get(key):
                     lines.append(f"{case}/{prof}: {key} {a.get(key)} -> {b.get(key)}")
             # Counters, not sets: a duplicated or lost repeat of a row counts.

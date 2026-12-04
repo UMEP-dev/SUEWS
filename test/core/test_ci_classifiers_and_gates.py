@@ -2398,6 +2398,10 @@ def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
     (repo / "test" / "unit" / "test_added.py").write_text(
         "def test_e():\n    assert True\n", encoding="utf-8"
     )
+    quoted_name = 'test_"quoted".py'
+    (repo / "test" / "unit" / quoted_name).write_text(
+        "def test_q():\n    assert True\n", encoding="utf-8"
+    )
     _git("add", ".")
     _git("commit", "-m", "move and edit")
 
@@ -2407,6 +2411,7 @@ def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
             "test/unit/test_edited_move.py",
             "test/core/test_modified.py",
             "test/unit/test_added.py",
+            f"test/unit/{quoted_name}",
         ]
     )
     filtered = mod.filter_content_changed_tests(
@@ -2414,18 +2419,36 @@ def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
     )
     assert filtered == [
         "test/core/test_modified.py",
+        f"test/unit/{quoted_name}",
         "test/unit/test_added.py",
         "test/unit/test_edited_move.py",
     ]
     assert "test/unit/test_pure_move.py" not in filtered
 
-    # Missing or unreachable BASE_SHA must fail closed to raw TESTS_FILES
-    assert mod.filter_content_changed_tests("", fallback_json, repo_root=repo) == sorted(
-        json.loads(fallback_json)
+    # Pure-rename-only commit yields an empty content-changed list
+    pure_base = _git("rev-parse", "HEAD")
+    _git("mv", "test/unit/test_added.py", "test/unit/test_added_renamed.py")
+    _git("commit", "-m", "pure rename only")
+    assert (
+        mod.filter_content_changed_tests(
+            pure_base,
+            json.dumps(["test/unit/test_added_renamed.py"]),
+            repo_root=repo,
+        )
+        == []
     )
-    assert mod.filter_content_changed_tests(
-        "0000000000000000000000000000000000000000", fallback_json, repo_root=repo
-    ) == sorted(json.loads(fallback_json))
+
+    # Missing, option-shaped, or unreachable BASE_SHA must fail closed to raw TESTS_FILES
+    expected_fallback = sorted(json.loads(fallback_json))
+    for bad_base in (
+        "",
+        "--no-renames",
+        "0000000000000000000000000000000000000000",
+    ):
+        assert (
+            mod.filter_content_changed_tests(bad_base, fallback_json, repo_root=repo)
+            == expected_fallback
+        )
 
 
 def test_gate_g6_consumes_content_changed_tests_output() -> None:
@@ -2436,12 +2459,23 @@ def test_gate_g6_consumes_content_changed_tests_output() -> None:
         )
     )
     detect = wf["jobs"]["detect-changes"]
-    assert "tests-content-files" in detect["outputs"]
+    assert detect["outputs"]["tests-files"] == "${{ steps.filter.outputs.tests_files }}"
+    assert detect["outputs"]["tests-content-files"] == (
+        "${{ steps.classify-tests.outputs.tests_content_files || steps.filter.outputs.tests_files }}"
+    )
     classify_step = next(
         s for s in detect["steps"] if s.get("id") == "classify-tests"
     )
+    assert (
+        classify_step["if"]
+        == "steps.filter.outputs.tests == 'true' && github.event_name == 'pull_request'"
+    )
     assert "${{" not in classify_step["run"]
     assert classify_step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    expected_g6_expr = (
+        "${{ needs.detect-changes.outputs.tests-content-files || "
+        "needs.detect-changes.outputs.tests-files || '[]' }}"
+    )
     for job_id in ("cost_markers_pr", "test_duration_guard"):
         check_step = next(
             s
@@ -2452,6 +2486,13 @@ def test_gate_g6_consumes_content_changed_tests_output() -> None:
                 "Check runner-normalised test durations against baseline",
             )
         )
-        assert "needs.detect-changes.outputs.tests-content-files" in (
-            check_step["env"]["TESTS_FILES"]
-        )
+        assert check_step["env"]["TESTS_FILES"] == expected_g6_expr
+
+    # Build matrix and test lanes remain wired to raw tests-changed / tests-files, not tests-content-files
+    decide = next(s for s in detect["steps"] if s.get("id") == "decide")
+    assert decide["env"]["FILTER_TESTS"] == "${{ steps.filter.outputs.tests }}"
+    assert wf["jobs"]["determine_matrix"]["steps"] is not None
+    assert (
+        "tests-content-files"
+        not in wf["jobs"]["determine_matrix"]["steps"][0]["env"].values()
+    )

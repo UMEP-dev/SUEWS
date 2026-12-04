@@ -49,20 +49,26 @@ def filter_content_changed_tests(
     ``test/**/*.py`` entries parsed from ``tests_files_json``.
     """
     base = base_sha.strip()
-    if not base:
+    if not base or base.startswith("-"):
         return _fallback_tests_files(tests_files_json)
 
     try:
+        subprocess.run(
+            ["git", "rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"],
+            cwd=repo_root,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         diff_out = subprocess.check_output(
             [
                 "git",
                 "-c",
                 "diff.renameLimit=0",
-                "-c",
-                "core.quotePath=false",
                 "diff",
                 "-M100%",
                 "--name-status",
+                "-z",
                 base,
                 "HEAD",
                 "--",
@@ -81,14 +87,28 @@ def filter_content_changed_tests(
         return _fallback_tests_files(tests_files_json)
 
     changed: set[str] = set()
-    for line in diff_out.splitlines():
-        if not line:
+    records = diff_out.split("\0")
+    idx = 0
+    while idx < len(records):
+        status = records[idx]
+        idx += 1
+        if not status:
             continue
-        parts = line.split("\t")
-        status = parts[0]
-        if status in {"D", "R100"}:
-            continue
-        target = parts[-1]
+        if status[0] in {"R", "C"}:
+            if idx + 1 >= len(records):
+                break
+            idx += 1  # skip source path
+            target = records[idx]
+            idx += 1
+            if status == "R100":
+                continue
+        else:
+            if idx >= len(records):
+                break
+            target = records[idx]
+            idx += 1
+            if status == "D":
+                continue
         if _TEST_PY_RE.fullmatch(target) is not None:
             changed.add(target)
     return sorted(changed)

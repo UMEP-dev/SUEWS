@@ -249,6 +249,7 @@ jobs:
       build-files: ${{ steps.filter.outputs.build_files }}
       ci-files: ${{ steps.filter.outputs.ci_files }}
       tests-files: ${{ steps.filter.outputs.tests_files }}
+      tests-content-files: ${{ steps.classify-tests.outputs.tests_content_files || steps.filter.outputs.tests_files }}
       docs-files: ${{ steps.filter.outputs.docs_files }}
       site-files: ${{ steps.filter.outputs.site_files }}
       pyproject-files: ${{ steps.filter.outputs.pyproject_files }}
@@ -275,6 +276,19 @@ jobs:
             git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || true
           fi
           python3 .github/scripts/classify_pyproject.py
+
+      # Exclude byte-identical pure renames (R100) from Gate G6 changed-test lists
+      - name: Classify test file content changes
+        id: classify-tests
+        if: steps.filter.outputs.tests == 'true' && github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          TESTS_FILES: ${{ steps.filter.outputs.tests_files || '[]' }}
+        run: |
+          if [ -n "$BASE_SHA" ]; then
+            git fetch --depth=1 origin "$BASE_SHA" 2>/dev/null || true
+          fi
+          python3 .github/scripts/filter_content_changed_tests.py
 
       - name: Compute build decision
         id: decide
@@ -994,7 +1008,7 @@ jobs:
       - name: Check the cost markers of the changed test files
         shell: bash
         env:
-          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-files || '[]' }}
+          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
         run: |
           mkdir -p ci-metrics
           # File names are PR data: read them into an array through jq, never
@@ -1120,7 +1134,7 @@ jobs:
       - name: Check runner-normalised test durations against baseline
         shell: bash
         env:
-          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-files || '[]' }}
+          TESTS_FILES: ${{ needs.detect-changes.outputs.tests-content-files || needs.detect-changes.outputs.tests-files || '[]' }}
           # The ready PR tier selects which lanes are compared: under
           # physics-core the physics lane runs only its smoke witness, so the
           # guard reports it as skipped (tier_subset) instead of incomplete.

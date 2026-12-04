@@ -2341,3 +2341,117 @@ def test_gate_g6_promotes_pr_guards_and_keeps_nightly_advisory_and_fork_safe() -
 
     for job_id in jobs:
         _visit(job_id)
+
+
+def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
+    tmp_path: Path,
+) -> None:
+    """filter_content_changed_tests drops R100/D entries and falls back on bad base."""
+    script_path = (
+        REPO_ROOT / ".github" / "scripts" / "filter_content_changed_tests.py"
+    )
+    spec = importlib.util.spec_from_file_location(
+        "filter_content_changed_tests", script_path
+    )
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    repo = tmp_path / "repo"
+    (repo / "test" / "core").mkdir(parents=True)
+    (repo / "test" / "unit").mkdir(parents=True)
+
+    def _git(*args: str) -> str:
+        return subprocess.check_output(
+            ["git", *args], cwd=repo, text=True, stderr=subprocess.STDOUT
+        ).strip()
+
+    _git("init", "-b", "master")
+    _git("config", "user.name", "Test")
+    _git("config", "user.email", "test@example.com")
+
+    (repo / "test" / "core" / "test_pure_move.py").write_text(
+        "def test_a():\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    (repo / "test" / "core" / "test_edited_move.py").write_text(
+        "def test_b():\n    assert 1 == 1\n", encoding="utf-8"
+    )
+    (repo / "test" / "core" / "test_deleted.py").write_text(
+        "def test_c():\n    assert True\n", encoding="utf-8"
+    )
+    (repo / "test" / "core" / "test_modified.py").write_text(
+        "def test_d():\n    assert True\n", encoding="utf-8"
+    )
+    _git("add", ".")
+    _git("commit", "-m", "base")
+    base_sha = _git("rev-parse", "HEAD")
+
+    _git("mv", "test/core/test_pure_move.py", "test/unit/test_pure_move.py")
+    _git("mv", "test/core/test_edited_move.py", "test/unit/test_edited_move.py")
+    (repo / "test" / "unit" / "test_edited_move.py").write_text(
+        "def test_b():\n    assert 1 + 1 == 2\n", encoding="utf-8"
+    )
+    _git("rm", "test/core/test_deleted.py")
+    (repo / "test" / "core" / "test_modified.py").write_text(
+        "def test_d():\n    assert 2 == 2\n", encoding="utf-8"
+    )
+    (repo / "test" / "unit" / "test_added.py").write_text(
+        "def test_e():\n    assert True\n", encoding="utf-8"
+    )
+    _git("add", ".")
+    _git("commit", "-m", "move and edit")
+
+    fallback_json = json.dumps(
+        [
+            "test/unit/test_pure_move.py",
+            "test/unit/test_edited_move.py",
+            "test/core/test_modified.py",
+            "test/unit/test_added.py",
+        ]
+    )
+    filtered = mod.filter_content_changed_tests(
+        base_sha, fallback_json, repo_root=repo
+    )
+    assert filtered == [
+        "test/core/test_modified.py",
+        "test/unit/test_added.py",
+        "test/unit/test_edited_move.py",
+    ]
+    assert "test/unit/test_pure_move.py" not in filtered
+
+    # Missing or unreachable BASE_SHA must fail closed to raw TESTS_FILES
+    assert mod.filter_content_changed_tests("", fallback_json, repo_root=repo) == sorted(
+        json.loads(fallback_json)
+    )
+    assert mod.filter_content_changed_tests(
+        "0000000000000000000000000000000000000000", fallback_json, repo_root=repo
+    ) == sorted(json.loads(fallback_json))
+
+
+def test_gate_g6_consumes_content_changed_tests_output() -> None:
+    """detect-changes exports tests-content-files and Gate G6 jobs consume it."""
+    wf = yaml.safe_load(
+        (REPO_ROOT / ".github/workflows/build-publish_to_pypi.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    detect = wf["jobs"]["detect-changes"]
+    assert "tests-content-files" in detect["outputs"]
+    classify_step = next(
+        s for s in detect["steps"] if s.get("id") == "classify-tests"
+    )
+    assert "${{" not in classify_step["run"]
+    assert classify_step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+    for job_id in ("cost_markers_pr", "test_duration_guard"):
+        check_step = next(
+            s
+            for s in wf["jobs"][job_id]["steps"]
+            if s.get("name")
+            in (
+                "Check the cost markers of the changed test files",
+                "Check runner-normalised test durations against baseline",
+            )
+        )
+        assert "needs.detect-changes.outputs.tests-content-files" in (
+            check_step["env"]["TESTS_FILES"]
+        )

@@ -435,4 +435,4 @@ this page.
 
 The written contract version is recorded in every sidecar and Parquet file, so
 code that reads output from several SuPy versions can branch on it. The
-contract history is described in :ref:`data_interface_versioning`.
+contract history is described in `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_.

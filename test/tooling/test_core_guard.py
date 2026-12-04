@@ -1353,14 +1353,14 @@ def test_wheel_lanes_and_core_guard_propagate_non_cp312_build_floor(
 def test_schema2_installed_cli_tests_routed_to_wheel_lanes() -> None:
     """Every MCP/CLI test that requires installed console scripts runs in a wheel lane, not unit."""
     cli_witness_files = (
-        "test/mcp/test_tool_readiness.py",
-        "test/mcp/test_tool_schema_search.py",
-        "test/mcp/test_canonical_questions_cli.py",
-        "test/mcp/test_tool_validate_cli.py",
-        "test/mcp/test_real_cli_smoke.py",
-        "test/mcp/test_boundary_paths_cli.py",
-        "test/mcp/test_protocol_handshake.py",
-        "test/core/test_cli_validation.py",
+        "test/e2e/test_tool_readiness.py",
+        "test/e2e/test_tool_schema_search.py",
+        "test/e2e/test_canonical_questions_cli.py",
+        "test/e2e/test_tool_validate_cli.py",
+        "test/e2e/test_real_cli_smoke.py",
+        "test/e2e/test_boundary_paths_cli.py",
+        "test/e2e/test_protocol_handshake.py",
+        "test/native/test_cli_validation.py",
     )
 
     def _module_marks(path: Path) -> set[str]:
@@ -1385,12 +1385,13 @@ def test_schema2_installed_cli_tests_routed_to_wheel_lanes() -> None:
                     marks.add(sub.attr)
         return marks
 
-    # 1. No file in test/mcp/ or test/core/test_cli_validation.py that shells out
-    #    to installed console scripts (`shutil.which("suews"...)`) may be marked
-    #    `unit`, where wheels and console scripts are absent.
+    # 1. No file in test/unit/, test/e2e/, or test/native/test_cli_validation.py that
+    #    shells out to installed console scripts (`shutil.which("suews"...)`) may be
+    #    marked `unit`, where wheels and console scripts are absent.
     candidates = [
-        *sorted((PROJECT_ROOT / "test/mcp").glob("test_*.py")),
-        PROJECT_ROOT / "test/core/test_cli_validation.py",
+        *sorted((PROJECT_ROOT / "test/unit").glob("test_*.py")),
+        *sorted((PROJECT_ROOT / "test/e2e").glob("test_*.py")),
+        PROJECT_ROOT / "test/native/test_cli_validation.py",
     ]
     for path in candidates:
         text = path.read_text(encoding="utf-8")

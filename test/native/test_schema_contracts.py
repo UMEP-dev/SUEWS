@@ -84,7 +84,9 @@ pytestmark = [
 ]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-BASELINE_PATH = Path(__file__).resolve().parent / "schema_contract_baseline.json"
+BASELINE_PATH = (
+    Path(__file__).resolve().parents[1] / "unit" / "schema_contract_baseline.json"
+)
 VALIDATOR_DECORATORS = frozenset({
     "model_validator",
     "field_validator",

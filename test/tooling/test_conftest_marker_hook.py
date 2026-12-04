@@ -59,10 +59,10 @@ def _setup_synthetic_repo(tmp_path: Path, *, include_lint_script: bool = False) 
         (["-m", "physics", "test/"], True),
         (["-m", "unit and not slow", "test"], True),
         (["-k", "foo", "--timeout", "60", "test/"], True),
-        (["test/core/test_conftest_marker_hook.py"], False),
-        (["test/core/test_conftest_marker_hook.py::test_x"], False),
-        (["-m", "native", "test/core/"], False),
-        (["test/", "test/core/"], False),
+        (["test/tooling/test_conftest_marker_hook.py"], False),
+        (["test/tooling/test_conftest_marker_hook.py::test_x"], False),
+        (["-m", "native", "test/native/"], False),
+        (["test/", "test/tooling/"], False),
     ],
 )
 def test_invocation_targets_full_test_tree_handles_option_values(
@@ -184,9 +184,11 @@ def test_four_plus_one_axes_collect_without_retired_api_shim(tmp_path: Path) -> 
         "import pytest\npytestmark = pytest.mark.physics\ndef test_p():\n    assert True\n",
         encoding="utf-8",
     )
-    umep_dir = test_root / "umep"
+    umep_dir = test_root / "native" / "umep"
     umep_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(TEST_DIR / "umep" / "conftest.py", umep_dir / "conftest.py")
+    shutil.copy2(
+        TEST_DIR / "native" / "umep" / "conftest.py", umep_dir / "conftest.py"
+    )
     (umep_dir / "test_umep_sample.py").write_text(
         "def test_umep():\n    assert True\n",
         encoding="utf-8",
@@ -232,13 +234,13 @@ def test_four_plus_one_axes_collect_without_retired_api_shim(tmp_path: Path) -> 
         (
             "native",
             [
+                "test/native/umep/test_umep_sample.py::test_umep",
                 "test/test_native.py::test_n",
-                "test/umep/test_umep_sample.py::test_umep",
             ],
         ),
         ("physics", ["test/test_physics.py::test_p"]),
-        ("os_compat", ["test/umep/test_umep_sample.py::test_umep"]),
-        ("qgis and native", ["test/umep/test_umep_sample.py::test_umep"]),
+        ("os_compat", ["test/native/umep/test_umep_sample.py::test_umep"]),
+        ("qgis and native", ["test/native/umep/test_umep_sample.py::test_umep"]),
     ):
         entry = results[expr]
         assert entry["rc"] == 0, f"-m {expr!r} failed:\n{entry['out']}"

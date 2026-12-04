@@ -2178,7 +2178,7 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
     # Confirm the resulting os_compat marker expression selects the non-smoke
     # Windows FileInputPath witness (while smoke would have dropped it).
     witness = (
-        "test/data_model/test_convert_table_paths.py::"
+        "test/unit/test_convert_table_paths.py::"
         "test_convert_table_rewrites_windows_fileinputpath_on_flat_run_dir"
     )
     tier_expr = subprocess.run(
@@ -2218,7 +2218,7 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
             "-q",
             "-m",
             tier_expr,
-            "test/data_model/test_convert_table_paths.py",
+            "test/unit/test_convert_table_paths.py",
         ],
         cwd=REPO_ROOT,
         capture_output=True,
@@ -2237,7 +2237,7 @@ def test_windows_merge_group_os_compat_keeps_non_smoke_witness(
             "-q",
             "-m",
             smoke_expr,
-            "test/data_model/test_convert_table_paths.py",
+            "test/unit/test_convert_table_paths.py",
         ],
         cwd=REPO_ROOT,
         capture_output=True,

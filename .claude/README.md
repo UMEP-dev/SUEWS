@@ -118,7 +118,7 @@ Skills run on demand and perform multi-step workflows or atomic checks when invo
 
 - **Workflow skills (orchestrators)**: `/fix-issue`, `/triage-issue`, `/triage-pr`, `/audit-pr`, `/split-pr`, `/queue-pr`, `/prep-release`, `/republish-docs`.
 - **Operation skills (building blocks)**: `/lint-code`, `/verify-build`, `/audit-docs`, `/exercise-docs`, `/log-changes`.
-- **User-facing plugin skill**: `/suews` (packaged into `plugins/suews/` via `make plugin`, verified by `test/mcp/test_packaging_manifests.py`).
+- **User-facing plugin skill**: `/suews` (packaged into `plugins/suews/` via `make plugin`, verified by `test/tooling/test_packaging_manifests.py`).
 
 `/exercise-docs` compiles and runs reader journeys, drafts PR verdicts for #2187,
 and prepares the committed baseline summaries defined by #2188;

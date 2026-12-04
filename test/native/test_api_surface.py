@@ -21,9 +21,9 @@ pytestmark = [
 ]
 
 _HISTORIC_SAMPLE_OUTPUT_NODEIDS = (
-    "test/core/test_sample_output.py::TestSampleOutput::test_library_cli_parity",
-    "test/core/test_sample_output.py::TestSampleOutput::test_sample_output_validation",
-    "test/core/test_sample_output.py::TestSTEBBSOutput::"
+    "test/physics/test_sample_output.py::TestSampleOutput::test_library_cli_parity",
+    "test/physics/test_sample_output.py::TestSampleOutput::test_sample_output_validation",
+    "test/physics/test_sample_output.py::TestSTEBBSOutput::"
     "test_stebbs_building_energy_outputs",
 )
 _HISTORIC_NATIVE_ORDER_NODEIDS = _HISTORIC_SAMPLE_OUTPUT_NODEIDS
@@ -42,8 +42,8 @@ def test_collection_preserves_native_test_relative_order():
     """Only the import-surface probe may move ahead of declared test order."""
     items = [
         _CollectedItem("test/physics/test_other.py", "other"),
-        _CollectedItem("test/core/test_sample_output.py", "sample"),
-        _CollectedItem("test/test_api_surface.py", "api_surface"),
+        _CollectedItem("test/physics/test_sample_output.py", "sample"),
+        _CollectedItem("test/native/test_api_surface.py", "api_surface"),
     ]
 
     suite_conftest.pytest_collection_modifyitems(items)
@@ -65,9 +65,9 @@ def test_historic_native_nodes_retain_requested_collection_order():
             "pytest",
             "--collect-only",
             "-q",
-            "test/core/test_sample_output.py",
+            "test/physics/test_sample_output.py",
         ],
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
         text=True,
         capture_output=True,
         timeout=60,
@@ -200,7 +200,7 @@ def test_all_test_imports_resolve():
     """Verify every supy import used in tests actually exists."""
     from supy import suews_sim  # noqa: F401, PLC0415 - Deliberately pollute cache.
 
-    test_root = Path(__file__).parent
+    test_root = Path(__file__).resolve().parents[1]
     checks = []
 
     for test_file in sorted(test_root.rglob("*.py")):

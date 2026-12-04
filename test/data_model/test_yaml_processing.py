@@ -676,7 +676,7 @@ sites:
             self.assertNotIn("model.physics.same_albedo_wall", report_content)
 
     def _run_phase_a_on(self, data: dict) -> tuple[dict, str]:
-        """Run Phase A against the packaged sample; return updated YAML and report."""
+        """Run Phase A on ``data``; return the updated YAML and the report text."""
         with tempfile.TemporaryDirectory() as tmpdir:
             tmp_path = Path(tmpdir)
             user_file = tmp_path / "user.yml"

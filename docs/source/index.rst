@@ -135,22 +135,10 @@ How to support SUEWS?
    inputs/index
    outputs/index
    api
-   integration/index
+   integration
    troubleshooting
-   benchmark/benchmark_report
-   notation
+   Benchmark <https://suews.io/benchmark/>
    Release history <https://suews.io/releases/>
-
-
-.. toctree::
-   :caption: For developers/contributors
-   :maxdepth: 2
-   :numbered:
-   :hidden:
-
-   contributing/contributing
-   acknowledgement
-   GitHub repository <https://github.com/UMEP-dev/SUEWS>
 
 
 .. toctree::
@@ -160,16 +148,19 @@ How to support SUEWS?
    :hidden:
 
    parameterisations-and-sub-models
+   notation
    related_publications
+   community_publications
    references
 
 
-
 .. toctree::
-   :caption: Community
+   :caption: Community and contributions
    :maxdepth: 2
    :numbered:
    :hidden:
 
-   community_publications
+   contributing
    Community <https://community.suews.io>
+   GitHub repository <https://github.com/UMEP-dev/SUEWS>
+   Developer reference <https://github.com/UMEP-dev/SUEWS/tree/master/dev-ref>

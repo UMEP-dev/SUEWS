@@ -304,3 +304,96 @@ def test_assemble_docs_site_generates_legacy_pdf_redirects_and_switcher_entries(
         ("2016a (PDF)", "2016a", "https://suews.io/docs-test/2016a/"),
         ("2014b (PDF)", "2014b", "https://suews.io/docs-test/2014b/"),
     ]
+
+
+def test_sync_brand_theme_updates_modern_versions_and_skips_legacy(
+    tmp_path: Path,
+) -> None:
+    """Brand theme sync updates modern sphinx-book-theme trees and skips legacy ones."""
+    canonical_css = tmp_path / "canonical-brand.css"
+    canonical_css.write_text(":root { --pst-color-background: #0F1119; }\n", encoding="utf-8")
+
+    modern_dir = tmp_path / "2026.6.5"
+    (modern_dir / "_static").mkdir(parents=True)
+    (modern_dir / "_static" / "brand.css").write_text("/* old */\n", encoding="utf-8")
+    page = modern_dir / "index.html"
+    page.write_text(
+        "<html><head><title>SUEWS</title></head><body>"
+        '<a href="https://umep-dev.github.io/SUEWS/brand/showcase.html">Brand</a>'
+        "</body></html>",
+        encoding="utf-8",
+    )
+    redirect = modern_dir / "old.html"
+    redirect.write_text(
+        '<html><head><meta http-equiv="refresh" content="0; url=index.html"></head></html>',
+        encoding="utf-8",
+    )
+
+    updated = ads.sync_brand_theme(modern_dir, path_brand_css=canonical_css)
+    assert updated == 1
+    assert (modern_dir / "_static" / "brand.css").read_text(encoding="utf-8") == (
+        ":root { --pst-color-background: #0F1119; }\n"
+    )
+    rendered = page.read_text(encoding="utf-8")
+    assert "Instrument+Sans" in rendered
+    assert "JetBrains+Mono" in rendered
+    assert "https://suews.io/brand/" in rendered
+    assert "showcase.html" not in rendered
+    assert "Instrument+Sans" not in redirect.read_text(encoding="utf-8")
+
+    # Idempotent on second run
+    assert ads.sync_brand_theme(modern_dir, path_brand_css=canonical_css) == 0
+
+    # Legacy RTD archive without _static/brand.css is left untouched
+    legacy_dir = tmp_path / "2020a"
+    legacy_dir.mkdir()
+    legacy_page = legacy_dir / "index.html"
+    legacy_page.write_text("<html><head></head><body>Legacy</body></html>", encoding="utf-8")
+    assert ads.sync_brand_theme(legacy_dir, path_brand_css=canonical_css) == 0
+    assert "Instrument+Sans" not in legacy_page.read_text(encoding="utf-8")
+
+
+def test_assemble_docs_site_syncs_brand_theme_into_stable_and_archives(
+    tmp_path: Path,
+) -> None:
+    """assemble_docs_site propagates brand.css into modern archives and stable/."""
+    latest_dir = tmp_path / "latest_build"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text(
+        "<html><head></head><body>Latest</body></html>", encoding="utf-8"
+    )
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2026.6.5.tar.gz",
+        {
+            "index.html": b"<html><head></head><body>Modern</body></html>",
+            "_static/brand.css": b"/* old */",
+        },
+    )
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2020a.tar.gz",
+        {
+            "index.html": b"<html><head></head><body>Legacy</body></html>",
+        },
+    )
+
+    canonical_css = tmp_path / "brand.css"
+    canonical_css.write_text("/* unified suews.io theme */\n", encoding="utf-8")
+
+    out_dir = tmp_path / "out"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs",
+        dir_archives=archives_dir,
+        path_brand_css=canonical_css,
+    )
+    assert summary["brand_theme_pages"] == 2
+    assert (out_dir / "stable" / "_static" / "brand.css").read_text(encoding="utf-8") == (
+        "/* unified suews.io theme */\n"
+    )
+    assert "Instrument+Sans" in (out_dir / "stable" / "index.html").read_text(encoding="utf-8")
+    assert "Instrument+Sans" in (out_dir / "2026.6.5" / "index.html").read_text(encoding="utf-8")
+    assert "Instrument+Sans" not in (out_dir / "2020a" / "index.html").read_text(encoding="utf-8")

@@ -898,7 +898,7 @@ def _build_moving_base_synthetic_pr_repo(
 
     version_file = repo / "src/supy/data_model/configuration/version.py"
     core_file = repo / "src/supy/data_model/core/hydro.py"
-    doc_file = repo / "docs/source/contributing/schema/schema_versioning.rst"
+    doc_file = repo / "docs/source/inputs/transition_guide.rst"
     for path in (version_file, core_file, doc_file):
         path.parent.mkdir(parents=True, exist_ok=True)
 

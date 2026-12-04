@@ -16,11 +16,11 @@ Pure-Python `supy` and `suews_mcp` tests (runs from source with `SUEWS_SOURCE_LA
 
 ### Native Contract Tests (`native/`)
 Tests that require the compiled extension or standalone `suews-engine` binary to assert contracts, guards, I/O wiring, and plugin surfaces rather than physics oracle values:
-- API surface, native state persistence, C-API/engine guards, I/O saving and resampling parity (`test_api_surface.py`, `test_fortran_state_persistence.py`, `test_stream_chunk.py`, `test_output_layout_parity.py`, `test_save_beers.py`, `test_schema_contracts.py`)
+- API surface, C-API/engine guards, I/O saving and resampling parity (`test_api_surface.py`, `test_stream_chunk.py`, `test_output_layout_parity.py`, `test_save_beers.py`, `test_schema_contracts.py`)
 - **`native/umep/`** -- UMEP/QGIS compatibility tests (Windows + Python 3.12 target, GH-901): `test_preprocessor.py`, `test_processor.py`, `test_postprocessor.py`, `test_environment.py`, `test_imports.py`. These automatically receive `native`, `os_compat`, and `qgis` markers via `test/native/umep/conftest.py`.
 
 ### Physics Tests (`physics/`)
-Numerical and scientific output assertions from compiled runs (`test_core_physics.py`, `test_sample_output.py`, `test_sample_output_exact.py`, `test_continuation_matrix.py`, `test_ehc_*.py`, `test_spartacus_*.py`, `test_stebbs_*.py`, `test_option_sweep.py`).
+Numerical and scientific output assertions from compiled runs (`test_core_physics.py`, `test_fortran_state_persistence.py`, `test_sample_output.py`, `test_sample_output_exact.py`, `test_continuation_matrix.py`, `test_ehc_*.py`, `test_spartacus_*.py`, `test_stebbs_*.py`, `test_option_sweep.py`).
 
 ### Subprocess E2E Tests (`e2e/`)
 Modules whose module-level `pytestmark` includes `e2e` and invoke CLI entry points or standalone native binaries as subprocesses (`test_canonical_questions_cli.py`, `test_real_cli_smoke.py`, `test_protocol_handshake.py`, `test_native_spartacus_ehc_guards.py`, etc.).
@@ -79,4 +79,4 @@ The test suite only prioritises `test/native/test_api_surface.py` so broken impo
 All other tests retain their declared collection order.
 Fresh native simulation calls own fresh state; continuation is explicit through the state returned by the previous call.
 `test/native/test_api_surface.py` checks that the bounded historic sample-output node set retains its requested order.
-`test/native/test_fortran_state_persistence.py` gives A and B independently clean process references, then exercises A->B, B->A, A->A and B->B as separate test items with both calls in each transition sharing one process.
+`test/physics/test_fortran_state_persistence.py` gives A and B independently clean process references, then exercises A->B, B->A, A->A and B->B as separate test items with both calls in each transition sharing one process.

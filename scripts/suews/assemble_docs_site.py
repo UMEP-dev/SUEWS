@@ -126,11 +126,41 @@ def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
                 shutil.copyfileobj(src, dst)
 
 
+def load_legacy_pdf_manuals(path_archive: Path) -> dict[str, str]:
+    """Load legacy version tag to PDF manual URL mappings from ``archive.yaml``.
+
+    Parameters
+    ----------
+    path_archive : Path
+        Path to ``site/releases/archive.yaml``.
+
+    Returns
+    -------
+    dict[str, str]
+        Mapping of version tag to public PDF URL for entries declaring
+        ``manual_pdf``.
+    """
+    raw: dict[str, Any] = yaml.safe_load(path_archive.read_text(encoding="utf-8")) or {}
+    manuals: dict[str, str] = {}
+    for entry in raw.get("legacy", []):
+        tag = str(entry.get("tag", "")).strip()
+        pdf_url = str(entry.get("manual_pdf") or "").strip()
+        if not tag or not pdf_url:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", tag) or ".." in tag:
+            raise ValueError(f"Unsafe legacy version tag in archive.yaml: {tag!r}")
+        if not pdf_url.startswith(("https://", "http://")):
+            raise ValueError(f"Non-HTTP manual_pdf URL for {tag!r}: {pdf_url!r}")
+        manuals[tag] = pdf_url
+    return manuals
+
+
 def build_switcher_manifest(
     *,
     base_url: str,
     stable_tag: str | None,
     version_tags: list[str],
+    pdf_version_tags: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Build a ``pydata-sphinx-theme`` ``switcher.json`` payload.
 
@@ -142,7 +172,11 @@ def build_switcher_manifest(
     stable_tag : str | None
         Release tag aliased by ``stable/``, if any.
     version_tags : list[str]
-        Archived release tags to list in the switcher.
+        Archived HTML release tags to list in the switcher.
+    pdf_version_tags : list[str] | None, optional
+        Older release tags archived only as PDF manuals; each points to a
+        same-origin redirect stub at ``<base_url>/<tag>/`` to avoid cross-origin
+        switcher probes, by default ``None``.
 
     Returns
     -------
@@ -164,9 +198,17 @@ def build_switcher_manifest(
             "url": f"{root}/latest/",
         },
     ]
+    html_set = set(version_tags)
     for tag in sort_version_tags(version_tags):
         entries.append({
             "name": tag,
+            "version": tag,
+            "url": f"{root}/{tag}/",
+        })
+    pdf_only = [tag for tag in (pdf_version_tags or []) if tag not in html_set]
+    for tag in sort_version_tags(pdf_only):
+        entries.append({
+            "name": f"{tag} (PDF)",
             "version": tag,
             "url": f"{root}/{tag}/",
         })
@@ -187,6 +229,37 @@ def _render_redirect_html(target_url: str) -> str:
         "</head>\n"
         "<body>\n"
         f'    <p>Redirecting to <a href="{target_esc}">{target_esc}</a>.</p>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _render_pdf_redirect_html(tag: str, pdf_url: str) -> str:
+    """Build a same-origin redirect page for a PDF-only historical release."""
+    tag_esc = html.escape(tag)
+    url_esc = html.escape(pdf_url, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '    <meta charset="UTF-8">\n'
+        '    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        f'    <meta http-equiv="refresh" content="0; url={url_esc}">\n'
+        f"    <title>SUEWS v{tag_esc} Manual (PDF)</title>\n"
+        "    <style>"
+        "body{font-family:system-ui,-apple-system,sans-serif;max-width:42rem;"
+        "margin:4rem auto;padding:0 1.25rem;line-height:1.6;color:#1d202b;}"
+        "a{color:#2c5282;} .actions{margin-top:1.25rem;display:flex;gap:1.25rem;}"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"    <h1>SUEWS v{tag_esc} User Manual (PDF)</h1>\n"
+        "    <p>This historical release is archived as a PDF manual. Your browser "
+        "should open or download the PDF automatically.</p>\n"
+        '    <div class="actions">\n'
+        f'        <a href="{url_esc}">Download SUEWS v{tag_esc} PDF manual</a>\n'
+        '        <a href="../stable/">Return to current SUEWS documentation</a>\n'
+        "    </div>\n"
         "</body>\n"
         "</html>\n"
     )
@@ -409,6 +482,7 @@ def assemble_docs_site(
     dir_archives: Path | None = None,
     stable_tag: str | None = None,
     path_redirects: Path | None = None,
+    path_archive: Path | None = None,
     fallback_stable_from_latest: bool = False,
 ) -> dict[str, Any]:
     """Assemble the complete multi-version documentation tree.
@@ -428,6 +502,9 @@ def assemble_docs_site(
         newest archived tag is chosen automatically.
     path_redirects : Path | None, optional
         Optional ``docs/redirects.yaml`` file for retired-page redirect stubs.
+    path_archive : Path | None, optional
+        Optional ``site/releases/archive.yaml`` file used to emit same-origin
+        redirect stubs and switcher entries for PDF-only historical releases.
     fallback_stable_from_latest : bool, optional
         When ``True`` and no archives are present, mirror ``latest/`` into
         ``stable/`` so local or bootstrap previews remain navigable.
@@ -435,8 +512,8 @@ def assemble_docs_site(
     Returns
     -------
     dict[str, Any]
-        Summary dictionary with ``stable_tag``, ``versions``, and
-        ``redirects_written``.
+        Summary dictionary with ``stable_tag``, ``versions``, ``pdf_versions``,
+        ``redirects_written``, and ``fallback_switcher_pages``.
     """
     if not path_latest.is_dir():
         raise FileNotFoundError(f"Latest docs directory not found: {path_latest}")
@@ -497,10 +574,27 @@ def assemble_docs_site(
         redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
         redirects_written += write_redirect_stubs(path_out / "stable", path_redirects)
 
+    pdf_tags: list[str] = []
+    if path_archive and path_archive.is_file():
+        pdf_manuals = load_legacy_pdf_manuals(path_archive)
+        html_tag_set = set(sorted_tags)
+        pdf_only = {
+            tag: url for tag, url in pdf_manuals.items() if tag not in html_tag_set
+        }
+        pdf_tags = sort_version_tags(list(pdf_only))
+        for tag in pdf_tags:
+            pdf_dir = path_out / tag
+            pdf_dir.mkdir(parents=True, exist_ok=True)
+            (pdf_dir / "index.html").write_text(
+                _render_pdf_redirect_html(tag, pdf_only[tag]),
+                encoding="utf-8",
+            )
+
     switcher = build_switcher_manifest(
         base_url=base_url,
         stable_tag=chosen_stable,
         version_tags=sorted_tags,
+        pdf_version_tags=pdf_tags,
     )
     (path_out / "switcher.json").write_text(
         json.dumps(switcher, indent=2) + "\n",
@@ -514,6 +608,7 @@ def assemble_docs_site(
     return {
         "stable_tag": chosen_stable,
         "versions": sorted_tags,
+        "pdf_versions": pdf_tags,
         "redirects_written": redirects_written,
         "fallback_switcher_pages": fallback_injected,
         "logo_links_rewritten": logo_links_rewritten,
@@ -571,6 +666,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Declarative YAML redirect map for retired documentation paths.",
     )
     parser.add_argument(
+        "--archive-yaml",
+        type=Path,
+        default=None,
+        help="Optional site/releases/archive.yaml for PDF-only legacy version redirects.",
+    )
+    parser.add_argument(
         "--fallback-stable-from-latest",
         action="store_true",
         help="Mirror latest/ into stable/ when no historical archives are present.",
@@ -583,12 +684,14 @@ def main(argv: list[str] | None = None) -> int:
         dir_archives=args.archives_dir,
         stable_tag=args.stable_tag,
         path_redirects=args.redirects_file,
+        path_archive=args.archive_yaml,
         fallback_stable_from_latest=args.fallback_stable_from_latest,
     )
     print(
         f"Assembled docs at {args.out_dir} "
         f"(stable={summary['stable_tag'] or 'latest-fallback'}, "
         f"archived={len(summary['versions'])}, "
+        f"pdf_versions={len(summary['pdf_versions'])}, "
         f"redirects={summary['redirects_written']})"
     )
     return 0

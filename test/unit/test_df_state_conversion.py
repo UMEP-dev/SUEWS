@@ -166,6 +166,22 @@ class TestCsvFileConversion:
         assert df_new.loc[grid, ("wu_day_manual", "(4,)")] == 0.5
         assert df_new.loc[grid, ("wu_day_total", "(2,)")] == 0.0
 
+    def test_convert_refuses_conflicting_old_and_new_budget_layouts(
+        self, old_csv_path
+    ):
+        """A frame with both layouts must not lose a value to either (gh#243)."""
+        df_old = load_df_state_file(old_csv_path)
+        df_old[("wuday_id", "(4,)")] = 0.0
+        df_old[("wu_day_auto", "(3,)")] = 2.0
+
+        with pytest.raises(ValueError, match=r"both wuday_id\(4,\) and wu_day_auto"):
+            convert_df_state_format(df_old)
+
+        # Agreeing duplicates are accepted and keep the shared value.
+        df_old[("wuday_id", "(4,)")] = 2.0
+        df_new = convert_df_state_format(df_old)
+        assert df_new.loc[df_new.index[0], ("wu_day_auto", "(3,)")] == 2.0
+
     def test_yaml_conversion_refuses_nonzero_legacy_wuday_id(
         self, old_csv_path, tmp_path
     ):

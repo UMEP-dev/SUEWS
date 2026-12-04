@@ -130,6 +130,14 @@ def _map_legacy_wuday_id(df: pd.DataFrame) -> pd.DataFrame:
             continue
         veg_idx, budget_idx = divmod(slot, n_budgets)
         col_new = (WU_DAY_STATE_NAMES[budget_idx], f"({veg_idx + 2},)")
+        if col_new in df.columns and not df[col_new].equals(df[col_old]):
+            # A frame carrying both layouts must agree; overwriting either
+            # one would silently discard a value (gh#243).
+            raise ValueError(
+                f"DFState holds both {col_old[0]}{col_old[1]} and "
+                f"{col_new[0]}{col_new[1]} with different values; keep one "
+                "layout of the daily irrigation budget."
+            )
         df_new[col_new] = df[col_old]
     logger.info(
         "Mapped %d legacy wuday_id columns to per-surface wu_day_* columns",

@@ -63,6 +63,16 @@ Building SUEWS locally allows you to:
 
 See the `Building SUEWS Locally guide <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/building-locally.md>`_ in the developer docs.
 
+Developer References
+--------------------
+
+Internal specifications and developer-facing contracts live under ``dev-ref/`` on GitHub:
+
+- `Schema versioning and developer policy <https://github.com/UMEP-dev/SUEWS/tree/master/dev-ref/schema>`_
+- `CLI JSON output envelope and error codes <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/json-output-integration.rst>`_
+- `Internal df_state layout <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_
+- `Cross-version benchmark drift methodology <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/benchmark_drift.rst>`_
+
 Getting Help
 ------------
 

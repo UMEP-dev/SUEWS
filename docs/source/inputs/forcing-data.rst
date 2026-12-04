@@ -796,7 +796,7 @@ See Also
 --------
 
 - :ref:`df_forcing_var` - Canonical variables, units, ranges, and conditions
-- :ref:`data_interface_versioning` - Versioned forcing and output data contracts
+- `Data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_ - Versioned forcing and output data contracts in ``dev-ref/``
 - Machine-readable forcing contract export via ``suews contracts export forcing`` and published artefacts at `https://suews.io/contracts/forcing/ <https://suews.io/contracts/forcing/>`_
 - :doc:`/inputs/yaml/index` - YAML configuration including forcing file specification
 - :doc:`/inputs/yaml/validation` - Complete validation system documentation

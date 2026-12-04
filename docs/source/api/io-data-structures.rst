@@ -59,7 +59,7 @@ Input
    grid                                        ...
    1         15.0  15.0              2.7  2.7  ...  40.0    1.9   14.2
 
-For YAML parameter definitions, see :doc:`/inputs/yaml/config-reference/index`; for the internal ``(var, ind_dim)`` DataFrame structure and runtime introspection helpers, see :doc:`/data-structures/df_state`.
+For YAML parameter definitions, see :doc:`/inputs/yaml/config-reference/index`; for the internal ``(var, ind_dim)`` DataFrame structure and runtime introspection helpers, see `df_state reference <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ in ``dev-ref/``.
 
 **Dimensionality encoding:**
 
@@ -183,7 +183,7 @@ state reached at the end of the run. That end-of-run state is carried by the
 This structure is retained for compatibility with code written for the
 DataFrame interface.
 
-The structure and variable names in ``df_state_final`` match ``df_state_init`` (see :doc:`/inputs/yaml/config-reference/index` for parameter definitions and :doc:`/data-structures/df_state` for internal DataFrame structure notes).
+The structure and variable names in ``df_state_final`` match ``df_state_init`` (see :doc:`/inputs/yaml/config-reference/index` for parameter definitions and `df_state notes <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ in ``dev-ref/`` for internal DataFrame structure details).
 
 For new object-oriented continuation workflows, use ``SUEWSCheckpoint`` rather
 than ``df_state_final`` as the restart artefact.
@@ -239,7 +239,7 @@ Related Documentation
 ---------------------
 
 - :doc:`/inputs/yaml/config-reference/index` - Generated YAML parameter reference
-- :doc:`/data-structures/df_state` - Internal ``df_state`` layout and introspection notes
+- `df_state internal layout <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ - Internal ``df_state`` layout and introspection notes in ``dev-ref/``
 - :doc:`/data-structures/df_forcing` - Forcing variable reference
 - :doc:`/outputs/variables/index` - Output variable reference
 - :ref:`suews_checkpoint` - Typed checkpoint restart artefact

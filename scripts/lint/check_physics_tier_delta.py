@@ -22,7 +22,7 @@ The comparison itself is pure Python and needs neither pytest nor supy, so it
 is unit-tested with synthetic node ids. The collection it consumes needs a
 built supy, which the "Check pytest marker axis" CI job does not have; the
 live check therefore runs as
-`test/core/test_physics_tier_delta.py::test_physics_full_tier_adds_exactly_what_the_rule_records`
+`test/tooling/test_physics_tier_delta.py::test_physics_full_tier_adds_exactly_what_the_rule_records`
 (a `core` test, so every `standard` and fuller tier and `make test` run it),
 not in that job. Run this file directly for a one-off local check; it collects
 with the current interpreter's pytest.
@@ -142,7 +142,10 @@ class TierDeltaReport:
         return "\n".join(parts)
 
 
-def check_tier_delta(collected: list[str], recorded: list[str]) -> TierDeltaReport:
+def check_tier_delta(
+    collected: list[str],
+    recorded: list[str],
+) -> TierDeltaReport:
     """Compare the collected `physics and slow and not core` node ids with the record.
 
     `collected` holds pytest node ids; `recorded` holds patterns from

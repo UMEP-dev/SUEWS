@@ -27,8 +27,8 @@ The registered sources are:
 | R | `scripts/lint/rust_optional_reads_baseline.json` | Function/reader counter; reads reported as occurrences |
 | U | `scripts/lint/fortran_uninit_baseline.json` | Compiler diagnostic |
 | L | `scripts/lint/fortran_literals_baseline.json` | File/kind counter; literals reported as occurrences |
-| S | `test/data_model/schema_contract_baseline.json` | Classified field, pending rule or warning swallow |
-| M | `test/data_model/known_mutation_gaps.json` | Mutation record; anchor/mutation slices reported separately |
+| S | `test/unit/schema_contract_baseline.json` | Classified field, pending rule or warning swallow |
+| M | `test/unit/known_mutation_gaps.json` | Mutation record; anchor/mutation slices reported separately |
 | J1, J2, J3 | `src/suews_bridge/tests/yaml_jacobian.rs` | Dead key, clobbered layer or non-unit delta pair |
 | J0-multi, J0-nan | Same Rust file | Reviewed multi-owner or non-finite slot (currently empty) |
 | O | `scripts/suews/gen_capi_field_observer.py` | Canonical excluded component; generated aggregate copies checked but not counted again |
@@ -36,7 +36,7 @@ The registered sources are:
 | X1 | `test/physics/test_option_sweep.py` | `OPTION_VALUES_XFAIL` entry |
 | X | Python files under `test/` and `benchmark/` | Other xfail source site, identified by file, scope and ordinal |
 | rust-ignore | Rust files under `src/suews_bridge/` | Ignore attribute, including conditional ignore (currently empty) |
-| T1, T2 | `test/data_model/test_legacy_table_roundtrip.py` | Sentinel column or version/variable pair |
+| T1, T2 | `test/unit/test_legacy_table_roundtrip.py` | Sentinel column or version/variable pair |
 | Z | `scripts/lint/check_saved_fortran_locals.py` | Allowed file/local pair (currently empty) |
 
 Counts describe stored records, not unique underlying bugs: several records and

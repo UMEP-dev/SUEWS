@@ -37,13 +37,12 @@ Rules that apply to all coding-agent sessions in this repository. [decision: sof
   - Test files in `test/`
   - Core physics modules
   - Data model changes
-- **Peripheral surfaces**: `make test` deliberately skips `test/cmd`,
-  `test/mcp`, `test/docs`, `test/knowledge`, and `test/umep`. When you touch
-  one of those, run its directory directly (e.g. `pytest test/cmd`) or
-  `make test-all`
+- **Peripheral surfaces**: `make test` deliberately skips
+  `test/native/umep` (QGIS/Windows compatibility). When you touch UMEP tests,
+  run `pytest test/native/umep` (or `make test-qgis`) directly or `make test-all`.
 - **Register new source files in build manifests**:
   - Python files (`.py`) under `src/supy/`: add to `src/supy/meson.build` (`py.install_sources`) [fact: git grep -n py.install_sources src/supy/meson.build]
-  - Fortran kernel files (`.f95`) under `src/suews/src/`: add to `src/suews/Makefile` and `src/supy/meson.build`, then regenerate `src/suews/Makefile.deps` via `python scripts/suews/gen_fortran_deps.py` (`test/core/test_fortran_deps.py` fails when stale) [fact: git grep -n suews_phys_ohm src/suews/Makefile src/supy/meson.build]
+  - Fortran kernel files (`.f95`) under `src/suews/src/`: add to `src/suews/Makefile` and `src/supy/meson.build`, then regenerate `src/suews/Makefile.deps` via `python scripts/suews/gen_fortran_deps.py` (`test/tooling/test_fortran_deps.py` fails when stale) [fact: git grep -n suews_phys_ohm src/suews/Makefile src/supy/meson.build]
   - Fortran C-API facade files (`.f95`) under `src/suews_bridge/c_api/`: add to `src/suews_bridge/build.rs` [fact: git grep -n c_api/driver.f95 src/suews_bridge/build.rs]
   - A new `TYPE, PUBLIC` derived type in `src/suews/src/*.f95`: add it to `src/suews_bridge/bridge-manifest.json` (`python scripts/suews/check_bridge_manifest.py` checks coverage) [fact: git grep -n "TYPE_PUBLIC_RE = " scripts/suews/check_bridge_manifest.py]
 - After adding or modifying any Fortran `USE` statement, rerun `python scripts/suews/gen_fortran_deps.py` so `make -j` module edges stay accurate [fact: git grep -n Makefile.deps scripts/suews/gen_fortran_deps.py]

@@ -1,14 +1,14 @@
 /**
  * SUEWS Brand Styling for Documentation
  *
- * Applies SUEWS brand colours to sphinx_book_theme (built on PyData Sphinx Theme).
- * These CSS custom properties override the theme defaults to align with
- * the main site design language.
+ * Harmonises sphinx_book_theme / pydata-sphinx-theme with the canonical
+ * suews.io design system (site/css/tokens.css + .impeccable.md):
+ * quietly confident, clean technical-editorial typography, WCAG 2.2 AA.
  *
  * Reference: https://pydata-sphinx-theme.readthedocs.io/en/stable/user_guide/styling.html
  */
 
-/* ========== SUEWS Brand Palette ========== */
+/* ========== SUEWS Brand Palette & Typography ========== */
 :root {
   /* Brand colours (from site/css/tokens.css) */
   --suews-sun-gold: #F7B538;
@@ -22,122 +22,292 @@
   --suews-urban-slate: #2D3142;
   --suews-urban-dark: #1A1D2E;
   --suews-urban-deeper: #0F1119;
+
+  /* Unified sans-serif typography (matching suews.io body + monospace code) */
+  --pst-font-family-base: 'Instrument Sans', system-ui, -apple-system, sans-serif;
+  --pst-font-family-heading: var(--pst-font-family-base);
+  --pst-font-family-monospace: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 }
 
-/* ========== Light Theme Overrides ========== */
+/* ========== Light Theme (aligned with site/css/tokens.css) ========== */
 html[data-theme="light"],
 html:not([data-theme]) {
-  /* Primary accent - water blue for light mode */
-  --pst-color-primary: var(--suews-water-blue);
-  --pst-color-primary-text: #ffffff;
+  --pst-color-background: #FAFBFC;
+  --pst-color-on-background: #FFFFFF;
+  --pst-color-surface: #F1F5F9;
+  --pst-color-on-surface: #1E293B;
+  --pst-color-text-base: #1E293B;
+  --pst-color-text-muted: #475569;
+  --pst-color-border: #E2E8F0;
+  --pst-color-border-muted: #CBD5E1;
 
-  /* Links */
-  --pst-color-link: var(--suews-water-blue);
-  --pst-color-link-hover: var(--suews-wave-blue);
+  --pst-color-primary: var(--suews-wave-blue);
+  --pst-color-primary-bg: rgba(5, 88, 165, 0.08);
+  --pst-color-primary-text: #FFFFFF;
+  --pst-color-link: var(--suews-wave-blue);
+  --pst-color-link-hover: var(--suews-water-blue);
+  --pst-color-secondary: var(--suews-sun-gold-dark);
+  --pst-color-active-navigation: var(--suews-wave-blue);
 
-  /* Secondary accent - sun gold for highlights */
-  --pst-color-secondary: var(--suews-sun-gold);
-
-  /* Info and success colours aligned with brand */
   --pst-color-success: var(--suews-veg-green);
-  --pst-color-warning: var(--suews-sun-gold);
+  --pst-color-warning: var(--suews-sun-gold-dark);
   --pst-color-danger: var(--suews-energy-orange);
-  --pst-color-info: var(--suews-water-blue-light);
+  --pst-color-info: var(--suews-water-blue);
 
-  /* Sidebar active link */
-  --pst-color-active-navigation: var(--suews-water-blue);
-
-  /* Code blocks - subtle brand hint */
-  --pst-color-inline-code: var(--suews-urban-slate);
+  --pst-color-inline-code: #1E293B;
+  --pst-color-inline-code-links: var(--suews-wave-blue);
+  --pst-color-shadow: rgba(15, 17, 25, 0.06);
 }
 
-/* ========== Dark Theme Overrides ========== */
+/* ========== Dark Theme (aligned with site/css/tokens.css) ========== */
 html[data-theme="dark"] {
-  /* Primary accent - sun gold for dark mode (better contrast) */
+  --pst-color-background: #0F1119;
+  --pst-color-on-background: #151824;
+  --pst-color-surface: #1A1D2E;
+  --pst-color-on-surface: rgba(255, 255, 255, 0.92);
+  --pst-color-text-base: rgba(255, 255, 255, 0.90);
+  --pst-color-text-muted: rgba(255, 255, 255, 0.64);
+  --pst-color-border: rgba(255, 255, 255, 0.09);
+  --pst-color-border-muted: rgba(255, 255, 255, 0.14);
+
   --pst-color-primary: var(--suews-sun-gold);
-  --pst-color-primary-text: var(--suews-urban-deeper);
-
-  /* Links */
+  --pst-color-primary-bg: rgba(247, 181, 56, 0.10);
+  --pst-color-primary-text: #0F1119;
   --pst-color-link: var(--suews-sun-gold);
-  --pst-color-link-hover: var(--suews-sun-gold-dark);
+  --pst-color-link-hover: #FCD06B;
+  --pst-color-secondary: var(--suews-sky-blue);
+  --pst-color-active-navigation: var(--suews-sun-gold);
 
-  /* Secondary accent */
-  --pst-color-secondary: var(--suews-water-blue-light);
-
-  /* Info and success colours */
   --pst-color-success: var(--suews-veg-green);
   --pst-color-warning: var(--suews-sun-gold);
   --pst-color-danger: var(--suews-energy-orange);
   --pst-color-info: var(--suews-sky-blue);
 
-  /* Sidebar active link */
-  --pst-color-active-navigation: var(--suews-sun-gold);
-
-  /* Background hints */
-  --pst-color-background: var(--suews-urban-deeper);
+  --pst-color-inline-code: rgba(255, 255, 255, 0.92);
+  --pst-color-inline-code-links: var(--suews-sun-gold);
+  --pst-color-shadow: rgba(0, 0, 0, 0.35);
 }
 
-/* ========== Custom Component Styling ========== */
-
-/* Admonition styling with brand colours */
-.admonition.note {
-  border-left-color: var(--suews-water-blue);
+/* ========== Unified Sans-Serif Typography ========== */
+.bd-article h1,
+.bd-article h2,
+.bd-article h3,
+.bd-article h4 {
+  font-family: var(--pst-font-family-heading);
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-.admonition.tip,
-.admonition.hint {
-  border-left-color: var(--suews-veg-green);
+.bd-article h1 {
+  font-size: clamp(1.85rem, 2.8vw, 2.25rem);
+  line-height: 1.2;
 }
 
-.admonition.warning,
-.admonition.caution {
-  border-left-color: var(--suews-sun-gold);
+.bd-article h2 {
+  font-size: 1.45rem;
+  border-bottom: 1px solid var(--pst-color-border);
+  padding-bottom: 0.35rem;
 }
 
-.admonition.danger,
-.admonition.error {
-  border-left-color: var(--suews-energy-orange);
+.bd-article h3 {
+  font-size: 1.18rem;
 }
 
-/* Version badge styling */
-.bd-header-announcement {
-  background: linear-gradient(90deg, var(--suews-water-blue), var(--suews-sun-gold));
-}
-
-/* Navbar brand area */
 .navbar-brand {
   font-weight: 500;
 }
 
-/* Code highlighting accent */
+/* ========== Sidebar Rail ========== */
+.bd-sidebar-primary {
+  background: var(--pst-color-surface);
+  border-right: 1px solid var(--pst-color-border);
+}
+
+html[data-theme="dark"] .bd-sidebar-primary {
+  background: #131622;
+}
+
+.bd-sidebar-primary .caption-text,
+nav.bd-links p.caption {
+  font-family: var(--pst-font-family-monospace);
+  font-size: 0.7rem;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.16em;
+  color: var(--suews-sun-gold-dark);
+}
+
+html[data-theme="dark"] .bd-sidebar-primary .caption-text,
+html[data-theme="dark"] nav.bd-links p.caption {
+  color: var(--suews-sun-gold);
+}
+
+/* ========== Links ========== */
+.bd-article a {
+  text-decoration: none;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+.bd-article a:hover {
+  text-decoration: underline;
+}
+
+/* ========== Admonitions (flat, restrained) ========== */
+.admonition,
+div.admonition {
+  background: var(--pst-color-on-background);
+  border: 1px solid var(--pst-color-border) !important;
+  border-left-width: 3px !important;
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.admonition > .admonition-title,
+div.admonition > .admonition-title {
+  background: var(--pst-color-surface);
+  font-family: var(--pst-font-family-base);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+.admonition.note { border-left-color: var(--suews-water-blue) !important; }
+.admonition.tip, .admonition.hint { border-left-color: var(--suews-veg-green) !important; }
+.admonition.warning, .admonition.caution { border-left-color: var(--suews-sun-gold) !important; }
+.admonition.danger, .admonition.error { border-left-color: var(--suews-energy-orange) !important; }
+
+.admonition.note > .admonition-title { background: rgba(0, 119, 182, 0.08) !important; }
+.admonition.tip > .admonition-title,
+.admonition.hint > .admonition-title { background: rgba(9, 162, 92, 0.08) !important; }
+.admonition.warning > .admonition-title,
+.admonition.caution > .admonition-title { background: rgba(247, 181, 56, 0.10) !important; }
+.admonition.danger > .admonition-title,
+.admonition.error > .admonition-title { background: rgba(232, 93, 4, 0.10) !important; }
+
+/* ========== Code Blocks & Inline Code ========== */
+code.literal,
+.bd-article code:not(pre code) {
+  background: var(--pst-color-surface);
+  color: var(--pst-color-inline-code);
+  border: 1px solid var(--pst-color-border);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-size: 0.86em;
+}
+
+div.highlight pre {
+  background: var(--pst-color-surface) !important;
+  border: 1px solid var(--pst-color-border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
 .highlight .hll {
   background-color: rgba(247, 181, 56, 0.2);
 }
 
-/* Selection colour */
+/* ========== Tables ========== */
+.bd-article table.table,
+.bd-article table.docutils {
+  border-color: var(--pst-color-border);
+}
+
+.bd-article table.table thead th,
+.bd-article table.docutils thead th {
+  background: var(--pst-color-surface);
+  border-bottom: 1px solid var(--pst-color-border-muted);
+  font-weight: 600;
+}
+
+/* ========== Version Warning Banner ========== */
+#bd-header-version-warning,
+#bd-header-version-warning .bd-header-version-warning__inner {
+  background: var(--pst-color-surface) !important;
+  color: var(--pst-color-text-base) !important;
+}
+
+html[data-theme="dark"] #bd-header-version-warning {
+  background: #1A1D2E !important;
+  color: rgba(255, 255, 255, 0.88) !important;
+  border-bottom: 1px solid rgba(247, 181, 56, 0.25);
+}
+
+html[data-theme="light"] #bd-header-version-warning {
+  background: #F1F5F9 !important;
+  color: #1E293B !important;
+  border-bottom: 1px solid #CBD5E1;
+}
+
+#bd-header-version-warning .btn,
+#bd-header-version-warning a.btn {
+  background: var(--pst-color-primary) !important;
+  color: var(--pst-color-primary-text) !important;
+  border: none !important;
+  font-weight: 600;
+  border-radius: 5px;
+}
+
+/* ========== Selection & Citations ========== */
 ::selection {
-  background: rgba(0, 119, 182, 0.3);
+  background: rgba(5, 88, 165, 0.22);
 }
 
 html[data-theme="dark"] ::selection {
-  background: rgba(247, 181, 56, 0.3);
+  background: rgba(247, 181, 56, 0.28);
 }
 
 /* Keep a bibliography entry visibly focused after following a citation link. */
 .citation[role="doc-biblioentry"]:target {
   scroll-margin-top: 5rem;
   padding: 0.75rem 1rem;
-  border-left: 4px solid var(--suews-water-blue);
+  border-left: 3px solid var(--suews-wave-blue);
   border-radius: 0.25rem;
-  background: rgba(0, 119, 182, 0.12);
+  background: rgba(5, 88, 165, 0.08);
 }
 
 html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
   border-left-color: var(--suews-sun-gold);
-  background: rgba(247, 181, 56, 0.14);
+  background: rgba(247, 181, 56, 0.12);
 }
 
 /* Footer link to brand page */
 .bd-footer a[href*="brand"] {
   color: var(--suews-sun-gold);
+}
+
+/* ========== Bottom-Left Pinned Version Switcher ========== */
+.bd-sidebar-primary .version-switcher__container {
+  width: 100%;
+}
+
+.bd-sidebar-primary .version-switcher__button {
+  width: 100%;
+  justify-content: space-between;
+}
+
+@media (min-width: 960px) {
+  .bd-sidebar-primary {
+    padding-bottom: 4.5rem;
+  }
+
+  .bd-sidebar-primary .sidebar-primary-items__end {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    width: 232px;
+    z-index: 1030;
+    margin: 0;
+    padding: 0.45rem 0.55rem;
+    background: var(--pst-color-on-background);
+    border: 1px solid var(--pst-color-border);
+    border-radius: 6px;
+    box-shadow: 0 2px 10px var(--pst-color-shadow);
+  }
+
+  .bd-sidebar-primary .sidebar-primary-items__end .version-switcher__menu {
+    inset: auto 0 calc(100% + 0.35rem) 0 !important;
+    top: auto !important;
+    bottom: calc(100% + 0.35rem) !important;
+    transform: none !important;
+  }
 }

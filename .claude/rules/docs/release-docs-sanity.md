@@ -24,22 +24,25 @@ page when the resolved version string contains `.dev`
 `get_ver_git.py::get_version_from_git`, to which `docs/source/conf.py` passes
 the `SUEWS_DOCS_VERSION_REF` environment variable as the git ref. [fact: git grep -n "def get_version_from_git" get_ver_git.py && git grep -n "get_version_from_git(docs_version_ref)" docs/source/conf.py]
 
-- The rolling **`latest`** docs (the `rtd` branch, built by `docs-sync.yml`
-  with `SUEWS_DOCS_VERSION_REF=origin/master`) **should** show the banner --
-  they are a development build. That is correct.
-- The **`stable`** / numbered-release docs **must not**. Read the Docs labels a
-  version by the git ref it builds; the release tag must point at a docs anchor
-  whose HTML was built with `SUEWS_DOCS_VERSION_REF=<release-tag>`, so the
-  version resolves clean (e.g. `2026.6.5`) and no banner is emitted.
+- The rolling **`latest`** docs (built from `master` by `pages-deploy.yml`
+  with `SUEWS_DOCS_VERSION_MATCH=latest`) **should** show the PyData
+  development-version warning banner -- they are a development build. That is
+  correct.
+- The **`stable`** and numbered-release docs **must not**. Each published
+  release is archived by `release-docs-archive.yml` at its git tag with
+  `SUEWS_DOCS_VERSION_REF=<release-tag>` and `SUEWS_DOCS_VERSION_MATCH=<release-tag>`,
+  so the version resolves clean (e.g. `2026.6.5`) and no dev banner is emitted.
 
-**How it is produced:** the `release-docs-anchor.yml` workflow
-(`workflow_dispatch`, input `release_tag`) rebuilds the HTML with the tag as the
-version ref, asserts the built HTML lacks the banner sentence,
-creates an off-master anchor commit, and force-moves the tag onto it. Do **not**
-point a release tag at the `rtd` branch HEAD directly -- its HTML carries the
-dev banner.
+**How it is produced:** the `release-docs-archive.yml` workflow (triggered
+automatically when a GitHub Release is published, or manually via
+`workflow_dispatch` with input `release_tag`) builds clean HTML from the tag,
+asserts the built HTML lacks the development banner, and uploads
+`suews-docs-<release-tag>.tar.gz` to the GitHub Release. Running
+`pages-deploy.yml` then assembles all release tarballs into `/docs/`, aliases
+the newest CalVer release to `/docs/stable/`, refreshes `/docs/switcher.json`,
+and regenerates `/releases/`.
 
-**Manual check** (after RTD rebuilds the moved tag). Grep the banner-specific
+**Manual check** (after `pages-deploy.yml` finishes). Grep the banner-specific
 sentence, not the bare phrase "Development Version" -- the latter legitimately
 appears in `installation.rst` (TestPyPI dev builds) and `searchindex.js`:
 
@@ -80,8 +83,8 @@ things derive from it:
 Not every `.dev` in the docs is wrong. Historical narration of the **collapsed
 dev cycle** is correct and must be kept:
 
-- `docs/source/version-history/v<release>.rst`,
-  `docs/source/contributing/schema/schema_versioning.rst`, and
+- `.github/releases/<release>.md`,
+  `dev-ref/schema/schema_versioning.rst`, and
   `docs/source/inputs/transition_guide.rst` legitimately say things like
   "collapsing the `2026.5.dev1`..`2026.5.dev14` development cycle".
 - `docs/source/installation.rst` TestPyPI examples use package `.dev0`/`.dev1`
@@ -113,8 +116,8 @@ release time, and `republish-docs` when revising an already-released version.
 
 - `.claude/rules/python/schema-versioning.md` -- "Release-PR collapse step",
   "Pre-release gate" (the constant-level collapse this check complements).
-- `dev-ref/RELEASE_MANUAL.md` -- "Documentation on Read the Docs (release docs &
-  revisions)" (the RTD anchor model this automates).
-- `.github/workflows/release-docs-anchor.yml` -- the automation.
-- `.github/workflows/docs-sync.yml` -- the rolling `latest` build (dev banner
-  expected and correct there).
+- `.github/workflows/release-docs-archive.yml` -- builds and uploads clean
+  `suews-docs-<tag>.tar.gz` archives to GitHub Releases.
+- `.github/workflows/pages-deploy.yml` -- assembles `/docs/` (`stable/`,
+  `latest/`, archived releases, `switcher.json`, redirects) and `/releases/`
+  on GitHub Pages.

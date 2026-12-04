@@ -230,8 +230,9 @@ OHM-coefficient derivation
 --------------------------
 
 If you have suitable observations, derive coefficients using
-:func:`~supy.util.derive_ohm_coef` as shown in
-:doc:`/inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients`.
+:func:`~supy.util.derive_ohm_coef`. For how SUEWS blends the four seasonal and
+wetness OHM coefficient sets across thresholds, see
+:ref:`ohm_smooth_transitions`.
 
 If you do not have local flux data, start from literature/default sets and
 prioritise sensitivity testing before introducing custom coefficients.
@@ -240,7 +241,7 @@ OHM-coefficient parameter reference
 -----------------------------------
 
 See :doc:`/inputs/yaml/config-reference/index` and
-:doc:`/inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients`.
+:ref:`ohm_smooth_transitions`.
 
 Surface-conductance Parameters
 ==============================

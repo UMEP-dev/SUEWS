@@ -197,9 +197,6 @@ def _configuration(sample_config_loaded, sample_data_loaded, mode):
     elif mode == "spartacus":
         physics.net_radiation = 1003
         physics.storage_heat = 5
-        layers = cfg.sites[0].properties.vertical_layers
-        layers.veg_scale.value[2] = 0.0
-        layers.veg_frac.value[2] = 0.0
     elif mode in {"stebbs", "stebbs_spartacus"}:
         path = (
             Path(__file__).parents[1]
@@ -223,8 +220,6 @@ def _configuration(sample_config_loaded, sample_data_loaded, mode):
             props = cfg.sites[0].properties
             layers = props.vertical_layers
             layers.building_frac.value[0] = props.land_cover.bldgs.sfr.value
-            layers.veg_scale.value[2] = 0.0
-            layers.veg_frac.value[2] = 0.0
     elif mode in _STORAGE_HEAT_MODES:
         physics.storage_heat = _STORAGE_HEAT_MODES[mode]
     elif mode == "ehc_explicit":

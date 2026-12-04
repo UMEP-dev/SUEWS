@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/troubleshooting.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "38c2f96d5e8f25b339d8303872a28c8b935e316dda8b29c89614e765a77cac79",
+  "cache_key": [
+    "38c2f96d5e8f25b339d8303872a28c8b935e316dda8b29c89614e765a77cac79",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "suewsconfig-import-path-omitted",
+      "summary": "Lines 271-272 use `SUEWSConfig` without specifying `from supy.data_model import SUEWSConfig`, and `supy` does not re-export `SUEWSConfig`.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Compiler B J11 S1 and J12 S1 failed with `ImportError: cannot import name 'SUEWSConfig' from 'supy'`; Compiler A J1 S6 imported from `supy.data_model` and passed."
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
+      }
+    },
+    {
+      "id": "fcphoto-internal-stress-vars-not-in-output-registry",
+      "summary": "Lines 296-301 name `g_dq`, `g_ta`, `g_smd`, `g_kdown`, and `gfunc` without noting they are internal Fortran variables absent from OUTPUT_REGISTRY.",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+        "Static OUTPUT_REGISTRY check on supy==2026.12.3.dev20: SUEWS.FcPhoto is present while g_dq, g_ta, g_smd, g_kdown are absent from OUTPUT_REGISTRY (located in src/suews/src/suews_ctrl_driver.f95)."
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2564"
+      }
+    }
+  ],
+  "untested_scope": [
+    "`sp.util.read_epw(Path('weather.epw'), target_height=50.0, z0m=0.5)` (lines 220-228; blocked because no `.epw` fixture exists in the repository at d39e44089c).",
+    "Legacy configuration upgrade (`suews schema migrate`, `suews convert`; lines 192-193) and checkpoint continuation (lines 193-195).",
+    "Runtime warning/error scenarios (`T changed to fit limits`, stability loop stop, `kernel may have died`; lines 82-95, 161-171) and FcPhoto/soil-moisture/irrigation YAML snippets (lines 309-363)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Dual blind compiles: antigravity (6/6 non-blocked steps passed, 1 blocked `weather.epw`, 5/5 assertions passed) and gpt-6-astra medium (10/12 non-blocked steps passed, 16 blocked, 9/9 executable assertions passed).",
+    "Static API signature verification for read_epw, check_readiness, SUEWSConfig.from_yaml, and generate_annotated_yaml on supy==2026.12.3.dev20."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

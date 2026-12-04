@@ -15,7 +15,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import stat
 import subprocess
 import sys
 import tempfile
@@ -58,15 +59,15 @@ OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
     OptionalTestSuite(
         name="cf_units",
         targets=(
-            "test/core/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
-            "test/core/test_units.py::test_compound_units_agree_with_udunits",
-            "test/data_model/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
+            "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
+            "test/unit/test_units.py::test_compound_units_agree_with_udunits",
+            "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
         ),
         min_expected_passed=37,
     ),
     OptionalTestSuite(
         name="pvlib",
-        targets=("test/io_tests/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",),
+        targets=("test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",),
         min_expected_passed=5,
     ),
     OptionalTestSuite(
@@ -76,7 +77,7 @@ OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
     ),
     OptionalTestSuite(
         name="release_compat",
-        targets=("test/data_model/test_release_compat.py",),
+        targets=("test/unit/test_release_compat.py",),
         min_expected_passed=12,
         allow_dev_release_skip=True,
     ),
@@ -366,6 +367,62 @@ def verify_provenance_prefix(
             )
 
 
+def _assert_not_symlink_or_junction(path: Path) -> None:
+    """Reject symlinks and Windows junctions on ``path`` without following links."""
+    try:
+        st = os.lstat(path)
+    except FileNotFoundError as exc:
+        raise FileNotFoundError(f"Optional-extras target file missing: {path}") from exc
+    is_junction = path.is_junction() if hasattr(path, "is_junction") else False
+    if stat.S_ISLNK(st.st_mode) or path.is_symlink() or is_junction:
+        raise ValueError(f"Symlink or junction path component not permitted: {path}")
+
+
+def _validate_suite_target(target: str, repo_root: Path) -> str:
+    """Validate that one pytest target resolves safely inside ``repo_root``.
+
+    Parameters
+    ----------
+    target : str
+        Configured pytest target string (``rel_file`` or ``rel_file::member``).
+    repo_root : Path
+        Repository root directory that must contain the regular target file.
+
+    Returns
+    -------
+    str
+        Normalised POSIX target string safe to pass to pytest.
+    """
+    _assert_not_symlink_or_junction(repo_root)
+    resolved_root = repo_root.resolve(strict=True)
+    if "::" in target:
+        rel_part, member = target.split("::", maxsplit=1)
+        if not member:
+            raise ValueError(f"Pytest target has empty node member: {target!r}")
+    else:
+        rel_part, member = target, None
+
+    if not rel_part or rel_part.startswith(("/", "\\")) or "\\" in rel_part:
+        raise ValueError(f"Unsafe or non-relative pytest target path: {target!r}")
+    posix = PurePosixPath(rel_part)
+    if posix.is_absolute() or any(part in {"", ".", ".."} for part in posix.parts):
+        raise ValueError(f"Unsafe path traversal in pytest target: {target!r}")
+
+    current = repo_root
+    for part in posix.parts:
+        current = current / part
+        _assert_not_symlink_or_junction(current)
+    if not current.is_file():
+        raise FileNotFoundError(f"Optional-extras target file missing: {current}")
+    resolved_file = current.resolve(strict=True)
+    if not resolved_file.is_relative_to(resolved_root):
+        raise ValueError(
+            f"Pytest target escapes repository root {resolved_root}: {resolved_file}"
+        )
+    normalised = posix.as_posix()
+    return f"{normalised}::{member}" if member is not None else normalised
+
+
 def run_suite(
     suite: OptionalTestSuite,
     *,
@@ -405,6 +462,9 @@ def run_suite(
     env["SUEWS_STANDALONE_SPARTACUS"] = str(spartacus_bin.resolve())
 
     start = time.monotonic()
+    validated_targets = tuple(
+        _validate_suite_target(target, repo_root) for target in suite.targets
+    )
     with tempfile.TemporaryDirectory(prefix=f"suews-opt-{suite.name}-") as tmp_dir:
         junit_path = Path(tmp_dir) / f"{suite.name}.xml"
         cmd = [
@@ -413,7 +473,7 @@ def run_suite(
             "pytest",
             "-v",
             f"--junitxml={junit_path}",
-            *suite.targets,
+            *validated_targets,
         ]
         proc = subprocess.run(
             cmd,
@@ -569,6 +629,13 @@ def _resolve_spartacus_binary(explicit: Path | None, repo_root: Path) -> Path:
     )
 
 
+def _select_suites(names: Sequence[str]) -> list[OptionalTestSuite]:
+    """Select configured suites in requested or canonical order."""
+    if not names:
+        return list(OPTIONAL_TEST_SUITES)
+    return [SUITE_BY_NAME[name] for name in names]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the optional-extras zero-skip verification CLI.
 
@@ -583,11 +650,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         Exit status (``0`` if every suite passed without unexpected skips, ``1`` otherwise).
     """
     args = build_parser().parse_args(argv)
-    selected = (
-        [SUITE_BY_NAME[name] for name in args.suites]
-        if args.suites
-        else list(OPTIONAL_TEST_SUITES)
-    )
+    selected = _select_suites(args.suites)
 
     if args.list:
         for suite in selected:

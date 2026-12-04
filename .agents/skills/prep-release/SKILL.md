@@ -23,14 +23,14 @@ This workflow is **workspace-independent** - run from any worktree.
 3. **Schema version audit and `.devN` collapse** - `git log <last-release-tag>..HEAD -- src/supy/data_model/`. If any commit is a structural change (see `.claude/rules/python/schema-versioning.md` for triggers), collapse any `.devN` schema chain into the plain CalVer target label (`"YYYY.M.devN"` -> `"YYYY.M"`): update `CURRENT_SCHEMA_VERSION` and consolidate `SCHEMA_VERSIONS` in `src/supy/data_model/configuration/version.py`, collapse the dev handlers into a single `(<prev-release>, "YYYY.M")` entry and add the release-tag mapping in `src/supy/util/converter/yaml_upgrade.py` (`_HANDLERS` and `_PACKAGE_TO_SCHEMA`), update `src/supy/sample_data/sample_config.yml` and regenerate `python test/fixtures/sample_short/make_sample_short.py`, and vendor `test/fixtures/release_configs/<VERSION>.yml`. Stop and fix if any are missing -- this was the gap closed in gh#1304.
 4. **Benchmark gate (PREREQUISITE)** - Build supy from the release candidate (the selected dev tag / release branch via the `build-suews` artefact or `make dev` -- NOT PyPI, which has nothing yet) and run the multi-version benchmark: require a reproducible fingerprint and **no energy-balance regression vs the previous release**. This **gates the release** -- do NOT proceed to deposit (PR merge, tag, PyPI, GitHub Release, Zenodo) on an unreviewed regression. See `## Benchmark gate`.
 5. **CHANGELOG analysis** - Fold `changes/` fragments first (`python scripts/suews/fold_changelog.py`; release notes are cut from `CHANGELOG.md`, so unfolded fragments drop out), then use log-changes or manual for commits without a fragment
-6. **Update docs and verify knowledge-pack freshness** - `CHANGELOG.md`, version history RST (`:pr:` syntax), toctree, and run `python scripts/lint/check_knowledge_pack_freshness.py --base <last-release-tag>` (`src/supy/meson.build` builds `manifest.json` + `chunks.jsonl.gz` into `@OUTDIR@` automatically on every wheel build; never commit `src/supy/knowledge/pack/current/`).
-6a. **Docs sanity check** - Export the JSON Schema to a scratch path (`suews schema export -o "${TMPDIR:-/tmp}/suews-schema.json"`; no copy is committed), confirm it carries the released label, and scan for stray `.dev` schema labels per `.claude/rules/docs/release-docs-sanity.md` (or dispatch the `docs-reviewer` agent in release mode, which runs the same scan plus a house-style pass). The banner-free `stable` build is produced post-tag by `release-docs-anchor.yml` (step 11a).
+6. **Update docs and verify knowledge-pack freshness** - `CHANGELOG.md`, `src/supy/_model_registry/registry.yaml`, `.github/releases/YYYY.M.D.md` (which automatically feeds `https://suews.io/releases/`), and run `python scripts/lint/check_knowledge_pack_freshness.py --base <last-release-tag>` (`src/supy/meson.build` builds `manifest.json` + `chunks.jsonl.gz` into `@OUTDIR@` automatically on every wheel build; never commit `src/supy/knowledge/pack/current/`).
+6a. **Docs sanity check** - Export the JSON Schema to a scratch path (`suews schema export -o "${TMPDIR:-/tmp}/suews-schema.json"`; no copy is committed), confirm it carries the released label, and scan for stray `.dev` schema labels per `.claude/rules/docs/release-docs-sanity.md` (or dispatch the `docs-reviewer` agent in release mode, which runs the same scan plus a house-style pass). The banner-free `stable` archive is built post-release by `release-docs-archive.yml` and published by `pages-deploy.yml` (step 11a).
 7. **GitHub Release notes** - Create `.github/releases/YYYY.M.D.md` (Markdown)
 8. **Issue tracking** - Update the release issue, create sub-issues for manual steps
 9. **Submit PR** - Create PR, wait for CI, merge to master
 10. **Tag release** - Tag the merge commit on master
 11. **Verify** - Monitor Actions, PyPI, GitHub Release, Zenodo
-11a. **Publish stable docs** - After the PyPI wheel lands and `docs-sync.yml` has refreshed the `rtd` branch, run the `release-docs-anchor.yml` workflow with `release_tag=YYYY.M.D` (`gh workflow run release-docs-anchor.yml -f release_tag=YYYY.M.D`). It builds a banner-free anchor and moves the tag onto it so RTD `stable` shows a clean version (replaces the manual tag-move in `dev-ref/RELEASE_MANUAL.md`). See `.claude/rules/docs/release-docs-sanity.md`.
+11a. **Publish stable docs** - Publishing the GitHub Release triggers `release-docs-archive.yml` automatically (or run `gh workflow run release-docs-archive.yml -f release_tag=YYYY.M.D`), which uploads `suews-docs-YYYY.M.D.tar.gz` to the release; then run `gh workflow run pages-deploy.yml --ref master` so `https://docs.suews.io/stable/` and `https://suews.io/releases/` reflect the new release. See `.claude/rules/docs/release-docs-sanity.md`.
 12. **Record benchmark result** - After publication, append the released version to the benchmark page + `benchmark/results/index.json` and version the Zenodo reproducibility stack (the gate already ran the numbers; this publishes them under the final version). See `## Benchmark gate`.
 13. **Update umep-reqs** - PR to update supy version in UMEP-dev/umep-reqs
 
@@ -46,7 +46,7 @@ When preparing a release:
 2. **Create sub-issues** for each manual post-merge step:
    - Submit PR and merge to master (closed by the PR itself)
    - Tag merge commit on master (manual)
-   - Verify PyPI, GitHub Release, Zenodo, and run `release-docs-anchor.yml` for stable docs (manual)
+   - Verify PyPI, GitHub Release, Zenodo, `release-docs-archive.yml`, and `pages-deploy.yml`
    - Record benchmark result in `benchmark/results/index.json` and `site/benchmark/` (manual)
    - Update `umep-reqs` with `supy==YYYY.M.D` (manual, separate repo; no `rc1` tag)
 3. **Link sub-issues** to the parent release issue using GitHub sub-issues
@@ -107,15 +107,15 @@ Selection criteria:
 [PASS/FAIL] Schema version bump covers every structural data_model change since last tag (see .claude/rules/python/schema-versioning.md)
 [PASS/FAIL] BENCHMARK GATE (prerequisite, before depositing): candidate build reproducible (byte-identical fingerprint) + per-release schema-valid config + maintainer review of the change vs previous release recorded, informed by `benchmark/check_regression.py --candidate <version>` (exit 1 = stop; exit 3 = within proposed tolerances, review still required; exit 0 only under an approved policy)
 [PASS/FAIL] Knowledge pack freshness verified (`python scripts/lint/check_knowledge_pack_freshness.py --base <last-release-tag>`; Meson builds the pack into the wheel automatically -- see gh#1406)
-[PASS/FAIL] Docs updated (CHANGELOG, version-history RST)
+[PASS/FAIL] Docs updated (CHANGELOG, registry.yaml, .github/releases/)
 [PASS/FAIL] Docs sanity check (.claude/rules/docs/release-docs-sanity.md): exported JSON Schema carries the released label; no stray .dev schema labels in user-facing docs (scan excludes legitimate dev-cycle narration)
 [PASS/FAIL] GitHub Release notes created (.github/releases/)
 [PASS/FAIL] Release issue updated, sub-issues created for manual steps
 [PASS/FAIL] PR submitted and CI passed
 [PASS/FAIL] PR merged to master
 [PASS/FAIL] Git tag created on merge commit
-[PASS/FAIL] GitHub Release published (triggers Zenodo DOI)
-[PASS/FAIL] Stable docs published: release-docs-anchor.yml run for the tag; RTD stable shows clean version (no Development Version banner)
+[PASS/FAIL] GitHub Release published (triggers Zenodo DOI and release-docs-archive.yml)
+[PASS/FAIL] Stable docs published: suews-docs-YYYY.M.D.tar.gz uploaded and pages-deploy.yml updated https://docs.suews.io/stable/ (no Development Version banner) and https://suews.io/releases/
 [PASS/FAIL] Benchmark result recorded: released version added to page + benchmark/results/index.json; Zenodo reproducibility stack versioned
 [PASS/FAIL] umep-reqs PR created (UMEP-dev/umep-reqs)
 Ready: YES/NO

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/utility-functions.rst",
+  "commit": "08f3be5abaa869a0fe4f2f028eac56160608e775",
+  "page_hash": "8bdebfba28e393023cdb4195b88942e2ba45dcb02219a6c880e3bc7be5702e93",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "UF-01",
+      "summary": "scripts/lint/check_code_text.py reports PR01 missing-parameter docstrings on 5 of 23 listed supy.util functions plus numpydoc format/dataclass items.",
+      "evidence": [
+        "scripts/lint/check_code_text.py --revision 08f3be5abaa869a0fe4f2f028eac56160608e775: PR01 mismatches on supy.util.cal_gs_obs (missing 'ra'), plot_comp/plot_day_clm/plot_rsl (missing 'fig', 'ax'), and cal_z0zd (missing 'ser_ws'); format deviation on calib_g; unsupported decorated dataclass on AttributionResult; numpydoc section warnings on attribute_*/diagnose_*.",
+        "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2549"
+      }
+    }
+  ],
+  "untested_scope": [],
+  "evidence": [
+    "All 23 .. autosummary:: symbols verified present in src/supy/util/__init__.py at 08f3be5abaa869a0fe4f2f028eac56160608e775.",
+    "scripts/lint/check_code_text.py --revision 08f3be5abaa869a0fe4f2f028eac56160608e775 (supy.util.*: 59 checks -- 36 ok, 20 mismatch, 2 format, 1 unsupported; full report: ok=90, mismatch=155, format=2, unsupported=55, needs-reading=36).",
+    "Stage 1 Static Audit Report 2026-12-03 (UMEP-dev/SUEWS#2188 Issue Artifact #3; https://github.com/UMEP-dev/SUEWS/issues/2188)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "https://github.com/UMEP-dev/SUEWS/pull/2545#issuecomment-7393804415"
+  }
+}

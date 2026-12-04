@@ -487,8 +487,6 @@ def test_spartacus_roof_albedo_sensitivity_increases_kup_and_reduces_qn(
     vl_base.building_frac.value[0] = cfg_base.sites[
         0
     ].properties.land_cover.bldgs.sfr.value
-    vl_base.veg_frac.value[2] = 0.0
-    vl_base.veg_scale.value[2] = 0.0
 
     cfg_pert = copy.deepcopy(cfg_base)
     building = cfg_pert.sites[0].properties.building_archetype
@@ -682,8 +680,6 @@ def coupled_scheme_outputs(sensitivity_env, ehc_rain_baseline, request):
         vl.building_frac.value[0] = cfg_base.sites[
             0
         ].properties.land_cover.bldgs.sfr.value
-        vl.veg_frac.value[2] = 0.0
-        vl.veg_scale.value[2] = 0.0
     else:
         cfg_base.model.physics.storage_heat = StorageHeatMethod.EHC
 
@@ -825,8 +821,6 @@ def test_ehc_spartacus_absent_building_facets_leave_grid_fluxes_invariant(
     np.testing.assert_equal(lc.bldgs.sfr.value, 0.0)
     vl = cfg_base.sites[0].properties.vertical_layers
     vl.building_frac.value = [0.0] * len(vl.building_frac.value)
-    vl.veg_frac.value[2] = 0.0
-    vl.veg_scale.value[2] = 0.0
 
     cfg_pert = copy.deepcopy(cfg_base)
     for roof in cfg_pert.sites[0].properties.vertical_layers.roofs:
@@ -914,8 +908,6 @@ def test_ehc_spartacus_zero_facet_soil_capacity_keeps_soil_outputs_finite(
     assert bldg_sfr > 0.0
     vl = cfg.sites[0].properties.vertical_layers
     vl.building_frac.value[0] = bldg_sfr
-    vl.veg_frac.value[2] = 0.0
-    vl.veg_scale.value[2] = 0.0
     for roof in vl.roofs:
         roof.soil_store_capacity = 0.0
     for wall in vl.walls:
@@ -946,8 +938,6 @@ def test_ehc_spartacus_active_building_facets_respond_to_perturbation(
     assert bldg_sfr > 0.0
     vl = cfg_base.sites[0].properties.vertical_layers
     vl.building_frac.value[0] = bldg_sfr
-    vl.veg_frac.value[2] = 0.0
-    vl.veg_scale.value[2] = 0.0
 
     cfg_pert = copy.deepcopy(cfg_base)
     for roof in cfg_pert.sites[0].properties.vertical_layers.roofs:

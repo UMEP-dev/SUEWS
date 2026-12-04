@@ -491,6 +491,16 @@ sites:
             yaml.safe_load(renamed)["model"]["physics"]["net_radiation"]["value"], 1
         )
 
+    def test_quoted_current_key_blocks_the_rename_in_either_order(self):
+        """A quoted current key counts as present, before or after the legacy key."""
+        current = '    "net_radiation":\n      value: 3\n'
+        legacy = "    netradiationmethod:\n      value: 1\n"
+        for body in (current + legacy, legacy + current, current.replace('"', "'") + legacy):
+            content = "model:\n  physics:\n" + body
+            updated_content, replacements = handle_renamed_parameters(content)
+            self.assertEqual(replacements, [], body)
+            self.assertEqual(updated_content, content)
+
     def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
         """Legacy control keys should migrate before Phase A structure checks."""
         legacy_data = deepcopy(self.standard_data)

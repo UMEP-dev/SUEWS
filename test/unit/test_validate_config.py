@@ -2783,7 +2783,10 @@ _DuplicateKeyLoader.add_constructor(
 )
 
 
-def test_rejected_run_keeps_both_spellings_in_updated_yaml(tmp_path: Path) -> None:
+@pytest.mark.parametrize("quote", ["", '"'], ids=["plain", "quoted"])
+def test_rejected_run_keeps_both_spellings_in_updated_yaml(
+    tmp_path: Path, quote: str
+) -> None:
     """Old and new spelling with a missing forcing file: no duplicate key is written.
 
     The forcing error rejects the run before the later checks replace the
@@ -2792,14 +2795,18 @@ def test_rejected_run_keeps_both_spellings_in_updated_yaml(tmp_path: Path) -> No
     """
     from supy.cmd.validate_config import cli as validate_cli
 
-    data = _sample_dict_template()
+    data = _load_sample_dict()
     physics = data["model"]["physics"]
     current = physics["net_radiation"]
     legacy = {"value": 1}
     physics["netradiationmethod"] = legacy
     data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
     cfg = tmp_path / "both.yml"
-    cfg.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    text = yaml.safe_dump(data, sort_keys=False)
+    if quote:
+        assert text.count("    net_radiation:\n") == 1
+        text = text.replace("    net_radiation:\n", f"    {quote}net_radiation{quote}:\n")
+    cfg.write_text(text, encoding="utf-8")
 
     result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
 

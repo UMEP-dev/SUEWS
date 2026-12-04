@@ -538,6 +538,12 @@ def _yaml_line_key(line: str):
         rest = stripped[2:].lstrip(" ")
         column += len(stripped) - len(rest)
         stripped = rest
+    if stripped[:1] in ("'", '"'):
+        # Quoted key: compare the name inside the quotes.
+        end = stripped.find(stripped[0], 1)
+        if end > 0 and stripped[end + 1 :].lstrip().startswith(":"):
+            return column, stripped[1:end], dash_column
+        return column, None, dash_column
     key, sep, _ = stripped.partition(":")
     return column, (key.strip() if sep else None), dash_column
 

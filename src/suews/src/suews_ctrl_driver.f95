@@ -5353,6 +5353,8 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     !   nz          - number of depth nodes [-]
     !   T_bottom    - fixed temperature of deep ground [degC]
     !   dt          - timestep [s]
+    !   errorState  - optional per-grid warning log (INOUT); receives the
+    !                 stability warning below
     !
     ! Result:
     !   Temp_out(nz) - soil temperature profile for next timestep [degC]

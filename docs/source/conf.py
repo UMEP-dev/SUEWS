@@ -427,6 +427,28 @@ html_theme_options = dict(
     # twitter_url="https://twitter.com/xarray_devs",
 )
 
+# Optional multi-version switcher and staged base URL (used by GitHub Pages
+# builds; left unset on Read the Docs so RTD behaviour remains unchanged).
+docs_base_url = os.environ.get("SUEWS_DOCS_BASE_URL", "").strip().rstrip("/")
+switcher_json_url = os.environ.get("SUEWS_DOCS_SWITCHER_URL", "").strip() or (
+    f"{docs_base_url}/switcher.json" if docs_base_url else ""
+)
+if switcher_json_url:
+    version_match = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip() or (
+        "latest" if is_dev_version else git_version_string
+    )
+    html_theme_options["switcher"] = {
+        "json_url": switcher_json_url,
+        "version_match": version_match,
+    }
+    html_theme_options["check_switcher"] = False
+    html_theme_options["show_version_warning_banner"] = True
+    html_theme_options["primary_sidebar_end"] = ["version-switcher"]
+
+stable_docs_url = (
+    f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
+)
+
 # Add announcement banner if this is a development version
 if is_dev_version:
     print(f"DEBUG: Adding announcement banner for dev version: {git_version_string}")
@@ -435,7 +457,7 @@ if is_dev_version:
         <strong>⚠️ Development Version:</strong> This documentation was built from a development version
         ({git_version_string}, commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}" style="color: #31708f;">{git_commit_short}</a>).
         Features described here may be unstable or subject to change. For stable documentation, please visit the
-        <a href="https://docs.suews.io/stable/" style="color: #31708f;">latest release</a>.
+        <a href="{stable_docs_url}" style="color: #31708f;">latest release</a>.
     </div>
     """
 else:

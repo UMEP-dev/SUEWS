@@ -14,8 +14,10 @@ import ast
 from collections import Counter
 from dataclasses import dataclass, replace
 import json
+import os
 from pathlib import Path
 import re
+import stat
 from typing import NamedTuple
 
 import yaml
@@ -112,8 +114,41 @@ UniqueLoader.add_constructor(
 )
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True when ``path`` is a symlink or a Windows directory junction."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _safe_repo_file(root: Path, name: str) -> Path:
+    """Resolve ``root / name`` while rejecting traversal and symlink/junction components."""
+    if not name or "\\" in name or name.startswith("/"):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    parts = Path(name).parts
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    resolved_root = root.resolve()
+    current = resolved_root
+    for idx, part in enumerate(parts):
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise
+            raise ValueError(f"cannot inspect {name!r}: {exc}") from exc
+        if stat.S_ISLNK(st.st_mode) or _is_link_or_junction(current):
+            rel_bad = "/".join(parts[: idx + 1])
+            raise ValueError(
+                f"symlink or junction component not permitted: {rel_bad!r}"
+            )
+    resolved_target = current.resolve(strict=True)
+    if not resolved_target.is_relative_to(resolved_root):
+        raise ValueError(f"path escapes repository root: {name!r}")
+    return current
+
+
 def _load(root, name):
-    source = (root / name).read_text(encoding="utf-8")
+    source = _safe_repo_file(root, name).read_text(encoding="utf-8")
     if name.endswith(".json"):
         payload = json.loads(source, object_pairs_hook=_unique_pairs)
     else:
@@ -149,7 +184,7 @@ def _record(ledger, identifier, source, **attributes):
 
 def _python_values(root, name, names):
     """Read named module constants using literals, names and set union only."""
-    tree = ast.parse((root / name).read_text(encoding="utf-8"), filename=name)
+    tree = ast.parse(_safe_repo_file(root, name).read_text(encoding="utf-8"), filename=name)
     definitions = {}
     repeated = set()
     initial_targets = set()

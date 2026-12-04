@@ -94,7 +94,7 @@ def test_optional_extras_workflow_is_hardened_and_wired() -> None:
 
 @pytest.mark.smoke
 @pytest.mark.core
-def test_optional_suite_targets_exist_in_repository() -> None:
+def test_optional_suite_targets_exist_in_repository(capsys) -> None:
     """Every configured optional-extras test target points to an existing test file."""
     runner = _load_runner_module()
     assert set(runner.SUITE_BY_NAME) == {
@@ -109,6 +109,14 @@ def test_optional_suite_targets_exist_in_repository() -> None:
         for target in suite.targets:
             file_part = target.split("::", maxsplit=1)[0]
             assert (REPO_ROOT / file_part).is_file(), f"Missing target file: {target}"
+
+    rc = runner.main(["--list"])
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "test/unit/test_units.py::test_compound_units_agree_with_udunits" in (
+        captured.out
+    )
+    assert "test/physics/test_standalone_spartacus_errors.py" in captured.out
 
 
 @pytest.mark.core

@@ -265,3 +265,31 @@ def test_empty_test_inventory_is_reported_and_fails_strict_mode(tree):
     assert "No test files" in " ".join(report["errors"])
     assert checker.main(["--root", str(tree), "--report"]) == 0
     assert checker.main(["--root", str(tree), "--strict"]) == 1
+
+
+@pytest.mark.core
+def test_check_test_contracts_scans_all_wave3_directories(tmp_path: Path) -> None:
+    """check_test_contracts discovers and tallies contract tags across all Wave 3 dirs."""
+    (tmp_path / "test").mkdir()
+    (tmp_path / "test/contracts.yml").write_text(
+        "contracts:\n"
+        "  - id: C-TOOLING\n"
+        "    title: Tooling\n"
+        "    definition: Repo scripts.\n"
+        "    stages: [tooling]\n"
+        "    implementation: [scripts/]\n",
+        encoding="utf-8",
+    )
+    for subdir in ("tooling", "unit", "native", "physics", "e2e"):
+        path = tmp_path / "test" / subdir / f"test_{subdir}_sample.py"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            'import pytest\npytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]\n',
+            encoding="utf-8",
+        )
+
+    report = checker.check_tree(tmp_path)
+    assert report["errors"] == []
+    assert report["untagged"] == []
+    assert report["summary"]["files"] == 5
+    assert report["contract_file_counts"] == {"C-TOOLING": 5}

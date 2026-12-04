@@ -3200,3 +3200,42 @@ def test_lint_scripts_load_without_test_layout_paths(
         check=False,
     )
     assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+@pytest.mark.core
+def test_wave3_bijection_helpers_validate_axes_and_paths() -> None:
+    """Wave 3 bijection helpers validate primary axes, e2e routing, and path diagnostics."""
+    assert check_test_markers.expected_wave3_dir("unit") == "test/unit"
+    assert check_test_markers.expected_wave3_dir("native", is_e2e=True) == "test/e2e"
+    assert (
+        check_test_markers.check_wave3_directory_bijection(
+            "test/unit/test_schema.py", "unit"
+        )
+        is None
+    )
+    assert (
+        check_test_markers.check_wave3_directory_bijection(
+            "test/native/umep/test_plugin.py", "native"
+        )
+        is None
+    )
+    assert (
+        check_test_markers.check_wave3_directory_bijection(
+            "test/e2e/test_cli.py", "native", is_e2e=True
+        )
+        is None
+    )
+    mismatch = check_test_markers.check_wave3_directory_bijection(
+        "test/core/test_schema.py", "unit"
+    )
+    assert mismatch is not None
+    assert "test/unit/" in mismatch
+
+    e2e_mismatch = check_test_markers.check_wave3_directory_bijection(
+        "test/native/test_cli.py", "native", is_e2e=True
+    )
+    assert e2e_mismatch is not None
+    assert "test/e2e/" in e2e_mismatch
+
+    with pytest.raises(ValueError, match="unknown primary axis"):
+        check_test_markers.expected_wave3_dir("api")

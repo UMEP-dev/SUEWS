@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -642,6 +643,30 @@ def test_wrong_container_types_are_reported(tree, capsys, name, keys, value):
     assert checker.main(["--root", str(tree), "--strict"]) == 1
     # An invalid JSON extractor must not prevent the later Rust extractor.
     assert any(r["ledger"] == "J1" for r in checker.extract_records(tree)[0])
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        checker.SCHEMA,
+        checker.MUTATIONS,
+        checker.LEGACY_TABLE_ROUNDTRIP,
+    ],
+)
+def test_symlinked_ledger_files_are_rejected(tree, capsys, tmp_path, name):
+    outside = tmp_path / f"outside_{Path(name).name}"
+    outside.write_text((tree / name).read_text(encoding="utf-8"), encoding="utf-8")
+    target = tree / name
+    target.unlink()
+    try:
+        os.symlink(outside, target)
+    except OSError:
+        pytest.skip("OS does not permit creating symlinks in temp directory")
+
+    assert checker.main(["--root", str(tree), "--report"]) == 0
+    diagnostic = capsys.readouterr().out.split("## Errors", 1)[1]
+    assert "symlink or junction" in diagnostic
+    assert checker.main(["--root", str(tree), "--strict"]) == 1
 
 
 @pytest.mark.parametrize(

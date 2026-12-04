@@ -14,7 +14,7 @@
 ### Level Taxonomy (Test Contracts, Not Implementation Details)
 Before writing a test, ask whether it could fail while user-visible or physically meaningful behaviour is unchanged. Place each test at the level that owns the contract (see `.claude/rules/tests/patterns.md` "Test Placement: the Level Taxonomy"):
 - **Config / validator contracts**: Test via `SUEWSConfig.from_yaml` / `from_dict` or CLI entry points, not private `_validate_*` helpers on `SimpleNamespace` stubs.
-- **Model physics**: Test via `SUEWSSimulation` runs (`test/physics/`, `test/native/`) with physically justified tolerances, plus Rust bridge codec/CLI checks in `src/suews_bridge/`.
+- **Model physics & native guards**: Test physical output values and balances via `SUEWSSimulation` runs in `test/physics/` (`pytest.mark.physics`) with physically justified tolerances, and compiled-extension / bridge guards in `test/native/` (`pytest.mark.native`), plus Rust bridge codec/CLI checks in `src/suews_bridge/`.
 - **Adaptor layers** (CLI wrapping `supy`, MCP wrapping CLI): Assert delegation, argument wiring, and error mapping rather than re-testing core physics.
 - **Public pure helpers**: Unit-test directly.
 
@@ -96,7 +96,8 @@ Lane marker expressions live in `scripts/suews/ci_tiers.py --schema 2` (see `.cl
 | Tier | Physics selection | Other primary axes & `os_compat` | Runs on |
 |------|-------------------|----------------------------------|---------|
 | `smoke` | `physics and smoke and not (medium or slow)` | `<axis> and smoke and not (medium or slow) and not qgis` | Manual dispatch; Windows wheel physics in merge queue |
-| `core` / `cfg` | `physics and (smoke or core|cfg) and not slow` | `<axis> and (smoke or core|cfg) and not slow and not qgis` | Manual dispatch |
+| `core` | `physics and (smoke or core) and not slow` | `<axis> and (smoke or core) and not slow and not qgis` | Manual dispatch (`core`) |
+| `cfg` | `physics and (smoke or cfg) and not slow` | `<axis> and (smoke or cfg) and not slow and not qgis` | Manual dispatch (`cfg`) |
 | `physics-core` | `smoke` physics + `test/physics/test_sample_output_exact.py` (~50 s) | `<axis> and (core or not slow) and not qgis` | Default ready/draft wheel PRs outside the 4 full-physics triggers |
 | `standard` | `physics and (core or not slow)` | `<axis> and (core or not slow) and not qgis` | Manual dispatch (`standard`) |
 | `physics-full` | Full `-m physics` (including `slow`, 3 Linux shards) | `<axis> and (core or not slow) and not qgis` | PRs touching `fortran`/`rust`/`build`, PRs with `0-physics:change`/`0-numerics:change`, and merge queue |

@@ -15,10 +15,10 @@ Fortran physics routines in `src/suews/src/` are compiled into the native physic
 
 Instead, Fortran physics and state handling are verified at two active layers:
 
-1. **End-to-End and Subsystem Pytest Suites (`test/physics/`, `test/native/`)**:
+1. **Physics and Native Contract Pytest Suites (`test/physics/`, `test/native/`)**:
    - Construct or load configurations via `SUEWSSimulation` (`SUEWSSimulation.from_sample_data()`, `SUEWSSimulation(path_config)`, or session fixtures such as `completed_sample_sim` in `test/conftest.py`).
-   - Declare `pytestmark = pytest.mark.physics` at module level.
-   - Assert physical invariants (energy and water balance closure, state continuity across restarts, option sweeps, and `set_supy_error` -> `RuntimeError` guards) using justified tolerances (`np.testing.assert_allclose`, `pytest.approx`).
+   - Declare `pytestmark = pytest.mark.physics` at module level in `test/physics/` (model outputs, conservation balances, restarts, option sweeps), or `pytestmark = pytest.mark.native` in `test/native/` (compiled extension / bridge contracts and `set_supy_error` -> `RuntimeError` guards).
+   - Assert physical invariants using justified tolerances (`np.testing.assert_allclose`, `pytest.approx`).
    - Guard against unintentional drift via `test/physics/test_sample_output.py` (cross-platform tolerance check) and `test/physics/test_sample_output_exact.py` (byte-for-byte shard check on the reference CI lane; see `.claude/rules/physics-change-evidence.md`).
 2. **Rust Bridge and C-ABI Tests (`src/suews_bridge/`)**:
    - Rust unit/integration tests and codec round-trips verify `StateCodec` / `CompositeCodec` packing and unpacking between typed structs, flat `f64` buffers, and `src/suews_bridge/c_api/*.f95` `ISO_C_BINDING` wrappers.

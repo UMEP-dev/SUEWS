@@ -2018,14 +2018,16 @@ def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresh
 
 def test_build_normalised_node_map_preserves_exact_first_one_to_one_matching() -> None:
     """Literal exact matches reserve targets and ambiguous norm-key aliases do not bind."""
-    # Literal exact match reserves the target so a ./ alias cannot double-claim it.
-    literal_first = checker.build_normalised_node_map(
+    # Literal exact match reserves the target regardless of source order
+    # (both literal-first and alias-first prevent ./ alias from double-claiming).
+    for ordered_sources in (
         ["test/unit/test_x.py::test_a", "./test/unit/test_x.py::test_a"],
-        ["test/unit/test_x.py::test_a"],
-    )
-    assert literal_first == {
-        "test/unit/test_x.py::test_a": "test/unit/test_x.py::test_a"
-    }
+        ["./test/unit/test_x.py::test_a", "test/unit/test_x.py::test_a"],
+    ):
+        assert checker.build_normalised_node_map(
+            ordered_sources,
+            ["test/unit/test_x.py::test_a"],
+        ) == {"test/unit/test_x.py::test_a": "test/unit/test_x.py::test_a"}
 
     # Unambiguous single normalised alias binds cleanly when literal target is absent.
     unique_norm = checker.build_normalised_node_map(

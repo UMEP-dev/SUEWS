@@ -978,6 +978,22 @@ def test_schema2_green_run_passes_across_ready_tiers(
         (
             "physics-core",
             {
+                "physics_outcomes": {EXACT_REFERENCE_TEST: "skipped"},
+                "extra_allowed": [
+                    {
+                        "node_id": EXACT_REFERENCE_TEST,
+                        "lane": "physics",
+                        "outcome": "skipped",
+                        "reason": "illegal allowlist attempt",
+                    }
+                ],
+            },
+            {},
+            "may not be allowlisted",
+        ),
+        (
+            "physics-core",
+            {
                 "extra_allowed": [
                     {
                         "node_id": SCHEMA2_SMOKE_CORE,
@@ -1011,6 +1027,7 @@ def test_schema2_green_run_passes_across_ready_tiers(
         "skipped-abi3-smoke",
         "physics-core-exact-ref-skipped",
         "physics-core-exact-ref-missing",
+        "physics-core-exact-ref-allowlisted",
         "physics-core-stale-selected-allowlist",
         "physics-core-file-rejected-for-standard",
         "native-qgis-unlisted",

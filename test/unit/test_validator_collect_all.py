@@ -25,7 +25,7 @@ from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
     _has_full_config_completion_evidence,
 )
 
-pytestmark = [pytest.mark.unit, pytest.mark.cfg]
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
 INVALID_FIELD = "model.physics.net_radiation"
 

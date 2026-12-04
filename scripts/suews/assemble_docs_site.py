@@ -191,6 +191,99 @@ def _compute_redirect_target(source_rel: str, destination: str) -> str:
     return f"{prefix}{destination}"
 
 
+def _render_fallback_switcher_snippet(
+    *,
+    switcher_url: str,
+    current_version: str,
+    is_stable: bool,
+) -> str:
+    """Return a self-contained switcher pill snippet for legacy archived HTML."""
+    switcher_js = json.dumps(switcher_url)
+    version_js = json.dumps(current_version)
+    stable_js = "true" if is_stable else "false"
+    return (
+        "\n<!-- suews-docs-fallback-switcher -->\n"
+        "<style>"
+        ".suews-ver-pill{position:fixed;right:16px;bottom:16px;z-index:9990;"
+        "font-family:system-ui,-apple-system,sans-serif;font-size:13px;"
+        "background:#2D3142;color:#fff;border:1px solid rgba(255,255,255,.2);"
+        "border-radius:6px;padding:6px 10px;box-shadow:0 4px 14px rgba(0,0,0,.22);"
+        "display:flex;align-items:center;gap:8px;}"
+        ".suews-ver-pill label{margin:0;font-weight:600;color:#F7B538;}"
+        ".suews-ver-pill select{background:#1d202b;color:#fff;border:1px solid "
+        "rgba(255,255,255,.25);border-radius:4px;padding:2px 6px;font-size:13px;}"
+        "</style>\n"
+        "<script>(function(){"
+        f"var url={switcher_js},cur={version_js},isStable={stable_js};"
+        "fetch(url).then(function(r){return r.ok?r.json():[];}).then(function(items){"
+        "if(!Array.isArray(items)||!items.length)return;"
+        "var box=document.createElement('div');box.className='suews-ver-pill';"
+        "var lbl=document.createElement('label');lbl.textContent='SUEWS docs';"
+        "lbl.setAttribute('for','suews-ver-select');"
+        "var sel=document.createElement('select');sel.id='suews-ver-select';"
+        "items.forEach(function(it){var o=document.createElement('option');"
+        "o.value=it.url;o.textContent=it.name||it.version;"
+        "if(it.version===cur||(isStable&&it.version==='stable'))o.selected=true;"
+        "sel.appendChild(o);});"
+        "sel.addEventListener('change',function(){window.location.href=sel.value;});"
+        "box.appendChild(lbl);box.appendChild(sel);document.body.appendChild(box);"
+        "}).catch(function(){});"
+        "})();</script>\n"
+    )
+
+
+def inject_fallback_switcher(
+    path_version_dir: Path,
+    *,
+    switcher_url: str,
+    current_version: str,
+    is_stable: bool,
+) -> int:
+    """Inject a lightweight version switcher into legacy HTML lacking Sphinx's own.
+
+    Pages that already carry ``version-switcher__container`` (built with the
+    env-gated ``pydata-sphinx-theme`` switcher) or static redirect stubs are
+    left untouched.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of an archived documentation version.
+    switcher_url : str
+        Public URL of ``switcher.json``.
+    current_version : str
+        Version identifier represented by ``path_version_dir``.
+    is_stable : bool
+        Whether ``path_version_dir`` is the ``stable/`` alias.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    snippet = _render_fallback_switcher_snippet(
+        switcher_url=switcher_url,
+        current_version=current_version,
+        is_stable=is_stable,
+    )
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if (
+            "version-switcher__container" in text
+            or "suews-docs-fallback-switcher" in text
+            or 'http-equiv="refresh"' in text
+        ):
+            continue
+        if "</body>" not in text:
+            continue
+        html_path.write_text(
+            text.replace("</body>", snippet + "</body>", 1), encoding="utf-8"
+        )
+        updated += 1
+    return updated
+
+
 def write_redirect_stubs(path_version_dir: Path, path_redirects: Path) -> int:
     """Write static HTML redirect stubs inside one version directory.
 
@@ -296,6 +389,22 @@ def assemble_docs_site(
             "one suews-docs-<tag>.tar.gz archive or --fallback-stable-from-latest."
         )
 
+    switcher_url = f"{base_url.rstrip('/')}/switcher.json"
+    fallback_injected = 0
+    for tag in sorted_tags:
+        fallback_injected += inject_fallback_switcher(
+            path_out / tag,
+            switcher_url=switcher_url,
+            current_version=tag,
+            is_stable=False,
+        )
+    fallback_injected += inject_fallback_switcher(
+        path_out / "stable",
+        switcher_url=switcher_url,
+        current_version="stable",
+        is_stable=True,
+    )
+
     redirects_written = 0
     if path_redirects and path_redirects.is_file():
         redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
@@ -319,6 +428,7 @@ def assemble_docs_site(
         "stable_tag": chosen_stable,
         "versions": sorted_tags,
         "redirects_written": redirects_written,
+        "fallback_switcher_pages": fallback_injected,
     }
 
 

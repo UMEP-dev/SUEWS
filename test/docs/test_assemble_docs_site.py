@@ -144,3 +144,35 @@ def test_assemble_docs_site_requires_archive_unless_fallback_enabled(
     )
     assert summary["stable_tag"] is None
     assert (tmp_path / "out_ok" / "stable" / "index.html").is_file()
+
+
+def test_inject_fallback_switcher_skips_native_and_redirects(tmp_path: Path) -> None:
+    """Fallback switcher injects only into legacy HTML lacking native switcher."""
+    legacy = tmp_path / "legacy.html"
+    legacy.write_text("<html><body><h1>Old</h1></body></html>", encoding="utf-8")
+
+    native = tmp_path / "native.html"
+    native.write_text(
+        '<html><body><div class="version-switcher__container"></div></body></html>',
+        encoding="utf-8",
+    )
+
+    redirect = tmp_path / "redirect.html"
+    redirect.write_text(
+        '<html><head><meta http-equiv="refresh" content="0; url=x.html"></head><body></body></html>',
+        encoding="utf-8",
+    )
+
+    count = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs-test/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+    )
+    assert count == 1
+    assert "suews-docs-fallback-switcher" in legacy.read_text(encoding="utf-8")
+    assert "https://suews.io/docs-test/switcher.json" in legacy.read_text(
+        encoding="utf-8"
+    )
+    assert "suews-docs-fallback-switcher" not in native.read_text(encoding="utf-8")
+    assert "suews-docs-fallback-switcher" not in redirect.read_text(encoding="utf-8")

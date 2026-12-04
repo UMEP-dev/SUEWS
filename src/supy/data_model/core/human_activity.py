@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
+import numbers
 from typing import Any, Optional, Union
 import warnings
 
@@ -588,10 +589,12 @@ def daywat_flag_error(daywat: Any) -> str | None:
         value = getattr(daywat, day, None)
         if value is None:
             continue
+        # numbers.Real also covers NumPy scalars (np.int64, np.float32), which
+        # a post-load assignment can leave in place.
         if not (
-            isinstance(value, (int, float))
+            isinstance(value, numbers.Real)
             and math.isfinite(value)
-            and value in {0.0, 1.0}
+            and float(value) in {0.0, 1.0}
         ):
             bad.append(f"{day}={value!r}")
     if not bad:

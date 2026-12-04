@@ -12,6 +12,7 @@ import copy
 from importlib.resources import files
 from pathlib import Path
 
+import numpy as np
 from pydantic import ValidationError
 import pytest
 import yaml
@@ -140,3 +141,17 @@ def test_unchecked_construction_bypass_is_explicit(
     bad_cfg = _with_daywat(_sample_config_template, 0.5, 0)
     cfg = SUEWSConfig.from_dict(bad_cfg, use_conditional_validation=False)
     assert isinstance(cfg, SUEWSConfig)
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize(
+    "value", [np.int64(0), np.int64(1), np.float32(1.0), np.float64(0.0), 1, 0.0]
+)
+def test_post_load_valid_flag_still_exports(
+    _sample_config_template: dict, value: object
+) -> None:
+    """A valid flag assigned after loading, NumPy scalars included, still exports."""
+    cfg = SUEWSConfig(**copy.deepcopy(_sample_config_template))
+    cfg.sites[0].properties.irrigation.daywat.monday = value
+    df_state = cfg.to_df_state()
+    assert float(df_state.iloc[0][("daywat", "(1,)")]) == float(value)

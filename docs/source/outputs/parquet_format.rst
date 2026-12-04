@@ -6,7 +6,7 @@ Parquet Format Output
 =====================
 
 .. versionadded:: 2025.10.15
-   See :ref:`release notes <new_2025.10.15>` for details.
+   See the `2025.10.15 release notes <https://suews.io/releases/#2025.10.15>`_ for details.
 
 Parquet is a columnar storage format that keeps the full double (float64)
 precision of the output and is read quickly by data analysis tools, which

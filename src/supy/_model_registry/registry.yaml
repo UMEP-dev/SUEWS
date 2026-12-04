@@ -18,7 +18,7 @@ versions:
     install_method: "pip"
     reproducibility: "benchmarked"
     reference_source: "benchmark/results/2026.6.5"
-    version_history_anchor: "version-history/v2026.6.5"
+    version_history_anchor: "https://suews.io/releases/#2026.6.5"
   - tag: "2026.4.3"
     released: "2026-04-03"
     schema_version: "2026.4"
@@ -26,7 +26,7 @@ versions:
     install_method: "pip"
     reproducibility: "benchmarked"
     reference_source: "benchmark/results/2026.4.3"
-    version_history_anchor: "version-history/v2026.4.3"
+    version_history_anchor: "https://suews.io/releases/#2026.4.3"
   - tag: "2026.1.28"
     released: "2026-01-28"
     schema_version: "2026.1"
@@ -34,7 +34,7 @@ versions:
     install_method: "pip"
     reproducibility: "benchmarked"
     reference_source: "benchmark/results/2026.1.28"
-    version_history_anchor: "version-history/v2026.1.28"
+    version_history_anchor: "https://suews.io/releases/#2026.1.28"
   - tag: "2025.11.20"
     released: "2025-11-20"
     schema_version: "2025.12"
@@ -42,7 +42,7 @@ versions:
     install_method: "pip"
     reproducibility: "benchmarked"
     reference_source: "benchmark/results/2025.11.20"
-    version_history_anchor: "version-history/v2025.11.20"
+    version_history_anchor: "https://suews.io/releases/#2025.11.20"
   - tag: "2025.10.15"
     released: "2025-10-15"
     schema_version: "2025.12"
@@ -50,7 +50,7 @@ versions:
     install_method: "pip"
     reproducibility: "benchmarked"
     reference_source: "benchmark/results/2025.10.15"
-    version_history_anchor: "version-history/v2025.10.15"
+    version_history_anchor: "https://suews.io/releases/#2025.10.15"
   - tag: "2025.7.6"
     released: "2025-07-06"
     schema_version: null
@@ -76,7 +76,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2020a"
-    version_history_anchor: "version-history/v2020a"
+    version_history_anchor: "https://suews.io/releases/#2020a"
   - tag: "2019a"
     released: "2019"
     schema_version: null
@@ -84,7 +84,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2019a"
-    version_history_anchor: "version-history/v2019a"
+    version_history_anchor: "https://suews.io/releases/#2019a"
   - tag: "2018c"
     released: "2018"
     schema_version: null
@@ -92,7 +92,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2018c"
-    version_history_anchor: "version-history/v2018c"
+    version_history_anchor: "https://suews.io/releases/#2018c"
   - tag: "2018b"
     released: "2018"
     schema_version: null
@@ -100,7 +100,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2018b"
-    version_history_anchor: "version-history/v2018b"
+    version_history_anchor: "https://suews.io/releases/#2018b"
   - tag: "2018a"
     released: "2018"
     schema_version: null
@@ -108,7 +108,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2018a"
-    version_history_anchor: "version-history/v2018a"
+    version_history_anchor: "https://suews.io/releases/#2018a"
   - tag: "2016a"
     released: "2016"
     schema_version: null
@@ -116,7 +116,7 @@ versions:
     install_method: "compile"
     reproducibility: "legacy-external-ref"
     reference_source: "external:Urban-Meteorology-Reading/SUEWS-Benchmark@cases/London_KCL/v2016a"
-    version_history_anchor: "version-history/v2016a"
+    version_history_anchor: "https://suews.io/releases/#2016a"
 
   # ---- legacy regime: documented only, no reference outputs ----
   - tag: "2017b"
@@ -126,7 +126,7 @@ versions:
     install_method: "compile"
     reproducibility: "documented-only"
     reference_source: null
-    version_history_anchor: "version-history/v2017b"
+    version_history_anchor: "https://suews.io/releases/#2017b"
   - tag: "2017a"
     released: "2017"
     schema_version: null
@@ -134,4 +134,4 @@ versions:
     install_method: "compile"
     reproducibility: "documented-only"
     reference_source: null
-    version_history_anchor: "version-history/v2017a"
+    version_history_anchor: "https://suews.io/releases/#2017a"

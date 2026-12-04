@@ -313,8 +313,3 @@ Legacy Initial Conditions Output
    a legacy/developer compatibility file.
 
 See :doc:`variables/index` for the complete list of output variables.
-
-.. note::
-
-   For detailed column-by-column mappings showing legacy column numbers and
-   WriteOutOption mappings, see the :doc:`legacy text column reference <legacy_text_columns>`.

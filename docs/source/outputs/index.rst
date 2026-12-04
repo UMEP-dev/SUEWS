@@ -46,13 +46,6 @@ artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/out
    variables/index
    ehc
 
-.. toctree::
-   :maxdepth: 1
-   :caption: Legacy Documentation
-
-   legacy_diagnostics
-   legacy_text_columns
-
 
 Requested output units
 ----------------------

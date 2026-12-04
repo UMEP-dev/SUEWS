@@ -267,6 +267,58 @@ Storage heat flux, :math:`\Delta Q_S`
 
 #. Alternatively, 'observed' storage heat flux can be supplied with the meteorological forcing data.
 
+.. _ohm_smooth_transitions:
+
+OHM Smooth Coefficient Transitions
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+For each surface, OHM :cite:`G91` uses four coefficient sets (summer-wet ``SW``,
+summer-dry ``SD``, winter-wet ``WW``, and winter-dry ``WD``), each carrying
+``a1``, ``a2``, and ``a3``. Rather than switching abruptly at thresholds, SUEWS
+computes a summer weight ``w_s`` and a wet weight ``w_w`` and blends the four
+sets continuously:
+
+.. math::
+
+   c = w_s w_w c_{SW} + w_s (1 - w_w) c_{SD}
+       + (1 - w_s) w_w c_{WW} + (1 - w_s)(1 - w_w) c_{WD}
+
+where ``c`` represents ``a1``, ``a2``, or ``a3``. The weights are clamped to
+the interval from 0 to 1, so the configured coefficient sets are recovered
+exactly outside the narrow transition zones.
+
+- **Summer/winter transition:** ``w_s`` uses the 5-day running mean air
+  temperature. The configured summer/winter threshold (``ohm_thresh_sw`` /
+  legacy ``OHMThresh_SW``) is the centre of a 0.5 degC-wide transition: full
+  winter weight at and below ``threshold - 0.25 degC``, full summer weight at
+  and above ``threshold + 0.25 degC``.
+- **Surface-wetness transition:** the calculated surface water store gives zero
+  wet weight at 0 mm, increases linearly between 0 and 0.1 mm, and gives full
+  wet weight at and above 0.1 mm for all non-snow surfaces (the only wet/dry
+  route for paved and building surfaces, which have no soil store).
+- **Soil-moisture transition:** for evergreen trees, deciduous trees, grass,
+  and bare soil with positive soil-store capacity, the soil-moisture ratio also
+  contributes a wet weight centred on the wet/dry threshold (``ohm_thresh_wd``
+  / legacy ``OHMThresh_WD``) over a 0.04-wide transition (full dry weight at
+  and below ``threshold - 0.02``, full wet weight at and above
+  ``threshold + 0.02``).
+- **Combined wetness:** SUEWS uses the larger of the surface-wetness and
+  soil-moisture wet weights, so a wet surface retains wet coefficients even
+  when the underlying soil is dry.
+- **Snow exception:** snow storage heat uses the winter-wet coefficient set
+  directly without blending.
+
+.. figure:: /assets/img/ohm_coefficient_transitions.png
+   :alt: OHM coefficient transitions: previous abrupt switch compared with the clamped linear blend
+
+   Blending of the OHM coefficient sets. Panels (a) to (c) show the summer
+   weight ``w_s`` and wet weight ``w_w`` as functions of 5-day mean air
+   temperature, surface water store, and soil-moisture ratio. The configured
+   thresholds sit at the centres of the shaded transition zones, and clamping
+   recovers the unblended coefficients outside them. Panel (d) shows ``a1`` on
+   a dry surface varying continuously across the seasonal threshold. Generated
+   by ``docs/plot_ohm_transitions.py``.
+
 Turbulent heat fluxes, Q\ :sub:`H` and Q\ :sub:`E`
 --------------------------------------------------
 

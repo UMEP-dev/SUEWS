@@ -121,6 +121,16 @@ def _active(frame, mode, *, ohm_control=None):
         series = frame["SUEWS", "QS"]
     elif mode == "stebbs":
         series = frame["STEBBS", "Tair_ind"]
+    elif mode == "stebbs_spartacus":
+        # STEBBS receives its wall shortwave from SPARTACUS only when coupled.
+        assert (frame["STEBBS", "Kwall_in"] > 0).any(), (
+            "STEBBS sees no SPARTACUS wall flux"
+        )
+        spartacus = frame["SPARTACUS", "KNet_Grnd"]
+        assert np.isfinite(spartacus).all() and spartacus.nunique() > 1, (
+            "Inactive SPARTACUS in coupled STEBBS mode"
+        )
+        series = frame["STEBBS", "Tair_ind"]
     else:
         series = frame["SPARTACUS", "KNet_Grnd"]
     assert np.isfinite(series).all(), f"Non-finite {mode} activity witness"
@@ -190,7 +200,7 @@ def _configuration(sample_config_loaded, sample_data_loaded, mode):
         layers = cfg.sites[0].properties.vertical_layers
         layers.veg_scale.value[2] = 0.0
         layers.veg_frac.value[2] = 0.0
-    elif mode == "stebbs":
+    elif mode in {"stebbs", "stebbs_spartacus"}:
         path = (
             Path(__file__).parents[1]
             / "fixtures/data_test/stebbs_test/sample_config.yml"
@@ -204,6 +214,17 @@ def _configuration(sample_config_loaded, sample_data_loaded, mode):
         cfg.sites[0].properties.building_archetype = template.sites[
             0
         ].properties.building_archetype.model_copy(deep=True)
+        if mode == "stebbs_spartacus":
+            # STEBBS as the facet model under SPARTACUS: SPARTACUS takes its
+            # roof and facade optics and temperatures from the STEBBS building
+            # state, which the hand-over must carry (gh#1101, gh#1102).
+            physics.net_radiation = 1003
+            physics.storage_heat = 7
+            props = cfg.sites[0].properties
+            layers = props.vertical_layers
+            layers.building_frac.value[0] = props.land_cover.bldgs.sfr.value
+            layers.veg_scale.value[2] = 0.0
+            layers.veg_frac.value[2] = 0.0
     elif mode in _STORAGE_HEAT_MODES:
         physics.storage_heat = _STORAGE_HEAT_MODES[mode]
     elif mode == "ehc_explicit":
@@ -224,6 +245,7 @@ def _configuration(sample_config_loaded, sample_data_loaded, mode):
         "snow",
         "spartacus",
         "stebbs",
+        "stebbs_spartacus",
         "ehc",
         "ehc_explicit",
         "dyohm",

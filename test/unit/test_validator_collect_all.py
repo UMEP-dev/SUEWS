@@ -4,8 +4,8 @@ By default every check runs, so one report lists everything a user has to
 correct. A Phase B rule that reads a field whose own value is invalid (an
 unknown scheme name, for example) cannot judge anything that depends on
 it: it is recorded as skipped, naming the field, instead of being reported
-as a validator fault. The field itself is reported by the model check,
-which blocks. ``continue_on_error=False`` keeps the stop-at-first-failure
+as a validator fault. The field itself is reported once as a blocking
+error by the scientific check, and again by the model check when it runs. ``continue_on_error=False`` keeps the stop-at-first-failure
 behaviour.
 """
 
@@ -57,7 +57,7 @@ def _records(report) -> list[dict[str, Any]]:
 
 
 def test_rule_reading_an_invalid_scheme_is_skipped_not_failed() -> None:
-    """An unknown scheme name skips the rules that read it and is reported once by the model check."""
+    """An unknown scheme name skips the rules that read it and is itself reported as an error."""
     # ACT
     report = validate_config(_config(bad_scheme=True))
 
@@ -110,6 +110,24 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
         for phase in report.phases
         for issue in phase.issues
     )
+
+
+@pytest.mark.parametrize("pipeline", ["B", "AB"])
+def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> None:
+    """Without the model check, the invalid field still blocks, once."""
+    report = validate_config(_config(bad_scheme=True), pipeline=pipeline)
+
+    assert "C" not in [p.phase for p in report.phases]
+    field_errors = [
+        issue
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    ]
+    assert len(field_errors) == 1
+    assert field_errors[0].severity == "ERROR"
+    assert field_errors[0].yaml_path == INVALID_FIELD
+    assert report.verdict == "cannot_run"
 
 
 def test_stop_on_error_keeps_first_failure_behaviour() -> None:
@@ -194,6 +212,23 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
     assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
     assert any(issue["yaml_path"] == INVALID_FIELD for issue in envelope["errors"])
     assert not any(code.startswith("VALIDATOR.RULE_FAILED") for code in codes)
+
+
+@pytest.mark.parametrize("pipeline", ["B", "AB"])
+def test_command_scientific_check_alone_fails_on_an_invalid_field(
+    tmp_path, pipeline: str
+) -> None:
+    """``suews validate -p B`` exits 1 on an unknown scheme name."""
+    result, envelope = _run_command(
+        tmp_path, _config(bad_scheme=True), "--pipeline", pipeline
+    )
+
+    assert result.exit_code == 1, result.output
+    assert any(
+        issue["code"] == "VALIDATOR.INVALID_FIELD_VALUE"
+        and issue["yaml_path"] == INVALID_FIELD
+        for issue in envelope["errors"]
+    )
 
 
 def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) -> None:

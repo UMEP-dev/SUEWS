@@ -78,8 +78,8 @@ Basic Usage
     # Read-only validation including the forcing-file checks
     suews validate --dry-run --forcing on config.yml
 
-    # Stop at the first check that reports a blocking error
-    # (by default every check runs, so one report lists every issue)
+    # Stop once a stage (structural, scientific or model check) reports a
+    # blocking error (by default every stage runs, so one report lists every issue)
     suews validate --stop-on-error config.yml
 
 A dry run takes exactly one file and skips forcing checks unless

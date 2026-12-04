@@ -1737,7 +1737,7 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 _run_ready_checked=False,
             )
-        if pipeline_norm == "ABC" and not continue_on_error:
+        if pipeline_norm == "ABC":
             # The unified run: checked in memory, published once.
             report, document = self._validate_in_memory(
                 path_str,
@@ -1745,7 +1745,7 @@ class ValidationEngine:
                 mode_norm=mode_norm,
                 forcing_norm=forcing_norm,
                 fixes_norm=fixes_norm,
-                continue_on_error=False,
+                continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 want_document=True,
             )
@@ -1811,7 +1811,7 @@ class ValidationEngine:
         mode: str = "public",
         forcing: str = "off",
         science_fixes: str = "suggest",
-        continue_on_error: bool = False,
+        continue_on_error: bool = True,
         write_outputs: bool = False,
         checkpoint: Any = None,
         _internal: bool = False,
@@ -2072,6 +2072,7 @@ def validate_for_publication(
     mode: str = "public",
     forcing: str = "on",
     science_fixes: str = "suggest",
+    continue_on_error: bool = True,
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
@@ -2087,7 +2088,7 @@ def validate_for_publication(
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
         fixes_norm=_normalise_science_fixes_arg(science_fixes),
-        continue_on_error=False,
+        continue_on_error=continue_on_error,
         want_document=True,
     )
 
@@ -2099,7 +2100,7 @@ def validate_config(
     mode: str = "public",
     forcing: str = "off",
     science_fixes: str = "suggest",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
     write_outputs: bool = False,
     checkpoint: Any = None,
     _internal: bool = False,
@@ -2133,9 +2134,14 @@ def validate_config(
     science_fixes : str, default "suggest"
         Phase B scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
-    continue_on_error : bool, default False
-        When ``True``, continue running downstream read-only phases after an
-        earlier phase reports blocking errors.
+    continue_on_error : bool, default True
+        Collect every issue: later checks still run after an earlier one
+        reports a blocking error, so one run lists everything to correct.
+        A check that depends on a field found invalid is recorded as skipped
+        (``blocked_by`` on its rule evaluation) rather than failing. Pass
+        ``False`` to stop once a stage (structural, scientific or model
+        check) has reported a blocking error; the rest of that stage still
+        runs.
     write_outputs : bool, default False
         When ``True``, run the staged disk publisher (requires a file path).
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional

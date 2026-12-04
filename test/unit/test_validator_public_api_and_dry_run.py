@@ -595,7 +595,10 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
 
     stop_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(bad_ab_path)],
+        [
+            "-p", "ABC", "--dry-run", "--forcing", "off", "--stop-on-error",
+            "--format", "json", str(bad_ab_path),
+        ],
     )
     cont_res = CliRunner().invoke(
         validate_cli,
@@ -1279,6 +1282,7 @@ def test_validate_config_rejects_null_non_optional_model_fields_and_malformed_ne
     assert cfg_bad_evetr.sites[0].initial_states.evetr == 7
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_dry_run_matches_conditional_inactive_irrigation_contract(
     tmp_path: Path,
 ) -> None:

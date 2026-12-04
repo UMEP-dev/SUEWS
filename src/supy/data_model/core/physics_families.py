@@ -30,6 +30,7 @@ from numbers import Integral, Real
 import re
 from typing import Any
 
+from .field_errors import InvalidFieldValue
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
@@ -374,8 +375,9 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
         )
     elif field_name in {"net_radiation", "emissions"}:
         hint = " Orthogonal decomposed mappings are also accepted for this field."
-    raise ValueError(
-        f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}"
+    raise InvalidFieldValue(
+        f"model.physics.{field_name}",
+        f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
     )
 
 

@@ -740,7 +740,7 @@ def _append_dry_run_engine_errors(
     errors: List,
     target_is_current: bool,
     science_fixes: str = "suggest",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
     warnings: Optional[List] = None,
 ) -> str:
     """Augment dry-run errors with unified public-mode and in-memory A/B/C checks.
@@ -1135,10 +1135,14 @@ def _append_dry_run_engine_errors(
     help="Handle Phase B scientific transformations",
 )
 @click.option(
-    "--continue-on-error",
-    is_flag=True,
-    default=False,
-    help="Continue running downstream read-only phases after an earlier phase reports errors",
+    "--continue-on-error/--stop-on-error",
+    default=True,
+    show_default=True,
+    help=(
+        "Collect every issue in one run (default), or stop once a stage "
+        "(structural, scientific or model check) has reported a blocking "
+        "error; the rest of that stage still runs"
+    ),
 )
 @click.pass_context
 def cli(
@@ -1739,7 +1743,7 @@ def _execute_pipeline(
     forcing="on",
     science_fixes="suggest",
     out_format: str = "table",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
 ):
     """Run YAML validation pipeline to validate and generate reports/YAML.
 
@@ -1807,7 +1811,6 @@ def _execute_pipeline(
     ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
-    has_blocking_policy_issues = False
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1830,7 +1833,6 @@ def _execute_pipeline(
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
             ]
-            has_blocking_policy_issues = True
         else:
             if out_format == "json":
                 return _emit_pipeline_startup_error(
@@ -1905,11 +1907,7 @@ def _execute_pipeline(
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
         with silent_supy_logger(), redirect_stdout(io.StringIO()):
-            if (
-                pipeline == "ABC"
-                and not continue_on_error
-                and not has_blocking_policy_issues
-            ):
+            if pipeline == "ABC":
                 # One in-memory run; the outputs are written once, at the
                 # end. Policy findings come from the engine's own check.
                 report, document = validate_for_publication(
@@ -1917,6 +1915,7 @@ def _execute_pipeline(
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
+                    continue_on_error=continue_on_error,
                 )
                 result = publish_validation_outputs(
                     user_yaml_file,

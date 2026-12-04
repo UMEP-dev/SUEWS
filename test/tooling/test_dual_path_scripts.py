@@ -525,8 +525,7 @@ def test_check_test_markers_wave3_bijection_helper_is_opt_in_and_accurate() -> N
 def test_parse_makefile_test_default_paths_switches_by_tree_layout(
     tmp_path: Path,
 ) -> None:
-    """parse_makefile_test_default_paths selects Wave 3 or legacy defaults by test/ layout."""
-    live_makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    """parse_makefile_test_default_paths reads live Wave 3 defaults and synthetic dual-path switching."""
     expected_legacy = [
         "test/test_api_surface.py",
         "test/core",
@@ -541,15 +540,22 @@ def test_parse_makefile_test_default_paths_switches_by_tree_layout(
         "test/physics",
         "test/e2e",
     ]
+    assert check_test_markers.parse_makefile_test_default_paths(
+        REPO_ROOT / "Makefile"
+    ) == expected_wave3
 
+    dual_makefile = (
+        f"TEST_DEFAULT_PATHS := {' '.join(expected_legacy)}\n"
+        f"TEST_WAVE3_DEFAULT_PATHS := {' '.join(expected_wave3)}\n"
+    )
     legacy_repo = tmp_path / "legacy"
     (legacy_repo / "test" / "core").mkdir(parents=True)
-    (legacy_repo / "Makefile").write_text(live_makefile, encoding="utf-8")
+    (legacy_repo / "Makefile").write_text(dual_makefile, encoding="utf-8")
 
     w3_repo = tmp_path / "wave3"
     for entry in expected_wave3:
         (w3_repo / entry).mkdir(parents=True, exist_ok=True)
-    (w3_repo / "Makefile").write_text(live_makefile, encoding="utf-8")
+    (w3_repo / "Makefile").write_text(dual_makefile, encoding="utf-8")
 
     assert (
         check_test_markers.parse_makefile_test_default_paths(legacy_repo / "Makefile")
@@ -587,7 +593,7 @@ def test_parse_makefile_test_default_paths_switches_by_tree_layout(
     standalone_dir = tmp_path / "standalone"
     standalone_dir.mkdir()
     standalone_mk = standalone_dir / "Makefile"
-    standalone_mk.write_text(live_makefile, encoding="utf-8")
+    standalone_mk.write_text(dual_makefile, encoding="utf-8")
     assert (
         check_test_markers.parse_makefile_test_default_paths(standalone_mk)
         == expected_legacy
@@ -1209,50 +1215,21 @@ def test_check_physics_tier_delta_resolves_globally_and_rejects_duplicates(
 
 @pytest.mark.core
 def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
-    """check_core_guard resolves Wave 3 exact reference witness and cross-layout allowlists."""
+    """check_core_guard matches Wave 3 allowlists and protects the Wave 3 exact reference."""
     w3_exact = (
         "test/physics/test_sample_output_exact.py::"
         "test_sample_run_reproduces_reference_exactly"
     )
-    w3_skip_node = (
-        "test/e2e/test_standalone_spartacus_errors.py::"
-        "test_standalone_reports_first_fatal[serial_config]"
+    # 1. Collection-skip allowlist entries match directly without cross-layout guessing.
+    skip_report = check_core_guard.Report()
+    check_core_guard.check_collection_skips(
+        {"test/tooling/test_code_text_checks.py": "numpydoc missing"},
+        [{"node_id": "test/tooling/test_code_text_checks.py", "reason": "dev extra"}],
+        skip_report,
     )
-    inventory = {
-        w3_exact: {"physics", "core", "slow"},
-        "test/physics/test_smoke_a.py::test_fast": {"physics", "smoke", "core"},
-        w3_skip_node: {"physics", "core", "e2e"},
-    }
-    allowlist = [
-        {
-            "node_id": (
-                "test/physics/test_standalone_spartacus_errors.py::"
-                "test_standalone_reports_first_fatal[serial_config]"
-            ),
-            "lane": "physics",
-            "outcome": "skipped",
-            "reason": "standalone binary not built",
-        }
-    ]
-    report = check_core_guard.Report()
-    check_core_guard.check_linux_lane(
-        ("physics", "cp312", "manylinux", "x86_64"),
-        {
-            w3_exact: "passed",
-            "test/physics/test_smoke_a.py::test_fast": "passed",
-            w3_skip_node: "skipped",
-        },
-        inventory,
-        "physics-full",
-        allowlist,
-        report,
-        schema=check_core_guard.SCHEMA_V2,
-        allowlist_layout="legacy",
-        inventory_layout="wave3",
-    )
-    assert report.errors == []
+    assert skip_report.errors == []
 
-    # physics-core explicitly includes the Wave 3 exact reference witness.
+    # 2. Exact reference test lives at Wave 3 path and cannot be allowlisted.
     pc_report = check_core_guard.Report()
     check_core_guard.check_linux_lane(
         ("physics", "cp312", "manylinux", "x86_64"),
@@ -1271,16 +1248,6 @@ def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
     )
     assert pc_report.errors == []
 
-    # Collection skip allowlist bridges test/docs -> test/tooling cleanly.
-    skip_report = check_core_guard.Report()
-    check_core_guard.check_collection_skips(
-        {"test/tooling/test_code_text_checks.py": "numpydoc missing"},
-        [{"node_id": "test/docs/test_code_text_checks.py", "reason": "dev extra"}],
-        skip_report,
-    )
-    assert skip_report.errors == []
-
-    # Allowlisting the legacy exact-reference path is still refused when inventory is Wave 3.
     bad_allow_report = check_core_guard.Report()
     check_core_guard.check_linux_lane(
         ("physics", "cp312", "manylinux", "x86_64"),
@@ -1295,7 +1262,7 @@ def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
         "physics-core",
         [
             {
-                "node_id": check_core_guard.EXACT_REFERENCE_TEST,
+                "node_id": w3_exact,
                 "lane": "physics",
                 "outcome": "skipped",
                 "reason": "illegal",
@@ -1303,24 +1270,8 @@ def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
         ],
         bad_allow_report,
         schema=check_core_guard.SCHEMA_V2,
-        allowlist_layout="legacy",
-        inventory_layout="wave3",
     )
     assert any("may not be allowlisted" in err for err in bad_allow_report.errors)
-
-    # Both legacy and Wave 3 exact reference tests in inventory fail closed.
-    dup_report = check_core_guard.Report()
-    check_core_guard._check_exact_reference(
-        "physics",
-        {
-            check_core_guard.EXACT_REFERENCE_TEST: {"physics", "core"},
-            w3_exact: {"physics", "core"},
-        },
-        {check_core_guard.EXACT_REFERENCE_TEST: "passed", w3_exact: "passed"},
-        {},
-        dup_report,
-    )
-    assert any("multiple exact reference tests" in err for err in dup_report.errors)
 
 
 # ---------------------------------------------------------------------------
@@ -1329,130 +1280,20 @@ def test_check_core_guard_supports_wave3_exact_ref_and_allowlist() -> None:
 
 
 @pytest.mark.core
-def test_run_optional_extras_tests_resolves_legacy_and_wave3_targets(
-    tmp_path: Path,
-) -> None:
-    """Optional-extras runner resolves legacy and Wave 3 targets without layout lock-in."""
-    # Live repository OPTIONAL_TEST_SUITES resolve directly to existing files on import.
+def test_run_optional_extras_tests_uses_wave3_targets(capsys) -> None:
+    """Optional-extras runner targets exist under the Wave 3 test layout."""
     for suite in run_optional_extras_tests.OPTIONAL_TEST_SUITES:
         for target in suite.targets:
             target_file, _ = test_layout_paths.split_node_id(target)
             assert (REPO_ROOT / target_file).is_file()
-        assert (
-            run_optional_extras_tests.resolve_suite_targets(suite, REPO_ROOT)
-            == suite.targets
-        )
 
-    # Synthetic Wave 3 tree resolves legacy suite specs to moved Wave 3 locations.
-    w3_root = tmp_path / "wave3"
-    for rel in (
-        "test/unit/test_units.py",
-        "test/unit/test_unit_metadata.py",
-        "test/native/test_gen_epw_resample.py",
-        "test/physics/test_standalone_spartacus_errors.py",
-        "test/unit/test_release_compat.py",
-    ):
-        path = w3_root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# synthetic\n", encoding="utf-8")
-
-    spec_by_name = {
-        spec.name: spec for spec in run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS
-    }
-    assert run_optional_extras_tests.resolve_suite_targets(
-        spec_by_name["cf_units"], w3_root
-    ) == (
-        "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
-        "test/unit/test_units.py::test_compound_units_agree_with_udunits",
-        "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
-    )
-    assert run_optional_extras_tests.resolve_suite_targets(
-        spec_by_name["pvlib"], w3_root
-    ) == ("test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",)
-    assert run_optional_extras_tests.resolve_suite_targets(
-        spec_by_name["standalone_spartacus"], w3_root
-    ) == ("test/physics/test_standalone_spartacus_errors.py",)
-    assert run_optional_extras_tests.resolve_suite_targets(
-        spec_by_name["release_compat"], w3_root
-    ) == ("test/unit/test_release_compat.py",)
-
-    # Ambiguous cross-layout copies fail closed.
-    dup = w3_root / "test/tooling/test_units.py"
-    dup.parent.mkdir(parents=True, exist_ok=True)
-    dup.write_text("# duplicate\n", encoding="utf-8")
-    with pytest.raises(RuntimeError, match="Ambiguous dual-layout target"):
-        run_optional_extras_tests.resolve_target(
-            "test/core/test_units.py::test_x", w3_root
-        )
-
-
-@pytest.mark.core
-def test_run_optional_extras_tests_builds_wave3_suites_and_overrides(
-    tmp_path: Path, capsys
-) -> None:
-    """build_optional_test_suites resolves Wave 3 targets on import and supports overrides."""
-    legacy_root = tmp_path / "legacy"
-    for spec in run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS:
-        for target in spec.targets:
-            rel_file, _ = test_layout_paths.split_node_id(target)
-            path = legacy_root / rel_file
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("# legacy\n", encoding="utf-8")
-    legacy_suites = run_optional_extras_tests.build_optional_test_suites(legacy_root)
-    assert legacy_suites == run_optional_extras_tests._OPTIONAL_TEST_SUITE_SPECS
-
-    w3_root = tmp_path / "wave3"
-    for rel in (
-        "test/unit/test_units.py",
-        "test/unit/test_unit_metadata.py",
-        "test/native/test_gen_epw_resample.py",
-        "test/e2e/test_standalone_spartacus_errors.py",
-        "test/unit/test_release_compat.py",
-    ):
-        path = w3_root / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# synthetic\n", encoding="utf-8")
-
-    w3_suites = run_optional_extras_tests.build_optional_test_suites(w3_root)
-    w3_by_name = {suite.name: suite for suite in w3_suites}
-    assert w3_by_name["cf_units"].targets == (
-        "test/unit/test_units.py::test_every_symbol_is_valid_udunits_with_the_same_scale",
-        "test/unit/test_units.py::test_compound_units_agree_with_udunits",
-        "test/unit/test_unit_metadata.py::test_unit_metadata_cf_units_when_available",
-    )
-    assert w3_by_name["pvlib"].targets == (
-        "test/native/test_gen_epw_resample.py::TestGenEpwMultiIndexInput",
-    )
-    assert w3_by_name["standalone_spartacus"].targets == (
-        "test/e2e/test_standalone_spartacus_errors.py",
-    )
-    assert w3_by_name["release_compat"].targets == ("test/unit/test_release_compat.py",)
-    for suite in w3_suites:
-        for target in suite.targets:
-            target_file, _ = test_layout_paths.split_node_id(target)
-            assert (w3_root / target_file).is_file()
-
-    # Explicit repo_root override resolves Wave 3 suites against legacy_root and vice versa.
-    legacy_by_name = {suite.name: suite for suite in legacy_suites}
-    for name, w3_suite in w3_by_name.items():
-        legacy_suite = legacy_by_name[name]
-        assert (
-            run_optional_extras_tests.resolve_suite_targets(w3_suite, legacy_root)
-            == legacy_suite.targets
-        )
-        assert (
-            run_optional_extras_tests.resolve_suite_targets(legacy_suite, w3_root)
-            == w3_suite.targets
-        )
-
-    # CLI --list honours --repo-root override against a Wave 3 tree.
-    rc = run_optional_extras_tests.main(["--list", "--repo-root", str(w3_root)])
+    rc = run_optional_extras_tests.main(["--list"])
     captured = capsys.readouterr()
     assert rc == 0
     assert "test/unit/test_units.py::test_compound_units_agree_with_udunits" in (
         captured.out
     )
-    assert "test/e2e/test_standalone_spartacus_errors.py" in captured.out
+    assert "test/physics/test_standalone_spartacus_errors.py" in captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -1461,22 +1302,11 @@ def test_run_optional_extras_tests_builds_wave3_suites_and_overrides(
 
 
 @pytest.mark.core
-def test_tolerance_spread_resolves_sample_test_dir_across_layouts(
-    tmp_path: Path,
-) -> None:
-    """tolerance_spread locates test_sample_output.py safely across core and physics."""
+def test_tolerance_spread_resolves_physics_sample_test_dir(tmp_path: Path) -> None:
+    """tolerance_spread locates test/physics/test_sample_output.py safely and fails closed."""
     live_dir = tolerance_spread._resolve_sample_test_dir(REPO_ROOT / "test")
-    assert live_dir in {REPO_ROOT / "test" / "core", REPO_ROOT / "test" / "physics"}
+    assert live_dir == REPO_ROOT / "test" / "physics"
     assert (live_dir / "test_sample_output.py").is_file()
-
-    legacy_test = tmp_path / "legacy" / "test"
-    (legacy_test / "core").mkdir(parents=True)
-    (legacy_test / "core" / "test_sample_output.py").write_text(
-        "# sample\n", encoding="utf-8"
-    )
-    assert tolerance_spread._resolve_sample_test_dir(legacy_test) == (
-        legacy_test / "core"
-    )
 
     w3_test = tmp_path / "w3" / "test"
     (w3_test / "physics").mkdir(parents=True)
@@ -1484,14 +1314,6 @@ def test_tolerance_spread_resolves_sample_test_dir_across_layouts(
         "# sample\n", encoding="utf-8"
     )
     assert tolerance_spread._resolve_sample_test_dir(w3_test) == w3_test / "physics"
-
-    # Ambiguous (both core and physics) -> RuntimeError.
-    (w3_test / "core").mkdir(parents=True)
-    (w3_test / "core" / "test_sample_output.py").write_text(
-        "# duplicate\n", encoding="utf-8"
-    )
-    with pytest.raises(RuntimeError, match=r"Ambiguous test_sample_output\.py"):
-        tolerance_spread._resolve_sample_test_dir(w3_test)
 
     # Missing -> FileNotFoundError.
     empty_test = tmp_path / "empty" / "test"
@@ -1513,7 +1335,7 @@ def test_tolerance_spread_resolves_sample_test_dir_across_layouts(
 
 
 # ---------------------------------------------------------------------------
-# Makefile dual-path targets (test, test-qgis, test-rss-growth-contract)
+# Makefile Wave 3 targets (test, test-qgis, test-rss-growth-contract)
 # ---------------------------------------------------------------------------
 
 
@@ -1522,119 +1344,50 @@ def test_tolerance_spread_resolves_sample_test_dir_across_layouts(
     shutil.which("make") is None,
     reason="Requires make executable on PATH",
 )
-def test_makefile_dual_path_recipes_resolve_legacy_and_wave3(tmp_path: Path) -> None:
-    """Live Makefile test, test-qgis, and test-rss-growth-contract work on both layouts."""
+def test_makefile_wave3_recipes_use_axis_directories(tmp_path: Path) -> None:
+    """Live Makefile test, test-qgis, and test-rss-growth-contract target Wave 3 paths directly."""
     makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
-    assert "TEST_WAVE3_DEFAULT_PATHS" in makefile_text
+    assert "TEST_WAVE3_DEFAULT_PATHS" not in makefile_text
+    assert "test/tooling test/unit test/native test/physics test/e2e" in makefile_text
     assert "test/native/umep" in makefile_text
     assert "test/tooling/test_rss_growth.py" in makefile_text
 
-    for layout, setup_paths, expected_default, expected_qgis, expected_rss in (
-        (
-            "legacy",
-            (
-                "test/test_api_surface.py",
-                "test/core/test_rss_growth.py",
-                "test/data_model/test_dm.py",
-                "test/physics/test_p.py",
-                "test/io_tests/test_io.py",
-                "test/umep/test_u.py",
-            ),
-            "test/test_api_surface.py test/core test/data_model test/physics test/io_tests",
-            "test/umep",
-            "test/core/test_rss_growth.py",
-        ),
-        (
-            "wave3",
-            (
-                "test/tooling/test_rss_growth.py",
-                "test/unit/test_dm.py",
-                "test/native/test_api_surface.py",
-                "test/native/umep/test_u.py",
-                "test/physics/test_p.py",
-                "test/e2e/test_cli.py",
-            ),
-            "test/tooling test/unit test/native test/physics test/e2e",
-            "test/native/umep",
-            "test/tooling/test_rss_growth.py",
-        ),
-    ):
-        repo = tmp_path / layout
-        repo.mkdir()
-        (repo / "Makefile").write_text(makefile_text, encoding="utf-8")
-        for rel in setup_paths:
-            path = repo / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("# synthetic\n", encoding="utf-8")
+    repo = tmp_path / "wave3"
+    repo.mkdir()
+    (repo / "Makefile").write_text(makefile_text, encoding="utf-8")
 
-        # Exercise `make test` with PYTHON=echo (lint prereqs also echo cleanly).
-        test_proc = subprocess.run(
-            ["make", "test", "PYTHON=echo"],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert test_proc.returncode == 0, test_proc.stderr
-        assert f"-m pytest {expected_default} -m not slow and not qgis" in (
-            test_proc.stdout
-        )
-
-        qgis_proc = subprocess.run(
-            ["make", "test-qgis", "PYTHON=echo"],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert qgis_proc.returncode == 0, qgis_proc.stderr
-        assert f"-m pytest {expected_qgis} -m qgis and native" in qgis_proc.stdout
-
-        rss_proc = subprocess.run(
-            ["make", "test-rss-growth-contract", "PYTHON=echo"],
-            cwd=repo,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert rss_proc.returncode == 0, rss_proc.stderr
-        assert f"-m pytest {expected_rss} -q" in rss_proc.stdout
-
-    # Leftover empty/__pycache__ Wave 3 dirs do not suppress legacy tests in Makefile.
-    mixed_legacy = tmp_path / "legacy_with_leftover_wave3_cache"
-    mixed_legacy.mkdir()
-    (mixed_legacy / "Makefile").write_text(makefile_text, encoding="utf-8")
-    for rel in (
-        "test/test_api_surface.py",
-        "test/core/test_units.py",
-        "test/umep/test_u.py",
-        "test/unit/__pycache__/stale.pyc",
-        "test/native/umep/__pycache__/stale.pyc",
-    ):
-        path = mixed_legacy / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("# cache\n", encoding="utf-8")
-    mixed_test = subprocess.run(
+    test_proc = subprocess.run(
         ["make", "test", "PYTHON=echo"],
-        cwd=mixed_legacy,
+        cwd=repo,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert mixed_test.returncode == 0, mixed_test.stderr
+    assert test_proc.returncode == 0, test_proc.stderr
     assert (
-        "-m pytest test/test_api_surface.py test/core test/data_model "
-        "test/physics test/io_tests -m not slow and not qgis"
-    ) in mixed_test.stdout
-    mixed_qgis = subprocess.run(
+        "-m pytest test/tooling test/unit test/native test/physics test/e2e "
+        "-m not slow and not qgis"
+    ) in test_proc.stdout
+
+    qgis_proc = subprocess.run(
         ["make", "test-qgis", "PYTHON=echo"],
-        cwd=mixed_legacy,
+        cwd=repo,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert mixed_qgis.returncode == 0, mixed_qgis.stderr
-    assert "-m pytest test/umep -m qgis and native" in mixed_qgis.stdout
+    assert qgis_proc.returncode == 0, qgis_proc.stderr
+    assert "-m pytest test/native/umep -m qgis and native" in qgis_proc.stdout
+
+    rss_proc = subprocess.run(
+        ["make", "test-rss-growth-contract", "PYTHON=echo"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rss_proc.returncode == 0, rss_proc.stderr
+    assert "-m pytest test/tooling/test_rss_growth.py -q" in rss_proc.stdout
 
 
 # ---------------------------------------------------------------------------

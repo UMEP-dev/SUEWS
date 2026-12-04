@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the zero-tolerance spread of the full-year sample comparison.
 
-The physics regression in ``test/core/test_sample_output.py`` compares the
+The physics regression in ``test/physics/test_sample_output.py`` compares the
 engine's full-year run of the sample configuration against the vendored
 reference and accepts each variable within a tolerance. Every tolerance there
 is a bare number: nothing records the cross-platform and cross-CPython spread
@@ -46,7 +46,6 @@ import numpy as np
 SCHEMA_VERSION = 1
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEST_DIR = PROJECT_ROOT / "test"
-TEST_CORE_DIR = TEST_DIR / "core"
 TEST_PHYSICS_DIR = TEST_DIR / "physics"
 # The full-year test allows the engine this long; the spread run is the same run.
 ENGINE_TIMEOUT_SECONDS = 1800
@@ -72,24 +71,14 @@ def _is_safe_regular_file(base_dir: Path, subdir: str, filename: str) -> bool:
 
 
 def _resolve_sample_test_dir(test_dir: Path = TEST_DIR) -> Path:
-    """Locate the directory containing ``test_sample_output.py`` across layouts."""
+    """Locate ``test/physics/`` containing ``test_sample_output.py``."""
     if test_dir.is_symlink() or test_dir.is_junction():
         raise ValueError(f"Symlink or junction test directory not permitted: {test_dir}")
-    candidates = ("core", "physics")
-    matches = [
-        test_dir / subdir
-        for subdir in candidates
-        if _is_safe_regular_file(test_dir, subdir, "test_sample_output.py")
-    ]
-    if len(matches) > 1:
-        found = ", ".join(str(path) for path in matches)
-        raise RuntimeError(f"Ambiguous test_sample_output.py locations: {found}")
-    if len(matches) == 1:
-        return matches[0]
-    searched = ", ".join(
-        str(test_dir / subdir / "test_sample_output.py") for subdir in candidates
+    if _is_safe_regular_file(test_dir, "physics", "test_sample_output.py"):
+        return test_dir / "physics"
+    raise FileNotFoundError(
+        f"test_sample_output.py not found in: {test_dir / 'physics' / 'test_sample_output.py'}"
     )
-    raise FileNotFoundError(f"test_sample_output.py not found in: {searched}")
 
 
 def _import_sample_test():

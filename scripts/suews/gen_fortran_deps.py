@@ -18,7 +18,7 @@ Run it after adding a ``USE`` statement or a source file:
     python scripts/suews/gen_fortran_deps.py
 
 ``--check`` exits non-zero when the committed file is out of date;
-``test/core/test_fortran_deps.py`` runs it so a stale file fails the tests.
+``test/tooling/test_fortran_deps.py`` runs it so a stale file fails the tests.
 
 Stdlib-only so it runs anywhere the Makefile does.
 """

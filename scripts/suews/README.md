@@ -183,7 +183,7 @@ platform and xdist worker. Without `--suews-shard` the plugin does nothing.
 python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/2 test -m "api and (core or not slow) and not qgis"
 ```
 
-The split is by node id rather than by file because `test/core/test_stream_chunk.py`
+The split is by node id rather than by file because `test/native/test_stream_chunk.py`
 alone was 37% of the Windows api lane's test wall time (run 44997671456); a
 file-level split left one shard at 1.35 times an even half, the node-id split
 at 1.02 to 1.03 across three pull-request runs.
@@ -192,7 +192,7 @@ at 1.02 to 1.03 across three pull-request runs.
 
 **Script**: `tolerance_spread.py`
 
-`test/core/test_sample_output.py` accepts each output variable of the
+`test/physics/test_sample_output.py` accepts each output variable of the
 full-year sample run within a tolerance, and every tolerance there is a bare
 number: nothing records the cross-platform and cross-CPython spread the numbers
 are meant to absorb. This script records that spread so the tolerances can be
@@ -251,7 +251,7 @@ subpackage, the modules directly under `supy`, and `suews_mcp`).
 
 ```bash
 python -m pytest test -m "not qgis" \
-  --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+  --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
   -n 4 --cov --cov-report=json:coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
@@ -478,4 +478,4 @@ instead of editing `CHANGELOG.md` (format: `changes/README.md` and
 (`--check`) and, before a release, folds them into `CHANGELOG.md` under the
 date each fragment was committed, then deletes them (`--dry-run` shows the
 diff; `--date YYYY-MM-DD` overrides the git date; `--keep` leaves the files).
-It only inserts lines. Tests: `test/core/test_fold_changelog.py`.
+It only inserts lines. Tests: `test/tooling/test_fold_changelog.py`.

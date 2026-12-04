@@ -52,13 +52,9 @@ def test_optional_extras_workflow_is_hardened_and_wired() -> None:
         "pyproject.toml",
         "src/supy/units.py",
         "src/suews/ext_lib/spartacus-surface/**",
-        "test/core/test_units.py",
         "test/unit/test_units.py",
-        "test/data_model/test_unit_metadata.py",
         "test/unit/test_unit_metadata.py",
-        "test/data_model/test_release_compat.py",
         "test/unit/test_release_compat.py",
-        "test/io_tests/test_gen_epw_resample.py",
         "test/native/test_gen_epw_resample.py",
         "test/physics/test_standalone_spartacus_errors.py",
         "scripts/suews/run_optional_extras_tests.py",
@@ -363,3 +359,43 @@ def test_optional_provenance_probe_and_prefix_guard(tmp_path: Path) -> None:
     other_venv.mkdir()
     with pytest.raises(RuntimeError, match="stale/external path"):
         runner.verify_provenance_prefix(prov, other_venv)
+
+
+@pytest.mark.core
+def test_validate_suite_target_accepts_wave3_and_rejects_unsafe_paths(
+    tmp_path: Path,
+) -> None:
+    """_validate_suite_target validates Wave 3 targets and rejects traversal or symlinks."""
+    runner = _load_runner_module()
+    repo = tmp_path / "repo"
+    target_file = repo / "test" / "unit" / "test_units.py"
+    target_file.parent.mkdir(parents=True)
+    target_file.write_text("# ok\n", encoding="utf-8")
+
+    assert (
+        runner._validate_suite_target("test/unit/test_units.py", repo)
+        == "test/unit/test_units.py"
+    )
+    assert (
+        runner._validate_suite_target("test/unit/test_units.py::test_a", repo)
+        == "test/unit/test_units.py::test_a"
+    )
+
+    with pytest.raises(ValueError, match="empty node member"):
+        runner._validate_suite_target("test/unit/test_units.py::", repo)
+    with pytest.raises(ValueError, match="Unsafe"):
+        runner._validate_suite_target("/etc/passwd", repo)
+    with pytest.raises(ValueError, match="Unsafe"):
+        runner._validate_suite_target("../outside.py", repo)
+    with pytest.raises(FileNotFoundError, match="target file missing"):
+        runner._validate_suite_target("test/unit/test_missing.py", repo)
+
+    outside = tmp_path / "outside.py"
+    outside.write_text("# ext\n", encoding="utf-8")
+    symlink_file = repo / "test" / "unit" / "test_sym.py"
+    try:
+        os.symlink(outside, symlink_file)
+    except OSError:
+        pytest.skip(reason="OS does not permit creating symlinks in temp directory")
+    with pytest.raises(ValueError, match="Symlink or junction"):
+        runner._validate_suite_target("test/unit/test_sym.py", repo)

@@ -4,7 +4,7 @@
 Source of truth: ``.agents/skills/<name>/`` (plus ``mcp/`` for the server). The
 bundle under ``plugins/suews/skills/`` is a **build artifact** — never edit it by
 hand. Run ``make plugin`` (or this script) after changing a skill; the parity
-test in ``test/mcp/test_packaging_manifests.py`` then guards against drift.
+test in ``test/tooling/test_packaging_manifests.py`` then guards against drift.
 
 The user-facing plugin ships a single skill, ``suews`` (fresh-site setup is a
 reference inside it, not a separate skill). Anything else found in the bundle's

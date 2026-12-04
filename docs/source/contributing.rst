@@ -29,6 +29,7 @@ Developer References
 Internal specifications and developer-facing contracts live under ``dev-ref/`` on GitHub:
 
 - `Adding documentation pages and doc-source provenance <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/doc-sources.md>`_
+- `Source-evidence knowledge pack specification <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/knowledge-pack.md>`_
 - `Schema versioning and developer policy <https://github.com/UMEP-dev/SUEWS/tree/master/dev-ref/schema>`_
 - `CLI JSON output envelope and error codes <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/json-output-integration.rst>`_
 - `Internal df_state layout <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_

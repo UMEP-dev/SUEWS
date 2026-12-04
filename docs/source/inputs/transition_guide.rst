@@ -16,7 +16,7 @@ This guide explains how to use the ``suews convert`` command (formerly ``suews-c
 1.  **Table Version Update (if needed)**: If you are using input files from an older version of SUEWS, the tool first converts them to the latest available table-based format.
 2.  **Conversion to YAML**: The tool then reads the complete set of (updated) table-based inputs and converts them into a single, comprehensive YAML file.
 
-The same command also accepts a df_state snapshot (``*.csv``, ``*.pkl`` or ``*.pickle``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :doc:`/api/converter`).
+The same command also accepts a df_state snapshot (``*.csv``, ``*.pkl`` or ``*.pickle``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :ref:`api_converter`).
 
 Prerequisites
 -------------
@@ -123,7 +123,7 @@ Converting between legacy table versions without creating YAML is not a command-
        toVer="2024a",
    )
 
-``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder; a relative ``FileOutputPath`` inside ``toDir`` is created as an empty folder. Forcing files are not copied, so copy them across yourself. A ``FileInputPath`` that is absolute or resolves outside ``toDir`` is rewritten to a folder inside ``toDir`` so the source tables are not overwritten (see `Path Resolution and File Location`_). See :doc:`/api/converter` for the full signature.
+``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder; a relative ``FileOutputPath`` inside ``toDir`` is created as an empty folder. Forcing files are not copied, so copy them across yourself. A ``FileInputPath`` that is absolute or resolves outside ``toDir`` is rewritten to a folder inside ``toDir`` so the source tables are not overwritten (see `Path Resolution and File Location`_). See :ref:`api_converter` for the full signature.
 
 Example 5: Debugging Conversion Issues
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

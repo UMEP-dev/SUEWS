@@ -1,17 +1,20 @@
-"""Parity guard for the validator restructuring (one engine, one catalogue).
+"""Parity guard for the validator restructuring: ``validate_config`` profiles.
 
-Each corpus case in ``validator_parity_corpus`` is validated through
-``validate_config`` and ``suews validate`` profiles and compared with the
-committed snapshot. A difference is either a
+Each corpus case in ``validator_parity_corpus`` is validated through the
+``validate_config`` profiles and compared with the committed snapshot. These
+profiles need no compiled code; the ``suews validate`` profiles, whose
+run-readiness checks probe the compiled backend, are compared in
+``test/native/test_validator_parity_cli.py``. A difference is either a
 regression or an intended change; intended changes regenerate the snapshot
-with ``python test/unit/validator_parity_corpus.py --write`` and list
-each difference in the pull request.
+with ``python test/validator_parity_corpus.py --write`` and list each
+difference in the pull request.
 """
 
 from __future__ import annotations
 
 import pytest
 from validator_parity_corpus import (
+    PROFILES,
     case_names,
     diff_snapshots,
     load_snapshot,
@@ -28,24 +31,15 @@ pytestmark = [
 _SNAPSHOT = load_snapshot()
 
 
-#: Two-site cases run every profile twice over; about 11 CPU-s each on Linux.
-_MEDIUM_CASES = {"multi_site_missing", "multi_site_duplicate_gridiv"}
-
-
-@pytest.mark.parametrize(
-    "case",
-    [
-        pytest.param(name, marks=pytest.mark.medium) if name in _MEDIUM_CASES else name
-        for name in case_names()
-    ],
-)
+@pytest.mark.parametrize("case", case_names())
 def test_validator_output_matches_snapshot(case: str) -> None:
-    """Validator verdict and issues for *case* match the committed snapshot."""
+    """``validate_config`` verdict and issues for *case* match the snapshot."""
     # ARRANGE
-    expected = {case: _SNAPSHOT.get(case, {})}
+    recorded = _SNAPSHOT.get(case, {})
+    expected = {case: {name: recorded.get(name) for name in PROFILES}}
 
     # ACT
-    actual = {case: snapshot_case(case)}
+    actual = {case: snapshot_case(case, cli=False)}
 
     # ASSERT
     differences = diff_snapshots(expected, actual)

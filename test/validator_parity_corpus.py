@@ -12,7 +12,7 @@ case and per entry point, the verdict and every issue as a stable tuple.
 
 Regenerate the committed snapshot after an intended change with::
 
-    python test/unit/validator_parity_corpus.py --write
+    python test/validator_parity_corpus.py --write
 
 and state every difference in the pull request.
 """
@@ -39,10 +39,9 @@ import warnings
 from click.testing import CliRunner
 import yaml
 
-from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.validation.engine import validate_config
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
+REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_PATH = REPO_ROOT / "test" / "fixtures" / "validator_parity" / "snapshot.json"
 RELEASE_DIR = REPO_ROOT / "test" / "fixtures" / "release_configs"
 
@@ -348,6 +347,11 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
     case directory (hidden staging directories excluded), since the command's
     written artefacts are part of its contract.
     """
+    # Imported here so the engine profiles stay usable without the CLI stack.
+    from supy.cmd.validate_config import (  # ruff: ignore[import-outside-top-level]
+        cli as validate_cli,
+    )
+
     case_dir = cfg_path.parent
     before = {p.name for p in case_dir.iterdir()}
     with warnings.catch_warnings():
@@ -358,9 +362,22 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
     try:
         envelope = json.loads(result.output)
     except json.JSONDecodeError:
-        envelope = None
+        # Recorded, not swallowed: a crash before the JSON envelope must
+        # differ from every snapshot taken while the command still answered.
+        envelope = {"status": "invalid_json", "errors": [{"message": result.output}]}
     report = _find_report(envelope) or {}
     phases = report.get("phases") or []
+    data = envelope.get("data") if isinstance(envelope.get("data"), dict) else {}
+    envelope_errors = sorted(
+        "|".join((
+            str(err.get("code") or ""),
+            hashlib.sha1(
+                (_scrub(str(err.get("message") or ""), case_dir) or "").encode("utf-8")
+            ).hexdigest()[:10],
+        ))
+        for err in envelope.get("errors") or []
+        if isinstance(err, dict)
+    )
     issues = sorted(
         _issue_row(issue, case_dir)
         for phase in phases
@@ -378,29 +395,40 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         if p.name not in before and not p.name.startswith(".")
     )
     return {
-        "verdict": report.get("verdict"),
+        "status": envelope.get("status"),
+        "verdict": report.get("verdict", data.get("verdict")),
         "phases_run": [phase.get("phase") for phase in phases],
         "issues": issues,
+        "errors": envelope_errors,
         "exit_code": result.exit_code,
         "written": written,
     }
 
 
-def snapshot_case(name: str) -> dict[str, Any]:
-    """Run corpus case *name* under every profile in private directories."""
+def snapshot_case(
+    name: str, *, engine: bool = True, cli: bool = True
+) -> dict[str, Any]:
+    """Run corpus case *name* in private directories.
+
+    ``engine`` selects the ``validate_config`` profiles, which need no
+    compiled code; ``cli`` selects the ``suews validate`` profiles, whose
+    run-readiness checks probe the compiled backend.
+    """
     logger = logging.getLogger("SuPy")
     previous_level = logger.level
     logger.setLevel(logging.ERROR)
     record: dict[str, Any] = {}
     try:
-        with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
-            case_path = write_case(name, Path(tmp))
-            for prof_name, prof in PROFILES.items():
-                record[prof_name] = _run_one(case_path, prof)
-        for prof_name, args in CLI_PROFILES.items():
+        if engine:
             with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
                 case_path = write_case(name, Path(tmp))
-                record[prof_name] = _run_cli(case_path, args)
+                for prof_name, prof in PROFILES.items():
+                    record[prof_name] = _run_one(case_path, prof)
+        if cli:
+            for prof_name, args in CLI_PROFILES.items():
+                with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
+                    case_path = write_case(name, Path(tmp))
+                    record[prof_name] = _run_cli(case_path, args)
     finally:
         logger.setLevel(previous_level)
     return record
@@ -437,7 +465,7 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
                 lines.append(
                     f"{case}/{prof}: phases {a['phases_run']} -> {b['phases_run']}"
                 )
-            for key in ("exit_code", "written"):
+            for key in ("status", "errors", "exit_code", "written"):
                 if a.get(key) != b.get(key):
                     lines.append(f"{case}/{prof}: {key} {a.get(key)} -> {b.get(key)}")
             # Counters, not sets: a duplicated or lost repeat of a row counts.

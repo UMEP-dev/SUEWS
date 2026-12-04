@@ -175,6 +175,7 @@ py.install_sources(
         [
             'data_model/validation/__init__.py',
             'data_model/validation/engine.py',
+            'data_model/validation/normalise.py',
             'data_model/validation/readiness.py',
             'data_model/validation/core/__init__.py',
             'data_model/validation/core/utils.py',

@@ -17,7 +17,6 @@ from ...core._yaml_io import safe_load_yaml
 from ...core.field_renames import (
     STEBBS_PHYSICS_LEAF_RENAMES,
     fold_stebbs_physics,
-    normalise_yaml_renames,
     read_physics_key,
 )
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
@@ -98,8 +97,9 @@ def collect_critical_physics_issues(
         return []
     physics_dict = deepcopy(dict(physics_raw)) if isinstance(physics_raw, Mapping) else {}
 
-    normalised_cfg = normalise_yaml_renames({"model": {"physics": physics_dict}})
-    flatten_physics_in_config(normalised_cfg)
+    from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
+
+    normalised_cfg = normalise_config({"model": {"physics": physics_dict}}).data
     physics = normalised_cfg.get("model", {}).get("physics", {})
     if not isinstance(physics, dict):
         physics = {}
@@ -687,8 +687,11 @@ def validate_phase_c(
 
         # Normalise a shallow copy for default comparison so legacy field
         # spellings authored by the user are not flagged as omitted defaults.
-        normalised_for_defaults = normalise_yaml_renames(deepcopy(loaded))
-        flatten_physics_in_config(normalised_for_defaults)
+        from ..normalise import (  # ruff: ignore[import-outside-top-level]
+            normalise_config,
+        )
+
+        normalised_for_defaults = normalise_config(loaded).data
         issues.extend(
             _collect_model_defaults(
                 config,

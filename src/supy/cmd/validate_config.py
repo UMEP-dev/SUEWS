@@ -12,7 +12,6 @@ import os
 from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
-from copy import deepcopy
 from pathlib import Path
 from typing import Optional, List
 import jsonschema
@@ -114,10 +113,7 @@ def _normalise_config_for_current_schema(config: object) -> object:
     """
     if not isinstance(config, dict):
         return config
-    from ..data_model.core.field_renames import (
-        fold_stebbs_physics,
-        normalise_yaml_renames,
-    )
+    from ..data_model.core.field_renames import fold_stebbs_physics
     from ..data_model.core.type import (
         is_anthropogenic_emissions_active,
         site_any_veg_active,
@@ -138,9 +134,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
         coerce_land_cover_fraction,
         is_modelled_irrigation_active,
     )
+    from ..data_model.validation.normalise import normalise_config
 
-    schema_cfg = normalise_yaml_renames(deepcopy(config))
-    flatten_physics_in_config(schema_cfg)
+    schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
     if isinstance(model, dict) and isinstance(model.get("physics"), dict):
         model["physics"] = fold_stebbs_physics(

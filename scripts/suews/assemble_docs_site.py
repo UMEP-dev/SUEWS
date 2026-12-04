@@ -1,0 +1,400 @@
+#!/usr/bin/env python3
+"""Assemble a multi-version Sphinx documentation tree for GitHub Pages.
+
+Packages the freshly built development docs (``latest/``), archived version
+tarballs (``<tag>/`` and ``stable/``), a PyData/Sphinx-Book-Theme
+``switcher.json`` manifest, a root redirect ``index.html`` -> ``./stable/``,
+and static HTML redirect stubs from ``docs/redirects.yaml``.
+"""
+
+import argparse
+import html
+import json
+from pathlib import Path
+import re
+import shutil
+import tarfile
+from typing import Any
+
+import yaml
+
+ARCHIVE_NAME_RE = re.compile(r"^suews-docs-(?P<tag>[A-Za-z0-9._-]+)\.tar\.gz$")
+CALVER_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d+)\.(?P<day>\d+)$")
+
+
+def sort_version_tags(tags: list[str]) -> list[str]:
+    """Sort release tags newest first, placing CalVer tags ahead of legacy ones.
+
+    Parameters
+    ----------
+    tags : list[str]
+        Release version tags such as ``2026.6.5`` or ``2020a``.
+
+    Returns
+    -------
+    list[str]
+        Tags sorted from newest to oldest.
+    """
+
+    def _sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
+        match = CALVER_RE.match(tag)
+        if match:
+            return (
+                2,
+                (
+                    int(match.group("year")),
+                    int(match.group("month")),
+                    int(match.group("day")),
+                ),
+                tag,
+            )
+        year_match = re.match(r"^(\d{4})([a-z]?)(?:\.(\d+))?$", tag)
+        if year_match:
+            suffix = ord(year_match.group(2)) if year_match.group(2) else 0
+            patch = int(year_match.group(3)) if year_match.group(3) else 0
+            return (1, (int(year_match.group(1)), suffix, patch), tag)
+        return (0, (0,), tag)
+
+    return sorted(tags, key=_sort_key, reverse=True)
+
+
+def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
+    """Extract a ``.tar.gz`` docs archive safely without path traversal.
+
+    Rejects absolute paths, ``..`` segments, symlinks, hardlinks, and device
+    nodes before writing any files to disk.
+
+    Parameters
+    ----------
+    path_archive : Path
+        Path to the ``suews-docs-<tag>.tar.gz`` archive.
+    path_dest : Path
+        Target directory where archive files are written.
+
+    Raises
+    ------
+    ValueError
+        If any archive member is unsafe (traversal, symlink, or special file).
+    """
+    if path_dest.exists():
+        shutil.rmtree(path_dest)
+    path_dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = path_dest.resolve()
+
+    with tarfile.open(path_archive, mode="r:gz") as tar:
+        members = tar.getmembers()
+        for member in members:
+            if (
+                member.issym()
+                or member.islnk()
+                or not (member.isfile() or member.isdir())
+            ):
+                raise ValueError(
+                    f"Refusing non-regular tar member {member.name!r} in {path_archive.name}"
+                )
+            rel_path = Path(member.name)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                raise ValueError(
+                    f"Refusing unsafe tar member path {member.name!r} in {path_archive.name}"
+                )
+            target_path = (dest_resolved / rel_path).resolve()
+            if not target_path.is_relative_to(dest_resolved):
+                raise ValueError(
+                    f"Tar member escapes destination: {member.name!r} in {path_archive.name}"
+                )
+
+        for member in members:
+            target_path = dest_resolved / Path(member.name)
+            if member.isdir():
+                target_path.mkdir(parents=True, exist_ok=True)
+                continue
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            src = tar.extractfile(member)
+            if src is None:
+                continue
+            with src, target_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def build_switcher_manifest(
+    *,
+    base_url: str,
+    stable_tag: str | None,
+    version_tags: list[str],
+) -> list[dict[str, Any]]:
+    """Build a ``pydata-sphinx-theme`` ``switcher.json`` payload.
+
+    Parameters
+    ----------
+    base_url : str
+        Public docs base URL without trailing slash (for example
+        ``https://suews.io/docs-test``).
+    stable_tag : str | None
+        Release tag aliased by ``stable/``, if any.
+    version_tags : list[str]
+        Archived release tags to list in the switcher.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ordered switcher entries with ``preferred: True`` on ``stable``.
+    """
+    root = base_url.rstrip("/")
+    stable_label = f"{stable_tag} (stable)" if stable_tag else "stable"
+    entries: list[dict[str, Any]] = [
+        {
+            "name": stable_label,
+            "version": "stable",
+            "url": f"{root}/stable/",
+            "preferred": True,
+        },
+        {
+            "name": "dev (latest)",
+            "version": "latest",
+            "url": f"{root}/latest/",
+        },
+    ]
+    for tag in sort_version_tags(version_tags):
+        entries.append({
+            "name": tag,
+            "version": tag,
+            "url": f"{root}/{tag}/",
+        })
+    return entries
+
+
+def _render_redirect_html(target_url: str) -> str:
+    """Build a minimal static HTML redirect page."""
+    target_esc = html.escape(target_url, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '    <meta charset="UTF-8">\n'
+        f'    <meta http-equiv="refresh" content="0; url={target_esc}">\n'
+        f'    <link rel="canonical" href="{target_esc}">\n'
+        "    <title>Redirecting&hellip;</title>\n"
+        "</head>\n"
+        "<body>\n"
+        f'    <p>Redirecting to <a href="{target_esc}">{target_esc}</a>.</p>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _compute_redirect_target(source_rel: str, destination: str) -> str:
+    """Resolve a redirect destination relative to ``source_rel``."""
+    if destination.startswith(("http://", "https://", "/")):
+        return destination
+    depth = len(Path(source_rel).parent.parts)
+    prefix = "../" * depth
+    return f"{prefix}{destination}"
+
+
+def write_redirect_stubs(path_version_dir: Path, path_redirects: Path) -> int:
+    """Write static HTML redirect stubs inside one version directory.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of a rendered docs version (such as ``_site/docs-test/latest``).
+    path_redirects : Path
+        Path to ``docs/redirects.yaml``.
+
+    Returns
+    -------
+    int
+        Number of redirect stubs written (existing real pages are never overwritten).
+    """
+    raw: dict[str, Any] = (
+        yaml.safe_load(path_redirects.read_text(encoding="utf-8")) or {}
+    )
+    mapping: dict[str, str] = raw.get("redirects", {})
+    version_resolved = path_version_dir.resolve()
+    written = 0
+    for src_rel, dest in mapping.items():
+        rel_path = Path(src_rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            raise ValueError(f"Unsafe redirect source path: {src_rel!r}")
+        stub_path = (version_resolved / rel_path).resolve()
+        if not stub_path.is_relative_to(version_resolved):
+            raise ValueError(f"Redirect path escapes target root: {src_rel!r}")
+        if stub_path.exists():
+            continue
+        stub_path.parent.mkdir(parents=True, exist_ok=True)
+        target_href = _compute_redirect_target(src_rel, str(dest))
+        stub_path.write_text(_render_redirect_html(target_href), encoding="utf-8")
+        written += 1
+    return written
+
+
+def assemble_docs_site(
+    *,
+    path_latest: Path,
+    path_out: Path,
+    base_url: str,
+    dir_archives: Path | None = None,
+    stable_tag: str | None = None,
+    path_redirects: Path | None = None,
+    fallback_stable_from_latest: bool = False,
+) -> dict[str, Any]:
+    """Assemble the complete multi-version documentation tree.
+
+    Parameters
+    ----------
+    path_latest : Path
+        Freshly built Sphinx HTML directory for ``latest/``.
+    path_out : Path
+        Destination directory (for example ``_site/docs-test``).
+    base_url : str
+        Public URL base corresponding to ``path_out``.
+    dir_archives : Path | None, optional
+        Directory holding ``suews-docs-<tag>.tar.gz`` archives, by default ``None``.
+    stable_tag : str | None, optional
+        Explicit release tag to mirror into ``stable/``. When ``None``, the
+        newest archived tag is chosen automatically.
+    path_redirects : Path | None, optional
+        Optional ``docs/redirects.yaml`` file for retired-page redirect stubs.
+    fallback_stable_from_latest : bool, optional
+        When ``True`` and no archives are present, mirror ``latest/`` into
+        ``stable/`` so local or bootstrap previews remain navigable.
+
+    Returns
+    -------
+    dict[str, Any]
+        Summary dictionary with ``stable_tag``, ``versions``, and
+        ``redirects_written``.
+    """
+    if not path_latest.is_dir():
+        raise FileNotFoundError(f"Latest docs directory not found: {path_latest}")
+
+    if path_out.exists():
+        shutil.rmtree(path_out)
+    path_out.mkdir(parents=True, exist_ok=True)
+
+    shutil.copytree(path_latest, path_out / "latest")
+
+    archived_tags: list[str] = []
+    if dir_archives and dir_archives.is_dir():
+        for archive_path in sorted(dir_archives.glob("suews-docs-*.tar.gz")):
+            match = ARCHIVE_NAME_RE.match(archive_path.name)
+            if not match:
+                continue
+            tag = match.group("tag")
+            extract_archive_safely(archive_path, path_out / tag)
+            archived_tags.append(tag)
+
+    sorted_tags = sort_version_tags(archived_tags)
+    chosen_stable = stable_tag or (sorted_tags[0] if sorted_tags else None)
+    if chosen_stable and (path_out / chosen_stable).is_dir():
+        shutil.copytree(path_out / chosen_stable, path_out / "stable")
+    elif fallback_stable_from_latest:
+        shutil.copytree(path_latest, path_out / "stable")
+    else:
+        raise ValueError(
+            "No archived stable version available; pass --archives-dir with at least "
+            "one suews-docs-<tag>.tar.gz archive or --fallback-stable-from-latest."
+        )
+
+    redirects_written = 0
+    if path_redirects and path_redirects.is_file():
+        redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
+        redirects_written += write_redirect_stubs(path_out / "stable", path_redirects)
+
+    switcher = build_switcher_manifest(
+        base_url=base_url,
+        stable_tag=chosen_stable,
+        version_tags=sorted_tags,
+    )
+    (path_out / "switcher.json").write_text(
+        json.dumps(switcher, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (path_out / "index.html").write_text(
+        _render_redirect_html("./stable/"),
+        encoding="utf-8",
+    )
+
+    return {
+        "stable_tag": chosen_stable,
+        "versions": sorted_tags,
+        "redirects_written": redirects_written,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the multi-version docs assembly CLI.
+
+    Parameters
+    ----------
+    argv : list[str] | None, optional
+        Optional argument vector, by default ``None`` (uses ``sys.argv``).
+
+    Returns
+    -------
+    int
+        Process exit status (``0`` on success).
+    """
+    parser = argparse.ArgumentParser(
+        description="Assemble a multi-version Sphinx docs tree for GitHub Pages."
+    )
+    parser.add_argument(
+        "--latest-dir",
+        type=Path,
+        required=True,
+        help="Path to the freshly built Sphinx HTML directory.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        required=True,
+        help="Destination output directory (for example _site/docs-test).",
+    )
+    parser.add_argument(
+        "--base-url",
+        required=True,
+        help="Public base URL corresponding to --out-dir.",
+    )
+    parser.add_argument(
+        "--archives-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of suews-docs-<tag>.tar.gz historical archives.",
+    )
+    parser.add_argument(
+        "--stable-tag",
+        default=None,
+        help="Optional release tag to mirror into stable/ (defaults to newest archive).",
+    )
+    parser.add_argument(
+        "--redirects-file",
+        type=Path,
+        default=Path("docs/redirects.yaml"),
+        help="Declarative YAML redirect map for retired documentation paths.",
+    )
+    parser.add_argument(
+        "--fallback-stable-from-latest",
+        action="store_true",
+        help="Mirror latest/ into stable/ when no historical archives are present.",
+    )
+    args = parser.parse_args(argv)
+    summary = assemble_docs_site(
+        path_latest=args.latest_dir,
+        path_out=args.out_dir,
+        base_url=args.base_url,
+        dir_archives=args.archives_dir,
+        stable_tag=args.stable_tag,
+        path_redirects=args.redirects_file,
+        fallback_stable_from_latest=args.fallback_stable_from_latest,
+    )
+    print(
+        f"Assembled docs at {args.out_dir} "
+        f"(stable={summary['stable_tag'] or 'latest-fallback'}, "
+        f"archived={len(summary['versions'])}, "
+        f"redirects={summary['redirects_written']})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

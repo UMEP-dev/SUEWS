@@ -278,7 +278,7 @@ _SYNTHETIC_TREE_FILES: dict[str, str] = {
         "    },\n"
         "];\n"
     ),
-    "test/data_model/test_legacy_table_roundtrip.py": (
+    checker.LEGACY_TABLE_ROUNDTRIP: (
         '_SENTINEL_CANONICALISED_COLS = {"FAI_Bldgs"}\n'
         '_MLM_DERIVED = {"hdd_id"}\n'
         '_MLM_COMMON = _MLM_DERIVED | {"alb"}\n'
@@ -483,11 +483,8 @@ def test_saved_local_ledger_mutations_fail(tree, mutation):
     "mutation", ['_MLM_COMMON.add("new")', '_MLM_DERIVED |= {"new"}']
 )
 def test_real_ledger_dependency_mutations_reach_strict_exit(tree, mutation):
-    path = tree / "test/data_model/test_legacy_table_roundtrip.py"
-    src_rel = checker.layout_paths.resolve_existing_repo_path(
-        ROOT, checker.LEGACY_TABLE_ROUNDTRIP_CANDIDATES
-    )
-    shutil.copyfile(ROOT / src_rel, path)
+    path = tree / checker.LEGACY_TABLE_ROUNDTRIP
+    shutil.copyfile(ROOT / checker.LEGACY_TABLE_ROUNDTRIP, path)
     path.write_text(
         path.read_text(encoding="utf-8") + f"\n{mutation}\n", encoding="utf-8"
     )
@@ -652,7 +649,7 @@ def test_wrong_container_types_are_reported(tree, capsys, name, keys, value):
     [
         (checker.OBSERVER, "REVIEWED_UNBRIDGED_COMPONENTS"),
         (checker.OBSERVER, "REVIEWED_DRIVER_EXCLUDED_COMPONENTS"),
-        ("test/data_model/test_legacy_table_roundtrip.py", "_MLM_ALLOWED"),
+        (checker.LEGACY_TABLE_ROUNDTRIP, "_MLM_ALLOWED"),
         ("scripts/lint/check_saved_fortran_locals.py", "ALLOWED"),
     ],
 )

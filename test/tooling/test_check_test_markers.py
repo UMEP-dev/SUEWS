@@ -64,7 +64,9 @@ API_TEST_SOURCE = UNIT_TEST_SOURCE
 
 UNMARKED_TEST_SOURCE = "def test_unmarked():\n    assert True\n"
 
-DEFAULT_MAKEFILE = "TEST_DEFAULT_PATHS := test/test_surface.py test/core\n"
+DEFAULT_MAKEFILE = (
+    "TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e\n"
+)
 
 
 def _make_repo(
@@ -77,6 +79,15 @@ def _make_repo(
     tmp_path.mkdir(parents=True, exist_ok=True)
     if makefile is not None:
         (tmp_path / "Makefile").write_text(makefile, encoding="utf-8")
+        if makefile is DEFAULT_MAKEFILE:
+            for rel_dir in (
+                "test/tooling",
+                "test/unit",
+                "test/native",
+                "test/physics",
+                "test/e2e",
+            ):
+                (tmp_path / rel_dir).mkdir(parents=True, exist_ok=True)
     for rel, source in files.items():
         path = tmp_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -157,17 +168,18 @@ def test_parse_live_makefile_default_paths_exist() -> None:
 
 
 def test_default_paths_and_all_peripheral_dirs_pass(tmp_path: Path, capsys) -> None:
-    """Files in TEST_DEFAULT_PATHS and all 5 peripheral dirs pass when valid."""
+    """Files in TEST_DEFAULT_PATHS and PERIPHERAL_TEST_DIRS pass under Wave 3."""
     files: dict[str, str] = {
-        "test/test_surface.py": API_TEST_SOURCE,
-        "test/core/test_core_unit.py": API_TEST_SOURCE,
-        "test/core/nested/test_deep.py": PHYSICS_TEST_SOURCE,
-        "test/cmd/test_cli.py": API_TEST_SOURCE,
-        "test/mcp/test_mcp_tool.py": API_TEST_SOURCE,
-        "test/docs/test_doc_links.py": API_TEST_SOURCE,
-        "test/knowledge/test_kb.py": API_TEST_SOURCE,
-        # test/umep/ picks up `native` automatically via AUTO_APPLIED_DIRS.
-        "test/umep/test_plugin.py": UNMARKED_TEST_SOURCE,
+        "test/tooling/test_tooling_check.py": TOOLING_TEST_SOURCE,
+        "test/unit/test_core_unit.py": API_TEST_SOURCE,
+        "test/physics/nested/test_deep.py": PHYSICS_TEST_SOURCE,
+        "test/native/test_native_only.py": (
+            "import pytest\n\npytestmark = [pytest.mark.native]\n\n"
+            "def test_ok():\n    assert True\n"
+        ),
+        "test/e2e/test_cli_e2e.py": NATIVE_TEST_SOURCE,
+        # test/native/umep/ picks up `native` automatically via AUTO_APPLIED_DIRS.
+        "test/native/umep/test_plugin.py": UNMARKED_TEST_SOURCE,
     }
     repo = _make_repo(tmp_path, files)
 
@@ -187,7 +199,7 @@ def test_default_paths_and_all_peripheral_dirs_pass(tmp_path: Path, capsys) -> N
         "test/orphan_dir/stray_test.py",
         "test/orphan_dir/Test_example.py",
         "test/orphan_dir/example_TEST.py",
-        "test/core_extra/test_prefix_collision.py",
+        "test/unit_extra/test_prefix_collision.py",
         "test/fixtures/test_stray_in_fixtures.py",
     ],
 )
@@ -198,8 +210,8 @@ def test_orphan_test_file_fails_with_diagnostic(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             orphan_rel: API_TEST_SOURCE,
         },
     )
@@ -218,8 +230,8 @@ def test_non_test_helpers_and_pycache_are_ignored(tmp_path: Path, capsys) -> Non
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/fixtures/helper_module.py": "VALUE = 1\n",
             "test/orphan_dir/test_UPPER.PY": UNMARKED_TEST_SOURCE,
             "test/orphan_dir/__pycache__/test_cached.py": UNMARKED_TEST_SOURCE,
@@ -250,16 +262,16 @@ def test_makefile_continuations_comments_append_and_recipes(
         "vpath : dummy\n"
         "\t@echo target named vpath\n"
         "TEST_DEFAULT_PATHS := \\\n"
-        "    test/test_surface.py \\\n"
-        "    test/core # explanation; avoid $(eval ...) here\n"
-        "TEST_DEFAULT_PATHS += test/io_tests\n"
+        "    test/e2e/test_surface.py \\\n"
+        "    test/unit # explanation; avoid $(eval ...) here\n"
+        "TEST_DEFAULT_PATHS += test/physics\n"
     )
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_a.py": API_TEST_SOURCE,
-            "test/io_tests/test_b.py": PHYSICS_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_a.py": API_TEST_SOURCE,
+            "test/physics/test_b.py": PHYSICS_TEST_SOURCE,
         },
         makefile=makefile,
     )
@@ -617,7 +629,7 @@ def test_invalid_makefile_fails_with_diagnostic(
 ) -> None:
     """Missing, unparseable, or broken Makefile TEST_DEFAULT_PATHS fails with [X]."""
     files = {
-        "test/core/test_ok.py": API_TEST_SOURCE,
+        "test/unit/test_ok.py": API_TEST_SOURCE,
         "src/supy/__init__.py": "",
     }
     repo = _make_repo(tmp_path, files, makefile=makefile_content)
@@ -638,13 +650,13 @@ def test_bare_carriage_return_in_comment_does_not_create_phantom_lane(
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan/test_stray.py": API_TEST_SOURCE,
         },
         makefile=None,
     )
     (repo / "Makefile").write_bytes(
-        b"TEST_DEFAULT_PATHS := test/core\n# note\rTEST_DEFAULT_PATHS += test/orphan\n"
+        b"TEST_DEFAULT_PATHS := test/unit\n# note\rTEST_DEFAULT_PATHS += test/orphan\n"
     )
 
     rc = _run(repo)
@@ -660,10 +672,10 @@ def test_bare_carriage_return_at_eof_is_rejected(tmp_path: Path, capsys) -> None
     """A trailing bare CR without LF is not stripped as CRLF."""
     repo = _make_repo(
         tmp_path,
-        {"test/core/test_ok.py": API_TEST_SOURCE},
+        {"test/unit/test_ok.py": API_TEST_SOURCE},
         makefile=None,
     )
-    (repo / "Makefile").write_bytes(b"TEST_DEFAULT_PATHS := test/core\r")
+    (repo / "Makefile").write_bytes(b"TEST_DEFAULT_PATHS := test/unit\r")
 
     rc = _run(repo)
     captured = capsys.readouterr()
@@ -712,7 +724,7 @@ def test_non_make_whitespace_and_control_chars_are_rejected(
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan/test_stray.py": API_TEST_SOURCE,
         },
         makefile=makefile_content,
@@ -733,10 +745,10 @@ def test_trailing_backslash_at_eof_without_newline_is_rejected(
     """A backslash at EOF with no following newline is preserved and rejected."""
     repo = _make_repo(
         tmp_path,
-        {"test/core/test_ok.py": API_TEST_SOURCE},
+        {"test/unit/test_ok.py": API_TEST_SOURCE},
         makefile=None,
     )
-    (repo / "Makefile").write_bytes(b"TEST_DEFAULT_PATHS := test/core\\")
+    (repo / "Makefile").write_bytes(b"TEST_DEFAULT_PATHS := test/unit\\")
 
     rc = _run(repo)
     captured = capsys.readouterr()
@@ -745,6 +757,24 @@ def test_trailing_backslash_at_eof_without_newline_is_rejected(
     assert "[X]" in captured.err
     assert "unsupported path characters" in captured.err
     assert captured.err.isascii()
+
+
+def _subject_rel_for_source(source: str) -> str:
+    """Return a Wave 3 path matching ``source``'s module-level ``pytestmark``."""
+    for line in source.splitlines():
+        stripped = line.strip()
+        if not stripped.startswith("pytestmark"):
+            continue
+        if "tooling" in stripped:
+            return "test/tooling/test_subject.py"
+        if "physics" in stripped:
+            return "test/physics/test_subject.py"
+        if "native" in stripped and "e2e" in stripped:
+            return "test/e2e/test_subject.py"
+        if "native" in stripped:
+            return "test/native/test_subject.py"
+        break
+    return "test/unit/test_subject.py"
 
 
 @pytest.mark.parametrize(
@@ -1008,11 +1038,12 @@ def test_axis_marker_detection(
     tmp_path: Path, capsys, source: str, should_pass: bool
 ) -> None:
     """Single-axis lint accepts one primary axis and rejects retired api, dual axes, or unmarked files."""
+    subject_rel = _subject_rel_for_source(source)
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_subject.py": source,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            subject_rel: source,
         },
     )
 
@@ -1025,7 +1056,7 @@ def test_axis_marker_detection(
     else:
         assert rc == 1
         assert "[X]" in captured.err
-        assert "test/core/test_subject.py" in captured.err
+        assert subject_rel in captured.err
         assert captured.err.isascii()
 
 
@@ -1038,7 +1069,7 @@ def test_retired_api_shim_and_locked_scaffolding_removed(
     assert not hasattr(check_test_markers, "LEGACY_SHIM_MARKER")
     assert set(check_test_markers.RETIRED_AXIS_MARKERS) == {"api"}
 
-    formerly_locked = "test/io_tests/test_dailystate_output.py"
+    formerly_locked = "test/physics/test_dailystate_output.py"
     dual_api_physics = (
         "import pytest\n"
         "pytestmark = [pytest.mark.api, pytest.mark.physics]\n"
@@ -1057,10 +1088,10 @@ def test_retired_api_shim_and_locked_scaffolding_removed(
         repo = _make_repo(
             tmp_path / case_name,
             {
-                "test/test_surface.py": NATIVE_TEST_SOURCE,
+                "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
                 formerly_locked: source,
             },
-            makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
+            makefile="TEST_DEFAULT_PATHS := test/e2e test/physics\n",
         )
         rc = _run(repo)
         captured = capsys.readouterr()
@@ -1071,10 +1102,10 @@ def test_retired_api_shim_and_locked_scaffolding_removed(
     valid_repo = _make_repo(
         tmp_path / "valid_physics",
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
             formerly_locked: PHYSICS_TEST_SOURCE,
         },
-        makefile="TEST_DEFAULT_PATHS := test/test_surface.py test/io_tests\n",
+        makefile="TEST_DEFAULT_PATHS := test/e2e test/physics\n",
     )
     rc = _run(valid_repo)
     captured = capsys.readouterr()
@@ -1086,12 +1117,12 @@ def test_retired_api_shim_and_locked_scaffolding_removed(
 def test_auto_applied_dir_rejects_explicit_axis_or_retired_api(
     tmp_path: Path, capsys
 ) -> None:
-    """Files under test/umep/ must not declare explicit axis or retired api markers."""
+    """Files under test/native/umep/ must not declare explicit axis or retired api markers."""
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/umep/test_conflict.py": LEGACY_API_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/native/umep/test_conflict.py": LEGACY_API_TEST_SOURCE,
         },
     )
 
@@ -1099,7 +1130,7 @@ def test_auto_applied_dir_rejects_explicit_axis_or_retired_api(
     captured = capsys.readouterr()
 
     assert rc == 1
-    assert "test/umep/test_conflict.py" in captured.err
+    assert "test/native/umep/test_conflict.py" in captured.err
     assert "auto-applied" in captured.err
 
 
@@ -1108,8 +1139,8 @@ def test_suffix_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -> No
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/sample_test.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/sample_test.py": UNMARKED_TEST_SOURCE,
         },
     )
 
@@ -1118,7 +1149,7 @@ def test_suffix_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -> No
 
     assert rc == 1
     assert "[X]" in captured.err
-    assert "test/core/sample_test.py" in captured.err
+    assert "test/unit/sample_test.py" in captured.err
 
 
 def test_mixed_case_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -> None:
@@ -1126,8 +1157,8 @@ def test_mixed_case_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/Test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/Test_unmarked.py": UNMARKED_TEST_SOURCE,
         },
     )
 
@@ -1136,22 +1167,22 @@ def test_mixed_case_test_file_missing_marker_is_caught(tmp_path: Path, capsys) -
 
     assert rc == 1
     assert "[X]" in captured.err
-    assert "test/core/Test_unmarked.py" in captured.err
+    assert "test/unit/Test_unmarked.py" in captured.err
     assert captured.err.isascii()
 
 
 def test_invalid_utf8_in_auto_applied_dir_reports_read_error(
     tmp_path: Path, capsys
 ) -> None:
-    """Invalid UTF-8 under test/umep/ still reports a read error."""
+    """Invalid UTF-8 under test/native/umep/ still reports a read error."""
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
         },
     )
-    bad_umep = repo / "test" / "umep" / "test_bad.py"
+    bad_umep = repo / "test" / "native" / "umep" / "test_bad.py"
     bad_umep.parent.mkdir(parents=True, exist_ok=True)
     bad_umep.write_bytes(b"\xff\xfeinvalid utf8")
 
@@ -1160,7 +1191,7 @@ def test_invalid_utf8_in_auto_applied_dir_reports_read_error(
 
     assert rc == 1
     assert "[X]" in captured.err
-    assert "test/umep/test_bad.py" in captured.err
+    assert "test/native/umep/test_bad.py" in captured.err
     assert captured.err.isascii()
 
 
@@ -1169,8 +1200,8 @@ def test_marker_and_orphan_failures_both_reported(tmp_path: Path, capsys) -> Non
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
     )
@@ -1179,7 +1210,7 @@ def test_marker_and_orphan_failures_both_reported(tmp_path: Path, capsys) -> Non
     captured = capsys.readouterr()
 
     assert rc == 1
-    assert "test/core/test_unmarked.py" in captured.err
+    assert "test/unit/test_unmarked.py" in captured.err
     assert "test/orphan_dir/test_stray.py" in captured.err
     assert captured.err.count("[X]") >= 2
 
@@ -1191,12 +1222,12 @@ def test_covered_file_symlink_preserves_collection_identity(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/fixtures/shared_case.py": API_TEST_SOURCE,
         },
     )
-    alias = repo / "test" / "core" / "test_alias.py"
+    alias = repo / "test" / "unit" / "test_alias.py"
     _create_symlink(alias, repo / "test" / "fixtures" / "shared_case.py")
 
     rc = _run(repo)
@@ -1215,11 +1246,11 @@ def test_escaping_file_symlink_reports_structured_error_without_masking(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
         },
     )
-    escape_link = repo / "test" / "core" / "test_escape.py"
+    escape_link = repo / "test" / "unit" / "test_escape.py"
     _create_symlink(escape_link, outside_file)
 
     rc = _run(repo)
@@ -1227,8 +1258,8 @@ def test_escaping_file_symlink_reports_structured_error_without_masking(
 
     assert rc == 1
     assert "escapes repository root" in captured.err
-    assert "test/core/test_escape.py" in captured.err
-    assert "test/core/test_unmarked.py" in captured.err
+    assert "test/unit/test_escape.py" in captured.err
+    assert "test/unit/test_unmarked.py" in captured.err
     assert captured.err.isascii()
 
 
@@ -1239,19 +1270,19 @@ def test_invalid_utf8_in_repo_test_file_reports_structured_error(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
     )
-    (repo / "test" / "core" / "test_bad_utf8.py").write_bytes(b"\xff\xfe\x00")
+    (repo / "test" / "unit" / "test_bad_utf8.py").write_bytes(b"\xff\xfe\x00")
 
     rc = _run(repo)
     captured = capsys.readouterr()
 
     assert rc == 1
     assert "unable to read test files as UTF-8" in captured.err
-    assert "test/core/test_bad_utf8.py" in captured.err
+    assert "test/unit/test_bad_utf8.py" in captured.err
     assert "test/orphan_dir/test_stray.py" in captured.err
     assert captured.err.isascii()
 
@@ -1264,8 +1295,8 @@ def test_directory_symlink_under_test_is_rejected(tmp_path: Path, capsys) -> Non
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
         },
     )
     linked_dir = repo / "test" / "linked_suite"
@@ -1284,14 +1315,14 @@ def test_directory_symlink_under_test_is_rejected(tmp_path: Path, capsys) -> Non
 def test_symlinked_test_root_is_rejected(tmp_path: Path, capsys) -> None:
     """A symlinked test/ root is rejected before traversal."""
     external_test = tmp_path / "external_test"
-    (external_test / "core").mkdir(parents=True)
-    (external_test / "core" / "test_ok.py").write_text(
+    (external_test / "unit").mkdir(parents=True)
+    (external_test / "unit" / "test_ok.py").write_text(
         API_TEST_SOURCE, encoding="utf-8"
     )
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / "Makefile").write_text(
-        "TEST_DEFAULT_PATHS := test/core\n", encoding="utf-8"
+        "TEST_DEFAULT_PATHS := test/unit\n", encoding="utf-8"
     )
     _create_symlink(repo / "test", external_test, target_is_directory=True)
 
@@ -1307,7 +1338,7 @@ def test_symlinked_test_root_is_rejected(tmp_path: Path, capsys) -> None:
 def test_nested_define_blocks_are_rejected(tmp_path: Path, capsys) -> None:
     """Makefile define blocks are rejected fail-closed rather than skipped."""
     makefile = (
-        "TEST_DEFAULT_PATHS := test/core\n"
+        "TEST_DEFAULT_PATHS := test/unit\n"
         "define OUTER\n"
         "define INNER\n"
         "unused\n"
@@ -1318,7 +1349,7 @@ def test_nested_define_blocks_are_rejected(tmp_path: Path, capsys) -> None:
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
         makefile=makefile,
@@ -1339,11 +1370,11 @@ def test_cyclic_symlink_reports_structured_error_without_masking(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
         },
     )
-    loop_link = repo / "test" / "core" / "loop"
+    loop_link = repo / "test" / "unit" / "loop"
     _create_symlink(loop_link, loop_link)
 
     rc = _run(repo)
@@ -1351,8 +1382,8 @@ def test_cyclic_symlink_reports_structured_error_without_masking(
 
     assert rc == 1
     assert "cyclic or unresolvable symlink" in captured.err
-    assert "test/core/loop" in captured.err
-    assert "test/core/test_unmarked.py" in captured.err
+    assert "test/unit/loop" in captured.err
+    assert "test/unit/test_unmarked.py" in captured.err
     assert captured.err.isascii()
 
 
@@ -1361,32 +1392,32 @@ def test_broken_symlink_reports_structured_error(tmp_path: Path, capsys) -> None
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
         },
     )
-    broken_link = repo / "test" / "core" / "test_broken.py"
-    _create_symlink(broken_link, repo / "test" / "core" / "does_not_exist.py")
+    broken_link = repo / "test" / "unit" / "test_broken.py"
+    _create_symlink(broken_link, repo / "test" / "unit" / "does_not_exist.py")
 
     rc = _run(repo)
     captured = capsys.readouterr()
 
     assert rc == 1
     assert "broken symlink under test/" in captured.err
-    assert "test/core/test_broken.py" in captured.err
+    assert "test/unit/test_broken.py" in captured.err
     assert captured.err.isascii()
 
 
 def test_form_feed_inside_comment_does_not_split_line(tmp_path: Path, capsys) -> None:
     """Non-Make separators like form-feed stay inside comments."""
     makefile = (
-        "TEST_DEFAULT_PATHS := test/core\n"
+        "TEST_DEFAULT_PATHS := test/unit\n"
         "# note\fTEST_DEFAULT_PATHS += test/orphan_dir\n"
     )
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
         makefile=makefile,
@@ -1405,15 +1436,15 @@ def test_standalone_backslash_continuation_preserves_reassignment(
 ) -> None:
     """A standalone backslash joins the following tab-prefixed assignment."""
     makefile = (
-        "TEST_DEFAULT_PATHS := test/core test/orphan_dir\n"
+        "TEST_DEFAULT_PATHS := test/unit test/orphan_dir\n"
         "dummy:\n"
         "\\\n"
-        "\tTEST_DEFAULT_PATHS := test/core\n"
+        "\tTEST_DEFAULT_PATHS := test/unit\n"
     )
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
         makefile=makefile,
@@ -1432,14 +1463,14 @@ def test_even_trailing_backslashes_do_not_swallow_next_assignment(
 ) -> None:
     """Two trailing backslashes in a comment do not absorb the next assignment."""
     makefile = (
-        "TEST_DEFAULT_PATHS := test/core test/orphan_dir\n"
+        "TEST_DEFAULT_PATHS := test/unit test/orphan_dir\n"
         "# Two trailing backslashes: \\\\\n"
-        "TEST_DEFAULT_PATHS := test/core\n"
+        "TEST_DEFAULT_PATHS := test/unit\n"
     )
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/orphan_dir/test_stray.py": API_TEST_SOURCE,
         },
         makefile=makefile,
@@ -1463,11 +1494,11 @@ def test_non_searchable_default_lane_entry_reports_error_without_masking(
     repo = _make_repo(
         tmp_path,
         {
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
             "test/non_searchable/test_hidden.py": API_TEST_SOURCE,
         },
         makefile=(
-            "TEST_DEFAULT_PATHS := test/core test/non_searchable/test_hidden.py\n"
+            "TEST_DEFAULT_PATHS := test/unit test/non_searchable/test_hidden.py\n"
         ),
     )
     blocked = repo / "test" / "non_searchable"
@@ -1482,7 +1513,7 @@ def test_non_searchable_default_lane_entry_reports_error_without_masking(
     assert "[X]" in captured.err
     assert "TEST_DEFAULT_PATHS entry cannot be inspected" in captured.err
     assert "test/non_searchable/test_hidden.py" in captured.err
-    assert "test/core/test_unmarked.py" in captured.err
+    assert "test/unit/test_unmarked.py" in captured.err
     assert captured.err.isascii()
 
 
@@ -1496,8 +1527,8 @@ def test_non_searchable_directory_reports_stat_error_without_masking(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
             "test/non_searchable/test_hidden.py": API_TEST_SOURCE,
         },
     )
@@ -1513,7 +1544,7 @@ def test_non_searchable_directory_reports_stat_error_without_masking(
     assert "[X]" in captured.err
     assert "unable to stat test entry" in captured.err
     assert "test/non_searchable/test_hidden.py" in captured.err
-    assert "test/core/test_unmarked.py" in captured.err
+    assert "test/unit/test_unmarked.py" in captured.err
     assert captured.err.isascii()
 
 
@@ -1525,8 +1556,8 @@ def test_unreadable_directory_reports_traversal_error(tmp_path: Path, capsys) ->
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/unreadable_dir/test_hidden.py": UNMARKED_TEST_SOURCE,
         },
     )
@@ -1559,11 +1590,11 @@ def test_windows_directory_junction_under_test_is_rejected(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
         },
     )
-    junction_dir = repo / "test" / "core" / "external_junction"
+    junction_dir = repo / "test" / "unit" / "external_junction"
     proc = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(junction_dir), str(external_dir)],
         capture_output=True,
@@ -1583,7 +1614,7 @@ def test_windows_directory_junction_under_test_is_rejected(
     assert rc == 1
     assert "[X]" in captured.err
     assert "unsupported directory symlink or junction" in captured.err
-    assert "test/core/external_junction" in captured.err
+    assert "test/unit/external_junction" in captured.err
     assert captured.err.isascii()
 
 
@@ -1595,8 +1626,8 @@ def test_non_ascii_orphan_path_is_escaped_in_diagnostics(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": API_TEST_SOURCE,
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_surface.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             orphan_name: API_TEST_SOURCE,
         },
     )
@@ -1622,11 +1653,11 @@ def test_missing_test_dir_fails(tmp_path: Path, capsys) -> None:
 def test_find_orphan_test_files_accepts_custom_makefile_path(tmp_path: Path) -> None:
     """Helper accepts explicit makefile_path and test_root for isolated testing."""
     custom_mk = tmp_path / "alt.mk"
-    custom_mk.write_text("TEST_DEFAULT_PATHS := test/core\n", encoding="utf-8")
+    custom_mk.write_text("TEST_DEFAULT_PATHS := test/unit\n", encoding="utf-8")
     _make_repo(
         tmp_path,
         {
-            "test/core/test_ok.py": API_TEST_SOURCE,
+            "test/unit/test_ok.py": API_TEST_SOURCE,
             "test/stray/test_bad.py": API_TEST_SOURCE,
         },
         makefile=None,
@@ -1997,9 +2028,9 @@ def test_ast_baseline_ratchet_and_update_workflow(tmp_path: Path, capsys) -> Non
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_sim.py": param_src,
-            "test/core/test_cli.py": e2e_src,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/physics/test_sim.py": param_src,
+            "test/native/test_cli.py": e2e_src,
         },
     )
 
@@ -2007,8 +2038,8 @@ def test_ast_baseline_ratchet_and_update_workflow(tmp_path: Path, capsys) -> Non
     rc = _run(repo)
     err = capsys.readouterr().err
     assert rc == 1
-    assert "parametrised_simulation: NEW test/core/test_sim.py::test_sim" in err
-    assert "unmarked_e2e: NEW test/core/test_cli.py::test_cli" in err
+    assert "parametrised_simulation: NEW test/physics/test_sim.py::test_sim" in err
+    assert "unmarked_e2e: NEW test/native/test_cli.py::test_cli" in err
     assert err.isascii()
 
     # --update-ast-baseline writes canonical ASCII baseline; subsequent run passes.
@@ -2025,34 +2056,35 @@ def test_ast_baseline_ratchet_and_update_workflow(tmp_path: Path, capsys) -> Non
     raw_text = baseline_file.read_text(encoding="utf-8")
     assert raw_text.isascii()
     assert json.loads(raw_text)["parametrised_simulation"] == {
-        "test/core/test_sim.py::test_sim": 1
+        "test/physics/test_sim.py::test_sim": 1
     }
 
     assert _run(repo) == 0
     capsys.readouterr()
 
     # Increasing call count fails with INCREASED.
-    (repo / "test/core/test_sim.py").write_text(
+    (repo / "test/physics/test_sim.py").write_text(
         param_src + "    SUEWSSimulation.from_sample_data()\n", encoding="utf-8"
     )
     rc = _run(repo)
     err = capsys.readouterr().err
     assert rc == 1
-    assert "INCREASED test/core/test_sim.py::test_sim (1 -> 2)" in err
+    assert "INCREASED test/physics/test_sim.py::test_sim (1 -> 2)" in err
 
     # Removing both violations triggers STALE until baseline is refreshed.
-    (repo / "test/core/test_sim.py").write_text(PHYSICS_TEST_SOURCE, encoding="utf-8")
-    (repo / "test/core/test_cli.py").write_text(
-        "import subprocess, pytest\n"
-        "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
-        'def test_cli():\n    subprocess.run(["suews-validate"])\n',
+    (repo / "test/physics/test_sim.py").write_text(
+        PHYSICS_TEST_SOURCE, encoding="utf-8"
+    )
+    (repo / "test/native/test_cli.py").write_text(
+        "import pytest\npytestmark = pytest.mark.native\n"
+        "def test_cli():\n    assert True\n",
         encoding="utf-8",
     )
     rc = _run(repo)
     err = capsys.readouterr().err
     assert rc == 1
-    assert "parametrised_simulation: STALE test/core/test_sim.py::test_sim" in err
-    assert "unmarked_e2e: STALE test/core/test_cli.py::test_cli" in err
+    assert "parametrised_simulation: STALE test/physics/test_sim.py::test_sim" in err
+    assert "unmarked_e2e: STALE test/native/test_cli.py::test_cli" in err
 
     rc = check_test_markers.main([
         "check_test_markers.py",
@@ -2092,8 +2124,8 @@ def test_ast_baseline_malformed_json_fails_closed(
     repo = _make_repo(
         tmp_path,
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_ok.py": UNIT_TEST_SOURCE,
         },
     )
     bad_path = tmp_path / "bad_baseline.json"
@@ -2119,8 +2151,8 @@ def test_ast_baseline_missing_explicit_and_update_guardrails(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_ok.py": UNIT_TEST_SOURCE,
         },
     )
 
@@ -2135,7 +2167,7 @@ def test_ast_baseline_missing_explicit_and_update_guardrails(
     assert "AST baseline file not found" in capsys.readouterr().err
 
     # --update-ast-baseline refuses to overwrite when a test file fails lint.
-    (repo / "test/core/test_broken.py").write_text("def broken(:\n", encoding="utf-8")
+    (repo / "test/unit/test_broken.py").write_text("def broken(:\n", encoding="utf-8")
     rc = check_test_markers.main([
         "check_test_markers.py",
         "--update-ast-baseline",
@@ -2144,7 +2176,7 @@ def test_ast_baseline_missing_explicit_and_update_guardrails(
     assert rc == 1
     capsys.readouterr()
     assert not (repo / check_test_markers.DEFAULT_AST_BASELINE_REL).exists()
-    (repo / "test/core/test_broken.py").unlink()
+    (repo / "test/unit/test_broken.py").unlink()
 
     # Escaping default baseline symlink is rejected on both read and write.
     outside = tmp_path / "outside.json"
@@ -2279,8 +2311,8 @@ def test_explicit_ast_baseline_update_still_rejects_symlinks(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_ok.py": UNIT_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_ok.py": UNIT_TEST_SOURCE,
         },
     )
     outside = tmp_path / "outside.json"
@@ -2633,8 +2665,8 @@ def test_inaccessible_ast_baseline_parent_reports_structured_error(
     repo = _make_repo(
         tmp_path / "repo",
         {
-            "test/test_surface.py": NATIVE_TEST_SOURCE,
-            "test/core/test_unmarked.py": UNMARKED_TEST_SOURCE,
+            "test/e2e/test_surface.py": NATIVE_TEST_SOURCE,
+            "test/unit/test_unmarked.py": UNMARKED_TEST_SOURCE,
         },
     )
     denied = tmp_path / "denied"
@@ -2654,7 +2686,7 @@ def test_inaccessible_ast_baseline_parent_reports_structured_error(
     err = capsys.readouterr().err
     assert rc == 1
     assert "unable to load AST baseline" in err
-    assert "test/core/test_unmarked.py" in err
+    assert "test/unit/test_unmarked.py" in err
     assert err.isascii()
 
 
@@ -2904,7 +2936,7 @@ def test_stacked_parametrize_canonical_collapse_and_combo_bound(
     )
     assert any("e2e_param_limit:" in e for e in errs)
 
-    _make_repo(tmp_path, {"test/core/test_over.py": src_over})
+    _make_repo(tmp_path, {"test/e2e/test_over.py": src_over})
     baseline_path = tmp_path / "scripts/lint/test_ast_guards_baseline.json"
     assert (
         check_test_markers.main([
@@ -3003,13 +3035,12 @@ def test_helper_varargs_and_non_subprocess_param_limit_exclusion() -> None:
 
 
 @pytest.mark.core
-def test_main_enforces_wave3_directory_bijection_when_wave3_layout(
+def test_main_enforces_wave3_directory_bijection_unconditionally(
     tmp_path: Path, capsys
 ) -> None:
-    """Wave 3 trees enforce axis/e2e directory bijection in check_test_markers.main()."""
+    """check_test_markers.main() unconditionally enforces Wave 3 axis/e2e bijection."""
     makefile = (
-        "TEST_DEFAULT_PATHS := test/core\n"
-        "TEST_WAVE3_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e\n"
+        "TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e\n"
     )
     repo_bad = _make_repo(
         tmp_path / "bad_axis",
@@ -3037,6 +3068,18 @@ def test_main_enforces_wave3_directory_bijection_when_wave3_layout(
     assert _run(repo_e2e) == 1
     assert "expects 'test/e2e/'" in capsys.readouterr().err
 
+    repo_legacy = _make_repo(
+        tmp_path / "legacy_subdir",
+        {
+            "test/core/test_legacy.py": (
+                "import pytest\npytestmark = pytest.mark.unit\ndef test_leg(): pass\n"
+            ),
+        },
+        makefile="TEST_DEFAULT_PATHS := test/core\n",
+    )
+    assert _run(repo_legacy) == 1
+    assert "expects 'test/unit/'" in capsys.readouterr().err
+
     repo_ok = _make_repo(
         tmp_path / "ok_wave3",
         {
@@ -3050,3 +3093,58 @@ def test_main_enforces_wave3_directory_bijection_when_wave3_layout(
         makefile=makefile,
     )
     assert _run(repo_ok) == 0, capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("script_rel", "has_help"),
+    [
+        ("scripts/lint/check_cost_markers.py", True),
+        ("scripts/lint/check_test_duration.py", True),
+        ("scripts/lint/check_test_markers.py", True),
+        ("scripts/lint/check_physics_tier_delta.py", False),
+        ("scripts/lint/check_test_debt.py", True),
+    ],
+)
+def test_lint_scripts_load_without_test_layout_paths(
+    tmp_path: Path, script_rel: str, has_help: bool
+) -> None:
+    """Lint scripts run standalone without scripts/suews/test_layout_paths.py (#2368)."""
+    isolated = tmp_path / "isolated_lint"
+    target = isolated / script_rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        (REPO_ROOT / script_rel).read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    if script_rel == "scripts/lint/check_test_duration.py":
+        cm = isolated / "scripts/lint/check_cost_markers.py"
+        cm.write_text(
+            (REPO_ROOT / "scripts/lint/check_cost_markers.py").read_text(
+                encoding="utf-8"
+            ),
+            encoding="utf-8",
+        )
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    cmd = (
+        [sys.executable, str(target), "--help"]
+        if has_help
+        else [
+            sys.executable,
+            "-c",
+            (
+                "import importlib.util, sys; "
+                f"spec = importlib.util.spec_from_file_location('mod', {str(target)!r}); "
+                "mod = importlib.util.module_from_spec(spec); "
+                "sys.modules['mod'] = mod; "
+                "spec.loader.exec_module(mod)"
+            ),
+        ]
+    )
+    proc = subprocess.run(
+        cmd,
+        cwd=isolated,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr

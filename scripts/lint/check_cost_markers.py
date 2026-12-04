@@ -72,15 +72,14 @@ Usage::
 
     python scripts/lint/check_cost_markers.py ci-metrics/ [--markdown SUMMARY]
     python scripts/lint/check_cost_markers.py api.json physics-pytest.json --histogram
-    python scripts/lint/check_cost_markers.py ci-metrics/ --test-file test/core/test_x.py --json out.json
+    python scripts/lint/check_cost_markers.py ci-metrics/ --test-file test/unit/test_x.py --json out.json
     python scripts/lint/check_cost_markers.py ci-metrics/ --baseline-metrics base-metrics/ --budget-warn 30
 """
 
 from __future__ import annotations
 
 import argparse
-from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 import json
 import math
@@ -746,28 +745,6 @@ def load_tests(
     return tests, sources
 
 
-LEGACY_ONLY_SUBDIRS: frozenset[str] = frozenset({
-    "core",
-    "data_model",
-    "io_tests",
-    "cmd",
-    "docs",
-    "knowledge",
-    "mcp",
-    "umep",
-})
-WAVE3_ONLY_SUBDIRS: frozenset[str] = frozenset({
-    "tooling",
-    "unit",
-    "native",
-    "e2e",
-})
-SHARED_TEST_SUBDIRS: frozenset[str] = frozenset({"physics"})
-LEGACY_TEST_SUBDIRS: frozenset[str] = LEGACY_ONLY_SUBDIRS | SHARED_TEST_SUBDIRS
-WAVE3_TEST_SUBDIRS: frozenset[str] = WAVE3_ONLY_SUBDIRS | SHARED_TEST_SUBDIRS
-_VALID_LAYOUTS: frozenset[str] = frozenset({"legacy", "wave3"})
-
-
 def _posix_path(path: str) -> str:
     """Return a repository-relative path in the form pytest writes into a node id."""
     path = path.replace("\\", "/")
@@ -784,258 +761,32 @@ def _split_node_id(node_id: str) -> tuple[str, str | None]:
     return _posix_path(file_part), member_part
 
 
-def _is_valid_node_member(member: str | None) -> bool:
-    """Return True when ``member`` is ``None`` or a well-formed pytest member suffix."""
-    if member is None:
-        return True
-    if not member or member != member.strip():
-        return False
-    if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in member):
-        return False
-    head, bracket, param_tail = member.partition("[")
-    if not head:
-        return False
-    if bracket and (not param_tail or not param_tail.endswith("]")):
-        return False
-    return all(seg and seg == seg.strip() for seg in head.split("::"))
-
-
-def _test_path_parts(rel_posix: str) -> tuple[str, ...] | None:
-    """Return validated path segments for a relative path under ``test/``."""
-    if not rel_posix or rel_posix.startswith(("/", "\\")):
-        return None
-    normalised = _posix_path(rel_posix)
-    if not normalised.startswith("test/"):
-        return None
-    parts = tuple(normalised.split("/"))
-    if any(not part or part in {".", ".."} for part in parts):
-        return None
-    return parts
-
-
-def _path_layout_kind(parts: tuple[str, ...]) -> str:
-    """Classify a validated ``test/`` path as legacy_only, wave3_only, shared, or other."""
-    if len(parts) == 2:
-        return "legacy_only" if parts[1].endswith(".py") else "other"
-    subdir = parts[1]
-    if subdir in LEGACY_ONLY_SUBDIRS:
-        return "legacy_only"
-    if subdir in WAVE3_ONLY_SUBDIRS:
-        return "wave3_only"
-    if subdir in SHARED_TEST_SUBDIRS:
-        return "shared"
-    return "other"
-
-
-def infer_nodes_layout(nodes: Iterable[str]) -> str | None:
-    """Infer ``"legacy"`` or ``"wave3"`` from disjoint layout-identifying paths."""
-    has_legacy = False
-    has_wave3 = False
-    for node in nodes:
-        file_part, _ = _split_node_id(node)
-        parts = _test_path_parts(file_part)
-        if parts is None:
-            continue
-        kind = _path_layout_kind(parts)
-        if kind == "legacy_only":
-            has_legacy = True
-        elif kind == "wave3_only":
-            has_wave3 = True
-        if has_legacy and has_wave3:
-            return None
-    if has_legacy:
-        return "legacy"
-    if has_wave3:
-        return "wave3"
-    return None
-
-
-def _is_cross_layout_pair(
-    path_a: str,
-    path_b: str,
-    *,
-    source_layout: str | None = None,
-    target_layout: str | None = None,
-) -> bool:
-    """Return True when ``path_a`` and ``path_b`` form a legacy <-> Wave 3 file move."""
-    if source_layout is not None and source_layout not in _VALID_LAYOUTS:
-        raise ValueError(f"unknown source_layout {source_layout!r}")
-    if target_layout is not None and target_layout not in _VALID_LAYOUTS:
-        raise ValueError(f"unknown target_layout {target_layout!r}")
-    parts_a = _test_path_parts(path_a)
-    parts_b = _test_path_parts(path_b)
-    if parts_a is None or parts_b is None or parts_a == parts_b:
-        return False
-    if parts_a[-1] != parts_b[-1]:
-        return False
-    sub_a = parts_a[1] if len(parts_a) >= 3 else ""
-    sub_b = parts_b[1] if len(parts_b) >= 3 else ""
-    if sub_a == sub_b:
-        return False
-    kind_a = _path_layout_kind(parts_a)
-    kind_b = _path_layout_kind(parts_b)
-    if "other" in (kind_a, kind_b) or kind_a == kind_b:
-        return False
-    if source_layout is not None and source_layout == target_layout:
-        return False
-    if kind_a == "legacy_only" and kind_b == "wave3_only":
-        return source_layout in {None, "legacy"} and target_layout in {None, "wave3"}
-    if kind_a == "wave3_only" and kind_b == "legacy_only":
-        return source_layout in {None, "wave3"} and target_layout in {None, "legacy"}
-    if source_layout == "legacy" and target_layout == "wave3":
-        return kind_a in {"legacy_only", "shared"} and kind_b in {
-            "wave3_only",
-            "shared",
-        }
-    if source_layout == "wave3" and target_layout == "legacy":
-        return kind_a in {"wave3_only", "shared"} and kind_b in {
-            "legacy_only",
-            "shared",
-        }
-    return False
-
-
-def _pair_cross_layout_remaining(
-    unmatched_sources: Sequence[str],
-    remaining_targets: Sequence[str],
-    *,
-    source_layout: str | None,
-    target_layout: str | None,
-) -> dict[str, str]:
-    """Pair remaining unmatched nodes strictly 1-to-1 across legacy and Wave 3 layouts."""
-    targets_by_key: dict[tuple[str, str | None], list[tuple[str, str]]] = defaultdict(
-        list
-    )
-    for tgt in remaining_targets:
-        tgt_file, tgt_member = _split_node_id(tgt)
-        if not _is_valid_node_member(tgt_member):
-            continue
-        tgt_parts = _test_path_parts(tgt_file)
-        if tgt_parts is None:
-            continue
-        targets_by_key[tgt_parts[-1], tgt_member].append((tgt, tgt_file))
-
-    src_candidates: dict[str, list[str]] = {}
-    tgt_candidates: dict[str, list[str]] = defaultdict(list)
-    for src in unmatched_sources:
-        src_file, src_member = _split_node_id(src)
-        if not _is_valid_node_member(src_member):
-            continue
-        src_parts = _test_path_parts(src_file)
-        if src_parts is None:
-            continue
-        matches = [
-            tgt
-            for tgt, tgt_file in targets_by_key.get((src_parts[-1], src_member), ())
-            if _is_cross_layout_pair(
-                src_file,
-                tgt_file,
-                source_layout=source_layout,
-                target_layout=target_layout,
-            )
-        ]
-        if matches:
-            src_candidates[src] = matches
-            for tgt in matches:
-                tgt_candidates[tgt].append(src)
-
-    return {
-        src: matches[0]
-        for src, matches in src_candidates.items()
-        if len(matches) == 1 and len(tgt_candidates[matches[0]]) == 1
-    }
-
-
 def _norm_node_key(node_id: str) -> str:
     """Return canonical normalised node key ``<posix_file>[::<member>]``."""
     file_part, member_part = _split_node_id(node_id)
     return file_part if member_part is None else f"{file_part}::{member_part}"
 
 
-def _resolve_exact_node_matches(
-    sources: Sequence[str],
-    targets: Sequence[str],
-) -> tuple[dict[str, str], set[str], list[str]]:
-    """Reserve literal exact matches first, then unique normalised aliases."""
+def build_normalised_node_map(
+    source_nodes: Iterable[str],
+    target_nodes: Iterable[str],
+) -> dict[str, str]:
+    """Map ``source_nodes`` onto ``target_nodes`` by exact or POSIX-normalised match."""
+    sources = list(dict.fromkeys(source_nodes))
+    targets = list(dict.fromkeys(target_nodes))
     target_set = set(targets)
-    all_target_norm_keys = {_norm_node_key(tgt) for tgt in targets}
-    mapping: dict[str, str] = {}
-    used_targets: set[str] = set()
+    norm_targets: dict[str, str] = {}
+    for tgt in targets:
+        norm_targets.setdefault(_norm_node_key(tgt), tgt)
 
-    after_literal: list[str] = []
+    mapping: dict[str, str] = {}
     for src in sources:
         if src in target_set:
             mapping[src] = src
-            used_targets.add(src)
         else:
-            after_literal.append(src)
-
-    norm_targets: dict[str, list[str]] = defaultdict(list)
-    for tgt in targets:
-        if tgt not in used_targets:
-            norm_targets[_norm_node_key(tgt)].append(tgt)
-
-    norm_sources: dict[str, list[str]] = defaultdict(list)
-    for src in after_literal:
-        norm_sources[_norm_node_key(src)].append(src)
-
-    unmatched_sources: list[str] = []
-    for src in after_literal:
-        norm_key = _norm_node_key(src)
-        exact_norm = norm_targets.get(norm_key, [])
-        if (
-            len(norm_sources[norm_key]) == 1
-            and len(exact_norm) == 1
-            and exact_norm[0] not in used_targets
-        ):
-            mapping[src] = exact_norm[0]
-            used_targets.add(exact_norm[0])
-        elif norm_key not in all_target_norm_keys:
-            unmatched_sources.append(src)
-
-    return mapping, used_targets, unmatched_sources
-
-
-def build_cross_layout_node_map(
-    source_nodes: Iterable[str],
-    target_nodes: Iterable[str],
-    *,
-    source_layout: str | None = None,
-    target_layout: str | None = None,
-) -> dict[str, str]:
-    """Map ``source_nodes`` onto ``target_nodes`` with exact-first cross-layout fallback.
-
-    Self-contained so sparse-checkout CI jobs that check out only
-    ``scripts/lint/check_cost_markers.py`` (and optionally
-    ``scripts/lint/check_test_duration.py``) never depend on ``scripts/suews/``.
-    """
-    sources = list(dict.fromkeys(source_nodes))
-    targets = list(dict.fromkeys(target_nodes))
-    mapping, used_targets, unmatched_sources = _resolve_exact_node_matches(
-        sources, targets
-    )
-
-    used_target_norm_keys = {_norm_node_key(tgt) for tgt in used_targets}
-    remaining_targets = [
-        tgt
-        for tgt in targets
-        if tgt not in used_targets and _norm_node_key(tgt) not in used_target_norm_keys
-    ]
-    if unmatched_sources and remaining_targets:
-        eff_src_layout = (
-            source_layout if source_layout is not None else infer_nodes_layout(sources)
-        )
-        eff_tgt_layout = (
-            target_layout if target_layout is not None else infer_nodes_layout(targets)
-        )
-        mapping.update(
-            _pair_cross_layout_remaining(
-                unmatched_sources,
-                remaining_targets,
-                source_layout=eff_src_layout,
-                target_layout=eff_tgt_layout,
-            )
-        )
+            norm_match = norm_targets.get(_norm_node_key(src))
+            if norm_match is not None:
+                mapping[src] = norm_match
     return mapping
 
 
@@ -1291,25 +1042,13 @@ def compute_budget_delta(
     ):
         raise ValueError("baseline call CPU totals overflowed to non-finite values")
 
-    curr_layout = (
-        current_layout
-        if current_layout is not None
-        else infer_nodes_layout(t.node_id for t in curr_measured)
-    )
-    base_layout = (
-        baseline_layout
-        if baseline_layout is not None
-        else infer_nodes_layout(t.node_id for t in base_measured)
-    )
     curr_nodes_by_axis: dict[str | None, list[str]] = {}
     for test in curr_measured:
         curr_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
     matched_by_axis: dict[str | None, dict[str, str]] = {
-        axis_key: build_cross_layout_node_map(
+        axis_key: build_normalised_node_map(
             curr_nodes,
             base_nodes_by_axis.get(axis_key, ()),
-            source_layout=curr_layout,
-            target_layout=base_layout,
         )
         for axis_key, curr_nodes in curr_nodes_by_axis.items()
     }
@@ -1515,11 +1254,10 @@ def _prepare_call_baseline(
     *,
     restricted_to: tuple[str, ...] | None,
     phase: str,
-    current_layout: str | None = None,
-) -> tuple[list[TestCost] | None, str | None]:
+) -> list[TestCost] | None:
     """Materialise, validate, filter, and phase-prepare optional baseline tests."""
     if baseline_tests is None:
-        return None, None
+        return None
     raw_baseline = list(baseline_tests)
     if not raw_baseline:
         raise ValueError("baseline_tests is empty")
@@ -1533,24 +1271,13 @@ def _prepare_call_baseline(
                 f"baseline_tests entry {item.node_id!r} has invalid outcome "
                 f"{_safe_repr(item.outcome)}"
             )
-    baseline_layout = infer_nodes_layout(item.node_id for item in raw_baseline)
     if restricted_to is not None:
         base_files = [node_file(item.node_id) for item in raw_baseline]
-        eff_target_layout = (
-            current_layout
-            if current_layout is not None
-            else infer_nodes_layout(restricted_to)
-        )
-        matched_files = build_cross_layout_node_map(
-            base_files,
-            restricted_to,
-            source_layout=baseline_layout,
-            target_layout=eff_target_layout,
-        )
+        matched_files = build_normalised_node_map(base_files, restricted_to)
         raw_baseline = [
             item for item in raw_baseline if node_file(item.node_id) in matched_files
         ]
-    return _for_call_diagnostics(raw_baseline, phase), baseline_layout
+    return _for_call_diagnostics(raw_baseline, phase)
 
 
 def _populate_budget_delta(
@@ -1560,24 +1287,20 @@ def _populate_budget_delta(
     baseline_tests: Iterable[TestCost] | None,
     phase: str,
     safe_budget: float | None,
-    current_layout: str | None = None,
 ) -> None:
     """Materialise, validate, and compute optional PR budget delta inside an advisory boundary."""
     if baseline_tests is None and safe_budget is None:
         return
     try:
-        call_raw_baseline, baseline_layout = _prepare_call_baseline(
+        call_raw_baseline = _prepare_call_baseline(
             baseline_tests,
             restricted_to=report.restricted_to,
             phase=phase,
-            current_layout=current_layout,
         )
         report.budget_delta = compute_budget_delta(
             call_raw_tests,
             baseline_tests=call_raw_baseline,
             budget_seconds=safe_budget,
-            current_layout=current_layout,
-            baseline_layout=baseline_layout,
         )
     except Exception as exc:
         report.budget_delta = None
@@ -1645,7 +1368,6 @@ def check_costs(
         advisory_errors=advisory_errors,
     )
     raw_tests = list(tests)
-    current_layout = infer_nodes_layout(test.node_id for test in raw_tests)
     if test_files is not None:
         report.restricted_to = tuple(sorted({_posix_path(path) for path in test_files}))
         raw_tests = restrict_to_files(raw_tests, report.restricted_to)
@@ -1683,7 +1405,6 @@ def check_costs(
         baseline_tests=baseline_tests,
         phase=phase,
         safe_budget=safe_budget,
-        current_layout=current_layout,
     )
     return report
 

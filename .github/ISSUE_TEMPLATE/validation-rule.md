@@ -7,7 +7,7 @@ assignees: ''
 
 ---
 
-<!-- Write the rule in words. You do not need to write code: the check is implemented from this issue, and its tests are built from your examples. -->
+<!-- Write the rule in words. You do not need to write code: the check is implemented from this issue, and its tests are built from your examples. A check that does not do what its rule already says is a bug: use the bug report template instead. If this issue corrects a check rather than adding one, a maintainer relabels it 1-bug. -->
 
 **What the rule says**
 One or two sentences a SUEWS user would understand. Example: "When STEBBS is on, the heating setpoint of each building must be below its cooling setpoint."
@@ -26,14 +26,14 @@ Tick one.
 - [ ] Proposed fix: the validator proposes a corrected value (and applies it with `--science-fixes apply`). Say which value below.
 
 **Configurations that must pass**
-At least one minimal YAML fragment that satisfies the rule.
+At least one example the rule reports nothing for. Write each example as a change to the packaged sample configuration (`src/supy/sample_data/sample_config.yml`): the YAML paths you set and their values. Say if it needs `--mode dev`.
 
 ```yaml
 
 ```
 
 **Configurations that must fail**
-At least one minimal YAML fragment that breaks the rule, with the message a user should see.
+At least one example, written the same way, for which the rule reports its finding, with the message a user should see. For a warning or a note, "fail" means the finding appears; the run may still go ahead.
 
 ```yaml
 
@@ -45,4 +45,4 @@ How the rule treats a missing value, `null`, a sentinel such as `-999`, several 
 **How this issue becomes a check** (do not edit)
 - The examples above become the rule's tests as written.
 - A reviewer from a different model family writes further passing and failing configurations from the text of this issue alone, without seeing the code, and the check must classify them as this issue says.
-- The rule's catalogue entry carries the "What the rule says" text, and the pull request shows that text beside the condition the code checks. The issue author reads it back and confirms they match before the pull request merges.
+- The rule's catalogue entry carries the "What the rule says" text, and the pull request shows that text beside the condition the code checks. The issue author (or, if the author cannot be reached, the domain owner named in `MAINTAINERS.md`) reads it back and confirms they match before the pull request merges.

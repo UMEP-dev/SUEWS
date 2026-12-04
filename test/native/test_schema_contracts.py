@@ -54,7 +54,10 @@ from supy.data_model.core.model import ForcingControl
 from supy.data_model.core.site import GrassProperties, LAIParams
 from supy.data_model.core.state import SurfaceInitialState
 from supy.data_model.core.type import RefValue, SurfaceType
-from supy.data_model.validation.derived_fields import DOC_DERIVED_DEFAULT
+from supy.data_model.validation.derived_fields import (
+    DOC_DERIVED_DEFAULT,
+    DOC_UNUSED_WHEN_OMITTED,
+)
 from supy.data_model.validation.pipeline.phase_b_rules.other_rules import (
     validate_irrigation_doy,
 )
@@ -694,6 +697,9 @@ NON_WATER_SOIL_MODELS: tuple[tuple[str, str], ...] = (
     # SurfaceProperties is the shared base model in DOC_REQUIRED_WHEN; map it
     # to a concrete non-water surface (bsoil) alongside all six concrete subclasses.
     ("SurfaceProperties", "bsoil"),
+    # The two intermediate base models are mapped the same way (gh#2076).
+    ("NonVegetatedSurfaceProperties", "paved"),
+    ("VegetatedSurfaceProperties", "grass"),
     ("PavedProperties", "paved"),
     ("BldgsProperties", "bldgs"),
     ("EvetrProperties", "evetr"),
@@ -2599,8 +2605,19 @@ def test_status_no_default_classified_ratchet(doc_snapshot) -> None:
     unexpected, stale = _evaluate_classified_ratchet(
         live_no_default, section, categories
     )
-    protected = set(section["derived_runtime"]) | set(
-        section["legitimately_optional_nullable"]
+    # Fields that graduated out of the ledger into a documented-outcome
+    # registry stay protected: documenting why an omitted value needs nothing
+    # from the user holds only while the field keeps default=None.
+    graduated = {
+        f"{model_name}.{field}"
+        for registry in (DOC_DERIVED_DEFAULT, DOC_UNUSED_WHEN_OMITTED)
+        for model_name, fields in registry.items()
+        for field in fields
+    }
+    protected = (
+        set(section["derived_runtime"])
+        | set(section["legitimately_optional_nullable"])
+        | graduated
     )
     invented_defaults = _check_nullable_preservation(protected, nullability_map)
 
@@ -2615,7 +2632,8 @@ def test_status_no_default_classified_ratchet(doc_snapshot) -> None:
         f"schema_contract_baseline.json by removing graduated field(s): {stale}"
     )
     assert not invented_defaults, (
-        "Protected derived_runtime / legitimately_optional_nullable fields must "
+        "Protected derived_runtime / legitimately_optional_nullable fields, and "
+        "fields recorded in DOC_DERIVED_DEFAULT or DOC_UNUSED_WHEN_OMITTED, must "
         "not be replaced with invented static defaults: "
         f"{invented_defaults}"
     )

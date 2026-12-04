@@ -669,6 +669,10 @@ _NON_WATER_PRESENT = (
     "(``sfr`` above zero for ``paved``, ``bldgs``, ``evetr``, ``dectr``, "
     "``grass`` or ``bsoil``)"
 )
+_NON_VEGETATED_LAND_PRESENT = (
+    "a non-vegetated land surface using these parameters is present "
+    "(``sfr`` above zero for ``paved``, ``bldgs`` or ``bsoil``)"
+)
 _SOIL_OBSERVED = _option("model.physics.soil_moisture", (1,), ("OBSERVED",))
 
 
@@ -800,9 +804,15 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         f"{_VEGETATION_PRESENT} and {_LAI_MODELLED}",
     ),
     "SurfaceProperties": _soil_conditions(_NON_WATER_PRESENT),
-    "VegetatedSurfaceProperties": _biogenic_co2_conditions(
-        _VEGETATION_PRESENT, _biogenic_respiration_present()
-    ),
+    # Shared base models, documented on their own reference pages: the soil
+    # conditions match those of the concrete non-water subclasses (gh#2076).
+    "NonVegetatedSurfaceProperties": _soil_conditions(_NON_VEGETATED_LAND_PRESENT),
+    "VegetatedSurfaceProperties": {
+        **_soil_conditions(_VEGETATION_PRESENT),
+        **_biogenic_co2_conditions(
+            _VEGETATION_PRESENT, _biogenic_respiration_present()
+        ),
+    },
     "PavedProperties": _soil_conditions(_PAVED_PRESENT),
     "BldgsProperties": {
         **_soil_conditions(_BUILDINGS_PRESENT),

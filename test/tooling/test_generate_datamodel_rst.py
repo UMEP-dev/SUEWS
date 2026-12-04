@@ -12,10 +12,11 @@ from pydantic import BaseModel, Field
 import pytest
 
 from supy.data_model.configuration.publisher import generate_json_schema
+from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.human_activity import CO2Params
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
-from supy.data_model.core.model import OutputControl
+from supy.data_model.core.model import ModelControl, OutputControl
 from supy.data_model.core.physics_families import PHYSICS_FAMILIES, resolve_scalar_name
 from supy.data_model.core.physics_orthogonal import (
     coerce_orthogonal_to_flat,
@@ -45,7 +46,9 @@ from supy.data_model.parameter_examples import (
 )
 from supy.data_model.validation.derived_fields import (
     DOC_DERIVED_DEFAULT,
+    DOC_UNUSED_WHEN_OMITTED,
     derived_default,
+    unused_when_omitted,
 )
 from supy.data_model.validation.required_fields import DOC_REQUIRED_WHEN
 
@@ -526,6 +529,8 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
         "InitialStateDectr": InitialStateDectr,
         "InitialStateGrass": InitialStateGrass,
         "OutputControl": OutputControl,
+        "ModelControl": ModelControl,
+        "SUEWSConfig": SUEWSConfig,
     }
 
     # ACT / ASSERT - every recorded field exists and lookup works
@@ -578,6 +583,90 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     # Runtime check 3: OutputControl.freq stays None on the model so SUEWSOutput.save
     # can apply the 3600 s native fallback or preserve a fixed resampled interval.
     assert OutputControl().freq is None
+
+    # Check 4 (model side only): the output directory, output groups and run
+    # bounds stay None on the model, so no static default pre-empts the
+    # fallbacks applied by the resolvers named in derived_fields.py. This does
+    # not exercise the fallbacks themselves; the default output groups are
+    # covered by test/native/test_save_supy.py::test_save_default_groups.
+    output = OutputControl()
+    assert output.dir is None
+    assert output.groups is None
+    control = ModelControl()
+    assert control.start_time is None
+    assert control.end_time is None
+
+    # Runtime check 5: an omitted schema_version resolves to the current one.
+    assert SUEWSConfig(sites=[{}]).schema_version == CURRENT_SCHEMA_VERSION
+
+
+def test_every_recorded_unused_field_reaches_the_reference(
+    generated_reference,
+) -> None:
+    """Every field recorded as unused when omitted says so on its doc page."""
+    # ARRANGE
+    output_dir, _ = generated_reference
+
+    # ACT
+    missing = []
+    for model_name, fields in DOC_UNUSED_WHEN_OMITTED.items():
+        page = output_dir / f"{model_name.lower()}.rst"
+        blocks = (
+            _option_blocks(page.read_text(encoding="utf-8")) if page.exists() else {}
+        )
+        for field, reason in fields.items():
+            expected = f":Status: Optional; {reason}"
+            if expected not in " ".join(blocks.get(field, "").split()):
+                missing.append(f"{model_name}.{field}")
+
+    # ASSERT
+    assert not missing
+
+
+def test_recorded_unused_fields_are_nullable_and_unclaimed(
+    generated_reference,
+) -> None:
+    """Unused-when-omitted entries name real no-default fields no other registry claims.
+
+    Recording a field here replaces the "supply a value" status, so the field
+    must stay ``Optional`` with ``default=None`` (no invented static default),
+    and must not also carry a validator condition or a runtime derivation.
+    """
+    # ARRANGE
+    _, doc_data = generated_reference
+    module = _load_generator_module()
+    extractor = module.ModelDocExtractor()
+    extractor.extract_all_models()
+    all_models = extractor.all_models
+
+    # ACT
+    problems = []
+    for model_name, fields in DOC_UNUSED_WHEN_OMITTED.items():
+        if model_name not in doc_data["models"]:
+            problems.append(f"{model_name}: no reference page")
+            continue
+        model_fields = all_models[model_name].model_fields
+        documented = {f["name"]: f for f in doc_data["models"][model_name]["fields"]}
+        for field in fields:
+            key = f"{model_name}.{field}"
+            if field not in model_fields or field not in documented:
+                problems.append(f"{key}: not a documented field")
+                continue
+            info = model_fields[field]
+            if info.default is not None or info.default_factory is not None:
+                problems.append(f"{key}: has a default")
+            if not documented[field]["type_info"]["is_optional"]:
+                problems.append(f"{key}: not Optional")
+            if field in DOC_REQUIRED_WHEN.get(model_name, {}):
+                problems.append(f"{key}: also in DOC_REQUIRED_WHEN")
+            if derived_default(model_name, field):
+                problems.append(f"{key}: also in DOC_DERIVED_DEFAULT")
+            if not unused_when_omitted(model_name, field):
+                problems.append(f"{key}: lookup returned nothing")
+    assert not unused_when_omitted("StorageDrainParams", "not_a_field")
+
+    # ASSERT
+    assert not problems
 
 
 @pytest.mark.parametrize(

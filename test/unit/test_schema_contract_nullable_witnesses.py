@@ -32,6 +32,7 @@ from pydantic import ValidationError
 import pytest
 
 from supy.data_model.core import SUEWSConfig
+from supy.data_model.validation.derived_fields import unused_when_omitted
 
 _DATA_MODEL_DIR = Path(__file__).resolve().parent
 if str(_DATA_MODEL_DIR) not in sys.path:
@@ -698,11 +699,13 @@ WITNESS_GROUPS: dict[str, tuple[str, Callable[[str], list[Case]], bool]] = {
         _stebbs_archetype_name,
         True,
     ),
-    "optional_store_max_fallback": (
-        "status_no_default",
-        _store_max_optional,
-        False,
-    ),
+}
+
+# Fields documented as unused when omitted (gh#2076) left the
+# ``status_no_default`` ledger section, so their null witnesses are sourced
+# from that registry instead: model.field -> case builder.
+UNUSED_WHEN_OMITTED_WITNESSES: dict[str, Callable[[str], list[Case]]] = {
+    "StorageDrainParams.store_max": _store_max_optional,
 }
 
 
@@ -723,6 +726,8 @@ def _all_cases() -> list[Case]:
         builder = WITNESS_GROUPS[group][1]
         for key in sorted(keys):
             cases.extend(builder(key))
+    for key, builder in sorted(UNUSED_WHEN_OMITTED_WITNESSES.items()):
+        cases.extend(builder(key))
     return cases
 
 
@@ -757,6 +762,36 @@ def test_every_witnessed_ledger_entry_has_cases() -> None:
                 assert any(case.rejected for case in cases), (
                     f"{key} ({group}) has no case where null is rejected"
                 )
+
+
+def test_unused_when_omitted_witnesses_are_registered() -> None:
+    """Each registry-sourced witness names a documented-unused field and has cases.
+
+    These witnesses moved out of the ledger groups, so they keep the same
+    coverage guard as ``test_every_witnessed_ledger_entry_has_cases``: at
+    least one case, including one where null is accepted.
+    """
+    # ARRANGE / ACT
+    unregistered = [
+        key
+        for key in UNUSED_WHEN_OMITTED_WITNESSES
+        if not unused_when_omitted(*key.split("."))
+    ]
+    without_cases = []
+    without_accepted_null = []
+    for key, builder in UNUSED_WHEN_OMITTED_WITNESSES.items():
+        cases = builder(key)
+        if not cases:
+            without_cases.append(key)
+        elif all(case.rejected for case in cases):
+            without_accepted_null.append(key)
+
+    # ASSERT
+    assert not unregistered
+    assert not without_cases, f"no witness case: {without_cases}"
+    assert not without_accepted_null, (
+        f"no case where null is accepted: {without_accepted_null}"
+    )
 
 
 @pytest.mark.parametrize(

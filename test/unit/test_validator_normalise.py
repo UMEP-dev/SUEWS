@@ -71,7 +71,7 @@ def _parent(cfg: dict, path: tuple):
 
 def test_every_legacy_spelling_normalises_like_the_current_one() -> None:
     sample = _sample()
-    expected = normalise_config(sample).data
+    expected = normalise_config(sample, repair=True).data
     sites = _legacy_sites(sample)
     assert len(sites) > 100, "the sample should exercise most of the alias table"
 
@@ -80,7 +80,7 @@ def test_every_legacy_spelling_normalises_like_the_current_one() -> None:
         cfg = copy.deepcopy(sample)
         parent = _parent(cfg, path)
         parent[legacy] = parent.pop(current)
-        result = normalise_config(cfg)
+        result = normalise_config(cfg, repair=True)
         if result.data != expected or (legacy, current) not in result.replacements:
             mismatches.append(".".join(map(str, (*path, legacy))))
     assert not mismatches, f"{len(mismatches)} legacy spellings differ: {mismatches}"
@@ -92,6 +92,7 @@ def test_normalise_leaves_its_input_untouched() -> None:
     physics["netradiationmethod"] = physics.pop("net_radiation")
     before = copy.deepcopy(sample)
     normalise_config(sample)
+    normalise_config(sample, repair=True)
     assert sample == before
 
 
@@ -99,8 +100,8 @@ def test_normalise_is_idempotent() -> None:
     sample = _sample()
     physics = sample["model"]["physics"]
     physics["netradiationmethod"] = physics.pop("net_radiation")
-    once = normalise_config(sample)
-    twice = normalise_config(once.data)
+    once = normalise_config(sample, repair=True)
+    twice = normalise_config(once.data, repair=True)
     assert twice.data == once.data
     assert twice.replacements == ()
 
@@ -127,10 +128,10 @@ def test_nested_stebbs_beside_a_flat_switch_is_rejected() -> None:
     with pytest.raises(ValueError, match=_AMBIGUOUS_STEBBS):
         normalise_config(cfg)
 
-    # The in-memory structural check keeps its repair: the nested value is
-    # kept and the flat one dropped, as if it had never been given.
-    repaired = normalise_config(cfg, reject_ambiguous_stebbs=False).data
-    assert repaired == normalise_config(_sample()).data
+    # The structural check repairs it: the nested value is kept and the flat
+    # one dropped, as if it had never been given.
+    repaired = normalise_config(cfg, repair=True).data
+    assert repaired == normalise_config(_sample(), repair=True).data
 
 
 @pytest.mark.parametrize("pipeline", ["B", "BC"])
@@ -156,3 +157,36 @@ def test_command_reports_ambiguous_stebbs(tmp_path, args: list[str]) -> None:
     assert result.exit_code == 1, result.output
     envelope = json.loads(result.stdout)
     assert any(_AMBIGUOUS_STEBBS in str(e.get("message")) for e in envelope["errors"])
+
+
+def _sample_with_malformed_nested_stebbs() -> dict:
+    """The sample with a null ``stebbs.enabled`` and a stray legacy ``value``."""
+    cfg = _sample()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["enabled"] = None
+    stebbs["value"] = 0
+    return cfg
+
+
+def test_only_the_structural_check_repairs_legacy_shapes() -> None:
+    cfg = _sample_with_malformed_nested_stebbs()
+
+    as_given = normalise_config(cfg).data["model"]["physics"]["stebbs"]
+    assert as_given["enabled"] is None
+    assert as_given["value"] == 0
+
+    repaired = normalise_config(cfg, repair=True).data["model"]["physics"]["stebbs"]
+    assert "value" not in repaired
+
+
+def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> None:
+    """BC hands the scientific check's input to the model check unrepaired."""
+    report = validate_config(
+        _sample_with_malformed_nested_stebbs(),
+        pipeline="BC",
+        mode="dev",
+        continue_on_error=True,
+    )
+    codes = {i.code for i in report.issues if i.phase == "C"}
+    assert "C.PYDANTIC.EXTRA_FORBIDDEN" in codes
+    assert report.verdict not in {"config_runnable", "run_ready"}

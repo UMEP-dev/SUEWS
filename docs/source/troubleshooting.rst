@@ -266,10 +266,10 @@ Example of annotated output::
 
 To fix validation errors:
 
-1. Generate an annotated YAML file using one of these methods:
+1. Generate an annotated YAML file using ``SUEWSConfig`` (imported from ``supy.data_model``, not top-level ``supy``):
 
    - **Manual**: Call ``config.generate_annotated_yaml('config.yml')`` on a loaded ``SUEWSConfig``
-   - **Automatic**: Load with ``SUEWSConfig.from_yaml('config.yml', auto_generate_annotated=True)``
+   - **Automatic**: Load with ``from supy.data_model import SUEWSConfig; SUEWSConfig.from_yaml('config.yml', auto_generate_annotated=True)``
 
 2. Look for the annotated YAML file (``<config>_annotated.yml``) in the same directory
 3. Search for ``[ERROR]`` markers to find missing parameters
@@ -291,7 +291,7 @@ FcPhoto (Photosynthesis Flux) Near Zero in Summer
 
 **Cause**: This typically occurs with modelled soil moisture (``model.physics.soil_moisture: modelled``, the default) and improper soil moisture initialisation or parameters, leading to severe water stress that shuts down photosynthesis.
 
-**Background**: The photosynthesis flux (FcPhoto) is regulated by several environmental stress factors:
+**Background**: The photosynthesis flux (FcPhoto) is regulated internally by several Fortran environmental stress factors (internal diagnostic terms not exposed as columns in ``OUTPUT_REGISTRY``):
 
 - **g_dq**: Vapour pressure deficit stress
 - **g_ta**: Temperature stress

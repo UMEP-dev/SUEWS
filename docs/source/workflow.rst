@@ -186,7 +186,7 @@ The simulation produces comprehensive urban climate data:
 
 **Working with Results (Important!)**
 
-``output = sim.run()`` returns a ``SUEWSOutput`` object (also accessible later as ``sim.output``, with the full MultiIndex DataFrame at ``output.df``). Results are stored with MultiIndex columns with levels ``group`` and ``var``. Always use ``sim.get_variable()`` (or ``output.get_variable()``) to extract variables:
+``output = sim.run()`` returns a ``SUEWSOutput`` object (``sim.output`` provides an equivalent ``SUEWSOutput`` view over the same results, with the full MultiIndex DataFrame at ``output.df``). Results are stored with MultiIndex columns with levels ``group`` and ``var``. Always use ``sim.get_variable()`` (or ``output.get_variable()``) to extract variables:
 
 .. code-block:: python
 

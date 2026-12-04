@@ -74,8 +74,8 @@ A run with the configuration above writes, in the output directory:
 
 ``{site}`` is the name of the first site in the configuration
 (``sites[0].name``), made safe for use in a file name; all grids of a run share
-these files. With the
-sample configuration the output folder is ``KCL_SUEWS_output.parquet/``.
+these files. With the sample configuration (whose default ``model.control.output.dir``
+is ``Output``), the output folder is ``Output/KCL_SUEWS_output.parquet/``.
 
 The deprecated non-streaming path writes ``{site}_SUEWS_output.parquet`` as a
 single file instead of a folder, holding every output group the model writes
@@ -94,8 +94,9 @@ Reading Parquet Files
 
    import pandas as pd
 
-   # Read the streamed output folder (or a single deprecated file)
-   df_output = pd.read_parquet("KCL_SUEWS_output.parquet").sort_index()
+   # Read the streamed output folder written by the sample configuration
+   # (adjust the directory prefix to match model.control.output.dir)
+   df_output = pd.read_parquet("Output/KCL_SUEWS_output.parquet").sort_index()
 
    # Columns are (group, var); the index is (grid, datetime)
    df_suews = df_output["SUEWS"]

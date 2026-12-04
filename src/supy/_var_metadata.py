@@ -379,7 +379,9 @@ list_var_input = [
     "windowreflectivity",
     "windowthickness",
     "windowtransmissivity",
-    "wuday_id",
+    "wu_day_auto",
+    "wu_day_manual",
+    "wu_day_total",
     "wuprofa_24hr",
     "wuprofm_24hr",
     "wwr",
@@ -431,7 +433,9 @@ list_var_inout = [
     "tsfc_roof",
     "tsfc_surf",
     "tsfc_wall",
-    "wuday_id",
+    "wu_day_auto",
+    "wu_day_manual",
+    "wu_day_total",
 ]
 
 
@@ -817,7 +821,9 @@ list_var_input_multitsteps = [
     "windowreflectivity",
     "windowthickness",
     "windowtransmissivity",
-    "wuday_id",
+    "wu_day_auto",
+    "wu_day_manual",
+    "wu_day_total",
     "wuprofa_24hr",
     "wuprofm_24hr",
     "wwr",
@@ -869,7 +875,9 @@ list_var_inout_multitsteps = [
     "tsfc_roof",
     "tsfc_surf",
     "tsfc_wall",
-    "wuday_id",
+    "wu_day_auto",
+    "wu_day_manual",
+    "wu_day_total",
 ]
 
 
@@ -1261,7 +1269,9 @@ _VAR_INFO_DICT = {
     "windowreflectivity": {"intent": "input", "rank": 0, "dtype": "float", "bounds": 0},
     "windowthickness": {"intent": "input", "rank": 0, "dtype": "float", "bounds": 0},
     "windowtransmissivity": {"intent": "input", "rank": 0, "dtype": "float", "bounds": 0},
-    "wuday_id": {"intent": "in/output", "rank": 1, "dtype": "array('d')", "bounds": "(9)"},
+    "wu_day_auto": {"intent": "in/output", "rank": 1, "dtype": "array('d')", "bounds": "(7)"},
+    "wu_day_manual": {"intent": "in/output", "rank": 1, "dtype": "array('d')", "bounds": "(7)"},
+    "wu_day_total": {"intent": "in/output", "rank": 1, "dtype": "array('d')", "bounds": "(7)"},
     "wuprofa_24hr": {"intent": "input", "rank": 1, "dtype": "array('d')", "bounds": "(n94)"},
     "wuprofm_24hr": {"intent": "input", "rank": 1, "dtype": "array('d')", "bounds": "(n95)"},
     "wwr": {"intent": "input", "rank": 0, "dtype": "float", "bounds": 0},

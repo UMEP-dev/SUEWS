@@ -2245,11 +2245,23 @@
         },
         "unit": "1"
     },
-    "wuday_id": {
+    "wu_day_auto": {
         "cat": "grid",
         "logic": "NA",
         "param": {},
-        "unit": "1"
+        "unit": "mm"
+    },
+    "wu_day_manual": {
+        "cat": "grid",
+        "logic": "NA",
+        "param": {},
+        "unit": "mm"
+    },
+    "wu_day_total": {
+        "cat": "grid",
+        "logic": "NA",
+        "param": {},
+        "unit": "mm"
     },
     "wuh": {
         "cat": "grid",

@@ -1441,8 +1441,6 @@ CONTAINS
       REAL(KIND(1D0)) :: wu_DecTr !Water use for deciduous trees/shrubs [mm]
       REAL(KIND(1D0)) :: wu_Grass !Water use for grass [mm]
 
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: WUDay_A_id !modelled Automatic Daily water use for each surface [mm] (see SUEWS_DailyState.f95)
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: WUDay_M_id !modelled Manual Daily water use for each surface [mm] (see SUEWS_DailyState.f95)
       REAL(KIND(1D0)), DIMENSION(nsurf) :: IrrFrac !faction of irrigated part in each surface [-]
       REAL(KIND(1D0)), DIMENSION(nsurf) :: WUArea !water use area [m2] for each surface type
 
@@ -1479,7 +1477,8 @@ CONTAINS
                sfr_surf => siteInfo%sfr_surf, &
                InternalWaterUse_h => irrPrm%InternalWaterUse_h, &
                HDD_id => anthroEmisState%HDD_id, &
-               WUDay_id => hydroState%WUDay_id, &
+               wu_day_auto => hydroState%wu_day_auto, &
+               wu_day_manual => hydroState%wu_day_manual, &
                WaterUseMethod => config%WaterUseMethod, &
                wu_mm_paved => forcing%Wu_mm_paved, &
                wu_mm_bldgs => forcing%Wu_mm_bldgs, &
@@ -1563,19 +1562,9 @@ CONTAINS
 
                   ! Profile-hour (daylight saving) and delivery-day weekday/weekend index
                   ! (GH#1559, GH#2381, GH#2333: derived once per step in SUEWS_cal_clock
-                  ! so the closing 00:00 interval uses the same delivery day as WUDay_id).
+                  ! so the closing 00:00 interval uses the same delivery day as the wu_day_* budgets).
                   ih = cal_profile_hour(it, DLS)
                   iu = cal_weekday_index(clock%deliv_dow_st)
-
-                  WUDay_A_id = 0
-                  WUDay_A_id(ConifSurf) = WUDay_id(2)
-                  WUDay_A_id(DecidSurf) = WUDay_id(5)
-                  WUDay_A_id(GrassSurf) = WUDay_id(8)
-
-                  WUDay_M_id = 0
-                  WUDay_M_id(ConifSurf) = WUDay_id(3)
-                  WUDay_M_id(DecidSurf) = WUDay_id(6)
-                  WUDay_M_id(GrassSurf) = WUDay_id(9)
 
                   ! ---- Automatic irrigation ----
                   WUProfA_tstep = get_Prof_SpecTime_sum(ih, imin, 0, WUProfA_24hr(:, iu), tstep)
@@ -1591,7 +1580,9 @@ CONTAINS
                   WUProfM_tstep = get_Prof_SpecTime_sum(ih, imin, 0, WUProfM_24hr(:, iu), tstep)
 
                   ! sum up irrigation amount of automatic and manual approaches
-                  wu_surf = WUProfA_tstep*WUDay_A_id + WUProfM_tstep*WUDay_M_id*flag_WuM
+                  ! wu_day_auto and wu_day_manual are per-surface daily budgets [mm]
+                  ! (non-vegetated slots are zero, see update_WaterUse)
+                  wu_surf = WUProfA_tstep*wu_day_auto + WUProfM_tstep*wu_day_manual*flag_WuM
                   ! apply irrigation fraction: part of land covers are not irrigated
                   wu_surf = wu_surf*IrrFrac
 

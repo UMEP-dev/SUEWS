@@ -1070,7 +1070,9 @@ def test_submodel_to_df_state_and_multisite_column_contracts():
     assert list(df_props.columns.names) == [None, None]
 
     df_site = site.to_df_state(1)
-    assert df_site.shape == (1, 2858)
+    # gh#243: nine wuday_id placeholders became three seven-slot wu_day_*
+    # arrays (2858 - 9 + 21).
+    assert df_site.shape == (1, 2870)
     assert df_site.index.name is None
     assert list(df_site.columns.names) == [None, None]
 

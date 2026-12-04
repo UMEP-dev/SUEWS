@@ -1613,7 +1613,9 @@ CONTAINS
       hydro_states_equal = .FALSE.
       IF (.NOT. vec_equal(a%soil_store_surf, b%soil_store_surf) .OR. &
           .NOT. vec_equal(a%state_surf, b%state_surf) .OR. &
-          .NOT. vec_equal(a%WUDay_id, b%WUDay_id) .OR. &
+          .NOT. vec_equal(a%wu_day_total, b%wu_day_total) .OR. &
+          .NOT. vec_equal(a%wu_day_auto, b%wu_day_auto) .OR. &
+          .NOT. vec_equal(a%wu_day_manual, b%wu_day_manual) .OR. &
           .NOT. alloc_vec_equal(a%soil_store_roof, b%soil_store_roof) .OR. &
           .NOT. alloc_vec_equal(a%state_roof, b%state_roof) .OR. &
           .NOT. alloc_vec_equal(a%soil_store_wall, b%soil_store_wall) .OR. &

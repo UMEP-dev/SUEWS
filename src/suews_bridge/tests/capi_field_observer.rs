@@ -1273,7 +1273,9 @@ fn build_hydro_state(
     HydroState {
         soilstore_surf: exp.real_arr_1d::<NSURF>(&p("soil_store_surf"), 1),
         state_surf: exp.real_arr_1d::<NSURF>(&p("state_surf"), 1),
-        wuday_id: exp.real_arr_1d::<9>(&p("WUDay_id"), 1),
+        wu_day_total: exp.real_arr_1d::<NSURF>(&p("wu_day_total"), 1),
+        wu_day_auto: exp.real_arr_1d::<NSURF>(&p("wu_day_auto"), 1),
+        wu_day_manual: exp.real_arr_1d::<NSURF>(&p("wu_day_manual"), 1),
         soilstore_roof: exp.real_vec_1d(&p("soil_store_roof"), nlayer),
         state_roof: exp.real_vec_1d(&p("state_roof"), nlayer),
         soilstore_wall: exp.real_vec_1d(&p("soil_store_wall"), nlayer),

@@ -1,0 +1,354 @@
+"""Corpus and snapshot helpers for the validator parity harness.
+
+The validator is being restructured from three staged phases into one
+normalise stage, one engine and one rule catalogue. This module pins what
+the validator reports today on a fixed corpus of configurations, so each
+restructuring step can show that its output did not move, or list exactly
+how it moved.
+
+Each corpus case is the packaged sample configuration (or a vendored
+release fixture) with one or more targeted edits. A snapshot records, per
+case and per entry point, the verdict and every issue as a stable tuple.
+
+Regenerate the committed snapshot after an intended change with::
+
+    python test/data_model/validator_parity_corpus.py --write
+
+and state every difference in the pull request.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable
+import copy
+import hashlib
+from importlib.resources import files
+from importlib.resources.abc import Traversable
+import json
+import logging
+from pathlib import Path
+import re
+import shutil
+import sys
+import tempfile
+from typing import Any
+import warnings
+
+import yaml
+
+from supy.data_model.validation.engine import validate_config
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SNAPSHOT_PATH = REPO_ROOT / "test" / "fixtures" / "validator_parity" / "snapshot.json"
+RELEASE_DIR = REPO_ROOT / "test" / "fixtures" / "release_configs"
+
+Mutation = Callable[[dict], None]
+
+
+def _sample_dir() -> Traversable:
+    return files("supy") / "sample_data"
+
+
+def _load_sample() -> dict:
+    sample = _sample_dir() / "sample_config.yml"
+    return yaml.safe_load(sample.read_text(encoding="utf-8"))
+
+
+def _site(cfg: dict, index: int = 0) -> dict:
+    return cfg["sites"][index]
+
+
+def _props(cfg: dict, index: int = 0) -> dict:
+    return _site(cfg, index)["properties"]
+
+
+def _set_value(node: dict, key: str, value: Any) -> None:
+    """Set *key* on *node*, keeping a ``{value: ...}`` wrapper when present."""
+    current = node.get(key)
+    if isinstance(current, dict) and "value" in current:
+        current["value"] = value
+    else:
+        node[key] = value
+
+
+# --- mutations ------------------------------------------------------------
+
+
+def _typo_lat(cfg: dict) -> None:
+    props = _props(cfg)
+    props["latt"] = props.pop("lat")
+
+
+def _sfr_sum_off(cfg: dict) -> None:
+    _set_value(_props(cfg)["land_cover"]["paved"], "sfr", 0.53)
+
+
+def _bad_enum(cfg: dict) -> None:
+    cfg["model"]["physics"]["net_radiation"] = "not_a_scheme"
+
+
+def _typo_and_sfr(cfg: dict) -> None:
+    _typo_lat(cfg)
+    _sfr_sum_off(cfg)
+
+
+def _bad_enum_and_sfr(cfg: dict) -> None:
+    _bad_enum(cfg)
+    _sfr_sum_off(cfg)
+
+
+def _missing_bldgs(cfg: dict) -> None:
+    del _props(cfg)["land_cover"]["bldgs"]
+
+
+def _multi_site_missing(cfg: dict) -> None:
+    second = copy.deepcopy(_site(cfg))
+    second["name"] = "second_site"
+    _set_value(second, "gridiv", 2)
+    second["properties"].pop("pipecapacity", None)
+    second["properties"]["land_cover"]["grass"].pop("sfr", None)
+    cfg["sites"].append(second)
+
+
+def _multi_site_duplicate_gridiv(cfg: dict) -> None:
+    second = copy.deepcopy(_site(cfg))
+    second["name"] = "second_site"
+    cfg["sites"].append(second)
+
+
+def _stebbs_on(cfg: dict) -> None:
+    cfg["model"]["physics"]["stebbs"]["enabled"] = True
+
+
+def _dls_half(cfg: dict) -> None:
+    _props(cfg)["anthropogenic_emissions"]["enddls"] = None
+
+
+def _rsl_rst_hoegstrom(cfg: dict) -> None:
+    cfg["model"]["physics"]["roughness_sublayer"] = "rst"
+    cfg["model"]["physics"]["stability"] = "hoegstrom"
+
+
+def _rsl_variable_bh71(cfg: dict) -> None:
+    cfg["model"]["physics"]["roughness_sublayer"] = "variable"
+    cfg["model"]["physics"]["stability"] = "bh71"
+
+
+def _bad_rsl_name(cfg: dict) -> None:
+    cfg["model"]["physics"]["roughness_sublayer"] = "constant"
+
+
+def _legacy_stebbs_parameters(cfg: dict) -> None:
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["parameters"] = stebbs.pop("parameter_source")
+
+
+def _negative_alt(cfg: dict) -> None:
+    _set_value(_props(cfg), "z", -5.0)
+
+
+def _forcing_height_low(cfg: dict) -> None:
+    _set_value(_props(cfg), "z", 1.0)
+
+
+def _null_start(cfg: dict) -> None:
+    control = cfg["model"]["control"]
+    control["start_time"] = None
+    control["end_time"] = None
+
+
+def _unknown_top_key(cfg: dict) -> None:
+    cfg["model"]["contrl"] = {"tstep": 300}
+
+
+SAMPLE_CASES: dict[str, Mutation | None] = {
+    "sample": None,
+    "typo_lat": _typo_lat,
+    "sfr_sum_off": _sfr_sum_off,
+    "bad_enum": _bad_enum,
+    "typo_and_sfr": _typo_and_sfr,
+    "bad_enum_and_sfr": _bad_enum_and_sfr,
+    "missing_bldgs": _missing_bldgs,
+    "multi_site_missing": _multi_site_missing,
+    "multi_site_duplicate_gridiv": _multi_site_duplicate_gridiv,
+    "stebbs_on": _stebbs_on,
+    "dls_half": _dls_half,
+    "rsl_rst_hoegstrom": _rsl_rst_hoegstrom,
+    "rsl_variable_bh71": _rsl_variable_bh71,
+    "bad_rsl_name": _bad_rsl_name,
+    "legacy_stebbs_parameters": _legacy_stebbs_parameters,
+    "negative_z": _negative_alt,
+    "forcing_height_low": _forcing_height_low,
+    "null_start_end": _null_start,
+    "unknown_model_key": _unknown_top_key,
+}
+
+#: Entry-point profiles recorded for every case.
+PROFILES: dict[str, dict[str, Any]] = {
+    "engine": {"mode": "public", "science_fixes": "suggest"},
+    "engine_dev": {"mode": "dev", "science_fixes": "suggest"},
+    "engine_apply": {"mode": "public", "science_fixes": "apply"},
+}
+
+
+def case_names() -> list[str]:
+    """Return every corpus case name, in a stable order."""
+    names = list(SAMPLE_CASES)
+    names += [f"release_{path.stem}" for path in sorted(RELEASE_DIR.glob("*.yml"))]
+    return names
+
+
+def write_case(name: str, dest_dir: Path) -> Path:
+    """Write corpus case *name* (with the sample forcing beside it) into *dest_dir*."""
+    for item in _sample_dir().iterdir():
+        if item.is_file() and not item.name.endswith(".yml"):
+            (dest_dir / item.name).write_bytes(item.read_bytes())
+    case_path = dest_dir / f"{name}.yml"
+    if name.startswith("release_"):
+        shutil.copy(RELEASE_DIR / f"{name.removeprefix('release_')}.yml", case_path)
+        return case_path
+    cfg = _load_sample()
+    mutate = SAMPLE_CASES[name]
+    if mutate is not None:
+        mutate(cfg)
+    case_path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return case_path
+
+
+# --- snapshot -------------------------------------------------------------
+
+_TMP_RE = re.compile(r"(/[^\s'\"]*?)?/(tmp|var/folders)[^\s'\"]*")
+
+
+def _scrub(text: Any, case_dir: Path | None = None) -> Any:
+    """Replace temporary paths in *text* so digests match across platforms."""
+    if not isinstance(text, str):
+        return text
+    if case_dir is not None:
+        for form in {str(case_dir), case_dir.as_posix(), str(case_dir.resolve())}:
+            text = text.replace(form, "<tmp>")
+    return _TMP_RE.sub("<tmp>", text)
+
+
+def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
+    """Return one issue as a stable ``|``-joined row.
+
+    The message is stored as a short digest to keep the snapshot small; a
+    changed digest means the wording moved, and the check run prints the
+    new wording.
+    """
+    message = _scrub(issue.message, case_dir) or ""
+    digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:10]
+    fields = [
+        issue.phase,
+        issue.severity,
+        issue.code,
+        issue.yaml_path,
+        issue.rule_id,
+        issue.verdict,
+        "fixed" if issue.applied_fix else "",
+        digest,
+    ]
+    return "|".join("" if f is None else str(f) for f in fields)
+
+
+_LAST_MESSAGES: dict[str, str] = {}
+
+
+def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
+    case_dir = cfg_path.parent
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        report = validate_config(str(cfg_path), **profile)
+    issues = sorted(
+        _issue_row(issue, case_dir)
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.severity != "PASS"
+    )
+    messages = {
+        _issue_row(issue, case_dir): _scrub(issue.message, case_dir)
+        for phase in report.phases
+        for issue in phase.issues
+    }
+    _LAST_MESSAGES.update(messages)
+    return {
+        "verdict": report.verdict,
+        "phases_run": [phase.phase for phase in report.phases],
+        "issues": issues,
+    }
+
+
+def snapshot_case(name: str) -> dict[str, Any]:
+    """Run corpus case *name* under every profile in a private directory."""
+    logging.getLogger("SuPy").setLevel(logging.ERROR)
+    with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
+        case_path = write_case(name, Path(tmp))
+        return {
+            prof_name: _run_one(case_path, prof) for prof_name, prof in PROFILES.items()
+        }
+
+
+def build_snapshot() -> dict[str, Any]:
+    """Run every corpus case under every profile and return the snapshot."""
+    return {name: snapshot_case(name) for name in case_names()}
+
+
+def load_snapshot() -> dict[str, Any]:
+    """Load the committed snapshot."""
+    return json.loads(SNAPSHOT_PATH.read_text(encoding="utf-8"))
+
+
+def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """Return human-readable differences between two snapshots."""
+    lines: list[str] = []
+    for case in sorted(set(old) | set(new)):
+        if case not in old or case not in new:
+            lines.append(f"{case}: present only in {'new' if case in new else 'old'}")
+            continue
+        for prof in sorted(set(old[case]) | set(new[case])):
+            a = old[case].get(prof)
+            b = new[case].get(prof)
+            if a == b:
+                continue
+            if a is None or b is None:
+                lines.append(f"{case}/{prof}: profile missing on one side")
+                continue
+            if a["verdict"] != b["verdict"]:
+                lines.append(f"{case}/{prof}: verdict {a['verdict']} -> {b['verdict']}")
+            if a["phases_run"] != b["phases_run"]:
+                lines.append(
+                    f"{case}/{prof}: phases {a['phases_run']} -> {b['phases_run']}"
+                )
+            old_rows = set(a["issues"])
+            new_rows = set(b["issues"])
+            for row in sorted(old_rows - new_rows):
+                lines.append(f"{case}/{prof}: - {row}")
+            for row in sorted(new_rows - old_rows):
+                lines.append(f"{case}/{prof}: + {row}")
+                if row in _LAST_MESSAGES:
+                    lines.append(f"      {_LAST_MESSAGES[row]}")
+    return lines
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Write or check the snapshot from the command line."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--write", action="store_true", help="rewrite the snapshot")
+    args = parser.parse_args(argv)
+    snapshot = build_snapshot()
+    if args.write:
+        SNAPSHOT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        SNAPSHOT_PATH.write_text(
+            json.dumps(snapshot, indent=1, sort_keys=True) + "\n", encoding="utf-8"
+        )
+        print(f"wrote {SNAPSHOT_PATH.relative_to(REPO_ROOT)} ({len(snapshot)} cases)")
+        return 0
+    differences = diff_snapshots(load_snapshot(), snapshot)
+    print("\n".join(differences) or "no differences")
+    return 1 if differences else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

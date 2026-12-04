@@ -595,7 +595,10 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
 
     stop_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(bad_ab_path)],
+        [
+            "-p", "ABC", "--dry-run", "--forcing", "off", "--stop-on-error",
+            "--format", "json", str(bad_ab_path),
+        ],
     )
     cont_res = CliRunner().invoke(
         validate_cli,

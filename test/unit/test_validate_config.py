@@ -367,7 +367,9 @@ def test_site_longitude_normal_pipeline(
         route = "suews-validate" if entry.startswith("standalone") else "suews"
         result = _invoke_validate_inprocess(
             route,
-            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json"],
+            # Stop mode: this test pins where each spelling is rejected.
+            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+             "--stop-on-error"],
             cwd=tmp_path,
         )
         exit_code = result.returncode
@@ -1600,6 +1602,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     _write_yaml(path, payload)
     result = CliRunner().invoke(cli, [
         "validate", str(path), "-p", "ABC", "--mode", mode, "--format", "json",
+        "--stop-on-error",
     ])
 
     assert result.exit_code == 1, result.output
@@ -1686,6 +1689,7 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
             "ABC",
             "--format",
             "json",
+            "--stop-on-error",
             str(config_path),
         ],
     )

@@ -226,9 +226,9 @@ Extract specific information with jq:
     suews validate -p C --dry-run --format json *.yml | \
       jq '.data.files[] | select(.valid == false) | .file'
 
-    # Count errors by type
+    # Count errors by type (returns {} when there are no errors)
     suews validate -p C --dry-run --format json *.yml | \
-      jq '[.errors[].code_name // "UNCODED"] | group_by(.) | map({(.[0]): length}) | add'
+      jq '[.errors[] | (.code_name // "UNCODED")] | group_by(.) | map({(.[0]): length}) | add // {}'
 
 Using Python
 ~~~~~~~~~~~~

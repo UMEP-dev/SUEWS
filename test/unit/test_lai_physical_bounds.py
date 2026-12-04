@@ -9,6 +9,7 @@ the value takes in the YAML.
 
 from __future__ import annotations
 
+from decimal import Decimal
 from importlib.resources import files
 import math
 
@@ -123,11 +124,12 @@ def test_live_mutation_out_of_range_rejected_before_handoff(surface, field, valu
 
 @pytest.mark.parametrize(
     "value",
-    (np.float32(-0.1), np.int64(55), np.float64(55.0)),
-    ids=("float32-neg", "int64-55", "float64-55"),
+    (np.float32(-0.1), np.int64(55), np.float64(55.0), "55", Decimal("-0.1")),
+    ids=("float32-neg", "int64-55", "float64-55", "str-55", "decimal-neg"),
 )
-def test_live_numpy_scalar_out_of_range_rejected_before_handoff(value):
-    # NumPy scalars assigned directly (no RefValue) are real numbers too.
+def test_live_non_float_out_of_range_rejected_before_handoff(value):
+    # A value assigned directly to a loaded config is not coerced by LAIParams,
+    # so anything the export reads as a number is checked by its float value.
     config = SUEWSConfig.from_dict(_sample_raw())
     config.sites[0].properties.land_cover.evetr.lai.lai_min = value
     with pytest.raises(ValueError, match=r"evetr\.lai\.lai_min .*in \[0, 20\] m2 m-2"):

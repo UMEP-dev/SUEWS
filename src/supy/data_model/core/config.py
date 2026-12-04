@@ -1,6 +1,5 @@
 from contextlib import contextmanager
 import math
-import numbers
 from collections.abc import Iterable, Mapping
 from typing import (
     Dict,
@@ -5848,12 +5847,17 @@ class SUEWSConfig(DataModelBase):
                 continue
             for field_name in ("lai_min", "lai_max"):
                 raw = _unwrap_value(getattr(lai, field_name, None))
-                # Booleans and non-numeric values are left to the type checks,
-                # as in ``LAIParams._check_lai_physical_bounds``; any other real
-                # number (NumPy scalars included) is checked as a float.
-                if isinstance(raw, bool) or not isinstance(raw, numbers.Real):
+                # A live assignment is not coerced by ``LAIParams``, so check
+                # whatever the export will read as a number (NumPy scalars,
+                # ``Decimal``, numeric strings) by its float value. Booleans and
+                # values with no float reading are left to the type checks.
+                if isinstance(raw, (bool, np.bool_)):
                     continue
-                if not self._is_finite_in_range(float(raw), low, high):
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not self._is_finite_in_range(value, low, high):
                     errors.append(
                         f"{site_name}: land_cover.{surf_name}.lai.{field_name} "
                         f"({raw!r}) must be finite and in [{low:g}, {high:g}] m2 m-2"

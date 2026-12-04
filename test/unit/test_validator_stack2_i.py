@@ -682,6 +682,7 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert "Readiness: cannot_run" in res_missing_text.output
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

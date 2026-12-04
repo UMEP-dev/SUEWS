@@ -1282,6 +1282,7 @@ def test_validate_config_rejects_null_non_optional_model_fields_and_malformed_ne
     assert cfg_bad_evetr.sites[0].initial_states.evetr == 7
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_dry_run_matches_conditional_inactive_irrigation_contract(
     tmp_path: Path,
 ) -> None:

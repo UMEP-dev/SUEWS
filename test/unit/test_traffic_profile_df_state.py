@@ -12,6 +12,7 @@ export stays strict.
 
 import copy
 from importlib.resources import files
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -168,7 +169,7 @@ def _inject_null_working_day(co2: CO2Params) -> None:
     )
 
 
-@pytest.mark.parametrize("emissions", [0, 4, 14])
+@pytest.mark.parametrize("emissions", [0, 4, 5, 6, 14])
 def test_co2_export_stays_strict_where_not_unread_while_active(sample_dict, emissions):
     """Read (units digit 4-6) and inactive (0) emissions keep the strict CO2 export.
 
@@ -229,3 +230,53 @@ def test_unread_default_does_not_fill_a_day_with_extra_keys():
         _hourly_profile_to_df_state_cols(
             profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
         )
+
+
+def test_unread_default_fills_two_none_days_in_helper():
+    """Both days ``None`` used to be refused; with ``unread_default`` both take the default."""
+    # ARRANGE
+    profile = HourlyProfile.model_construct(working_day=None, holiday=None)
+
+    # ACT
+    cols = _hourly_profile_to_df_state_cols(
+        profile, 1, "traffprof_24hr", unread_default=HourlyProfile()
+    )
+
+    # ASSERT
+    values = [v for k, v in cols.items() if k[0] == "traffprof_24hr"]
+    assert values == pytest.approx([UNIFORM] * 48)
+    with pytest.raises(ValueError, match="both working_day=None and holiday=None"):
+        _hourly_profile_to_df_state_cols(profile, 1, "traffprof_24hr")
+
+
+class _ParentStub:
+    """Weak-referenceable stand-in for a configuration that holds only ``emissions``."""
+
+    def __init__(self, emissions: int) -> None:
+        self.model = SimpleNamespace(physics={"emissions": emissions})
+
+
+@pytest.mark.parametrize(
+    ("emissions", "unread"),
+    [
+        (0, False),
+        (7, False),
+        (1, True),
+        (2, True),
+        (3, True),
+        (12, True),
+        (4, False),
+        (5, False),
+        (6, False),
+        (14, False),
+    ],
+)
+def test_traffic_unread_predicate_by_emissions_code(emissions, unread):
+    """The export substitutes only where emissions are on and the units digit is 1-3."""
+    # ARRANGE
+    parent = _ParentStub(emissions)
+    co2 = CO2Params()
+    co2._sync_emissions_validation_state(active=True, config=parent)
+
+    # ACT / ASSERT
+    assert co2._is_traffic_profile_unread_while_active() is unread

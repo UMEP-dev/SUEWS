@@ -209,6 +209,9 @@ def test_null_traffic_days_run_with_co2_calculation_on(sample, tmp_path):
         _traffic_profile(nulled)[day] = {str(h): None for h in range(1, 25)}
     nulled_path = tmp_path / "nulled.yml"
     SUEWSConfig.from_dict(nulled).to_yaml(str(nulled_path))
+    written = yaml.safe_load(nulled_path.read_text(encoding="utf-8"))
+    for day in DAYS:
+        assert all(v is None for v in _traffic_profile(written)[day].values())
     original_path = tmp_path / "original.yml"
     SUEWSConfig.from_dict(data).to_yaml(str(original_path))
 
@@ -221,5 +224,6 @@ def test_null_traffic_days_run_with_co2_calculation_on(sample, tmp_path):
     df_from_state = sim_state.run(clip_to_forcing=True).df
 
     # ASSERT
+    assert len(df_nulled) == SHORT_STEPS
     pd.testing.assert_frame_equal(df_nulled, df_original, check_exact=True)
     pd.testing.assert_frame_equal(df_from_state, df_nulled, check_exact=True)

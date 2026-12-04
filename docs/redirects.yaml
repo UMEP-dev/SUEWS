@@ -1,0 +1,27 @@
+# Declarative HTML redirect map for retired documentation pages.
+# Keys are HTML paths relative to a version root (for example under /docs/latest/
+# or /docs/stable/). Values are either relative paths from that same version root
+# or full https:// URLs.
+#
+# Processed by scripts/suews/assemble_docs_site.py to generate static HTML
+# redirect stubs so external citations, error messages, and bookmarks never 404.
+
+redirects:
+  api/python-cli-equivalents.html: "api/command-line.html"
+  api/python-cli-equivalents/conversion.html: "api/converter.html"
+  api/python-cli-equivalents/run.html: "api/simulation.html"
+  api/python-cli-equivalents/schema.html: "contributing/schema/schema_cli.html"
+  api/python-cli-equivalents/validation.html: "inputs/yaml/validation.html"
+  sub-tutorials/suews-simulation-tutorial.html: "auto_examples/index.html"
+  related-softwares/related_softwares.html: "integration/index.html"
+  related-softwares/lumps-fraise.html: "parameterisations-and-sub-models.html"
+  inputs/tables/index.html: "inputs/transition_guide.html"
+  inputs/tables/met_input.html: "inputs/forcing-data.html"
+  inputs/tables/RunControl/RunControl.html: "inputs/yaml/index.html"
+  inputs/tables/RunControl/scheme_options.html: "inputs/yaml/config-reference/index.html"
+  inputs/tables/SUEWS_SiteInfo/SUEWS_OHMCoefficients.html: "parameterisations-and-sub-models.html#ohm-smooth-transitions"
+  inputs/tables/SUEWS_SiteInfo/SUEWS_SiteSelect.html: "inputs/yaml/config-reference/index.html"
+  inputs/tables/SUEWS_SiteInfo/SUEWS_WithinGridWaterDist.html: "inputs/transition_guide.html#waterdist-yaml-rules"
+  inputs/tables/SUEWS_SiteInfo/Typical_Values.html: "inputs/surface-data-preparation.html"
+  outputs/legacy_diagnostics.html: "troubleshooting.html"
+  outputs/legacy_text_columns.html: "outputs/text_format.html"

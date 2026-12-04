@@ -64,12 +64,12 @@ Get started immediately with the :ref:`Getting Started <getting_started>` guide,
 **For existing users:**
 
 - **Migration guide**: :ref:`Transition from table-based inputs <transition_guide>` to modern YAML configuration
-- **Version changes**: See :ref:`new_latest` for updates in this version
+- **Release history**: See `SUEWS Releases <https://suews.io/releases/>`_ for updates in each version
 - **Legacy support**: The :doc:`SUEWS Format Converter <inputs/converter>` helps convert existing input files
 
 **Scientific Background:**
 
-Before performing SUEWS simulations, users should understand the :ref:`physical principles <physics_schemes>` and review `input requirements <input_files>` for their specific application.
+Before performing SUEWS simulations, users should understand the :ref:`physical principles <physics_schemes>` and review :ref:`input requirements <inputs_main>` for their specific application.
 
 
 How to get help in using SUEWS?
@@ -141,7 +141,7 @@ How to support SUEWS?
    benchmark/benchmark_report
    benchmark/drift
    notation
-   version-history/version-history
+   Release history <https://suews.io/releases/>
 
 
 .. toctree::

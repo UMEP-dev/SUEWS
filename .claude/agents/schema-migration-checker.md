@@ -56,20 +56,20 @@ Check each of these is present in the SAME diff. A missing required artefact is 
    - A `_HANDLERS` entry keyed `(previous_label, new_label)`. For `.dev1`, previous is the last released label.
    - Every dropped field carries a human-readable `reason` (Pydantic `extra="ignore"` silently swallows values otherwise -- absence of a reason on a drop is itself a finding).
 3. `src/supy/sample_data/sample_config.yml` AND `test/fixtures/sample_short/sample_config_short.yml`
-   - `schema_version` in `sample_config.yml` matches the new `CURRENT_SCHEMA_VERSION`, and `test/fixtures/sample_short/sample_config_short.yml` was regenerated via `python test/fixtures/sample_short/make_sample_short.py` (guarded by `test/native/test_sample_short_fixture.py`).
+   - `schema_version` in `sample_config.yml` matches the new `CURRENT_SCHEMA_VERSION`, and `test/fixtures/sample_short/sample_config_short.yml` was regenerated via `python test/fixtures/sample_short/make_sample_short.py` (guarded by `test/core/test_sample_short_fixture.py`).
 4. Docs sync (CI enforces at least one of these when `CURRENT_SCHEMA_VERSION` moves):
    - `docs/source/contributing/schema/schema_versioning.rst`
    - `docs/source/inputs/transition_guide.rst`
 5. **Formal release PRs only** (never `.devN` development bumps; see `test/fixtures/release_configs/README.md`):
    - `test/fixtures/release_configs/<tag>.yml` vendored to capture the newly cut release shape (`test_release_compat.py`).
-   - The release-tag -> schema mapping reaches `_PACKAGE_TO_SCHEMA` in `yaml_upgrade.py`, which is derived from `src/supy/_model_registry/registry.yaml`: the new release entry there carries its `schema_version`, and the literal `_PACKAGE_TO_SCHEMA_FALLBACK` in `yaml_upgrade.py` and `HISTORICAL` in `test/unit/test_package_to_schema_derived.py` gain the same entry. `.devN` entries are collapsed into the release label, and `docs/source/version-history/v<tag>.rst` is updated.
+   - The release-tag -> schema mapping reaches `_PACKAGE_TO_SCHEMA` in `yaml_upgrade.py`, which is derived from `src/supy/_model_registry/registry.yaml`: the new release entry there carries its `schema_version`, and the literal `_PACKAGE_TO_SCHEMA_FALLBACK` in `yaml_upgrade.py` and `HISTORICAL` in `test/core/test_package_to_schema_derived.py` gain the same entry. `.devN` entries are collapsed into the release label, and `docs/source/version-history/v<tag>.rst` is updated.
 
 ## Step 4 -- Cross-check the CI gates and tests
 
 - `.github/workflows/schema-version-audit.yml` runs `scripts/lint/check_schema_version_bump.py`, which fails when `src/supy/data_model/core/**` or `src/supy/sample_data/sample_config.yml` changed without `version.py`, and requires doc churn when `CURRENT_SCHEMA_VERSION` moves.
 - Forcing and output interface changes are audited separately by `.github/workflows/data-interface-version-audit.yml` (`check_data_interface_version_history.py`, `check_forcing_contract_artefacts.py`, `check_output_contract_artefacts.py`).
 - Bypass for `schema-version-audit.yml` is the maintainer-only label `0-ci:schema-audit-ok` (genuinely cosmetic diffs). A contributor adding it themselves is a finding -- note it; do not endorse it.
-- `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py` and `test/native/test_sample_short_fixture.py` must pass.
+- `TestNoSilentFieldDrops` in `test/data_model/test_yaml_upgrade.py` and `test/core/test_sample_short_fixture.py` must pass.
 
 ## Output -- emit this block verbatim, then a short rationale
 

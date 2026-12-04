@@ -49,7 +49,7 @@ every tolerance set to zero on each built platform for the two CPython bookends 
 uploads one `tolerance-spread-<platform>-<arch>-<cpXY>` artefact per cell (also on
 `workflow_dispatch` with the `tolerance_spread` input). `tolerance_spread.py
 summarise` prints the spread across a set of those artefacts beside the current
-tolerance. Tolerances in `test/physics/test_sample_output.py` are to be derived from
+tolerance. Tolerances in `test/core/test_sample_output.py` are to be derived from
 that spread (a documented multiple of it, floored by the table above) and must cite
 the artefacts they came from; a tolerance loosened without a spread artefact behind
 it is a bare number and should be flagged in review.
@@ -58,7 +58,7 @@ it is a bare number and should be flagged in review.
 the sample-output tolerances to catch small physics changes: macOS arm64 and
 Linux x86_64 builds of one commit already differ in the last stored digit of
 about half the values. Small changes are caught instead by
-`test/physics/test_sample_output_exact.py`, which compares the full-year run with
+`test/core/test_sample_output_exact.py`, which compares the full-year run with
 the shards byte for byte on the build that generated them (see "Exact reference
 gate" in `.claude/rules/physics-change-evidence.md`).
 
@@ -87,7 +87,7 @@ with pytest.raises(ValueError, match="must be positive"):
 ## Pytest Markers
 
 Markers sit on orthogonal axes (gh#1300, gh#2349). Every pytest-discoverable
-file under `test/` (except `test/native/umep/`, which receives its markers
+file under `test/` (except `test/umep/`, which receives its markers
 automatically) **must** declare one primary dependency axis at module level;
 orthogonal cross-axis slices (`os_compat`, `e2e`) and importance/cost markers
 compose on top. The standalone exceptions outside `test/` (see "Test File
@@ -142,9 +142,9 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
 
-UMEP tests (`test/native/umep/*.py`) pick up `native`, `os_compat`, and `qgis`
-automatically via `test/native/umep/conftest.py`; no file-level `pytestmark`
-declaration is needed there (`AUTO_APPLIED_DIRS`). [fact: git grep -n 'AUTO_APPLIED_DIRS' scripts/lint/check_test_markers.py && git grep -n 'item.add_marker(pytest.mark.native)' test/native/umep/conftest.py]
+UMEP tests (`test/umep/*.py`) pick up `native`, `os_compat`, and `qgis`
+automatically via `test/umep/conftest.py`; no file-level `pytestmark`
+declaration is needed there (`AUTO_APPLIED_DIRS`). [fact: git grep -n 'AUTO_APPLIED_DIRS' scripts/lint/check_test_markers.py && git grep -n 'item.add_marker(pytest.mark.native)' test/umep/conftest.py]
 These remain needed with the Rust backend because they guard the UMEP/QGIS
 plugin-facing API contracts rather than model physics.
 
@@ -414,7 +414,7 @@ simulation windows to what the assertion actually requires:
   window that triggers the code path, and keep mutating tests on private copies.
 
 **Origin.** Derived from the 22 Nov 2026 API-lane profile, in which
-`test/native/test_stream_chunk.py` accounted for 37-38% of API-lane runtime and
+`test/core/test_stream_chunk.py` accounted for 37-38% of API-lane runtime and
 repeated Python setup and reference-run overhead dominated.
 #2349 Wave 0A (`W0A-3`) shortens that file to minimal windows plus pairwise
 checks, so read the figure as the dated baseline that redesign is measured
@@ -426,26 +426,22 @@ against, not as a current reading. [procedure: Principle 1]
 
 **All tests for shipped `src/supy/**`, `mcp/**`, and documentation contracts
 live under `test/`.** Do not place `test_*.py` beside the source they exercise
-or in ad-hoc subdirectories. Under the Wave 3 axis-bijection layout (`#2368`),
-a test file's top-level directory matches its module-level primary dependency
-axis (or `test/e2e/` when the module declares `pytest.mark.e2e`, and
-`test/native/umep/` for QGIS/UMEP integration tests; enforced by
-`scripts/lint/check_test_markers.py`): [decision: software maintainer, 2026-12-04]
+or in ad-hoc subdirectories. Pick the `test/` subdirectory by what the test
+exercises: [decision: software maintainer, 2026-11-17]
 
 ```
 test/
-|-- tooling/        # Repo scripts, lints, CI helpers, docs checks (source lane)
-|-- unit/           # Pure-Python supy / suews_mcp tests (source lane)
-|-- native/         # Compiled extension or suews-engine contracts, guards, I/O
-|   `-- umep/       # UMEP/QGIS plugin-facing API contracts (auto-marked)
-|-- physics/        # Numerical / physical output assertions from compiled runs
-|-- e2e/            # Module-level CLI / suews-engine subprocess tests
-`-- fixtures/       # Test data and non-test manual checklists
+|-- core/           # API, CLI, utilities
+|-- data_model/     # Pydantic config + converters (yaml_upgrade, table converter)
+|-- physics/        # Scientific validation
+|-- io_tests/       # Input/output handling
+|-- cmd/            # CLI entry points
+|-- docs/           # Documentation checks
+|-- knowledge/      # Knowledge-base schema and tooling checks
+|-- mcp/            # MCP server delegation and contract tests
+|-- umep/           # UMEP/QGIS plugin-facing API contracts
+`-- fixtures/       # Test data
 ```
-
-This axis-bijection tree replaces the legacy functional subdirectories
-(`test/{core,data_model,io_tests,cmd,docs,knowledge,mcp,umep}/` and root
-`test/test_api_surface.py`) settled on 2026-11-17. [decision: software maintainer, 2026-12-04]
 
 **Narrow standalone exceptions outside `test/`:**
 
@@ -514,7 +510,7 @@ Levels, and what each one owns:
 - **Adaptor layers** (CLI wrapping supy; MCP wrapping the CLI) -> assert
   DELEGATION: argument construction, envelope pass-through, error mapping.
   Do not re-test the wrapped layer's outcomes; those belong to that layer's
-  own tests. (MCP delegation tests under `test/unit/test_tool_*.py` are the reference implementation of this style.)
+  own tests. (`test/mcp/` is the reference implementation of this style.)
 - **Pure helpers** (public, no I/O) -> plain unit tests are correct.
 
 Banned test constructions (each has produced real dead weight here):
@@ -669,7 +665,7 @@ def sample_yaml_path() -> Iterator[Path]:
 
 ### Worked examples already in the tree
 
-Two helpers in `test/unit/test_validate_config.py` are the reference
+Two helpers in `test/cmd/test_validate_config.py` are the reference
 implementations. Copy those rather than reinventing:
 
 - `_sample_yaml_path()` -- the `as_file` context-manager helper, for handing a

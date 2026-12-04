@@ -7,7 +7,7 @@ Command-Line Tools
 
 SUEWS (Surface Urban Energy and Water Balance Scheme) provides command-line tools for common operations without requiring Python scripting.
 
-All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands (all except ``run``; for ``knowledge`` and ``contracts``, their subcommands) accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see :doc:`/contributing/json-output-integration`).
+All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands (all except ``run`` and ``suews schema`` subcommands ``info``/``migrate``/``version``; ``suews schema export`` writes raw JSON Schema rather than the envelope, and for ``knowledge`` and ``contracts`` the flag lives on their subcommands) accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see :doc:`/contributing/json-output-integration`).
 
 .. note::
 
@@ -77,7 +77,7 @@ beside the source so supplied relative paths still resolve correctly:
 
 .. note::
 
-   The SuPy package also contains a ``suews-engine`` binary, the Rust runtime that ``suews run`` drives. It is a developer and test tool, not a user command: ``suews-engine run`` expects a configuration that has already been resolved in this way, and does not perform data-model validation or resolution for a hand-written YAML file. To run a configuration, use ``suews run``.
+   The SuPy package also bundles a ``suews-engine`` binary inside the installed package directory (``supy/bin/suews-engine``, not installed on ``PATH``), the Rust runtime that ``suews run`` drives. It is a developer and test tool, not a user command: ``suews-engine run`` expects a configuration that has already been resolved in this way, and does not perform data-model validation or resolution for a hand-written YAML file. To run a configuration, use ``suews run``.
 
    File execution requires a string at ``model.control.output.dir`` (a ``value`` wrapper is also accepted). Export with ``config_to_engine_yaml`` from ``supy._run_rust``. If the selected source directory is missing or null, the export records the absolute working directory of the process that calls ``config_to_engine_yaml``. The engine writes there even when launched from another directory.
 
@@ -96,7 +96,7 @@ beside the source so supplied relative paths still resolve correctly:
 Related Documentation
 ---------------------
 
-- :doc:`python-cli-equivalents` - Python API equivalents for the common CLI commands (``validate``, ``convert``, ``run`` and ``schema``)
+- :doc:`simulation` - Object-oriented Python interface (:class:`~supy.SUEWSSimulation`)
 - :doc:`/workflow` - Complete workflow guide
 - :doc:`/inputs/converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
 - :doc:`/inputs/yaml/validation` - Configuration validation workflow and options

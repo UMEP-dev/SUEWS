@@ -67,10 +67,11 @@ directory (`test/<axis>/`, or `test/e2e/` when `pytest.mark.e2e` is in module-le
 markers compose on top. Full policy and CI lane topology live in
 `.claude/rules/tests/patterns.md` and `.claude/rules/ci/conventions.md`.
 
-Both the static lint (`scripts/lint/check_test_markers.py`) and the full-tree
-collection hook (`test/conftest.py::pytest_collection_finish`) enforce the single-axis
-contract, directory bijection, and rejection of the retired `api` marker. Subset runs
-(`pytest test/unit/test_x.py`) do not trigger the full-tree hook.
+The static lint (`scripts/lint/check_test_markers.py`) enforces the single-axis
+contract, directory bijection, and rejection of the retired `api` marker. The
+full-tree collection hook (`test/conftest.py::pytest_collection_finish`) enforces
+the single-axis contract and rejection of `api` when collecting all of `test/`;
+subset runs (`pytest test/unit/test_x.py`) do not trigger the full-tree hook.
 
 ## Test Order
 

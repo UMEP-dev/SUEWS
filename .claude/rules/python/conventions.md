@@ -185,7 +185,7 @@ Physical, mathematical, and unit-conversion constants in `src/supy/` belong in
 `module_ctrl_const_physconst`), not in inline literals (`#1971`). [decision: software maintainer, 2026-11-27]
 Cross-layer agreement between `supy.constants`,
 `src/suews/src/suews_ctrl_const.f95`, and `supy.units` is checked by
-`test/unit/test_supy_constants.py`. [fact: git ls-files --error-unmatch src/supy/constants.py test/unit/test_supy_constants.py]
+`test/core/test_supy_constants.py`. [fact: git ls-files --error-unmatch src/supy/constants.py test/core/test_supy_constants.py]
 
 `scripts/lint/check_python_literals.py` parses every `*.py` file under
 `src/supy/` -- excluding `src/supy/constants.py` (whose literals are the
@@ -203,7 +203,7 @@ Run `make lint-python-constants` (also a prerequisite of `make test`) or
 `python scripts/lint/check_python_literals.py`; the check exits non-zero
 whenever any per-file count differs from
 `scripts/lint/python_literals_baseline.json` (also enforced against the live
-tree by `test/tooling/test_check_python_literals.py`). [fact: git grep -n "lint-python-constants" Makefile && git ls-files --error-unmatch scripts/lint/python_literals_baseline.json test/tooling/test_check_python_literals.py]
+tree by `test/core/test_check_python_literals.py`). [fact: git grep -n "lint-python-constants" Makefile && git ls-files --error-unmatch scripts/lint/python_literals_baseline.json test/core/test_check_python_literals.py]
 `scripts/lint/python_literals_baseline.json` holds the per-file ratchet
 baseline (being zeroed in PR #2418 and wired into CI alongside
 `scripts/lint/check_fortran_literals.py` in `#1971` Part 3b). [decision: software maintainer, 2026-11-27]
@@ -212,7 +212,7 @@ baseline (being zeroed in PR #2418 and wired into CI alongside
   example `C2K` for `273.15`, `SEC_PER_HOUR` for `3600`, `SEC_PER_DAY` for
   `86400`, `DEG2RAD` for `pi / 180`); if none exists yet, add one to
   `src/supy/constants.py` aligned with `src/suews/src/suews_ctrl_const.f95` and
-  update `FORTRAN_TO_PYTHON` in `test/unit/test_supy_constants.py`. [decision: software maintainer, 2026-11-27]
+  update `FORTRAN_TO_PYTHON` in `test/core/test_supy_constants.py`. [decision: software maintainer, 2026-11-27]
 - **Count went down**: lower the baseline in the same diff with
   `python scripts/lint/check_python_literals.py --write-baseline`. [fact: git grep -n -- "--write-baseline" scripts/lint/check_python_literals.py]
 - **Replacing a literal with a name** must preserve the existing value so

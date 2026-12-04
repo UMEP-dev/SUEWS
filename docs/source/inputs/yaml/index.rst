@@ -42,7 +42,7 @@ Quick Start
    # Run simulation
    output = sim.run()
 
-See :doc:`EHC coupling and heat diagnostics <../../outputs/ehc>` for method-5 defaults, initial temperatures and explicit compatibility settings.
+See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for method-5 defaults, initial temperatures and explicit compatibility settings.
 
 Configuration Structure
 -----------------------
@@ -226,13 +226,13 @@ The ``suews validate`` command checks your configuration and reports what to cha
 .. code-block:: bash
 
    # Validate and write the updated YAML and the report
-   suews validate config.yml
+   suews validate my_site/sample_config.yml
 
    # Check without writing any files
-   suews validate --dry-run config.yml
+   suews validate --dry-run my_site/sample_config.yml
 
    # Get JSON output for scripts
-   suews validate --dry-run --format json config.yml
+   suews validate --dry-run --format json my_site/sample_config.yml
 
 What Gets Fixed Automatically
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

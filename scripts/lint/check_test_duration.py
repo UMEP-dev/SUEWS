@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report-only CI guard for Python test-lane durations and cost markers.
+"""Blocking PR guard (Gate G6) for Python test-lane durations and cost markers.
 
 GitHub-hosted Linux runners are bimodal (roughly 1.57x on the API lane and up
 to ~1.95x on the physics lane for the same commit), so raw lane totals cannot
@@ -13,12 +13,16 @@ supported: schema 1 (legacy ``api`` and ``physics`` lanes) and schema 2
 Scaling per artefact cancels bimodal runner speed differences across both
 unsharded and sharded lanes (2-way or 4-way SHA-256 sharding via
 ``scripts/suews/pytest_shard.py``) and reports cost relative to that reference
-cohort (note: a uniform slowdown affecting every reference test equally is
-absorbed into the cohort factor).  After scaling, shards of the same lane are
+cohort.  Because heavy tests slow down more than light ones on a slower
+runner, each test is scaled by the median ratio of the reference tests in its
+own band (``HEAVY_REFERENCE_SECONDS``, ``band_factors``, ``_test_factor``).
+A slowdown shared by a band's reference tests is absorbed into that band's
+factor.  After scaling, shards of the same lane are
 aggregated so each test is judged once, whichever shard ran it.
 
-Two conditions are reported (both advisory; CI runs this job with
-``continue-on-error`` and never adds it to ``pr-gate``):
+Two conditions fail the check (exit 1), as does a lane that cannot be
+compared; on pull requests CI wires the job into ``pr-gate``, so either blocks
+the merge (Gate G6, #2538):
 
 1. Any new or changed test whose cohort-normalised ``call``-phase CPU seconds
    exceed the repository's cost-marker threshold without the matching marker
@@ -105,6 +109,7 @@ DEFAULT_MIN_REFERENCE_SECONDS = 1.0
 DEFAULT_MAX_REFERENCES_PER_LANE = 200
 DEFAULT_MIN_REFERENCE_MATCHES = 5
 DEFAULT_MIN_COVERAGE_RATIO = 0.90
+HEAVY_REFERENCE_SECONDS = 5.0
 MAX_SHARD_TOTAL = 64
 MAX_REPORTED_MISSING_SHARDS = 10
 MAX_MEASURED_TEST_COUNT = 1_000_000_000
@@ -263,7 +268,7 @@ class MarkerWarning:
 
 @dataclass
 class DurationReport:
-    """Complete report-only duration guard outcome across lanes and changed tests."""
+    """Complete duration guard outcome across lanes and changed tests."""
 
     max_regression: float
     medium_seconds: float
@@ -499,7 +504,7 @@ class DurationReport:
         threshold_pct = self.max_regression * 100.0
         tier_suffix = f", tier `{self.tier}`" if self.tier is not None else ""
         lines = [
-            "## Test duration guard (report-only)",
+            "## Test duration guard",
             "",
             self._markdown_headline(),
             "",
@@ -610,7 +615,7 @@ class DurationReport:
                 f"{_format_signed_pct(res.delta_ratio)} vs baseline "
                 f"({res.scaled_total_seconds:.1f} s vs {res.baseline_total_seconds:.1f} s, "
                 f"threshold +{threshold_pct:g}%, runner {res.factor_summary()}; "
-                "report-only, see job summary)."
+                "blocks merge, see job summary)."
             )
             commands.append(_format_warning_annotation("Test duration regression", msg))
         for warning in self.marker_warnings:
@@ -628,7 +633,7 @@ class DurationReport:
             reason = _sanitise_identifier(res.reason or res.status)
             msg = (
                 f"{res.lane} lane comparison incomplete ({res.status}: "
-                f"{reason}); report-only, see job summary."
+                f"{reason}); blocks merge, see job summary."
             )
             commands.append(
                 _format_warning_annotation("Test duration guard incomplete", msg)
@@ -1694,7 +1699,7 @@ def baseline_to_dict(baseline: DurationBaseline) -> dict[str, Any]:
         "schema_version": baseline.schema_version,
         "description": (
             "Runner-normalised Linux cp312 call-phase CPU baseline for the "
-            "report-only CI test-duration guard. Regenerate with: "
+            "Gate G6 CI test-duration guard. Regenerate with: "
             f"python scripts/lint/check_test_duration.py --write-baseline"
             f"{schema_flag} <run_dirs...>{tier_flag}"
         ),
@@ -1731,6 +1736,73 @@ def write_baseline(baseline: DurationBaseline, path: Path) -> None:
     )
 
 
+def band_factors(
+    ratios: Sequence[tuple[float, float]], *, min_reference_matches: int
+) -> tuple[float, float, float]:
+    """Return the overall, light-band and heavy-band runner factors.
+
+    Parameters
+    ----------
+    ratios : Sequence[tuple[float, float]]
+        ``(measured / baseline, baseline CPU seconds)`` for each unchanged
+        reference test matched in the artefact; must not be empty.
+    min_reference_matches : int
+        Fewest references a band needs for its own median; a smaller band
+        falls back to the overall median.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        Median ratio over all references, over references under
+        ``HEAVY_REFERENCE_SECONDS`` of baseline CPU, and over the rest.
+
+    Notes
+    -----
+    Hosted runners do not slow every test equally: on the slower runner type the
+    few heavy tests (subprocess launches, whole-tree scans) slow down about 13%
+    more than the many light ones. One median follows the light majority and
+    leaves that extra cost in the lane total, which reads as a regression with no
+    code change. A median per band normalises each kind of test by its own
+    kind; one heavy test that slows down shifts its band's median by at most
+    one order statistic instead of dragging the factor with it as a weighted
+    mean would.
+    """
+    overall = statistics.median(ratio for ratio, _ in ratios)
+    light = [ratio for ratio, base in ratios if base < HEAVY_REFERENCE_SECONDS]
+    heavy = [ratio for ratio, base in ratios if base >= HEAVY_REFERENCE_SECONDS]
+    light_factor = (
+        statistics.median(light) if len(light) >= min_reference_matches else overall
+    )
+    heavy_factor = (
+        statistics.median(heavy) if len(heavy) >= min_reference_matches else overall
+    )
+    return overall, light_factor, heavy_factor
+
+
+def _test_factor(
+    test: cost_markers.TestCost,
+    reference_cpu: float | None,
+    light_factor: float,
+    heavy_factor: float,
+) -> float:
+    """Return the band factor that scales ``test``.
+
+    ``reference_cpu`` is the baseline cost of the test's reference entry
+    (matched across test layouts), or ``None`` when it is not a reference.
+    A reference test is placed by its baseline cost, the band its own ratio
+    was counted in. Any other test has no recorded cost, so it is placed by its
+    measured cost divided by the larger band factor: a light test then always
+    stays light, and a heavy test is placed correctly whenever the heavy band
+    runs no faster than the light one. When it runs faster, a heavy test just
+    above the edge may be scaled as light, which understates its cost rather
+    than inventing a regression.
+    """
+    base_cpu = reference_cpu
+    if base_cpu is None:
+        base_cpu = test.cpu_seconds / max(light_factor, heavy_factor)
+    return heavy_factor if base_cpu >= HEAVY_REFERENCE_SECONDS else light_factor
+
+
 def _scale_artefact(
     artefact: ArtefactTests,
     lane_baseline: LaneBaseline,
@@ -1753,7 +1825,7 @@ def _scale_artefact(
             target_layout=target_layout,
         )
 
-    ratios: list[float] = []
+    ratios: list[tuple[float, float]] = []
     for test in measured:
         base_key = node_map.get(test.node_id)
         base_cpu = (
@@ -1769,7 +1841,7 @@ def _scale_artefact(
             continue
         ratio = test.cpu_seconds / base_cpu
         if _is_finite_positive(ratio):
-            ratios.append(ratio)
+            ratios.append((ratio, base_cpu))
 
     if len(ratios) < min_reference_matches:
         scale = ArtefactScale(
@@ -1781,8 +1853,12 @@ def _scale_artefact(
         )
         return scale, [], unmeasured
 
-    factor = statistics.median(ratios)
-    if not _is_finite_positive(factor):
+    factor, light_factor, heavy_factor = band_factors(
+        ratios, min_reference_matches=min_reference_matches
+    )
+    if not all(
+        _is_finite_positive(value) for value in (factor, light_factor, heavy_factor)
+    ):
         scale = ArtefactScale(
             source=artefact.source,
             lane=artefact.lane,
@@ -1803,7 +1879,14 @@ def _scale_artefact(
                 runner_factor=None,
             )
             return scale, [], unmeasured
-        scaled_cpu = test.cpu_seconds / factor
+        base_key = node_map.get(test.node_id)
+        reference_cpu = (
+            lane_baseline.reference_tests.get(base_key)
+            if base_key is not None
+            else None
+        )
+        test_factor = _test_factor(test, reference_cpu, light_factor, heavy_factor)
+        scaled_cpu = test.cpu_seconds / test_factor
         if not _is_finite_nonneg(scaled_cpu):
             scale = ArtefactScale(
                 source=artefact.source,
@@ -1817,7 +1900,7 @@ def _scale_artefact(
             ScaledTest(
                 test=test,
                 lane=artefact.lane,
-                runner_factor=factor,
+                runner_factor=test_factor,
                 scaled_cpu_seconds=scaled_cpu,
             )
         )

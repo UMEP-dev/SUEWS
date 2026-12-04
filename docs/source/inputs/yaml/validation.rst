@@ -125,8 +125,8 @@ path to evaluate ``run_ready``. For a loaded simulation,
 restart and backend checks; note that it defaults to ``mode="dev"``, whereas
 ``suews validate`` (see :ref:`api_command_line`) and
 :func:`~supy.validate_config` default to the public profile. Both return a
-:class:`~supy.ValidationReport`. Worked examples are in
-:ref:`api_python_cli_equivalents`.
+:class:`~supy.ValidationReport`. See :doc:`/api/simulation` and
+:doc:`/auto_examples/index` for Python usage examples.
 
 Site Longitude and Resolved Engine Input
 ----------------------------------------

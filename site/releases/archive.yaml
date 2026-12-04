@@ -1,0 +1,135 @@
+# Curated release notes archive for versions that pre-date .github/releases/*.md.
+# Modern releases with a matching .github/releases/<tag>.md file are parsed from
+# that file automatically by scripts/suews/build_releases_page.py.
+
+modern:
+  - tag: "2025.11.20"
+    released: "2025-11-20"
+    summary: >
+      Expanded physics-aware validation, legacy table compatibility from 2017+
+      datasets, and a streamlined SUEWSSimulation object-oriented workflow.
+    highlights:
+      - "Added hemisphere-aware seasonal checks for irrigation, daylight saving time, and 50+ STEBBS parameters."
+      - "Fixed legacy table-to-YAML conversion for 2017+ datasets with missing namelist files or mismatched column counts."
+      - "Introduced SUEWSSimulation.from_sample_data(), state_init/state_final properties, and get_variable()."
+      - "Switched point-location ERA5 downloads to the CDS timeseries API (~10x faster with fewer dependencies)."
+    breaking:
+      - "ERA5 downloads now default to data_source='timeseries'; pass data_source='gridded' with xarray and h5netcdf for gridded ERA5."
+
+  - tag: "2025.10.15"
+    released: "2025-10-15"
+    summary: >
+      Introduced the YAML configuration system, independent schema versioning,
+      and the three-phase configuration validation framework.
+    highlights:
+      - "Launched the YAML configuration format covering 697 documented parameters alongside JSON Schema IDE support."
+      - "Added independent schema versions and CLI tools (suews-schema, suews-convert, suews-validate)."
+      - "Introduced three-phase validation spanning YAML structure, climatological physics bounds, and multi-layer model consistency."
+      - "Added Python 3.13 support and NumPy 1.x compatibility wheels for QGIS 3.40 LTR / UMEP."
+
+legacy:
+  - tag: "2020a"
+    released: "2020-05-14"
+    summary: >
+      Final standalone Fortran binary release before transitioning distribution
+      exclusively to SuPy (pip install supy). Added ponding water irrigation,
+      non-vegetated surface irrigation fractions, and U-shape HDD/CDD calculation.
+    github_tag: "https://github.com/UMEP-dev/SUEWS/releases/tag/2020a"
+
+  - tag: "2019a"
+    released: "2019-11-15"
+    summary: >
+      Added the anthropogenic CO2 emission module (Jarvi et al. 2019) and the
+      roughness sublayer canyon profile module (Theeuwes et al. 2019).
+    github_tag: "https://github.com/Urban-Meteorology-Reading/SUEWS/releases/tag/2019a"
+
+  - tag: "2018c"
+    released: "2019-02-21"
+    summary: >
+      Introduced SuPy (SUEWS in Python), expanded automated benchmark coverage,
+      and fixed a long-term leaf area index calculation bug.
+    github_tag: "https://github.com/Urban-Meteorology-Reading/SUEWS/releases/tag/2018c"
+
+  - tag: "2018b"
+    released: "2018-12-17"
+    summary: >
+      Improved OHM temporal radiation difference calculation to support
+      time-step-varying simulations (including WRF-SUEWS coupling) and fixed
+      external water lookup.
+    github_tag: "https://github.com/Urban-Meteorology-Reading/SUEWS/releases/tag/2018b"
+
+  - tag: "2018a"
+    released: "2018-08-02"
+    summary: >
+      Modularised physics schemes with explicit interfaces, introduced the
+      version converter and Read the Docs manual, and refined near-surface
+      (T2, Q2, U10) and skin-temperature diagnostics.
+
+  - tag: "2017b"
+    released: "2017-08-02"
+    summary: >
+      Added 2 m air temperature (T2), 2 m specific humidity (Q2), and 10 m wind
+      speed (U10) as default surface-level diagnostics alongside optional netCDF
+      output.
+    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2017b_Manual.pdf?download=1"
+    manual_doi: "https://doi.org/10.5281/zenodo.17739547"
+
+  - tag: "2017a"
+    released: "2017-02-01"
+    summary: >
+      Simplified RunControl.nml, initial-conditions, and meteorological forcing
+      file formats (removing the legacy trailing -9 sentinel rows).
+
+  - tag: "2016a"
+    released: "2016-06-21"
+    summary: >
+      Major multi-grid, multi-year input restructuring (SUEWS_SiteSelect.txt),
+      unified grass and bare-soil surface types, user-selectable unified model
+      timestep, CBL integration, and initial UMEP inclusion.
+    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2016a_Manual.pdf?download=1"
+    manual_doi: "https://doi.org/10.5281/zenodo.17739547"
+
+  - tag: "2014b"
+    released: "2014-10-08"
+    summary: >
+      Added diffuse/direct solar radiation and wind-direction forcing columns,
+      updated InitialConditions.nml naming (evergreen trees), and revised
+      GridConnections configuration.
+    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2014b_Manual.pdf?download=1"
+    manual_doi: "https://doi.org/10.5281/zenodo.17739547"
+
+  - tag: "2014a.1"
+    released: "2014-02-26"
+    summary: >
+      Minor installation and manual maintenance update following v2014a.
+
+  - tag: "2014a"
+    released: "2014-02-21"
+    summary: >
+      Fixed combined automatic/manual external irrigation during precipitation
+      events and extended irrigation support to evergreen and deciduous trees.
+
+  - tag: "2013a"
+    released: "2013"
+    summary: >
+      Fixed radiation selection and low aerodynamic resistance handling,
+      corrected irrigation day-of-week logic, and added decimal time columns.
+
+  - tag: "2012b"
+    released: "2012"
+    summary: >
+      Consolidated error reporting into Problem.txt, removed unsafe silent
+      defaults, and added checks for surface resistance and wind height inputs.
+
+  - tag: "2012a"
+    released: "2012"
+    summary: >
+      Restructured input and OHM coefficient file formats and improved on-screen
+      and Problem.txt diagnostics.
+
+  - tag: "2011b"
+    released: "2011"
+    summary: >
+      Improved soil hydraulic conductivity calculation (SatHydraulicConduct),
+      allowed zero storage and anthropogenic heat fluxes, and updated
+      HeaderInput.nml options.

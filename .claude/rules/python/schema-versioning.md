@@ -249,7 +249,7 @@ When reviewing a PR that touches `src/supy/data_model/`:
   must also be touched in the same PR. Flag otherwise.
 - The PR should add or update a handler in
   `src/supy/util/converter/yaml_upgrade.py` that covers the new delta.
-- `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py`
+- `TestNoSilentFieldDrops` in `test/data_model/test_yaml_upgrade.py`
   should still pass against every vendored fixture.
 - If `CURRENT_SCHEMA_VERSION` moved, confirm the PR also touches
   `docs/source/contributing/schema/schema_versioning.rst` and

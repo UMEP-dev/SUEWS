@@ -503,7 +503,7 @@ the current installed schema:
 
    suews schema migrate site.yml
 
-See :doc:`../outputs/ehc` for boundary conditions, envelope initialisation, and
+See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for boundary conditions, envelope initialisation, and
 the seven diagnostics appended in output contract ``2.1.0``.
 
 .. _schema_dev17_integer_doy:
@@ -1480,11 +1480,10 @@ and ``stebbs`` require the CO2 axes to remain ``none``.
 Within-grid water distribution (``waterdist``)
 ----------------------------------------------
 
-In legacy tabular input (``SUEWS_WithinGridWaterDist.txt``; see
-:ref:`SUEWS_WithinGridWaterDist`), each surface row carried all nine
-destination columns, placing explicit zeros on the self-routing diagonal and in
-the unused terminal column (``ToSoilStore`` on impervious surfaces;
-``ToRunoff`` on pervious surfaces).
+In legacy tabular input (``SUEWS_WithinGridWaterDist.txt``), each surface row
+carried all nine destination columns, placing explicit zeros on the self-routing
+diagonal and in the unused terminal column (``ToSoilStore`` on impervious
+surfaces; ``ToRunoff`` on pervious surfaces).
 
 In YAML configurations, each non-water surface under
 ``sites[*].properties.land_cover.<surface>.waterdist`` specifies only its seven

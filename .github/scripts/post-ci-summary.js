@@ -441,7 +441,7 @@ function costMarkerSection(report, { testTier } = {}) {
     return `**Cost markers:** the ${scope} ${verb} measured CPU seconds (${where}).`;
   }
   const lines = [
-    `**Cost markers** (information only, not a gate): ${report.flagged} of the ${scope} ` +
+    `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
       `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
     '',
   ];
@@ -705,8 +705,8 @@ function durationGuardSection(report, { testTier } = {}) {
   }
 
   const qualifier = incomplete.length > 0
-    ? 'comparison incomplete; information only, not a gate'
-    : 'information only, not a gate';
+    ? 'comparison incomplete; blocks merge'
+    : 'blocks merge';
   const lines = [
     `**Test duration guard** (${qualifier}; Linux cp312, \`${tierLabel}\` tier):`,
     '',

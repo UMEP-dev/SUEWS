@@ -14,7 +14,8 @@ Scaling per artefact cancels bimodal runner speed differences across both
 unsharded and sharded lanes (2-way or 4-way SHA-256 sharding via
 ``scripts/suews/pytest_shard.py``) and reports cost relative to that reference
 cohort.  Light and heavy tests (``HEAVY_REFERENCE_SECONDS``) are scaled by the
-median ratio of their own band of reference tests (see ``band_factors``),
+median ratio of their own band of reference tests (see ``band_factors``;
+reference tests stay in the band of their baseline cost),
 because heavy tests slow down more than light ones on a slower runner (note: a
 slowdown shared by a band's reference tests is absorbed into that band's
 factor).  After scaling, shards of the same lane are
@@ -1753,7 +1754,9 @@ def band_factors(
     more than the many light ones. One median follows the light majority and
     leaves that extra cost in the lane total, which reads as a regression with no
     code change. A median per band normalises each kind of test by its own
-    kind, while one heavy test that slows down cannot move its band's median.
+    kind; one heavy test that slows down shifts its band's median by at most
+    one order statistic instead of dragging the factor with it as a weighted
+    mean would.
     """
     overall = statistics.median(ratio for ratio, _ in ratios)
     light = [ratio for ratio, base in ratios if base < HEAVY_REFERENCE_SECONDS]
@@ -1765,6 +1768,21 @@ def band_factors(
         statistics.median(heavy) if len(heavy) >= min_reference_matches else overall
     )
     return overall, light_factor, heavy_factor
+
+
+def _is_heavy(
+    test: cost_markers.TestCost, lane_baseline: LaneBaseline, overall_factor: float
+) -> bool:
+    """Return True when ``test`` belongs to the heavy band.
+
+    A reference test keeps the band its baseline cost put it in, so the bands
+    used to scale a test match the bands its factor was estimated from. Any
+    other test is placed by its cost normalised with the overall factor.
+    """
+    base_cpu = lane_baseline.reference_tests.get(test.node_id)
+    if base_cpu is not None:
+        return base_cpu >= HEAVY_REFERENCE_SECONDS
+    return test.cpu_seconds / overall_factor >= HEAVY_REFERENCE_SECONDS
 
 
 def _scale_artefact(
@@ -1828,9 +1846,7 @@ def _scale_artefact(
             )
             return scale, [], unmeasured
         test_factor = (
-            heavy_factor
-            if test.cpu_seconds / factor >= HEAVY_REFERENCE_SECONDS
-            else light_factor
+            heavy_factor if _is_heavy(test, lane_baseline, factor) else light_factor
         )
         scaled_cpu = test.cpu_seconds / test_factor
         if not _is_finite_nonneg(scaled_cpu):

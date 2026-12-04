@@ -211,7 +211,7 @@ def test_null_traffic_days_run_with_co2_calculation_on(sample, tmp_path):
     SUEWSConfig.from_dict(nulled).to_yaml(str(nulled_path))
     written = yaml.safe_load(nulled_path.read_text(encoding="utf-8"))
     for day in DAYS:
-        assert all(v is None for v in _traffic_profile(written)[day].values())
+        assert _traffic_profile(written)[day] == {str(h): None for h in range(1, 25)}
     original_path = tmp_path / "original.yml"
     SUEWSConfig.from_dict(data).to_yaml(str(original_path))
 

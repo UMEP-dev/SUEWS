@@ -429,7 +429,8 @@ def _hourly_profile_to_df_state_cols(
     when the selected scheme does not read the profile: a ``None`` day, or a
     day of exactly the 24 hour keys all null, is then exported as the
     matching day of *unread_default*, which the kernel never sees (gh#2491).
-    A day with missing or extra hour keys is refused as before. Without
+    An all-null day with missing or extra keys is refused as before (a
+    populated day's extra keys are dropped, also as before). Without
     *unread_default* the export is unchanged.
     """
     cols = {("gridiv", "0"): grid_id}
@@ -1949,8 +1950,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             )
 
         # Under emissions units digit 1-3 the kernel never reads the traffic
-        # profile, and --science-fixes apply nulls it there; a fully null day
-        # is exported as the default profile rather than refused (gh#2491).
+        # profile (--science-fixes apply nulls it under emissions 1, 2 and 3);
+        # a fully null day is exported as the default profile rather than
+        # refused (gh#2491).
         traffic_default = (
             HourlyProfile() if self._is_traffic_profile_unread_while_active() else None
         )

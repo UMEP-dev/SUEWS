@@ -2,7 +2,9 @@
 
 ``suews_phys_anthro.f95`` reads ``TraffProf_24hr`` only under the detailed QF
 methods (emissions units digit 4-6), and ``suews validate --science-fixes apply``
-nulls every slot of ``co2.profile_traffic_24hr`` under units digit 1-3. In
+nulls every slot of ``co2.profile_traffic_24hr`` under emissions 1, 2 and 3
+(units digit 1-3 also covers the CO2 methods such as 12, where the repair keeps
+the profile). In
 ``df_state`` an all-NaN day encodes ``day=None``, so such a day used to be
 refused at export, and ``SUEWSSimulation`` could not load the repaired
 configuration. Where the profile is unread, a fully null day is now exported as
@@ -280,3 +282,16 @@ def test_traffic_unread_predicate_by_emissions_code(emissions, unread):
 
     # ACT / ASSERT
     assert co2._is_traffic_profile_unread_while_active() is unread
+
+
+def test_unread_default_keeps_a_none_profile_null():
+    """A whole ``profile=None`` is still written as 48 nulls, even with ``unread_default``."""
+    # ACT
+    cols = _hourly_profile_to_df_state_cols(
+        None, 1, "traffprof_24hr", unread_default=HourlyProfile()
+    )
+
+    # ASSERT
+    values = [v for k, v in cols.items() if k[0] == "traffprof_24hr"]
+    assert len(values) == 48
+    assert all(v is None for v in values)

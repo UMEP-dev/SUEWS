@@ -3,7 +3,20 @@ MODULE module_phys_resist
    USE module_ctrl_error, ONLY: ErrorHint
    USE module_ctrl_error_state, ONLY: set_supy_error, supy_error_flag
    USE module_ctrl_const_physconst, ONLY: eps_fp
+   USE module_ctrl_const_mathconst, ONLY: pi
    IMPLICIT NONE
+
+   ! Tree crown morphology for the roughness scheme (gh#192, gh#754). Values from
+   ! Lai et al. (2022, Sci. Rep. 12:21475, doi:10.1038/s41598-022-25960-2): mean
+   ! windward optical porosity of seven evergreen species, and crown length and crown
+   ! radius as fractions of tree height from their Table 1.
+   ! The porosity keeps the default-real literal 0.32 of the former local copies, so
+   ! runs with supplied FAI (FAIMethod = 0) are unchanged bit for bit.
+   REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! evergreen crown porosity [-]
+   REAL(KIND(1D0)), PARAMETER :: crown_height_ratio = 0.65D0 ! crown length / tree height [-]
+   REAL(KIND(1D0)), PARAMETER :: crown_radius_ratio = 0.25D0 ! crown radius / tree height [-]
+   ! Frontal-to-plan area ratio of a solid cylindrical crown: 2*h_crown/(pi*r_crown) [-]
+   REAL(KIND(1D0)), PARAMETER :: fai_coef_tree_crown = 2.0D0*crown_height_ratio/(pi*crown_radius_ratio)
 
    ! Numerical guard only [m s-1]: rb divides by UStar. Not a physical limit.
    REAL(KIND(1D0)), PARAMETER :: USTAR_GUARD = 1.0D-12
@@ -540,7 +553,6 @@ CONTAINS
       INTEGER, PARAMETER :: GrassSurf = 5 !New surface classes: Grass = 5th/7 surfaces
       INTEGER, PARAMETER :: BSoilSurf = 6 !New surface classes: Bare soil = 6th/7 surfaces
       INTEGER, PARAMETER :: WaterSurf = 7
-      REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! assumed porosity of evergreen trees, ref: Lai et al. (2022), http://dx.doi.org/10.2139/ssrn.4058842
 
       TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
       TYPE(SUEWS_CONFIG), INTENT(IN) :: config
@@ -720,11 +732,12 @@ CONTAINS
                   ! buildings
                   FAIBldg_use = SQRT(sfr_surf(BldgSurf)/surfaceArea)*bldgH
 
+                  ! trees: cylindrical crowns, frontal area reduced by crown porosity (#192)
                   ! evergreen trees
-                  FAIEveTree_use = 1.07*sfr_surf(ConifSurf)
+                  FAIEveTree_use = fai_coef_tree_crown*(1 - porosity_evetr)*sfr_surf(ConifSurf)
 
                   ! deciduous trees
-                  FAIDecTree_use = 1.66*(1 - porosity_dectr)*sfr_surf(DecidSurf)
+                  FAIDecTree_use = fai_coef_tree_crown*(1 - porosity_dectr)*sfr_surf(DecidSurf)
 
                END IF
                FAI = SUM(MERGE([FAIBldg_use, FAIEveTree_use, FAIDecTree_use], &

@@ -162,6 +162,26 @@ def _unknown_top_key(cfg: dict) -> None:
     cfg["model"]["contrl"] = {"tstep": 300}
 
 
+def _rename_key(node: dict, new: str, old: str) -> None:
+    node[old] = node.pop(new)
+
+
+def _legacy_spellings(cfg: dict) -> None:
+    physics = cfg["model"]["physics"]
+    _rename_key(physics, "net_radiation", "netradiationmethod")
+    _rename_key(physics, "roughness_sublayer", "diagmethod")
+    props = _props(cfg)
+    _rename_key(props["land_cover"]["paved"], "soil_depth", "soildepth")
+    _rename_key(props["snow"], "snow_albedo_max", "snowalbmax")
+    _rename_key(props["building_archetype"], "thickness_wall_outer", "WallextThickness")
+    _rename_key(props["stebbs"], "depth_ground", "GroundDepth")
+
+
+def _legacy_and_current(cfg: dict) -> None:
+    physics = cfg["model"]["physics"]
+    physics["netradiationmethod"] = copy.deepcopy(physics["net_radiation"])
+
+
 SAMPLE_CASES: dict[str, Mutation | None] = {
     "sample": None,
     "typo_lat": _typo_lat,
@@ -182,6 +202,8 @@ SAMPLE_CASES: dict[str, Mutation | None] = {
     "forcing_height_low": _forcing_height_low,
     "null_start_end": _null_start,
     "unknown_model_key": _unknown_top_key,
+    "legacy_spellings": _legacy_spellings,
+    "legacy_and_current": _legacy_and_current,
 }
 
 #: Entry-point profiles recorded for every case.

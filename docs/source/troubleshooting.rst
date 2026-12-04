@@ -25,37 +25,6 @@ How to join the community?
 
 Please join our community `here <https://community.suews.io>`_.
 
-How to create a directory?
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-Please search the web using this phrase if you do not know how to create a folder or directory.
-
-How to unzip a file?
-~~~~~~~~~~~~~~~~~~~~
-
-Please search the web using this phrase if you do not know how to unzip a file.
-
-.. _A_text_editor:
-
-A text editor
-~~~~~~~~~~~~~
-
-A program to edit plain text files, such as YAML configuration and forcing files.
-If you search on the web using the phrase 'text editor' you will find numerous programs,
-for example Notepad, TextEdit or Visual Studio Code.
-
-Command prompt
-~~~~~~~~~~~~~~
-
-The ``suews`` commands run in a terminal: Command Prompt or PowerShell on
-Windows, Terminal on macOS, or a shell on Linux. Change directory to the
-location where you stored your files before running a command.
-
-Day of year [DOY]
-~~~~~~~~~~~~~~~~~
-
-January 1st is day 1, February 1st is day 32. If you search on the web using the phrase 'day of year calendar' you will find tables that allow rapid conversions. Remember that after February 28th DOY will be different between leap years and non-leap years.
-
 SUEWS related
 -------------
 
@@ -200,34 +169,7 @@ Wind speed seems incorrect when using EPW data
 
 **Symptom**: Wind-related outputs (turbulent fluxes, roughness parameters, u*) appear unrealistic when using EPW weather files.
 
-**Likely cause**: Mismatch between EPW wind speed measurement height (10 m) and configured forcing height (``z``).
-
-EPW files contain wind speed measured at 10 m above ground level. If your site configuration uses a different forcing height (e.g., ``z: 50``), SUEWS will incorrectly assume the EPW wind data originated from 50 m, leading to erroneous friction velocity and flux calculations.
-
-**Solution**: Ensure your site configuration sets ``z: 10`` when using EPW data:
-
-.. code-block:: yaml
-
-   sites:
-     - name: "MySite"
-       properties:
-         z: 10.0  # Match EPW standard wind measurement height
-
-Alternatively, use the ``target_height`` parameter in :func:`~supy.util.read_epw` to extrapolate wind speed to your desired forcing height:
-
-.. code-block:: python
-
-   import supy as sp
-   from pathlib import Path
-
-   # Extrapolate EPW wind speed from 10 m to 50 m
-   df_epw = sp.util.read_epw(
-       Path("weather.epw"),
-       target_height=50.0,
-       z0m=0.5  # roughness length for urban areas
-   )
-
-See :ref:`met_forcing` for detailed guidance on EPW data usage.
+**Cause & solution**: EPW wind speed is measured at 10 m agl. Set ``sites[].properties.z: 10.0`` in your YAML configuration, or pass ``target_height`` to :func:`~supy.util.read_epw` to extrapolate wind speed to your forcing height. See :ref:`met_forcing` (Using EPW Weather Files) for full examples.
 
 
 YAML Configuration Validation Errors

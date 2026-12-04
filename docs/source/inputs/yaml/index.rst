@@ -154,11 +154,6 @@ destinations an active surface must supply and how inapplicable slots are
 handled, read :ref:`waterdist_yaml_rules` and
 :doc:`config-reference/waterdistribution`.
 
-.. toctree::
-   :hidden:
-
-   temporal-profiles
-
 **Complete Parameter Reference:**
 
 The full documentation for all YAML parameters is available in the :doc:`config-reference/index`. This reference includes:
@@ -215,55 +210,22 @@ continuity and the timestamp convention, which defaults to local standard
 time) is specified in :doc:`/inputs/forcing-data`; every column is listed in
 the generated :ref:`df_forcing_var`.
 
-Validation and Troubleshooting
-------------------------------
+Validation
+----------
 
-Using the Validation Tool
-~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The ``suews validate`` command checks your configuration and reports what to change:
+Always validate a YAML configuration before running a simulation:
 
 .. code-block:: bash
 
-   # Validate and write the updated YAML and the report
+   # Validate and write updated_sample_config.yml plus report files
    suews validate my_site/sample_config.yml
 
-   # Check without writing any files
+   # Check in memory without writing files
    suews validate --dry-run my_site/sample_config.yml
 
-   # Get JSON output for scripts
-   suews validate --dry-run --format json my_site/sample_config.yml
-
-What Gets Fixed Automatically
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-The validator handles these issues:
-
-- **Missing parameters** - Omitted parameters with a default take it at load and are not written into the updated YAML; mandatory active-surface routing fields inside an explicit ``waterdist`` block (``sfr > 0``) and physics-required site parameters are reported as blocking errors rather than autofilled
-- **Surface fractions** - Normalises small floating-point drift (within ``1e-4``, above ``1e-6``) on the largest surface fraction when ``--science-fixes apply`` is enabled
-- **Initial temperatures** - Suggests values based on location and season from climatology; written to the YAML only with ``--science-fixes apply``
-- **Physics options** - Checks that interdependent physics options are compatible and reports conflicts
-- **Parameter names** - Renames outdated parameter names to their current names
-
-For complete validation documentation, see :doc:`validation`.
-
-Common Issues and Solutions
-~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-**"Missing required parameter"**
-   Omitted parameters that have a default take it when the configuration loads; the validator does not report them or write them into the updated YAML. Mandatory active-surface routing fields inside a supplied ``waterdist`` block (``sfr > 0``) and physics-required site parameters are not silently filled and must be supplied explicitly.
-
-**"Disallowed water distribution field"**
-   A surface's ``waterdist`` block received a non-zero inapplicable destination (self-routing ``to_<self>``, ``to_soilstore`` on impervious ``paved``/``bldgs``, or ``to_runoff`` on pervious surfaces), or an inapplicable field (including ``0.0``) was introduced by live mutation after load. Omit inapplicable destinations or set them to ``null`` (see :ref:`waterdist_yaml_rules`).
-
-**"Surface fractions don't sum to 1.0"**
-   Automatically normalised on the largest surface fraction only when the sum deviates by more than ``1e-6`` and at most ``1e-4``, and only when ``--science-fixes apply`` is enabled (reported as a non-blocking notice otherwise). Deviations larger than ``1e-4`` are blocking errors and must be corrected before running a simulation.
-
-**"Invalid physics option combination"**
-   The report names the conflicting options; choose a compatible combination (see :ref:`option_dependencies <validation-rule-option-dependencies>` in the rulebook).
-
-**"Unknown parameter name"**
-   Check for typos. A key the schema does not know is reported as a parameter not in the standard schema; outdated names are renamed automatically.
+For full CLI options, readiness verdicts, ``--science-fixes`` policy, report
+sections, and exit codes, see :doc:`validation` and the generated
+:ref:`validation_rulebook`.
 
 Examples
 --------

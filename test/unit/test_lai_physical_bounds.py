@@ -12,6 +12,7 @@ from __future__ import annotations
 from importlib.resources import files
 import math
 
+import numpy as np
 from pydantic import ValidationError
 import pytest
 import yaml
@@ -118,6 +119,19 @@ def test_live_mutation_out_of_range_rejected_before_handoff(surface, field, valu
         assert "in [0, 20] m2 m-2" in str(exc.value)
     with pytest.raises(ValueError, match=path):
         SUEWSSimulation().update_config(config, auto_load_forcing=False)
+
+
+@pytest.mark.parametrize(
+    "value",
+    (np.float32(-0.1), np.int64(55), np.float64(55.0)),
+    ids=("float32-neg", "int64-55", "float64-55"),
+)
+def test_live_numpy_scalar_out_of_range_rejected_before_handoff(value):
+    # NumPy scalars assigned directly (no RefValue) are real numbers too.
+    config = SUEWSConfig.from_dict(_sample_raw())
+    config.sites[0].properties.land_cover.evetr.lai.lai_min = value
+    with pytest.raises(ValueError, match=r"evetr\.lai\.lai_min .*in \[0, 20\] m2 m-2"):
+        config.to_df_state()
 
 
 def test_live_mutation_within_range_still_hands_off():

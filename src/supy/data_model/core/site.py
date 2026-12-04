@@ -585,6 +585,21 @@ class LAIParams(DataModelBase):
     # Used by to_df_state() and config-level auto-albedo calculation.
     LAIMAX_DF_DEFAULT: ClassVar[float] = 10.0
 
+    # Physical bounds on lai_min and lai_max (one-sided leaf area per unit
+    # ground area, m2 m-2), checked on every surface (gh#570). LAI cannot be
+    # negative. The upper bound sits just above the largest field-measured LAI
+    # in the global synthesis of about 1000 published estimates from about 400
+    # sites: a maximum of 18 after outlier removal, with tree plantations
+    # highest on average (8.7 +/- 4.3) (Asner, Scurlock and Hicke 2003, Global
+    # Ecology and Biogeography 12, 191-205, doi:10.1046/j.1466-822X.2003.00026.x;
+    # data set Scurlock, Asner and Gower 2001, doi:10.3334/ORNLDAAC/584). A
+    # value above it is an input error, such as a percentage or a misplaced
+    # decimal point, not a dense canopy. The MODIS LAI valid range (0-10) is not
+    # used: it is a retrieval ceiling set by reflectance saturation, and real
+    # dense conifer stands and plantations exceed it.
+    LAI_PHYSICAL_MIN: ClassVar[float] = 0.0
+    LAI_PHYSICAL_MAX: ClassVar[float] = 20.0
+
     base_temperature: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base temperature for initiating growing degree days (GDD) for leaf growth",
@@ -625,12 +640,26 @@ class LAIParams(DataModelBase):
     )
     lai_min: FlexibleRefValue(float) = Field(
         default=0.1,
-        description="Leaf-off wintertime LAI value",
+        ge=LAI_PHYSICAL_MIN,
+        le=LAI_PHYSICAL_MAX,
+        description=(
+            "Leaf area index at the seasonal minimum (leaf-off for deciduous "
+            "vegetation). Must lie between 0 and 20 m2 m-2; 20 is just above "
+            "the largest field-measured LAI in a global synthesis of about "
+            "1000 published estimates (18; Asner et al., 2003)."
+        ),
         json_schema_extra={"unit": "m2 m-2", "display_name": "Minimum LAI"},
     )
     lai_max: Optional[FlexibleRefValue(float)] = Field(
         default=None,
-        description="Full leaf-on summertime LAI value",
+        ge=LAI_PHYSICAL_MIN,
+        le=LAI_PHYSICAL_MAX,
+        description=(
+            "Leaf area index at the seasonal maximum (full leaf-on). Must lie "
+            "between 0 and 20 m2 m-2; 20 is just above the largest "
+            "field-measured LAI in a global synthesis of about 1000 published "
+            "estimates (18; Asner et al., 2003)."
+        ),
         json_schema_extra={"unit": "m2 m-2", "display_name": "Maximum LAI"},
     )
     lai_power: LAIPowerCoefficients = Field(
@@ -677,6 +706,39 @@ class LAIParams(DataModelBase):
     )
 
     ref: Optional[Reference] = None
+
+    @field_validator("lai_min", "lai_max", mode="before")
+    @classmethod
+    def _check_lai_physical_bounds(cls, value, info):
+        """Reject a numeric ``lai_min`` or ``lai_max`` outside the physical range.
+
+        Runs before the ``ge``/``le`` field constraints so the message names
+        the range and its unit, and so NaN is reported as non-finite rather
+        than as "less than 0". ``None`` and non-numeric input are left to the
+        type checks.
+        """
+        if isinstance(value, RefValue):
+            raw = value.value
+        elif isinstance(value, Mapping):
+            raw = value.get("value")
+        else:
+            raw = value
+        if isinstance(raw, bool) or not isinstance(raw, numbers.Real):
+            return value
+        raw = float(raw)
+        lower, upper = cls.LAI_PHYSICAL_MIN, cls.LAI_PHYSICAL_MAX
+        if not math.isfinite(raw):
+            raise ValueError(
+                f"{info.field_name} must be a finite number between {lower:g} "
+                f"and {upper:g} m2 m-2, got {raw}"
+            )
+        if not lower <= raw <= upper:
+            raise ValueError(
+                f"{info.field_name} must lie between {lower:g} and {upper:g} "
+                f"m2 m-2 (leaf area index; {upper:g} is just above the largest "
+                f"field-measured value), got {raw:g}"
+            )
+        return value
 
     @model_validator(mode="before")
     @classmethod

@@ -170,4 +170,11 @@ html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
     border-radius: 6px;
     box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
   }
+
+  .bd-sidebar-primary .sidebar-primary-items__end .version-switcher__menu {
+    top: auto;
+    bottom: calc(100% + 0.35rem);
+    left: 0;
+    right: 0;
+  }
 }

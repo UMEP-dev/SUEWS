@@ -86,7 +86,7 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           CI: "true"  # Enable reduced computation in sphinx-gallery examples
-          SUEWS_DOCS_BASE_URL: "https://suews.io/docs-test"
+          SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
           SUEWS_DOCS_VERSION_MATCH: "latest"
         run: |
           uv venv
@@ -213,12 +213,12 @@ jobs:
           touch _site/.nojekyll
           echo "Site ready: $(find _site -type f | wc -l) files"
 
-      - name: Assemble staged multi-version docs and releases page
+      - name: Assemble multi-version docs and releases page
         if: github.event_name != 'pull_request'
         shell: bash
         env:
-          DOCS_SUBPATH: docs-test
-          DOCS_BASE_URL: https://suews.io/docs-test
+          DOCS_SUBPATH: docs
+          DOCS_BASE_URL: https://suews.io/docs
           DOCS_ARCHIVES_DIR: _docs_archives
         run: |
           set -euo pipefail

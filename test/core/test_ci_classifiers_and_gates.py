@@ -2398,31 +2398,32 @@ def test_filter_content_changed_tests_skips_pure_renames_and_fails_closed(
     (repo / "test" / "unit" / "test_added.py").write_text(
         "def test_e():\n    assert True\n", encoding="utf-8"
     )
-    quoted_name = 'test_"quoted".py'
-    (repo / "test" / "unit" / quoted_name).write_text(
-        "def test_q():\n    assert True\n", encoding="utf-8"
-    )
-    _git("add", ".")
-    _git("commit", "-m", "move and edit")
-
-    fallback_json = json.dumps(
-        [
-            "test/unit/test_pure_move.py",
-            "test/unit/test_edited_move.py",
-            "test/core/test_modified.py",
-            "test/unit/test_added.py",
-            f"test/unit/{quoted_name}",
-        ]
-    )
-    filtered = mod.filter_content_changed_tests(
-        base_sha, fallback_json, repo_root=repo
-    )
-    assert filtered == [
+    expected_changed = [
         "test/core/test_modified.py",
-        f"test/unit/{quoted_name}",
         "test/unit/test_added.py",
         "test/unit/test_edited_move.py",
     ]
+    fallback_items = [
+        "test/unit/test_pure_move.py",
+        "test/unit/test_edited_move.py",
+        "test/core/test_modified.py",
+        "test/unit/test_added.py",
+    ]
+    if sys.platform != "win32":
+        quoted_name = 'test_"quoted".py'
+        (repo / "test" / "unit" / quoted_name).write_text(
+            "def test_q():\n    assert True\n", encoding="utf-8"
+        )
+        expected_changed.append(f"test/unit/{quoted_name}")
+        fallback_items.append(f"test/unit/{quoted_name}")
+    _git("add", ".")
+    _git("commit", "-m", "move and edit")
+
+    fallback_json = json.dumps(fallback_items)
+    filtered = mod.filter_content_changed_tests(
+        base_sha, fallback_json, repo_root=repo
+    )
+    assert filtered == sorted(expected_changed)
     assert "test/unit/test_pure_move.py" not in filtered
 
     # Pure-rename-only commit yields an empty content-changed list
@@ -2491,8 +2492,6 @@ def test_gate_g6_consumes_content_changed_tests_output() -> None:
     # Build matrix and test lanes remain wired to raw tests-changed / tests-files, not tests-content-files
     decide = next(s for s in detect["steps"] if s.get("id") == "decide")
     assert decide["env"]["FILTER_TESTS"] == "${{ steps.filter.outputs.tests }}"
-    assert wf["jobs"]["determine_matrix"]["steps"] is not None
-    assert (
-        "tests-content-files"
-        not in wf["jobs"]["determine_matrix"]["steps"][0]["env"].values()
-    )
+    for step in wf["jobs"]["determine_matrix"]["steps"]:
+        for val in step.get("env", {}).values():
+            assert "tests-content-files" not in str(val)

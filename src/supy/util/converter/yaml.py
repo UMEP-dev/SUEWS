@@ -7,6 +7,7 @@ from typing import Optional
 
 import click
 import f90nml
+import pandas as pd
 
 from ..._load import load_InitialCond_grid_df
 from ..._misc import path_insensitive
@@ -185,18 +186,38 @@ def _field_bounds(model, field_name: str) -> tuple[float | None, float | None]:
     return lower, upper
 
 
-def _clamp_porosity_to_model_bounds(df_state):
-    """Clamp deciduous porosity bounds into the range the data model accepts.
+def _clamp_porosity_to_model_bounds(df_state) -> list[str]:
+    """Move legacy deciduous porosity bounds into the range the data model accepts.
 
     Legacy table sets (2018a-2021a) ship ``PorosityMin 0`` and
-    ``PorosityMax 1``. These are physical leaf-off and leaf-on values, not
-    missing-value sentinels, but the data model accepts only the range the
-    kernel itself enforces on daily porosity (``suews_phys_dailystate.f95``
-    limits it to ``[max(PorMin, 0.1), min(PorMax, 0.9)]``). Without this step
-    the converted YAML fails to load. Values already in range are untouched.
-    The clamp is applied here, on the conversion path only, so direct legacy
-    table runs keep their inputs.
+    ``PorosityMax 1``: the leaf-on (minimum) and leaf-off (maximum) porosity
+    of deciduous trees. The data model accepts only [0.1, 0.9], the range
+    the kernel has enforced on daily porosity since gh#197
+    (``suews_phys_dailystate.f95`` limits it to
+    ``[max(PorMin, 0.1), min(PorMax, 0.9)]``), so the nearest in-range bound
+    gives the same leaf-on and leaf-off porosity in a run. Without this step
+    the converted YAML fails to load.
+
+    Only values that are porosities, finite and within [0, 1], are moved.
+    Anything else, such as the ``-999`` missing-value sentinel, NaN, an
+    infinity or a value above 1, is left as it is for validation to report,
+    rather than being turned into a physical value. Values already in range
+    are untouched. ``df_state`` is changed in place. The clamp is applied
+    here, on the conversion path only, so direct legacy table runs keep their
+    inputs.
+
+    Parameters
+    ----------
+    df_state : pd.DataFrame
+        State frame about to be turned into a configuration.
+
+    Returns
+    -------
+    list[str]
+        One message per value moved, naming the grid, the field, the
+        original value and the value written. Each is also echoed to stderr.
     """
+    list_messages = []
     for field_name, col in (
         ("porosity_min_deciduous", ("pormin_dec", "0")),
         ("porosity_max_deciduous", ("pormax_dec", "0")),
@@ -204,18 +225,20 @@ def _clamp_porosity_to_model_bounds(df_state):
         if col not in df_state.columns:
             continue
         lower, upper = _field_bounds(DectrProperties, field_name)
-        ser_before = df_state[col]
+        ser_before = pd.to_numeric(df_state[col], errors="coerce")
+        # between() is False for NaN, infinities and -999, so those stay put
+        is_porosity = ser_before.between(0.0, 1.0)
         ser_after = ser_before.clip(lower=lower, upper=upper)
-        changed = ser_before.ne(ser_after) & ser_before.notna()
+        changed = is_porosity & ser_before.ne(ser_after)
         for grid in ser_before.index[changed]:
-            click.echo(
-                f"  [WARNING] grid {grid}: {field_name} "
-                f"{ser_before[grid]} is outside [{lower}, {upper}]; "
-                f"written as {ser_after[grid]}",
-                err=True,
+            message = (
+                f"grid {grid}: {field_name} {ser_before[grid]} is outside "
+                f"[{lower}, {upper}]; written as {ser_after[grid]}"
             )
-        df_state[col] = ser_after
-    return df_state
+            click.echo(f"  [WARNING] {message}", err=True)
+            list_messages.append(message)
+        df_state.loc[changed, col] = ser_after[changed]
+    return list_messages
 
 
 def convert_to_yaml(
@@ -240,7 +263,10 @@ def convert_to_yaml(
 
     Returns
     -------
-        None
+    list[str]
+        Warnings about input values the conversion changed so that the
+        configuration loads (currently deciduous porosity bounds). Each is
+        also echoed to stderr. Empty when nothing was changed.
     """
     from . import detect_input_type
     from .df_state import (
@@ -254,6 +280,7 @@ def convert_to_yaml(
     output_path = Path(output_file)
 
     temp_dir_obj = None
+    list_warnings: list[str] = []
 
     try:
         # Detect input type from file
@@ -289,7 +316,7 @@ def convert_to_yaml(
 
             # Create config from df_state
             click.echo("Creating YAML configuration...")
-            df_state = _clamp_porosity_to_model_bounds(df_state)
+            list_warnings.extend(_clamp_porosity_to_model_bounds(df_state))
             config = SUEWSConfig.from_df_state(df_state)
 
         elif input_type == "nml":
@@ -316,7 +343,7 @@ def convert_to_yaml(
 
             click.echo("Creating YAML configuration...")
             try:
-                df_state = _clamp_porosity_to_model_bounds(df_state)
+                list_warnings.extend(_clamp_porosity_to_model_bounds(df_state))
                 config = SUEWSConfig.from_df_state(df_state)
 
                 # Configure forcing file and output settings
@@ -349,3 +376,5 @@ def convert_to_yaml(
     finally:
         if temp_dir_obj:
             temp_dir_obj.cleanup()
+
+    return list_warnings

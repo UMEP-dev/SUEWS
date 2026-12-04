@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 import shutil
 
+import yaml
+
 import supy as sp
 from supy.util.converter import (
     detect_input_type,
@@ -157,7 +159,8 @@ class TestCsvFileConversion:
         """Porosity bounds 0 and 1 in a df_state file convert to a YAML that loads.
 
         Mirrors the legacy-table regression for the df_state route: the
-        converter writes the nearest bounds of the data model's [0.1, 0.9].
+        converter writes the nearest bounds of the data model's [0.1, 0.9]
+        and returns one warning per value it moved (gh#2627).
         """
         from supy.data_model.core import SUEWSConfig
 
@@ -168,12 +171,63 @@ class TestCsvFileConversion:
         df_state.to_csv(input_csv)
         output_yaml = tmp_path / "config.yml"
 
-        convert_to_yaml(input_file=str(input_csv), output_file=str(output_yaml))
+        list_warnings = convert_to_yaml(
+            input_file=str(input_csv), output_file=str(output_yaml)
+        )
 
+        assert len(list_warnings) == 2
+        assert "porosity_min_deciduous 0.0" in list_warnings[0]
+        assert "written as 0.1" in list_warnings[0]
+        assert "porosity_max_deciduous 1.0" in list_warnings[1]
+        assert "written as 0.9" in list_warnings[1]
         config = SUEWSConfig.from_yaml(str(output_yaml))
         dectr = config.sites[0].properties.land_cover.dectr
         assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
         assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
+
+    @pytest.mark.parametrize(
+        ("pormin", "pormax"),
+        [
+            pytest.param(-999.0, np.inf, id="sentinel-and-infinity"),
+            pytest.param(np.nan, 1.5, id="nan-and-above-one"),
+            pytest.param(-0.2, 0.5, id="negative-and-in-range"),
+        ],
+    )
+    def test_non_porosity_values_are_not_clamped(
+        self, old_csv_path, tmp_path, pormin, pormax
+    ):
+        """Values that are not porosities in [0, 1] are left as given (gh#2627).
+
+        The df_state route does not replace missing-value sentinels before
+        conversion, so a -999 sentinel, NaN, an infinity or a value outside
+        [0, 1] must not be turned into the physical bounds 0.1 or 0.9; it is
+        left for validation to report, and no clamp warning is returned.
+        """
+        df_state = load_df_state_file(old_csv_path)
+        df_state["pormin_dec", "0"] = pormin
+        df_state["pormax_dec", "0"] = pormax
+        input_csv = tmp_path / "df_state_porosity.csv"
+        df_state.to_csv(input_csv)
+        output_yaml = tmp_path / "config.yml"
+
+        list_warnings = convert_to_yaml(
+            input_file=str(input_csv), output_file=str(output_yaml)
+        )
+
+        dectr = yaml.safe_load(output_yaml.read_text(encoding="utf-8"))["sites"][0][
+            "properties"
+        ]["land_cover"]["dectr"]
+        for field_name, value_in in (
+            ("porosity_min_deciduous", pormin),
+            ("porosity_max_deciduous", pormax),
+        ):
+            value_out = dectr[field_name]["value"]
+            if np.isfinite(value_in):
+                assert value_out == pytest.approx(value_in)
+            else:
+                # NaN and infinities are not written as a physical bound
+                assert value_out not in {0.1, 0.9}
+        assert list_warnings == []
 
     def test_convert_maps_legacy_wuday_id_to_per_surface_budgets(self, old_csv_path):
         """Legacy wuday_id values move to wu_day_* slots, not dropped (gh#243)."""

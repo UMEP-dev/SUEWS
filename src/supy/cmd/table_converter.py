@@ -408,12 +408,16 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
             silent_supy_logger() if json_mode else nullcontext(),
             redirect_stdout(StringIO()) if json_mode else nullcontext(),
         ):
-            convert_to_yaml(
-                input_file=str(input_path),
-                output_file=str(output_path),
-                from_ver=fromVer if input_type == "nml" else None,
-                debug_dir=debug_dir,
-                validate_profiles=not no_validate_profiles,
+            # Values the converter changed to make the YAML load are
+            # warnings: JSON mode reports them in the envelope, not as success
+            list_warnings.extend(
+                convert_to_yaml(
+                    input_file=str(input_path),
+                    output_file=str(output_path),
+                    from_ver=fromVer if input_type == "nml" else None,
+                    debug_dir=debug_dir,
+                    validate_profiles=not no_validate_profiles,
+                )
             )
         if json_mode:
             _emit_success(

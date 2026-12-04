@@ -524,9 +524,19 @@ def _strip_ref_blocks(obj):
 _YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 
 
-def _mapping_key_names(node: yaml.MappingNode) -> set:
-    """Names of every key in *node*, including keys merged in with ``<<``."""
-    names = set()
+def _mapping_key_nodes(node: yaml.MappingNode, _visiting=None) -> list:
+    """Scalar key nodes of *node*, including keys merged in with ``<<``.
+
+    Merge sources are followed transitively. A merge that refers back to a
+    mapping already being expanded (``<<: *self``) is skipped rather than
+    followed, so a self-referencing document cannot recurse without bound.
+    """
+    if _visiting is None:
+        _visiting = set()
+    if id(node) in _visiting:
+        return []
+    _visiting.add(id(node))
+    keys = []
     for key_node, value_node in node.value:
         if key_node.tag == _YAML_MERGE_TAG:
             merged = (
@@ -536,10 +546,11 @@ def _mapping_key_names(node: yaml.MappingNode) -> set:
             )
             for source in merged:
                 if isinstance(source, yaml.MappingNode):
-                    names |= _mapping_key_names(source)
+                    keys.extend(_mapping_key_nodes(source, _visiting))
         elif isinstance(key_node, yaml.ScalarNode):
-            names.add(key_node.value)
-    return names
+            keys.append(key_node)
+    _visiting.discard(id(node))
+    return keys
 
 
 def _rename_collision_lines(yaml_content: str) -> set:
@@ -547,8 +558,11 @@ def _rename_collision_lines(yaml_content: str) -> set:
 
     Judged on the parsed YAML, so quoting, escapes and merged mappings are
     read as YAML reads them: a legacy key counts as colliding when its
-    current name is a key of the same mapping. Returns an empty set when
-    the text does not parse (the checks report that separately).
+    current name is a key of a mapping that holds the legacy key, either
+    directly or through a ``<<`` merge. The legacy key's own line is
+    marked even when it sits in a merge source, because the line renamer
+    rewrites that source text. Returns an empty set when the text does not
+    parse (the checks report that separately).
     """
     try:
         root = yaml.compose(yaml_content, Loader=yaml.SafeLoader)
@@ -563,13 +577,13 @@ def _rename_collision_lines(yaml_content: str) -> set:
             continue
         seen.add(id(node))
         if isinstance(node, yaml.MappingNode):
-            names = _mapping_key_names(node)
-            for key_node, value_node in node.value:
-                if isinstance(key_node, yaml.ScalarNode):
-                    new_key = RENAMED_PARAMS.get(key_node.value)
-                    if new_key is not None and new_key in names:
-                        lines.add(key_node.start_mark.line)
-                stack.append(value_node)
+            key_nodes = _mapping_key_nodes(node)
+            names = {key_node.value for key_node in key_nodes}
+            for key_node in key_nodes:
+                new_key = RENAMED_PARAMS.get(key_node.value)
+                if new_key is not None and new_key in names:
+                    lines.add(key_node.start_mark.line)
+            stack.extend(value_node for _, value_node in node.value)
         elif isinstance(node, yaml.SequenceNode):
             stack.extend(node.value)
     return lines

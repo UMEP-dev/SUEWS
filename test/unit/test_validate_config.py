@@ -2826,6 +2826,69 @@ def test_rejected_run_keeps_both_spellings_in_updated_yaml(
     assert 'changed into "net_radiation"' not in text
 
 
+def _write_sample_with_missing_forcing(tmp_path: Path, name: str, edit) -> Path:
+    """Write the sample with a missing forcing file after a text edit."""
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    text = yaml.safe_dump(data, sort_keys=False)
+    cfg = tmp_path / name
+    cfg.write_text(edit(text), encoding="utf-8")
+    return cfg
+
+
+def test_rejected_run_keeps_a_merged_in_legacy_key_in_updated_yaml(
+    tmp_path: Path,
+) -> None:
+    """A legacy key merged in with ``<<`` beside the current key is not renamed.
+
+    Renaming the merge source would let the explicit current key override
+    it, so the published YAML would lose the legacy value whose conflict
+    the checks reported.
+    """
+    from supy.cmd.validate_config import cli as validate_cli
+
+    def add_merged_legacy(text: str) -> str:
+        assert text.count("\n  physics:\n") == 1
+        return text.replace(
+            "\n  physics:\n",
+            "\n  physics:\n    <<: &legacy\n      netradiationmethod:\n        value: 1\n",
+        )
+
+    cfg = _write_sample_with_missing_forcing(tmp_path, "merged.yml", add_merged_legacy)
+    current = yaml.safe_load(cfg.read_text(encoding="utf-8"))["model"]["physics"][
+        "net_radiation"
+    ]
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["status"] == "error"
+    text = (tmp_path / "updated_merged.yml").read_text(encoding="utf-8")
+    published_physics = yaml.safe_load(text)["model"]["physics"]
+    assert published_physics["net_radiation"] == current
+    assert published_physics["netradiationmethod"] == {"value": 1}
+    assert 'changed into "net_radiation"' not in text
+
+
+def test_self_referencing_merge_does_not_break_the_command(tmp_path: Path) -> None:
+    """A mapping that merges itself (``<<: *self``) still yields a report and YAML."""
+    from supy.cmd.validate_config import cli as validate_cli
+
+    def add_self_merge(text: str) -> str:
+        assert text.count("\nmodel:\n") == 1
+        return text.replace("\nmodel:\n", "\nmodel: &model\n  <<: *model\n")
+
+    cfg = _write_sample_with_missing_forcing(tmp_path, "selfmerge.yml", add_self_merge)
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    assert "pipeline_execution_failed" not in result.stdout
+    assert (tmp_path / "updated_selfmerge.yml").is_file()
+
+
 def test_updated_yaml_is_rendered_from_the_checked_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

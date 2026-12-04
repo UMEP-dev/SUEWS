@@ -524,6 +524,35 @@ sites:
         self.assertEqual(replacements, [])
         self.assertEqual(updated_content, content)
 
+    def test_legacy_key_merged_in_beside_current_key_is_left_in_place(self):
+        """A legacy key supplied through a YAML merge is not renamed in its source."""
+        content = (
+            "model:\n"
+            "  physics:\n"
+            "    <<: &legacy\n"
+            "      netradiationmethod:\n"
+            "        value: 1\n"
+            "    net_radiation:\n"
+            "      value: 3\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
+
+    def test_self_referencing_merge_does_not_recurse(self):
+        """A mapping that merges itself is read once, not followed forever."""
+        content = (
+            "model: &model\n"
+            "  <<: *model\n"
+            "  physics:\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+        )
+        _, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
+
     def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
         """Legacy control keys should migrate before Phase A structure checks."""
         legacy_data = deepcopy(self.standard_data)

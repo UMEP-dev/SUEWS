@@ -576,6 +576,12 @@ def test_legacy_dataframe_accepts_cold_start_placeholders_and_rejects_continuati
         with pytest.raises(ValueError, match="complete checkpoint"):
             InitialStates.from_df_state(bad_frame, grid)
 
+    # The per-surface adapter refuses its own legacy slots too (gh#243).
+    bad_frame = frame.copy()
+    bad_frame.loc[grid, ("wuday_id", "(1,)")] = 2.0
+    with pytest.raises(ValueError, match=r"wuday_id\[1\].*complete checkpoint"):
+        InitialStateEvetr.from_df_state(bad_frame, grid, 2)
+
     # Boolean columns (numpy.bool_) and string/object cells must not pass as zeros.
     for col, bad_series in [
         (("dt_since_start", "0"), pd.Series([False], index=frame.index, dtype=bool)),

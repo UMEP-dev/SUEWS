@@ -546,6 +546,7 @@ class SurfaceInitialState(DataModelBase):
 
         # Snow/ice parameters
         if str_type not in ["roof", "wall"]:
+            _reject_dfstate_irrigation_memory(df, grid_id, surf_idx)
             snow_inactive = _SNOW_ACTIVE_CONTEXT.get() is False
 
             def _read_snow_state(field_name: str):
@@ -645,17 +646,20 @@ def _df_scalar_matches(value: object, allowed: tuple[float, ...]) -> bool:
     return math.isfinite(numeric) and any(numeric == target for target in allowed)
 
 
-def _reject_dfstate_irrigation_memory(df: pd.DataFrame, grid_id: int) -> None:
-    """Refuse non-zero daily irrigation budgets in a DFState (gh#243).
+def _reject_dfstate_irrigation_memory(
+    df: pd.DataFrame, grid_id: int, surf_idx: int
+) -> None:
+    """Refuse a non-zero daily irrigation budget for one surface (gh#243).
 
     A DFState is a fresh-run adapter, not a complete checkpoint, so the
-    per-surface ``wu_day_*`` columns and the legacy nine-slot ``wuday_id``
-    columns may only carry zero placeholders.
+    surface's ``wu_day_*`` columns, and for a vegetated surface its three
+    slots of the legacy nine-slot ``wuday_id``, may only hold zeros.
     """
-    irrigation_columns = [
-        (name, i) for name in WU_DAY_STATE_NAMES for i in range(7)
-    ] + [("wuday_id", i) for i in range(LEGACY_WUDAY_ID_SLOTS)]
-    for name, i in irrigation_columns:
+    columns = [(name, surf_idx) for name in WU_DAY_STATE_NAMES]
+    veg_idx = surf_idx - 2
+    if 0 <= veg_idx < len(VEG_SURFACE_NAMES):
+        columns += [("wuday_id", veg_idx * 3 + offset) for offset in range(3)]
+    for name, i in columns:
         column = (name, f"({i},)")
         if column in df.columns and not _df_scalar_matches(
             df.loc[grid_id, column], (0.0,)
@@ -1805,7 +1809,6 @@ class InitialStates(DataModelBase):
         hdd_id_list = [df.loc[grid_id, (f"hdd_id", f"({i},)")] for i in range(12)]
         hdd_id = HDD_ID.from_list(hdd_id_list)
         # A DFState is a fresh-run adapter, not a complete checkpoint.
-        _reject_dfstate_irrigation_memory(df, grid_id)
         for name in ("qn_surfs", "dqndt_surf"):
             for i in range(7):
                 column = (name, f"({i},)")

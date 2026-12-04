@@ -24,13 +24,13 @@ def test_rtd_workflows_and_config_are_retired() -> None:
 
 
 def test_pages_deploy_publishes_production_docs_and_releases() -> None:
-    """pages-deploy.yml builds production /docs/, /releases/, and triggers on release archive."""
+    """pages-deploy.yml builds production /docs/ and /releases/ without docs-test."""
     text = PAGES_DEPLOY.read_text(encoding="utf-8")
     data = _load_yaml(PAGES_DEPLOY)
     triggers = data[True] if True in data else data["on"]
 
-    assert "workflow_run" in triggers
-    assert "Build release docs archive" in triggers["workflow_run"]["workflows"]
+    assert "workflow_dispatch" in triggers
+    assert "workflow_run" not in triggers
     assert "https://suews.io/docs-test" not in text
     assert 'SUEWS_DOCS_BASE_URL: "https://suews.io/docs"' in text
     assert "DOCS_SUBPATH: docs" in text

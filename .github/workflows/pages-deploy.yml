@@ -42,10 +42,6 @@ on:
         required: false
         default: false
 
-  workflow_run:
-    workflows: ["Build release docs archive"]
-    types: [completed]
-
 concurrency:
   group: pages-deploy
   cancel-in-progress: false
@@ -56,7 +52,6 @@ permissions:
 jobs:
   deploy:
     name: Deploy to GitHub Pages
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: read

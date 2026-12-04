@@ -3,10 +3,9 @@ name: Build release docs archive
 # Builds a clean, banner-free Sphinx HTML archive (`suews-docs-<tag>.tar.gz`)
 # for a published release tag and attaches it to the matching GitHub Release.
 #
-# Once uploaded, `pages-deploy.yml` (triggered automatically via `workflow_run`)
-# downloads all `suews-docs-*.tar.gz` release assets, promotes the newest CalVer
-# archive to `/docs/stable/`, refreshes `/docs/switcher.json`, and rebuilds
-# `/releases/`.
+# Once uploaded, run `pages-deploy.yml` (or merge the next docs/site PR) to
+# promote the newest CalVer archive to `/docs/stable/`, refresh
+# `/docs/switcher.json`, and rebuild `/releases/`.
 #
 # Replaces the retired Read the Docs `docs-sync.yml` and `release-docs-anchor.yml`
 # workflows without maintaining a separate `rtd` branch or force-moving tags.
@@ -96,6 +95,8 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          enable-cache: false
 
       - name: Install pandoc
         run: sudo apt-get update && sudo apt-get install -y pandoc

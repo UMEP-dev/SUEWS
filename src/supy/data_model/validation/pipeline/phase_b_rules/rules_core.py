@@ -1663,11 +1663,14 @@ class RulesRegistry:
                 (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
             ]
 
+        # Fields found invalid while running rules, first occurrence kept.
+        invalid_fields: dict[str, InvalidFieldValue] = {}
         for rule_id, rule_fn in ordered_items:
             meta = self.get_metadata(rule_id)
             try:
                 should_run = meta.applies(view)
             except InvalidFieldValue as exc:
+                invalid_fields.setdefault(exc.path, exc)
                 validation_results.append(rule_blocked_result(rule_id, exc))
                 evaluation_records.append(
                     RuleEvaluationRecord(
@@ -1756,7 +1759,8 @@ class RulesRegistry:
             except InvalidFieldValue as exc:
                 # The rule read a field whose own value is invalid: it cannot
                 # judge anything that depends on it. Findings it had already
-                # made stand; the field itself is reported by the model check.
+                # made stand; the field itself is reported once, below.
+                invalid_fields.setdefault(exc.path, exc)
                 validation_results.append(rule_blocked_result(rule_id, exc))
                 evaluation_records.append(
                     RuleEvaluationRecord(
@@ -1826,6 +1830,12 @@ class RulesRegistry:
                 )
             )
 
+        # Each invalid field blocks here, whether or not the model check runs
+        # afterwards, so a scientific-check-only run cannot pass over it.
+        validation_results.extend(
+            invalid_field_result(exc) for exc in invalid_fields.values()
+        )
+
         for rid, graph_exc in unresolved_rule_errors:
             crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)
             validation_results.append(crash)
@@ -1855,8 +1865,8 @@ def rule_blocked_result(rule_id: str, exc: InvalidFieldValue) -> ValidationResul
     """Build the notice reported when a rule is skipped over an invalid field.
 
     The notice does not block: the invalid field is reported, and blocks,
-    where its type is checked. It tells the user which check could not run
-    until that field is corrected.
+    once (``invalid_field_result``). It tells the user which check could not
+    run until that field is corrected.
     """
     return ValidationResult(
         status="WARNING",
@@ -1873,6 +1883,25 @@ def rule_blocked_result(rule_id: str, exc: InvalidFieldValue) -> ValidationResul
         severity="WARNING",
         verdict="notice",
         rule_id=str(rule_id),
+    )
+
+
+def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
+    """Build the blocking error for a field the rules found invalid.
+
+    Reported once per field, however many rules depended on it. The model
+    check, when it runs, reports the same field in its own terms.
+    """
+    return ValidationResult(
+        status="ERROR",
+        category="VALIDATOR",
+        parameter=exc.path,
+        code="VALIDATOR.INVALID_FIELD_VALUE",
+        message=f"{exc.path}: {exc}",
+        suggested_value=None,
+        severity="ERROR",
+        path=exc.path,
+        verdict="needs_input",
     )
 
 

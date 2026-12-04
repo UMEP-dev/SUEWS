@@ -2139,7 +2139,9 @@ def validate_config(
         reports a blocking error, so one run lists everything to correct.
         A check that depends on a field found invalid is recorded as skipped
         (``blocked_by`` on its rule evaluation) rather than failing. Pass
-        ``False`` to stop at the first check that reports a blocking error.
+        ``False`` to stop once a stage (structural, scientific or model
+        check) has reported a blocking error; the rest of that stage still
+        runs.
     write_outputs : bool, default False
         When ``True``, run the staged disk publisher (requires a file path).
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional

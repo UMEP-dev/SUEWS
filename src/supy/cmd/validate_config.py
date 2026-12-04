@@ -1139,8 +1139,9 @@ def _append_dry_run_engine_errors(
     default=True,
     show_default=True,
     help=(
-        "Collect every issue in one run (default), or stop at the first check "
-        "that reports a blocking error"
+        "Collect every issue in one run (default), or stop once a stage "
+        "(structural, scientific or model check) has reported a blocking "
+        "error; the rest of that stage still runs"
     ),
 )
 @click.pass_context

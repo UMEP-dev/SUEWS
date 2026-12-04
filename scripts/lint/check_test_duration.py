@@ -13,12 +13,11 @@ supported: schema 1 (legacy ``api`` and ``physics`` lanes) and schema 2
 Scaling per artefact cancels bimodal runner speed differences across both
 unsharded and sharded lanes (2-way or 4-way SHA-256 sharding via
 ``scripts/suews/pytest_shard.py``) and reports cost relative to that reference
-cohort.  Light and heavy tests (``HEAVY_REFERENCE_SECONDS``) are scaled by the
-median ratio of their own band of reference tests (see ``band_factors``;
-reference tests stay in the band of their baseline cost),
-because heavy tests slow down more than light ones on a slower runner (note: a
-slowdown shared by a band's reference tests is absorbed into that band's
-factor).  After scaling, shards of the same lane are
+cohort.  Because heavy tests slow down more than light ones on a slower
+runner, each test is scaled by the median ratio of the reference tests in its
+own band (``HEAVY_REFERENCE_SECONDS``, ``band_factors``, ``_test_factor``).
+A slowdown shared by a band's reference tests is absorbed into that band's
+factor.  After scaling, shards of the same lane are
 aggregated so each test is judged once, whichever shard ran it.
 
 Two conditions fail the check (exit 1), as does a lane that cannot be
@@ -1770,19 +1769,26 @@ def band_factors(
     return overall, light_factor, heavy_factor
 
 
-def _is_heavy(
-    test: cost_markers.TestCost, lane_baseline: LaneBaseline, overall_factor: float
-) -> bool:
-    """Return True when ``test`` belongs to the heavy band.
+def _test_factor(
+    test: cost_markers.TestCost,
+    lane_baseline: LaneBaseline,
+    light_factor: float,
+    heavy_factor: float,
+) -> float:
+    """Return the band factor that scales ``test``.
 
-    A reference test keeps the band its baseline cost put it in, so the bands
-    used to scale a test match the bands its factor was estimated from. Any
-    other test is placed by its cost normalised with the overall factor.
+    A reference test is placed by its baseline cost, the band its own ratio
+    was counted in. Any other test has no recorded cost, so it is placed by its
+    measured cost divided by the larger band factor: a light test then always
+    stays light, and a heavy test is placed correctly whenever the heavy band
+    runs no faster than the light one. When it runs faster, a heavy test just
+    above the edge may be scaled as light, which understates its cost rather
+    than inventing a regression.
     """
     base_cpu = lane_baseline.reference_tests.get(test.node_id)
-    if base_cpu is not None:
-        return base_cpu >= HEAVY_REFERENCE_SECONDS
-    return test.cpu_seconds / overall_factor >= HEAVY_REFERENCE_SECONDS
+    if base_cpu is None:
+        base_cpu = test.cpu_seconds / max(light_factor, heavy_factor)
+    return heavy_factor if base_cpu >= HEAVY_REFERENCE_SECONDS else light_factor
 
 
 def _scale_artefact(
@@ -1845,9 +1851,7 @@ def _scale_artefact(
                 runner_factor=None,
             )
             return scale, [], unmeasured
-        test_factor = (
-            heavy_factor if _is_heavy(test, lane_baseline, factor) else light_factor
-        )
+        test_factor = _test_factor(test, lane_baseline, light_factor, heavy_factor)
         scaled_cpu = test.cpu_seconds / test_factor
         if not _is_finite_nonneg(scaled_cpu):
             scale = ArtefactScale(

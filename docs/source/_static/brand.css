@@ -172,9 +172,9 @@ html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
   }
 
   .bd-sidebar-primary .sidebar-primary-items__end .version-switcher__menu {
-    top: auto;
-    bottom: calc(100% + 0.35rem);
-    left: 0;
-    right: 0;
+    inset: auto 0 calc(100% + 0.35rem) 0 !important;
+    top: auto !important;
+    bottom: calc(100% + 0.35rem) !important;
+    transform: none !important;
   }
 }

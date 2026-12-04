@@ -781,7 +781,7 @@ jobs:
   # Nightly and on demand: record the zero-tolerance spread of the full-year
   # sample comparison (scripts/suews/tolerance_spread.py) on every built
   # platform for the two CPython bookends, one JSON artefact per cell. The
-  # tolerances in test/core/test_sample_output.py are to be derived from a week
+  # tolerances in test/physics/test_sample_output.py are to be derived from a week
   # of these artefacts, so this job records and never gates: the script exits 0
   # however large the spread, continue-on-error on the measuring job (inside
   # the reusable workflow, where GitHub accepts it) keeps a runner or install
@@ -1283,7 +1283,7 @@ jobs:
 
   # A change to the stored reference outputs must declare itself as a physics
   # or numerical change (.claude/rules/physics-change-evidence.md). The exact
-  # sample-output check (test/core/test_sample_output_exact.py) fails any PR
+  # sample-output check (test/physics/test_sample_output_exact.py) fails any PR
   # whose run moves a stored value, so the only way to land such a change is to
   # refresh the reference in the same PR; this job then requires exactly one of
   # 0-physics:change or 0-numerics:change on that refresh, rejects both together,

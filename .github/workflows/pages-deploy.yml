@@ -23,7 +23,10 @@ on:
       - 'site/**'
       - 'docs/**'
       - 'src/supy/data_model/**'
+      - 'src/supy/_model_registry/registry.yaml'
       - 'scripts/suews/publish_contracts.py'
+      - 'scripts/suews/assemble_docs_site.py'
+      - 'scripts/suews/build_releases_page.py'
       - '.github/workflows/pages-deploy.yml'
 
   pull_request:
@@ -83,6 +86,8 @@ jobs:
         if: github.event_name != 'pull_request'
         env:
           CI: "true"  # Enable reduced computation in sphinx-gallery examples
+          SUEWS_DOCS_BASE_URL: "https://suews.io/docs-test"
+          SUEWS_DOCS_VERSION_MATCH: "latest"
         run: |
           uv venv
           source .venv/bin/activate
@@ -90,6 +95,60 @@ jobs:
           uv pip install ".[docs]"
           python scripts/security/remove_legacy_namespace_pth.py
           make docs
+
+      - name: Download archived release docs
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DOCS_ARCHIVES_DIR: _docs_archives
+        run: |
+          set -euo pipefail
+          mkdir -p "${DOCS_ARCHIVES_DIR}"
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          repo = os.environ["GH_REPO"]
+          out_dir = Path(os.environ["DOCS_ARCHIVES_DIR"])
+          asset_re = re.compile(r"^suews-docs-[A-Za-z0-9._-]+\.tar\.gz$")
+
+          raw = subprocess.check_output(
+              ["gh", "api", "--paginate", "--slurp", f"repos/{repo}/releases"],
+              text=True,
+          )
+          releases = [rel for page in json.loads(raw) for rel in page]
+          downloaded = 0
+          for rel in releases:
+              if rel.get("draft"):
+                  continue
+              tag = rel.get("tag_name", "")
+              for asset in rel.get("assets", []):
+                  name = asset.get("name", "")
+                  if not asset_re.match(name):
+                      continue
+                  subprocess.check_call(
+                      [
+                          "gh",
+                          "release",
+                          "download",
+                          tag,
+                          "--repo",
+                          repo,
+                          "--pattern",
+                          name,
+                          "--dir",
+                          str(out_dir),
+                          "--clobber",
+                      ]
+                  )
+                  downloaded += 1
+          print(f"[docs] Downloaded {downloaded} archived docs tarballs into {out_dir}")
+          PY
 
       - name: Build site
         env:
@@ -153,6 +212,27 @@ jobs:
 
           touch _site/.nojekyll
           echo "Site ready: $(find _site -type f | wc -l) files"
+
+      - name: Assemble staged multi-version docs and releases page
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          DOCS_SUBPATH: docs-test
+          DOCS_BASE_URL: https://suews.io/docs-test
+          DOCS_ARCHIVES_DIR: _docs_archives
+        run: |
+          set -euo pipefail
+          .venv/bin/python scripts/suews/assemble_docs_site.py \
+            --latest-dir docs/build/html \
+            --archives-dir "${DOCS_ARCHIVES_DIR}" \
+            --out-dir "_site/${DOCS_SUBPATH}" \
+            --base-url "${DOCS_BASE_URL}" \
+            --redirects-file docs/redirects.yaml \
+            --fallback-stable-from-latest
+          .venv/bin/python scripts/suews/build_releases_page.py \
+            --docs-base-url "${DOCS_BASE_URL}" \
+            --output _site/releases/index.html
+          rm -rf "${DOCS_ARCHIVES_DIR}"
 
       - name: Fetch previous published contracts
         if: github.event_name != 'pull_request'

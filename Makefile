@@ -230,9 +230,9 @@ test: lint-fortran-constants lint-python-constants
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
-	@if [ -d test/unit ] || [ -d test/native ] || [ -d test/tooling ] || [ -d test/e2e ]; then \
+	@if find test/unit test/native test/tooling test/e2e -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then \
 		TEST_PATHS="$(TEST_WAVE3_DEFAULT_PATHS)"; \
-	elif [ -d test/core ] || [ -d test/data_model ] || [ -d test/io_tests ]; then \
+	elif find test/core test/data_model test/io_tests -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then \
 		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
 	else \
 		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
@@ -264,7 +264,7 @@ test-qgis:
 	@echo "Target runtime is Windows + Python 3.12 (current QGIS 3 LTR / QGIS 4)."
 	@echo "Other platforms/interpreters collect these tests as skipped."
 	@echo ""
-	@QGIS_PATH=$$(if [ -d test/umep ]; then echo test/umep; elif [ -d test/native/umep ]; then echo test/native/umep; else echo test; fi); \
+	@QGIS_PATH=$$(if find test/native/umep -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then echo test/native/umep; elif find test/umep -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then echo test/umep; else echo test; fi); \
 	$(PYTHON) -m pytest "$$QGIS_PATH" -m "qgis and native" -v --tb=short --durations=10
 
 # Audit installed dependency hooks and declared dependency advisories

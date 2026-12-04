@@ -1015,7 +1015,12 @@ def build_cross_layout_node_map(
         sources, targets
     )
 
-    remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
+    used_target_norm_keys = {_norm_node_key(tgt) for tgt in used_targets}
+    remaining_targets = [
+        tgt
+        for tgt in targets
+        if tgt not in used_targets and _norm_node_key(tgt) not in used_target_norm_keys
+    ]
     if unmatched_sources and remaining_targets:
         eff_src_layout = (
             source_layout if source_layout is not None else infer_nodes_layout(sources)

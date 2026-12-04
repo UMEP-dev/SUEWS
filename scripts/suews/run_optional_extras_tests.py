@@ -89,7 +89,12 @@ _OPTIONAL_TEST_SUITE_SPECS: tuple[OptionalTestSuite, ...] = (
 )
 
 
-def resolve_target(target: str, repo_root: Path = REPO_ROOT) -> str:
+def resolve_target(
+    target: str,
+    repo_root: Path = REPO_ROOT,
+    *,
+    source_layout: str | None = None,
+) -> str:
     """Resolve one pytest target across legacy and Wave 3 ``test/`` layouts.
 
     Parameters
@@ -98,13 +103,20 @@ def resolve_target(target: str, repo_root: Path = REPO_ROOT) -> str:
         Configured pytest target string (file path or ``file::member``).
     repo_root : Path, optional
         Repository root directory to search under.
+    source_layout : str | None, optional
+        Optional layout provenance of ``target`` (for shared paths such as
+        ``test/physics/``).
 
     Returns
     -------
     str
         Resolved pytest target string for the layout present under ``repo_root``.
     """
-    return resolve_dual_layout_test_target(target, repo_root.resolve())
+    return resolve_dual_layout_test_target(
+        target,
+        repo_root.resolve(),
+        source_layout=source_layout,
+    )
 
 
 def resolve_suite_targets(
@@ -127,7 +139,11 @@ def resolve_suite_targets(
     """
     resolved_root = repo_root.resolve()
     return tuple(
-        resolve_dual_layout_test_target(target, resolved_root)
+        resolve_dual_layout_test_target(
+            target,
+            resolved_root,
+            source_layout="legacy",
+        )
         for target in suite.targets
     )
 

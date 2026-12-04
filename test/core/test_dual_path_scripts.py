@@ -249,6 +249,14 @@ def test_cross_layout_node_map_prefers_exact_rejects_ambiguity_and_malformed_ids
         assert alias_first == expected_literal
         assert literal_first == expected_literal
 
+        # Normalised target aliases are also reserved so a second cross-layout
+        # source cannot consume `./test/unit/test_x.py::test_a` after exact match.
+        target_alias = mapper(
+            ["test/unit/test_x.py::test_a", "test/core/test_x.py::test_a"],
+            ["test/unit/test_x.py::test_a", "./test/unit/test_x.py::test_a"],
+        )
+        assert target_alias == expected_literal
+
         # Competing non-literal aliases fail closed (order-independent).
         assert (
             mapper(
@@ -345,6 +353,29 @@ def test_filesystem_resolution_rejects_symlinks_absolute_and_traversal(
         test_layout_paths.resolve_dual_layout_test_target(
             "test/core/test_units.py::test_a", repo
         )
+
+
+@pytest.mark.core
+def test_resolve_dual_layout_shared_physics_requires_provenance(tmp_path: Path) -> None:
+    """Shared `test/physics/` target resolution stays unresolved without provenance."""
+    w3_unit = tmp_path / "test/unit/test_shared_probe.py"
+    w3_unit.parent.mkdir(parents=True)
+    w3_unit.write_text("# wave3\n", encoding="utf-8")
+
+    assert (
+        test_layout_paths.resolve_dual_layout_test_target(
+            "test/physics/test_shared_probe.py::test_a", tmp_path
+        )
+        == "test/physics/test_shared_probe.py::test_a"
+    )
+    assert (
+        test_layout_paths.resolve_dual_layout_test_target(
+            "test/physics/test_shared_probe.py::test_a",
+            tmp_path,
+            source_layout="legacy",
+        )
+        == "test/unit/test_shared_probe.py::test_a"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1568,6 +1599,42 @@ def test_makefile_dual_path_recipes_resolve_legacy_and_wave3(tmp_path: Path) -> 
         )
         assert rss_proc.returncode == 0, rss_proc.stderr
         assert f"-m pytest {expected_rss} -q" in rss_proc.stdout
+
+    # Leftover empty/__pycache__ Wave 3 dirs do not suppress legacy tests in Makefile.
+    mixed_legacy = tmp_path / "legacy_with_leftover_wave3_cache"
+    mixed_legacy.mkdir()
+    (mixed_legacy / "Makefile").write_text(makefile_text, encoding="utf-8")
+    for rel in (
+        "test/test_api_surface.py",
+        "test/core/test_units.py",
+        "test/umep/test_u.py",
+        "test/unit/__pycache__/stale.pyc",
+        "test/native/umep/__pycache__/stale.pyc",
+    ):
+        path = mixed_legacy / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# cache\n", encoding="utf-8")
+    mixed_test = subprocess.run(
+        ["make", "test", "PYTHON=echo"],
+        cwd=mixed_legacy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mixed_test.returncode == 0, mixed_test.stderr
+    assert (
+        "-m pytest test/test_api_surface.py test/core test/data_model "
+        "test/physics test/io_tests -m not slow and not qgis"
+    ) in mixed_test.stdout
+    mixed_qgis = subprocess.run(
+        ["make", "test-qgis", "PYTHON=echo"],
+        cwd=mixed_legacy,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert mixed_qgis.returncode == 0, mixed_qgis.stderr
+    assert "-m pytest test/umep -m qgis and native" in mixed_qgis.stdout
 
 
 # ---------------------------------------------------------------------------

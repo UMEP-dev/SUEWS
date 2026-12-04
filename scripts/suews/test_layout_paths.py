@@ -606,7 +606,12 @@ def build_cross_layout_node_map(
         sources, targets
     )
 
-    remaining_targets = [tgt for tgt in targets if tgt not in used_targets]
+    used_target_norm_keys = {_norm_node_key(tgt) for tgt in used_targets}
+    remaining_targets = [
+        tgt
+        for tgt in targets
+        if tgt not in used_targets and _norm_node_key(tgt) not in used_target_norm_keys
+    ]
     if unmatched_sources and remaining_targets:
         mapping.update(
             _pair_cross_layout_remaining(
@@ -687,20 +692,17 @@ def resolve_existing_repo_path(
 def _candidate_dirs_for_target(
     file_part: str,
     parts: tuple[str, ...],
-    repo_layout: str | None,
+    *,
+    source_layout: str | None = None,
 ) -> tuple[str | None, list[str]]:
-    """Return ``(source_layout, search_dirs)`` for a cross-layout target search."""
+    """Return ``(effective_source_layout, search_dirs)`` for a target search."""
     target_kind = _path_layout_kind(parts)
     if target_kind == "legacy_only":
-        source_layout: str | None = "legacy"
+        effective_source_layout: str | None = "legacy"
     elif target_kind == "wave3_only":
-        source_layout = "wave3"
-    elif repo_layout == "wave3":
-        source_layout = "legacy"
-    elif repo_layout == "legacy":
-        source_layout = "wave3"
+        effective_source_layout = "wave3"
     else:
-        source_layout = None
+        effective_source_layout = source_layout
 
     search_dirs: list[str] = []
     if is_legacy_test_path(file_part):
@@ -710,10 +712,15 @@ def _candidate_dirs_for_target(
     if is_wave3_test_path(file_part):
         search_dirs.extend(LEGACY_LAYOUT_DIRS)
         search_dirs.append("test")
-    return source_layout, search_dirs
+    return effective_source_layout, search_dirs
 
 
-def resolve_dual_layout_test_target(target: str, repo_root: Path) -> str:
+def resolve_dual_layout_test_target(
+    target: str,
+    repo_root: Path,
+    *,
+    source_layout: str | None = None,
+) -> str:
     """Resolve a pytest target (``file`` or ``file::member``) across legacy and Wave 3 trees.
 
     Validates target safety and rejects symlinks/junctions beneath ``repo_root``
@@ -725,6 +732,9 @@ def resolve_dual_layout_test_target(target: str, repo_root: Path) -> str:
         Pytest target string (file path or ``file::node`` selector).
     repo_root : Path
         Repository root directory.
+    source_layout : str | None, optional
+        Optional layout provenance (``"legacy"`` or ``"wave3"``) when resolving
+        shared paths such as ``test/physics/`` whose path alone is layout-neutral.
 
     Returns
     -------
@@ -753,8 +763,8 @@ def resolve_dual_layout_test_target(target: str, repo_root: Path) -> str:
     if parts is None:
         return target
     repo_layout = detect_repo_layout(repo_root)
-    source_layout, search_dirs = _candidate_dirs_for_target(
-        file_part, parts, repo_layout
+    eff_source_layout, search_dirs = _candidate_dirs_for_target(
+        file_part, parts, source_layout=source_layout
     )
 
     matches: list[str] = []
@@ -764,7 +774,7 @@ def resolve_dual_layout_test_target(target: str, repo_root: Path) -> str:
         if candidate in seen or not is_cross_layout_pair(
             file_part,
             candidate,
-            source_layout=source_layout,
+            source_layout=eff_source_layout,
             target_layout=repo_layout,
         ):
             continue

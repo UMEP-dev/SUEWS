@@ -40,7 +40,7 @@ changes. The JSON Schema is not committed [decision: software maintainer, 2026-1
 nothing in the docs build, CI, scripts or source reads a committed copy
 [fact: git grep -n "tables/schema.json" -- docs .github scripts src Makefile returns no match],
 and tests assert on `generate_json_schema()` output
-[fact: git grep -n "generate_json_schema()" test/data_model/test_strict_and_anthro_defaults.py test/docs/test_generate_datamodel_rst.py],
+[fact: git grep -n "generate_json_schema()" test/unit/test_strict_and_anthro_defaults.py test/tooling/test_generate_datamodel_rst.py],
 so a data-model change needs no schema regeneration step. To
 change generated content, change the generator or its source registry/`Input_Options.rst`,
 never the generated output. [fact: git grep -n "^generate-rst:" docs/Makefile]

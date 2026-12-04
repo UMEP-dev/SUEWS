@@ -228,6 +228,7 @@ jobs:
             --out-dir "_site/${DOCS_SUBPATH}" \
             --base-url "${DOCS_BASE_URL}" \
             --redirects-file docs/redirects.yaml \
+            --archive-yaml site/releases/archive.yaml \
             --fallback-stable-from-latest
           .venv/bin/python scripts/suews/build_releases_page.py \
             --docs-base-url "${DOCS_BASE_URL}" \

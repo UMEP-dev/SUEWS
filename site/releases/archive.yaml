@@ -35,13 +35,19 @@ legacy:
       exclusively to SuPy (pip install supy). Added ponding water irrigation,
       non-vegetated surface irrigation fractions, and U-shape HDD/CDD calculation.
     github_tag: "https://github.com/UMEP-dev/SUEWS/releases/tag/2020a"
+    docs_archived: true
+    manual_pdf: "https://github.com/UMEP-dev/SUEWS/releases/download/2020a/SUEWS_V2020a_Manual.pdf"
+    manual_doi: "https://doi.org/10.5281/zenodo.17739546"
 
   - tag: "2019a"
     released: "2019-11-15"
     summary: >
       Added the anthropogenic CO2 emission module (Jarvi et al. 2019) and the
       roughness sublayer canyon profile module (Theeuwes et al. 2019).
-    github_tag: "https://github.com/Urban-Meteorology-Reading/SUEWS/releases/tag/2019a"
+    github_tag: "https://github.com/UMEP-dev/SUEWS/releases/tag/2019a"
+    docs_archived: true
+    manual_pdf: "https://github.com/UMEP-dev/SUEWS/releases/download/2019a/SUEWS_V2019a_Manual.pdf"
+    manual_doi: "https://doi.org/10.5281/zenodo.17739546"
 
   - tag: "2018c"
     released: "2019-02-21"
@@ -71,6 +77,7 @@ legacy:
       Added 2 m air temperature (T2), 2 m specific humidity (Q2), and 10 m wind
       speed (U10) as default surface-level diagnostics alongside optional netCDF
       output.
+    github_tag: "https://github.com/UMEP-dev/SUEWS/releases/tag/2017b"
     manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2017b_Manual.pdf?download=1"
     manual_doi: "https://doi.org/10.5281/zenodo.17739547"
 
@@ -86,8 +93,17 @@ legacy:
       Major multi-grid, multi-year input restructuring (SUEWS_SiteSelect.txt),
       unified grass and bare-soil surface types, user-selectable unified model
       timestep, CBL integration, and initial UMEP inclusion.
+    github_tag: "https://github.com/UMEP-dev/SUEWS/releases/tag/2016a"
     manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2016a_Manual.pdf?download=1"
     manual_doi: "https://doi.org/10.5281/zenodo.17739547"
+
+  - tag: "2015a"
+    released: "2015-08-18"
+    summary: >
+      Historical Fortran-era SUEWS v2015a release preserving the August 2015
+      user manual covering porosity updates and legacy table input formats.
+    manual_pdf: "https://zenodo.org/records/24825830/files/SUEWS_V2015a_Manual.pdf?download=1"
+    manual_doi: "https://doi.org/10.5281/zenodo.24825830"
 
   - tag: "2014b"
     released: "2014-10-08"

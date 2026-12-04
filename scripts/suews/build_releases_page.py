@@ -46,6 +46,7 @@ class ReleaseEntry:
     physics_era: str | None = None
     reproducibility: str | None = None
     github_tag: str | None = None
+    docs_archived: bool = False
     manual_pdf: str | None = None
     manual_doi: str | None = None
 
@@ -240,6 +241,7 @@ def load_release_entries(
                 physics_era=reg.get("physics_era"),
                 reproducibility=reg.get("reproducibility"),
                 github_tag=arch.get("github_tag"),
+                docs_archived=bool(arch.get("docs_archived", False)),
                 manual_pdf=arch.get("manual_pdf"),
                 manual_doi=arch.get("manual_doi"),
             )
@@ -333,7 +335,7 @@ def _render_modern_entry(
     )
 
 
-def _render_legacy_entry(entry: ReleaseEntry) -> str:
+def _render_legacy_entry(entry: ReleaseEntry, *, docs_base_url: str) -> str:
     """Render one historical 2011--2020 Fortran-era entry."""
     tag_esc = html.escape(entry.tag)
     date_label = html.escape(format_release_date(entry.released))
@@ -342,6 +344,9 @@ def _render_legacy_entry(entry: ReleaseEntry) -> str:
         links.append(
             f'<a href="{html.escape(entry.github_tag, quote=True)}" target="_blank" rel="noopener noreferrer">Release tag</a>'
         )
+    if entry.docs_archived:
+        docs_url = f"{docs_base_url.rstrip('/')}/{tag_esc}/"
+        links.append(f'<a href="{html.escape(docs_url, quote=True)}">Documentation</a>')
     if entry.manual_pdf:
         links.append(
             f'<a href="{html.escape(entry.manual_pdf, quote=True)}" target="_blank" rel="noopener noreferrer">PDF manual</a>'
@@ -400,7 +405,10 @@ def render_releases_html(
         )
         for idx, entry in enumerate(modern_entries)
     )
-    legacy_html = "\n".join(_render_legacy_entry(entry) for entry in legacy_entries)
+    legacy_html = "\n".join(
+        _render_legacy_entry(entry, docs_base_url=docs_base_url)
+        for entry in legacy_entries
+    )
     latest_tag = html.escape(modern_entries[0].tag) if modern_entries else ""
     stable_docs = html.escape(f"{docs_base_url.rstrip('/')}/stable/", quote=True)
 

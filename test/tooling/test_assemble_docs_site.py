@@ -236,3 +236,71 @@ def test_rewrite_logo_links_points_modern_and_legacy_logos_to_home(tmp_path: Pat
         encoding="utf-8"
     )
     assert 'href="#"' in redirect_page.read_text(encoding="utf-8")
+
+
+def test_assemble_docs_site_generates_legacy_pdf_redirects_and_switcher_entries(
+    tmp_path: Path,
+) -> None:
+    """PDF-only legacy versions get same-origin redirect stubs and switcher entries."""
+    latest_dir = tmp_path / "build_html"
+    latest_dir.mkdir()
+    (latest_dir / "index.html").write_text("<h1>latest</h1>", encoding="utf-8")
+
+    archives_dir = tmp_path / "archives"
+    archives_dir.mkdir()
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2026.6.5.tar.gz",
+        {"index.html": b"<h1>2026.6.5</h1>"},
+    )
+    _make_docs_tarball(
+        archives_dir / "suews-docs-2019a.tar.gz",
+        {"index.html": b"<h1>2019a HTML</h1>"},
+    )
+
+    archive_yaml = tmp_path / "archive.yaml"
+    archive_yaml.write_text(
+        "legacy:\n"
+        '  - tag: "2019a"\n'
+        '    manual_pdf: "https://example.org/SUEWS_V2019a_Manual.pdf"\n'
+        '  - tag: "2017b"\n'
+        '    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2017b_Manual.pdf?download=1"\n'
+        '  - tag: "2015a"\n'
+        '    manual_pdf: "https://zenodo.org/records/24825830/files/SUEWS_V2015a_Manual.pdf?download=1"\n'
+        '  - tag: "2014b"\n'
+        '    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2014b_Manual.pdf?download=1"\n',
+        encoding="utf-8",
+    )
+
+    out_dir = tmp_path / "docs-test"
+    summary = ads.assemble_docs_site(
+        path_latest=latest_dir,
+        path_out=out_dir,
+        base_url="https://suews.io/docs-test",
+        dir_archives=archives_dir,
+        path_archive=archive_yaml,
+    )
+
+    assert summary["versions"] == ["2026.6.5", "2019a"]
+    assert summary["pdf_versions"] == ["2017b", "2015a", "2014b"]
+
+    # Archived HTML for 2019a is preserved, never overwritten by a PDF redirect stub.
+    assert (out_dir / "2019a" / "index.html").read_text(encoding="utf-8") == (
+        "<h1>2019a HTML</h1>"
+    )
+
+    # PDF-only versions get same-origin redirect stubs to their external PDF URLs.
+    stub_2017b = (out_dir / "2017b" / "index.html").read_text(encoding="utf-8")
+    assert 'http-equiv="refresh"' in stub_2017b
+    assert "SUEWS_V2017b_Manual.pdf" in stub_2017b
+    assert "../stable/" in stub_2017b
+
+    switcher = json.loads((out_dir / "switcher.json").read_text(encoding="utf-8"))
+    assert [(item["name"], item["version"], item["url"]) for item in switcher] == [
+        ("2026.6.5 (stable)", "stable", "https://suews.io/docs-test/stable/"),
+        ("dev (latest)", "latest", "https://suews.io/docs-test/latest/"),
+        ("2026.6.5", "2026.6.5", "https://suews.io/docs-test/2026.6.5/"),
+        ("2019a", "2019a", "https://suews.io/docs-test/2019a/"),
+        ("2017b (PDF)", "2017b", "https://suews.io/docs-test/2017b/"),
+        ("2015a (PDF)", "2015a", "https://suews.io/docs-test/2015a/"),
+        ("2014b (PDF)", "2014b", "https://suews.io/docs-test/2014b/"),
+    ]

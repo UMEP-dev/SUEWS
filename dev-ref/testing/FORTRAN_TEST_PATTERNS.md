@@ -15,11 +15,11 @@ Fortran physics routines in `src/suews/src/` are compiled into the native physic
 
 Instead, Fortran physics and state handling are verified at two active layers:
 
-1. **End-to-End and Subsystem Pytest Suites (`test/physics/`, `test/core/`)**:
+1. **End-to-End and Subsystem Pytest Suites (`test/physics/`, `test/native/`)**:
    - Construct or load configurations via `SUEWSSimulation` (`SUEWSSimulation.from_sample_data()`, `SUEWSSimulation(path_config)`, or session fixtures such as `completed_sample_sim` in `test/conftest.py`).
    - Declare `pytestmark = pytest.mark.physics` at module level.
    - Assert physical invariants (energy and water balance closure, state continuity across restarts, option sweeps, and `set_supy_error` -> `RuntimeError` guards) using justified tolerances (`np.testing.assert_allclose`, `pytest.approx`).
-   - Guard against unintentional drift via `test/core/test_sample_output.py` (cross-platform tolerance check) and `test/core/test_sample_output_exact.py` (byte-for-byte shard check on the reference CI lane; see `.claude/rules/physics-change-evidence.md`).
+   - Guard against unintentional drift via `test/physics/test_sample_output.py` (cross-platform tolerance check) and `test/physics/test_sample_output_exact.py` (byte-for-byte shard check on the reference CI lane; see `.claude/rules/physics-change-evidence.md`).
 2. **Rust Bridge and C-ABI Tests (`src/suews_bridge/`)**:
    - Rust unit/integration tests and codec round-trips verify `StateCodec` / `CompositeCodec` packing and unpacking between typed structs, flat `f64` buffers, and `src/suews_bridge/c_api/*.f95` `ISO_C_BINDING` wrappers.
    - Standalone developer CLI subcommands (`cargo run -- ...` or `make bridge` -> `src/suews_bridge/target/release/suews-engine`) allow exercising bridged physics entry points with JSON or resolved YAML inputs without Python overhead.
@@ -85,7 +85,7 @@ def test_split_run_matches_continuous_run():
     _run_loaded(sim_day1)
 
     # The checkpoint carries the per-grid SUEWS_STATE JSON through the bridge
-    # (see test/core/test_checkpoint.py); from_state() is a deprecated
+    # (see test/physics/test_checkpoint.py); from_state() is a deprecated
     # DFState adapter and does not exercise it.
     sim_day2 = SUEWSSimulation.from_checkpoint(sim_day1.config, sim_day1.checkpoint)
     sim_day2.update_forcing(df_forcing_short.iloc[288:])
@@ -101,7 +101,7 @@ def test_split_run_matches_continuous_run():
 
 ### Pattern 3: Kernel Fatal-Error Guard Testing
 
-Verify that invalid inputs reaching Fortran trigger `set_supy_error` and surface as a clean Python exception rather than calling `STOP` or silently returning `0.0`. Python preflight validation normally rejects such inputs first (as `ValueError`), so a kernel-guard test must bypass it explicitly and say so. The pattern below follows `test_dailystate_lai_observed_invalid_fortran_guard` in `test/io_tests/test_dailystate_output.py`: the observed-LAI guard runs in the daily state update, so the forcing must cross a day boundary, and the kernel reports error code 105:
+Verify that invalid inputs reaching Fortran trigger `set_supy_error` and surface as a clean Python exception rather than calling `STOP` or silently returning `0.0`. Python preflight validation normally rejects such inputs first (as `ValueError`), so a kernel-guard test must bypass it explicitly and say so. The pattern below follows `test_dailystate_lai_observed_invalid_fortran_guard` in `test/physics/test_dailystate_output.py`: the observed-LAI guard runs in the daily state update, so the forcing must cross a day boundary, and the kernel reports error code 105:
 
 ```python
 import pytest

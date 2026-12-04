@@ -72,5 +72,5 @@ the header comments of both `.bib` files, `VOCAB` in `scripts/audit.py`, and
 - `check-bib-tags.sh` (PostToolUse, Edit/Write): runs `scripts/audit.py` on
   edits to `docs/source/assets/refs/*.bib`.
 
-`test/docs/test_audit_bibliography.py` and `check-bib-tags.sh` load
+`test/tooling/test_audit_bibliography.py` and `check-bib-tags.sh` load
 `scripts/audit.py` by path; keep it there.

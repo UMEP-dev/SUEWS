@@ -101,7 +101,7 @@ When running on an authorised build host with compiled extensions up to date (in
 make dev && make test-smoke
 "$PY" scripts/lint/check_physics_tier_delta.py
 cargo test --manifest-path src/suews_bridge/Cargo.toml --features physics
-pytest test/mcp/test_packaging_manifests.py
+pytest test/tooling/test_packaging_manifests.py
 ```
 
 ---

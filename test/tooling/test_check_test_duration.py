@@ -1733,7 +1733,8 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     )
     assert not check_step.get("continue-on-error") and "${{" not in check_step["run"]
     assert check_step["env"]["TESTS_FILES"] == (
-        "${{ needs.detect-changes.outputs.tests-files || '[]' }}"
+        "${{ needs.detect-changes.outputs.tests-content-files || "
+        "needs.detect-changes.outputs.tests-files || '[]' }}"
     )
     comment_step = next(
         s

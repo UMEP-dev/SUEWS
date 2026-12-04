@@ -493,13 +493,15 @@ def render_releases_html(
         .release-version a {{
             color: var(--text-primary);
             text-decoration: none;
+            border-bottom: 1px solid transparent;
+            padding-bottom: 2px;
+            transition: color var(--transition-standard), border-color var(--transition-standard);
         }}
 
-        .release-version a:hover,
-        .release-version a:focus-visible {{
+        .release-version a:hover {{
             color: var(--accent-highlight);
-            outline: 2px solid var(--accent-highlight);
-            outline-offset: 4px;
+            border-bottom-color: var(--accent-highlight);
+            text-decoration: none;
         }}
 
         .release-date {{
@@ -627,16 +629,11 @@ def render_releases_html(
         }}
 
         .release-bullets a:hover,
-        .release-bullets a:focus-visible,
         .release-summary a:hover,
-        .release-summary a:focus-visible,
         .release-links a:hover,
-        .release-links a:focus-visible,
-        .legacy-links a:hover,
-        .legacy-links a:focus-visible {{
+        .legacy-links a:hover {{
             border-bottom-color: var(--accent-highlight);
-            outline: 2px solid var(--accent-highlight);
-            outline-offset: 2px;
+            text-decoration: none;
         }}
 
         .release-links {{

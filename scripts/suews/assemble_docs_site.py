@@ -83,6 +83,7 @@ def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
 
     with tarfile.open(path_archive, mode="r:gz") as tar:
         members = tar.getmembers()
+        normalized_members: list[tuple[tarfile.TarInfo, Path]] = []
         for member in members:
             if (
                 member.issym()
@@ -92,7 +93,13 @@ def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
                 raise ValueError(
                     f"Refusing non-regular tar member {member.name!r} in {path_archive.name}"
                 )
-            rel_path = Path(member.name)
+            # Legacy RTD mirrors saved query-suffixed static URLs literally
+            # (e.g. ``theme.css?digest=abc``); strip any query suffix so static
+            # hosts serve the asset cleanly.
+            clean_name = member.name.split("?", 1)[0]
+            if not clean_name or clean_name in {".", "./"}:
+                continue
+            rel_path = Path(clean_name)
             if rel_path.is_absolute() or ".." in rel_path.parts:
                 raise ValueError(
                     f"Refusing unsafe tar member path {member.name!r} in {path_archive.name}"
@@ -102,9 +109,9 @@ def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
                 raise ValueError(
                     f"Tar member escapes destination: {member.name!r} in {path_archive.name}"
                 )
+            normalized_members.append((member, target_path))
 
-        for member in members:
-            target_path = dest_resolved / Path(member.name)
+        for member, target_path in normalized_members:
             if member.isdir():
                 target_path.mkdir(parents=True, exist_ok=True)
                 continue
@@ -204,14 +211,43 @@ def _render_fallback_switcher_snippet(
     return (
         "\n<!-- suews-docs-fallback-switcher -->\n"
         "<style>"
-        ".suews-ver-pill{position:fixed;right:16px;bottom:16px;z-index:9990;"
+        ".suews-ver-pill{position:fixed;left:12px;bottom:12px;z-index:9990;"
+        "max-width:calc(100vw - 24px);"
         "font-family:system-ui,-apple-system,sans-serif;font-size:13px;"
-        "background:#2D3142;color:#fff;border:1px solid rgba(255,255,255,.2);"
-        "border-radius:6px;padding:6px 10px;box-shadow:0 4px 14px rgba(0,0,0,.22);"
+        "background:var(--pst-color-surface,#262936);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border:1px solid var(--pst-color-border,rgba(255,255,255,.18));"
+        "border-radius:6px;padding:6px 10px;"
+        "box-shadow:0 4px 14px rgba(0,0,0,.22);"
         "display:flex;align-items:center;gap:8px;}"
-        ".suews-ver-pill label{margin:0;font-weight:600;color:#F7B538;}"
-        ".suews-ver-pill select{background:#1d202b;color:#fff;border:1px solid "
-        "rgba(255,255,255,.25);border-radius:4px;padding:2px 6px;font-size:13px;}"
+        ".suews-ver-pill label{margin:0;font-weight:600;white-space:nowrap;"
+        "color:var(--pst-color-primary,#F7B538);}"
+        ".suews-ver-pill select{"
+        "background:var(--pst-color-background,#181b24);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border:1px solid var(--pst-color-border,rgba(255,255,255,.22));"
+        "border-radius:4px;padding:2px 6px;font-size:13px;}"
+        'html[data-theme="light"] .suews-ver-pill{'
+        "background:var(--pst-color-surface,#f8f9fa);"
+        "color:var(--pst-color-text-base,#1f2328);"
+        "border-color:var(--pst-color-border,#d0d7de);"
+        "box-shadow:0 2px 10px rgba(0,0,0,.10);}"
+        'html[data-theme="light"] .suews-ver-pill label{'
+        "color:var(--pst-color-primary,#0077B6);}"
+        'html[data-theme="light"] .suews-ver-pill select{'
+        "background:var(--pst-color-background,#ffffff);"
+        "color:var(--pst-color-text-base,#1f2328);"
+        "border-color:var(--pst-color-border,#d0d7de);}"
+        'html[data-theme="dark"] .suews-ver-pill{'
+        "background:var(--pst-color-surface,#1A1D2E);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border-color:var(--pst-color-border,rgba(255,255,255,.18));}"
+        'html[data-theme="dark"] .suews-ver-pill label{'
+        "color:var(--pst-color-primary,#F7B538);}"
+        'html[data-theme="dark"] .suews-ver-pill select{'
+        "background:var(--pst-color-background,#0F1119);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border-color:var(--pst-color-border,rgba(255,255,255,.22));}"
         "</style>\n"
         "<script>(function(){"
         f"var url={switcher_js},cur={version_js},isStable={stable_js};"

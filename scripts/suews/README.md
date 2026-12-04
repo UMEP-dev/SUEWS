@@ -51,13 +51,16 @@ are keyed by phase. The `medium` and `slow` cost markers are checked against
 these records by `scripts/lint/check_cost_markers.py`.
 
 On standard-tier pull requests, `scripts/lint/check_test_duration.py` (wired in
-`build-publish_to_pypi.yml` as the report-only `test_duration_guard` job) reads
+`build-publish_to_pypi.yml` as the `test_duration_guard` job, which blocks the
+merge through `pr-gate` under Gate G6) reads
 the Linux cp312 API and physics metrics artefacts (unsharded or N-sharded),
 scales each artefact independently relative to unchanged reference tests in
-`scripts/lint/test_duration_baseline.json` (median per-test ratio, cancelling
-bimodal hosted-runner speed differences while measuring cost relative to that
-reference cohort — a uniform slowdown affecting every reference test equally is
-absorbed into the cohort factor), and warns when:
+`scripts/lint/test_duration_baseline.json` (light and heavy tests each by the
+median per-test ratio of their own band of reference tests, cancelling
+bimodal hosted-runner speed differences, including heavy tests slowing down
+more than light ones on a slower runner, while measuring cost relative to that
+reference cohort; a slowdown shared by a band's reference tests is absorbed
+into that band's factor), and fails when:
 
 - any new or changed test's cohort-normalised `call`-phase CPU seconds exceed
   the `medium` (10 CPU-s) or `slow` (30 CPU-s) threshold beyond the hysteresis

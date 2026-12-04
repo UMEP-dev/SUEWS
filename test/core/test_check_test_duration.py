@@ -1,4 +1,4 @@
-"""Contract tests for the report-only CI test-duration guard.
+"""Contract tests for the Gate G6 CI test-duration guard.
 
 `scripts/lint/check_test_duration.py` normalises each Linux cp312 metrics
 artefact (including multi-shard API runs) against a committed baseline
@@ -308,6 +308,78 @@ def test_changed_reference_files_are_excluded_from_runner_factor() -> None:
     assert report.lanes["api"].artefacts[0].runner_factor == pytest.approx(1.0)
     assert report.lanes["api"].regressed is True
     assert report.lanes["api"].delta_ratio == pytest.approx(1.0)  # 160 vs 80
+
+
+def _banded_baseline() -> tuple[guard.DurationBaseline, dict[str, float]]:
+    """Baseline with 30 light (1.5 s) and 8 heavy (8 s) reference tests in one lane."""
+    refs = {
+        **{f"test/core/test_light_{i:02d}.py::test_l": 1.5 for i in range(30)},
+        **{f"test/core/test_heavy_{i:02d}.py::test_h": 8.0 for i in range(8)},
+    }
+    baseline = guard.DurationBaseline(
+        schema_version=guard.BASELINE_SCHEMA_VERSION,
+        phase="call",
+        min_reference_seconds=1.0,
+        max_references_per_lane=200,
+        generated_from_runs=("1",),
+        lanes={"api": guard.LaneBaseline("api", sum(refs.values()), len(refs), refs)},
+    )
+    return baseline, refs
+
+
+def test_heavy_tests_slowing_more_on_a_slow_runner_are_not_a_regression() -> None:
+    """Heavy tests running 20% further behind the light ones on a slow runner stay within threshold.
+
+    A single median factor follows the light majority and would read this lane
+    about 12% high (#2579); each band is scaled by its own median instead.
+    """
+    baseline, refs = _banded_baseline()
+    items = [
+        (
+            nid,
+            cpu * 1.25 * (1.2 if cpu >= guard.HEAVY_REFERENCE_SECONDS else 1.0),
+            ("api",),
+        )
+        for nid, cpu in refs.items()
+    ]
+    report = guard.check_durations(
+        [_artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items)],
+        baseline,
+        changed_test_files=[],
+    )
+
+    assert report.lanes["api"].regressed is False
+    assert report.lanes["api"].delta_ratio == pytest.approx(0.0)
+    assert report.lanes["api"].artefacts[0].runner_factor == pytest.approx(1.25)
+
+
+def test_one_heavy_reference_slowing_down_is_still_a_regression() -> None:
+    """One heavy test in an unchanged file running 4x slower cannot hide in its band's factor."""
+    baseline, refs = _banded_baseline()
+    slow_node = "test/core/test_heavy_00.py::test_h"
+    items = [
+        (nid, cpu * (4.0 if nid == slow_node else 1.0), ("api",))
+        for nid, cpu in refs.items()
+    ]
+    report = guard.check_durations(
+        [_artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items)],
+        baseline,
+        changed_test_files=[],
+    )
+
+    assert report.lanes["api"].regressed is True
+    assert report.lanes["api"].delta_ratio == pytest.approx(24.0 / 109.0)
+
+
+def test_band_with_too_few_references_falls_back_to_the_overall_median() -> None:
+    """A band holding fewer than ``min_reference_matches`` references uses the overall median."""
+    ratios = [(1.2, 1.5)] * 10 + [(2.0, 8.0)] * 3
+
+    overall, light, heavy = guard.band_factors(ratios, min_reference_matches=5)
+
+    assert overall == pytest.approx(1.2)
+    assert light == pytest.approx(1.2)
+    assert heavy == pytest.approx(1.2)
 
 
 def test_insufficient_reference_matches_marks_lane_unavailable_without_false_alarm() -> None:
@@ -704,7 +776,7 @@ def test_write_baseline_round_trip_with_sharded_runs_and_cli_check(
     assert payload["lanes"]["api"]["status"] == "ok"
     assert payload["lanes"]["physics"]["status"] == "ok"
     assert payload["lanes"]["api"]["artefact_count"] == 4
-    assert "## Test duration guard (report-only)" in out_md.read_text(encoding="utf-8")
+    assert "## Test duration guard\n" in out_md.read_text(encoding="utf-8")
 
 
 def test_unsupported_metrics_schema_exits_2(

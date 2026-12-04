@@ -1882,10 +1882,11 @@ def _execute_pipeline(
         else {}
     )
 
+    from ..data_model.validation.engine import validate_for_publication
     from ..data_model.validation.pipeline.orchestrator import (
         ABCOutputError,
         ABCPublicationInterrupted,
-        run_abc_pipeline,
+        publish_validation_outputs,
         run_pipeline,
     )
 
@@ -1909,14 +1910,21 @@ def _execute_pipeline(
                 and not continue_on_error
                 and not has_blocking_policy_issues
             ):
-                result = run_abc_pipeline(
+                # One in-memory run; the outputs are written once, at the
+                # end. Policy findings come from the engine's own check.
+                report, document = validate_for_publication(
                     user_yaml_file,
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,
-                    prepend_issues=policy_issues or None,
-                    prepend_rule_evaluations=policy_rule_evaluations or None,
-                    **phase_a_preload_kwargs,
+                )
+                result = publish_validation_outputs(
+                    user_yaml_file,
+                    report.phases,
+                    document.text if document is not None else None,
+                    document.phases if document is not None else (),
+                    mode=mode,
+                    science_fixes=science_fixes,
                 )
             else:
                 result = run_pipeline(

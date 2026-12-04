@@ -5,7 +5,7 @@ import io
 import os
 from pathlib import Path
 import re
-from typing import Optional
+from typing import Any, Optional
 import pandas as pd
 import yaml
 
@@ -3152,6 +3152,124 @@ def _load_normalised_standard_data(standard_file: str):
     return deepcopy(standard_data_no_ref)
 
 
+def prepare_structure_document(
+    original_yaml_content: str,
+    raw_user_data: Any,
+    *,
+    rename_skip=(),
+) -> tuple[str, Any, list[tuple[str, str]]]:
+    """Return the text the updated YAML is built from, with its parsed data.
+
+    Legacy spellings are renamed in the text first, so that comments and
+    layout survive; renames and compatibility folds that only the parsed
+    data can express are then applied, and the text is re-serialised when
+    any of them changed the data.
+
+    Parameters
+    ----------
+    original_yaml_content : str
+        The configuration as written by the user.
+    raw_user_data : Any
+        The same configuration, already parsed.
+    rename_skip : collection of str, optional
+        Legacy names to leave untouched (legacy observed soil selectors).
+
+    Returns
+    -------
+    tuple
+        ``(text, data, replacements)``: the document text, its parsed data
+        (readable physics names not yet collapsed) and every rename applied.
+
+    Raises
+    ------
+    yaml.YAMLError
+        If the renamed text no longer parses.
+    ValueError
+        If a compatibility fold is ambiguous.
+    """
+    text, replacements = handle_renamed_parameters(
+        original_yaml_content, skip=rename_skip
+    )
+    if replacements:
+        try:
+            user_data = safe_load_yaml(text)
+        except ValueError as e:
+            raise yaml.YAMLError(str(e)) from e
+    else:
+        user_data = raw_user_data
+    parsed_renames = handle_renamed_parameters_in_parsed_yaml(
+        user_data, skip=rename_skip
+    )
+    normalised_user_data, compatibility_replacements = (
+        _normalise_phase_a_compatibility(user_data)
+    )
+    compatibility_normalised = normalised_user_data != user_data
+    user_data = normalised_user_data
+    parsed_renames.extend(compatibility_replacements)
+    if parsed_renames or compatibility_normalised:
+        seen_replacements = set(replacements)
+        for replacement in parsed_renames:
+            if replacement not in seen_replacements:
+                replacements.append(replacement)
+                seen_replacements.add(replacement)
+        text = _dump_yaml_text(user_data)
+    return text, user_data, replacements
+
+
+def render_structure_document(
+    text: str,
+    user_data: Any,
+    *,
+    has_findings: bool,
+    dimension_errors,
+    missing_params,
+    extra_params,
+    mode: str,
+) -> str:
+    """Render the updated YAML that the structure check publishes.
+
+    Parameters
+    ----------
+    text : str
+        Document text from :func:`prepare_structure_document`.
+    user_data : Any
+        The checked data; serialised instead of *text* when vertical-layer
+        arrays were padded with nulls.
+    has_findings : bool
+        Whether the structure check found anything to report.
+    dimension_errors, missing_params, extra_params : list
+        The structure check's findings.
+    mode : str
+        Validation mode (``"public"`` or ``"dev"``).
+
+    Returns
+    -------
+    str
+        The complete updated YAML, header included.
+    """
+    if not has_findings:
+        return create_uptodate_yaml_header() + text
+    if dimension_errors:
+        # Arrays padded with nulls exist only in the data.
+        text = _dump_yaml_text(user_data)
+    return create_uptodate_yaml_with_missing_params(
+        text, missing_params, extra_params, mode
+    )
+
+
+def _dump_yaml_text(data: Any) -> str:
+    """Serialise *data* the way the structure check writes YAML."""
+    stream = io.StringIO()
+    safe_dump_yaml(
+        data,
+        stream,
+        default_flow_style=False,
+        sort_keys=False,
+        allow_unicode=True,
+    )
+    return stream.getvalue()
+
+
 def annotate_missing_parameters(
     user_file,
     standard_file=None,
@@ -3198,43 +3316,11 @@ def annotate_missing_parameters(
         legacy_soil = _uses_legacy_observed_soil(raw_user_data)
         soil_conflicts = _soil_contract_conflicts(raw_user_data)
         rename_skip = LEGACY_SOIL_SELECTORS if legacy_soil else ()
-        original_yaml_content, renamed_replacements = handle_renamed_parameters(
-            original_yaml_content, skip=rename_skip
-        )
-        if renamed_replacements:
-            try:
-                user_data = safe_load_yaml(original_yaml_content)
-            except ValueError as e:
-                raise yaml.YAMLError(str(e)) from e
-        else:
-            user_data = raw_user_data
-        parsed_renames = handle_renamed_parameters_in_parsed_yaml(
-            user_data, skip=rename_skip
-        )
-        (
-            normalised_user_data,
-            compatibility_replacements,
-        ) = _normalise_phase_a_compatibility(user_data)
-        compatibility_normalised = normalised_user_data != user_data
-        user_data = normalised_user_data
-        parsed_renames.extend(compatibility_replacements)
-        if parsed_renames or compatibility_normalised:
-            seen_replacements = set(renamed_replacements)
-            for replacement in parsed_renames:
-                if replacement not in seen_replacements:
-                    renamed_replacements.append(replacement)
-                    seen_replacements.add(replacement)
-            import io
-
-            stream = io.StringIO()
-            safe_dump_yaml(
-                user_data,
-                stream,
-                default_flow_style=False,
-                sort_keys=False,
-                allow_unicode=True,
+        original_yaml_content, user_data, renamed_replacements = (
+            prepare_structure_document(
+                original_yaml_content, raw_user_data, rename_skip=rename_skip
             )
-            original_yaml_content = stream.getvalue()
+        )
         # Collapse readable physics names before schema checks.
         flatten_physics_in_config(user_data)
     except FileNotFoundError as e:
@@ -3307,8 +3393,7 @@ def annotate_missing_parameters(
             migration_errors.append(f"{LEGACY_OBSERVED_SOIL_MESSAGE} {SOIL_CONVERT_HINT}")
     forcing_errors = _drop_repeated_convert_hint(migration_errors, forcing_errors)
 
-    # Generate content for both files
-    if (
+    has_findings = bool(
         missing_params
         or renamed_replacements
         or extra_params
@@ -3317,28 +3402,18 @@ def annotate_missing_parameters(
         or nlayer_limit_errors
         or forcing_warnings
         or migration_errors
-    ):
-        # If dimension errors occurred, serialize the modified user_data with padded nulls
-        if dimension_errors:
-            # Convert modified user_data back to YAML string
-            import io
-
-            stream = io.StringIO()
-            safe_dump_yaml(
-                user_data,
-                stream,
-                default_flow_style=False,
-                sort_keys=False,
-                allow_unicode=True,
-            )
-            original_yaml_content = stream.getvalue()
-
-        # Create uptodate YAML (clean, with NOT IN STANDARD markers)
-        uptodate_content = create_uptodate_yaml_with_missing_params(
-            original_yaml_content, missing_params, extra_params, mode
-        )
-
-        # Create analysis report
+    )
+    uptodate_content = render_structure_document(
+        original_yaml_content,
+        user_data,
+        has_findings=has_findings,
+        dimension_errors=dimension_errors,
+        missing_params=missing_params,
+        extra_params=extra_params,
+        mode=mode,
+    )
+    # Generate the report content
+    if has_findings:
         uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
         report_content = create_analysis_report(
             missing_params,
@@ -3355,8 +3430,6 @@ def annotate_missing_parameters(
         )
     else:
         print("No missing in standard or renamed in standard parameters found!")
-        # Still create clean files
-        uptodate_content = create_uptodate_yaml_header() + original_yaml_content
         uptodate_filename = os.path.basename(uptodate_file) if uptodate_file else None
         report_content = create_analysis_report(
             [], [], [], uptodate_filename, mode, phase, [], forcing_errors, [], []

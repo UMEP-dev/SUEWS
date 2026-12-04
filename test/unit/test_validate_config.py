@@ -429,12 +429,18 @@ def test_site_longitude_normal_pipeline(
         # A fallback is evidence, not an accepted alternative configuration.
         with pytest.raises(ValueError):
             SUEWSConfig.from_yaml(str(updated_path))
-        if pipeline == "ABC":
+        if entry == "orchestrator-ABC":
+            # The staged pipeline keeps its per-phase evidence on rejection.
             evidence, = tmp_path.glob(".suews-validate-*")
             last_success = "A" if stops_at_b else "B"
             assert updated_path.read_bytes() == (
                 evidence / f"updated{last_success}_{path.name}"
             ).read_bytes()
+            assert phases[-1]["yaml_out"] is None
+        elif pipeline == "ABC":
+            # The command publishes once from the in-memory engine: the
+            # rejecting check names no YAML and no workspace is left behind.
+            assert not list(tmp_path.glob(".suews-validate-*"))
             assert phases[-1]["yaml_out"] is None
     else:
         assert "lon" not in annotated
@@ -1632,12 +1638,27 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert not (tmp_path / "updated_malformed.yml").exists()
         return
     data = envelope["data"]
-    assert data["phases_run"] == ["A"]
-    phase = data["validation_report"]["phases"][0]
+    if "unterminated" in content:
+        assert data["phases_run"] == ["A"]
+        phase = data["validation_report"]["phases"][0]
+        assert phase["status"] == "FAILED"
+        assert phase["yaml_out"] is None
+        text = Path(data["report_file"]).read_text(encoding="utf-8")
+        assert "Validation stopped at: Completeness Check" in text
+        assert all(issue["message"] in text for issue in phase["issues"])
+        return
+    # A null model is well-formed YAML: the command runs the library's
+    # in-memory checks and rejects it at the model check with a typed error,
+    # not a pipeline exception from the structural step.
+    assert data["phases_run"] == ["A", "B", "C"]
+    phases = data["validation_report"]["phases"]
+    codes = [issue["code"] for phase in phases for issue in phase["issues"]]
+    assert "A.PIPELINE.EXCEPTION" not in codes
+    phase = phases[-1]
     assert phase["status"] == "FAILED"
     assert phase["yaml_out"] is None
+    assert any(issue["code"] == "C.PYDANTIC.MODEL_TYPE" for issue in phase["issues"])
     text = Path(data["report_file"]).read_text(encoding="utf-8")
-    assert "Validation stopped at: Completeness Check" in text
     assert all(issue["message"] in text for issue in phase["issues"])
 
 

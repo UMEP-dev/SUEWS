@@ -223,6 +223,25 @@ CLI_PROFILES: dict[str, list[str]] = {
 }
 
 
+#: Cases also run through ``suews validate``. The command reaches the same
+#: checks as ``validate_config`` (compared on every case above), so its own
+#: profiles cover the cases that exercise what only the command does: the
+#: JSON envelope and exit code, the updated YAML it writes on success and on
+#: each kind of failure, its public-mode gate, and the text renames of its
+#: structural step. A command run costs about ten times an engine run, so
+#: the full corpus would add several minutes of CPU to every pull request.
+CLI_CASES: tuple[str, ...] = (
+    "sample",
+    "legacy_spellings",
+    "legacy_and_current",
+    "stebbs_on",
+    "typo_and_sfr",
+    "bad_enum_and_sfr",
+    "unknown_model_key",
+    "release_2026.6.5",
+)
+
+
 def case_names() -> list[str]:
     """Return every corpus case name, in a stable order."""
     names = list(SAMPLE_CASES)
@@ -562,7 +581,7 @@ def snapshot_case(
                 case_path = write_case(name, Path(tmp))
                 for prof_name, prof in PROFILES.items():
                     record[prof_name] = _run_one(case_path, prof)
-        if cli:
+        if cli and name in CLI_CASES:
             for prof_name, args in CLI_PROFILES.items():
                 with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
                     case_path = write_case(name, Path(tmp))

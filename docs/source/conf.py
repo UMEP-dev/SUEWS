@@ -130,77 +130,6 @@ def subprocess_cmd(command):
 # subprocess_cmd('cd supy/proc_var_info; python3 gen_rst.py')
 
 
-# load all csv as a whole df
-def load_df_csv(path_csv):
-    if not path_csv.exists():
-        print(str(path_csv), "not existing!")
-        sys.exit()
-
-    # get list of all csv file names
-    list_csv = list(path_csv.glob("*csv"))
-    df_csv = pd.concat(
-        {
-            csv.stem: pd.read_csv(csv, skipinitialspace=True, quotechar='"')
-            for csv in list_csv
-        },
-        sort=False,
-    )
-    return df_csv
-
-
-# retrieve description from rst files
-def load_df_opt_desc(file_options):
-    ser_opts = pd.read_csv(
-        file_options,
-        sep=r"\n",
-        skipinitialspace=True,
-    )
-    ser_opts = ser_opts.iloc[:, 0]
-    ind_opt = ser_opts.index[ser_opts.str.contains(".. option::")]
-    ser_opt_name = ser_opts[ind_opt].str.replace(".. option::", "").str.strip()
-    ser_opt_desc = ser_opts[ind_opt + 2].str.strip()
-    df_opt_desc = pd.DataFrame(
-        {"desc": ser_opt_desc.values}, index=ser_opt_name.rename("option")
-    )
-    return df_opt_desc
-
-
-# generate dataframe for a specific SUEWS table `csv_suews`
-def gen_df_suews(df_csv, df_opt_desc, csv_suews):
-    print("\t", csv_suews + ".csv")
-    df_csv_suews = df_csv.loc[csv_suews].dropna(axis=1).copy()
-    df_csv_suews.loc[:, "No."] = df_csv_suews.loc[:, "No."].astype(int)
-    for ind, row in df_csv_suews.iterrows():
-        var = row.loc["Column Name"].strip("`")
-        if var in df_opt_desc.index:
-            print(f"\t\t {var} found...")
-            df_csv_suews.at[ind, "Description"] = df_opt_desc.loc[var].values[0]
-        else:
-            print(f"\t\t {var} NOT found...")
-            sys.exit(0)
-    print(f"\n")
-    return df_csv_suews
-
-
-# save all re-generated CSV files to `path_csv`
-def gen_csv_suews(path_csv):
-    print("re-generating summary tables ...")
-    # load all csv as a whole df
-    df_csv = load_df_csv(path_csv)
-
-    # retrieve description from rst files
-    file_options = path_csv.parent / "Input_Options.rst"
-    df_opt_desc = load_df_opt_desc(file_options)
-
-    list_csv_suews = df_csv.index.levels[0].to_series().filter(like="SUEWS")
-    for csv_suews in list_csv_suews:
-        if "Profiles" not in csv_suews:
-            df_csv_suews = gen_df_suews(df_csv, df_opt_desc, csv_suews)
-            df_csv_suews.to_csv(path_csv / (csv_suews + ".csv"), index=False)
-
-    return list_csv_suews
-
-
 # Use git version for both version and release
 # This ensures the displayed version matches the actual codebase version
 # Previously used RST filenames from version-history/, which was outdated
@@ -220,17 +149,7 @@ read_the_docs_build = os.environ.get("READTHEDOCS", None) == "True"
 
 # Define path to source directory
 path_source = Path(__file__).parent
-
-if read_the_docs_build:
-    # generate summary tables using info in `Input_Options.rst`
-    path_csv = path_source / "inputs/tables/SUEWS_SiteInfo/csv-table"
-    gen_csv_suews(path_csv)
-
-    # update `today`
-    dt_today = datetime.today()
-else:
-    dt_today = datetime.today()  # Use current date for local builds too
-    pass
+dt_today = datetime.today()
 
 
 # -- Project information ----------------------------------------------------
@@ -700,18 +619,6 @@ def source_read_handler(app, docname, source):
         source[0] = src
         return
 
-    # Add deprecation warning to table-based input documentation
-    deprecation_warning = ""
-    if docname.startswith("inputs/tables/") and not docname.endswith("index"):
-        deprecation_warning = """
-.. warning::
-
-   **DEPRECATED**: This table-based input format is deprecated as of 2025.
-   Please use the modern :ref:`YAML format <yaml_input>` instead.
-   See our :doc:`transition guide </inputs/transition_guide>` for migration help.
-
-"""
-
     # modify the issue link to provide page specific URL
     str_base = "docs/source"
     str_repo = html_context["github_repo"]
@@ -730,7 +637,7 @@ def source_read_handler(app, docname, source):
     str_GHPage = f"""
 .. _Report Issue for This Page: {str_url}
 """
-    rendered = "\n".join([str_GHPage, deprecation_warning, src])
+    rendered = "\n".join([str_GHPage, src])
     source[0] = rendered.rstrip("\n")
 
 

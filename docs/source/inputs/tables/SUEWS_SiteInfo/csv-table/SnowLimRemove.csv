@@ -1,9 +1,0 @@
-"Referencing Table","Requirement","Comment"
-"`SUEWS_NonVeg.txt`","`O`","
-Not needed if `SnowUse` = 0 in `RunControl.nml` .
-|NotAvail|
-
-Example values [mm]
-
-- 40: `Paved` :cite:`J14`
-- 100: `Bldgs` :cite:`J14` "

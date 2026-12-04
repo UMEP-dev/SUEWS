@@ -13,6 +13,7 @@ Every new GitHub issue opened on `UMEP-dev/SUEWS` MUST use the matching template
 - `.github/ISSUE_TEMPLATE/feature_request.md` -- new features or enhancements. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/general.md` -- dev tasks, maintenance, umbrellas, refactoring, CI, or discussions. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/release-checklist.md` -- releases. [decision: software maintainer, 2026-12-03]
+- `.github/ISSUE_TEMPLATE/validation-rule.md` -- a new configuration check, or a change to what an existing check accepts or rejects (`.claude/rules/python/validation-rules.md`). [decision: software maintainer, 2026-12-04]
 
 Two dedicated governance workflows use their own prescribed issue formats while preserving the separation from PR descriptions: child sub-issues created under a maintainer-approved decomposition table use the fixed minimal child body template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and minimal child template"), and maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
 
@@ -44,7 +45,7 @@ An issue frames what needs to be solved, decided, or built using the chosen temp
 
 ## Related
 
-- `.github/ISSUE_TEMPLATE/` -- directory holding the five `.md` issue templates listed above. [fact: ls .github/ISSUE_TEMPLATE/*.md]
+- `.github/ISSUE_TEMPLATE/` -- directory holding the six `.md` issue templates listed above. [fact: ls .github/ISSUE_TEMPLATE/*.md]
 - `.claude/rules/pr-description.md` -- pull request descriptions (for PRs only, not issues). [decision: software maintainer, 2026-12-03]
 - `.claude/rules/labels.md` -- four-tier issue and PR label hierarchy. [fact: git grep -n "four-tier hierarchy" .claude/rules/labels.md]
 - `.claude/rules/work-sizing.md` -- "A right-sized issue" and "Canonical decomposition table and minimal child template". [fact: git grep -n "A right-sized issue\|Canonical decomposition table" .claude/rules/work-sizing.md]

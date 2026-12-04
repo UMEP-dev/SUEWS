@@ -44,7 +44,6 @@ artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/out
    :caption: Variable Reference
 
    variables/index
-   ehc
 
 .. toctree::
    :maxdepth: 1
@@ -321,3 +320,24 @@ does not change forcing interpretation, daily boundaries, model timesteps,
 fluxes, or state values. Explicit ``utc``, ``local_standard_time``, and
 ``daylight`` selections add ``_UTC``, ``_STANDARD``, or ``_DAYLIGHT`` to saved
 output filenames. ``follow`` retains the existing filenames.
+
+.. _outputs_ehc:
+
+EHC coupling and heat diagnostics
+---------------------------------
+
+SUEWS uses implicit surface coupling by default when ``model.physics.storage_heat`` selects EHC (``ehc``, method 5).
+Surface temperatures and material-layer temperatures are solved together with backward Euler time stepping, except for water on the SPARTACUS facet route, which retains Crank--Nicolson conduction and a relaxed surface-temperature update.
+Other storage heat methods ignore the EHC coupling selectors.
+
+To retain the legacy explicit EHC coupling and boundary treatment, set ``model.physics.ehc_surface_coupling: explicit``.
+Four additional optional ``model.physics`` fields apply only to implicit EHC (defaults in brackets; see :ref:`schema_dev18_ehc_implicit` and the generated :ref:`ModelPhysics reference <modelphysics>`):
+
+- ``control_ehc_stability`` (``off``): retains the ordinary stability iteration; ``relax`` and ``secant`` opt into late-pass acceleration followed by an undamped verification pass.
+- ``control_ehc_initial_profile`` (``true``): prepares fresh roof/wall profiles in thermal-resistance coordinates, replacing configured roof/wall ``initial_states`` temperatures (set ``false`` to keep configured temperatures; :meth:`~supy.SUEWSSimulation.from_state` preserves supplied layer temperatures).
+- ``resistance_ehc_indoor_roof`` (``0.10`` |m^2| K |W^-1|) and ``resistance_ehc_indoor_wall`` (``0.13`` |m^2| K |W^-1|): indoor surface resistances including radiative and convective exchange; ``0`` recovers the bare indoor boundary.
+
+Deep-soil temperatures follow the annual thermal wave from ``properties.stebbs.temperature_air_annual_mean`` and ``properties.stebbs.temperature_air_month_mean_diffmax`` (defaulting to 10 degrees C and 10 K when omitted), and the indoor boundary uses STEBBS indoor temperature or ``properties.stebbs.temperature_air_indoor_initial`` (20 degrees C when zero), even when STEBBS is disabled.
+
+Output contract 2.1.0 appends seven plan-area heat diagnostics to the provisional ``EHC`` output group (see :doc:`variables/ehc`; save with ``groups: [SUEWS, EHC]`` and ``include_provisional: true``): ``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC``, and ``T_Deep_EHC``.
+``QBot_EHC`` is positive towards deep soil or indoors, ``QIndoor_EHC`` is heat conducted from indoors into the building envelope or shared-slab building branch, and ``QF_Air`` is ``QF - QIndoor_EHC`` (so :math:`Q^* + Q_F = Q_H + Q_E + Q_S` stays closed; ``QF_Air`` can be negative when ``QIndoor_EHC > QF``).

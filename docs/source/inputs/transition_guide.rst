@@ -503,7 +503,7 @@ the current installed schema:
 
    suews schema migrate site.yml
 
-See :doc:`../outputs/ehc` for boundary conditions, envelope initialisation, and
+See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for boundary conditions, envelope initialisation, and
 the seven diagnostics appended in output contract ``2.1.0``.
 
 .. _schema_dev17_integer_doy:

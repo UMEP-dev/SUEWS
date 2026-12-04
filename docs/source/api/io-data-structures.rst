@@ -64,10 +64,10 @@ For YAML parameter definitions, see :doc:`/inputs/yaml/config-reference/index`; 
 **Dimensionality encoding:**
 
 Properties are stored as *flattened values* to fit into the tabular DataFrame format, though they may
-actually be of higher dimension. The ``ind_dim`` level in columns indicates variable dimensionality:
+actually be of higher dimension. The ``ind_dim`` level in columns uses string keys indicating variable dimensionality:
 
-- ``0`` for scalars
-- ``(ind_dim1, ind_dim2, ...)`` for arrays (vectors are 1D arrays)
+- ``'0'`` for scalars
+- ``'(0,)'``, ``'(0, 0, 0)'``, etc. for 1D or higher-dimensional array indices
 
 The sample values shown here come from
 :meth:`~supy.SUEWSSimulation.from_sample_data` and change with the sample

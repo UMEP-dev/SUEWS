@@ -16,14 +16,10 @@ Graphical Interfaces
 
 **UMEP (Urban Multi-scale Environmental Predictor)**
 
-UMEP provides a comprehensive QGIS-based interface for SUEWS with particular strengths in:
+`UMEP <https://umep-docs.readthedocs.io/>`_ provides a QGIS-based graphical interface to SUEWS alongside pre-processing and spatial analysis plugins:
 
-- **Spatial analysis**: Grid-based simulations and spatial data processing
-- **GIS integration**: Direct integration with QGIS spatial analysis tools
-- **Pre/post-processing**: Sophisticated tools for data preparation and visualisation
-- **Workflow automation**: Graphical interface for complex spatial modelling workflows
+- **Spatial preparation**: derives land-cover fractions, morphometric parameters, and meteorological inputs from GIS layers inside QGIS
+- **GUI execution**: runs SUEWS through the QGIS Processing toolbox and visualises gridded outputs
+- **Option coverage**: UMEP tracks SUEWS releases on its own cadence; newer YAML-only physics options and features are configured directly via SuPy and ``suews`` CLI
 
-.. toctree::
-  :maxdepth: 1
-
-  UMEP Interface <../related-softwares/umep>
+For installation instructions and QGIS tutorials, see the `UMEP documentation <https://umep-docs.readthedocs.io/>`_.

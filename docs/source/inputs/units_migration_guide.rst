@@ -56,8 +56,10 @@ declaring its units in Python. The declaration is a mapping from column name to
 unit string, passed as ``units=`` to :class:`~supy.SUEWSSimulation`,
 :meth:`~supy.SUEWSSimulation.update_config`,
 :meth:`~supy.SUEWSSimulation.update_forcing` (file inputs),
-:meth:`~supy.SUEWSForcing.from_file`, :func:`~supy.util.read_forcing` or
-:func:`~supy.load_forcing_grid`. It is a Python argument applied to that load
+:meth:`~supy.SUEWSForcing.from_file`, or :func:`~supy.util.read_forcing`
+(the deprecated :func:`~supy.load_forcing_grid` also accepts ``units=`` for
+UMEP compatibility and emits a ``FutureWarning``). It is a Python argument
+applied to that load
 only; it is not a YAML field, and the YAML schema is unchanged.
 
 Declared columns are converted to the registry units when the file is read,
@@ -248,7 +250,7 @@ rainfall per hour directly:
 
    import pandas as pd
 
-   df = pd.read_csv("Kc1_2012_SUEWS_60.txt", sep=r"\s+")
+   df = pd.read_csv("KCL1_2012_SUEWS_60.txt", sep=r"\s+")
    rain_mm = df["Rain"]  # mm in each hour
 
 After:
@@ -402,7 +404,8 @@ After:
 
    import json
 
-   meta = json.load(open("Kc1_2012_SUEWS_60.txt.units.json", encoding="utf-8"))
+   with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
+       meta = json.load(f)
    meta["output_contract_version"]           # "3.0.0"
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"

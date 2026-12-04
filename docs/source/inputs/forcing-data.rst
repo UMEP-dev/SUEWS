@@ -76,8 +76,11 @@ The mapping describes the file named by the existing YAML forcing block; it
 is a Python argument, not a YAML field. It is also accepted by
 :meth:`~supy.SUEWSSimulation.update_config`,
 :meth:`~supy.SUEWSSimulation.update_forcing` for file inputs,
-:meth:`~supy.SUEWSForcing.from_file`, :func:`~supy.util.read_forcing` and
-:func:`~supy.load_forcing_grid`. One mapping applies to every file in a list
+:meth:`~supy.SUEWSForcing.from_file`, and :func:`~supy.util.read_forcing`
+(the deprecated :func:`~supy.load_forcing_grid` also accepts ``units=`` for
+UMEP compatibility, but emits a ``FutureWarning`` -- prefer
+:class:`~supy.SUEWSSimulation` or :func:`~supy.util.read_forcing` for new
+code). One mapping applies to every file in a list
 or directory and only to that load. Use separate loads when files use
 different units.
 
@@ -356,7 +359,10 @@ Then supply the forcing before running:
 
    from supy import SUEWSSimulation
 
-   sim = SUEWSSimulation("config.yml")
+   # Load a sample forcing DataFrame (or read your own with sp.util.read_forcing)
+   df_forcing = SUEWSSimulation.from_sample_data().forcing
+
+   sim = SUEWSSimulation("my_site/sample_config.yml")
    sim.update_forcing(df_forcing)  # DataFrame, SUEWSForcing or file path(s)
    output = sim.run()
 
@@ -671,9 +677,11 @@ Basic validation from Python:
    import supy as sp
 
    # Load forcing data at the file's own resolution (tstep_mod=None skips
-   # resampling); pressure is returned in hPa, the in-memory unit
+   # resampling); pressure is returned in hPa, the in-memory unit.
+   # Replace the path below with your forcing file (for example,
+   # my_site/Kc_2012_data_60.txt created by `suews init my_site`).
    df_forcing = sp.util.read_forcing(
-       'forcing/Kc_2020_data_60.txt', tstep_mod=None
+       "my_site/Kc_2012_data_60.txt", tstep_mod=None
    )
 
    # Validate: returns a list of issues, or None when every check passes
@@ -693,10 +701,10 @@ When using ``suews validate``, forcing data validation runs automatically:
 .. code-block:: bash
 
    # Validates configuration AND forcing data
-   suews validate config.yml
+   suews validate my_site/sample_config.yml
 
    # Skip forcing validation if needed
-   suews validate --forcing off config.yml
+   suews validate --forcing off my_site/sample_config.yml
 
 A configuration whose ``forcing.file`` is set explicitly to ``null`` is
 validated without a forcing file and reports a warning instead (see

@@ -5076,13 +5076,17 @@ CONTAINS
    END SUBROUTINE validate_outputline_layout
 
    FUNCTION cal_tsfc(qh, dens_air, vcp_air, RA, temp_c) RESULT(tsfc_C)
-      ! calculate surface/skin temperature
+      ! calculate surface/skin temperature by inverting the bulk transfer
+      ! relation QH = dens_air*vcp_air*(tsfc_C - temp_C)/RA
       ! TS, 23 Oct 2019
       IMPLICIT NONE
       REAL(KIND(1D0)), INTENT(in) :: qh ! sensible heat flux [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: dens_air ! air density [kg m-3]
-      REAL(KIND(1D0)), INTENT(in) :: vcp_air !air volumetric heat capacity [J m-3 K-1]
-      REAL(KIND(1D0)), INTENT(in) :: RA !Aerodynamic resistance [s m^-1]
+      ! specific heat capacity of air at constant pressure [J kg-1 K-1]
+      ! (callers pass avcp; despite the name this is not a volumetric heat
+      ! capacity: dens_air*vcp_air is the volumetric one [J m-3 K-1])
+      REAL(KIND(1D0)), INTENT(in) :: vcp_air
+      REAL(KIND(1D0)), INTENT(in) :: RA ! aerodynamic resistance for heat [s m-1]
       REAL(KIND(1D0)), INTENT(in) :: temp_C ! air temperature [C]
 
       REAL(KIND(1D0)) :: tsfc_C ! surface temperature [C]
@@ -5341,21 +5345,23 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     ! and fixed deep-soil temperature.
     !
     ! Inputs:
-    !   K           - thermal conductivity [W/m K]
-    !   C           - volumetric heat capacity [J/m3 K]
+    !   Temp_in(nz) - soil temperature profile from previous timestep [degC]
+    !   Qs          - storage heat flux/conductive heat flux at top [W m-2], positive downward
+    !   K           - thermal conductivity [W m-1 K-1]
+    !   C           - volumetric heat capacity [J m-3 K-1]
     !   z(nz)       - depth coordinates [m], start=0, increasing downward
-    !   Qs          - storage heat flux/conductive heat flux at top [W/m2], positive downward
-    !   T_bottom    - fixed temperature of deep ground[°C]
+    !   nz          - number of depth nodes [-]
+    !   T_bottom    - fixed temperature of deep ground [degC]
     !   dt          - timestep [s]
-    !
-    ! Input:
-    !   Temp_in(nz)    - soil temperature profile from previous timestep [°C]
+    !   errorState  - optional per-grid warning log (INOUT); receives the
+    !                 stability warning below
     !
     ! Result:
-    !   Temp_out(nz) - soil temperature profile for next timestep [°C]
+    !   Temp_out(nz) - soil temperature profile for next timestep [degC]
     !
     ! Notes:
-    !   Stability criterion: alpha*dt/dz_min^2 ≤ 0.5
+    !   Thermal diffusivity alpha = K/C [m2 s-1]
+    !   Stability criterion: alpha*dt/dz_min^2 <= 0.5 [-]
     !--------------------------------------------------------------------
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nz, dt
@@ -5367,7 +5373,7 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     INTEGER :: i
 
     !----------------------------------------------------------
-    ! Compute thermal diffusivity [m/s]
+    ! Compute thermal diffusivity [m2 s-1]
     !----------------------------------------------------------
     alpha = K / C
 

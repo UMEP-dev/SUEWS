@@ -53,7 +53,7 @@ the CLI options and defaults); the :ref:`validation_rulebook` explains the
 classes and the per-finding verdicts.
 
 .. toctree::
-   :hidden:
+   :maxdepth: 1
 
    rulebook
 

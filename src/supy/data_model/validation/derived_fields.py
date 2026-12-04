@@ -1,14 +1,19 @@
-"""Registry of fields whose omitted values are derived at runtime.
+"""Registries of no-default fields that need no value from the user.
 
-Fields declared with ``default=None`` that are resolved from other model
-inputs at validation or dump time (for example ``StorageDrainParams.store_cap``
-falling back to ``store_max`` and vegetated ``alb_id`` computed from initial
-LAI and surface albedo limits) should not be documented as unchecked
-no-default inputs (gh#2076).
+Fields declared with ``default=None`` should not be documented as unchecked
+no-default inputs (gh#2076) when either:
 
-Keeping the runtime-derived descriptions in one registry lets the
-documentation generator render accurate status lines and lets tests verify
-every recorded entry against both the Pydantic models and the generated pages.
+- their omitted value is resolved from other inputs at validation, run or
+  save time (for example ``StorageDrainParams.store_cap`` falling back to
+  ``store_max`` and vegetated ``alb_id`` computed from initial LAI and surface
+  albedo limits): ``DOC_DERIVED_DEFAULT``; or
+- the model never reads them when omitted (for example the unread
+  ``soil_density`` and the soil store of the water surface, which the
+  water-balance kernel skips): ``DOC_UNUSED_WHEN_OMITTED``.
+
+Keeping these descriptions in registries lets the documentation generator
+render accurate status lines and lets tests verify every recorded entry
+against both the Pydantic models and the generated pages.
 """
 
 from __future__ import annotations
@@ -33,7 +38,8 @@ _ALB_ID_VEG_DERIVATION = (
 # Map of Pydantic model class name -> {field_name: derivation phrase}.
 # Each entry corresponds to a runtime resolver in ``src/supy/``
 # (StorageDrainParams._current_store_cap, SUEWSConfig.set_default_vegetation_albedo,
-# SUEWSOutput.save).
+# SUEWSConfig.validate_schema_compatibility, SUEWSSimulation.run and
+# SUEWSSimulation._resolve_save_settings, SUEWSOutput.save).
 DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
     "StorageDrainParams": {
         "store_cap": "``store_max`` when omitted",
@@ -54,6 +60,69 @@ DOC_DERIVED_DEFAULT: dict[str, dict[str, str]] = {
         "freq": (
             "hourly fallback (``3600`` s) when saving native output, or the "
             "held interval when saving fixed-frequency resampled output"
+        ),
+        "dir": "the current working directory when omitted",
+        "groups": (
+            "``['SUEWS', 'DailyState']`` when omitted, for text output and "
+            "streamed Parquet output; Parquet saved after an unstreamed run "
+            "holds every group"
+        ),
+    },
+    "ModelControl": {
+        "start_time": "the first row of the forcing data when omitted",
+        "end_time": "the last row of the forcing data when omitted",
+    },
+    "SUEWSConfig": {
+        "schema_version": "the current schema version when omitted",
+    },
+}
+
+_SOIL_DENSITY_UNUSED = "not read by the model"
+_WATER_SOIL_UNUSED = (
+    "no effect on results for the water surface (the soil store is "
+    "modelled only for non-water surfaces)"
+)
+_REFERENCE_UNUSED = "bibliographic metadata, not read by the model"
+
+# Map of Pydantic model class name -> {field_name: reason}. Each entry is a
+# ``default=None`` field that no validator requires and that the model run
+# does not read when it is omitted. The reason completes "Optional; ...".
+DOC_UNUSED_WHEN_OMITTED: dict[str, dict[str, str]] = {
+    "SurfaceProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "NonVegetatedSurfaceProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "VegetatedSurfaceProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "PavedProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "BldgsProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "EvetrProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "DectrProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "GrassProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "BsoilProperties": {"soil_density": _SOIL_DENSITY_UNUSED},
+    "WaterProperties": {
+        "soil_density": _SOIL_DENSITY_UNUSED,
+        "soil_depth": _WATER_SOIL_UNUSED,
+        "soil_store_capacity": _WATER_SOIL_UNUSED,
+        "saturated_hydraulic_conductivity": _WATER_SOIL_UNUSED,
+        "soil_field_capacity": _WATER_SOIL_UNUSED,
+    },
+    "OutputControl": {
+        "stream_chunk": "omit to keep the run's output in memory until it is saved",
+    },
+    "Reference": {
+        "desc": _REFERENCE_UNUSED,
+        "ID": _REFERENCE_UNUSED,
+        "DOI": _REFERENCE_UNUSED,
+    },
+    "SoilObservationConfig": {
+        "bulk_density": (
+            "not read by the model run; needed only to convert gravimetric "
+            "soil-moisture observations with "
+            "``supy.util.soil_moisture_to_content``"
+        ),
+    },
+    "StorageDrainParams": {
+        "store_max": (
+            "not read by the model; used only as the value of ``store_cap`` "
+            "when ``store_cap`` is omitted"
         ),
     },
 }
@@ -76,3 +145,22 @@ def derived_default(model_name: str, field_name: str) -> str:
         no runtime derivation is recorded.
     """
     return DOC_DERIVED_DEFAULT.get(model_name, {}).get(field_name, "")
+
+
+def unused_when_omitted(model_name: str, field_name: str) -> str:
+    """Return why *field_name* on *model_name* may be omitted unused.
+
+    Parameters
+    ----------
+    model_name : str
+        Concrete Pydantic model class name.
+    field_name : str
+        Field name declared on (or inherited by) *model_name*.
+
+    Returns
+    -------
+    str
+        Reason for the configuration reference, or ``""`` when the field is
+        not recorded as unused when omitted.
+    """
+    return DOC_UNUSED_WHEN_OMITTED.get(model_name, {}).get(field_name, "")

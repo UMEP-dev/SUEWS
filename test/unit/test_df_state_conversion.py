@@ -151,6 +151,52 @@ class TestCsvFileConversion:
         assert "buildingname" in col_names
         # building_type dropped (gh#1392): no longer a df_state column
 
+    def test_convert_maps_legacy_wuday_id_to_per_surface_budgets(self, old_csv_path):
+        """Legacy wuday_id values move to wu_day_* slots, not dropped (gh#243)."""
+        df_old = load_df_state_file(old_csv_path)
+        grid = df_old.index[0]
+        assert ("wuday_id", "(4,)") in df_old.columns
+        df_old[("wuday_id", "(4,)")] = 2.0  # dectr, automatic
+        df_old[("wuday_id", "(8,)")] = 0.5  # grass, manual
+
+        df_new = convert_df_state_format(df_old)
+
+        assert "wuday_id" not in df_new.columns.get_level_values(0)
+        assert df_new.loc[grid, ("wu_day_auto", "(3,)")] == 2.0
+        assert df_new.loc[grid, ("wu_day_manual", "(4,)")] == 0.5
+        assert df_new.loc[grid, ("wu_day_total", "(2,)")] == 0.0
+
+    def test_convert_refuses_conflicting_old_and_new_budget_layouts(
+        self, old_csv_path
+    ):
+        """A frame with both layouts must not lose a value to either (gh#243)."""
+        df_old = load_df_state_file(old_csv_path)
+        df_old[("wuday_id", "(4,)")] = 0.0
+        df_old[("wu_day_auto", "(3,)")] = 2.0
+
+        with pytest.raises(ValueError, match=r"both wuday_id\(4,\) and wu_day_auto"):
+            convert_df_state_format(df_old)
+
+        # Agreeing duplicates are accepted and keep the shared value.
+        df_old[("wuday_id", "(4,)")] = 2.0
+        df_new = convert_df_state_format(df_old)
+        assert df_new.loc[df_new.index[0], ("wu_day_auto", "(3,)")] == 2.0
+
+    def test_yaml_conversion_refuses_nonzero_legacy_wuday_id(
+        self, old_csv_path, tmp_path
+    ):
+        """A non-zero legacy irrigation budget is refused, not silently lost."""
+        df_old = load_df_state_file(old_csv_path)
+        df_old[("wuday_id", "(4,)")] = 2.0
+        path_csv = tmp_path / "df_state_wuday.csv"
+        df_old.to_csv(path_csv)
+
+        with pytest.raises(Exception, match=r"wu_day_auto\[3\] cannot initialise"):
+            convert_to_yaml(
+                input_file=str(path_csv),
+                output_file=str(tmp_path / "config.yml"),
+            )
+
     def test_full_yaml_conversion(self, old_csv_path, tmp_path):
         """Test full conversion from old CSV to YAML."""
         output_yaml = tmp_path / "config.yml"

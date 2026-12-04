@@ -10,20 +10,14 @@ module module_type_hydro
       REAL(KIND(1D0)), DIMENSION(nsurf) :: soil_store_surf = 0.0D0 ! Initial water stored in soil beneath `Bldgs` surface
       REAL(KIND(1D0)), DIMENSION(nsurf) :: state_surf = 0.0D0 ! Initial wetness condition on SUEWS land covers.
 
-      ! ==================================================
-      ! TODO: #243 split WUDay_id into individual explicit variables
-      REAL(KIND(1D0)), DIMENSION(9) :: WUDay_id = 0.0D0 ! Daily water use for EveTr, DecTr, Grass [mm]
-      ! WUDay_id:
-      ! WUDay_id(1) - Daily water use total for Irr EveTr (automatic+manual) [mm]
-      ! WUDay_id(2) - Automatic irrigation for Irr EveTr [mm]
-      ! WUDay_id(3) - Manual irrigation for Irr EveTr [mm]
-      ! WUDay_id(4) - Daily water use total for Irr DecTr (automatic+manual) [mm]
-      ! WUDay_id(5) - Automatic irrigation for Irr DecTr [mm]
-      ! WUDay_id(6) - Manual irrigation for Irr DecTr [mm]
-      ! WUDay_id(7) - Daily water use total for Irr Grass (automatic+manual) [mm]
-      ! WUDay_id(8) - Automatic irrigation for Irr Grass [mm]
-      ! WUDay_id(9) - Manual irrigation for Irr Grass [mm]
-      ! ==================================================
+      ! Modelled daily irrigation budget for each surface [mm], set at the opening
+      ! step of each delivery day by update_WaterUse (suews_phys_dailystate.f95)
+      ! and read by SUEWS_cal_WaterUse (suews_phys_waterdist.f95). Only the
+      ! vegetated slots (ConifSurf, DecidSurf, GrassSurf) are modelled; the
+      ! other slots stay zero (gh#243).
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: wu_day_total = 0.0D0 ! Daily water use, automatic + manual [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: wu_day_auto = 0.0D0 ! Daily automatic irrigation, including ponding demand [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: wu_day_manual = 0.0D0 ! Daily manual irrigation [mm]
 
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: soil_store_roof ! Soil moisture of roof [mm]
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: state_roof ! wetness status of roof [mm]

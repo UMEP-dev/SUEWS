@@ -218,6 +218,51 @@ def test_checkpoint_continuation_rejects_legacy_member_schemas(
         _run_loaded(sim_second)
 
 
+def test_checkpoint_continuation_rejects_pre_243_hydro_state(short_sample_sim):
+    """A hydro_state v1 member (nine-slot wuday_id layout) is refused (gh#243, BR-06).
+
+    The Python boundary names the layout change and the remedy; the Rust
+    decoder refuses the same payload if the Python check is bypassed.
+    """
+    sim_first = short_sample_sim()
+    forcing = sim_first.forcing.df.iloc[:24]
+    sim_first.update_forcing(forcing.iloc[:12])
+    _run_loaded(sim_first)
+
+    dict_grid_states = {
+        grid_id: json.loads(state_json)
+        for grid_id, state_json in sim_first.checkpoint.grid_states.items()
+    }
+    first_grid_id = next(iter(dict_grid_states))
+    hydro = dict_grid_states[first_grid_id]["state"]["members"]["hydro_state"]
+    assert hydro["schema_version"] == 2
+    # v1 base layout: 10*nsurf + 34 values, i.e. 104 for seven surfaces.
+    hydro["schema_version"] = 1
+    hydro["values"] = [0.0] * 104
+    checkpoint = SUEWSCheckpoint.from_grid_states(
+        dict_grid_states,
+        last_timestamp=sim_first.checkpoint.last_timestamp,
+    )
+
+    with pytest.raises(ValueError, match=r"hydro_state schema version 1.*gh#243"):
+        checkpoint.validate_for_continuation()
+    with pytest.raises(ValueError, match=r"hydro_state schema version 1"):
+        SUEWSSimulation.from_checkpoint(sim_first.config, checkpoint)
+
+    run_rust = importlib.import_module("supy._run_rust")
+    rust_bridge = run_rust._check_rust_available()
+    forcing_flat = (
+        run_rust._prepare_forcing_block(forcing.iloc[12:24]).reshape(-1).tolist()
+    )
+    with pytest.raises(RuntimeError, match="invalid state payload"):
+        rust_bridge.run_suews_with_state(
+            run_rust.config_to_engine_yaml(sim_first.config),
+            forcing_flat,
+            12,
+            json.dumps(dict_grid_states[first_grid_id]),
+        )
+
+
 def test_external_checkpoint_matches_continuous_run_across_day_boundary(
     short_sample_sim,
 ):

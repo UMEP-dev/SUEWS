@@ -9,8 +9,10 @@ use std::collections::BTreeMap;
 
 const SURFACE_NAMES: [&str; NSURF] = ["paved", "bldg", "evetr", "dectr", "grass", "bsoil", "water"];
 
-pub const HYDRO_STATE_BASE_FLAT_LEN: usize = 10 * NSURF + 34;
-pub const HYDRO_STATE_SCHEMA_VERSION: u32 = 1;
+pub const HYDRO_STATE_BASE_FLAT_LEN: usize = 13 * NSURF + 25;
+/// Schema 2 (gh#243) replaced the nine-slot `wuday_id` with the per-surface
+/// `wu_day_total`, `wu_day_auto` and `wu_day_manual` arrays.
+pub const HYDRO_STATE_SCHEMA_VERSION: u32 = 2;
 
 pub const HYDRO_STATE_SOILSTORE_ROOF_FIELD: &str = "soilstore_roof";
 pub const HYDRO_STATE_STATE_ROOF_FIELD: &str = "state_roof";
@@ -43,7 +45,9 @@ pub type HydroStateValuesPayload = ValuesPayloadWithDims;
 pub struct HydroState {
     pub soilstore_surf: [f64; NSURF],
     pub state_surf: [f64; NSURF],
-    pub wuday_id: [f64; 9],
+    pub wu_day_total: [f64; NSURF],
+    pub wu_day_auto: [f64; NSURF],
+    pub wu_day_manual: [f64; NSURF],
     pub soilstore_roof: Vec<f64>,
     pub state_roof: Vec<f64>,
     pub soilstore_wall: Vec<f64>,
@@ -90,7 +94,9 @@ impl Default for HydroState {
         Self {
             soilstore_surf: [0.0; NSURF],
             state_surf: [0.0; NSURF],
-            wuday_id: [0.0; 9],
+            wu_day_total: [0.0; NSURF],
+            wu_day_auto: [0.0; NSURF],
+            wu_day_manual: [0.0; NSURF],
             soilstore_roof: Vec::new(),
             state_roof: Vec::new(),
             soilstore_wall: Vec::new(),
@@ -162,17 +168,6 @@ fn parse_surface_field_index(name: &str, field: &str) -> Option<usize> {
     surface_index(surface_name)
 }
 
-fn parse_wuday_id_index(name: &str) -> Option<usize> {
-    let suffix = name.strip_prefix("wuday_id.")?;
-    let one_based = suffix.parse::<usize>().ok()?;
-    let zero_based = one_based.checked_sub(1)?;
-    if zero_based < 9 {
-        Some(zero_based)
-    } else {
-        None
-    }
-}
-
 impl HydroState {
     pub fn from_flat_with_lens(flat: &[f64], alloc_lens: [usize; 6]) -> Result<Self, BridgeError> {
         let expected_len = HYDRO_STATE_BASE_FLAT_LEN
@@ -195,7 +190,13 @@ impl HydroState {
         for slot in &mut state.state_surf {
             *slot = next();
         }
-        for slot in &mut state.wuday_id {
+        for slot in &mut state.wu_day_total {
+            *slot = next();
+        }
+        for slot in &mut state.wu_day_auto {
+            *slot = next();
+        }
+        for slot in &mut state.wu_day_manual {
             *slot = next();
         }
 
@@ -298,7 +299,9 @@ impl HydroState {
 
         flat.extend_from_slice(&self.soilstore_surf);
         flat.extend_from_slice(&self.state_surf);
-        flat.extend_from_slice(&self.wuday_id);
+        flat.extend_from_slice(&self.wu_day_total);
+        flat.extend_from_slice(&self.wu_day_auto);
+        flat.extend_from_slice(&self.wu_day_manual);
         flat.extend_from_slice(&self.soilstore_roof);
         flat.extend_from_slice(&self.state_roof);
         flat.extend_from_slice(&self.soilstore_wall);
@@ -482,9 +485,9 @@ pub fn hydro_state_base_field_names() -> Vec<String> {
     push_surface_field_names(&mut names, "soilstore_surf");
     push_surface_field_names(&mut names, "state_surf");
 
-    for idx in 1..=9 {
-        names.push(format!("wuday_id.{idx}"));
-    }
+    push_surface_field_names(&mut names, "wu_day_total");
+    push_surface_field_names(&mut names, "wu_day_auto");
+    push_surface_field_names(&mut names, "wu_day_manual");
 
     push_surface_field_names(&mut names, "ev0_surf");
     push_surface_field_names(&mut names, "ev_surf");
@@ -528,7 +531,7 @@ pub fn hydro_state_base_field_names() -> Vec<String> {
 
 pub fn hydro_state_field_names_with_lens(alloc_lens: [usize; 6]) -> Vec<String> {
     let base_names = hydro_state_base_field_names();
-    let prefix_len = 2 * NSURF + 9;
+    let prefix_len = 5 * NSURF;
     let mut names =
         Vec::with_capacity(HYDRO_STATE_BASE_FLAT_LEN + alloc_lens.iter().sum::<usize>());
 
@@ -670,8 +673,16 @@ pub fn hydro_state_from_map(values: &BTreeMap<String, f64>) -> Result<HydroState
             state.state_surf[index] = *value;
             continue;
         }
-        if let Some(index) = parse_wuday_id_index(name) {
-            state.wuday_id[index] = *value;
+        if let Some(index) = parse_surface_field_index(name, "wu_day_total") {
+            state.wu_day_total[index] = *value;
+            continue;
+        }
+        if let Some(index) = parse_surface_field_index(name, "wu_day_auto") {
+            state.wu_day_auto[index] = *value;
+            continue;
+        }
+        if let Some(index) = parse_surface_field_index(name, "wu_day_manual") {
+            state.wu_day_manual[index] = *value;
             continue;
         }
         if let Some(index) = parse_alloc_field_index(name, HYDRO_STATE_SOILSTORE_ROOF_FIELD) {
@@ -872,13 +883,16 @@ mod tests {
         let state = hydro_state_default_from_fortran().expect("default state should be available");
         let mut mapped = hydro_state_to_map(&state);
         mapped.insert("soilstore_surf.paved".to_string(), 1.2);
-        mapped.insert("wuday_id.2".to_string(), 2.4);
+        mapped.insert("wu_day_auto.evetr".to_string(), 2.4);
+        mapped.insert("wu_day_manual.grass".to_string(), 1.3);
         mapped.insert("soilstore_roof_2".to_string(), 3.6);
         mapped.insert("ev_wall_1".to_string(), 4.8);
 
         let updated = hydro_state_from_map(&mapped).expect("map to state should succeed");
         assert!((updated.soilstore_surf[0] - 1.2).abs() < 1.0e-12);
-        assert!((updated.wuday_id[1] - 2.4).abs() < 1.0e-12);
+        assert!((updated.wu_day_auto[2] - 2.4).abs() < 1.0e-12);
+        assert!((updated.wu_day_manual[4] - 1.3).abs() < 1.0e-12);
+        assert!(updated.wu_day_total.iter().all(|value| *value == 0.0));
         assert_eq!(updated.soilstore_roof.len(), 2);
         assert!((updated.soilstore_roof[1] - 3.6).abs() < 1.0e-12);
         assert_eq!(updated.ev_wall.len(), 1);
@@ -909,6 +923,51 @@ mod tests {
         };
         let err = hydro_state_from_values_payload(&bad_payload)
             .expect_err("payload with schema mismatch should fail");
+        assert_eq!(err, BridgeError::BadState);
+    }
+
+    #[test]
+    fn wu_day_arrays_follow_state_surf_in_flat_order() {
+        let mut state =
+            hydro_state_default_from_fortran().expect("default state should be available");
+        for idx in 0..NSURF {
+            state.wu_day_total[idx] = 100.0 + idx as f64;
+            state.wu_day_auto[idx] = 200.0 + idx as f64;
+            state.wu_day_manual[idx] = 300.0 + idx as f64;
+        }
+
+        let flat = state.to_flat();
+        let names = hydro_state_field_names_with_lens(alloc_lens_from_state(&state));
+        for (block, (prefix, base)) in [
+            ("wu_day_total", 100.0),
+            ("wu_day_auto", 200.0),
+            ("wu_day_manual", 300.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for (idx, surface) in SURFACE_NAMES.iter().enumerate() {
+                let pos = (2 + block) * NSURF + idx;
+                assert_eq!(names[pos], format!("{prefix}.{surface}"));
+                assert_eq!(flat[pos], base + idx as f64);
+            }
+        }
+        assert_eq!(names[5 * NSURF], "ev0_surf.paved");
+    }
+
+    #[test]
+    fn values_payload_rejects_schema_1_wuday_layout() {
+        let state = hydro_state_default_from_fortran().expect("default state should be available");
+        let mut payload = hydro_state_to_values_payload(&state);
+        payload.schema_version = 1;
+        let err = hydro_state_from_values_payload(&payload)
+            .expect_err("schema 1 (nine-slot wuday_id) payload should be rejected");
+        assert_eq!(err, BridgeError::BadState);
+
+        let mut legacy_map = hydro_state_to_map(&state);
+        legacy_map.insert("wuday_id.2".to_string(), 1.0);
+        let err = hydro_state_from_map(&legacy_map)
+            .expect_err("legacy wuday_id.N names should be rejected");
         assert_eq!(err, BridgeError::BadState);
     }
 

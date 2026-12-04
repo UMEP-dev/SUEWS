@@ -2704,7 +2704,7 @@ fn apply_irrigation_overrides(
     //   internal components whenever `wu` can be non-zero: either active
     //   modelled irrigation (`WaterUseMethod == 0` with any `daywat == 1.0`) or
     //   observed water use (`WaterUseMethod == 1`, where forcing supplies `wu`).
-    //   When `WaterUseMethod == 0` and every `daywat != 1.0`, `WUDay_id == 0`
+    //   When `WaterUseMethod == 0` and every `daywat != 1.0`, the `wu_day_*` budgets are 0
     //   and `wu == 0` unconditionally, so `internalwateruse_h` is inactive.
     let modelled_water_use = config.water_use_method == 0;
     let observed_water_use = config.water_use_method == 1;

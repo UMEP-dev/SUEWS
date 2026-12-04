@@ -546,6 +546,11 @@ def test_legacy_dataframe_accepts_cold_start_placeholders_and_rejects_continuati
 ):
     frame = short_sample.df_state()
     grid = frame.index[0]
+    # gh#243: one zero placeholder per surface in each daily irrigation budget;
+    # the nine-slot wuday_id layout is no longer written.
+    for name in ("wu_day_total", "wu_day_auto", "wu_day_manual"):
+        assert [frame.loc[grid, (name, f"({i},)")] for i in range(7)] == [0.0] * 7
+    assert "wuday_id" not in frame.columns.get_level_values(0)
     # Simulate _load.py legacy DFState cold-start placeholders.
     frame.loc[grid, ("tair_av", "0")] = 273.15
     frame.loc[grid, ("tstep_prev", "0")] = frame.loc[grid, ("tstep", "0")]
@@ -561,6 +566,9 @@ def test_legacy_dataframe_accepts_cold_start_placeholders_and_rejects_continuati
         (("tair_av", "0"), 18.5),
         (("tstep_prev", "0"), 900.0),
         (("wuday_id", "(4,)"), 2.0),
+        (("wu_day_auto", "(2,)"), 2.0),
+        (("wu_day_manual", "(4,)"), 1.1),
+        (("wu_day_total", "(0,)"), 0.5),
         (("dt_since_start", "0"), float("nan")),
     ]:
         bad_frame = frame.copy()
@@ -568,12 +576,19 @@ def test_legacy_dataframe_accepts_cold_start_placeholders_and_rejects_continuati
         with pytest.raises(ValueError, match="complete checkpoint"):
             InitialStates.from_df_state(bad_frame, grid)
 
+    # The per-surface adapter refuses its own legacy slots too (gh#243).
+    bad_frame = frame.copy()
+    bad_frame.loc[grid, ("wuday_id", "(1,)")] = 2.0
+    with pytest.raises(ValueError, match=r"wuday_id\[1\].*complete checkpoint"):
+        InitialStateEvetr.from_df_state(bad_frame, grid, 2)
+
     # Boolean columns (numpy.bool_) and string/object cells must not pass as zeros.
     for col, bad_series in [
         (("dt_since_start", "0"), pd.Series([False], index=frame.index, dtype=bool)),
         (("tair_av", "0"), pd.Series(["0"], index=frame.index, dtype=object)),
         (("tstep_prev", "0"), pd.Series([10**400], index=frame.index, dtype=object)),
         (("wuday_id", "(0,)"), pd.Series([False], index=frame.index, dtype=bool)),
+        (("wu_day_total", "(3,)"), pd.Series([False], index=frame.index, dtype=bool)),
     ]:
         bad_frame = frame.copy()
         bad_frame[col] = bad_series

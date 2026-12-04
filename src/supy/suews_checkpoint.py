@@ -21,6 +21,9 @@ LEGACY_PRE_CLOCK_CHECKPOINT_SCHEMA_VERSION = 3
 LEGACY_DAILYSTATE_CHECKPOINT_SCHEMA_VERSION = 2
 LEGACY_CHECKPOINT_SCHEMA_VERSION = 1
 CURRENT_STEBBS_STATE_SCHEMA_VERSION = 3
+# hydro_state schema 2 (gh#243) stores the daily irrigation budgets as three
+# per-surface arrays instead of the nine-slot ``wuday_id``.
+CURRENT_HYDRO_STATE_SCHEMA_VERSION = 2
 
 
 def _utc_now_iso() -> str:
@@ -315,6 +318,18 @@ class SUEWSCheckpoint:
             members = state_payload.get("members")
             if not isinstance(members, dict):
                 continue
+            hydro_payload = members.get("hydro_state")
+            if isinstance(hydro_payload, dict):
+                found_hydro = hydro_payload.get("schema_version")
+                if found_hydro != CURRENT_HYDRO_STATE_SCHEMA_VERSION:
+                    raise ValueError(
+                        f"Checkpoint grid {grid_id} uses hydro_state schema version "
+                        f"{found_hydro!r}, expected "
+                        f"{CURRENT_HYDRO_STATE_SCHEMA_VERSION}. Older checkpoints "
+                        "store the daily irrigation budget in the nine-slot "
+                        "wuday_id layout replaced in gh#243; rerun the preceding "
+                        "segment to generate a compatible checkpoint."
+                    )
             stebbs_payload = members.get("stebbs_state")
             if not isinstance(stebbs_payload, dict):
                 continue

@@ -668,6 +668,8 @@ Upper-layer ``veg_frac`` values may instead represent crown projected fraction.
 For this reason, ``veg_frac[0]`` is not required to equal ``evetr.sfr`` + ``dectr.sfr``.
 Users should review differences when land-cover and vertical morphology data come from different sources.
 The per-layer geometry bound should still be respected: ``building_frac[i]`` + ``veg_frac[i]`` <= 1.
+Vegetation also cannot extend above the tallest tree: set ``veg_frac`` and ``veg_scale`` to zero in every layer whose base is at or above the larger of ``height_deciduous_tree`` and ``height_evergreen_tree`` (under ``land_cover.dectr`` and ``land_cover.evetr``).
+Validation rejects a non-zero value in any such layer above the lowest one, and a configuration whose tallest tree is higher than the top of the vertical layers.
 
 .. rubric:: Leaf area index (LAI)
 

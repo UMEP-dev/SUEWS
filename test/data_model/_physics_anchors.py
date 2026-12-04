@@ -169,10 +169,7 @@ def _build_spartacus_ehc_stebbs() -> dict[str, Any]:
     physics["stebbs"]["enabled"] = True
     physics["stebbs"]["parameter_source"] = "default"
 
-    # Match top-layer vegetation geometry to tree heights (13.1 m < 15.0 m layer base).
     vl = data["sites"][0]["properties"]["vertical_layers"]
-    vl["veg_frac"]["value"][2] = 0.0
-    vl["veg_scale"]["value"][2] = 0.0
     vl["veg_ext"] = {"value": [0.5, 0.5, 0.0]}
     return data
 

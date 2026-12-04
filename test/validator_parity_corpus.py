@@ -223,6 +223,7 @@ CLI_PROFILES: dict[str, list[str]] = {
     "cli_dev": ["--mode", "dev"],
     "cli_forcing_off": ["--forcing", "off"],
     "cli_collect": ["--continue-on-error"],
+    "cli_stop": ["--stop-on-error"],
 }
 
 
@@ -252,6 +253,7 @@ CLI_PROFILE_CASES: dict[str, tuple[str, ...]] = {
     "cli_dev": ("sample", "unknown_model_key"),
     "cli_forcing_off": ("sample",),
     "cli_collect": ("typo_and_sfr", "bad_enum_and_sfr"),
+    "cli_stop": ("typo_and_sfr", "bad_enum_and_sfr"),
 }
 
 

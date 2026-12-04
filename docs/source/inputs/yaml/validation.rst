@@ -78,8 +78,9 @@ Basic Usage
     # Read-only validation including the forcing-file checks
     suews validate --dry-run --forcing on config.yml
 
-    # Continue running downstream read-only stages after an upstream failure
-    suews validate --continue-on-error config.yml
+    # Stop at the first check that reports a blocking error
+    # (by default every check runs, so one report lists every issue)
+    suews validate --stop-on-error config.yml
 
 A dry run takes exactly one file and skips forcing checks unless
 ``--forcing on`` is passed, so its verdict is at most ``config_runnable``

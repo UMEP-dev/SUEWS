@@ -485,7 +485,7 @@ def _single_surface_mappings(surf_idx: int, surf_name: str) -> list[dict[str, An
             "#2077",
         ),
         _scalar_entry(
-            ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2076"
+            ("soildensity", f"({surf_idx},)"), f"{base}.soil_density", "#2575"
         ),
         _scalar_entry(("snowpacklimit", f"({surf_idx},)"), f"{base}.snowpack_limit"),
         _scalar_entry((f"irrfrac{surf_name}", "0"), f"{base}.irrigation_fraction"),
@@ -629,7 +629,7 @@ def _vegetation_and_morphology_mappings() -> list[dict[str, Any]]:
             ("basete", "base_temperature_senescence", "#2001"),
             ("sddfull", "sdd_full", "#2001"),
             ("laimin", "lai_min", "#2309"),
-            ("laimax", "lai_max", "#2076"),
+            ("laimax", "lai_max", "#2575"),
             ("laitype", "lai_type", "#2309"),
         ):
             entries.append(

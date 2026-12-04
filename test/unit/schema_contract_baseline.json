@@ -4,40 +4,8 @@
   "validator_warning_swallows": {},
   "doc_required_when_pending_from_yaml": {},
   "groups": {
-    "derived_run_bounds": {
-      "owner_issue": "#2076",
-      "reason": "Derived from forcing data start/end bounds when omitted."
-    },
-    "derived_output_defaults": {
-      "owner_issue": "#2076",
-      "reason": "Resolved at save time (working directory '.' for output.dir; ['SUEWS', 'DailyState'] for TXT output.groups)."
-    },
-    "derived_schema_version": {
-      "owner_issue": "#2076",
-      "reason": "Populated with CURRENT_SCHEMA_VERSION by SUEWSConfig.validate_schema_compatibility when omitted."
-    },
-    "optional_stream_chunk": {
-      "reason": "None disables chunked streaming and keeps output in memory; 1..366 enables streaming."
-    },
-    "optional_reference_metadata": {
-      "reason": "Optional bibliographic metadata on Reference."
-    },
-    "optional_soil_obs_bulk_density": {
-      "reason": "Optional dry fine-earth bulk density used only when converting gravimetric soil observations."
-    },
-    "optional_store_max_fallback": {
-      "reason": "StorageDrainParams.store_max is unread by Fortran (StoreDrainPrm row 5) and never required by the engine bridge; it serves only as the optional fallback when store_cap is omitted (native-run proof in known_mutation_gaps.json; witness: test_schema_contract_nullable_witnesses.py)."
-    },
-    "debt_soil_non_water": {
-      "owner_issue": "#2076",
-      "reason": "Remaining non-water surface soil parameter without default or DOC_REQUIRED_WHEN entry (soil_density plus intermediate NonVegetatedSurfaceProperties/VegetatedSurfaceProperties mixins after PR #2080 graduated the 28 active soil fields)."
-    },
-    "debt_soil_water": {
-      "owner_issue": "#2076",
-      "reason": "Inherited SurfaceProperties soil parameter unused by water surface; needs exclusion or dedicated contract."
-    },
     "debt_building_layer_soil": {
-      "owner_issue": "#2076",
+      "owner_issue": "#2575",
       "reason": "BuildingLayer soil_store_capacity has no default and no validator rule."
     },
     "debt_anthro_co2": {
@@ -112,53 +80,18 @@
   },
   "status_no_default": {
     "summary_counts": {
-      "derived_runtime": 5,
-      "legitimately_optional_nullable": 6,
-      "unclassified_debt": 26,
-      "total": 37
+      "derived_runtime": 0,
+      "legitimately_optional_nullable": 0,
+      "unclassified_debt": 4,
+      "total": 4
     },
-    "derived_runtime": {
-      "ModelControl.end_time": "derived_run_bounds",
-      "ModelControl.start_time": "derived_run_bounds",
-      "OutputControl.dir": "derived_output_defaults",
-      "OutputControl.groups": "derived_output_defaults",
-      "SUEWSConfig.schema_version": "derived_schema_version"
-    },
-    "legitimately_optional_nullable": {
-      "OutputControl.stream_chunk": "optional_stream_chunk",
-      "Reference.DOI": "optional_reference_metadata",
-      "Reference.ID": "optional_reference_metadata",
-      "Reference.desc": "optional_reference_metadata",
-      "SoilObservationConfig.bulk_density": "optional_soil_obs_bulk_density",
-      "StorageDrainParams.store_max": "optional_store_max_fallback"
-    },
+    "derived_runtime": {},
+    "legitimately_optional_nullable": {},
     "unclassified_debt": {
-      "BldgsProperties.soil_density": "debt_soil_non_water",
-      "BsoilProperties.soil_density": "debt_soil_non_water",
       "BuildingLayer.soil_store_capacity": "debt_building_layer_soil",
       "CO2Params.type_traffic_rate": "debt_anthro_co2",
-      "DectrProperties.soil_density": "debt_soil_non_water",
-      "EvetrProperties.soil_density": "debt_soil_non_water",
-      "GrassProperties.soil_density": "debt_soil_non_water",
-      "NonVegetatedSurfaceProperties.saturated_hydraulic_conductivity": "debt_soil_non_water",
-      "NonVegetatedSurfaceProperties.soil_density": "debt_soil_non_water",
-      "NonVegetatedSurfaceProperties.soil_depth": "debt_soil_non_water",
-      "NonVegetatedSurfaceProperties.soil_field_capacity": "debt_soil_non_water",
-      "NonVegetatedSurfaceProperties.soil_store_capacity": "debt_soil_non_water",
-      "PavedProperties.soil_density": "debt_soil_non_water",
       "RoofLayer.soil_store_capacity": "debt_building_layer_soil",
-      "SurfaceProperties.soil_density": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.saturated_hydraulic_conductivity": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.soil_density": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.soil_depth": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.soil_field_capacity": "debt_soil_non_water",
-      "VegetatedSurfaceProperties.soil_store_capacity": "debt_soil_non_water",
-      "WallLayer.soil_store_capacity": "debt_building_layer_soil",
-      "WaterProperties.saturated_hydraulic_conductivity": "debt_soil_water",
-      "WaterProperties.soil_density": "debt_soil_water",
-      "WaterProperties.soil_depth": "debt_soil_water",
-      "WaterProperties.soil_field_capacity": "debt_soil_water",
-      "WaterProperties.soil_store_capacity": "debt_soil_water"
+      "WallLayer.soil_store_capacity": "debt_building_layer_soil"
     }
   },
   "optional_ref_with_default": {

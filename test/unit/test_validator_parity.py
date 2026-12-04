@@ -4,7 +4,7 @@ Each corpus case in ``validator_parity_corpus`` is validated through
 ``validate_config`` and ``suews validate`` profiles and compared with the
 committed snapshot. A difference is either a
 regression or an intended change; intended changes regenerate the snapshot
-with ``python test/data_model/validator_parity_corpus.py --write`` and list
+with ``python test/unit/validator_parity_corpus.py --write`` and list
 each difference in the pull request.
 """
 

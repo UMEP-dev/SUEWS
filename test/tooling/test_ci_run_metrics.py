@@ -732,7 +732,7 @@ def test_api_lane_requires_nonempty_mcp_protocol_collection() -> None:
     ):
         assert required in wheel_lane_workflow
 
-    protocol_test = (root / "test/mcp/test_protocol_handshake.py").read_text(
+    protocol_test = (root / "test/e2e/test_protocol_handshake.py").read_text(
         encoding="utf-8"
     )
     # The protocol test must declare smoke plus a non-physics primary axis

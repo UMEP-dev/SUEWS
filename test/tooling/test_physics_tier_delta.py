@@ -153,7 +153,7 @@ def test_missing_rule_block_is_an_error() -> None:
 def test_real_rule_records_physics_full_only_nodes() -> None:
     """The committed rule parses and records the physics-full-only nodes."""
     rule_text = (REPO_ROOT / checker.RULE_PATH).read_text(encoding="utf-8")
-    ehc_ref = "test/core/test_ehc_reference.py"
+    ehc_ref = "test/physics/test_ehc_reference.py"
     matrix = "test/physics/test_continuation_matrix.py"
     ehc_facets = (
         f"{ehc_ref}::test_default_ehc_matches_committed_reference[ehc_facets]"

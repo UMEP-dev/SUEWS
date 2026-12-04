@@ -132,7 +132,9 @@ class TestDatabasePrepareAPI(TestCase):
         from supy.data_model.configuration.publisher import generate_json_schema
 
         schema = generate_json_schema()
-        sparse_config = Path(__file__).parent.parent / "fixtures" / "sparse_site.yml"
+        sparse_config = (
+            Path(__file__).resolve().parents[2] / "fixtures" / "sparse_site.yml"
+        )
 
         is_valid, errors = validate_single_file(sparse_config, schema)
 
@@ -146,7 +148,9 @@ class TestDatabasePrepareAPI(TestCase):
         from supy.cmd.validate_config import validate_single_file
         from supy.data_model.configuration.publisher import generate_json_schema
 
-        sparse_config = Path(__file__).parent.parent / "fixtures" / "sparse_site.yml"
+        sparse_config = (
+            Path(__file__).resolve().parents[2] / "fixtures" / "sparse_site.yml"
+        )
         schema = generate_json_schema(version="2026.5.dev5")
 
         with tempfile.NamedTemporaryFile(encoding="utf-8", mode="w", suffix=".yml", delete=False) as f:

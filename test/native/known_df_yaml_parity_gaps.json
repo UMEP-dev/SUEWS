@@ -9,7 +9,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "baset": {
@@ -19,7 +19,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "basete": {
@@ -29,7 +29,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "beta_bioco2": {
@@ -39,7 +39,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "bldgh": {
@@ -157,7 +157,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "k_roof": {
@@ -194,7 +194,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "laipower": {
@@ -204,7 +204,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "preciplimit": {
@@ -223,7 +223,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "resp_b": {
@@ -233,7 +233,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "sathydraulicconduct": {
@@ -243,8 +243,8 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/data_model/test_soil_params_required.py",
-        "test/data_model/test_zero_soil_depth_rejected.py"
+        "test/native/test_soil_params_required.py",
+        "test/native/test_zero_soil_depth_rejected.py"
       ]
     },
     "sddfull": {
@@ -254,7 +254,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     },
     "snowdensmax": {
@@ -280,7 +280,7 @@
       "native_member": "none (unread legacy table column; suews_ctrl_const.f95:1619 only)",
       "observed_by": [
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
-        "test/data_model/test_entrypoint_parity.py"
+        "test/native/test_entrypoint_parity.py"
       ]
     },
     "soildepth": {
@@ -290,8 +290,8 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/data_model/test_soil_params_required.py",
-        "test/data_model/test_zero_soil_depth_rejected.py"
+        "test/native/test_soil_params_required.py",
+        "test/native/test_zero_soil_depth_rejected.py"
       ]
     },
     "soilstorecap": {
@@ -301,8 +301,8 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/data_model/test_soil_params_required.py",
-        "test/data_model/test_zero_soil_depth_rejected.py"
+        "test/native/test_soil_params_required.py",
+        "test/native/test_zero_soil_depth_rejected.py"
       ]
     },
     "soilstorecap_roof": {
@@ -330,7 +330,7 @@
         "src/suews_bridge/tests/layer3_sparse_receiver_parity.rs",
         "src/suews_bridge/tests/yaml_jacobian.rs",
         "src/suews_bridge/tests/capi_field_observer.rs",
-        "test/io_tests/test_engine_bioco2_ohm_lai_guards.py"
+        "test/e2e/test_engine_bioco2_ohm_lai_guards.py"
       ]
     }
   },

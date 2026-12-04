@@ -12,7 +12,7 @@ case and per entry point, the verdict and every issue as a stable tuple.
 
 Regenerate the committed snapshot after an intended change with::
 
-    python test/data_model/validator_parity_corpus.py --write
+    python test/unit/validator_parity_corpus.py --write
 
 and state every difference in the pull request.
 """

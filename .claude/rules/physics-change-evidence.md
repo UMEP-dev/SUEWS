@@ -375,11 +375,13 @@ collect with.
 
 <!-- physics-full-only nodes: begin -->
 ```text
-test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
+test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
 test/physics/test_continuation_matrix.py::test_continuation_matrix[*]
 test/physics/test_continuation_matrix.py::test_checkpoint_perturbation_is_detected
 ```
 <!-- physics-full-only nodes: end -->
+
+Recorded `physics-full` delta node paths verified in the repository tree. [fact: git grep -n "def test_default_ehc_matches_committed_reference" test/physics/test_ehc_reference.py && git grep -n "def test_continuation_matrix\|def test_checkpoint_perturbation_is_detected" test/physics/test_continuation_matrix.py]
 
 ## Related
 

@@ -76,7 +76,7 @@
       "reason": "Conductance.ref carries a placeholder non-None default Reference(ref='Test ref', DOI='test doi', ID='test id') instead of None like every other model's ref field; removing it requires a src/ change and fixture refresh."
     },
     "nullable_irrigation_fraction_gated": {
-      "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/data_model/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
+      "reason": "Defaulted irrigation fraction read on every land cover when water use is modelled (water_use=0), matching the engine bridge's irrfrac gate; SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there, and null is accepted under observed water use, which does not read it (gh#2309; witness: test/unit/test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."
     },
     "nullable_snowpack_limit_gated": {
       "reason": "Defaulted snowpack limit read on each non-water surface with sfr > 0 when snow is enabled, matching the engine bridge (snowpack_limit_required); SUEWSConfig._iter_active_snow_irrigation_issues rejects an explicit null there and null is accepted with snow off (gh#1982, gh#2309; witness: test_snow_irrigation_param_gating.py and test_schema_contract_nullable_witnesses.py)."

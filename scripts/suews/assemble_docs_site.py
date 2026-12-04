@@ -20,6 +20,9 @@ import yaml
 
 ARCHIVE_NAME_RE = re.compile(r"^suews-docs-(?P<tag>[A-Za-z0-9._-]+)\.tar\.gz$")
 CALVER_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d+)\.(?P<day>\d+)$")
+SITE_HOME_URL = "https://suews.io/"
+_NAVBAR_LOGO_RE = re.compile(r'<a class="navbar-brand logo" href="[^"]*">')
+_RTD_HOME_RE = re.compile(r'<a href="[^"]*" class="icon icon-home">')
 
 
 def sort_version_tags(tags: list[str]) -> list[str]:
@@ -320,6 +323,47 @@ def inject_fallback_switcher(
     return updated
 
 
+def rewrite_logo_links(
+    path_version_dir: Path,
+    *,
+    home_url: str = SITE_HOME_URL,
+) -> int:
+    """Point the top-left documentation logo link back to the main site home.
+
+    Updates both modern ``sphinx-book-theme`` / ``pydata-sphinx-theme``
+    (``<a class="navbar-brand logo" href="...">``) and legacy RTD-themed
+    (``<a href="..." class="icon icon-home">``) HTML files across frozen
+    archived releases while skipping static redirect stubs.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of one rendered documentation version.
+    home_url : str, optional
+        Destination URL for the top-left brand link, by default
+        ``"https://suews.io/"``.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    home_esc = html.escape(home_url, quote=True)
+    navbar_repl = f'<a class="navbar-brand logo" href="{home_esc}">'
+    rtd_repl = f'<a href="{home_esc}" class="icon icon-home">'
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if 'http-equiv="refresh"' in text:
+            continue
+        new_text = _NAVBAR_LOGO_RE.sub(navbar_repl, text)
+        new_text = _RTD_HOME_RE.sub(rtd_repl, new_text)
+        if new_text != text:
+            html_path.write_text(new_text, encoding="utf-8")
+            updated += 1
+    return updated
+
+
 def write_redirect_stubs(path_version_dir: Path, path_redirects: Path) -> int:
     """Write static HTML redirect stubs inside one version directory.
 
@@ -441,6 +485,13 @@ def assemble_docs_site(
         is_stable=True,
     )
 
+    logo_links_rewritten = 0
+    for version_dir in [path_out / "latest", path_out / "stable"] + [
+        path_out / tag for tag in sorted_tags
+    ]:
+        if version_dir.is_dir():
+            logo_links_rewritten += rewrite_logo_links(version_dir)
+
     redirects_written = 0
     if path_redirects and path_redirects.is_file():
         redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
@@ -465,6 +516,7 @@ def assemble_docs_site(
         "versions": sorted_tags,
         "redirects_written": redirects_written,
         "fallback_switcher_pages": fallback_injected,
+        "logo_links_rewritten": logo_links_rewritten,
     }
 
 

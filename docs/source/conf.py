@@ -507,6 +507,7 @@ html_favicon = "_static/suews-logo.svg"
 html_theme_options["logo"] = {
     "image_light": "_static/suews-logo-stacked-light.svg",  # Dark text for light theme
     "image_dark": "_static/suews-logo-stacked-dark.svg",  # White text for dark theme
+    "link": "https://suews.io/",
 }
 # html_theme_options = {
 # "logo_only": True,

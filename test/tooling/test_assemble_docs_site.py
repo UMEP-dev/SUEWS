@@ -195,3 +195,44 @@ def test_extract_archive_safely_strips_query_suffixes(tmp_path: Path) -> None:
     ads.extract_archive_safely(tar_path, out_dir)
     assert (out_dir / "_static" / "styles" / "theme.css").read_text(encoding="utf-8") == "body{}"
     assert (out_dir / "_static" / "pygments.css").read_text(encoding="utf-8") == ".k{}"
+
+
+def test_rewrite_logo_links_points_modern_and_legacy_logos_to_home(tmp_path: Path) -> None:
+    """Top-left logo anchors in modern and legacy archives link to suews.io."""
+    root_page = tmp_path / "index.html"
+    root_page.write_text(
+        '<a class="navbar-brand logo" href="#"><img src="logo.svg"/></a>'
+        '<a href="install.html">Install</a>',
+        encoding="utf-8",
+    )
+    sub_page = tmp_path / "inputs" / "forcing.html"
+    sub_page.parent.mkdir()
+    sub_page.write_text(
+        '<a class="navbar-brand logo" href="../index.html"><img src="../logo.svg"/></a>',
+        encoding="utf-8",
+    )
+    legacy_page = tmp_path / "legacy.html"
+    legacy_page.write_text(
+        '<a href="#" class="icon icon-home"> SUEWS</a>',
+        encoding="utf-8",
+    )
+    redirect_page = tmp_path / "old.html"
+    redirect_page.write_text(
+        '<meta http-equiv="refresh" content="0; url=new.html">'
+        '<a class="navbar-brand logo" href="#">skip</a>',
+        encoding="utf-8",
+    )
+
+    updated = ads.rewrite_logo_links(tmp_path)
+    assert updated == 3
+    assert '<a class="navbar-brand logo" href="https://suews.io/">' in root_page.read_text(
+        encoding="utf-8"
+    )
+    assert '<a href="install.html">Install</a>' in root_page.read_text(encoding="utf-8")
+    assert '<a class="navbar-brand logo" href="https://suews.io/">' in sub_page.read_text(
+        encoding="utf-8"
+    )
+    assert '<a href="https://suews.io/" class="icon icon-home">' in legacy_page.read_text(
+        encoding="utf-8"
+    )
+    assert 'href="#"' in redirect_page.read_text(encoding="utf-8")

@@ -174,32 +174,6 @@ runs:
         restore-keys: |
           msys2-pkg-${{ runner.os }}-
 
-    - name: Resolve exact sample-output reference test layout
-      if: inputs.test_tier == 'physics-core' && inputs.skip_tests != 'true'
-      id: exact-reference-node
-      shell: bash
-      run: |
-        set -euo pipefail
-        legacy_path="test/core/test_sample_output_exact.py"
-        wave3_path="test/physics/test_sample_output_exact.py"
-        has_legacy=0
-        has_wave3=0
-        [[ -f "$legacy_path" ]] && has_legacy=1
-        [[ -f "$wave3_path" ]] && has_wave3=1
-        if [[ "$has_legacy" -eq 1 && "$has_wave3" -eq 1 ]]; then
-          echo "::error::Ambiguous exact sample-output reference test: both ${legacy_path} and ${wave3_path} exist" >&2
-          exit 1
-        elif [[ "$has_wave3" -eq 1 ]]; then
-          echo "layout=wave3" >> "$GITHUB_OUTPUT"
-          echo "Exact sample-output reference test layout: wave3 (${wave3_path})"
-        elif [[ "$has_legacy" -eq 1 ]]; then
-          echo "layout=legacy" >> "$GITHUB_OUTPUT"
-          echo "Exact sample-output reference test layout: legacy (${legacy_path})"
-        else
-          echo "::error::Exact sample-output reference test not found at ${legacy_path} or ${wave3_path}" >&2
-          exit 1
-        fi
-
     - name: Build wheels
       uses: pypa/cibuildwheel@9c00cb4f6b517705a3794b22395aedc36257242c # v3.2
       env:
@@ -368,8 +342,7 @@ runs:
           ${{ inputs.test_tier == 'smoke' && '-m "physics and smoke and not (medium or slow)"' ||
               inputs.test_tier == 'core' && '-m "physics and (smoke or core) and not slow"' ||
               inputs.test_tier == 'cfg' && '-m "physics and (smoke or cfg) and not slow"' ||
-              inputs.test_tier == 'physics-core' && steps.exact-reference-node.outputs.layout == 'wave3' && '-m "physics and smoke and not (medium or slow)" --suews-include-node test/physics/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly' ||
-              inputs.test_tier == 'physics-core' && '-m "physics and smoke and not (medium or slow)" --suews-include-node test/core/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly' ||
+              inputs.test_tier == 'physics-core' && '-m "physics and smoke and not (medium or slow)" --suews-include-node test/physics/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly' ||
               inputs.test_tier == 'standard' && '-m "physics and (core or not slow)"' ||
               inputs.test_tier == 'physics-full' && '-m physics' ||
               inputs.test_tier == 'all' && '-m physics' ||
@@ -417,7 +390,7 @@ runs:
         if-no-files-found: error
         retention-days: 14
 
-    # The exact sample-output check (test/core/test_sample_output_exact.py)
+    # The exact sample-output check (test/physics/test_sample_output_exact.py)
     # writes the regenerated reference here when the run no longer reproduces
     # the committed shards, so an intended physics change is refreshed from the
     # CI build itself. Nothing is written when the reference reproduces.

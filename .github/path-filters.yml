@@ -212,8 +212,6 @@ docs:
   - 'CHANGELOG.md'
   # Data models that generate RST
   - 'src/supy/data_model/**'
-  # RTD configuration
-  - '.readthedocs.yml'
   # Version detection used by docs
   - 'get_ver_git.py'
   # Dependencies that affect doc builds (broad: any pyproject.toml change

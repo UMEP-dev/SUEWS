@@ -63,9 +63,8 @@ Get started immediately with the :ref:`Getting Started <getting_started>` guide,
 
 **For existing users:**
 
-- **Migration guide**: :ref:`Transition from table-based inputs <transition_guide>` to modern YAML configuration
-- **Version changes**: See :ref:`new_latest` for updates in this version
-- **Legacy support**: The :doc:`SUEWS Format Converter <inputs/converter>` helps convert existing input files
+- **Migration guide**: :ref:`Transition from table-based inputs <transition_guide>` and :ref:`suews convert <input_converter>` for legacy files and schema upgrades
+- **Release history**: See `SUEWS Releases <https://suews.io/releases/>`_ for updates in each version
 
 **Scientific Background:**
 
@@ -136,24 +135,10 @@ How to support SUEWS?
    inputs/index
    outputs/index
    api
-   integration/index
+   integration
    troubleshooting
-   benchmark/benchmark_report
-   benchmark/drift
-   notation
-   version-history/version-history
-
-
-.. toctree::
-   :caption: For developers/contributors
-   :maxdepth: 2
-   :numbered:
-   :hidden:
-
-   contributing/contributing
-   contributing/schema/index
-   acknowledgement
-   GitHub repository <https://github.com/UMEP-dev/SUEWS>
+   Benchmark <https://suews.io/benchmark/>
+   Release history <https://suews.io/releases/>
 
 
 .. toctree::
@@ -163,16 +148,19 @@ How to support SUEWS?
    :hidden:
 
    parameterisations-and-sub-models
+   notation
    related_publications
+   community_publications
    references
 
 
-
 .. toctree::
-   :caption: Community
+   :caption: Community and contributions
    :maxdepth: 2
    :numbered:
    :hidden:
 
-   community_publications
+   contributing
    Community <https://community.suews.io>
+   GitHub repository <https://github.com/UMEP-dev/SUEWS>
+   Developer reference <https://github.com/UMEP-dev/SUEWS/tree/master/dev-ref>

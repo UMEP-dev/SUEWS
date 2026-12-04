@@ -16,15 +16,17 @@ This guide explains how to use the ``suews convert`` command (formerly ``suews-c
 1.  **Table Version Update (if needed)**: If you are using input files from an older version of SUEWS, the tool first converts them to the latest available table-based format.
 2.  **Conversion to YAML**: The tool then reads the complete set of (updated) table-based inputs and converts them into a single, comprehensive YAML file.
 
-The same command also accepts a df_state snapshot (``*.csv``, ``*.pkl`` or ``*.pickle``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :doc:`/api/converter`).
+The same command also accepts a df_state snapshot (``*.csv``, ``*.pkl`` or ``*.pickle``) or an older YAML configuration (``*.yml``/``*.yaml``) and upgrades it to the current schema. Table-to-table conversion between legacy releases is not available from the command line; use :func:`supy.util.converter.convert_table` from Python (see :ref:`api_converter`).
 
 Prerequisites
 -------------
 
 Ensure that ``supy`` is installed in your Python environment (see :ref:`installation`). The transition tool is part of the ``supy`` package.
 
-Using the Transition Tool
--------------------------
+.. _input_converter:
+
+Using the Transition Tool (``suews convert``)
+---------------------------------------------
 
 The ``suews convert`` command is installed with the ``supy`` package and can be run directly from the command line.
 
@@ -121,7 +123,7 @@ Converting between legacy table versions without creating YAML is not a command-
        toVer="2024a",
    )
 
-``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder; a relative ``FileOutputPath`` inside ``toDir`` is created as an empty folder. Forcing files are not copied, so copy them across yourself. A ``FileInputPath`` that is absolute or resolves outside ``toDir`` is rewritten to a folder inside ``toDir`` so the source tables are not overwritten (see `Path Resolution and File Location`_). See :doc:`/api/converter` for the full signature.
+``fromDir`` is the run directory containing ``RunControl.nml``; the source tables are read from the folder its ``FileInputPath`` points to. ``toDir`` receives the converted ``RunControl.nml`` at its root, with the converted tables and namelists in its ``FileInputPath`` folder; a relative ``FileOutputPath`` inside ``toDir`` is created as an empty folder. Forcing files are not copied, so copy them across yourself. A ``FileInputPath`` that is absolute or resolves outside ``toDir`` is rewritten to a folder inside ``toDir`` so the source tables are not overwritten (see `Path Resolution and File Location`_). See :ref:`api_converter` for the full signature.
 
 Example 5: Debugging Conversion Issues
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -137,6 +139,20 @@ If you encounter issues during conversion, use the debug directory option to ins
        -d /tmp/suews_debug
 
 This saves all intermediate conversion steps in the debug directory (``/tmp/suews_debug``), allowing you to identify where issues occur in the conversion chain.
+
+Example 6: Converting a ``df_state`` Snapshot or Older YAML
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``suews convert`` also upgrades a saved ``df_state`` snapshot (``.csv``, ``.pkl`` or ``.pickle``) or an older YAML file to the current schema:
+
+.. code-block:: bash
+
+   # df_state snapshot to YAML
+   suews convert -i df_state.csv -o config.yml
+
+   # Older YAML to the current schema (pass -f if schema_version is absent)
+   suews convert -i old.yml -o new.yml
+   suews convert -i old.yml -o new.yml -f 2026.1.28
 
 Version Auto-Detection
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -503,7 +519,7 @@ the current installed schema:
 
    suews schema migrate site.yml
 
-See :doc:`../outputs/ehc` for boundary conditions, envelope initialisation, and
+See :ref:`EHC coupling and heat diagnostics <outputs_ehc>` for boundary conditions, envelope initialisation, and
 the seven diagnostics appended in output contract ``2.1.0``.
 
 .. _schema_dev17_integer_doy:
@@ -1577,14 +1593,46 @@ result. Impervious surfaces (``paved``, ``bldgs``) are
 unchanged: their drainage is routed by ``to_runoff`` and the lateral shares as
 before.
 
-Forcing and output units
-------------------------
+.. _units_migration_guide:
 
-This page covers YAML configuration only. Forcing contract 2.1.0 (declared
-rain and water-use rates) and output contract 2.0.0 (water fluxes written as
-interval-mean rates in kg |m^-2| |s^-1|, units sidecars and DailyState water
-totals) change forcing files and saved output instead; see
-:ref:`units_migration_guide`.
+Forcing and output units migration
+----------------------------------
+
+Forcing contract ``2.0.0``/``2.1.0`` and output contract ``2.0.0`` (and later
+revisions ``2.1.0`` and ``3.0.0``) enforce "plain numbers inside, units at the
+edges" using CF (UDUNITS-2) strings from ``supy.units``. Forcing files that
+omit ``units=`` load unchanged unless they carry observed soil moisture.
+
+The three breaking changes to check when upgrading existing scripts are:
+
+- **Saved water fluxes are interval-mean rates in ``kg m-2 s-1``** rather than
+  mm per output interval (71 variables across ``SUEWS``, ``snow`` and
+  ``debug``). Update downstream readers (multiply hourly rates by 3600 for mm)
+  or pass ``units={"Rain": "mm h-1"}`` on save; see
+  :ref:`output_water_flux_units` for in-memory behaviour, ``DailyState``
+  totals, calendar resampling and ``.units.json`` / Parquet metadata.
+- **Declared rain and water-use forcing units require a time unit**
+  (``kg m-2 s-1``, ``mm h-1`` or ``mm d-1``); passing a bare amount such as
+  ``units={"rain": "mm"}`` raises ``ValueError``. Leave ``rain`` undeclared to
+  read per-interval mm amounts as before; see :ref:`met_forcing`.
+- **Observed soil moisture uses ``sm`` in ``kg m-2`` instead of ``xsmd``**
+  (forcing contract ``2.0.0``). Upgrade YAML and forcing together with
+  ``suews convert --forcing ...``; see :ref:`units_migration_observed_soil`
+  and :ref:`schema_dev9_soil_migration`. An entirely missing ``xsmd`` column
+  still loads with a ``FutureWarning`` for modelled runs until forcing
+  contract ``3.0.0``.
+
+Contract version progression:
+
+- **Forcing**: ``2.0.0`` replaces observed ``xsmd`` with ``sm``; ``2.1.0``
+  records the rate unit for declared rain and water-use columns.
+- **Output**: ``1.1.9`` adopts CF unit strings and adds ``cell_methods`` /
+  ``units_metadata`` without changing values; ``2.0.0`` switches saved water
+  fluxes to interval-mean rates; ``2.1.0`` appends seven EHC diagnostics;
+  ``3.0.0`` deprecates ``Tsurf`` in favour of ``Ts`` and moves ``Tsurf`` to
+  the extended output level. See
+  `data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_
+  for the full contract history.
 
 
 .. _schema_dev13_radiation_memory:

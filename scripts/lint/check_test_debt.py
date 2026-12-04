@@ -14,41 +14,18 @@ import ast
 from collections import Counter
 from dataclasses import dataclass, replace
 import json
+import os
 from pathlib import Path
 import re
-import sys
+import stat
 from typing import NamedTuple
 
 import yaml
 
-try:
-    from scripts.suews import test_layout_paths as layout_paths
-except ImportError:
-    _SUEWS_SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "suews"
-    if str(_SUEWS_SCRIPTS_DIR) not in sys.path:
-        sys.path.insert(0, str(_SUEWS_SCRIPTS_DIR))
-    import test_layout_paths as layout_paths  # type: ignore[no-redef]
-
 LINKS = "test/known_defects.yml"
-SCHEMA = "test/data_model/schema_contract_baseline.json"
-SCHEMA_CANDIDATES: tuple[str, ...] = (
-    SCHEMA,
-    "test/unit/schema_contract_baseline.json",
-    "test/fixtures/data_model/schema_contract_baseline.json",
-    "test/fixtures/schema_contract_baseline.json",
-)
-MUTATIONS = "test/data_model/known_mutation_gaps.json"
-MUTATIONS_CANDIDATES: tuple[str, ...] = (
-    MUTATIONS,
-    "test/unit/known_mutation_gaps.json",
-    "test/fixtures/data_model/known_mutation_gaps.json",
-    "test/fixtures/known_mutation_gaps.json",
-)
-LEGACY_TABLE_ROUNDTRIP = "test/data_model/test_legacy_table_roundtrip.py"
-LEGACY_TABLE_ROUNDTRIP_CANDIDATES: tuple[str, ...] = (
-    LEGACY_TABLE_ROUNDTRIP,
-    "test/unit/test_legacy_table_roundtrip.py",
-)
+SCHEMA = "test/unit/schema_contract_baseline.json"
+MUTATIONS = "test/unit/known_mutation_gaps.json"
+LEGACY_TABLE_ROUNDTRIP = "test/unit/test_legacy_table_roundtrip.py"
 JACOBIAN = "src/suews_bridge/tests/yaml_jacobian.rs"
 OBSERVER = "scripts/suews/gen_capi_field_observer.py"
 MANIFEST = "src/suews_bridge/test_observer/observer_manifest.rs"
@@ -137,8 +114,41 @@ UniqueLoader.add_constructor(
 )
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True when ``path`` is a symlink or a Windows directory junction."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _safe_repo_file(root: Path, name: str) -> Path:
+    """Resolve ``root / name`` while rejecting traversal and symlink/junction components."""
+    if not name or "\\" in name or name.startswith("/"):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    parts = Path(name).parts
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    resolved_root = root.resolve()
+    current = resolved_root
+    for idx, part in enumerate(parts):
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise
+            raise ValueError(f"cannot inspect {name!r}: {exc}") from exc
+        if stat.S_ISLNK(st.st_mode) or _is_link_or_junction(current):
+            rel_bad = "/".join(parts[: idx + 1])
+            raise ValueError(
+                f"symlink or junction component not permitted: {rel_bad!r}"
+            )
+    resolved_target = current.resolve(strict=True)
+    if not resolved_target.is_relative_to(resolved_root):
+        raise ValueError(f"path escapes repository root: {name!r}")
+    return current
+
+
 def _load(root, name):
-    source = (root / name).read_text(encoding="utf-8")
+    source = _safe_repo_file(root, name).read_text(encoding="utf-8")
     if name.endswith(".json"):
         payload = json.loads(source, object_pairs_hook=_unique_pairs)
     else:
@@ -174,7 +184,7 @@ def _record(ledger, identifier, source, **attributes):
 
 def _python_values(root, name, names):
     """Read named module constants using literals, names and set union only."""
-    tree = ast.parse((root / name).read_text(encoding="utf-8"), filename=name)
+    tree = ast.parse(_safe_repo_file(root, name).read_text(encoding="utf-8"), filename=name)
     definitions = {}
     repeated = set()
     initial_targets = set()
@@ -1689,12 +1699,11 @@ def _counter_records(root, name, section, ledger, attribute):
 
 
 def _schema_records(root):
-    schema_path = layout_paths.resolve_existing_repo_path(root, SCHEMA_CANDIDATES)
-    payload = _load(root, schema_path)
+    payload = _load(root, SCHEMA)
     records = []
-    groups = _container(payload["groups"], dict, schema_path, "groups")
+    groups = _container(payload["groups"], dict, SCHEMA, "groups")
     for group, metadata in groups.items():
-        _container(metadata, dict, schema_path, f"groups/{group}")
+        _container(metadata, dict, SCHEMA, f"groups/{group}")
     sections = set(payload) - {
         "description",
         "baseline_commit",
@@ -1703,9 +1712,9 @@ def _schema_records(root):
         "doc_required_when_pending_from_yaml",
     }
     for section in sorted(sections):
-        categories = _container(payload[section], dict, schema_path, section)
+        categories = _container(payload[section], dict, SCHEMA, section)
         for category, fields in categories.items():
-            _container(fields, dict, schema_path, f"{section}/{category}")
+            _container(fields, dict, SCHEMA, f"{section}/{category}")
             if category == "summary_counts":
                 continue
             for field, group in fields.items():
@@ -1716,7 +1725,7 @@ def _schema_records(root):
                     _record(
                         "S",
                         f"{section}/{category}/{field}",
-                        schema_path,
+                        SCHEMA,
                         **attributes,
                     )
                 )
@@ -1725,13 +1734,13 @@ def _schema_records(root):
         "doc_required_when_pending_from_yaml",
     ):
         for field, value in _container(
-            payload[section], dict, schema_path, section
+            payload[section], dict, SCHEMA, section
         ).items():
             attributes = {"group": section}
             if isinstance(value, dict) and "owner_issue" in value:
                 attributes["owner_issue"] = value["owner_issue"]
             records.append(
-                _record("S", f"{section}/{field}", schema_path, **attributes)
+                _record("S", f"{section}/{field}", SCHEMA, **attributes)
             )
     return records
 
@@ -1760,17 +1769,16 @@ def _json_records(root):
         identifier = "::".join(item[key] for key in ("file", "proc", "var", "kind"))
         records.append(_record("U", identifier, name, file=item["file"]))
     records += _schema_records(root)
-    mutations_path = layout_paths.resolve_existing_repo_path(root, MUTATIONS_CANDIDATES)
-    for item in _entries(_load(root, mutations_path), mutations_path):
+    for item in _entries(_load(root, MUTATIONS), MUTATIONS):
         for key, expected in (("anchors", list), ("mutations", dict)):
             _container(
-                item[key], expected, mutations_path, f"entries/{item['id']}/{key}"
+                item[key], expected, MUTATIONS, f"entries/{item['id']}/{key}"
             )
         records.append(
             _record(
                 "M",
                 item["id"],
-                mutations_path,
+                MUTATIONS,
                 category=item["category"],
                 owner_issue=item["owner_issue"],
                 slices=len(item["anchors"]) * len(item["mutations"]),
@@ -1886,16 +1894,13 @@ def _observer_records(root):
 
 def _python_ledger_records(root):
     records = []
-    legacy_table_path = layout_paths.resolve_existing_repo_path(
-        root, LEGACY_TABLE_ROUNDTRIP_CANDIDATES
-    )
     for ledger, path, name in (
         (
             "T1",
-            legacy_table_path,
+            LEGACY_TABLE_ROUNDTRIP,
             "_SENTINEL_CANONICALISED_COLS",
         ),
-        ("T2", legacy_table_path, "_MLM_ALLOWED"),
+        ("T2", LEGACY_TABLE_ROUNDTRIP, "_MLM_ALLOWED"),
         ("Z", "scripts/lint/check_saved_fortran_locals.py", "ALLOWED"),
         ("X1", OPTION_SWEEP, "OPTION_VALUES_XFAIL"),
     ):

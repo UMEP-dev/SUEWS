@@ -209,12 +209,11 @@ rebuild-meson:
 # - test-all: All tests including slow - comprehensive validation
 # - test-qgis: UMEP/QGIS compatibility tests (Windows + Python 3.12 target)
 #
-# The everyday `test` selection deliberately leaves out peripheral surfaces
-# (test/cmd, test/mcp, test/docs, test/knowledge, test/umep). When you touch
-# one of those, run its directory directly (`pytest test/cmd`) or `make
-# test-all`. CI selects by markers and is unaffected by this default.
-TEST_DEFAULT_PATHS := test/test_api_surface.py test/core test/data_model test/physics test/io_tests
-TEST_WAVE3_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
+# The everyday `test` selection runs the non-slow, non-QGIS subset across all
+# five Wave 3 test directories (`-m "not slow and not qgis"`). Run `make
+# test-all` to include slow tests or `make test-qgis` for UMEP/QGIS tests.
+# CI selects by markers and is unaffected by this default.
+TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
 # Worker cap for the everyday run. pytest-xdist distributes the selection
 # across up to TEST_JOBS processes with work stealing, the same scheduler CI
 # uses; the measured local wall time drops from about 10 minutes serial to
@@ -223,21 +222,13 @@ TEST_WAVE3_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test
 # raise it on a machine with memory to spare: make test TEST_JOBS=8
 TEST_JOBS ?= 4
 test: lint-fortran-constants lint-python-constants
-	@echo "Running everyday development tests (core, data model, physics, I/O)..."
-	@echo "NOTE: slow regressions and peripheral surfaces (cmd, mcp, docs,"
-	@echo "      knowledge, umep) are excluded - run 'make test-all' or the"
-	@echo "      relevant directory (e.g. 'pytest test/cmd') when touched."
+	@echo "Running everyday development tests (tooling, unit, native, physics, e2e)..."
+	@echo "NOTE: slow and qgis tests are excluded - run 'make test-all' or"
+	@echo "      'make test-qgis' when touched."
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
-	@if find test/unit test/native test/tooling test/e2e -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then \
-		TEST_PATHS="$(TEST_WAVE3_DEFAULT_PATHS)"; \
-	elif find test/core test/data_model test/io_tests -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then \
-		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
-	else \
-		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
-	fi; \
-	$(PYTHON) -m pytest $$TEST_PATHS -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
+	$(PYTHON) -m pytest $(TEST_DEFAULT_PATHS) -m "not slow and not qgis" -n auto --maxprocesses=$(TEST_JOBS) --dist worksteal -v --tb=short --durations=10
 
 # Smoke tests - fast critical path tests for CI
 test-smoke:
@@ -264,8 +255,7 @@ test-qgis:
 	@echo "Target runtime is Windows + Python 3.12 (current QGIS 3 LTR / QGIS 4)."
 	@echo "Other platforms/interpreters collect these tests as skipped."
 	@echo ""
-	@QGIS_PATH=$$(if find test/native/umep -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then echo test/native/umep; elif find test/umep -type f \( -name 'test_*.py' -o -name '*_test.py' \) 2>/dev/null | grep -q .; then echo test/umep; else echo test; fi); \
-	$(PYTHON) -m pytest "$$QGIS_PATH" -m "qgis and native" -v --tb=short --durations=10
+	$(PYTHON) -m pytest test/native/umep -m "qgis and native" -v --tb=short --durations=10
 
 # Audit installed dependency hooks and declared dependency advisories
 audit-deps:
@@ -346,7 +336,7 @@ format:
 
 # Regenerate the distributable plugin bundle (plugins/suews/skills/) from the
 # single source of truth (.agents/skills/). Run after editing a skill; the
-# parity test in test/mcp/test_packaging_manifests.py guards against drift.
+# parity test in test/tooling/test_packaging_manifests.py guards against drift.
 plugin:
 	$(PYTHON) scripts/build_plugin.py
 
@@ -363,8 +353,7 @@ test-rss-growth:
 	$(PYTHON) scripts/suews/rss_growth.py $(RSS_GROWTH_ARGS)
 
 test-rss-growth-contract:
-	@RSS_TEST=$$(if [ -f test/core/test_rss_growth.py ]; then echo test/core/test_rss_growth.py; elif [ -f test/tooling/test_rss_growth.py ]; then echo test/tooling/test_rss_growth.py; else echo test/core/test_rss_growth.py; fi); \
-	$(PYTHON) -m pytest "$$RSS_TEST" -q
+	$(PYTHON) -m pytest test/tooling/test_rss_growth.py -q
 
 .PHONY: lint-fortran-constants lint-python-constants
 lint-fortran-constants:

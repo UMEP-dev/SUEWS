@@ -415,7 +415,7 @@ html_theme_options = dict(
     home_page_in_toc=False,
     extra_footer=f"""<p>Version: {git_version_string} |
     Commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}">{git_commit_short}</a> |
-    <a href="https://umep-dev.github.io/SUEWS/brand/showcase.html">Brand</a></p>""",
+    <a href="https://suews.io/brand/">Brand</a></p>""",
     # Keep the PyData top navbar empty, as sphinx_book_theme intends. When this
     # key is absent, pydata-sphinx-theme 0.20 adds a search field to it, which
     # renders a hidden navbar carrying its own sidebar toggles; the theme JS
@@ -427,15 +427,38 @@ html_theme_options = dict(
     # twitter_url="https://twitter.com/xarray_devs",
 )
 
-# Add announcement banner if this is a development version
-if is_dev_version:
+# Optional multi-version switcher and staged base URL (used by GitHub Pages
+# builds; left unset on Read the Docs so RTD behaviour remains unchanged).
+docs_base_url = os.environ.get("SUEWS_DOCS_BASE_URL", "").strip().rstrip("/")
+switcher_json_url = os.environ.get("SUEWS_DOCS_SWITCHER_URL", "").strip() or (
+    f"{docs_base_url}/switcher.json" if docs_base_url else ""
+)
+if switcher_json_url:
+    version_match = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip() or (
+        "latest" if is_dev_version else git_version_string
+    )
+    html_theme_options["switcher"] = {
+        "json_url": switcher_json_url,
+        "version_match": version_match,
+    }
+    html_theme_options["check_switcher"] = False
+    html_theme_options["show_version_warning_banner"] = True
+    html_theme_options["primary_sidebar_end"] = ["version-switcher"]
+
+stable_docs_url = (
+    f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
+)
+
+# Add announcement banner for development versions only when PyData's native
+# multi-version warning banner is not active (avoids stacking two banners).
+if is_dev_version and not switcher_json_url:
     print(f"DEBUG: Adding announcement banner for dev version: {git_version_string}")
     html_theme_options["announcement"] = f"""
     <div style="background-color: #f0ad4e; border: 1px solid #eea236; border-radius: 4px; padding: 10px; margin: 10px 0;">
         <strong>⚠️ Development Version:</strong> This documentation was built from a development version
         ({git_version_string}, commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}" style="color: #31708f;">{git_commit_short}</a>).
         Features described here may be unstable or subject to change. For stable documentation, please visit the
-        <a href="https://docs.suews.io/stable/" style="color: #31708f;">latest release</a>.
+        <a href="{stable_docs_url}" style="color: #31708f;">latest release</a>.
     </div>
     """
 else:
@@ -458,6 +481,7 @@ html_static_path = ["_static"]
 # Paired with the `publications_topic_annotate` extension, which stamps each
 # bibliography <li> with pub-entry + pub-kw-<slug> classes the JS reads.
 html_css_files = [
+    "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
     "publications-filter.css",
 ]
 html_js_files = [
@@ -484,6 +508,7 @@ html_favicon = "_static/suews-logo.svg"
 html_theme_options["logo"] = {
     "image_light": "_static/suews-logo-stacked-light.svg",  # Dark text for light theme
     "image_dark": "_static/suews-logo-stacked-dark.svg",  # White text for dark theme
+    "link": "https://suews.io/",
 }
 # html_theme_options = {
 # "logo_only": True,

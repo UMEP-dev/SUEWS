@@ -26,13 +26,9 @@ from pydantic import BaseModel
 import yaml
 
 from ..core._yaml_io import safe_load_yaml
-from ..core.field_renames import normalise_yaml_renames, read_physics_key
-from ..core.physics_families import flatten_physics_in_config
-from ..core.profile import (
-    normalise_hourly_profile_keys_in_raw_config,
-    normalise_ten_minute_profile_keys_in_raw_config,
-)
+from ..core.field_renames import read_physics_key
 from .core.yaml_helpers import get_stebbsmethod_value
+from .normalise import normalise_config
 from .pipeline import phase_a, phase_b, phase_c
 from .pipeline.document import thaw_copy
 from .pipeline.orchestrator import VALID_PIPELINES, run_pipeline
@@ -1039,23 +1035,11 @@ def _run_phase_a_in_memory(
     nlayer = phase_a.detect_nlayer_from_yaml_data(working)
     legacy_soil = _uses_legacy_observed_soil(working)
     soil_conflicts = _soil_contract_conflicts(working)
-    rename_skip = phase_a.LEGACY_SOIL_SELECTORS if legacy_soil else ()
 
     try:
-        renamed_replacements = phase_a.handle_renamed_parameters_in_parsed_yaml(
-            working, skip=rename_skip
-        )
-        normalised_data, compat_replacements = phase_a._normalise_phase_a_compatibility(
-            working
-        )
-        working = normalised_data
-        seen_renames = set(renamed_replacements)
-        for repl in compat_replacements:
-            if repl not in seen_renames:
-                renamed_replacements.append(repl)
-                seen_renames.add(repl)
-
-        flatten_physics_in_config(working)
+        normalised = normalise_config(working, repair=True)
+        working = normalised.data
+        renamed_replacements = list(normalised.replacements)
     except ValueError as exc:
         return (
             working,
@@ -1288,10 +1272,7 @@ def _run_phase_b_in_memory(
 
     eval_records = []
     try:
-        data = normalise_yaml_renames(data)
-        data, _ = normalise_hourly_profile_keys_in_raw_config(data)
-        data, _ = normalise_ten_minute_profile_keys_in_raw_config(data)
-        flatten_physics_in_config(data)
+        data = normalise_config(data).data
         resolved_base_dir = (
             base_dir
             if base_dir is not None

@@ -29,7 +29,7 @@ This directory contains the complete documentation build system for SUEWS (Surfa
   - Site information tables (`SUEWS_SiteInfo/`)
   - Meteorological data format (`met_input.rst`)
   - Control files (`RunControl/`, `Initial_Conditions/`)
-  - Physics modules (`ESTM_input/`, `CBL_input/`, `SOLWEIG_input/`, `SS_input/`)
+  - Physics modules (`ESTM_input/`, `CBL_input/`)
   - Input converter documentation (`input_converter.rst`)
   - File converter utilities (`SUEWS_TableConverter.py`)
 
@@ -54,13 +54,11 @@ This directory contains the complete documentation build system for SUEWS (Surfa
   - `doc_guide.rst`: Documentation writing guidelines
   - `report_guide.rst`: Bug reporting guidelines
 
-- **`sub-tutorials/`**: User tutorials and examples
 - **`benchmark/`**: Performance benchmarking reports
 
 #### Related Software
 - **`related-softwares/`**: Integration with other tools
   - `umep.rst`: UMEP (Urban Multi-scale Environmental Predictor) integration
-  - `lumps-fraise.rst`: LUMPS and FRAISE model information
   - `supy/`: SuPy Python interface documentation
 
 ### Assets and Resources

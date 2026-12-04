@@ -96,7 +96,7 @@ beside the source so supplied relative paths still resolve correctly:
 Related Documentation
 ---------------------
 
-- :doc:`python-cli-equivalents` - Python API equivalents for the common CLI commands (``validate``, ``convert``, ``run`` and ``schema``)
+- :doc:`simulation` - Object-oriented Python interface (:class:`~supy.SUEWSSimulation`)
 - :doc:`/workflow` - Complete workflow guide
 - :doc:`/inputs/converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
 - :doc:`/inputs/yaml/validation` - Configuration validation workflow and options

@@ -27,7 +27,5 @@ SUEWS supports two formats for providing input parameters:
    :maxdepth: 1
    :caption: Tools and Utilities
 
-   converter
    transition_guide
-   units_migration_guide
    yaml/validation

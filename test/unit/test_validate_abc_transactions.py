@@ -325,6 +325,7 @@ def _stop(processes):
 
 
 @pytest.mark.e2e
+@pytest.mark.medium  # Two isolated command runs plus a concurrent pair: about 21 CPU-s per case.
 @pytest.mark.parametrize("routes", [
     ("suews", "suews"), ("suews-validate", "suews-validate"), ("suews", "suews-validate"),
 ])

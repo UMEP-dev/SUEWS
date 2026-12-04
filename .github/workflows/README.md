@@ -150,20 +150,18 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.
 
-### 3. GitHub Pages Deploy (`pages-deploy.yml`)
-Deploys static site content to GitHub Pages at suews.io:
-- Deploys `site/` directory content on push to master
-- Creates ephemeral PR previews at `/preview/pr-{number}/`
-- Manual dispatch for force redeploys
-- Simple, reliable design with no wget dependencies
+### 3. GitHub Pages Deploy (`pages-deploy.yml`) and Release Docs Archive (`release-docs-archive.yml`)
+Deploys the static site, multi-version Sphinx documentation, release history, and data contracts to GitHub Pages at `suews.io`:
+- `pages-deploy.yml` builds `latest` Sphinx docs on push to `master` (or after `release-docs-archive.yml` completes), downloads frozen `suews-docs-<tag>.tar.gz` assets from GitHub Releases, assembles `/docs/` (`stable/`, `latest/`, versioned tags, `switcher.json`, and retired-URL redirects), generates `/releases/`, and publishes `/contracts/`
+- `release-docs-archive.yml` builds a clean, banner-free `suews-docs-<tag>.tar.gz` archive on published GitHub Releases (or manual `workflow_dispatch`) and attaches it to the release
+- Manual dispatch on `pages-deploy.yml` supports force redeploys
 
 **Content served:**
-- Landing page (`site/index.html`)
-- Brand assets (`site/brand/`)
-- CNAME configuration for suews.io
-
-**PR Previews:**
-Previews are ephemeral - they exist only until the next deployment. Each deployment includes full production content from the repository (single source of truth).
+- Landing page (`site/index.html`) and brand assets (`site/brand/`)
+- Multi-version documentation (`/docs/`, reached from `docs.suews.io` via Cloudflare `301`)
+- Plain-language release history (`/releases/`)
+- Versioned forcing and output data contracts (`/contracts/`)
+- CNAME configuration for `suews.io`
 
 ### 4. Debug cibuildwheel (`cibuildwheel-debug.yml`)
 Interactive debugging environment for cibuildwheel build issues with SSH access, Claude Code CLI integration, and comprehensive error capture.
@@ -192,7 +190,6 @@ These have been replaced by the unified `auto-format.yml` workflow that runs onl
 ## Configuration
 
 ### Required Secrets
-- `RTD_PUSH_TOKEN`: PAT used only for syncing the protected `rtd` branch
 - `SUEWS_AGENT_PUSH_TOKEN`: fine-grained PAT used only by
   `sync-agent-plugin.yml` to publish the generated `UMEP-dev/suews-agent`
   repository. Scope it to `UMEP-dev/suews-agent` with Contents read/write.

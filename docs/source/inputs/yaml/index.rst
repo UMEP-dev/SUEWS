@@ -223,9 +223,12 @@ Always validate a YAML configuration before running a simulation:
    # Check in memory without writing files
    suews validate --dry-run my_site/sample_config.yml
 
-For full CLI options, readiness verdicts, ``--science-fixes`` policy, report
-sections, and exit codes, see :doc:`validation` and the generated
-:ref:`validation_rulebook`.
+Omitted parameters with defaults take them at load time, whereas mandatory
+active-surface routing fields inside a supplied ``waterdist`` block and
+physics-required site parameters are not silently filled and must be supplied
+explicitly (see :ref:`waterdist_yaml_rules`). For full CLI options, readiness
+verdicts, ``--science-fixes`` policy, report sections, and exit codes, see
+:doc:`validation` and the generated :ref:`validation_rulebook`.
 
 Examples
 --------

@@ -20,6 +20,7 @@ and state every difference in the pull request.
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from collections.abc import Callable
 import copy
 import hashlib
@@ -35,8 +36,10 @@ import tempfile
 from typing import Any
 import warnings
 
+from click.testing import CliRunner
 import yaml
 
+from supy.cmd.validate_config import cli as validate_cli
 from supy.data_model.validation.engine import validate_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -206,11 +209,18 @@ SAMPLE_CASES: dict[str, Mutation | None] = {
     "legacy_and_current": _legacy_and_current,
 }
 
-#: Entry-point profiles recorded for every case.
+#: Python entry-point profiles (``validate_config`` keyword arguments).
 PROFILES: dict[str, dict[str, Any]] = {
     "engine": {"mode": "public", "science_fixes": "suggest"},
     "engine_dev": {"mode": "dev", "science_fixes": "suggest"},
     "engine_apply": {"mode": "public", "science_fixes": "apply"},
+}
+
+#: ``suews validate`` profiles (extra command-line arguments). Each runs in its
+#: own copy of the case directory, because the command writes files there.
+CLI_PROFILES: dict[str, list[str]] = {
+    "cli": [],
+    "cli_apply": ["--science-fixes", "apply"],
 }
 
 
@@ -241,6 +251,7 @@ def write_case(name: str, dest_dir: Path) -> Path:
 # --- snapshot -------------------------------------------------------------
 
 _TMP_RE = re.compile(r"(/[^\s'\"]*?)?/(tmp|var/folders)[^\s'\"]*")
+_SCRUBBED_PATH_RE = re.compile(r"<tmp>[^\s'\"]*")
 
 
 def _scrub(text: Any, case_dir: Path | None = None) -> Any:
@@ -248,9 +259,20 @@ def _scrub(text: Any, case_dir: Path | None = None) -> Any:
     if not isinstance(text, str):
         return text
     if case_dir is not None:
-        for form in {str(case_dir), case_dir.as_posix(), str(case_dir.resolve())}:
+        forms = {str(case_dir), case_dir.as_posix(), str(case_dir.resolve())}
+        # Longest first, so a resolved alias (``/private/var/...`` on macOS)
+        # is replaced whole before the shorter form it contains.
+        for form in sorted(forms, key=len, reverse=True):
             text = text.replace(form, "<tmp>")
-    return _TMP_RE.sub("<tmp>", text)
+    text = _TMP_RE.sub("<tmp>", text)
+    # Windows separators inside a scrubbed path read the same as POSIX ones.
+    return _SCRUBBED_PATH_RE.sub(lambda m: m.group(0).replace("\\", "/"), text)
+
+
+def _field(issue: Any, name: str) -> Any:
+    if isinstance(issue, dict):
+        return issue.get(name)
+    return getattr(issue, name)
 
 
 def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
@@ -260,16 +282,16 @@ def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
     changed digest means the wording moved, and the check run prints the
     new wording.
     """
-    message = _scrub(issue.message, case_dir) or ""
+    message = _scrub(_field(issue, "message"), case_dir) or ""
     digest = hashlib.sha1(message.encode("utf-8")).hexdigest()[:10]
     fields = [
-        issue.phase,
-        issue.severity,
-        issue.code,
-        issue.yaml_path,
-        issue.rule_id,
-        issue.verdict,
-        "fixed" if issue.applied_fix else "",
+        _field(issue, "phase"),
+        _field(issue, "severity"),
+        _field(issue, "code"),
+        _field(issue, "yaml_path"),
+        _field(issue, "rule_id"),
+        _field(issue, "verdict"),
+        "fixed" if _field(issue, "applied_fix") else "",
         digest,
     ]
     return "|".join("" if f is None else str(f) for f in fields)
@@ -302,14 +324,86 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _find_report(node: Any) -> dict[str, Any] | None:
+    """Return the first mapping in a JSON envelope that carries ``phases``."""
+    if isinstance(node, dict):
+        if isinstance(node.get("phases"), list):
+            return node
+        for value in node.values():
+            found = _find_report(value)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for value in node:
+            found = _find_report(value)
+            if found is not None:
+                return found
+    return None
+
+
+def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
+    """Run ``suews validate --format json`` on *cfg_path* and record the outcome.
+
+    Besides the issues, the record names the files the command leaves in the
+    case directory (hidden staging directories excluded), since the command's
+    written artefacts are part of its contract.
+    """
+    case_dir = cfg_path.parent
+    before = {p.name for p in case_dir.iterdir()}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = CliRunner().invoke(
+            validate_cli, [str(cfg_path), "--format", "json", *args]
+        )
+    try:
+        envelope = json.loads(result.output)
+    except json.JSONDecodeError:
+        envelope = None
+    report = _find_report(envelope) or {}
+    phases = report.get("phases") or []
+    issues = sorted(
+        _issue_row(issue, case_dir)
+        for phase in phases
+        for issue in phase.get("issues") or []
+        if issue.get("severity") != "PASS"
+    )
+    _LAST_MESSAGES.update({
+        _issue_row(issue, case_dir): _scrub(issue.get("message"), case_dir)
+        for phase in phases
+        for issue in phase.get("issues") or []
+    })
+    written = sorted(
+        p.name
+        for p in case_dir.iterdir()
+        if p.name not in before and not p.name.startswith(".")
+    )
+    return {
+        "verdict": report.get("verdict"),
+        "phases_run": [phase.get("phase") for phase in phases],
+        "issues": issues,
+        "exit_code": result.exit_code,
+        "written": written,
+    }
+
+
 def snapshot_case(name: str) -> dict[str, Any]:
-    """Run corpus case *name* under every profile in a private directory."""
-    logging.getLogger("SuPy").setLevel(logging.ERROR)
-    with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
-        case_path = write_case(name, Path(tmp))
-        return {
-            prof_name: _run_one(case_path, prof) for prof_name, prof in PROFILES.items()
-        }
+    """Run corpus case *name* under every profile in private directories."""
+    logger = logging.getLogger("SuPy")
+    previous_level = logger.level
+    logger.setLevel(logging.ERROR)
+    record: dict[str, Any] = {}
+    try:
+        with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
+            case_path = write_case(name, Path(tmp))
+            for prof_name, prof in PROFILES.items():
+                record[prof_name] = _run_one(case_path, prof)
+        for prof_name, args in CLI_PROFILES.items():
+            with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
+                case_path = write_case(name, Path(tmp))
+                record[prof_name] = _run_cli(case_path, args)
+    finally:
+        logger.setLevel(previous_level)
+    return record
 
 
 def build_snapshot() -> dict[str, Any]:
@@ -343,11 +437,15 @@ def diff_snapshots(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
                 lines.append(
                     f"{case}/{prof}: phases {a['phases_run']} -> {b['phases_run']}"
                 )
-            old_rows = set(a["issues"])
-            new_rows = set(b["issues"])
-            for row in sorted(old_rows - new_rows):
+            for key in ("exit_code", "written"):
+                if a.get(key) != b.get(key):
+                    lines.append(f"{case}/{prof}: {key} {a.get(key)} -> {b.get(key)}")
+            # Counters, not sets: a duplicated or lost repeat of a row counts.
+            old_rows = Counter(a["issues"])
+            new_rows = Counter(b["issues"])
+            for row in sorted((old_rows - new_rows).elements()):
                 lines.append(f"{case}/{prof}: - {row}")
-            for row in sorted(new_rows - old_rows):
+            for row in sorted((new_rows - old_rows).elements()):
                 lines.append(f"{case}/{prof}: + {row}")
                 if row in _LAST_MESSAGES:
                     lines.append(f"      {_LAST_MESSAGES[row]}")

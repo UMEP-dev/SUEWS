@@ -869,8 +869,13 @@ def _load_source_in_memory(
     *,
     first_phase: str,
     preserve_resolved_defaults: bool = False,
+    text_out: list[str] | None = None,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
-    """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes."""
+    """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes.
+
+    For a file, the text that was parsed is appended to *text_out* when
+    given, so the updated YAML is rendered from exactly what was checked.
+    """
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     from_readonly_proxy = isinstance(source, ReadOnlyModelProxy)
@@ -974,6 +979,8 @@ def _load_source_in_memory(
                     yaml_in=str(path),
                 ),
             )
+        if text_out is not None:
+            text_out.append(text)
         try:
             loaded = safe_load_yaml(text)
         except (yaml.YAMLError, ValueError) as exc:
@@ -1868,10 +1875,12 @@ class ValidationEngine:
         produced one.
         """
         first_phase = pipeline_norm[0]
+        source_text: list[str] = []
         raw_data, source_path, load_error = _load_source_in_memory(
             source,
             first_phase=first_phase,
             preserve_resolved_defaults=preserve_resolved_defaults,
+            text_out=source_text,
         )
         if load_error is not None:
             return (
@@ -1933,7 +1942,7 @@ class ValidationEngine:
             phases.append(phase_a_report)
             if want_document:
                 document = _render_structure_document(
-                    _read_source_text(source_path),
+                    source_text[0] if source_text else None,
                     raw_data,
                     findings,
                     mode=mode_norm,
@@ -2055,16 +2064,6 @@ class PublishedDocument:
 
     text: str
     phases: tuple[str, ...]
-
-
-def _read_source_text(source_path: Path | None) -> str | None:
-    """Return the text of the YAML file being validated, if there is one."""
-    if source_path is None:
-        return None
-    try:
-        return source_path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
 
 
 def validate_for_publication(

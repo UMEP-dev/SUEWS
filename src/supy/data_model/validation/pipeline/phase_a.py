@@ -521,63 +521,68 @@ def _strip_ref_blocks(obj):
 
 
 
-def _yaml_line_key(line: str):
-    """Return ``(key_column, key, dash_column)`` for a block-YAML line.
+_YAML_MERGE_TAG = "tag:yaml.org,2002:merge"
 
-    ``None`` for blank and comment lines. ``key`` is ``None`` when the line
-    holds no mapping key; ``dash_column`` is set when the line opens a list
-    item.
+
+def _mapping_key_names(node: yaml.MappingNode) -> set:
+    """Names of every key in *node*, including keys merged in with ``<<``."""
+    names = set()
+    for key_node, value_node in node.value:
+        if key_node.tag == _YAML_MERGE_TAG:
+            merged = (
+                value_node.value
+                if isinstance(value_node, yaml.SequenceNode)
+                else [value_node]
+            )
+            for source in merged:
+                if isinstance(source, yaml.MappingNode):
+                    names |= _mapping_key_names(source)
+        elif isinstance(key_node, yaml.ScalarNode):
+            names.add(key_node.value)
+    return names
+
+
+def _rename_collision_lines(yaml_content: str) -> set:
+    """Lines (0-based) of legacy keys whose current name is already present.
+
+    Judged on the parsed YAML, so quoting, escapes and merged mappings are
+    read as YAML reads them: a legacy key counts as colliding when its
+    current name is a key of the same mapping. Returns an empty set when
+    the text does not parse (the checks report that separately).
     """
-    stripped = line.lstrip(" ")
-    if not stripped or stripped.startswith("#"):
-        return None
-    column = len(line) - len(stripped)
-    dash_column = None
-    if stripped.startswith("- "):
-        dash_column = column
-        rest = stripped[2:].lstrip(" ")
-        column += len(stripped) - len(rest)
-        stripped = rest
-    if stripped[:1] in ("'", '"'):
-        # Quoted key: compare the name inside the quotes.
-        end = stripped.find(stripped[0], 1)
-        if end > 0 and stripped[end + 1 :].lstrip().startswith(":"):
-            return column, stripped[1:end], dash_column
-        return column, None, dash_column
-    key, sep, _ = stripped.partition(":")
-    return column, (key.strip() if sep else None), dash_column
-
-
-def _sibling_keys(lines, index: int, column: int) -> set:
-    """Keys at ``column`` in the same mapping as ``lines[index]``."""
-    keys = set()
-    for i in range(index - 1, -1, -1):
-        info = _yaml_line_key(lines[i])
-        if info is None:
+    try:
+        root = yaml.compose(yaml_content, Loader=yaml.SafeLoader)
+    except yaml.YAMLError:
+        return set()
+    lines = set()
+    seen = set()
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node is None or id(node) in seen:
             continue
-        col, key, dash = info
-        if col < column:
-            break
-        if col == column and key:
-            keys.add(key)
-        if dash is not None and dash < column:
-            break
-    for i in range(index + 1, len(lines)):
-        info = _yaml_line_key(lines[i])
-        if info is None:
-            continue
-        col, key, dash = info
-        if col < column or (dash is not None and dash < column):
-            break
-        if col == column and key:
-            keys.add(key)
-    return keys
+        seen.add(id(node))
+        if isinstance(node, yaml.MappingNode):
+            names = _mapping_key_names(node)
+            for key_node, value_node in node.value:
+                if isinstance(key_node, yaml.ScalarNode):
+                    new_key = RENAMED_PARAMS.get(key_node.value)
+                    if new_key is not None and new_key in names:
+                        lines.add(key_node.start_mark.line)
+                stack.append(value_node)
+        elif isinstance(node, yaml.SequenceNode):
+            stack.extend(node.value)
+    return lines
 
 
 def handle_renamed_parameters(yaml_content: str, skip=()):
     lines = yaml_content.split("\n")
     replacements = []
     skip_set = frozenset(skip) if skip else ()
+    # Both spellings in one mapping: leave the legacy line alone so the
+    # document keeps the user's two values (the conflict itself is reported
+    # by the checks) instead of gaining a duplicate key.
+    collisions = _rename_collision_lines(yaml_content)
     for i, line in enumerate(lines):
         if ":" not in line:
             continue
@@ -587,11 +592,7 @@ def handle_renamed_parameters(yaml_content: str, skip=()):
             continue
         new_key = RENAMED_PARAMS.get(old_key)
         if new_key is not None:
-            column = len(line) - len(line.lstrip(" "))
-            # Both spellings in one mapping: leave the legacy line alone so
-            # the document keeps the user's two values (the conflict itself is
-            # reported by the checks) instead of gaining a duplicate key.
-            if new_key in _sibling_keys(lines, i, column):
+            if i in collisions:
                 continue
             indent = line[: len(line) - len(stripped)]
             value = rest.strip()

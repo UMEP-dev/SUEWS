@@ -495,11 +495,34 @@ sites:
         """A quoted current key counts as present, before or after the legacy key."""
         current = '    "net_radiation":\n      value: 3\n'
         legacy = "    netradiationmethod:\n      value: 1\n"
-        for body in (current + legacy, legacy + current, current.replace('"', "'") + legacy):
+        escaped = '    "net\\u005fradiation":\n      value: 3\n'
+        for body in (
+            current + legacy,
+            legacy + current,
+            current.replace('"', "'") + legacy,
+            escaped + legacy,
+        ):
             content = "model:\n  physics:\n" + body
             updated_content, replacements = handle_renamed_parameters(content)
             self.assertEqual(replacements, [], body)
             self.assertEqual(updated_content, content)
+
+    def test_current_key_merged_in_blocks_the_rename(self):
+        """A current key supplied through a YAML merge counts as present."""
+        content = (
+            "defaults: &defaults\n"
+            "  net_radiation:\n"
+            "    value: 3\n"
+            "model:\n"
+            "  physics:\n"
+            "    <<: *defaults\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
 
     def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
         """Legacy control keys should migrate before Phase A structure checks."""

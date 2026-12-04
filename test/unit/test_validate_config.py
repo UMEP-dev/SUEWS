@@ -2783,9 +2783,13 @@ _DuplicateKeyLoader.add_constructor(
 )
 
 
-@pytest.mark.parametrize("quote", ["", '"'], ids=["plain", "quoted"])
+@pytest.mark.parametrize(
+    "current_key",
+    ["net_radiation", '"net_radiation"', '"net\\u005fradiation"'],
+    ids=["plain", "quoted", "escaped"],
+)
 def test_rejected_run_keeps_both_spellings_in_updated_yaml(
-    tmp_path: Path, quote: str
+    tmp_path: Path, current_key: str
 ) -> None:
     """Old and new spelling with a missing forcing file: no duplicate key is written.
 
@@ -2803,9 +2807,8 @@ def test_rejected_run_keeps_both_spellings_in_updated_yaml(
     data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
     cfg = tmp_path / "both.yml"
     text = yaml.safe_dump(data, sort_keys=False)
-    if quote:
-        assert text.count("    net_radiation:\n") == 1
-        text = text.replace("    net_radiation:\n", f"    {quote}net_radiation{quote}:\n")
+    assert text.count("    net_radiation:\n") == 1
+    text = text.replace("    net_radiation:\n", f"    {current_key}:\n")
     cfg.write_text(text, encoding="utf-8")
 
     result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
@@ -2821,3 +2824,37 @@ def test_rejected_run_keeps_both_spellings_in_updated_yaml(
     assert published_physics["net_radiation"] == current
     assert published_physics["netradiationmethod"] == legacy
     assert 'changed into "net_radiation"' not in text
+
+
+def test_updated_yaml_is_rendered_from_the_checked_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file saved again while it is checked does not leak into the output.
+
+    The structural check's updated YAML must describe the text that was
+    checked, not whatever the file holds when the document is rendered.
+    """
+    from supy.data_model.validation import engine
+
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    cfg = tmp_path / "edited.yml"
+    cfg.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    checked = engine._run_phase_a_in_memory
+
+    def check_then_edit(*args, **kwargs):
+        result = checked(*args, **kwargs)
+        cfg.write_text("model: {}\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(engine, "_run_phase_a_in_memory", check_then_edit)
+    report, document = engine.validate_for_publication(cfg, forcing="on")
+
+    assert report.phases[0].has_errors
+    assert document is not None
+    published = yaml.safe_load(document.text)
+    assert published["model"]["control"]["forcing"]["file"]["value"] == (
+        "missing_forcing.txt"
+    )
+    assert published["sites"]

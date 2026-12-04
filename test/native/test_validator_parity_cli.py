@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 from validator_parity_corpus import (
     CLI_CASES,
-    CLI_PROFILES,
+    cli_profiles_for,
     diff_snapshots,
     load_snapshot,
     snapshot_case,
@@ -48,7 +48,7 @@ def test_cli_output_matches_snapshot(case: str) -> None:
     """``suews validate`` outcome for *case* matches the committed snapshot."""
     # ARRANGE
     recorded = _SNAPSHOT.get(case, {})
-    expected = {case: {name: recorded.get(name) for name in CLI_PROFILES}}
+    expected = {case: {name: recorded.get(name) for name in cli_profiles_for(case)}}
 
     # ACT
     actual = {case: snapshot_case(case, engine=False)}

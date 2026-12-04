@@ -1,8 +1,9 @@
 """Irrigation weekday flags (``irrigation.daywat``) accept only 0 or 1 (gh#517).
 
 The kernel holds ``IRRIG_daywater%<day>_flag`` as a real but uses it as an
-on/off switch, so the data model rejects any other value at load time. The
-schema shape, defaults and the meaning of 0 and 1 are unchanged.
+on/off switch, so the data model rejects any other value at load time and
+re-checks it before export and engine runs. The schema shape, defaults and the
+meaning of 0 and 1 are unchanged.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ from supy.data_model.core.human_activity import IrrigationParams
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
 
-_INVALID_FLAGS = [0.5, 2.0, -1.0, 1.0000001, float("nan"), float("inf")]
+_INVALID_FLAGS = [0.5, 2.0, -1.0, -999.0, 1.0000001, float("nan"), float("inf")]
 
 
 @pytest.fixture(scope="module")
@@ -88,3 +89,54 @@ def test_from_df_state_rejects_invalid_daywat() -> None:
     df_state.loc[1, ("daywat", "(1,)")] = 0.5  # (1,) is Monday
     with pytest.raises(ValidationError, match=r"monday=0\.5"):
         IrrigationParams.from_df_state(df_state, grid_id=1)
+
+
+@pytest.mark.cfg
+def test_from_dict_rejects_invalid_daywat(_sample_config_template: dict) -> None:
+    """The public validated dict loader reaches the same check."""
+    bad_cfg = _with_daywat(_sample_config_template, 0.5, 0)
+    with pytest.raises(ValueError, match=r"wednesday=0\.5"):
+        SUEWSConfig.from_dict(bad_cfg)
+
+
+@pytest.mark.cfg
+def test_full_config_from_df_state_rejects_invalid_daywat(
+    _sample_config_template: dict,
+) -> None:
+    """A whole-configuration ``df_state`` carrying a bad flag is refused."""
+    df_state = SUEWSConfig(**copy.deepcopy(_sample_config_template)).to_df_state()
+    df_state.loc[df_state.index[0], ("daywat", "(1,)")] = 0.5
+    with pytest.raises(ValidationError, match=r"irrigation\.daywat flags must be 0"):
+        SUEWSConfig.from_df_state(df_state)
+
+
+@pytest.mark.cfg
+def test_post_load_mutation_rejected_before_export_and_engine(
+    _sample_config_template: dict,
+) -> None:
+    """A flag changed after loading cannot reach ``df_state`` or the engine.
+
+    ``WeeklyProfile`` does not validate assignment, so the execution boundary
+    (``validate_scheme_gated_parameters``) re-checks the flags.
+    """
+    cfg = SUEWSConfig(**copy.deepcopy(_sample_config_template))
+    cfg.sites[0].properties.irrigation.daywat.monday = 0.5
+
+    with pytest.raises(ValueError, match=r"got monday=0\.5"):
+        cfg.to_df_state()
+    with pytest.raises(ValueError, match=r"got monday=0\.5"):
+        cfg.validate_for_engine()
+
+
+@pytest.mark.cfg
+def test_unchecked_construction_bypass_is_explicit(
+    _sample_config_template: dict,
+) -> None:
+    """``use_conditional_validation=False`` is the documented unchecked route.
+
+    It constructs without validating, so the flag check does not run there;
+    the validated routes above are the ones that guarantee 0 or 1.
+    """
+    bad_cfg = _with_daywat(_sample_config_template, 0.5, 0)
+    cfg = SUEWSConfig.from_dict(bad_cfg, use_conditional_validation=False)
+    assert isinstance(cfg, SUEWSConfig)

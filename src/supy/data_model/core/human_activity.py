@@ -556,6 +556,54 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
+_WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
+def daywat_flag_error(daywat: Any) -> str | None:
+    """Describe ``irrigation.daywat`` weekday flags other than 0 or 1 (gh#517).
+
+    Parameters
+    ----------
+    daywat : Any
+        The ``daywat`` weekly profile (or ``None``). Unset weekdays pass.
+
+    Returns
+    -------
+    str or None
+        The error message naming every offending weekday, or ``None`` when
+        each set flag is exactly 0 or 1.
+    """
+    if daywat is None:
+        return None
+    bad = []
+    for day in _WEEKDAYS:
+        value = getattr(daywat, day, None)
+        if value is None:
+            continue
+        if not (
+            isinstance(value, (int, float))
+            and math.isfinite(value)
+            and value in {0.0, 1.0}
+        ):
+            bad.append(f"{day}={value!r}")
+    if not bad:
+        return None
+    return (
+        "irrigation.daywat flags must be 0 (no irrigation) or 1 "
+        f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
+        "Use irrigation.daywatper for the fraction of properties "
+        "irrigating on a given day."
+    )
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -719,27 +767,9 @@ class IrrigationParams(
         switches, so any other value (a fraction, 2, NaN) has no defined
         meaning. ``None`` (unset) is still accepted.
         """
-        bad = [
-            f"{day}={value!r}"
-            for day in (
-                "monday",
-                "tuesday",
-                "wednesday",
-                "thursday",
-                "friday",
-                "saturday",
-                "sunday",
-            )
-            if (value := getattr(v, day, None)) is not None
-            and not (math.isfinite(value) and value in {0.0, 1.0})
-        ]
-        if bad:
-            raise ValueError(
-                "irrigation.daywat flags must be 0 (no irrigation) or 1 "
-                f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
-                "Use irrigation.daywatper for the fraction of properties "
-                "irrigating on a given day."
-            )
+        message = daywat_flag_error(v)
+        if message is not None:
+            raise ValueError(message)
         return v
 
     @field_validator("ie_start", "ie_end", mode="before")

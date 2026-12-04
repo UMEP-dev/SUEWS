@@ -64,6 +64,7 @@ from .human_activity import (
     AnthropogenicHeat,
     CO2Params,
     IrrigationParams,
+    daywat_flag_error,
 )
 from .site import (
     ArchetypeProperties,
@@ -2974,9 +2975,15 @@ class SUEWSConfig(DataModelBase):
                             f"{site_name}: properties.{fname} ({val!r}) must be in range [0, 1]"
                         )
 
-            # 6. IrrigationParams (faut + hourly profiles)
+            # 6. IrrigationParams (daywat flags, faut + hourly profiles)
             irr = getattr(props, "irrigation", None)
             if isinstance(irr, IrrigationParams):
+                # Weekday flags are 0 or 1 under every water-use method; re-check
+                # here so a post-load mutation cannot reach export or the
+                # engine (gh#517).
+                daywat_error = daywat_flag_error(irr.daywat)
+                if daywat_error is not None:
+                    errors.append(f"{site_name}: {daywat_error}")
                 irr_active = is_modelled_irrigation_active(water_use, irr)
                 faut_val = _unwrap_value(irr.faut)
                 if irr_active:

@@ -166,20 +166,11 @@ Restart Checkpoint
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Object-oriented SUEWS runs save ``{site}_SUEWS_checkpoint.json`` as the
-preferred restart artefact. It contains typed runtime state from the backend,
-elapsed model-time metadata, and schema versions, keyed by grid ID.
-
-The checkpoint does not contain the YAML configuration or forcing data. To
-continue a run, load the same YAML configuration, attach the next forcing
-period, and run from :meth:`~supy.SUEWSSimulation.from_checkpoint`. The
-current checkpoint schema version is 4; checkpoints written with schema
-version 1 (state only), 2 (legacy ``DailyState`` window) or 3 (older timer
-layout) must be regenerated before they can be continued. Chunked and restarted outputs are expected to match
-uninterrupted outputs within relative and absolute tolerances of ``1e-12``.
-
-Legacy ``df_state_SSss.csv`` and state parquet files remain documented for
-backwards compatibility and developer inspection, but they are not the preferred
-restart artefact for new object-oriented workflows.
+preferred typed restart artefact for continuation runs via
+:meth:`~supy.SUEWSSimulation.from_checkpoint`. For the checkpoint structure,
+schema version compatibility (v4), continuity tolerance (``1e-12``), and legacy
+``df_state`` compatibility notes, see :ref:`suews_checkpoint` in
+:doc:`/api/io-data-structures`.
 
 
 .. _output_stream_chunk:

@@ -1522,15 +1522,6 @@ def test_waterdist_user_docs_and_exported_schema_match_implementation() -> None:
     yaml_validation = (
         PROJECT_ROOT / "docs" / "source" / "inputs" / "yaml" / "validation.rst"
     ).read_text(encoding="utf-8")
-    legacy_table = (
-        PROJECT_ROOT
-        / "docs"
-        / "source"
-        / "inputs"
-        / "tables"
-        / "SUEWS_SiteInfo"
-        / "SUEWS_WithinGridWaterDist.rst"
-    ).read_text(encoding="utf-8")
     exported_schema = generate_json_schema()
     live_wd_schema = WaterDistribution.model_json_schema()
 
@@ -1552,10 +1543,6 @@ def test_waterdist_user_docs_and_exported_schema_match_implementation() -> None:
     assert ":ref:`waterdist_yaml_rules`" in yaml_validation
     assert "``sfr > 0``" in yaml_validation
     assert "normalised to absent at YAML load" in yaml_validation
-
-    # ASSERT: legacy SUEWS_WithinGridWaterDist.txt docs stay intact and cross-link YAML
-    assert "diagonal elements should be zero" in legacy_table
-    assert ":ref:`waterdist_yaml_rules`" in legacy_table
 
     # ASSERT: exported JSON Schema WaterDistribution metadata stays synced with live model
     exported_wd = exported_schema["$defs"]["WaterDistribution"]

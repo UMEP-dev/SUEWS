@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/yaml/index.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "9e6e368e2fb248d755960692750c725758744647ec37eb43f677e926215a4083",
+  "cache_key": [
+    "9e6e368e2fb248d755960692750c725758744647ec37eb43f677e926215a4083",
+    "v14.0",
+    "antigravity-gemini"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "YI-1",
+      "summary": "index.rst:228-235 switches from my_site/sample_config.yml created in Quick Start to bare config.yml without creating or declaring config.yml on the page.",
+      "evidence": [
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 4 (docs/source/inputs/yaml/index.rst, Compiler B step_4..step_6 page-caused-missing-input)"
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2561"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Interactive nano editor step (line 21)",
+    "Illustrative YAML fragments (lines 52-67, 79-103 minimal structure, 193-209 multi-file forcing, 274-320 London Urban with absent london_met_2020.txt)",
+    "Placeholder command suews init <directory> (line 336)"
+  ],
+  "evidence": [
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 4 (docs/source/inputs/yaml/index.rst)",
+    "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) executing suews init, suews validate, SUEWSSimulation.run(), and --dry-run --format json in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

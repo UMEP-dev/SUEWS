@@ -206,8 +206,6 @@ def _stebbs_storage(data: dict) -> None:
     )
     land_cover["bldgs"]["sfr"]["value"] = 0.0
     layers = props["vertical_layers"]
-    layers["veg_scale"]["value"][2] = 0.0
-    layers["veg_frac"]["value"][2] = 0.0
     layers["building_frac"]["value"] = [0.0, 0.0, 0.0]
 
 

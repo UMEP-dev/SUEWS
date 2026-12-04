@@ -484,7 +484,10 @@ def test_saved_local_ledger_mutations_fail(tree, mutation):
 )
 def test_real_ledger_dependency_mutations_reach_strict_exit(tree, mutation):
     path = tree / "test/data_model/test_legacy_table_roundtrip.py"
-    shutil.copyfile(ROOT / "test/data_model/test_legacy_table_roundtrip.py", path)
+    src_rel = checker.layout_paths.resolve_existing_repo_path(
+        ROOT, checker.LEGACY_TABLE_ROUNDTRIP_CANDIDATES
+    )
+    shutil.copyfile(ROOT / src_rel, path)
     path.write_text(
         path.read_text(encoding="utf-8") + f"\n{mutation}\n", encoding="utf-8"
     )

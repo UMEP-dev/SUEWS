@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/knowledge-pack.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "4a9e876e002c2ed1e6db343ac221a81f5e7fe41ef0c4724c17bf8b3e5cc09b88",
+  "cache_key": [
+    "4a9e876e002c2ed1e6db343ac221a81f5e7fe41ef0c4724c17bf8b3e5cc09b88",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Oversized (>32768 UTF-8 byte) window and single-line character-boundary splitting rules (lines 49-53).",
+    "Live SUEWS MCP server `suews://knowledge/manifest` and `suews://knowledge/query/{question}` resources (lines 106-109).",
+    "External `docs.suews.io/{stable,latest}/` reference links (lines 30-31)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Dual blind compiles: antigravity (4/4 steps passed with clean stderr; 2 compile-assertion JSON key guesses resolved by live manifest/query schema inspection confirming max_chunk_bytes=32768, git_sha=d39e44089c2dbdc7bcac80e30a2ea4da268d1328, and 5 cited matches) and gpt-6-astra medium (4/4 non-blocked steps passed, 3 blocked ref/URL journeys, 5/5 executable assertions passed)."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

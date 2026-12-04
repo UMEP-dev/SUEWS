@@ -1210,8 +1210,6 @@ def test_live_model_stebbs_shared_temps_enforced_under_ehc_and_dyohm() -> None:
             )
             lc["bldgs"]["sfr"]["value"] = 0.0
             vl = data["sites"][0]["properties"]["vertical_layers"]
-            vl["veg_scale"]["value"][2] = 0.0
-            vl["veg_frac"]["value"][2] = 0.0
             vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
 
         # 1. Nulling the whole stebbs block via unchecked live mutation is rejected.
@@ -1817,8 +1815,6 @@ def test_dry_run_api_staged_parity_for_spartacus_facet_thermal(
     )
     sp_lc["bldgs"]["sfr"]["value"] = 0.0
     vl = sp_data["sites"][0]["properties"]["vertical_layers"]
-    vl["veg_scale"]["value"][2] = 0.0
-    vl["veg_frac"]["value"][2] = 0.0
     vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
     for facet_key in ("roofs", "walls"):
         for facet in vl[facet_key]:
@@ -2173,8 +2169,6 @@ def test_dry_run_api_staged_parity_for_spartacus_inactive_facet_temperatures(
     )
     sp_lc["bldgs"]["sfr"]["value"] = 0.0
     vl = sp_data["sites"][0]["properties"]["vertical_layers"]
-    vl["veg_scale"]["value"][2] = 0.0
-    vl["veg_frac"]["value"][2] = 0.0
     vl["building_frac"]["value"] = [0.0, 0.0, 0.0]
     init = sp_data["sites"][0]["initial_states"]
     for facet_key in ("roofs", "walls"):

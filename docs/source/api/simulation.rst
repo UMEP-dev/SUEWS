@@ -19,7 +19,7 @@ Key Features
 - **Simple API**: Clean interface focused on essential functionality
 - **Format Support**: Save results in txt or parquet formats via OutputControl (``model.control.output``)
 
-For usage examples and tutorials, see :doc:`/sub-tutorials/suews-simulation-tutorial`.
+For usage examples and tutorials, see :doc:`/auto_examples/index`.
 
 Class Reference
 ---------------
@@ -188,7 +188,7 @@ starter configuration and forcing file (see :doc:`/workflow`).
 Related Documentation
 ---------------------
 
-- :doc:`/sub-tutorials/suews-simulation-tutorial` - Comprehensive tutorial with examples
+- :doc:`/auto_examples/index` - Executable Python tutorials and examples
 - :doc:`/inputs/yaml/index` - YAML configuration guide
 - :ref:`suews_checkpoint` - Typed checkpoint restart artefact
 - :doc:`/data-structures/df_forcing` - Forcing data format

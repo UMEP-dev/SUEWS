@@ -24,9 +24,6 @@ def radiation_inputs():
     config["model"]["physics"]["net_radiation"] = {"value": 1003}
     # Use the supported facet-resolved configuration at the schema boundary.
     config["model"]["physics"]["storage_heat"] = {"value": 5}
-    layers = config["sites"][0]["properties"]["vertical_layers"]
-    for field in ("veg_frac", "veg_scale"):
-        layers[field]["value"][-1] = 0.0
     run_rust = import_module("supy._run_rust")
     forcing = run_rust._prepare_forcing_block(sim.forcing.df.iloc[:2])
     return config, forcing.ravel(order="C").tolist(), run_rust._check_rust_available()

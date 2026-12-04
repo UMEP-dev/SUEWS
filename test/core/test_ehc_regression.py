@@ -64,7 +64,7 @@ def _with_vertical_layer_cp(layers, rho_cp):
 
 def _run_short_spartacus_ehc_with_building_cp(rho_cp):
     sim = sp.SUEWSSimulation.from_sample_data()
-    cfg = sim._config.model_dump(exclude_none=True, mode="json")
+    cfg = sim.config.model_dump(exclude_none=True, mode="json")
     land_cover = cfg["sites"][0]["properties"]["land_cover"]
     vertical_layers = cfg["sites"][0]["properties"]["vertical_layers"]
     vertical_layers["roofs"] = _with_vertical_layer_cp(vertical_layers["roofs"], rho_cp)
@@ -73,8 +73,6 @@ def _run_short_spartacus_ehc_with_building_cp(rho_cp):
     vertical_layers["veg_frac"]["value"][0] = (
         land_cover["evetr"]["sfr"]["value"] + land_cover["dectr"]["sfr"]["value"]
     )
-    vertical_layers["veg_frac"]["value"][2] = 0.0
-    vertical_layers["veg_scale"]["value"][2] = 0.0
     cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
     cfg["model"]["physics"]["storage_heat"] = {"value": 5}
     cfg["model"]["physics"]["ehc_surface_coupling"] = "explicit"
@@ -83,7 +81,7 @@ def _run_short_spartacus_ehc_with_building_cp(rho_cp):
 
     sim.update_config(cfg)
 
-    output = sim.run(end_date=sim._df_forcing.index[11])
+    output = sim.run(end_date=sim.forcing.df.index[11])
     return output.df["SUEWS", "QS"].to_numpy()
 
 
@@ -124,8 +122,6 @@ def test_ehc_building_facets_evap_matches_qe(coupling):
     vertical_layers["veg_frac"]["value"][0] = (
         land_cover["evetr"]["sfr"]["value"] + land_cover["dectr"]["sfr"]["value"]
     )
-    vertical_layers["veg_frac"]["value"][2] = 0.0
-    vertical_layers["veg_scale"]["value"][2] = 0.0
     cfg["model"]["physics"]["net_radiation"] = {"value": 1003}
     cfg["model"]["physics"]["storage_heat"] = {"value": 5}
     cfg["model"]["physics"]["ehc_surface_coupling"] = coupling

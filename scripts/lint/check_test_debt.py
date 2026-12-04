@@ -16,13 +16,39 @@ from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 import re
+import sys
 from typing import NamedTuple
 
 import yaml
 
+try:
+    from scripts.suews import test_layout_paths as layout_paths
+except ImportError:
+    _SUEWS_SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "suews"
+    if str(_SUEWS_SCRIPTS_DIR) not in sys.path:
+        sys.path.insert(0, str(_SUEWS_SCRIPTS_DIR))
+    import test_layout_paths as layout_paths  # type: ignore[no-redef]
+
 LINKS = "test/known_defects.yml"
 SCHEMA = "test/data_model/schema_contract_baseline.json"
+SCHEMA_CANDIDATES: tuple[str, ...] = (
+    SCHEMA,
+    "test/unit/schema_contract_baseline.json",
+    "test/fixtures/data_model/schema_contract_baseline.json",
+    "test/fixtures/schema_contract_baseline.json",
+)
 MUTATIONS = "test/data_model/known_mutation_gaps.json"
+MUTATIONS_CANDIDATES: tuple[str, ...] = (
+    MUTATIONS,
+    "test/unit/known_mutation_gaps.json",
+    "test/fixtures/data_model/known_mutation_gaps.json",
+    "test/fixtures/known_mutation_gaps.json",
+)
+LEGACY_TABLE_ROUNDTRIP = "test/data_model/test_legacy_table_roundtrip.py"
+LEGACY_TABLE_ROUNDTRIP_CANDIDATES: tuple[str, ...] = (
+    LEGACY_TABLE_ROUNDTRIP,
+    "test/unit/test_legacy_table_roundtrip.py",
+)
 JACOBIAN = "src/suews_bridge/tests/yaml_jacobian.rs"
 OBSERVER = "scripts/suews/gen_capi_field_observer.py"
 MANIFEST = "src/suews_bridge/test_observer/observer_manifest.rs"
@@ -1663,11 +1689,12 @@ def _counter_records(root, name, section, ledger, attribute):
 
 
 def _schema_records(root):
-    payload = _load(root, SCHEMA)
+    schema_path = layout_paths.resolve_existing_repo_path(root, SCHEMA_CANDIDATES)
+    payload = _load(root, schema_path)
     records = []
-    groups = _container(payload["groups"], dict, SCHEMA, "groups")
+    groups = _container(payload["groups"], dict, schema_path, "groups")
     for group, metadata in groups.items():
-        _container(metadata, dict, SCHEMA, f"groups/{group}")
+        _container(metadata, dict, schema_path, f"groups/{group}")
     sections = set(payload) - {
         "description",
         "baseline_commit",
@@ -1676,9 +1703,9 @@ def _schema_records(root):
         "doc_required_when_pending_from_yaml",
     }
     for section in sorted(sections):
-        categories = _container(payload[section], dict, SCHEMA, section)
+        categories = _container(payload[section], dict, schema_path, section)
         for category, fields in categories.items():
-            _container(fields, dict, SCHEMA, f"{section}/{category}")
+            _container(fields, dict, schema_path, f"{section}/{category}")
             if category == "summary_counts":
                 continue
             for field, group in fields.items():
@@ -1689,7 +1716,7 @@ def _schema_records(root):
                     _record(
                         "S",
                         f"{section}/{category}/{field}",
-                        SCHEMA,
+                        schema_path,
                         **attributes,
                     )
                 )
@@ -1697,11 +1724,15 @@ def _schema_records(root):
         "validator_warning_swallows",
         "doc_required_when_pending_from_yaml",
     ):
-        for field, value in _container(payload[section], dict, SCHEMA, section).items():
+        for field, value in _container(
+            payload[section], dict, schema_path, section
+        ).items():
             attributes = {"group": section}
             if isinstance(value, dict) and "owner_issue" in value:
                 attributes["owner_issue"] = value["owner_issue"]
-            records.append(_record("S", f"{section}/{field}", SCHEMA, **attributes))
+            records.append(
+                _record("S", f"{section}/{field}", schema_path, **attributes)
+            )
     return records
 
 
@@ -1729,14 +1760,17 @@ def _json_records(root):
         identifier = "::".join(item[key] for key in ("file", "proc", "var", "kind"))
         records.append(_record("U", identifier, name, file=item["file"]))
     records += _schema_records(root)
-    for item in _entries(_load(root, MUTATIONS), MUTATIONS):
+    mutations_path = layout_paths.resolve_existing_repo_path(root, MUTATIONS_CANDIDATES)
+    for item in _entries(_load(root, mutations_path), mutations_path):
         for key, expected in (("anchors", list), ("mutations", dict)):
-            _container(item[key], expected, MUTATIONS, f"entries/{item['id']}/{key}")
+            _container(
+                item[key], expected, mutations_path, f"entries/{item['id']}/{key}"
+            )
         records.append(
             _record(
                 "M",
                 item["id"],
-                MUTATIONS,
+                mutations_path,
                 category=item["category"],
                 owner_issue=item["owner_issue"],
                 slices=len(item["anchors"]) * len(item["mutations"]),
@@ -1852,13 +1886,16 @@ def _observer_records(root):
 
 def _python_ledger_records(root):
     records = []
+    legacy_table_path = layout_paths.resolve_existing_repo_path(
+        root, LEGACY_TABLE_ROUNDTRIP_CANDIDATES
+    )
     for ledger, path, name in (
         (
             "T1",
-            "test/data_model/test_legacy_table_roundtrip.py",
+            legacy_table_path,
             "_SENTINEL_CANONICALISED_COLS",
         ),
-        ("T2", "test/data_model/test_legacy_table_roundtrip.py", "_MLM_ALLOWED"),
+        ("T2", legacy_table_path, "_MLM_ALLOWED"),
         ("Z", "scripts/lint/check_saved_fortran_locals.py", "ALLOWED"),
         ("X1", OPTION_SWEEP, "OPTION_VALUES_XFAIL"),
     ):

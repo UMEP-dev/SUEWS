@@ -29,9 +29,6 @@ def run_surface_case(direct_albedo=False, storage_heat=5, ehc_surface_coupling=N
     state.loc[:, ("ground_albedo_dir_mult_fact", "0")] = 1.4 if direct_albedo else 1.0
     # Keep the canopy and land-cover ground areas identical.
     state.loc[:, ("building_frac", "(0,)")] = state[("sfr_surf", "(1,)")].iloc[0]
-    # The sample's highest layer is above both crowns.
-    state.loc[:, ("veg_frac", "(2,)")] = 0.0
-    state.loc[:, ("veg_scale", "(2,)")] = 0.0
     first = np.flatnonzero(forcing["kdown"].to_numpy() > 100)[0]
     forcing = forcing.iloc[first : first + 6].copy()
     output, final = run_simulation(forcing, state, serial_mode=True)
@@ -132,10 +129,6 @@ def test_spartacus_with_buildings_refuses_non_facet_storage_heat(storage_heat):
     )
     cfg_dict["model"]["physics"]["net_radiation"] = {"value": 1003}
     cfg_dict["model"]["physics"]["storage_heat"] = {"value": storage_heat}
-    layers = cfg_dict["sites"][0]["properties"]["vertical_layers"]
-    for key in ("veg_frac", "veg_scale"):
-        target = layers[key]["value"] if isinstance(layers[key], dict) else layers[key]
-        target[2] = 0.0
     with pytest.raises(ValueError, match="SPARTACUS with buildings"):
         SUEWSConfig.from_dict(cfg_dict)
 

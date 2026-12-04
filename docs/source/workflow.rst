@@ -306,7 +306,7 @@ The command prints "Validation failed" and exits with status 1 if any validation
 
 Scientific changes, such as initial temperatures and small surface-fraction corrections, are only suggested in the report, not written to the YAML. Use ``--science-fixes apply`` to write these changes, or ``--science-fixes off`` to suppress scientific suggestions while retaining validation checks.
 
-For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator (see :doc:`/api/python-cli-equivalents`).
+For the scientific fix policy, output files and report sections, see :doc:`/inputs/yaml/validation`; every rule the validator applies is listed in the :ref:`validation_rulebook`. From Python, :func:`supy.validate_config` and :meth:`~supy.SUEWSSimulation.check_readiness` run the same validator.
 
 Setup Your Site Tutorial
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -407,7 +407,7 @@ by ``sim.save()`` and ``suews run``, including streamed runs. Keep that sidecar
 with exported data. Bare DataFrame/file exports and ``output.save()`` do not
 carry this run-provenance record; use ``sim.save()`` when it is required.
 
-For detailed examples, see :doc:`/sub-tutorials/suews-simulation-tutorial`.
+For detailed examples, see :doc:`/auto_examples/index`.
 
 Data Requirements and Quality
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

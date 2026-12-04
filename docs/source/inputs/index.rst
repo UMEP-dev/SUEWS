@@ -31,9 +31,3 @@ SUEWS supports two formats for providing input parameters:
    transition_guide
    units_migration_guide
    yaml/validation
-
-.. toctree::
-   :maxdepth: 1
-   :caption: Table-based Input Format (Legacy - Deprecated)
-
-   tables/index

@@ -792,5 +792,4 @@ See Also
 - Machine-readable forcing contract export via ``suews contracts export forcing`` and published artefacts at `https://suews.io/contracts/forcing/ <https://suews.io/contracts/forcing/>`_
 - :doc:`/inputs/yaml/index` - YAML configuration including forcing file specification
 - :doc:`/inputs/yaml/validation` - Complete validation system documentation
-- :doc:`/inputs/tables/RunControl/RunControl` - Legacy model physics options reference
 - :doc:`/troubleshooting` - Common forcing data issues and solutions

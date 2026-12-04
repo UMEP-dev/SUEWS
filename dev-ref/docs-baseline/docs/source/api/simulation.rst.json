@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/api/simulation.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "c6709ba260c8d0ac50f22bd4cc669b7671213495f55088f224edd5f35968a93d",
+  "cache_key": [
+    "c6709ba260c8d0ac50f22bd4cc669b7671213495f55088f224edd5f35968a93d",
+    "v14.0",
+    "antigravity-gemini-primary"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "APISIM-F1",
+      "summary": "Quick Example re-runs starter EHC/DyOHM configuration at tstep=600, raising 105,408 kernel stability warnings (512 retained in output.kernel_warnings).",
+      "evidence": [
+        "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03): docs/source/api/simulation.rst lines 179-181, B[j1.s7] a12 and remote Linux x86_64 probe",
+        "Observed 105408 kernel warnings raised (512 recorded in sim.output.kernel_warnings): cal_tsfc_dyohm: time step may be too large for stability."
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2558"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Generated .. autosummary:: and .. autoclass:: SUEWSSimulation directives (routed to scripts/lint/check_code_text.py)",
+    "suews init starter-file generation",
+    "32-bit vs large-integer sites[].gridiv allocation and suews-engine run native string/batch interfaces (lines 197-224)"
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 artifact 4 (Stage 2 Batch 2 Exercise Report 2026-12-03) at commit d39e44089c2dbdc7bcac80e30a2ea4da268d1328 with supy==2026.12.3.dev20 (sha256:12c1559735dc336426af23591b8b4c7947746bbb10d79fbb58f73eb692923dd0)",
+    "Primary compile cache key: [c6709ba260c8d0ac50f22bd4cc669b7671213495f55088f224edd5f35968a93d, v14.0, antigravity-gemini-primary]; cross-family independent compile: gpt-6-astra (effort medium, blind attempt 1)"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

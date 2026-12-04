@@ -69,7 +69,7 @@ Get started immediately with the :ref:`Getting Started <getting_started>` guide,
 
 **Scientific Background:**
 
-Before performing SUEWS simulations, users should understand the :ref:`physical principles <physics_schemes>` and review `input requirements <input_files>` for their specific application.
+Before performing SUEWS simulations, users should understand the :ref:`physical principles <physics_schemes>` and review :ref:`input requirements <inputs_main>` for their specific application.
 
 
 How to get help in using SUEWS?

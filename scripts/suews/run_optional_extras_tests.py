@@ -22,6 +22,12 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 
+if __package__:
+    from .test_layout_paths import resolve_dual_layout_test_target
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_layout_paths import resolve_dual_layout_test_target
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SPARTACUS_BIN = (
     REPO_ROOT
@@ -54,7 +60,7 @@ class OptionalTestSuite:
     allow_dev_release_skip: bool = False
 
 
-OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
+_OPTIONAL_TEST_SUITE_SPECS: tuple[OptionalTestSuite, ...] = (
     OptionalTestSuite(
         name="cf_units",
         targets=(
@@ -80,6 +86,98 @@ OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = (
         min_expected_passed=12,
         allow_dev_release_skip=True,
     ),
+)
+
+
+def resolve_target(
+    target: str,
+    repo_root: Path = REPO_ROOT,
+    *,
+    source_layout: str | None = None,
+) -> str:
+    """Resolve one pytest target across legacy and Wave 3 ``test/`` layouts.
+
+    Parameters
+    ----------
+    target : str
+        Configured pytest target string (file path or ``file::member``).
+    repo_root : Path, optional
+        Repository root directory to search under.
+    source_layout : str | None, optional
+        Optional layout provenance of ``target`` (for shared paths such as
+        ``test/physics/``).
+
+    Returns
+    -------
+    str
+        Resolved pytest target string for the layout present under ``repo_root``.
+    """
+    return resolve_dual_layout_test_target(
+        target,
+        repo_root.resolve(),
+        source_layout=source_layout,
+    )
+
+
+def resolve_suite_targets(
+    suite: OptionalTestSuite,
+    repo_root: Path = REPO_ROOT,
+) -> tuple[str, ...]:
+    """Resolve all pytest targets in ``suite`` for the layout under ``repo_root``.
+
+    Parameters
+    ----------
+    suite : OptionalTestSuite
+        Suite specification whose targets should be resolved.
+    repo_root : Path, optional
+        Repository root directory to search under.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Resolved pytest targets preserving suite order.
+    """
+    resolved_root = repo_root.resolve()
+    return tuple(
+        resolve_dual_layout_test_target(
+            target,
+            resolved_root,
+            source_layout="legacy",
+        )
+        for target in suite.targets
+    )
+
+
+def build_optional_test_suites(
+    repo_root: Path = REPO_ROOT,
+) -> tuple[OptionalTestSuite, ...]:
+    """Build optional-extras suite definitions resolved against ``repo_root``.
+
+    Parameters
+    ----------
+    repo_root : Path, optional
+        Repository root directory used to resolve canonical suite targets
+        across legacy and Wave 3 ``test/`` layouts.
+
+    Returns
+    -------
+    tuple[OptionalTestSuite, ...]
+        Resolved suite definitions preserving canonical order and metadata.
+    """
+    resolved_root = repo_root.resolve()
+    return tuple(
+        OptionalTestSuite(
+            name=spec.name,
+            targets=resolve_suite_targets(spec, resolved_root),
+            min_expected_passed=spec.min_expected_passed,
+            allow_dev_release_skip=spec.allow_dev_release_skip,
+        )
+        for spec in _OPTIONAL_TEST_SUITE_SPECS
+    )
+
+
+OPTIONAL_TEST_SUITES: tuple[OptionalTestSuite, ...] = build_optional_test_suites(
+    REPO_ROOT
 )
 
 SUITE_BY_NAME: dict[str, OptionalTestSuite] = {
@@ -405,6 +503,7 @@ def run_suite(
     env["SUEWS_STANDALONE_SPARTACUS"] = str(spartacus_bin.resolve())
 
     start = time.monotonic()
+    resolved_targets = resolve_suite_targets(suite, repo_root)
     with tempfile.TemporaryDirectory(prefix=f"suews-opt-{suite.name}-") as tmp_dir:
         junit_path = Path(tmp_dir) / f"{suite.name}.xml"
         cmd = [
@@ -413,7 +512,7 @@ def run_suite(
             "pytest",
             "-v",
             f"--junitxml={junit_path}",
-            *suite.targets,
+            *resolved_targets,
         ]
         proc = subprocess.run(
             cmd,
@@ -569,6 +668,22 @@ def _resolve_spartacus_binary(explicit: Path | None, repo_root: Path) -> Path:
     )
 
 
+def _select_suites(
+    names: Sequence[str],
+    repo_root: Path,
+) -> list[OptionalTestSuite]:
+    """Select suites resolved for ``repo_root`` in requested or canonical order."""
+    suites = (
+        OPTIONAL_TEST_SUITES
+        if repo_root.resolve() == REPO_ROOT.resolve()
+        else build_optional_test_suites(repo_root)
+    )
+    if not names:
+        return list(suites)
+    suite_by_name = {suite.name: suite for suite in suites}
+    return [suite_by_name[name] for name in names]
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the optional-extras zero-skip verification CLI.
 
@@ -583,16 +698,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         Exit status (``0`` if every suite passed without unexpected skips, ``1`` otherwise).
     """
     args = build_parser().parse_args(argv)
-    selected = (
-        [SUITE_BY_NAME[name] for name in args.suites]
-        if args.suites
-        else list(OPTIONAL_TEST_SUITES)
-    )
+    selected = _select_suites(args.suites, args.repo_root)
 
     if args.list:
         for suite in selected:
             print(f"{suite.name} (min_expected={suite.min_expected_passed}):")
-            for target in suite.targets:
+            for target in resolve_suite_targets(suite, args.repo_root):
                 print(f"  - {target}")
         return 0
 

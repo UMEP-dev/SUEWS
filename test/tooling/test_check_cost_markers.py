@@ -2014,3 +2014,39 @@ def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresh
         assert parsed["ok"] is True
         assert parsed["budget_delta"] is None
         assert any("has no per-test records" in err for err in parsed["advisory_errors"])
+
+
+def test_build_normalised_node_map_preserves_exact_first_one_to_one_matching() -> None:
+    """Literal exact matches reserve targets and ambiguous norm-key aliases do not bind."""
+    # Literal exact match reserves the target regardless of source order
+    # (both literal-first and alias-first prevent ./ alias from double-claiming).
+    for ordered_sources in (
+        ["test/unit/test_x.py::test_a", "./test/unit/test_x.py::test_a"],
+        ["./test/unit/test_x.py::test_a", "test/unit/test_x.py::test_a"],
+    ):
+        assert checker.build_normalised_node_map(
+            ordered_sources,
+            ["test/unit/test_x.py::test_a"],
+        ) == {"test/unit/test_x.py::test_a": "test/unit/test_x.py::test_a"}
+
+    # Unambiguous single normalised alias binds cleanly when literal target is absent.
+    unique_norm = checker.build_normalised_node_map(
+        ["./test\\unit\\test_x.py::test_a"],
+        ["test/unit/test_x.py::test_a"],
+    )
+    assert unique_norm == {
+        "./test\\unit\\test_x.py::test_a": "test/unit/test_x.py::test_a"
+    }
+
+    # Competing source aliases or competing target aliases sharing one key are rejected.
+    ambig_sources = checker.build_normalised_node_map(
+        ["./test/unit/test_x.py::test_a", "test\\unit\\test_x.py::test_a"],
+        ["test/unit/test_x.py::test_a"],
+    )
+    assert ambig_sources == {}
+
+    ambig_targets = checker.build_normalised_node_map(
+        ["test\\unit\\test_x.py::test_a"],
+        ["test/unit/test_x.py::test_a", "./test/unit/test_x.py::test_a"],
+    )
+    assert ambig_targets == {}

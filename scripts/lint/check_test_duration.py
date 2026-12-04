@@ -57,7 +57,7 @@ to ``--write-baseline --baseline-schema 2``::
 Usage::
 
     python scripts/lint/check_test_duration.py ci-metrics/ [--tier TIER] [--markdown SUMMARY] [--json out.json]
-    python scripts/lint/check_test_duration.py ci-metrics/ --tier physics-core --test-file test/core/test_x.py --annotations
+    python scripts/lint/check_test_duration.py ci-metrics/ --tier physics-core --test-file test/unit/test_x.py --annotations
     python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 run_dir_1 run_dir_2 ... [--all-tier-runs nightly/*]
 """
 
@@ -1480,7 +1480,7 @@ def _build_lane_baseline(
     scaled_totals: list[float] = []
     measured_counts: list[int] = []
     for run_artefacts in run_artefacts_list:
-        run_node_map = cost_markers.build_cross_layout_node_map(
+        run_node_map = cost_markers.build_normalised_node_map(
             (
                 test.node_id
                 for artefact in run_artefacts
@@ -1809,8 +1809,6 @@ def _scale_artefact(
     changed_files: set[str],
     *,
     min_reference_matches: int,
-    source_layout: str | None = None,
-    target_layout: str | None = None,
     node_map: Mapping[str, str] | None = None,
 ) -> tuple[ArtefactScale, list[ScaledTest], int]:
     """Normalise one artefact against unchanged reference tests in ``lane_baseline``."""
@@ -1818,11 +1816,9 @@ def _scale_artefact(
     unmeasured = len(artefact.tests) - len(measured)
 
     if node_map is None:
-        node_map = cost_markers.build_cross_layout_node_map(
+        node_map = cost_markers.build_normalised_node_map(
             (test.node_id for test in measured),
             lane_baseline.reference_tests.keys(),
-            source_layout=source_layout,
-            target_layout=target_layout,
         )
 
     ratios: list[tuple[float, float]] = []
@@ -2081,8 +2077,6 @@ def _evaluate_lane(
     max_regression: float,
     min_reference_matches: int,
     min_coverage_ratio: float,
-    source_layout: str | None = None,
-    target_layout: str | None = None,
 ) -> tuple[LaneResult, list[ScaledTest]]:
     """Normalise every artefact in ``lane``, aggregate across shards, and judge total."""
     precondition_failure = _check_lane_preconditions(
@@ -2091,7 +2085,7 @@ def _evaluate_lane(
     if precondition_failure is not None:
         return precondition_failure, []
 
-    lane_node_map = cost_markers.build_cross_layout_node_map(
+    lane_node_map = cost_markers.build_normalised_node_map(
         (
             test.node_id
             for artefact in lane_artefacts
@@ -2099,8 +2093,6 @@ def _evaluate_lane(
             if test.measured
         ),
         lane_baseline.reference_tests.keys(),
-        source_layout=source_layout,
-        target_layout=target_layout,
     )
 
     artefact_scales: list[ArtefactScale] = []
@@ -2111,8 +2103,6 @@ def _evaluate_lane(
             lane_baseline,
             changed_files,
             min_reference_matches=min_reference_matches,
-            source_layout=source_layout,
-            target_layout=target_layout,
             node_map=lane_node_map,
         )
         artefact_scales.append(scale)
@@ -2487,15 +2477,6 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
-    run_layout = cost_markers.infer_nodes_layout(
-        test.node_id for art in artefact_list for test in art.tests
-    )
-    baseline_layout = cost_markers.infer_nodes_layout(
-        node_id
-        for lane_base in active_lanes.values()
-        for node_id in lane_base.reference_tests
-    )
-
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
@@ -2512,8 +2493,6 @@ def check_durations(
             max_regression=max_regression,
             min_reference_matches=min_reference_matches,
             min_coverage_ratio=min_coverage_ratio,
-            source_layout=run_layout,
-            target_layout=baseline_layout,
         )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)

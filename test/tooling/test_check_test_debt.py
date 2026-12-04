@@ -3,6 +3,7 @@
 import ast
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -278,7 +279,7 @@ _SYNTHETIC_TREE_FILES: dict[str, str] = {
         "    },\n"
         "];\n"
     ),
-    "test/data_model/test_legacy_table_roundtrip.py": (
+    checker.LEGACY_TABLE_ROUNDTRIP: (
         '_SENTINEL_CANONICALISED_COLS = {"FAI_Bldgs"}\n'
         '_MLM_DERIVED = {"hdd_id"}\n'
         '_MLM_COMMON = _MLM_DERIVED | {"alb"}\n'
@@ -483,11 +484,8 @@ def test_saved_local_ledger_mutations_fail(tree, mutation):
     "mutation", ['_MLM_COMMON.add("new")', '_MLM_DERIVED |= {"new"}']
 )
 def test_real_ledger_dependency_mutations_reach_strict_exit(tree, mutation):
-    path = tree / "test/data_model/test_legacy_table_roundtrip.py"
-    src_rel = checker.layout_paths.resolve_existing_repo_path(
-        ROOT, checker.LEGACY_TABLE_ROUNDTRIP_CANDIDATES
-    )
-    shutil.copyfile(ROOT / src_rel, path)
+    path = tree / checker.LEGACY_TABLE_ROUNDTRIP
+    shutil.copyfile(ROOT / checker.LEGACY_TABLE_ROUNDTRIP, path)
     path.write_text(
         path.read_text(encoding="utf-8") + f"\n{mutation}\n", encoding="utf-8"
     )
@@ -648,11 +646,35 @@ def test_wrong_container_types_are_reported(tree, capsys, name, keys, value):
 
 
 @pytest.mark.parametrize(
+    "name",
+    [
+        checker.SCHEMA,
+        checker.MUTATIONS,
+        checker.LEGACY_TABLE_ROUNDTRIP,
+    ],
+)
+def test_symlinked_ledger_files_are_rejected(tree, capsys, tmp_path, name):
+    outside = tmp_path / f"outside_{Path(name).name}"
+    outside.write_text((tree / name).read_text(encoding="utf-8"), encoding="utf-8")
+    target = tree / name
+    target.unlink()
+    try:
+        os.symlink(outside, target)
+    except OSError:
+        pytest.skip("OS does not permit creating symlinks in temp directory")
+
+    assert checker.main(["--root", str(tree), "--report"]) == 0
+    diagnostic = capsys.readouterr().out.split("## Errors", 1)[1]
+    assert "symlink or junction" in diagnostic
+    assert checker.main(["--root", str(tree), "--strict"]) == 1
+
+
+@pytest.mark.parametrize(
     "name, constant",
     [
         (checker.OBSERVER, "REVIEWED_UNBRIDGED_COMPONENTS"),
         (checker.OBSERVER, "REVIEWED_DRIVER_EXCLUDED_COMPONENTS"),
-        ("test/data_model/test_legacy_table_roundtrip.py", "_MLM_ALLOWED"),
+        (checker.LEGACY_TABLE_ROUNDTRIP, "_MLM_ALLOWED"),
         ("scripts/lint/check_saved_fortran_locals.py", "ALLOWED"),
     ],
 )

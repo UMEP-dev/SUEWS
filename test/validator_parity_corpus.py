@@ -334,9 +334,35 @@ def _issue_row(issue: Any, case_dir: Path | None = None) -> str:
 _LAST_MESSAGES: dict[str, str] = {}
 
 
+def _byte_digest(path: Path) -> str:
+    """Return a digest of *path*'s bytes: the input must not change at all."""
+    return hashlib.sha1(path.read_bytes()).hexdigest()[:10]
+
+
+def _inventory(case_dir: Path) -> set[Path]:
+    """Return every file and directory under *case_dir*, hidden ones included."""
+    return set(case_dir.rglob("*"))
+
+
+def _new_files(case_dir: Path, before: set[Path]) -> dict[str, str]:
+    """Return ``relative path: content digest`` for entries created since *before*.
+
+    Hidden staging directories are walked too: a rejected configuration's
+    evidence lives there. Their random names are scrubbed so the relative
+    paths compare across runs.
+    """
+    return {
+        _scrub(p.relative_to(case_dir).as_posix(), case_dir): (
+            "dir" if p.is_dir() else _artefact_digest(p, case_dir)
+        )
+        for p in sorted(_inventory(case_dir) - before)
+    }
+
+
 def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
     case_dir = cfg_path.parent
-    input_digest = _artefact_digest(cfg_path, case_dir)
+    input_digest = _byte_digest(cfg_path)
+    before = _inventory(case_dir)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         report = validate_config(str(cfg_path), **profile)
@@ -356,7 +382,12 @@ def _run_one(cfg_path: Path, profile: dict[str, Any]) -> dict[str, Any]:
         "verdict": report.verdict,
         "phases_run": [phase.phase for phase in report.phases],
         "issues": issues,
-        "input_unchanged": _artefact_digest(cfg_path, case_dir) == input_digest,
+        # The whole public serialisation (PASS issues, categories, phase
+        # extras), so a field the rows above leave out still counts.
+        "report_digest": _digest(report.to_dict(), case_dir),
+        "input_unchanged": _byte_digest(cfg_path) == input_digest,
+        # The engine writes nothing unless asked to.
+        "written": _new_files(case_dir, before),
     }
 
 
@@ -395,6 +426,17 @@ def _key_paths(node: Any, path: str = "") -> list[str]:
             if key != "phases":
                 paths.extend(_key_paths(value, child))
     return paths
+
+
+def _without_meta_values(envelope: dict[str, Any]) -> dict[str, Any]:
+    """Return *envelope* with each ``meta`` value replaced by its type name."""
+    meta = envelope.get("meta")
+    if not isinstance(meta, dict):
+        return envelope
+    return {
+        **envelope,
+        "meta": {key: type(value).__name__ for key, value in meta.items()},
+    }
 
 
 def _message_rows(entries: Any, case_dir: Path) -> list[str]:
@@ -446,8 +488,8 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
     )
 
     case_dir = cfg_path.parent
-    before = {p.name for p in case_dir.iterdir()}
-    input_digest = _artefact_digest(cfg_path, case_dir)
+    before = _inventory(case_dir)
+    input_digest = _byte_digest(cfg_path)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         result = CliRunner().invoke(
@@ -475,11 +517,7 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         for phase in phases
         for issue in phase.get("issues") or []
     })
-    written = {
-        p.name: _artefact_digest(p, case_dir)
-        for p in sorted(case_dir.iterdir())
-        if p.name not in before and not p.name.startswith(".")
-    }
+    written = _new_files(case_dir, before)
     return {
         "status": envelope.get("status"),
         "verdict": report.get("verdict"),
@@ -496,8 +534,12 @@ def _run_cli(cfg_path: Path, args: list[str]) -> dict[str, Any]:
         "warnings": _message_rows(envelope.get("warnings"), case_dir),
         "exit_code": result.exit_code,
         "stderr_empty": not result.stderr.strip(),
-        "input_unchanged": _artefact_digest(cfg_path, case_dir) == input_digest,
+        "input_unchanged": _byte_digest(cfg_path) == input_digest,
         "written": written,
+        # The whole envelope as a JSON consumer reads it: field presence,
+        # types and values, with the volatile ``meta`` values reduced to
+        # their types.
+        "envelope_digest": _digest(_without_meta_values(envelope), case_dir),
     }
 
 

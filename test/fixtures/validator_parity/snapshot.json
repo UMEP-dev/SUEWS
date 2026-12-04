@@ -11,6 +11,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "97d11e75d8",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -58,6 +59,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_enum.json": "eadd97cfa0",
+    ".suews-validate-<id>/report_bad_enum.txt": "8899d06106",
+    ".suews-validate-<id>/temp_reportA_bad_enum.json": "d95f966884",
+    ".suews-validate-<id>/temp_reportA_bad_enum.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_enum.json": "65aaae0841",
+    ".suews-validate-<id>/temp_reportB_bad_enum.txt": "23e7351fca",
+    ".suews-validate-<id>/updatedA_bad_enum.yml": "ed733b278c",
+    ".suews-validate-<id>/updated_bad_enum.yml": "ed733b278c",
     "report_bad_enum.json": "eadd97cfa0",
     "report_bad_enum.txt": "8899d06106",
     "updated_bad_enum.yml": "ed733b278c"
@@ -74,6 +84,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "97d11e75d8",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -121,6 +132,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_enum.json": "eadd97cfa0",
+    ".suews-validate-<id>/report_bad_enum.txt": "8899d06106",
+    ".suews-validate-<id>/temp_reportA_bad_enum.json": "d95f966884",
+    ".suews-validate-<id>/temp_reportA_bad_enum.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_enum.json": "65aaae0841",
+    ".suews-validate-<id>/temp_reportB_bad_enum.txt": "23e7351fca",
+    ".suews-validate-<id>/updatedA_bad_enum.yml": "ed733b278c",
+    ".suews-validate-<id>/updated_bad_enum.yml": "ed733b278c",
     "report_bad_enum.json": "eadd97cfa0",
     "report_bad_enum.txt": "8899d06106",
     "updated_bad_enum.yml": "ed733b278c"
@@ -139,7 +159,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "a73c71b203",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -154,7 +176,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "a73c71b203",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -169,7 +193,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "a73c71b203",
+   "verdict": "incomplete",
+   "written": {}
   }
  },
  "bad_enum_and_sfr": {
@@ -184,6 +210,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "2e5a526c25",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -233,6 +260,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_enum_and_sfr.json": "f7a231f08f",
+    ".suews-validate-<id>/report_bad_enum_and_sfr.txt": "a561bad39a",
+    ".suews-validate-<id>/temp_reportA_bad_enum_and_sfr.json": "65460fc4c6",
+    ".suews-validate-<id>/temp_reportA_bad_enum_and_sfr.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_enum_and_sfr.json": "0090a11900",
+    ".suews-validate-<id>/temp_reportB_bad_enum_and_sfr.txt": "801de3c6ed",
+    ".suews-validate-<id>/updatedA_bad_enum_and_sfr.yml": "51eb6ab826",
+    ".suews-validate-<id>/updated_bad_enum_and_sfr.yml": "51eb6ab826",
     "report_bad_enum_and_sfr.json": "f7a231f08f",
     "report_bad_enum_and_sfr.txt": "a561bad39a",
     "updated_bad_enum_and_sfr.yml": "51eb6ab826"
@@ -249,6 +285,7 @@
     "updated_yaml": "<tmp>/updated_bad_enum_and_sfr.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "2e5a526c25",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -298,6 +335,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_enum_and_sfr.json": "f7a231f08f",
+    ".suews-validate-<id>/report_bad_enum_and_sfr.txt": "a561bad39a",
+    ".suews-validate-<id>/temp_reportA_bad_enum_and_sfr.json": "65460fc4c6",
+    ".suews-validate-<id>/temp_reportA_bad_enum_and_sfr.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_enum_and_sfr.json": "0090a11900",
+    ".suews-validate-<id>/temp_reportB_bad_enum_and_sfr.txt": "801de3c6ed",
+    ".suews-validate-<id>/updatedA_bad_enum_and_sfr.yml": "51eb6ab826",
+    ".suews-validate-<id>/updated_bad_enum_and_sfr.yml": "51eb6ab826",
     "report_bad_enum_and_sfr.json": "f7a231f08f",
     "report_bad_enum_and_sfr.txt": "a561bad39a",
     "updated_bad_enum_and_sfr.yml": "51eb6ab826"
@@ -317,7 +363,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "4a0dab4784",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -333,7 +381,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "4a0dab4784",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -349,7 +399,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "4a0dab4784",
+   "verdict": "incomplete",
+   "written": {}
   }
  },
  "bad_rsl_name": {
@@ -364,6 +416,7 @@
     "updated_yaml": "<tmp>/updated_bad_rsl_name.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "b7ea003d8d",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -409,6 +462,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_rsl_name.json": "dff0a24433",
+    ".suews-validate-<id>/report_bad_rsl_name.txt": "c57d610a34",
+    ".suews-validate-<id>/temp_reportA_bad_rsl_name.json": "ad14fb2d0c",
+    ".suews-validate-<id>/temp_reportA_bad_rsl_name.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_rsl_name.json": "22b35c172f",
+    ".suews-validate-<id>/temp_reportB_bad_rsl_name.txt": "3e8d36c304",
+    ".suews-validate-<id>/updatedA_bad_rsl_name.yml": "99e419b660",
+    ".suews-validate-<id>/updated_bad_rsl_name.yml": "99e419b660",
     "report_bad_rsl_name.json": "dff0a24433",
     "report_bad_rsl_name.txt": "c57d610a34",
     "updated_bad_rsl_name.yml": "99e419b660"
@@ -425,6 +487,7 @@
     "updated_yaml": "<tmp>/updated_bad_rsl_name.yml",
     "verdict": "incomplete"
    },
+   "envelope_digest": "b7ea003d8d",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -470,6 +533,15 @@
    "verdict": "incomplete",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_bad_rsl_name.json": "dff0a24433",
+    ".suews-validate-<id>/report_bad_rsl_name.txt": "c57d610a34",
+    ".suews-validate-<id>/temp_reportA_bad_rsl_name.json": "ad14fb2d0c",
+    ".suews-validate-<id>/temp_reportA_bad_rsl_name.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_bad_rsl_name.json": "22b35c172f",
+    ".suews-validate-<id>/temp_reportB_bad_rsl_name.txt": "3e8d36c304",
+    ".suews-validate-<id>/updatedA_bad_rsl_name.yml": "99e419b660",
+    ".suews-validate-<id>/updated_bad_rsl_name.yml": "99e419b660",
     "report_bad_rsl_name.json": "dff0a24433",
     "report_bad_rsl_name.txt": "c57d610a34",
     "updated_bad_rsl_name.yml": "99e419b660"
@@ -487,7 +559,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "5ab2798bd7",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -501,7 +575,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "5ab2798bd7",
+   "verdict": "incomplete",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -515,7 +591,9 @@
     "A",
     "B"
    ],
-   "verdict": "incomplete"
+   "report_digest": "5ab2798bd7",
+   "verdict": "incomplete",
+   "written": {}
   }
  },
  "dls_half": {
@@ -530,6 +608,7 @@
     "updated_yaml": "<tmp>/updated_dls_half.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "8cb39cc8be",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -573,6 +652,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_dls_half.json": "2a782c3422",
+    ".suews-validate-<id>/report_dls_half.txt": "867e8eb26d",
+    ".suews-validate-<id>/temp_reportA_dls_half.json": "e5f02a3e5c",
+    ".suews-validate-<id>/temp_reportA_dls_half.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_dls_half.json": "009ff4f2c0",
+    ".suews-validate-<id>/temp_reportB_dls_half.txt": "c73728933d",
+    ".suews-validate-<id>/updatedA_dls_half.yml": "1da0d467f6",
+    ".suews-validate-<id>/updated_dls_half.yml": "1da0d467f6",
     "report_dls_half.json": "2a782c3422",
     "report_dls_half.txt": "867e8eb26d",
     "updated_dls_half.yml": "1da0d467f6"
@@ -589,6 +677,7 @@
     "updated_yaml": "<tmp>/updated_dls_half.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "3ca42929f5",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -689,7 +778,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "abfb92d26d",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -743,7 +834,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "1242e68a8b",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -756,7 +849,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "abfb92d26d",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "forcing_height_low": {
@@ -771,6 +866,7 @@
     "updated_yaml": "<tmp>/updated_forcing_height_low.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "5bb4f66833",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -815,6 +911,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_forcing_height_low.json": "eb00aa3beb",
+    ".suews-validate-<id>/report_forcing_height_low.txt": "ea9822b91b",
+    ".suews-validate-<id>/temp_reportA_forcing_height_low.json": "3a72adbdb1",
+    ".suews-validate-<id>/temp_reportA_forcing_height_low.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_forcing_height_low.json": "e98998f1ca",
+    ".suews-validate-<id>/temp_reportB_forcing_height_low.txt": "389b780608",
+    ".suews-validate-<id>/updatedA_forcing_height_low.yml": "77e08ef777",
+    ".suews-validate-<id>/updated_forcing_height_low.yml": "77e08ef777",
     "report_forcing_height_low.json": "eb00aa3beb",
     "report_forcing_height_low.txt": "ea9822b91b",
     "updated_forcing_height_low.yml": "77e08ef777"
@@ -831,6 +936,7 @@
     "updated_yaml": "<tmp>/updated_forcing_height_low.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "5bb4f66833",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -875,6 +981,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_forcing_height_low.json": "eb00aa3beb",
+    ".suews-validate-<id>/report_forcing_height_low.txt": "ea9822b91b",
+    ".suews-validate-<id>/temp_reportA_forcing_height_low.json": "3a72adbdb1",
+    ".suews-validate-<id>/temp_reportA_forcing_height_low.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_forcing_height_low.json": "e98998f1ca",
+    ".suews-validate-<id>/temp_reportB_forcing_height_low.txt": "389b780608",
+    ".suews-validate-<id>/updatedA_forcing_height_low.yml": "77e08ef777",
+    ".suews-validate-<id>/updated_forcing_height_low.yml": "77e08ef777",
     "report_forcing_height_low.json": "eb00aa3beb",
     "report_forcing_height_low.txt": "ea9822b91b",
     "updated_forcing_height_low.yml": "77e08ef777"
@@ -892,7 +1007,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "e18f2eb1d1",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -906,7 +1023,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "e18f2eb1d1",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -920,7 +1039,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "e18f2eb1d1",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "legacy_and_current": {
@@ -935,6 +1056,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "1317495743",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1035,6 +1157,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "92884bcccc",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1155,7 +1278,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "405462d6bc",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -1188,7 +1313,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8b6c782439",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -1221,7 +1348,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "405462d6bc",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "legacy_spellings": {
@@ -1236,6 +1365,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "19a2b7ff7e",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1341,6 +1471,7 @@
     "updated_yaml": "<tmp>/updated_legacy_spellings.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "d8e75ce714",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1492,7 +1623,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "37e83c715d",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -1551,7 +1684,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "d28e88b7b1",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -1610,7 +1745,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "37e83c715d",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "legacy_stebbs_parameters": {
@@ -1625,6 +1762,7 @@
     "updated_yaml": "<tmp>/updated_legacy_stebbs_parameters.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "34d95a0394",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1724,6 +1862,7 @@
     "updated_yaml": "<tmp>/updated_legacy_stebbs_parameters.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "1288a2db52",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -1863,7 +2002,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "9f6e89a2ce",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -1916,7 +2057,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "bd143059ab",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -1969,7 +2112,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "9f6e89a2ce",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "missing_bldgs": {
@@ -1984,6 +2129,7 @@
     "updated_yaml": "<tmp>/updated_missing_bldgs.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "91d7e40fe1",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2028,6 +2174,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_missing_bldgs.json": "4853151cfb",
+    ".suews-validate-<id>/report_missing_bldgs.txt": "16bd10c20f",
+    ".suews-validate-<id>/temp_reportA_missing_bldgs.json": "6534f7c5be",
+    ".suews-validate-<id>/temp_reportA_missing_bldgs.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_missing_bldgs.json": "e9feb6919a",
+    ".suews-validate-<id>/temp_reportB_missing_bldgs.txt": "f43fb6f971",
+    ".suews-validate-<id>/updatedA_missing_bldgs.yml": "d592229fa3",
+    ".suews-validate-<id>/updated_missing_bldgs.yml": "d592229fa3",
     "report_missing_bldgs.json": "4853151cfb",
     "report_missing_bldgs.txt": "16bd10c20f",
     "updated_missing_bldgs.yml": "d592229fa3"
@@ -2044,6 +2199,7 @@
     "updated_yaml": "<tmp>/updated_missing_bldgs.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "91d7e40fe1",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2088,6 +2244,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_missing_bldgs.json": "4853151cfb",
+    ".suews-validate-<id>/report_missing_bldgs.txt": "16bd10c20f",
+    ".suews-validate-<id>/temp_reportA_missing_bldgs.json": "6534f7c5be",
+    ".suews-validate-<id>/temp_reportA_missing_bldgs.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_missing_bldgs.json": "e9feb6919a",
+    ".suews-validate-<id>/temp_reportB_missing_bldgs.txt": "f43fb6f971",
+    ".suews-validate-<id>/updatedA_missing_bldgs.yml": "d592229fa3",
+    ".suews-validate-<id>/updated_missing_bldgs.yml": "d592229fa3",
     "report_missing_bldgs.json": "4853151cfb",
     "report_missing_bldgs.txt": "16bd10c20f",
     "updated_missing_bldgs.yml": "d592229fa3"
@@ -2105,7 +2270,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "69443e163a",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -2119,7 +2286,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "69443e163a",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -2133,7 +2302,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "69443e163a",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "multi_site_duplicate_gridiv": {
@@ -2149,6 +2320,7 @@
     "updated_yaml": "<tmp>/updated_multi_site_duplicate_gridiv.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "594831aff7",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2270,6 +2442,19 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_multi_site_duplicate_gridiv.json": "3eca109370",
+    ".suews-validate-<id>/report_multi_site_duplicate_gridiv.txt": "8532574f18",
+    ".suews-validate-<id>/temp_reportA_multi_site_duplicate_gridiv.json": "82f95aabc4",
+    ".suews-validate-<id>/temp_reportA_multi_site_duplicate_gridiv.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_multi_site_duplicate_gridiv.json": "785fb3a90b",
+    ".suews-validate-<id>/temp_reportB_multi_site_duplicate_gridiv.txt": "729dcf483d",
+    ".suews-validate-<id>/temp_reportC_multi_site_duplicate_gridiv.json": "1f6bcb7494",
+    ".suews-validate-<id>/temp_reportC_multi_site_duplicate_gridiv.txt": "6001fe219e",
+    ".suews-validate-<id>/updatedA_multi_site_duplicate_gridiv.yml": "b51e1f31a6",
+    ".suews-validate-<id>/updatedB_multi_site_duplicate_gridiv.yml": "c7fa81d654",
+    ".suews-validate-<id>/updatedC_multi_site_duplicate_gridiv.yml": "c7fa81d654",
+    ".suews-validate-<id>/updated_multi_site_duplicate_gridiv.yml": "c7fa81d654",
     "report_multi_site_duplicate_gridiv.json": "3eca109370",
     "report_multi_site_duplicate_gridiv.txt": "8532574f18",
     "updated_multi_site_duplicate_gridiv.yml": "c7fa81d654"
@@ -2287,6 +2472,7 @@
     "updated_yaml": "<tmp>/updated_multi_site_duplicate_gridiv.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "1f9ac933d9",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2408,6 +2594,19 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_multi_site_duplicate_gridiv.json": "d012eda17b",
+    ".suews-validate-<id>/report_multi_site_duplicate_gridiv.txt": "5d5b994592",
+    ".suews-validate-<id>/temp_reportA_multi_site_duplicate_gridiv.json": "82f95aabc4",
+    ".suews-validate-<id>/temp_reportA_multi_site_duplicate_gridiv.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_multi_site_duplicate_gridiv.json": "bf923fa0d6",
+    ".suews-validate-<id>/temp_reportB_multi_site_duplicate_gridiv.txt": "b936dfa60a",
+    ".suews-validate-<id>/temp_reportC_multi_site_duplicate_gridiv.json": "1f6bcb7494",
+    ".suews-validate-<id>/temp_reportC_multi_site_duplicate_gridiv.txt": "6001fe219e",
+    ".suews-validate-<id>/updatedA_multi_site_duplicate_gridiv.yml": "b51e1f31a6",
+    ".suews-validate-<id>/updatedB_multi_site_duplicate_gridiv.yml": "3c6d7b5c2c",
+    ".suews-validate-<id>/updatedC_multi_site_duplicate_gridiv.yml": "3c6d7b5c2c",
+    ".suews-validate-<id>/updated_multi_site_duplicate_gridiv.yml": "3c6d7b5c2c",
     "report_multi_site_duplicate_gridiv.json": "d012eda17b",
     "report_multi_site_duplicate_gridiv.txt": "5d5b994592",
     "updated_multi_site_duplicate_gridiv.yml": "3c6d7b5c2c"
@@ -2501,7 +2700,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "4d35888660",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -2591,7 +2792,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "fc31f669a1",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -2681,7 +2884,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "4d35888660",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "multi_site_missing": {
@@ -2696,6 +2901,7 @@
     "updated_yaml": "<tmp>/updated_multi_site_missing.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "87ca427cae",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2741,6 +2947,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_multi_site_missing.json": "aa555762f5",
+    ".suews-validate-<id>/report_multi_site_missing.txt": "b9df57a2a9",
+    ".suews-validate-<id>/temp_reportA_multi_site_missing.json": "5948d93a8e",
+    ".suews-validate-<id>/temp_reportA_multi_site_missing.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_multi_site_missing.json": "a054c19ea5",
+    ".suews-validate-<id>/temp_reportB_multi_site_missing.txt": "66301a681a",
+    ".suews-validate-<id>/updatedA_multi_site_missing.yml": "f1ec0393de",
+    ".suews-validate-<id>/updated_multi_site_missing.yml": "f1ec0393de",
     "report_multi_site_missing.json": "aa555762f5",
     "report_multi_site_missing.txt": "b9df57a2a9",
     "updated_multi_site_missing.yml": "f1ec0393de"
@@ -2757,6 +2972,7 @@
     "updated_yaml": "<tmp>/updated_multi_site_missing.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "87ca427cae",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2802,6 +3018,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_multi_site_missing.json": "aa555762f5",
+    ".suews-validate-<id>/report_multi_site_missing.txt": "b9df57a2a9",
+    ".suews-validate-<id>/temp_reportA_multi_site_missing.json": "5948d93a8e",
+    ".suews-validate-<id>/temp_reportA_multi_site_missing.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_multi_site_missing.json": "a054c19ea5",
+    ".suews-validate-<id>/temp_reportB_multi_site_missing.txt": "66301a681a",
+    ".suews-validate-<id>/updatedA_multi_site_missing.yml": "f1ec0393de",
+    ".suews-validate-<id>/updated_multi_site_missing.yml": "f1ec0393de",
     "report_multi_site_missing.json": "aa555762f5",
     "report_multi_site_missing.txt": "b9df57a2a9",
     "updated_multi_site_missing.yml": "f1ec0393de"
@@ -2820,7 +3045,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8c12682d43",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -2835,7 +3062,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8c12682d43",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -2850,7 +3079,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8c12682d43",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "negative_z": {
@@ -2865,6 +3096,7 @@
     "updated_yaml": "<tmp>/updated_negative_z.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "6fbdd7a319",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2909,6 +3141,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_negative_z.json": "bb94a111bc",
+    ".suews-validate-<id>/report_negative_z.txt": "0a98a8c09c",
+    ".suews-validate-<id>/temp_reportA_negative_z.json": "267203da43",
+    ".suews-validate-<id>/temp_reportA_negative_z.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_negative_z.json": "38040352a7",
+    ".suews-validate-<id>/temp_reportB_negative_z.txt": "67629612b1",
+    ".suews-validate-<id>/updatedA_negative_z.yml": "d6545b6576",
+    ".suews-validate-<id>/updated_negative_z.yml": "d6545b6576",
     "report_negative_z.json": "bb94a111bc",
     "report_negative_z.txt": "0a98a8c09c",
     "updated_negative_z.yml": "d6545b6576"
@@ -2925,6 +3166,7 @@
     "updated_yaml": "<tmp>/updated_negative_z.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "6fbdd7a319",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -2969,6 +3211,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_negative_z.json": "bb94a111bc",
+    ".suews-validate-<id>/report_negative_z.txt": "0a98a8c09c",
+    ".suews-validate-<id>/temp_reportA_negative_z.json": "267203da43",
+    ".suews-validate-<id>/temp_reportA_negative_z.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_negative_z.json": "38040352a7",
+    ".suews-validate-<id>/temp_reportB_negative_z.txt": "67629612b1",
+    ".suews-validate-<id>/updatedA_negative_z.yml": "d6545b6576",
+    ".suews-validate-<id>/updated_negative_z.yml": "d6545b6576",
     "report_negative_z.json": "bb94a111bc",
     "report_negative_z.txt": "0a98a8c09c",
     "updated_negative_z.yml": "d6545b6576"
@@ -2986,7 +3237,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f6f36811a9",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -3000,7 +3253,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f6f36811a9",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -3014,7 +3269,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f6f36811a9",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "null_start_end": {
@@ -3029,6 +3286,7 @@
     "updated_yaml": "<tmp>/updated_null_start_end.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "9f9afab371",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -3127,6 +3385,7 @@
     "updated_yaml": "<tmp>/updated_null_start_end.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "f59f4b1613",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -3264,7 +3523,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "39fe0218e7",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -3316,7 +3577,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "5720f09368",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -3368,7 +3631,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "39fe0218e7",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "release_2025.10.15": {
@@ -3382,6 +3647,7 @@
     "updated_yaml": "<tmp>/updated_release_2025.10.15.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "f524d84b7a",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -3717,6 +3983,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2025.10.15.json": "d264755ee5",
+    ".suews-validate-<id>/report_release_2025.10.15.txt": "bb23367886",
+    ".suews-validate-<id>/temp_reportA_release_2025.10.15.json": "80b807881f",
+    ".suews-validate-<id>/temp_reportA_release_2025.10.15.txt": "e4e4692840",
+    ".suews-validate-<id>/updatedA_release_2025.10.15.yml": "377a73e877",
+    ".suews-validate-<id>/updated_release_2025.10.15.yml": "377a73e877",
     "report_release_2025.10.15.json": "d264755ee5",
     "report_release_2025.10.15.txt": "bb23367886",
     "updated_release_2025.10.15.yml": "377a73e877"
@@ -3732,6 +4005,7 @@
     "updated_yaml": "<tmp>/updated_release_2025.10.15.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "f524d84b7a",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -4067,6 +4341,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2025.10.15.json": "d264755ee5",
+    ".suews-validate-<id>/report_release_2025.10.15.txt": "bb23367886",
+    ".suews-validate-<id>/temp_reportA_release_2025.10.15.json": "80b807881f",
+    ".suews-validate-<id>/temp_reportA_release_2025.10.15.txt": "e4e4692840",
+    ".suews-validate-<id>/updatedA_release_2025.10.15.yml": "377a73e877",
+    ".suews-validate-<id>/updated_release_2025.10.15.yml": "377a73e877",
     "report_release_2025.10.15.json": "d264755ee5",
     "report_release_2025.10.15.txt": "bb23367886",
     "updated_release_2025.10.15.yml": "377a73e877"
@@ -4397,7 +4678,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8ffba90abb",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -4724,7 +5007,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "1183b9a096",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -5051,7 +5336,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8ffba90abb",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "release_2025.11.20": {
@@ -5065,6 +5352,7 @@
     "updated_yaml": "<tmp>/updated_release_2025.11.20.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "5a372ea91b",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -5402,6 +5690,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2025.11.20.json": "65ab820b83",
+    ".suews-validate-<id>/report_release_2025.11.20.txt": "05bb4fccc9",
+    ".suews-validate-<id>/temp_reportA_release_2025.11.20.json": "956ac86c6b",
+    ".suews-validate-<id>/temp_reportA_release_2025.11.20.txt": "762dff9d56",
+    ".suews-validate-<id>/updatedA_release_2025.11.20.yml": "efe1501bdc",
+    ".suews-validate-<id>/updated_release_2025.11.20.yml": "efe1501bdc",
     "report_release_2025.11.20.json": "65ab820b83",
     "report_release_2025.11.20.txt": "05bb4fccc9",
     "updated_release_2025.11.20.yml": "efe1501bdc"
@@ -5417,6 +5712,7 @@
     "updated_yaml": "<tmp>/updated_release_2025.11.20.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "5a372ea91b",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -5754,6 +6050,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2025.11.20.json": "65ab820b83",
+    ".suews-validate-<id>/report_release_2025.11.20.txt": "05bb4fccc9",
+    ".suews-validate-<id>/temp_reportA_release_2025.11.20.json": "956ac86c6b",
+    ".suews-validate-<id>/temp_reportA_release_2025.11.20.txt": "762dff9d56",
+    ".suews-validate-<id>/updatedA_release_2025.11.20.yml": "efe1501bdc",
+    ".suews-validate-<id>/updated_release_2025.11.20.yml": "efe1501bdc",
     "report_release_2025.11.20.json": "65ab820b83",
     "report_release_2025.11.20.txt": "05bb4fccc9",
     "updated_release_2025.11.20.yml": "efe1501bdc"
@@ -6086,7 +6389,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "2e6fb1556e",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -6415,7 +6720,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "a25f8d49ec",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -6744,7 +7051,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "2e6fb1556e",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "release_2026.1.28": {
@@ -6758,6 +7067,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.1.28.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "dc3acd129c",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -7102,6 +7412,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.1.28.json": "7567b193f8",
+    ".suews-validate-<id>/report_release_2026.1.28.txt": "574c8edfa9",
+    ".suews-validate-<id>/temp_reportA_release_2026.1.28.json": "0a03aac732",
+    ".suews-validate-<id>/temp_reportA_release_2026.1.28.txt": "33837423ff",
+    ".suews-validate-<id>/updatedA_release_2026.1.28.yml": "038baf77cd",
+    ".suews-validate-<id>/updated_release_2026.1.28.yml": "038baf77cd",
     "report_release_2026.1.28.json": "7567b193f8",
     "report_release_2026.1.28.txt": "574c8edfa9",
     "updated_release_2026.1.28.yml": "038baf77cd"
@@ -7117,6 +7434,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.1.28.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "dc3acd129c",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -7461,6 +7779,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.1.28.json": "7567b193f8",
+    ".suews-validate-<id>/report_release_2026.1.28.txt": "574c8edfa9",
+    ".suews-validate-<id>/temp_reportA_release_2026.1.28.json": "0a03aac732",
+    ".suews-validate-<id>/temp_reportA_release_2026.1.28.txt": "33837423ff",
+    ".suews-validate-<id>/updatedA_release_2026.1.28.yml": "038baf77cd",
+    ".suews-validate-<id>/updated_release_2026.1.28.yml": "038baf77cd",
     "report_release_2026.1.28.json": "7567b193f8",
     "report_release_2026.1.28.txt": "574c8edfa9",
     "updated_release_2026.1.28.yml": "038baf77cd"
@@ -7800,7 +8125,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "49f1010985",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -8136,7 +8463,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "35bac51a51",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -8472,7 +8801,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "49f1010985",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "release_2026.4.3": {
@@ -8486,6 +8817,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.4.3.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "94aef29082",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -8832,6 +9164,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.4.3.json": "fe160c6535",
+    ".suews-validate-<id>/report_release_2026.4.3.txt": "14b57aa65b",
+    ".suews-validate-<id>/temp_reportA_release_2026.4.3.json": "d93eb0aa5e",
+    ".suews-validate-<id>/temp_reportA_release_2026.4.3.txt": "7f8e1d367e",
+    ".suews-validate-<id>/updatedA_release_2026.4.3.yml": "054e5ef15c",
+    ".suews-validate-<id>/updated_release_2026.4.3.yml": "054e5ef15c",
     "report_release_2026.4.3.json": "fe160c6535",
     "report_release_2026.4.3.txt": "14b57aa65b",
     "updated_release_2026.4.3.yml": "054e5ef15c"
@@ -8847,6 +9186,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.4.3.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "94aef29082",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -9193,6 +9533,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.4.3.json": "fe160c6535",
+    ".suews-validate-<id>/report_release_2026.4.3.txt": "14b57aa65b",
+    ".suews-validate-<id>/temp_reportA_release_2026.4.3.json": "d93eb0aa5e",
+    ".suews-validate-<id>/temp_reportA_release_2026.4.3.txt": "7f8e1d367e",
+    ".suews-validate-<id>/updatedA_release_2026.4.3.yml": "054e5ef15c",
+    ".suews-validate-<id>/updated_release_2026.4.3.yml": "054e5ef15c",
     "report_release_2026.4.3.json": "fe160c6535",
     "report_release_2026.4.3.txt": "14b57aa65b",
     "updated_release_2026.4.3.yml": "054e5ef15c"
@@ -9534,7 +9881,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "93386f740a",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -9872,7 +10221,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "e313713d47",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -10210,7 +10561,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "93386f740a",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "release_2026.6.5": {
@@ -10224,6 +10577,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "234bbc75ec",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -10284,6 +10638,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.6.5.json": "b99cbe724f",
+    ".suews-validate-<id>/report_release_2026.6.5.txt": "6dc70e1ca0",
+    ".suews-validate-<id>/temp_reportA_release_2026.6.5.json": "26c7d42355",
+    ".suews-validate-<id>/temp_reportA_release_2026.6.5.txt": "b96a0f3939",
+    ".suews-validate-<id>/updatedA_release_2026.6.5.yml": "8fca413948",
+    ".suews-validate-<id>/updated_release_2026.6.5.yml": "8fca413948",
     "report_release_2026.6.5.json": "b99cbe724f",
     "report_release_2026.6.5.txt": "6dc70e1ca0",
     "updated_release_2026.6.5.yml": "8fca413948"
@@ -10299,6 +10660,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "234bbc75ec",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -10359,6 +10721,13 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_release_2026.6.5.json": "b99cbe724f",
+    ".suews-validate-<id>/report_release_2026.6.5.txt": "6dc70e1ca0",
+    ".suews-validate-<id>/temp_reportA_release_2026.6.5.json": "26c7d42355",
+    ".suews-validate-<id>/temp_reportA_release_2026.6.5.txt": "b96a0f3939",
+    ".suews-validate-<id>/updatedA_release_2026.6.5.yml": "8fca413948",
+    ".suews-validate-<id>/updated_release_2026.6.5.yml": "8fca413948",
     "report_release_2026.6.5.json": "b99cbe724f",
     "report_release_2026.6.5.txt": "6dc70e1ca0",
     "updated_release_2026.6.5.yml": "8fca413948"
@@ -10417,7 +10786,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "45d0a88730",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -10472,7 +10843,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "9b89375121",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -10527,7 +10900,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "45d0a88730",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "rsl_rst_hoegstrom": {
@@ -10542,6 +10917,7 @@
     "updated_yaml": "<tmp>/updated_rsl_rst_hoegstrom.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "169b42a573",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -10641,6 +11017,7 @@
     "updated_yaml": "<tmp>/updated_rsl_rst_hoegstrom.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "31393665f4",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -10780,7 +11157,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "d07763eebb",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -10833,7 +11212,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "6e4d04f72f",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -10886,7 +11267,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "d07763eebb",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "rsl_variable_bh71": {
@@ -10901,6 +11284,7 @@
     "updated_yaml": "<tmp>/updated_rsl_variable_bh71.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "a9dabf53ca",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -10944,6 +11328,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_rsl_variable_bh71.json": "6646c27080",
+    ".suews-validate-<id>/report_rsl_variable_bh71.txt": "f566f82bee",
+    ".suews-validate-<id>/temp_reportA_rsl_variable_bh71.json": "ff4124eb78",
+    ".suews-validate-<id>/temp_reportA_rsl_variable_bh71.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_rsl_variable_bh71.json": "292df70c66",
+    ".suews-validate-<id>/temp_reportB_rsl_variable_bh71.txt": "bd30f9011a",
+    ".suews-validate-<id>/updatedA_rsl_variable_bh71.yml": "ff1baf4287",
+    ".suews-validate-<id>/updated_rsl_variable_bh71.yml": "ff1baf4287",
     "report_rsl_variable_bh71.json": "6646c27080",
     "report_rsl_variable_bh71.txt": "f566f82bee",
     "updated_rsl_variable_bh71.yml": "ff1baf4287"
@@ -10960,6 +11353,7 @@
     "updated_yaml": "<tmp>/updated_rsl_variable_bh71.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "a9dabf53ca",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11003,6 +11397,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_rsl_variable_bh71.json": "6646c27080",
+    ".suews-validate-<id>/report_rsl_variable_bh71.txt": "f566f82bee",
+    ".suews-validate-<id>/temp_reportA_rsl_variable_bh71.json": "ff4124eb78",
+    ".suews-validate-<id>/temp_reportA_rsl_variable_bh71.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_rsl_variable_bh71.json": "292df70c66",
+    ".suews-validate-<id>/temp_reportB_rsl_variable_bh71.txt": "bd30f9011a",
+    ".suews-validate-<id>/updatedA_rsl_variable_bh71.yml": "ff1baf4287",
+    ".suews-validate-<id>/updated_rsl_variable_bh71.yml": "ff1baf4287",
     "report_rsl_variable_bh71.json": "6646c27080",
     "report_rsl_variable_bh71.txt": "f566f82bee",
     "updated_rsl_variable_bh71.yml": "ff1baf4287"
@@ -11019,7 +11422,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "88e504a711",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -11032,7 +11437,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "88e504a711",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -11045,7 +11452,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "88e504a711",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "sample": {
@@ -11060,6 +11469,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "7c06f3ba0a",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -11159,6 +11569,7 @@
     "updated_yaml": "<tmp>/updated_sample.yml",
     "verdict": "run_ready"
    },
+   "envelope_digest": "6354678ab6",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -11298,7 +11709,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "32aa44f82c",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -11351,7 +11764,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "162c8104c0",
+   "verdict": "config_runnable",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -11404,7 +11819,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "32aa44f82c",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "sfr_sum_off": {
@@ -11419,6 +11836,7 @@
     "updated_yaml": "<tmp>/updated_sfr_sum_off.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "75a732fd5c",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11462,6 +11880,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_sfr_sum_off.json": "89e6ce66e2",
+    ".suews-validate-<id>/report_sfr_sum_off.txt": "3963f01508",
+    ".suews-validate-<id>/temp_reportA_sfr_sum_off.json": "9544404548",
+    ".suews-validate-<id>/temp_reportA_sfr_sum_off.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_sfr_sum_off.json": "f864fe72e1",
+    ".suews-validate-<id>/temp_reportB_sfr_sum_off.txt": "3f928d385b",
+    ".suews-validate-<id>/updatedA_sfr_sum_off.yml": "c0cab196a6",
+    ".suews-validate-<id>/updated_sfr_sum_off.yml": "c0cab196a6",
     "report_sfr_sum_off.json": "89e6ce66e2",
     "report_sfr_sum_off.txt": "3963f01508",
     "updated_sfr_sum_off.yml": "c0cab196a6"
@@ -11478,6 +11905,7 @@
     "updated_yaml": "<tmp>/updated_sfr_sum_off.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "75a732fd5c",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11521,6 +11949,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_sfr_sum_off.json": "89e6ce66e2",
+    ".suews-validate-<id>/report_sfr_sum_off.txt": "3963f01508",
+    ".suews-validate-<id>/temp_reportA_sfr_sum_off.json": "9544404548",
+    ".suews-validate-<id>/temp_reportA_sfr_sum_off.txt": "dbb31334bb",
+    ".suews-validate-<id>/temp_reportB_sfr_sum_off.json": "f864fe72e1",
+    ".suews-validate-<id>/temp_reportB_sfr_sum_off.txt": "3f928d385b",
+    ".suews-validate-<id>/updatedA_sfr_sum_off.yml": "c0cab196a6",
+    ".suews-validate-<id>/updated_sfr_sum_off.yml": "c0cab196a6",
     "report_sfr_sum_off.json": "89e6ce66e2",
     "report_sfr_sum_off.txt": "3963f01508",
     "updated_sfr_sum_off.yml": "c0cab196a6"
@@ -11537,7 +11974,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "ffb73ca7c4",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -11550,7 +11989,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "ffb73ca7c4",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -11563,7 +12004,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "ffb73ca7c4",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "stebbs_on": {
@@ -11576,6 +12019,7 @@
     ],
     "verdict": "cannot_run"
    },
+   "envelope_digest": "ad88dbcc7c",
    "envelope_keys": [
     "data",
     "data.file",
@@ -11617,6 +12061,7 @@
     ],
     "verdict": "cannot_run"
    },
+   "envelope_digest": "ad88dbcc7c",
    "envelope_keys": [
     "data",
     "data.file",
@@ -11657,7 +12102,9 @@
    "phases_run": [
     "A"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f8c9630b42",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -11667,7 +12114,9 @@
    "phases_run": [
     "A"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f8c9630b42",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -11731,7 +12180,9 @@
     "B",
     "C"
    ],
-   "verdict": "config_runnable"
+   "report_digest": "6625f445fe",
+   "verdict": "config_runnable",
+   "written": {}
   }
  },
  "typo_and_sfr": {
@@ -11746,6 +12197,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "e881e02a82",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11792,6 +12244,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_typo_and_sfr.json": "c085b3aefa",
+    ".suews-validate-<id>/report_typo_and_sfr.txt": "60a4b32a7c",
+    ".suews-validate-<id>/temp_reportA_typo_and_sfr.json": "f5f52355b4",
+    ".suews-validate-<id>/temp_reportA_typo_and_sfr.txt": "584adbbbf2",
+    ".suews-validate-<id>/temp_reportB_typo_and_sfr.json": "9b2cadd138",
+    ".suews-validate-<id>/temp_reportB_typo_and_sfr.txt": "66b9cee808",
+    ".suews-validate-<id>/updatedA_typo_and_sfr.yml": "abe6e182a2",
+    ".suews-validate-<id>/updated_typo_and_sfr.yml": "abe6e182a2",
     "report_typo_and_sfr.json": "c085b3aefa",
     "report_typo_and_sfr.txt": "60a4b32a7c",
     "updated_typo_and_sfr.yml": "abe6e182a2"
@@ -11808,6 +12269,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "e881e02a82",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11854,6 +12316,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_typo_and_sfr.json": "c085b3aefa",
+    ".suews-validate-<id>/report_typo_and_sfr.txt": "60a4b32a7c",
+    ".suews-validate-<id>/temp_reportA_typo_and_sfr.json": "f5f52355b4",
+    ".suews-validate-<id>/temp_reportA_typo_and_sfr.txt": "584adbbbf2",
+    ".suews-validate-<id>/temp_reportB_typo_and_sfr.json": "9b2cadd138",
+    ".suews-validate-<id>/temp_reportB_typo_and_sfr.txt": "66b9cee808",
+    ".suews-validate-<id>/updatedA_typo_and_sfr.yml": "abe6e182a2",
+    ".suews-validate-<id>/updated_typo_and_sfr.yml": "abe6e182a2",
     "report_typo_and_sfr.json": "c085b3aefa",
     "report_typo_and_sfr.txt": "60a4b32a7c",
     "updated_typo_and_sfr.yml": "abe6e182a2"
@@ -11872,7 +12343,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "15cc548727",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -11887,7 +12360,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "15cc548727",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -11902,7 +12377,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "15cc548727",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "typo_lat": {
@@ -11917,6 +12394,7 @@
     "updated_yaml": "<tmp>/updated_typo_lat.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "9012d15f0e",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -11961,6 +12439,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_typo_lat.json": "973b7be4c7",
+    ".suews-validate-<id>/report_typo_lat.txt": "853887d729",
+    ".suews-validate-<id>/temp_reportA_typo_lat.json": "15523e1960",
+    ".suews-validate-<id>/temp_reportA_typo_lat.txt": "584adbbbf2",
+    ".suews-validate-<id>/temp_reportB_typo_lat.json": "aca93c7a55",
+    ".suews-validate-<id>/temp_reportB_typo_lat.txt": "857e655856",
+    ".suews-validate-<id>/updatedA_typo_lat.yml": "f12892cd44",
+    ".suews-validate-<id>/updated_typo_lat.yml": "f12892cd44",
     "report_typo_lat.json": "973b7be4c7",
     "report_typo_lat.txt": "853887d729",
     "updated_typo_lat.yml": "f12892cd44"
@@ -11977,6 +12464,7 @@
     "updated_yaml": "<tmp>/updated_typo_lat.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "9012d15f0e",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -12021,6 +12509,15 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_typo_lat.json": "973b7be4c7",
+    ".suews-validate-<id>/report_typo_lat.txt": "853887d729",
+    ".suews-validate-<id>/temp_reportA_typo_lat.json": "15523e1960",
+    ".suews-validate-<id>/temp_reportA_typo_lat.txt": "584adbbbf2",
+    ".suews-validate-<id>/temp_reportB_typo_lat.json": "aca93c7a55",
+    ".suews-validate-<id>/temp_reportB_typo_lat.txt": "857e655856",
+    ".suews-validate-<id>/updatedA_typo_lat.yml": "f12892cd44",
+    ".suews-validate-<id>/updated_typo_lat.yml": "f12892cd44",
     "report_typo_lat.json": "973b7be4c7",
     "report_typo_lat.txt": "853887d729",
     "updated_typo_lat.yml": "f12892cd44"
@@ -12038,7 +12535,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8dfbe7fc2b",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -12052,7 +12551,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8dfbe7fc2b",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -12066,7 +12567,9 @@
     "A",
     "B"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8dfbe7fc2b",
+   "verdict": "cannot_run",
+   "written": {}
   }
  },
  "unknown_model_key": {
@@ -12082,6 +12585,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "51c8d635b9",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -12146,6 +12650,19 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_unknown_model_key.json": "17300a5321",
+    ".suews-validate-<id>/report_unknown_model_key.txt": "ea62ca6e8f",
+    ".suews-validate-<id>/temp_reportA_unknown_model_key.json": "6cf4993940",
+    ".suews-validate-<id>/temp_reportA_unknown_model_key.txt": "cacba04798",
+    ".suews-validate-<id>/temp_reportB_unknown_model_key.json": "7b67cacd37",
+    ".suews-validate-<id>/temp_reportB_unknown_model_key.txt": "3b7616a154",
+    ".suews-validate-<id>/temp_reportC_unknown_model_key.json": "251866f91e",
+    ".suews-validate-<id>/temp_reportC_unknown_model_key.txt": "5eff84fd6e",
+    ".suews-validate-<id>/updatedA_unknown_model_key.yml": "8ab10ffcab",
+    ".suews-validate-<id>/updatedB_unknown_model_key.yml": "36731b4b86",
+    ".suews-validate-<id>/updatedC_unknown_model_key.yml": "36731b4b86",
+    ".suews-validate-<id>/updated_unknown_model_key.yml": "36731b4b86",
     "report_unknown_model_key.json": "17300a5321",
     "report_unknown_model_key.txt": "ea62ca6e8f",
     "updated_unknown_model_key.yml": "36731b4b86"
@@ -12163,6 +12680,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
+   "envelope_digest": "14e2c37282",
    "envelope_keys": [
     "data",
     "data.evidence_dir",
@@ -12227,6 +12745,19 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
+    ".suews-validate-<id>": "dir",
+    ".suews-validate-<id>/report_unknown_model_key.json": "7cafc7903c",
+    ".suews-validate-<id>/report_unknown_model_key.txt": "6839eb3ddc",
+    ".suews-validate-<id>/temp_reportA_unknown_model_key.json": "6cf4993940",
+    ".suews-validate-<id>/temp_reportA_unknown_model_key.txt": "cacba04798",
+    ".suews-validate-<id>/temp_reportB_unknown_model_key.json": "e3c7b6193b",
+    ".suews-validate-<id>/temp_reportB_unknown_model_key.txt": "ac83e7f72c",
+    ".suews-validate-<id>/temp_reportC_unknown_model_key.json": "251866f91e",
+    ".suews-validate-<id>/temp_reportC_unknown_model_key.txt": "5eff84fd6e",
+    ".suews-validate-<id>/updatedA_unknown_model_key.yml": "8ab10ffcab",
+    ".suews-validate-<id>/updatedB_unknown_model_key.yml": "0a77ce9d2b",
+    ".suews-validate-<id>/updatedC_unknown_model_key.yml": "0a77ce9d2b",
+    ".suews-validate-<id>/updated_unknown_model_key.yml": "0a77ce9d2b",
     "report_unknown_model_key.json": "7cafc7903c",
     "report_unknown_model_key.txt": "6839eb3ddc",
     "updated_unknown_model_key.yml": "0a77ce9d2b"
@@ -12264,7 +12795,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f4bf7aeae0",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
@@ -12298,7 +12831,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "8105c4bba5",
+   "verdict": "cannot_run",
+   "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
@@ -12332,7 +12867,9 @@
     "B",
     "C"
    ],
-   "verdict": "cannot_run"
+   "report_digest": "f4bf7aeae0",
+   "verdict": "cannot_run",
+   "written": {}
   }
  }
 }

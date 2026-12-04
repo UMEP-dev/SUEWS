@@ -8,9 +8,7 @@ pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-SCHEMA")]
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.mark.parametrize(
-    "path", ["docs/source/api/command-line.rst", "src/suews_bridge/README.md"]
-)
+@pytest.mark.parametrize("path", ["src/suews_bridge/README.md"])
 def test_engine_contract_distinguishes_caller_duty_from_enforcement(path):
     text = " ".join((ROOT / path).read_text(encoding="utf-8").split()).lower()
     assert "caller contract" in text

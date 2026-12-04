@@ -2,7 +2,7 @@ schema_version: "1.1"
 name: a-knowledge-london-water
 description: >
   Group A (knowledge Q&A). Sue Grimmond's canonical question B1
-  (test/mcp/fixtures/canonical_questions.yml): a London-specific answer
+  (test/fixtures/mcp/canonical_questions.yml): a London-specific answer
   that cites the model's water-use evidence and caveats other cities.
 tags: [group-a, knowledge]
 execution:

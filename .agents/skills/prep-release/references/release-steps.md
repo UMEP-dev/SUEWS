@@ -105,7 +105,7 @@ If any structural schema bump occurred during the cycle (`.dev1` .. `.devN`), pe
      ```bash
      python test/fixtures/sample_short/make_sample_short.py
      ```
-   - Vendor the collapsed release fixture under `test/fixtures/release_configs/${VERSION}.yml` (verified by `test/data_model/test_release_compat.py` and `test/data_model/test_yaml_upgrade.py`).
+   - Vendor the collapsed release fixture under `test/fixtures/release_configs/${VERSION}.yml` (verified by `test/unit/test_release_compat.py` and `test/unit/test_yaml_upgrade.py`).
 
 ---
 

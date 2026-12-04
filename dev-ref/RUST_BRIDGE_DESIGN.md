@@ -228,5 +228,5 @@ carry a positional `grid i:` prefix. `_public_grid_error` restores those two
 namespaces at the public boundary and identifies single-site execution errors.
 It does not replace arbitrary numbers in scientific diagnostic text. If native
 diagnostics add a new identity spelling, extend this adapter and its tests.
-The regression tests are in `test/core/test_grid_identity.py`; the bridge's
+The regression tests are in `test/native/test_grid_identity.py`; the bridge's
 C-API field observer can inspect the named `SUEWS_SITE%gridiv` after unpacking.

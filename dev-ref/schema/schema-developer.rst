@@ -84,7 +84,7 @@ definitive checklist is in
 4. If the bump rides a formal release (never on a ``.devN`` bump),
    vendor a fixture at
    ``test/fixtures/release_configs/<release-tag>.yml`` capturing the
-   outgoing shape. ``test/data_model/test_release_compat.py`` picks it
+   outgoing shape. ``test/unit/test_release_compat.py`` picks it
    up automatically via ``_PACKAGE_TO_SCHEMA``.
 5. If the bump rides a formal release, record the release tag and its
    schema label in the model-version registry,
@@ -92,7 +92,7 @@ definitive checklist is in
    ``_PACKAGE_TO_SCHEMA`` in ``src/supy/util/converter/yaml_upgrade.py``
    is derived from that registry; its literal fallback,
    ``_PACKAGE_TO_SCHEMA_FALLBACK``, and the expected map in
-   ``test/core/test_package_to_schema_derived.py`` must be extended to
+   ``test/unit/test_package_to_schema_derived.py`` must be extended to
    match.
 6. Sync user-facing documentation: update
    :ref:`schema_versioning` (version history and illustrative

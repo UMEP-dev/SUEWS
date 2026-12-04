@@ -14,7 +14,7 @@
 ### Level Taxonomy (Test Contracts, Not Implementation Details)
 Before writing a test, ask whether it could fail while user-visible or physically meaningful behaviour is unchanged. Place each test at the level that owns the contract (see `.claude/rules/tests/patterns.md` "Test Placement: the Level Taxonomy"):
 - **Config / validator contracts**: Test via `SUEWSConfig.from_yaml` / `from_dict` or CLI entry points, not private `_validate_*` helpers on `SimpleNamespace` stubs.
-- **Model physics**: Test via `SUEWSSimulation` runs (`test/physics/`, `test/core/`) with physically justified tolerances, plus Rust bridge codec/CLI checks in `src/suews_bridge/`.
+- **Model physics & native guards**: Test physical output values and balances via `SUEWSSimulation` runs in `test/physics/` (`pytest.mark.physics`) with physically justified tolerances, and compiled-extension / bridge guards in `test/native/` (`pytest.mark.native`), plus Rust bridge codec/CLI checks in `src/suews_bridge/`.
 - **Adaptor layers** (CLI wrapping `supy`, MCP wrapping CLI): Assert delegation, argument wiring, and error mapping rather than re-testing core physics.
 - **Public pure helpers**: Unit-test directly.
 
@@ -31,70 +31,77 @@ Use the repository `Makefile` targets (requires an activated virtual environment
 make test-smoke
 
 # Everyday development suite (~2 min across up to TEST_JOBS=4 xdist workers)
-# Covers test/test_api_surface.py, test/core, test/data_model, test/physics, test/io_tests
-# Excludes slow tests and peripheral surfaces (cmd, mcp, docs, knowledge, umep)
+# Covers test/{tooling,unit,native,physics,e2e} excluding slow and qgis markers
 make test
 
-# Full test suite including slow regressions and all peripheral directories
+# Full test suite including slow regressions and test/native/umep
 make test-all
 
-# UMEP/QGIS compatibility suite (targets Windows + Python 3.12; skips elsewhere)
+# UMEP/QGIS compatibility suite in test/native/umep (targets Windows + Python 3.12; skips elsewhere)
 make test-qgis
 ```
 
-When editing a peripheral surface skipped by `make test` (`test/cmd/`, `test/mcp/`, `test/docs/`, `test/knowledge/`, or `test/umep/`), run that directory explicitly (for example `pytest test/cmd -v`) or run `make test-all`.
+When working on a single dependency axis or subprocess E2E slice, run that directory explicitly (for example `pytest test/unit -v`, `pytest test/tooling -v`, or `pytest test/e2e -v`) or run `make test-all`.
 
 ## 3. Test File Organisation
 
-**SuPy runtime and physics tests MUST live under `test/`.** Standard `make test*` targets and `scripts/lint/check_test_markers.py` collect from `test/` (`pyproject.toml` sets `testpaths = ["test"]`); placing a SuPy test alongside `src/` leaves it uncollected. Two dedicated standalone suites live outside `test/` and run in their own workflows: `benchmark/tests/test_*.py` (regression-harness unit tests) and `.claude/scripts/test_validate_agents_md.py` (`unittest` suite for shared agent-governance rules).
+**SuPy runtime and physics tests MUST live under `test/`.** Standard `make test*` targets and `scripts/lint/check_test_markers.py` collect from `test/` (`pyproject.toml` sets `testpaths = ["test"]`); placing a SuPy test alongside `src/` leaves it uncollected. Under the Wave 3 axis-bijection layout (`#2368`), each test module's top-level directory matches its module-level primary dependency axis (or `test/e2e/` when declaring `pytest.mark.e2e`, and `test/native/umep/` for UMEP/QGIS tests). Two dedicated standalone suites live outside `test/` and run in their own workflows: `benchmark/tests/test_*.py` (regression-harness unit tests) and `.claude/scripts/test_validate_agents_md.py` (`unittest` suite for shared agent-governance rules).
 
 ```text
 test/
-|-- core/           # Core API, state persistence, sample output, exact reference gate
-|-- data_model/     # Pydantic config validation, schema versioning, YAML converters
-|-- physics/        # Scientific validation, conservation checks, option sweeps
-|-- io_tests/       # Input/output formats, forcing loaders, resampling
-|-- cmd/            # CLI entry points (suews run, convert, validate, schema)
-|-- mcp/            # MCP server tools and plugin packaging manifests
-|-- docs/           # Documentation generation and RST sanity checks
-|-- knowledge/      # Source-evidence knowledge pack
-|-- umep/           # UMEP/QGIS compatibility contracts (auto-marked api + qgis)
-`-- fixtures/       # Vendored self-contained test fixtures and reference shards
+|-- tooling/        # Repo scripts, lints, CI helpers, docs checks (source lane)
+|-- unit/           # Pure-Python supy / suews_mcp tests (source lane)
+|-- native/         # Compiled extension or suews-engine contracts, guards, I/O wiring
+|   `-- umep/       # UMEP/QGIS plugin-facing API contracts (auto-marked native + os_compat + qgis)
+|-- physics/        # Numerical / physical output assertions from compiled runs
+|-- e2e/            # Module-level CLI / suews-engine subprocess tests
+`-- fixtures/       # Vendored self-contained test fixtures, reference shards, and MCP eval fixtures
 ```
 
 ## 4. Composed Pytest Markers and CI Tiers
 
-Markers compose across orthogonal nature, importance, and cost axes declared in `pyproject.toml` (gh#1300, gh#1680):
+Markers compose across the 4+1 dependency-axis topology (`GATE_AXIS_SCHEMA=2`, gh#1300, gh#2349), orthogonal slices, and importance/cost axes declared in `pyproject.toml`:
 
-- **Nature axis (REQUIRED at module level in every `test/**/*.py` file)**:
+- **Primary dependency axis (REQUIRED at module level in every `test/**/*.py` file outside auto-marked `test/native/umep/`)**:
   ```python
   import pytest
 
-  pytestmark = pytest.mark.api      # Python wrapper, Pydantic, pandas, CLI, I/O
+  pytestmark = pytest.mark.unit     # Pure Python in supy / suews_mcp (runs from source)
   # or:
-  pytestmark = pytest.mark.physics  # Numerical / compiled Fortran + Rust kernel output
+  pytestmark = pytest.mark.tooling  # Repo scripts, lints, CI helpers, docs checks
+  # or:
+  pytestmark = pytest.mark.native   # Compiled extension or suews-engine contracts/guards
+  # or:
+  pytestmark = pytest.mark.physics  # Numerical / physical output from compiled runs
+  # or with orthogonal slice(s):
+  pytestmark = [pytest.mark.native, pytest.mark.e2e]
   ```
-  Enforced by `scripts/lint/check_test_markers.py` and `test/conftest.py`.
-- **Importance and cost decorators** (applied per test as needed):
+  `scripts/lint/check_test_markers.py` and `test/conftest.py::pytest_collection_finish` enforce that every pytest-discoverable file carries exactly one primary axis from `{tooling, unit, native, physics}` matching its Wave 3 directory and reject the retired `api` axis marker.
+- **Orthogonal slice, importance, and cost decorators** (applied at module level or per test as needed):
+  - `os_compat`: OS-sensitive behaviour (paths, encodings, symlinks, permissions, process spawning) exercised on Windows and macOS as well as Linux.
+  - `e2e`: Subprocess execution (CLI entry points or `suews-engine` binary); module-level `e2e` files live in `test/e2e/`.
   - `smoke`: Minimal wheel validation (~60 s).
-  - `smoke_bridge`: Bridge-loading subset across `cp312..cp3xx` after one `abi3` build.
-  - `core`: Essential physics/logic guardrails (included in `standard` even if `slow`).
+  - `smoke_bridge`: Minimal bridge-loading subset across `cp312..cp3xx` after one `abi3` build (`abi3_smoke`).
+  - `core`: Essential physics/logic guardrails (included in `(core or not slow)` lanes even when `slow`).
   - `cfg`: Configuration and schema validation tests.
   - `util`: Non-critical utility tests.
-  - `rust`: Rust bridge backend tests requiring `suews_bridge` with `physics`.
   - `medium`: Test body takes 10 to 30 CPU seconds on the Linux `cp312` reference runner.
-  - `slow`: Test body takes 30+ CPU seconds on the reference runner, or carries `slow(reason="...")` for a non-CPU reason; audited nightly by `scripts/lint/check_cost_markers.py`.
-  - `qgis`: UMEP/QGIS plugin tests in `test/umep/` (Windows + Python 3.12 target).
+  - `slow`: Test body takes 30+ CPU seconds on the reference runner, or carries `slow(reason="...")` for a non-CPU reason; audited by `scripts/lint/check_cost_markers.py` (`cost_markers_pr` on PRs, `cost_markers` nightly).
+  - `qgis`: UMEP/QGIS plugin tests in `test/native/umep/` (Windows + Python 3.12 target).
 
 ### Tier -> CI Mapping
 
-| Tier | Approx. duration | Runs on |
-|------|------------------|---------|
-| `smoke` | ~60 s | Draft PRs (`python`/`util`/`ci`/tests-only changes), ready PRs (`ci`/tests-only) |
-| `core` / `cfg` | ~2-3 min | Draft PRs (`fortran`/`rust` -> `core`; build-system -> `cfg`) |
-| `standard` | ~5-10 min | Ready PRs, merge queue |
-| `physics-full` | physics axis includes `slow`; api axis stays `standard` | Ready PR / merge queue when PR carries `0-physics:change` or `0-numerics:change` (gh#1576) |
-| `all` | ~15-30 min | Nightly schedule, tag push, manual dispatch (`full`) |
+Lane marker expressions live in `scripts/suews/ci_tiers.py --schema 2` (see `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology" and "Test Tier Definitions"):
+
+| Tier | Physics selection | Other primary axes & `os_compat` | Runs on |
+|------|-------------------|----------------------------------|---------|
+| `smoke` | `physics and smoke and not (medium or slow)` | `<axis> and smoke and not (medium or slow) and not qgis` | Manual dispatch; Windows wheel physics in merge queue |
+| `core` | `physics and (smoke or core) and not slow` | `<axis> and (smoke or core) and not slow and not qgis` | Manual dispatch (`core`) |
+| `cfg` | `physics and (smoke or cfg) and not slow` | `<axis> and (smoke or cfg) and not slow and not qgis` | Manual dispatch (`cfg`) |
+| `physics-core` | `smoke` physics + `test/physics/test_sample_output_exact.py` (~50 s) | `<axis> and (core or not slow) and not qgis` | Default ready/draft wheel PRs outside the 4 full-physics triggers |
+| `standard` | `physics and (core or not slow)` | `<axis> and (core or not slow) and not qgis` | Manual dispatch (`standard`) |
+| `physics-full` | Full `-m physics` (including `slow`, 3 Linux shards) | `<axis> and (core or not slow) and not qgis` | PRs touching `fortran`/`rust`/`build`, PRs with `0-physics:change`/`0-numerics:change`, and merge queue |
+| `all` | Full `-m physics` (no cost filter) | `<axis>` (no cost or `qgis` filter; `abi3_smoke` unchanged) | Nightly schedule, tag releases, default manual dispatch |
 
 ## 5. Session-Scoped Sample Fixtures
 

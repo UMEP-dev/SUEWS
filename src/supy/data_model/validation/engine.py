@@ -1037,7 +1037,7 @@ def _run_phase_a_in_memory(
     soil_conflicts = _soil_contract_conflicts(working)
 
     try:
-        normalised = normalise_config(working)
+        normalised = normalise_config(working, reject_ambiguous_stebbs=False)
         working = normalised.data
         renamed_replacements = list(normalised.replacements)
     except ValueError as exc:

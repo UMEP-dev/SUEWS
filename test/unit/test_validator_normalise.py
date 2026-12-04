@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import copy
 from importlib.resources import files
+import json
 
+from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd.suews_cli import cli
+from supy.data_model.validation import validate_config
 from supy.data_model.validation.normalise import normalise_config
 from supy.data_model.validation.pipeline.phase_a import (
     LEGACY_SOIL_SELECTORS,
@@ -104,3 +108,51 @@ def test_normalise_is_idempotent() -> None:
 def test_non_mapping_input_passes_through() -> None:
     assert normalise_config(["not", "a", "mapping"]).data == ["not", "a", "mapping"]
     assert normalise_config(None).replacements == ()
+
+
+def _sample_with_nested_and_flat_setpoint() -> dict:
+    """The sample with a flat STEBBS ``setpoint`` beside its nested block."""
+    cfg = _sample()
+    physics = cfg["model"]["physics"]
+    assert physics["stebbs"]["setpoint"] == "constant"
+    physics["setpoint"] = "variable"
+    return cfg
+
+
+_AMBIGUOUS_STEBBS = "both nested 'stebbs' and flat STEBBS physics switches"
+
+
+def test_nested_stebbs_beside_a_flat_switch_is_rejected() -> None:
+    cfg = _sample_with_nested_and_flat_setpoint()
+    with pytest.raises(ValueError, match=_AMBIGUOUS_STEBBS):
+        normalise_config(cfg)
+
+    # The in-memory structural check keeps its repair: the nested value is
+    # kept and the flat one dropped, as if it had never been given.
+    repaired = normalise_config(cfg, reject_ambiguous_stebbs=False).data
+    assert repaired == normalise_config(_sample()).data
+
+
+@pytest.mark.parametrize("pipeline", ["B", "BC"])
+def test_scientific_check_reports_ambiguous_stebbs(pipeline: str) -> None:
+    report = validate_config(
+        _sample_with_nested_and_flat_setpoint(), pipeline=pipeline, mode="dev"
+    )
+    errors = [i for i in report.issues if str(i.severity).lower().endswith("error")]
+    assert report.verdict == "cannot_run"
+    assert [i.code for i in errors] == ["INITIALIZATION.MODEL_CONTROL"]
+    assert _AMBIGUOUS_STEBBS in errors[0].message
+
+
+@pytest.mark.parametrize("args", [["-p", "B"], ["-p", "BC"], ["--dry-run"]])
+def test_command_reports_ambiguous_stebbs(tmp_path, args: list[str]) -> None:
+    path = tmp_path / "config.yml"
+    path.write_text(
+        yaml.safe_dump(_sample_with_nested_and_flat_setpoint()), encoding="utf-8"
+    )
+    result = CliRunner().invoke(
+        cli, ["validate", str(path), *args, "--mode", "dev", "--format", "json"]
+    )
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert any(_AMBIGUOUS_STEBBS in str(e.get("message")) for e in envelope["errors"])

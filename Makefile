@@ -209,10 +209,10 @@ rebuild-meson:
 # - test-all: All tests including slow - comprehensive validation
 # - test-qgis: UMEP/QGIS compatibility tests (Windows + Python 3.12 target)
 #
-# The everyday `test` selection deliberately leaves out peripheral surfaces
-# (tooling, e2e, UMEP/QGIS). When you touch one of those, run its directory
-# directly (`pytest test/e2e`) or `make test-all`. CI selects by markers and
-# is unaffected by this default.
+# The everyday `test` selection runs the non-slow, non-QGIS subset across all
+# five Wave 3 test directories (`-m "not slow and not qgis"`). Run `make
+# test-all` to include slow tests or `make test-qgis` for UMEP/QGIS tests.
+# CI selects by markers and is unaffected by this default.
 TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
 # Worker cap for the everyday run. pytest-xdist distributes the selection
 # across up to TEST_JOBS processes with work stealing, the same scheduler CI

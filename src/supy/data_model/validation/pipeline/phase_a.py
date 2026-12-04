@@ -373,7 +373,13 @@ def _normalise_model_physics_stebbs(
                 stebbs_block = {"value": existing}
 
     for public_key, canonical_key in STEBBS_PUBLIC_KEY_ALIASES.items():
-        if public_key not in stebbs_block:
+        # The public spelling (``stebbs.parameter_source``) is current, not
+        # legacy: keep it as the user wrote it, as Phase A already does for
+        # ``leaf_area_index`` and ``snow``. The comparison sees it folded
+        # through ``flatten_physics_in_config``. Fold here only when a legacy
+        # switch above has already written the internal key, so the two
+        # spellings never both reach the updated YAML.
+        if public_key not in stebbs_block or canonical_key not in stebbs_block:
             continue
         public_value = stebbs_block.pop(public_key)
         _set_if_missing_or_nullish(stebbs_block, canonical_key, public_value)

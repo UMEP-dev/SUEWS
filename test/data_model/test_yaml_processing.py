@@ -675,6 +675,74 @@ sites:
             self.assertNotIn("model.physics.capacitance", report_content)
             self.assertNotIn("model.physics.same_albedo_wall", report_content)
 
+    def _run_phase_a_on(self, data: dict) -> tuple[dict, str]:
+        """Run Phase A against the packaged sample; return updated YAML and report."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            user_file = tmp_path / "user.yml"
+            updated_file = tmp_path / "updated.yml"
+            report_file = tmp_path / "report.txt"
+            user_file.write_text(
+                yaml.safe_dump(data, sort_keys=False), encoding="utf-8"
+            )
+            with as_file(self.standard_file) as standard_path:
+                annotate_missing_parameters(
+                    user_file=str(user_file),
+                    standard_file=str(standard_path),
+                    uptodate_file=str(updated_file),
+                    report_file=str(report_file),
+                    mode="public",
+                    phase="A",
+                    forcing="off",
+                )
+            updated = yaml.safe_load(updated_file.read_text(encoding="utf-8"))
+            return updated, report_file.read_text(encoding="utf-8")
+
+    def test_packaged_sample_phase_a_reports_no_renames(self):
+        """The packaged sample is current, so Phase A must rename nothing in it.
+
+        ``stebbs.parameter_source`` is the public spelling (#1487); Phase A used
+        to rewrite it to the internal ``stebbs.parameters`` and report it as a
+        rename on every run of the sample.
+        """
+        self.assertIn("parameter_source", self.standard_data["model"]["physics"]["stebbs"])
+
+        updated, report = self._run_phase_a_on(deepcopy(self.standard_data))
+
+        self.assertNotIn("renamed parameter", report)
+        self.assertNotIn("changed to", report)
+        updated_stebbs = updated["model"]["physics"]["stebbs"]
+        self.assertEqual(updated_stebbs["parameter_source"], "default")
+        self.assertNotIn("parameters", updated_stebbs)
+
+    def test_stebbs_internal_parameters_spelling_also_kept(self):
+        """Both accepted spellings pass Phase A unchanged and unreported."""
+        data = deepcopy(self.standard_data)
+        stebbs = data["model"]["physics"]["stebbs"]
+        stebbs["parameters"] = stebbs.pop("parameter_source")
+
+        updated, report = self._run_phase_a_on(data)
+
+        self.assertNotIn("changed to", report)
+        self.assertNotIn("model.physics.stebbs.parameter_source", report)
+        updated_stebbs = updated["model"]["physics"]["stebbs"]
+        self.assertEqual(updated_stebbs["parameters"], "default")
+        self.assertNotIn("parameter_source", updated_stebbs)
+
+    def test_legacy_stebbs_master_with_public_key_keeps_one_spelling(self):
+        """A legacy master toggle beside the public key still folds to one key."""
+        data = deepcopy(self.standard_data)
+        stebbs = data["model"]["physics"]["stebbs"]
+        stebbs["value"] = 1
+
+        normalised, replacements = _normalise_phase_a_compatibility(data)
+        normalised_stebbs = normalised["model"]["physics"]["stebbs"]
+
+        self.assertNotIn("value", normalised_stebbs)
+        self.assertNotIn("parameter_source", normalised_stebbs)
+        self.assertIn("parameters", normalised_stebbs)
+        self.assertIn(("stebbs.value", "stebbs.enabled/parameters"), replacements)
+
     def test_gh1497_malformed_stebbs_value_is_not_silently_dropped(self):
         """Phase A cleanup must not hide an invalid legacy master toggle."""
         data = deepcopy(self.standard_data)

@@ -5,7 +5,7 @@
   "doc_required_when_pending_from_yaml": {},
   "groups": {
     "debt_building_layer_soil": {
-      "owner_issue": "#2076",
+      "owner_issue": "#2575",
       "reason": "BuildingLayer soil_store_capacity has no default and no validator rule."
     },
     "debt_anthro_co2": {

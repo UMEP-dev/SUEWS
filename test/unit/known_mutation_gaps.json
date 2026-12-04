@@ -904,7 +904,7 @@
       },
       "category": "active_gap",
       "active_condition": "Active under SPARTACUS/EHC facet moisture/conduction (net_radiation=1003, storage_heat=5).",
-      "owner_issue": "#2076",
+      "owner_issue": "#2575",
       "related_issues": [
         "#1991",
         "#2001",

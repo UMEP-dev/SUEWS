@@ -15,8 +15,8 @@ to `origin/master`). The script enforces two coupled invariants:
    `src/supy/data_model/configuration/version.py` has *not* changed, exit
    non-zero with remediation guidance.
 2. Documentation-sync invariant — if `CURRENT_SCHEMA_VERSION` *did*
-   move, at least one of the schema-versioning user docs
-   (`docs/source/contributing/schema/schema_versioning.rst`,
+   move, at least one of the schema-versioning docs
+   (`dev-ref/schema/schema_versioning.rst`,
    `docs/source/inputs/transition_guide.rst`) must have been touched in
    the same diff. Otherwise exit non-zero.
 
@@ -94,7 +94,7 @@ _SCHEMA_VERSION_FILE = "src/supy/data_model/configuration/version.py"
 # narrow — a real schema bump touches either the policy page or the
 # user migration guide (usually both); other docs are optional.
 _SCHEMA_DOC_PATHS: tuple[str, ...] = (
-    "docs/source/contributing/schema/schema_versioning.rst",
+    "dev-ref/schema/schema_versioning.rst",
     "docs/source/inputs/transition_guide.rst",
 )
 

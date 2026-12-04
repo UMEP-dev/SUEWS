@@ -375,7 +375,7 @@ collect with.
 
 <!-- physics-full-only nodes: begin -->
 ```text
-test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
+test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
 test/physics/test_continuation_matrix.py::test_continuation_matrix[*]
 test/physics/test_continuation_matrix.py::test_checkpoint_perturbation_is_detected
 ```

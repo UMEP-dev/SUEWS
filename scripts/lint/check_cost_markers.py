@@ -771,22 +771,49 @@ def build_normalised_node_map(
     source_nodes: Iterable[str],
     target_nodes: Iterable[str],
 ) -> dict[str, str]:
-    """Map ``source_nodes`` onto ``target_nodes`` by exact or POSIX-normalised match."""
+    """Map ``source_nodes`` onto ``target_nodes`` with exact-first 1-to-1 matching.
+
+    Pass 1 binds literal string matches and reserves those target keys so a
+    normalised alias such as ``./test/unit/test_x.py::test_a`` cannot also claim
+    a target already matched by ``test/unit/test_x.py::test_a``. Pass 2 binds
+    remaining unmatched sources strictly 1-to-1 by ``_norm_node_key``, refusing
+    competing source or target aliases.
+    """
     sources = list(dict.fromkeys(source_nodes))
     targets = list(dict.fromkeys(target_nodes))
     target_set = set(targets)
-    norm_targets: dict[str, str] = {}
-    for tgt in targets:
-        norm_targets.setdefault(_norm_node_key(tgt), tgt)
-
     mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+    after_literal: list[str] = []
+
     for src in sources:
         if src in target_set:
             mapping[src] = src
+            used_targets.add(src)
         else:
-            norm_match = norm_targets.get(_norm_node_key(src))
-            if norm_match is not None:
-                mapping[src] = norm_match
+            after_literal.append(src)
+
+    used_target_norm_keys = {_norm_node_key(tgt) for tgt in used_targets}
+    norm_targets: dict[str, list[str]] = {}
+    for tgt in targets:
+        if tgt not in used_targets:
+            norm_targets.setdefault(_norm_node_key(tgt), []).append(tgt)
+
+    norm_sources: dict[str, list[str]] = {}
+    for src in after_literal:
+        norm_sources.setdefault(_norm_node_key(src), []).append(src)
+
+    for src in after_literal:
+        norm_key = _norm_node_key(src)
+        matched_targets = norm_targets.get(norm_key, ())
+        if (
+            norm_key not in used_target_norm_keys
+            and len(norm_sources[norm_key]) == 1
+            and len(matched_targets) == 1
+        ):
+            mapping[src] = matched_targets[0]
+            used_targets.add(matched_targets[0])
+
     return mapping
 
 
@@ -982,8 +1009,6 @@ def compute_budget_delta(
     baseline_tests: Iterable[TestCost] | None = None,
     *,
     budget_seconds: float | None = None,
-    current_layout: str | None = None,
-    baseline_layout: str | None = None,
 ) -> BudgetDelta:
     """Compute warn-only per-PR call CPU delta (per-axis-deduplicated) against optional baseline."""
     if budget_seconds is not None and (

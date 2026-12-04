@@ -1148,8 +1148,6 @@ def _parse_makefile_path_var(
 
 def parse_makefile_test_default_paths(
     makefile_path: Path,
-    *,
-    test_root: Path | None = None,
 ) -> list[str]:
     """Parse ``TEST_DEFAULT_PATHS`` directly from a ``Makefile``.
 
@@ -1157,8 +1155,6 @@ def parse_makefile_test_default_paths(
     ----------
     makefile_path : Path
         Path to the repository ``Makefile``.
-    test_root : Path | None, optional
-        Unused compatibility keyword retained for callers; ignored.
 
     Returns
     -------
@@ -1175,7 +1171,6 @@ def parse_makefile_test_default_paths(
         assignments, computed variable names, or tab-indented assignments outside
         a recipe), or contains an invalid path token.
     """
-    _ = test_root
     default_paths = _parse_makefile_path_var(
         makefile_path, "TEST_DEFAULT_PATHS", required=True
     )

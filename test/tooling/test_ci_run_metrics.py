@@ -16,7 +16,7 @@ import sys
 import pytest
 import yaml
 
-from scripts.suews import analyse_ci_run
+from scripts.suews import analyse_ci_run, tolerance_spread
 from scripts.suews.analyse_ci_run import TargetNotCompletedError, analyse_run
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
@@ -1955,3 +1955,37 @@ def test_schema2_multi_axis_topology_wired_end_to_end() -> None:
             "Build and test (manylinux x86_64) / Native tests / native | cp312 | manylinux x86_64 shard 1-of-2"
         ]["declared_dependencies"]
     )
+
+
+@pytest.mark.core
+def test_tolerance_spread_resolves_physics_sample_test_dir(tmp_path: Path) -> None:
+    """tolerance_spread locates test/physics/test_sample_output.py safely and fails closed."""
+    repo_root = Path(__file__).resolve().parents[2]
+    live_dir = tolerance_spread._resolve_sample_test_dir(repo_root / "test")
+    assert live_dir == repo_root / "test" / "physics"
+    assert (live_dir / "test_sample_output.py").is_file()
+
+    w3_test = tmp_path / "w3" / "test"
+    (w3_test / "physics").mkdir(parents=True)
+    (w3_test / "physics" / "test_sample_output.py").write_text(
+        "# sample\n", encoding="utf-8"
+    )
+    assert tolerance_spread._resolve_sample_test_dir(w3_test) == w3_test / "physics"
+
+    # Missing -> FileNotFoundError.
+    empty_test = tmp_path / "empty" / "test"
+    empty_test.mkdir(parents=True)
+    with pytest.raises(FileNotFoundError, match=r"test_sample_output\.py not found"):
+        tolerance_spread._resolve_sample_test_dir(empty_test)
+
+    # Symlinked sample test file -> rejected fail-closed.
+    sym_test = tmp_path / "sym" / "test"
+    (sym_test / "physics").mkdir(parents=True)
+    outside = tmp_path / "outside_sample.py"
+    outside.write_text("# ext\n", encoding="utf-8")
+    try:
+        os.symlink(outside, sym_test / "physics" / "test_sample_output.py")
+    except OSError:
+        pytest.skip(reason="OS does not permit creating symlinks in temp directory")
+    with pytest.raises(ValueError, match="Symlink or junction"):
+        tolerance_spread._resolve_sample_test_dir(sym_test)

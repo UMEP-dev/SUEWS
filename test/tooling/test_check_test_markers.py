@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -165,6 +166,57 @@ def test_parse_live_makefile_default_paths_exist() -> None:
     assert entries
     for entry in entries:
         assert (REPO_ROOT / entry).exists(), f"Missing path from Makefile: {entry}"
+
+
+@pytest.mark.core
+@pytest.mark.skipif(
+    shutil.which("make") is None,
+    reason="Requires make executable on PATH",
+)
+def test_makefile_wave3_recipes_use_axis_directories(tmp_path: Path) -> None:
+    """Live Makefile test, test-qgis, and test-rss-growth-contract target Wave 3 paths directly."""
+    makefile_text = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    assert "TEST_WAVE3_DEFAULT_PATHS" not in makefile_text
+    assert "test/tooling test/unit test/native test/physics test/e2e" in makefile_text
+    assert "test/native/umep" in makefile_text
+    assert "test/tooling/test_rss_growth.py" in makefile_text
+
+    repo = tmp_path / "wave3"
+    repo.mkdir()
+    (repo / "Makefile").write_text(makefile_text, encoding="utf-8")
+
+    test_proc = subprocess.run(
+        ["make", "test", "PYTHON=echo"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert test_proc.returncode == 0, test_proc.stderr
+    assert (
+        "-m pytest test/tooling test/unit test/native test/physics test/e2e "
+        "-m not slow and not qgis"
+    ) in test_proc.stdout
+
+    qgis_proc = subprocess.run(
+        ["make", "test-qgis", "PYTHON=echo"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert qgis_proc.returncode == 0, qgis_proc.stderr
+    assert "-m pytest test/native/umep -m qgis and native" in qgis_proc.stdout
+
+    rss_proc = subprocess.run(
+        ["make", "test-rss-growth-contract", "PYTHON=echo"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert rss_proc.returncode == 0, rss_proc.stderr
+    assert "-m pytest test/tooling/test_rss_growth.py -q" in rss_proc.stdout
 
 
 def test_default_paths_and_all_peripheral_dirs_pass(tmp_path: Path, capsys) -> None:

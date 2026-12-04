@@ -301,6 +301,13 @@ WITNESSES: dict[str, Witness] = {
         verdict="cannot_run",
         yaml_path="properties.z",
     ),
+    "morphology": Witness(
+        trigger=_set(("land_cover", "bldgs", "faibldg"), {"value": 0.0}, _props),
+        severity="ERROR",
+        code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+        verdict="cannot_run",
+        yaml_path="bldgs.faibldg",
+    ),
     "veg_albedo": Witness(
         trigger=_set(("dectr", "alb_id"), {"value": None}, _states),
         severity="INFO",

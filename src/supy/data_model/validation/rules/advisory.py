@@ -11,6 +11,7 @@ from __future__ import annotations
 import calendar
 from collections.abc import Sequence
 from dataclasses import dataclass
+import math
 from typing import Any
 
 from .typed_view import SiteView
@@ -215,3 +216,156 @@ def check_spartacus_lowest_layer_advisories(
             )
 
     return findings
+
+
+# A supplied building FAI more than this factor away from the geometry
+# estimate is reported (#753). The estimate assumes square footprints of
+# equal size, so real layouts scatter around it; the factor keeps the
+# warning to values that disagree with the stated geometry by more than
+# that scatter.
+BUILDING_FAI_GEOMETRY_FACTOR: float = 1.5
+
+
+def estimate_building_fai(
+    height: float, sfr: float, surface_area: float, n_buildings: float = 1.0
+) -> float:
+    """Estimate the building frontal area index from plan geometry.
+
+    ``n`` buildings with square footprints of equal size, mean height ``H``
+    and total plan fraction ``sfr`` on a site of area ``A`` each have a
+    footprint side ``sqrt(sfr * A / n)``, so their frontal area index is
+    ``H * sqrt(n * sfr / A)``. With ``n = 1`` this is the single-building
+    estimate that ``frontal_area_index: modelled`` uses in
+    ``SUEWS_cal_RoughnessParameters`` (``suews_phys_resist.f95``), and it is
+    the smallest FAI that square footprints covering ``sfr`` can present:
+    splitting the same plan area into more buildings only adds frontal area.
+    It is a heuristic for square footprints, not a physical minimum:
+    elongated footprints seen along their long axis can present less.
+
+    Parameters
+    ----------
+    height : float
+        Mean building height ``bldgh`` [m].
+    sfr : float
+        Building plan fraction ``bldgs.sfr`` [-].
+    surface_area : float
+        Site area ``surfacearea`` [m2].
+    n_buildings : float, optional
+        Number of buildings on the site, by default 1.
+
+    Returns
+    -------
+    float
+        Estimated frontal area index [-].
+    """
+    return height * math.sqrt(n_buildings * sfr / surface_area)
+
+
+def check_building_fai_geometry_advisory(
+    *,
+    fai: float | None,
+    height: float | None,
+    sfr: float | None,
+    surface_area: float | None,
+    n_buildings: float | None,
+    site_name: str,
+    site_index: int | None = None,
+    site_gridid: Any = None,
+) -> list[AdvisoryFinding]:
+    """Warn when the supplied building FAI disagrees with the plan geometry (#753).
+
+    The estimate comes from :func:`estimate_building_fai`. When the site gives
+    more than one building (``n_buildings > 1``), the supplied FAI is expected
+    within a factor :data:`BUILDING_FAI_GEOMETRY_FACTOR` of the estimate for
+    that many buildings, and never below the single-building estimate. When
+    it gives one building or none, only the single-building lower bound
+    applies, because the building count is unknown and more buildings would
+    raise the estimate.
+
+    The range is a square-footprint heuristic, so the message says that
+    footprint shape, orientation and size variation can explain some
+    disagreement. The check reports; it changes nothing. Any input that is missing,
+    non-positive or non-finite skips the check, since other rules report
+    those values.
+
+    Parameters
+    ----------
+    fai, height, sfr, surface_area : float or None
+        ``faibldg``, ``bldgh``, ``bldgs.sfr`` and ``surfacearea`` [m2].
+    n_buildings : float or None
+        ``n_buildings``; ``None`` is read as one building.
+    site_name : str
+        Site label for messages.
+    site_index : int, optional
+        Index of the site in ``sites``.
+    site_gridid : Any, optional
+        Grid id of the site.
+
+    Returns
+    -------
+    list of AdvisoryFinding
+        A single warning when the FAI is outside the plausible range, else empty.
+    """
+    values = (fai, height, sfr, surface_area)
+    if any(v is None or not math.isfinite(v) or v <= 0.0 for v in values):
+        return []
+    n = n_buildings if n_buildings is not None and math.isfinite(n_buildings) else 1.0
+    fai_single = estimate_building_fai(height, sfr, surface_area)
+
+    if n > 1.0:
+        fai_estimate = estimate_building_fai(height, sfr, surface_area, n)
+        low = max(fai_estimate / BUILDING_FAI_GEOMETRY_FACTOR, fai_single)
+        high = fai_estimate * BUILDING_FAI_GEOMETRY_FACTOR
+        if low <= fai <= high:
+            return []
+        geometry = (
+            f"{n:g} square buildings of mean height {height:g} m covering "
+            f"bldgs.sfr = {sfr:g} of surfacearea = {surface_area:g} m2 give "
+            f"FAI = bldgh * sqrt(n_buildings * bldgs.sfr / surfacearea) = "
+            f"{fai_estimate:.3f}"
+        )
+        message = (
+            f"Site '{site_name}': faibldg = {fai:g} lies outside the range "
+            f"{low:.3f} to {high:.3f} estimated for equal square building "
+            f"footprints ({geometry}; the range allows a factor "
+            f"{BUILDING_FAI_GEOMETRY_FACTOR:g} either way). Footprint shape, "
+            "orientation and size variation can explain some disagreement. "
+            "SUEWS uses faibldg as given."
+        )
+        suggestion = (
+            f"Check faibldg against the square-footprint estimate "
+            f"{fai_estimate:.3f}, "
+            "and check bldgh, bldgs.sfr, surfacearea and n_buildings. "
+            "No value has been changed."
+        )
+    else:
+        if fai >= fai_single:
+            return []
+        message = (
+            f"Site '{site_name}': faibldg = {fai:g} is below {fai_single:.3f}, "
+            "the frontal area index of a single square building of mean "
+            f"height {height:g} m covering bldgs.sfr = {sfr:g} of "
+            f"surfacearea = {surface_area:g} m2 (bldgh * sqrt(bldgs.sfr / "
+            "surfacearea), as frontal_area_index: modelled estimates it). "
+            "Square footprints covering that fraction present at least this "
+            "much frontal area; elongated footprints seen along their long "
+            "axis can present less. SUEWS uses faibldg as given."
+        )
+        suggestion = (
+            f"Check faibldg (the square-footprint estimate is at least "
+            f"{fai_single:.3f} for this geometry), "
+            "bldgh, bldgs.sfr and surfacearea; setting n_buildings gives a "
+            "closer estimate. No value has been changed."
+        )
+
+    return [
+        AdvisoryFinding(
+            status="WARNING",
+            category="LAND_COVER",
+            parameter="bldgs.faibldg",
+            message=message,
+            suggested_value=suggestion,
+            site_index=site_index,
+            site_gridid=site_gridid,
+        )
+    ]

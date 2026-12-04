@@ -38,7 +38,7 @@ pytestmark_skipif = pytest.mark.skipif(
 
 @pytestmark_skipif
 def test_validate_sample_config_succeeds() -> None:
-    """Validating the bundled sample config returns a success envelope.
+    """Validating the bundled sample config returns a valid envelope.
 
     Asserts the full provenance contract: the meta block must carry
     `suews_version`, `schema_version`, `git_commit`, and the exact
@@ -58,13 +58,19 @@ def test_validate_sample_config_succeeds() -> None:
         project_root=str(REPO_ROOT),
     )
 
-    assert envelope["status"] == "success", (
+    # The sample's faibldg sits below its building geometry, which the
+    # validator reports as one advisory (#753); the config still validates.
+    assert envelope["status"] == "warning", (
         f"Sample config rejected with errors: {envelope.get('errors')}"
     )
+    assert not envelope.get("errors"), envelope.get("errors")
+    assert [w.get("issue_code") for w in envelope.get("warnings", [])] == [
+        "LAND_COVER.BLDGS_FAIBLDG"
+    ], envelope.get("warnings")
 
     data = envelope.get("data") or {}
     assert data.get("is_valid") is True, (
-        f"Validator returned status=success but is_valid != True: {data}"
+        f"Validator returned no errors but is_valid != True: {data}"
     )
 
     meta = envelope.get("meta") or {}

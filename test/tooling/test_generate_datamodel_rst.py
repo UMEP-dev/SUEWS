@@ -588,7 +588,7 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     # bounds stay None on the model, so no static default pre-empts the
     # fallbacks applied by the resolvers named in derived_fields.py. This does
     # not exercise the fallbacks themselves; the default output groups are
-    # covered by test/io_tests/test_save_supy.py::test_save_default_groups.
+    # covered by test/native/test_save_supy.py::test_save_default_groups.
     output = OutputControl()
     assert output.dir is None
     assert output.groups is None

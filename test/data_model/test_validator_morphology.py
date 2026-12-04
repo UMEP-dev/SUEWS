@@ -14,10 +14,13 @@ from functools import lru_cache
 from importlib.resources import files
 import math
 
+from click.testing import CliRunner
 import pytest
 import yaml
 
 import supy
+from supy.cmd.suews_cli import cli as suews_cli
+from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.validation.rules.advisory import (
     BUILDING_FAI_GEOMETRY_FACTOR,
     check_building_fai_geometry_advisory,
@@ -50,6 +53,14 @@ def _sample() -> dict:
 
 def _land_cover(data: dict) -> dict:
     return data["sites"][0]["properties"]["land_cover"]
+
+
+def _with_active_evergreen_trees(data: dict) -> dict:
+    """Give the sample's absent evergreen trees a plan fraction, taken from paved."""
+    land_cover = _land_cover(data)
+    land_cover["evetr"]["sfr"]["value"] = 0.02
+    land_cover["paved"]["sfr"]["value"] = 0.41
+    return data
 
 
 def _rule_issues(data: dict) -> list:
@@ -121,7 +132,6 @@ def test_a_very_small_positive_fraction_counts_as_present() -> None:
 def test_fai_on_an_absent_element_is_left_to_the_land_cover_rule() -> None:
     """The kernel drops the FAI of a surface with sfr = 0; the land_cover rule notes it is unused."""
     assert _morphology("evetr", sfr=0.0, height=0.0, fai=0.3) == []
-
 
 
 def test_missing_height_and_fai_are_left_to_the_land_cover_rule() -> None:
@@ -244,15 +254,17 @@ def test_sample_building_fai_warns_against_its_geometry_and_is_unchanged() -> No
     ("surface", "field", "code"),
     [
         ("bldgs", "bldgh", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
+        ("evetr", "height_evergreen_tree", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
         ("dectr", "height_deciduous_tree", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"),
         ("bldgs", "faibldg", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
+        ("evetr", "fai_evergreen_tree", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
         ("dectr", "fai_deciduous_tree", "LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE"),
     ],
 )
 def test_zero_height_or_fai_on_an_active_surface_blocks(
     surface: str, field: str, code: str
 ) -> None:
-    data = _sample()
+    data = _with_active_evergreen_trees(_sample())
     _land_cover(data)[surface][field]["value"] = 0.0
 
     report, issues = _rule_issues(data)
@@ -279,7 +291,6 @@ def test_sample_absent_evergreen_trees_are_quiet() -> None:
     assert not [i for i in issues if i.yaml_path.startswith("evetr.")]
 
 
-
 def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
     data = _sample()
     data["model"]["physics"]["frontal_area_index"] = "modelled"
@@ -292,14 +303,23 @@ def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
     assert [(i.severity, i.yaml_path) for i in issues] == [("ERROR", "bldgs.bldgh")]
 
 
-def test_negative_height_on_an_active_surface_blocks() -> None:
-    data = _sample()
-    _land_cover(data)["bldgs"]["bldgh"]["value"] = -5.0
+@pytest.mark.parametrize(
+    ("surface", "field"),
+    [
+        ("bldgs", "bldgh"),
+        ("evetr", "height_evergreen_tree"),
+        ("dectr", "height_deciduous_tree"),
+    ],
+)
+def test_negative_height_on_an_active_surface_blocks(surface: str, field: str) -> None:
+    data = _with_active_evergreen_trees(_sample())
+    _land_cover(data)[surface][field]["value"] = -5.0
 
     _, issues = _rule_issues(data)
 
-    assert [(i.severity, i.code) for i in issues] == [
-        ("ERROR", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE")
+    errors = [(i.code, i.yaml_path) for i in issues if i.severity == "ERROR"]
+    assert errors == [
+        ("LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE", f"{surface}.{field}")
     ]
 
 
@@ -307,10 +327,6 @@ def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
     tmp_path,
 ) -> None:
     """The public CLI reports the error; ``--science-fixes apply`` leaves the file alone."""
-    from click.testing import CliRunner
-
-    from supy.cmd.suews_cli import cli as suews_cli
-
     data = _sample()
     _land_cover(data)["dectr"]["height_deciduous_tree"]["value"] = 0.0
     path = tmp_path / "zero_height.yml"
@@ -330,3 +346,23 @@ def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
     ]
     assert not any(i.applied_fix for i in morphology)
     assert path.read_bytes() == before
+
+
+def test_config_object_input_is_checked_and_the_constructor_bypass_holds() -> None:
+    """A ``SUEWSConfig`` built from the YAML loads; ``validate_config`` on it still blocks.
+
+    The constructor does not run Phase B rules, so the contradiction is only
+    reported when the validator runs (the documented bypass).
+    """
+    data = _sample()
+    _land_cover(data)["bldgs"]["bldgh"]["value"] = 0.0
+
+    config = SUEWSConfig.from_dict(data)
+    report = supy.validate_config(config, mode="dev")
+
+    errors = [
+        (i.code, i.yaml_path)
+        for i in report.issues
+        if i.rule_id == RULE_ID and i.severity == "ERROR"
+    ]
+    assert errors == [("LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE", "bldgs.bldgh")]

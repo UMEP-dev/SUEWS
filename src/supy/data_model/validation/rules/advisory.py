@@ -239,6 +239,8 @@ def estimate_building_fai(
     ``SUEWS_cal_RoughnessParameters`` (``suews_phys_resist.f95``), and it is
     the smallest FAI that square footprints covering ``sfr`` can present:
     splitting the same plan area into more buildings only adds frontal area.
+    It is a heuristic for square footprints, not a physical minimum:
+    elongated footprints seen along their long axis can present less.
 
     Parameters
     ----------
@@ -280,7 +282,9 @@ def check_building_fai_geometry_advisory(
     applies, because the building count is unknown and more buildings would
     raise the estimate.
 
-    The check reports; it changes nothing. Any input that is missing,
+    The range is a square-footprint heuristic, so the message says that
+    footprint shape, orientation and size variation can explain some
+    disagreement. The check reports; it changes nothing. Any input that is missing,
     non-positive or non-finite skips the check, since other rules report
     those values.
 
@@ -322,13 +326,15 @@ def check_building_fai_geometry_advisory(
         )
         message = (
             f"Site '{site_name}': faibldg = {fai:g} lies outside the range "
-            f"{low:.3f} to {high:.3f} expected from the building geometry "
-            f"({geometry}; the range allows a factor "
-            f"{BUILDING_FAI_GEOMETRY_FACTOR:g} either way). SUEWS uses "
-            "faibldg as given."
+            f"{low:.3f} to {high:.3f} estimated for equal square building "
+            f"footprints ({geometry}; the range allows a factor "
+            f"{BUILDING_FAI_GEOMETRY_FACTOR:g} either way). Footprint shape, "
+            "orientation and size variation can explain some disagreement. "
+            "SUEWS uses faibldg as given."
         )
         suggestion = (
-            f"Check faibldg against the geometry estimate {fai_estimate:.3f}, "
+            f"Check faibldg against the square-footprint estimate "
+            f"{fai_estimate:.3f}, "
             "and check bldgh, bldgs.sfr, surfacearea and n_buildings. "
             "No value has been changed."
         )
@@ -341,11 +347,13 @@ def check_building_fai_geometry_advisory(
             f"height {height:g} m covering bldgs.sfr = {sfr:g} of "
             f"surfacearea = {surface_area:g} m2 (bldgh * sqrt(bldgs.sfr / "
             "surfacearea), as frontal_area_index: modelled estimates it). "
-            "Square footprints covering that fraction cannot present less "
-            "frontal area. SUEWS uses faibldg as given."
+            "Square footprints covering that fraction present at least this "
+            "much frontal area; elongated footprints seen along their long "
+            "axis can present less. SUEWS uses faibldg as given."
         )
         suggestion = (
-            f"Check faibldg (at least {fai_single:.3f} for this geometry), "
+            f"Check faibldg (the square-footprint estimate is at least "
+            f"{fai_single:.3f} for this geometry), "
             "bldgh, bldgs.sfr and surfacearea; setting n_buildings gives a "
             "closer estimate. No value has been changed."
         )

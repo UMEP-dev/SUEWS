@@ -64,10 +64,13 @@ def test_validate_sample_config_succeeds() -> None:
         f"Sample config rejected with errors: {envelope.get('errors')}"
     )
     assert not envelope.get("errors"), envelope.get("errors")
+    assert [w.get("issue_code") for w in envelope.get("warnings", [])] == [
+        "LAND_COVER.BLDGS_FAIBLDG"
+    ], envelope.get("warnings")
 
     data = envelope.get("data") or {}
     assert data.get("is_valid") is True, (
-        f"Validator returned status=success but is_valid != True: {data}"
+        f"Validator returned no errors but is_valid != True: {data}"
     )
 
     meta = envelope.get("meta") or {}

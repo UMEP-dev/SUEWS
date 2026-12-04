@@ -449,8 +449,9 @@ stable_docs_url = (
     f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
 )
 
-# Add announcement banner if this is a development version
-if is_dev_version:
+# Add announcement banner for development versions only when PyData's native
+# multi-version warning banner is not active (avoids stacking two banners).
+if is_dev_version and not switcher_json_url:
     print(f"DEBUG: Adding announcement banner for dev version: {git_version_string}")
     html_theme_options["announcement"] = f"""
     <div style="background-color: #f0ad4e; border: 1px solid #eea236; border-radius: 4px; padding: 10px; margin: 10px 0;">

@@ -141,3 +141,33 @@ html[data-theme="dark"] .citation[role="doc-biblioentry"]:target {
 .bd-footer a[href*="brand"] {
   color: var(--suews-sun-gold);
 }
+
+/* Keep the native version switcher pinned at the bottom-left of the sidebar */
+.bd-sidebar-primary .version-switcher__container {
+  width: 100%;
+}
+
+.bd-sidebar-primary .version-switcher__button {
+  width: 100%;
+  justify-content: space-between;
+}
+
+@media (min-width: 960px) {
+  .bd-sidebar-primary {
+    padding-bottom: 4.5rem;
+  }
+
+  .bd-sidebar-primary .sidebar-primary-items__end {
+    position: fixed;
+    left: 12px;
+    bottom: 12px;
+    width: 232px;
+    z-index: 1030;
+    margin: 0;
+    padding: 0.45rem 0.55rem;
+    background: var(--pst-color-surface);
+    border: 1px solid var(--pst-color-border);
+    border-radius: 6px;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.14);
+  }
+}

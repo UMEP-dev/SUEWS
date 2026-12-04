@@ -170,9 +170,28 @@ def test_inject_fallback_switcher_skips_native_and_redirects(tmp_path: Path) -> 
         is_stable=False,
     )
     assert count == 1
-    assert "suews-docs-fallback-switcher" in legacy.read_text(encoding="utf-8")
-    assert "https://suews.io/docs-test/switcher.json" in legacy.read_text(
-        encoding="utf-8"
-    )
+    rendered = legacy.read_text(encoding="utf-8")
+    assert "suews-docs-fallback-switcher" in rendered
+    assert "https://suews.io/docs-test/switcher.json" in rendered
+    assert "left:12px;bottom:12px" in rendered
+    assert 'html[data-theme="light"] .suews-ver-pill' in rendered
+    assert 'html[data-theme="dark"] .suews-ver-pill' in rendered
     assert "suews-docs-fallback-switcher" not in native.read_text(encoding="utf-8")
     assert "suews-docs-fallback-switcher" not in redirect.read_text(encoding="utf-8")
+
+
+def test_extract_archive_safely_strips_query_suffixes(tmp_path: Path) -> None:
+    """Query-suffixed filenames from legacy RTD mirrors are normalised cleanly."""
+    tar_path = tmp_path / "query.tar.gz"
+    _make_docs_tarball(
+        tar_path,
+        {
+            "index.html": b"<h1>ok</h1>",
+            "_static/styles/theme.css?digest=abc123": b"body{}",
+            "_static/pygments.css?v=03e4": b".k{}",
+        },
+    )
+    out_dir = tmp_path / "extracted"
+    ads.extract_archive_safely(tar_path, out_dir)
+    assert (out_dir / "_static" / "styles" / "theme.css").read_text(encoding="utf-8") == "body{}"
+    assert (out_dir / "_static" / "pygments.css").read_text(encoding="utf-8") == ".k{}"

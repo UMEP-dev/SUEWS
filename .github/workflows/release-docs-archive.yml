@@ -1,0 +1,158 @@
+name: Build release docs archive
+
+# Builds a clean, banner-free Sphinx HTML archive (`suews-docs-<tag>.tar.gz`)
+# for a published release tag and attaches it to the matching GitHub Release.
+#
+# Once uploaded, run `pages-deploy.yml` (or merge the next docs/site PR) to
+# promote the newest CalVer archive to `/docs/stable/`, refresh
+# `/docs/switcher.json`, and rebuild `/releases/`.
+#
+# Replaces the retired Read the Docs `docs-sync.yml` and `release-docs-anchor.yml`
+# workflows without maintaining a separate `rtd` branch or force-moving tags.
+
+on:
+  release:
+    types: [published]
+
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Existing release tag to build and upload (e.g. 2026.6.5)"
+        type: string
+        required: true
+
+concurrency:
+  group: release-docs-archive
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  archive:
+    name: Build and upload release docs archive
+    if: github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+
+    steps:
+      - name: Resolve release tag
+        id: tag
+        env:
+          INPUT_TAG: ${{ github.event.inputs.release_tag || '' }}
+          EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+        run: |
+          set -euo pipefail
+          TAG="${INPUT_TAG:-${EVENT_TAG}}"
+          if [ -z "${TAG}" ]; then
+            echo "::error::Could not determine release tag."
+            exit 1
+          fi
+          case "${TAG}" in
+            *[!A-Za-z0-9._-]*)
+              echo "::error::Unsafe release tag: ${TAG}"
+              exit 1
+              ;;
+          esac
+          echo "value=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.value }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Assert tag resolves to a clean release version
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import sys
+
+          from get_ver_git import get_version_from_git
+
+          tag = os.environ["RELEASE_TAG"]
+          ver = get_version_from_git(tag)
+          print(f"get_version_from_git({tag!r}) -> {ver}")
+          if ".dev" in ver:
+              print(
+                  f"::error::Tag {tag} resolves to a development version ({ver}); "
+                  "refusing to archive development docs as a release."
+              )
+              sys.exit(1)
+          PY
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@38f3f104447c67c051c4a08e39b64a148898af3a # v4
+        with:
+          enable-cache: false
+
+      - name: Install pandoc
+        run: sudo apt-get update && sudo apt-get install -y pandoc
+
+      - name: Build release documentation
+        env:
+          CI: "true"
+          SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
+          SUEWS_DOCS_VERSION_MATCH: ${{ steps.tag.outputs.value }}
+          SUEWS_DOCS_VERSION_REF: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          uv venv
+          source .venv/bin/activate
+          uv pip install ".[docs]"
+          python scripts/security/remove_legacy_namespace_pth.py
+          make docs
+
+      - name: Verify banner-free output and package archive
+        env:
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          if [ ! -f docs/build/html/index.html ]; then
+            echo "::error::docs/build/html/index.html was not generated."
+            exit 1
+          fi
+          if grep -q "Development Version:" docs/build/html/index.html; then
+            echo "::error::Release docs index.html still contains a Development Version banner."
+            exit 1
+          fi
+          ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
+          tar -czf "${ARCHIVE}" -C docs/build/html .
+          .venv/bin/python - <<'PY'
+          import os
+          from pathlib import Path
+          import sys
+          import tempfile
+
+          sys.path.insert(0, "scripts/suews")
+          import assemble_docs_site as ads
+
+          archive = Path(f"suews-docs-{os.environ['RELEASE_TAG']}.tar.gz")
+          with tempfile.TemporaryDirectory() as tmp:
+              dest = Path(tmp) / "verify"
+              ads.extract_archive_safely(archive, dest)
+              assert (dest / "index.html").is_file(), "index.html missing after safe extract"
+          print(f"[ok] Verified archive {archive.name} ({archive.stat().st_size:,} bytes)")
+          PY
+
+      - name: Upload archive to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+        run: |
+          set -euo pipefail
+          ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
+          gh release upload "${RELEASE_TAG}" "${ARCHIVE}" --repo "${GH_REPO}" --clobber

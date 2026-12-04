@@ -35,6 +35,7 @@ from .type import (
     _WeakConfigRef,
     df_from_col_items,
     df_from_cols,
+    unwrap_df_state_cell,
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
     is_lambda_c_active,
@@ -48,6 +49,7 @@ from .type import (
     normalise_inactive_int_value,
     normalise_inactive_stebbs_scalar,
     reject_bool_input,
+    is_anthropogenic_emissions_active,
     reject_null_value,
     resolve_emissions_code,
     resolve_net_radiation_code,
@@ -500,18 +502,29 @@ class LAIPowerCoefficients(DataModelBase):
 
     def to_list(self) -> List[float]:
         """Convert to list format for Fortran interface"""
-        return [
-            self.growth_lai if self.growth_lai is not None else 0.1,
-            self.growth_gdd if self.growth_gdd is not None else 0.1,
-            self.senescence_lai if self.senescence_lai is not None else 0.1,
-            self.senescence_sdd if self.senescence_sdd is not None else 0.1,
-        ]
+        vals = []
+        for field_val in (
+            self.growth_lai,
+            self.growth_gdd,
+            self.senescence_lai,
+            self.senescence_sdd,
+        ):
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            vals.append(float("nan") if val is None else val)
+        return vals
 
     def _to_df_state_cols(self, grid_id: int, veg_idx: int) -> dict:
         cols = {("gridiv", "0"): grid_id}
-        for i, value in enumerate(self.to_list()):
-            val = value.value if isinstance(value, RefValue) else value
-            cols[("laipower", f"({i}, {veg_idx})")] = val
+        for i, field_val in enumerate((
+            self.growth_lai,
+            self.growth_gdd,
+            self.senescence_lai,
+            self.senescence_sdd,
+        )):
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            cols[("laipower", f"({i}, {veg_idx})")] = (
+                float("nan") if val is None else val
+            )
         return cols
 
     def to_df_state(self, grid_id: int, veg_idx: int) -> pd.DataFrame:
@@ -544,12 +557,16 @@ class LAIPowerCoefficients(DataModelBase):
         Returns:
             LAIPowerCoefficients: Instance of LAIPowerCoefficients
         """
-        # Map each coefficient to its corresponding index
+        # Map each coefficient to its corresponding index, preserving missingness.
+        def _opt_ref(raw: Any) -> RefValue | None:
+            raw = unwrap_df_state_cell(raw)
+            return None if pd.isna(raw) else RefValue(raw)
+
         coefficients = [
-            RefValue(df.loc[grid_id, ("laipower", f"(0, {veg_idx})")]),
-            RefValue(df.loc[grid_id, ("laipower", f"(1, {veg_idx})")]),
-            RefValue(df.loc[grid_id, ("laipower", f"(2, {veg_idx})")]),
-            RefValue(df.loc[grid_id, ("laipower", f"(3, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, ("laipower", f"(0, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, ("laipower", f"(1, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, ("laipower", f"(2, {veg_idx})")]),
+            _opt_ref(df.loc[grid_id, ("laipower", f"(3, {veg_idx})")]),
         ]
 
         # Return the instance with coefficients
@@ -567,6 +584,21 @@ class LAIParams(DataModelBase):
     # Default laimax for DataFrame serialisation when field value is None.
     # Used by to_df_state() and config-level auto-albedo calculation.
     LAIMAX_DF_DEFAULT: ClassVar[float] = 10.0
+
+    # Physical bounds on lai_min and lai_max (one-sided leaf area per unit
+    # ground area, m2 m-2), checked on every surface (gh#570). LAI cannot be
+    # negative. The upper bound sits just above the largest field-measured LAI
+    # in the global synthesis of about 1000 published estimates from about 400
+    # sites: a maximum of 18 after outlier removal, with tree plantations
+    # highest on average (8.7 +/- 4.3) (Asner, Scurlock and Hicke 2003, Global
+    # Ecology and Biogeography 12, 191-205, doi:10.1046/j.1466-822X.2003.00026.x;
+    # data set Scurlock, Asner and Gower 2001, doi:10.3334/ORNLDAAC/584). A
+    # value above it is an input error, such as a percentage or a misplaced
+    # decimal point, not a dense canopy. The MODIS LAI valid range (0-10) is not
+    # used: it is a retrieval ceiling set by reflectance saturation, and real
+    # dense conifer stands and plantations exceed it.
+    LAI_PHYSICAL_MIN: ClassVar[float] = 0.0
+    LAI_PHYSICAL_MAX: ClassVar[float] = 20.0
 
     base_temperature: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -608,12 +640,26 @@ class LAIParams(DataModelBase):
     )
     lai_min: FlexibleRefValue(float) = Field(
         default=0.1,
-        description="Leaf-off wintertime LAI value",
+        ge=LAI_PHYSICAL_MIN,
+        le=LAI_PHYSICAL_MAX,
+        description=(
+            "Leaf area index at the seasonal minimum (leaf-off for deciduous "
+            "vegetation). Must lie between 0 and 20 m2 m-2; 20 is just above "
+            "the largest field-measured LAI in a global synthesis of about "
+            "1000 published estimates (18; Asner et al., 2003)."
+        ),
         json_schema_extra={"unit": "m2 m-2", "display_name": "Minimum LAI"},
     )
     lai_max: Optional[FlexibleRefValue(float)] = Field(
         default=None,
-        description="Full leaf-on summertime LAI value",
+        ge=LAI_PHYSICAL_MIN,
+        le=LAI_PHYSICAL_MAX,
+        description=(
+            "Leaf area index at the seasonal maximum (full leaf-on). Must lie "
+            "between 0 and 20 m2 m-2; 20 is just above the largest "
+            "field-measured LAI in a global synthesis of about 1000 published "
+            "estimates (18; Asner et al., 2003)."
+        ),
         json_schema_extra={"unit": "m2 m-2", "display_name": "Maximum LAI"},
     )
     lai_power: LAIPowerCoefficients = Field(
@@ -661,6 +707,39 @@ class LAIParams(DataModelBase):
 
     ref: Optional[Reference] = None
 
+    @field_validator("lai_min", "lai_max", mode="before")
+    @classmethod
+    def _check_lai_physical_bounds(cls, value, info):
+        """Reject a numeric ``lai_min`` or ``lai_max`` outside the physical range.
+
+        Runs before the ``ge``/``le`` field constraints so the message names
+        the range and its unit, and so NaN is reported as non-finite rather
+        than as "less than 0". ``None`` and non-numeric input are left to the
+        type checks.
+        """
+        if isinstance(value, RefValue):
+            raw = value.value
+        elif isinstance(value, Mapping):
+            raw = value.get("value")
+        else:
+            raw = value
+        if isinstance(raw, bool) or not isinstance(raw, numbers.Real):
+            return value
+        raw = float(raw)
+        lower, upper = cls.LAI_PHYSICAL_MIN, cls.LAI_PHYSICAL_MAX
+        if not math.isfinite(raw):
+            raise ValueError(
+                f"{info.field_name} must be a finite number between {lower:g} "
+                f"and {upper:g} m2 m-2, got {raw}"
+            )
+        if not lower <= raw <= upper:
+            raise ValueError(
+                f"{info.field_name} must lie between {lower:g} and {upper:g} "
+                f"m2 m-2 (leaf area index; {upper:g} is just above the largest "
+                f"field-measured value), got {raw:g}"
+            )
+        return value
+
     @model_validator(mode="before")
     @classmethod
     def _rename_lai_fields(cls, values):
@@ -685,12 +764,14 @@ class LAIParams(DataModelBase):
         for param, value in lai_params.items():
             if value is not None:
                 val = value.value if isinstance(value, RefValue) else value
+                if val is None and param in ("baset", "gddfull", "basete", "sddfull"):
+                    val = float("nan")
             else:
                 defaults = {
-                    "baset": 10.0,
-                    "gddfull": 100.0,
-                    "basete": 10.0,
-                    "sddfull": 100.0,
+                    "baset": float("nan"),
+                    "gddfull": float("nan"),
+                    "basete": float("nan"),
+                    "sddfull": float("nan"),
                     "laimax": self.LAIMAX_DF_DEFAULT,
                     "laitype": 0,
                 }
@@ -736,7 +817,7 @@ class LAIParams(DataModelBase):
         # Helper function to extract values from DataFrame
         def get_df_value(col_name: str, indices: Union[Tuple, int]) -> float:
             idx_str = str(indices) if isinstance(indices, int) else str(indices)
-            return df.loc[grid_id, (col_name, idx_str)]
+            return unwrap_df_state_cell(df.loc[grid_id, (col_name, idx_str)])
 
         # Extract basic LAI parameters. The DataFrame columns keep the legacy
         # fused spellings for the Fortran bridge; the keys are the canonical
@@ -757,8 +838,22 @@ class LAIParams(DataModelBase):
             if (key, str((veg_idx,))) in df.columns:
                 lai_params[key] = get_df_value(key, (veg_idx,))
 
-        # Convert scalar parameters to RefValue
-        lai_params = {key: RefValue(value) for key, value in lai_params.items()}
+        # Convert scalar parameters to RefValue, preserving NaN as None for
+        # optional phenology fields.
+        optional_lai_fields = {
+            "base_temperature",
+            "gdd_full",
+            "base_temperature_senescence",
+            "sdd_full",
+        }
+        lai_params = {
+            key: (
+                None
+                if key in optional_lai_fields and pd.isna(value)
+                else RefValue(value)
+            )
+            for key, value in lai_params.items()
+        }
 
         # Extract LAI power coefficients
         lai_power = LAIPowerCoefficients.from_df_state(df, grid_id, veg_idx)
@@ -881,12 +976,12 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         items = super()._to_df_state_items(grid_id)
         surf_idx = self.get_surface_index()
-        defaults = {
-            "beta_bioco2": 0.6,
-            "alpha_bioco2": 0.8,
-            "resp_a": 1.0,
-            "resp_b": 1.1,
-            "theta_bioco2": 1.2,
+        optional_bioco2_cols = {
+            "beta_bioco2",
+            "alpha_bioco2",
+            "resp_a",
+            "resp_b",
+            "theta_bioco2",
         }
         for attr, col_name in (
             ("beta_bio_co2", "beta_bioco2"),
@@ -904,8 +999,10 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             field_val = getattr(self, attr)
             if field_val is not None:
                 val = field_val.value if isinstance(field_val, RefValue) else field_val
+                if val is None and col_name in optional_bioco2_cols:
+                    val = float("nan")
             else:
-                val = defaults.get(col_name, 0.0)
+                val = float("nan") if col_name in optional_bioco2_cols else 0.0
             items.append(((col_name, f"({surf_idx - 2},)"), val))
         items.extend(self.lai._to_df_state_cols(grid_id, surf_idx).items())
         items.sort(key=lambda kv: kv[0])
@@ -927,6 +1024,13 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         """Reconstruct vegetated surface properties from DataFrame state format."""
         instance = super().from_df_state(df, grid_id, surf_idx)
         # add ordinary float properties
+        optional_bioco2_attrs = {
+            "beta_bio_co2",
+            "alpha_bio_co2",
+            "resp_a",
+            "resp_b",
+            "theta_bio_co2",
+        }
         for new_attr, col_name in [
             ("beta_bio_co2", "beta_bioco2"),
             ("beta_enh_bioco2", "beta_enh_bioco2"),
@@ -940,10 +1044,11 @@ class VegetatedSurfaceProperties(SurfaceProperties):
             ("ie_a", "ie_a"),
             ("ie_m", "ie_m"),
         ]:
+            raw = unwrap_df_state_cell(df.loc[grid_id, (col_name, f"({surf_idx - 2},)")])
             setattr(
                 instance,
                 new_attr,
-                RefValue(df.loc[grid_id, (col_name, f"({surf_idx - 2},)")]),
+                None if new_attr in optional_bioco2_attrs and pd.isna(raw) else RefValue(raw),
             )
 
         instance.lai = LAIParams.from_df_state(df, grid_id, surf_idx)
@@ -995,17 +1100,13 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
-        defaults = {"faievetree": 0.1, "evetreeh": 15.0}
         for attr, col_name in (
             ("fai_evergreen_tree", "faievetree"),
             ("height_evergreen_tree", "evetreeh"),
         ):
             field_val = getattr(self, attr)
-            if field_val is not None:
-                val = field_val.value if isinstance(field_val, RefValue) else field_val
-            else:
-                val = defaults.get(col_name, 0.0)
-            updates[(col_name, "0")] = val
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            updates[(col_name, "0")] = float("nan") if val is None else val
         updates[("albmin_evetr", "0")] = (
             self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
         )
@@ -1036,8 +1137,10 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
         surf_idx = 2
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        instance.fai_evergreen_tree = RefValue(df.loc[grid_id, ("faievetree", "0")])
-        instance.height_evergreen_tree = RefValue(df.loc[grid_id, ("evetreeh", "0")])
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faievetree", "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, ("evetreeh", "0")])
+        instance.fai_evergreen_tree = None if pd.isna(fai_val) else RefValue(fai_val)
+        instance.height_evergreen_tree = None if pd.isna(h_val) else RefValue(h_val)
 
         instance.alb_min = RefValue(df.loc[grid_id, ("albmin_evetr", "0")])
         instance.alb_max = RefValue(df.loc[grid_id, ("albmax_evetr", "0")])
@@ -1119,7 +1222,6 @@ class DectrProperties(VegetatedSurfaceProperties):
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
         updates: dict[tuple[str, str], object] = {}
-        defaults = {"faidectree": 0.1, "dectreeh": 15.0}
         for attr, col_name in (
             ("fai_deciduous_tree", "faidectree"),
             ("height_deciduous_tree", "dectreeh"),
@@ -1129,10 +1231,9 @@ class DectrProperties(VegetatedSurfaceProperties):
             ("capacity_min_deciduous", "capmin_dec"),
         ):
             field_val = getattr(self, attr)
-            if field_val is not None:
-                val = field_val.value if isinstance(field_val, RefValue) else field_val
-            else:
-                val = defaults.get(col_name, field_val)
+            val = field_val.value if isinstance(field_val, RefValue) else field_val
+            if val is None and col_name in ("faidectree", "dectreeh"):
+                val = float("nan")
             updates[(col_name, "0")] = val
         updates[("albmin_dectr", "0")] = (
             self.alb_min.value if isinstance(self.alb_min, RefValue) else self.alb_min
@@ -1164,8 +1265,10 @@ class DectrProperties(VegetatedSurfaceProperties):
         surf_idx = 3
         instance = super().from_df_state(df, grid_id, surf_idx)
 
-        instance.fai_deciduous_tree = RefValue(df.loc[grid_id, ("faidectree", "0")])
-        instance.height_deciduous_tree = RefValue(df.loc[grid_id, ("dectreeh", "0")])
+        fai_val = unwrap_df_state_cell(df.loc[grid_id, ("faidectree", "0")])
+        h_val = unwrap_df_state_cell(df.loc[grid_id, ("dectreeh", "0")])
+        instance.fai_deciduous_tree = None if pd.isna(fai_val) else RefValue(fai_val)
+        instance.height_deciduous_tree = None if pd.isna(h_val) else RefValue(h_val)
         instance.porosity_min_deciduous = RefValue(df.loc[grid_id, ("pormin_dec", "0")])
         instance.porosity_max_deciduous = RefValue(df.loc[grid_id, ("pormax_dec", "0")])
         instance.capacity_max_deciduous = RefValue(df.loc[grid_id, ("capmax_dec", "0")])
@@ -1693,27 +1796,12 @@ class SnowParams(DataModelBase):
             ("radmeltfact", "radiation_melt_factor"),
         )
         cols = {("gridiv", "0"): grid_id}
-        defaults = {
-            "preciplimit": 2.2,
-            "snowdensmin": 100.0,
-            "snowdensmax": 400.0,
-        }
+        optional_snow_params = {"preciplimit", "snowdensmin", "snowdensmax"}
         for param_name, field_name in scalar_fields:
             value = getattr(self, field_name)
-            if isinstance(value, RefValue):
-                # Preserve wrapped values verbatim, including explicit RefValue(None),
-                # so active or inactive nulls are never silently replaced with numbers.
-                val = value.value
-            elif (
-                value is None
-                and param_name in defaults
-                and field_name not in self.model_fields_set
-            ):
-                # Preserve legacy DataFrame defaults for the three Optional SnowParams
-                # fields only when omitted (known_df_yaml_parity_gaps #2101).
-                val = defaults[param_name]
-            else:
-                val = value
+            val = value.value if isinstance(value, RefValue) else value
+            if val is None and param_name in optional_snow_params:
+                val = float("nan")
             cols[(param_name, "0")] = val
 
         for col, value in (
@@ -1797,12 +1885,19 @@ class SnowParams(DataModelBase):
             "radiation_melt_factor": ("radmeltfact", "0"),
         }
 
+        optional_snow_keys = {
+            "temperature_rain_snow_threshold",
+            "snow_density_min",
+            "snow_density_max",
+        }
         scalar_params: dict[str, Any] = {}
         for key, col in scalar_columns.items():
-            raw = df.loc[grid_id, col]
+            raw = unwrap_df_state_cell(df.loc[grid_id, col])
             if _is_missing_scalar(raw):
                 scalar_params[key] = (
-                    None if snow_inactive else RefValue(None if raw is None else raw)
+                    None
+                    if (snow_inactive or key in optional_snow_keys)
+                    else RefValue(None if raw is None else raw)
                 )
             else:
                 scalar_params[key] = RefValue(raw)
@@ -5256,7 +5351,7 @@ class SiteProperties(DataModelBase):
                 else None
             )
             em_token = _EMISSIONS_ACTIVE_CONTEXT.set(
-                em_code_live is None or em_code_live != 0
+                is_anthropogenic_emissions_active(em_code_live)
             )
         if name == "irrigation" and parent_cfg is not None:
             from ..validation.rules.hard_invariants import (
@@ -5356,7 +5451,7 @@ class SiteProperties(DataModelBase):
                     else None
                 )
                 assigned._sync_emissions_validation_state(
-                    active=(em_code is None or em_code != 0),
+                    active=is_anthropogenic_emissions_active(em_code),
                     config=parent_cfg,
                 )
         elif name == "irrigation" and parent_cfg is not None:

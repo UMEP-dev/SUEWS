@@ -1,5 +1,5 @@
 # SUEWS Simplified Makefile - Essential recipes only
-.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all audit-deps docs livehtml contracts-site clean format bridge plugin agent-plugin
+.PHONY: help setup submodules dev docs-setup reinstall test test-smoke test-all test-fortran audit-deps docs livehtml contracts-site clean format bridge plugin agent-plugin
 
 # Default Python
 PYTHON := python
@@ -13,6 +13,7 @@ help:
 	@echo "  test       - Everyday dev tests (core/data_model/physics/io, no slow)"
 	@echo "  test-smoke - Run smoke tests only (fast CI validation, ~30-60 sec)"
 	@echo "  test-all   - Run ALL tests including slow and peripheral surfaces"
+	@echo "  test-fortran - Fortran unit tests (gfortran only; no Python build needed)"
 	@echo "  audit-deps - Audit Python dependencies and startup hooks"
 	@echo "  docs       - Build documentation"
 	@echo "  contracts-site - Build and validate versioned forcing/output contracts site"
@@ -208,11 +209,11 @@ rebuild-meson:
 # - test-all: All tests including slow - comprehensive validation
 # - test-qgis: UMEP/QGIS compatibility tests (Windows + Python 3.12 target)
 #
-# The everyday `test` selection deliberately leaves out peripheral surfaces
-# (test/cmd, test/mcp, test/docs, test/knowledge, test/umep). When you touch
-# one of those, run its directory directly (`pytest test/cmd`) or `make
-# test-all`. CI selects by markers and is unaffected by this default.
-TEST_DEFAULT_PATHS := test/test_api_surface.py test/core test/data_model test/physics test/io_tests
+# The everyday `test` selection runs the non-slow, non-QGIS subset across all
+# five Wave 3 test directories (`-m "not slow and not qgis"`). Run `make
+# test-all` to include slow tests or `make test-qgis` for UMEP/QGIS tests.
+# CI selects by markers and is unaffected by this default.
+TEST_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e
 # Worker cap for the everyday run. pytest-xdist distributes the selection
 # across up to TEST_JOBS processes with work stealing, the same scheduler CI
 # uses; the measured local wall time drops from about 10 minutes serial to
@@ -221,10 +222,9 @@ TEST_DEFAULT_PATHS := test/test_api_surface.py test/core test/data_model test/ph
 # raise it on a machine with memory to spare: make test TEST_JOBS=8
 TEST_JOBS ?= 4
 test: lint-fortran-constants lint-python-constants
-	@echo "Running everyday development tests (core, data model, physics, I/O)..."
-	@echo "NOTE: slow regressions and peripheral surfaces (cmd, mcp, docs,"
-	@echo "      knowledge, umep) are excluded - run 'make test-all' or the"
-	@echo "      relevant directory (e.g. 'pytest test/cmd') when touched."
+	@echo "Running everyday development tests (tooling, unit, native, physics, e2e)..."
+	@echo "NOTE: slow and qgis tests are excluded - run 'make test-all' or"
+	@echo "      'make test-qgis' when touched."
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
@@ -243,13 +243,19 @@ test-all:
 	@echo ""
 	$(PYTHON) -m pytest test -v --tb=short --durations=10
 
+# Fortran unit tests (gh#505): compile a runtime-checked copy of the kernel
+# subset under test and run the pure-Fortran suites in src/suews/test/unit.
+# Needs only gfortran and gcc; independent of `make dev`.
+test-fortran:
+	$(MAKE) -C src/suews test-fortran
+
 # UMEP/QGIS compatibility tests
 test-qgis:
 	@echo "Running UMEP/QGIS compatibility tests..."
 	@echo "Target runtime is Windows + Python 3.12 (current QGIS 3 LTR / QGIS 4)."
 	@echo "Other platforms/interpreters collect these tests as skipped."
 	@echo ""
-	$(PYTHON) -m pytest test/umep -m "qgis and api" -v --tb=short --durations=10
+	$(PYTHON) -m pytest test/native/umep -m "qgis and native" -v --tb=short --durations=10
 
 # Audit installed dependency hooks and declared dependency advisories
 audit-deps:
@@ -330,7 +336,7 @@ format:
 
 # Regenerate the distributable plugin bundle (plugins/suews/skills/) from the
 # single source of truth (.agents/skills/). Run after editing a skill; the
-# parity test in test/mcp/test_packaging_manifests.py guards against drift.
+# parity test in test/tooling/test_packaging_manifests.py guards against drift.
 plugin:
 	$(PYTHON) scripts/build_plugin.py
 
@@ -347,7 +353,7 @@ test-rss-growth:
 	$(PYTHON) scripts/suews/rss_growth.py $(RSS_GROWTH_ARGS)
 
 test-rss-growth-contract:
-	$(PYTHON) -m pytest test/core/test_rss_growth.py -q
+	$(PYTHON) -m pytest test/tooling/test_rss_growth.py -q
 
 .PHONY: lint-fortran-constants lint-python-constants
 lint-fortran-constants:

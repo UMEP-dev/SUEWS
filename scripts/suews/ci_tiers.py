@@ -4,7 +4,7 @@ Schema 1 (active default on master) defines ``physics`` and ``api`` lanes.
 The workflows spell those same expressions out inline (the physics tier in
 ``.github/actions/build-suews/action.yml``, the api tier in
 ``.github/workflows/test-api-cross-python-reusable.yml``), because a workflow
-cannot import Python. ``test/core/test_core_guard.py`` reads both files and
+cannot import Python. ``test/tooling/test_core_guard.py`` reads both files and
 fails when either drifts from ``PHYSICS_TIERS`` or ``API_TIERS``, so the
 core-test guard (``scripts/suews/check_core_guard.py``) always judges a lane
 against the expression that lane actually ran.
@@ -70,7 +70,7 @@ def _standard_axis_tiers(axis: str) -> dict[str, str]:
 
 # Schema 2 physics tiers: adds ``physics-core`` for wheel-building Python PRs
 # outside the four full-physics triggers (smoke tests via -m plus
-# test/core/test_sample_output_exact.py added explicitly by the runner/guard).
+# test/physics/test_sample_output_exact.py added explicitly by the runner/guard).
 PHYSICS_TIERS_V2: dict[str, str] = {
     **PHYSICS_TIERS,
     "physics-core": "physics and smoke and not (medium or slow)",

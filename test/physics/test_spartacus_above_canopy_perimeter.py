@@ -30,12 +30,12 @@ pytestmark = [
 STEBBS_FIXTURE_DIR = (
     Path(__file__).resolve().parents[1] / "fixtures" / "data_test" / "stebbs_test"
 )
-# Native SPARTACUS LW integration leaves a ~0.002-0.008 W m-2 closure residual;
-# unpatched above-canopy runs fail by ~6.3-45.3 W m-2.
+# Native SPARTACUS LW integration leaves a small (~0.002-0.008 W m-2) closure
+# residual, whereas unpatched above-canopy runs break LW closure by O(10 W m-2).
 LW_BUDGET_ATOL = 0.02
 SW_BUDGET_ATOL = 1e-8
 # Near-black canopy (albedo = 1e-5) keeps upward reflected SW from lower layers
-# below ~1e-2 W m-2, whereas unpatched radsurf_urban_sw shifts KIn_Wall_3 by ~93 W m-2.
+# below ~1e-2 W m-2, whereas unpatched radsurf_urban_sw causes large KIn_Wall_3 errors.
 NEAR_BLACK_ALBEDO = 1e-5
 NEAR_BLACK_SW_ATOL = 0.05
 NUM_CANOPY_LAYERS = 3
@@ -85,6 +85,26 @@ def _assert_no_spartacus_warnings(kernel_warnings: pd.DataFrame) -> None:
     assert spartacus_warnings.empty, spartacus_warnings.to_string(index=False)
 
 
+def _configure_canopy_layers(
+    props: dict, *, full_height_canopy: bool, black_canopy: bool
+) -> None:
+    """Align vertical vegetation fractions and tree heights with the test regime."""
+    layer_heights = props["vertical_layers"]["height"]["value"]
+    if full_height_canopy:
+        props["vertical_layers"]["veg_frac"] = {"value": [0.01, 0.02, 0.01]}
+        props["vertical_layers"]["veg_scale"] = {"value": [10.0, 10.0, 10.0]}
+        tree_height = layer_heights[-1]
+    else:
+        # Layer 3 extends above the tree canopy.
+        props["vertical_layers"]["veg_frac"]["value"][2] = 0.0
+        props["vertical_layers"]["veg_scale"]["value"][2] = 0.0
+        tree_height = layer_heights[2] if black_canopy else None
+
+    if tree_height is not None:
+        props["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": tree_height}
+        props["land_cover"]["evetr"]["height_evergreen_tree"] = {"value": tree_height}
+
+
 def _make_sample_spartacus_config(
     work_dir: Path,
     *,
@@ -117,15 +137,9 @@ def _make_sample_spartacus_config(
     }
     props["spartacus"]["use_sw_direct_albedo"] = {"value": 0.0 if black_canopy else 1.0}
 
-    if full_height_canopy:
-        props["land_cover"]["dectr"]["height_deciduous_tree"] = {"value": 22.0}
-        props["land_cover"]["evetr"]["height_evergreen_tree"] = {"value": 22.0}
-        props["vertical_layers"]["veg_frac"] = {"value": [0.01, 0.02, 0.01]}
-        props["vertical_layers"]["veg_scale"] = {"value": [10.0, 10.0, 10.0]}
-    else:
-        # Layer 3 (15-22 m) extends above the 13.1 m tree canopy.
-        props["vertical_layers"]["veg_frac"]["value"][2] = 0.0
-        props["vertical_layers"]["veg_scale"]["value"][2] = 0.0
+    _configure_canopy_layers(
+        props, full_height_canopy=full_height_canopy, black_canopy=black_canopy
+    )
 
     if black_canopy:
         # Near-zero SW albedos and scattering suppress upward SW reflection from

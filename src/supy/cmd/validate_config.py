@@ -12,7 +12,6 @@ import os
 from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
-from copy import deepcopy
 from pathlib import Path
 from typing import Optional, List
 import jsonschema
@@ -114,11 +113,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
     """
     if not isinstance(config, dict):
         return config
-    from ..data_model.core.field_renames import (
-        fold_stebbs_physics,
-        normalise_yaml_renames,
-    )
+    from ..data_model.core.field_renames import fold_stebbs_physics
     from ..data_model.core.type import (
+        is_anthropogenic_emissions_active,
         site_any_veg_active,
         site_non_water_active,
         site_rsl_may_run,
@@ -137,9 +134,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
         coerce_land_cover_fraction,
         is_modelled_irrigation_active,
     )
+    from ..data_model.validation.normalise import normalise_config
 
-    schema_cfg = normalise_yaml_renames(deepcopy(config))
-    flatten_physics_in_config(schema_cfg)
+    schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
     if isinstance(model, dict) and isinstance(model.get("physics"), dict):
         model["physics"] = fold_stebbs_physics(
@@ -229,9 +226,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
                                     props["stebbs"].pop(key, None)
                     if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
                         props.pop("soil_observation", None)
-                    if ctx["em_code"] == 0 and isinstance(
-                        props.get("anthropogenic_emissions"), dict
-                    ):
+                    if not is_anthropogenic_emissions_active(
+                        ctx["em_code"]
+                    ) and isinstance(props.get("anthropogenic_emissions"), dict):
                         props["anthropogenic_emissions"].pop("co2", None)
                         props["anthropogenic_emissions"].pop("heat", None)
                     if not ctx["roughness_in_active"]:
@@ -1135,7 +1132,7 @@ def _append_dry_run_engine_errors(
     type=click.Choice(["suggest", "apply", "off"]),
     default="suggest",
     show_default=True,
-    help="Handle Phase B scientific transformations: suggest, apply, or off",
+    help="Handle Phase B scientific transformations",
 )
 @click.option(
     "--continue-on-error",
@@ -1200,7 +1197,11 @@ def cli(
             if forcing_source == click.core.ParameterSource.COMMANDLINE
             else "off"
         )
-        schema = generate_json_schema(version=target_version)
+        with (
+            silent_supy_logger() if out_format == "json" else _nullcontext(),
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
+        ):
+            schema = generate_json_schema(version=target_version)
 
         # Pipeline C: allow multiple files; ABC: single file
         if pipeline == "C":
@@ -1215,7 +1216,10 @@ def cli(
                 path = Path(file_path)
                 file_warnings: List = []
                 with (
-                    silent_supy_logger() if out_format == "json" else _nullcontext()
+                    silent_supy_logger() if out_format == "json" else _nullcontext(),
+                    redirect_stdout(io.StringIO())
+                    if out_format == "json"
+                    else _nullcontext(),
                 ):
                     is_valid, errors = validate_single_file(
                         path,
@@ -1289,7 +1293,10 @@ def cli(
         path = Path(files[0])
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
-        with (silent_supy_logger() if out_format == "json" else _nullcontext()):
+        with (
+            silent_supy_logger() if out_format == "json" else _nullcontext(),
+            redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
+        ):
             is_valid, errors = validate_single_file(
                 path,
                 schema,
@@ -1896,7 +1903,7 @@ def _execute_pipeline(
             logger.disabled = True
         # Reports carry the diagnostics. Legacy phase progress must never
         # contaminate the one public JSON envelope on stdout.
-        with redirect_stdout(io.StringIO()), silent_supy_logger():
+        with silent_supy_logger(), redirect_stdout(io.StringIO()):
             if (
                 pipeline == "ABC"
                 and not continue_on_error

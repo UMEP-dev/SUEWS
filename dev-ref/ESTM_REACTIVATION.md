@@ -122,9 +122,9 @@ the branch must end up with:
 - `src/supy/data_model/core/model.py`: remove `_reject_estm` and reword the
   option-4 line of the `storage_heat` docstring.
 - Tests that assert the refusal, to be flipped to assert a run:
-  `test/core/test_storage_heat_kernel_guard.py` (method 4; keep 14 as the
+  `test/native/test_storage_heat_kernel_guard.py` (method 4; keep 14 as the
   refused control), `TestEstmRejected` in
-  `test/data_model/test_physics_options.py`, and the `("storage_heat", 4)`
+  `test/unit/test_physics_options.py`, and the `("storage_heat", 4)`
   entry in `test/physics/test_option_sweep.py`.
 - Docs that currently say the option is disabled or not available:
   `docs/source/inputs/tables/RunControl/csv-table/StorageHeatMethod.csv`,

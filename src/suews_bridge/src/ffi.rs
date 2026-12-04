@@ -475,6 +475,9 @@ unsafe extern "C" {
 
     pub fn suews_output_line_len(n_flat: *mut c_int, err: *mut c_int);
 
+    // Callers: the `physics` + `python` `output_group_ncolumns` binding in
+    // `lib.rs` and a `sim.rs` unit test, so declare it only where one is built.
+    #[cfg(all(feature = "physics", any(test, feature = "python")))]
     pub fn suews_output_group_ncolumns(
         ncols_arr: *mut c_int,
         n_groups: *mut c_int,

@@ -72,7 +72,7 @@ Usage::
 
     python scripts/lint/check_cost_markers.py ci-metrics/ [--markdown SUMMARY]
     python scripts/lint/check_cost_markers.py api.json physics-pytest.json --histogram
-    python scripts/lint/check_cost_markers.py ci-metrics/ --test-file test/core/test_x.py --json out.json
+    python scripts/lint/check_cost_markers.py ci-metrics/ --test-file test/unit/test_x.py --json out.json
     python scripts/lint/check_cost_markers.py ci-metrics/ --baseline-metrics base-metrics/ --budget-warn 30
 """
 
@@ -753,6 +753,70 @@ def _posix_path(path: str) -> str:
     return path
 
 
+def _split_node_id(node_id: str) -> tuple[str, str | None]:
+    """Split a pytest node id into ``(normalised_file_path, member_suffix)``."""
+    if "::" not in node_id:
+        return _posix_path(node_id), None
+    file_part, member_part = node_id.split("::", 1)
+    return _posix_path(file_part), member_part
+
+
+def _norm_node_key(node_id: str) -> str:
+    """Return canonical normalised node key ``<posix_file>[::<member>]``."""
+    file_part, member_part = _split_node_id(node_id)
+    return file_part if member_part is None else f"{file_part}::{member_part}"
+
+
+def build_normalised_node_map(
+    source_nodes: Iterable[str],
+    target_nodes: Iterable[str],
+) -> dict[str, str]:
+    """Map ``source_nodes`` onto ``target_nodes`` with exact-first 1-to-1 matching.
+
+    Pass 1 binds literal string matches and reserves those target keys so a
+    normalised alias such as ``./test/unit/test_x.py::test_a`` cannot also claim
+    a target already matched by ``test/unit/test_x.py::test_a``. Pass 2 binds
+    remaining unmatched sources strictly 1-to-1 by ``_norm_node_key``, refusing
+    competing source or target aliases.
+    """
+    sources = list(dict.fromkeys(source_nodes))
+    targets = list(dict.fromkeys(target_nodes))
+    target_set = set(targets)
+    mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+    after_literal: list[str] = []
+
+    for src in sources:
+        if src in target_set:
+            mapping[src] = src
+            used_targets.add(src)
+        else:
+            after_literal.append(src)
+
+    used_target_norm_keys = {_norm_node_key(tgt) for tgt in used_targets}
+    norm_targets: dict[str, list[str]] = {}
+    for tgt in targets:
+        if tgt not in used_targets:
+            norm_targets.setdefault(_norm_node_key(tgt), []).append(tgt)
+
+    norm_sources: dict[str, list[str]] = {}
+    for src in after_literal:
+        norm_sources.setdefault(_norm_node_key(src), []).append(src)
+
+    for src in after_literal:
+        norm_key = _norm_node_key(src)
+        matched_targets = norm_targets.get(norm_key, ())
+        if (
+            norm_key not in used_target_norm_keys
+            and len(norm_sources[norm_key]) == 1
+            and len(matched_targets) == 1
+        ):
+            mapping[src] = matched_targets[0]
+            used_targets.add(matched_targets[0])
+
+    return mapping
+
+
 def node_file(node_id: str) -> str:
     """Return the test file a node id belongs to: everything before the first `::`."""
     return _posix_path(node_id.split("::", 1)[0])
@@ -992,9 +1056,10 @@ def compute_budget_delta(
     if not _all_call_measurements_finite(base_measured):
         raise ValueError("baseline metrics contain non-finite call CPU/wall values")
     base_total = float(sum(t.effective_call_cpu for t in base_measured))
-    base_keys = {(t.axis, t.node_id) for t in base_measured}
+    base_nodes_by_axis: dict[str | None, list[str]] = {}
     base_by_axis: dict[str, float] = {}
     for test in base_measured:
+        base_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
         axis = test.axis if test.axis is not None else "unattributed"
         base_by_axis[axis] = base_by_axis.get(axis, 0.0) + test.effective_call_cpu
     if not math.isfinite(base_total) or not all(
@@ -1002,7 +1067,19 @@ def compute_budget_delta(
     ):
         raise ValueError("baseline call CPU totals overflowed to non-finite values")
 
-    added_tests = [t for t in curr_measured if (t.axis, t.node_id) not in base_keys]
+    curr_nodes_by_axis: dict[str | None, list[str]] = {}
+    for test in curr_measured:
+        curr_nodes_by_axis.setdefault(test.axis, []).append(test.node_id)
+    matched_by_axis: dict[str | None, dict[str, str]] = {
+        axis_key: build_normalised_node_map(
+            curr_nodes,
+            base_nodes_by_axis.get(axis_key, ()),
+        )
+        for axis_key, curr_nodes in curr_nodes_by_axis.items()
+    }
+    added_tests = [
+        t for t in curr_measured if t.node_id not in matched_by_axis.get(t.axis, {})
+    ]
     added_cpu = float(sum(t.effective_call_cpu for t in added_tests))
     delta_total = curr_total - base_total
     if not (math.isfinite(delta_total) and math.isfinite(added_cpu)):
@@ -1220,7 +1297,11 @@ def _prepare_call_baseline(
                 f"{_safe_repr(item.outcome)}"
             )
     if restricted_to is not None:
-        raw_baseline = restrict_to_files(raw_baseline, restricted_to)
+        base_files = [node_file(item.node_id) for item in raw_baseline]
+        matched_files = build_normalised_node_map(base_files, restricted_to)
+        raw_baseline = [
+            item for item in raw_baseline if node_file(item.node_id) in matched_files
+        ]
     return _for_call_diagnostics(raw_baseline, phase)
 
 
@@ -1237,7 +1318,9 @@ def _populate_budget_delta(
         return
     try:
         call_raw_baseline = _prepare_call_baseline(
-            baseline_tests, restricted_to=report.restricted_to, phase=phase
+            baseline_tests,
+            restricted_to=report.restricted_to,
+            phase=phase,
         )
         report.budget_delta = compute_budget_delta(
             call_raw_tests,

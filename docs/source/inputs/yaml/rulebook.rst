@@ -6,7 +6,7 @@
 Validation rulebook
 ===================
 
-This page lists all 36 rules in the validator's rule catalogue,
+This page lists all 37 rules in the validator's rule catalogue,
 generated from the rule metadata and rule docstrings in SuPy. For how to run
 the validator and read its report, see :ref:`validation`. A few guards built
 into the validation engine itself, such as the checks on the shape of the
@@ -187,6 +187,11 @@ Rule summary
      - ``FORCING``
      - ``invariant``
      - ``none``
+   * - :ref:`morphology <validation-rule-morphology>`
+     - B
+     - ``LAND_COVER``
+     - ``invariant``
+     - ``none``
    * - :ref:`veg_albedo <validation-rule-veg-albedo>`
      - B
      - ``SEASONAL``
@@ -311,6 +316,7 @@ until the configuration is converted.
 :Applies when: always
 :Readiness level: ``config_runnable``
 :Reads: ``model``, ``sites``
+:Writes: ``model``, ``sites``
 :Runs after: none
 
 .. _validation-rule-vertical-layer-dimensions:
@@ -427,6 +433,8 @@ that need supporting inputs.
 - SPARTACUS radiation cannot be combined with observed storage heat
   and, where buildings are present, needs a facet-resolved storage-heat
   method (EHC or STEBBS).
+- STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+  heat, an enabled STEBBS model and SPARTACUS radiation.
 
 :Category: ``MODEL_OPTIONS``
 :Blocking class: ``invariant``
@@ -777,6 +785,43 @@ schemes are active) give warnings.
 :Runs after: :ref:`land_cover <validation-rule-land-cover>`
 :Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_forcing_height_vs_buildings``
 
+.. _validation-rule-morphology:
+
+``morphology``
+~~~~~~~~~~~~~~
+
+Check plan fraction, height and frontal area index of buildings and trees.
+
+For buildings (``bldgs``), evergreen trees (``evetr``) and deciduous
+trees (``dectr``) with ``sfr > 0``, a height of zero is an error, and so
+is a frontal area index of zero when the model reads the supplied value
+(``frontal_area_index: observed``). Under that option, a building
+frontal area index far from the value the building geometry implies is a
+warning: the estimate is ``bldgh * sqrt(n_buildings * bldgs.sfr /
+surfacearea)`` for ``n_buildings`` square buildings, and the warning
+fires outside a factor 1.5 of it, or below the single-building value
+when ``n_buildings`` is 1. The rule reports the estimate and changes no
+value.
+
+- Missing heights and frontal area indices on active surfaces are
+  reported by the ``land_cover`` rule, not here.
+- Surfaces with ``sfr`` of zero are not checked: the model ignores
+  their height and frontal area index, and the ``land_cover`` rule
+  already notes that their parameters are unused.
+- Tree frontal area indices get no geometry warning, since tree crowns
+  have no plan-geometry estimate comparable to the building one.
+
+:Category: ``LAND_COVER``
+:Blocking class: ``invariant``
+:Errors block: yes (all profiles)
+:Fix: ``none``
+:Verdict on an error: ``needs_input`` (all profiles)
+:Applies when: sites with buildings or trees (sfr > 0)
+:Readiness level: ``config_runnable``
+:Reads: ``model.physics.frontal_area_index``, ``sites.*.properties.land_cover``, ``sites.*.properties.surfacearea``, ``sites.*.properties.n_buildings``
+:Runs after: :ref:`land_cover <validation-rule-land-cover>`
+:Implementation: ``supy.data_model.validation.pipeline.phase_b_rules.physics_rules.validate_roughness_element_morphology``
+
 .. _validation-rule-veg-albedo:
 
 ``veg_albedo``
@@ -873,7 +918,7 @@ In summer and in the tropics, proposes removing the initial snow albedo
 :Fix: ``unique``
 :Verdict on a finding: ``suggest`` (all profiles)
 :Changes physics: yes
-:Removes values: no
+:Removes values: yes
 :Needs consent: yes
 :Applies when: start_date and site latitude available
 :Readiness level: ``config_runnable``
@@ -923,7 +968,7 @@ changes nothing.
 :Changes physics: yes
 :Removes values: no
 :Needs consent: yes
-:Applies when: warm/cold start initial-state alignment
+:Applies when: never (reserved; no planner implemented yet)
 :Readiness level: ``config_runnable``
 :Reads: ``model.control.start_time``, ``sites.*.initial_states``
 :Writes: ``sites.*.initial_states``

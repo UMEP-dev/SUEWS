@@ -1,0 +1,782 @@
+#!/usr/bin/env python3
+"""Assemble a multi-version Sphinx documentation tree for GitHub Pages.
+
+Packages the freshly built development docs (``latest/``), archived version
+tarballs (``<tag>/`` and ``stable/``), a PyData/Sphinx-Book-Theme
+``switcher.json`` manifest, a root redirect ``index.html`` -> ``./stable/``,
+and static HTML redirect stubs from ``docs/redirects.yaml``.
+"""
+
+import argparse
+import html
+import json
+from pathlib import Path
+import re
+import shutil
+import tarfile
+from typing import Any
+
+import yaml
+
+ARCHIVE_NAME_RE = re.compile(r"^suews-docs-(?P<tag>[A-Za-z0-9._-]+)\.tar\.gz$")
+CALVER_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d+)\.(?P<day>\d+)$")
+SITE_HOME_URL = "https://suews.io/"
+_NAVBAR_LOGO_RE = re.compile(r'<a class="navbar-brand logo" href="[^"]*">')
+_RTD_HOME_RE = re.compile(r'<a href="[^"]*" class="icon icon-home">')
+BRAND_FONTS_CSS_URL = (
+    "https://fonts.googleapis.com/css2?"
+    "family=Instrument+Sans:wght@400;500;600;700&"
+    "family=JetBrains+Mono:wght@400;500&display=swap"
+)
+LEGACY_BRAND_SHOWCASE_URL = "https://umep-dev.github.io/SUEWS/brand/showcase.html"
+BRAND_HOME_URL = "https://suews.io/brand/"
+
+
+def sort_version_tags(tags: list[str]) -> list[str]:
+    """Sort release tags newest first, placing CalVer tags ahead of legacy ones.
+
+    Parameters
+    ----------
+    tags : list[str]
+        Release version tags such as ``2026.6.5`` or ``2020a``.
+
+    Returns
+    -------
+    list[str]
+        Tags sorted from newest to oldest.
+    """
+
+    def _sort_key(tag: str) -> tuple[int, tuple[int, ...], str]:
+        match = CALVER_RE.match(tag)
+        if match:
+            return (
+                2,
+                (
+                    int(match.group("year")),
+                    int(match.group("month")),
+                    int(match.group("day")),
+                ),
+                tag,
+            )
+        year_match = re.match(r"^(\d{4})([a-z]?)(?:\.(\d+))?$", tag)
+        if year_match:
+            suffix = ord(year_match.group(2)) if year_match.group(2) else 0
+            patch = int(year_match.group(3)) if year_match.group(3) else 0
+            return (1, (int(year_match.group(1)), suffix, patch), tag)
+        return (0, (0,), tag)
+
+    return sorted(tags, key=_sort_key, reverse=True)
+
+
+def extract_archive_safely(path_archive: Path, path_dest: Path) -> None:
+    """Extract a ``.tar.gz`` docs archive safely without path traversal.
+
+    Rejects absolute paths, ``..`` segments, symlinks, hardlinks, and device
+    nodes before writing any files to disk.
+
+    Parameters
+    ----------
+    path_archive : Path
+        Path to the ``suews-docs-<tag>.tar.gz`` archive.
+    path_dest : Path
+        Target directory where archive files are written.
+
+    Raises
+    ------
+    ValueError
+        If any archive member is unsafe (traversal, symlink, or special file).
+    """
+    if path_dest.exists():
+        shutil.rmtree(path_dest)
+    path_dest.mkdir(parents=True, exist_ok=True)
+    dest_resolved = path_dest.resolve()
+
+    with tarfile.open(path_archive, mode="r:gz") as tar:
+        members = tar.getmembers()
+        normalized_members: list[tuple[tarfile.TarInfo, Path]] = []
+        for member in members:
+            if (
+                member.issym()
+                or member.islnk()
+                or not (member.isfile() or member.isdir())
+            ):
+                raise ValueError(
+                    f"Refusing non-regular tar member {member.name!r} in {path_archive.name}"
+                )
+            # Legacy RTD mirrors saved query-suffixed static URLs literally
+            # (e.g. ``theme.css?digest=abc``); strip any query suffix so static
+            # hosts serve the asset cleanly.
+            clean_name = member.name.split("?", 1)[0]
+            if not clean_name or clean_name in {".", "./"}:
+                continue
+            rel_path = Path(clean_name)
+            if rel_path.is_absolute() or ".." in rel_path.parts:
+                raise ValueError(
+                    f"Refusing unsafe tar member path {member.name!r} in {path_archive.name}"
+                )
+            target_path = (dest_resolved / rel_path).resolve()
+            if not target_path.is_relative_to(dest_resolved):
+                raise ValueError(
+                    f"Tar member escapes destination: {member.name!r} in {path_archive.name}"
+                )
+            normalized_members.append((member, target_path))
+
+        for member, target_path in normalized_members:
+            if member.isdir():
+                target_path.mkdir(parents=True, exist_ok=True)
+                continue
+            target_path.parent.mkdir(parents=True, exist_ok=True)
+            src = tar.extractfile(member)
+            if src is None:
+                continue
+            with src, target_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+
+
+def load_legacy_pdf_manuals(path_archive: Path) -> dict[str, str]:
+    """Load legacy version tag to PDF manual URL mappings from ``archive.yaml``.
+
+    Parameters
+    ----------
+    path_archive : Path
+        Path to ``site/releases/archive.yaml``.
+
+    Returns
+    -------
+    dict[str, str]
+        Mapping of version tag to public PDF URL for entries declaring
+        ``manual_pdf``.
+    """
+    raw: dict[str, Any] = yaml.safe_load(path_archive.read_text(encoding="utf-8")) or {}
+    manuals: dict[str, str] = {}
+    for entry in raw.get("legacy", []):
+        tag = str(entry.get("tag", "")).strip()
+        pdf_url = str(entry.get("manual_pdf") or "").strip()
+        if not tag or not pdf_url:
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", tag) or ".." in tag:
+            raise ValueError(f"Unsafe legacy version tag in archive.yaml: {tag!r}")
+        if not pdf_url.startswith(("https://", "http://")):
+            raise ValueError(f"Non-HTTP manual_pdf URL for {tag!r}: {pdf_url!r}")
+        manuals[tag] = pdf_url
+    return manuals
+
+
+def build_switcher_manifest(
+    *,
+    base_url: str,
+    stable_tag: str | None,
+    version_tags: list[str],
+    pdf_version_tags: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Build a ``pydata-sphinx-theme`` ``switcher.json`` payload.
+
+    Parameters
+    ----------
+    base_url : str
+        Public docs base URL without trailing slash (for example
+        ``https://suews.io/docs-test``).
+    stable_tag : str | None
+        Release tag aliased by ``stable/``, if any.
+    version_tags : list[str]
+        Archived HTML release tags to list in the switcher.
+    pdf_version_tags : list[str] | None, optional
+        Older release tags archived only as PDF manuals; each points to a
+        same-origin redirect stub at ``<base_url>/<tag>/`` to avoid cross-origin
+        switcher probes, by default ``None``.
+
+    Returns
+    -------
+    list[dict[str, Any]]
+        Ordered switcher entries with ``preferred: True`` on ``stable``.
+    """
+    root = base_url.rstrip("/")
+    stable_label = f"{stable_tag} (stable)" if stable_tag else "stable"
+    entries: list[dict[str, Any]] = [
+        {
+            "name": stable_label,
+            "version": "stable",
+            "url": f"{root}/stable/",
+            "preferred": True,
+        },
+        {
+            "name": "dev (latest)",
+            "version": "latest",
+            "url": f"{root}/latest/",
+        },
+    ]
+    html_set = set(version_tags)
+    for tag in sort_version_tags(version_tags):
+        entries.append({
+            "name": tag,
+            "version": tag,
+            "url": f"{root}/{tag}/",
+        })
+    pdf_only = [tag for tag in (pdf_version_tags or []) if tag not in html_set]
+    for tag in sort_version_tags(pdf_only):
+        entries.append({
+            "name": f"{tag} (PDF)",
+            "version": tag,
+            "url": f"{root}/{tag}/",
+        })
+    return entries
+
+
+def _render_redirect_html(target_url: str) -> str:
+    """Build a minimal static HTML redirect page."""
+    target_esc = html.escape(target_url, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '    <meta charset="UTF-8">\n'
+        f'    <meta http-equiv="refresh" content="0; url={target_esc}">\n'
+        f'    <link rel="canonical" href="{target_esc}">\n'
+        "    <title>Redirecting&hellip;</title>\n"
+        "</head>\n"
+        "<body>\n"
+        f'    <p>Redirecting to <a href="{target_esc}">{target_esc}</a>.</p>\n'
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _render_pdf_redirect_html(tag: str, pdf_url: str) -> str:
+    """Build a same-origin redirect page for a PDF-only historical release."""
+    tag_esc = html.escape(tag)
+    url_esc = html.escape(pdf_url, quote=True)
+    return (
+        "<!DOCTYPE html>\n"
+        '<html lang="en">\n'
+        "<head>\n"
+        '    <meta charset="UTF-8">\n'
+        '    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+        f'    <meta http-equiv="refresh" content="0; url={url_esc}">\n'
+        f"    <title>SUEWS v{tag_esc} Manual (PDF)</title>\n"
+        "    <style>"
+        "body{font-family:system-ui,-apple-system,sans-serif;max-width:42rem;"
+        "margin:4rem auto;padding:0 1.25rem;line-height:1.6;color:#1d202b;}"
+        "a{color:#2c5282;} .actions{margin-top:1.25rem;display:flex;gap:1.25rem;}"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"    <h1>SUEWS v{tag_esc} User Manual (PDF)</h1>\n"
+        "    <p>This historical release is archived as a PDF manual. Your browser "
+        "should open or download the PDF automatically.</p>\n"
+        '    <div class="actions">\n'
+        f'        <a href="{url_esc}">Download SUEWS v{tag_esc} PDF manual</a>\n'
+        '        <a href="../stable/">Return to current SUEWS documentation</a>\n'
+        "    </div>\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def _compute_redirect_target(source_rel: str, destination: str) -> str:
+    """Resolve a redirect destination relative to ``source_rel``."""
+    if destination.startswith(("http://", "https://", "/")):
+        return destination
+    depth = len(Path(source_rel).parent.parts)
+    prefix = "../" * depth
+    return f"{prefix}{destination}"
+
+
+def _render_fallback_switcher_snippet(
+    *,
+    switcher_url: str,
+    current_version: str,
+    is_stable: bool,
+) -> str:
+    """Return a self-contained switcher pill snippet for legacy archived HTML."""
+    switcher_js = json.dumps(switcher_url)
+    version_js = json.dumps(current_version)
+    stable_js = "true" if is_stable else "false"
+    return (
+        "\n<!-- suews-docs-fallback-switcher -->\n"
+        "<style>"
+        ".suews-ver-pill{position:fixed;left:12px;bottom:12px;z-index:9990;"
+        "max-width:calc(100vw - 24px);"
+        "font-family:system-ui,-apple-system,sans-serif;font-size:13px;"
+        "background:var(--pst-color-surface,#262936);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border:1px solid var(--pst-color-border,rgba(255,255,255,.18));"
+        "border-radius:6px;padding:6px 10px;"
+        "box-shadow:0 4px 14px rgba(0,0,0,.22);"
+        "display:flex;align-items:center;gap:8px;}"
+        ".suews-ver-pill label{margin:0;font-weight:600;white-space:nowrap;"
+        "color:var(--pst-color-primary,#F7B538);}"
+        ".suews-ver-pill select{"
+        "background:var(--pst-color-background,#181b24);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border:1px solid var(--pst-color-border,rgba(255,255,255,.22));"
+        "border-radius:4px;padding:2px 6px;font-size:13px;}"
+        'html[data-theme="light"] .suews-ver-pill{'
+        "background:var(--pst-color-surface,#f8f9fa);"
+        "color:var(--pst-color-text-base,#1f2328);"
+        "border-color:var(--pst-color-border,#d0d7de);"
+        "box-shadow:0 2px 10px rgba(0,0,0,.10);}"
+        'html[data-theme="light"] .suews-ver-pill label{'
+        "color:var(--pst-color-primary,#0077B6);}"
+        'html[data-theme="light"] .suews-ver-pill select{'
+        "background:var(--pst-color-background,#ffffff);"
+        "color:var(--pst-color-text-base,#1f2328);"
+        "border-color:var(--pst-color-border,#d0d7de);}"
+        'html[data-theme="dark"] .suews-ver-pill{'
+        "background:var(--pst-color-surface,#1A1D2E);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border-color:var(--pst-color-border,rgba(255,255,255,.18));}"
+        'html[data-theme="dark"] .suews-ver-pill label{'
+        "color:var(--pst-color-primary,#F7B538);}"
+        'html[data-theme="dark"] .suews-ver-pill select{'
+        "background:var(--pst-color-background,#0F1119);"
+        "color:var(--pst-color-text-base,#f3f4f6);"
+        "border-color:var(--pst-color-border,rgba(255,255,255,.22));}"
+        "</style>\n"
+        "<script>(function(){"
+        f"var url={switcher_js},cur={version_js},isStable={stable_js};"
+        "fetch(url).then(function(r){return r.ok?r.json():[];}).then(function(items){"
+        "if(!Array.isArray(items)||!items.length)return;"
+        "var box=document.createElement('div');box.className='suews-ver-pill';"
+        "var lbl=document.createElement('label');lbl.textContent='SUEWS docs';"
+        "lbl.setAttribute('for','suews-ver-select');"
+        "var sel=document.createElement('select');sel.id='suews-ver-select';"
+        "items.forEach(function(it){var o=document.createElement('option');"
+        "o.value=it.url;o.textContent=it.name||it.version;"
+        "if(it.version===cur||(isStable&&it.version==='stable'))o.selected=true;"
+        "sel.appendChild(o);});"
+        "sel.addEventListener('change',function(){window.location.href=sel.value;});"
+        "box.appendChild(lbl);box.appendChild(sel);document.body.appendChild(box);"
+        "}).catch(function(){});"
+        "})();</script>\n"
+    )
+
+
+def inject_fallback_switcher(
+    path_version_dir: Path,
+    *,
+    switcher_url: str,
+    current_version: str,
+    is_stable: bool,
+) -> int:
+    """Inject a lightweight version switcher into legacy HTML lacking Sphinx's own.
+
+    Pages that already carry ``version-switcher__container`` (built with the
+    env-gated ``pydata-sphinx-theme`` switcher) or static redirect stubs are
+    left untouched.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of an archived documentation version.
+    switcher_url : str
+        Public URL of ``switcher.json``.
+    current_version : str
+        Version identifier represented by ``path_version_dir``.
+    is_stable : bool
+        Whether ``path_version_dir`` is the ``stable/`` alias.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    snippet = _render_fallback_switcher_snippet(
+        switcher_url=switcher_url,
+        current_version=current_version,
+        is_stable=is_stable,
+    )
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if (
+            "version-switcher__container" in text
+            or "suews-docs-fallback-switcher" in text
+            or 'http-equiv="refresh"' in text
+        ):
+            continue
+        if "</body>" not in text:
+            continue
+        html_path.write_text(
+            text.replace("</body>", snippet + "</body>", 1), encoding="utf-8"
+        )
+        updated += 1
+    return updated
+
+
+def rewrite_logo_links(
+    path_version_dir: Path,
+    *,
+    home_url: str = SITE_HOME_URL,
+) -> int:
+    """Point the top-left documentation logo link back to the main site home.
+
+    Updates both modern ``sphinx-book-theme`` / ``pydata-sphinx-theme``
+    (``<a class="navbar-brand logo" href="...">``) and legacy RTD-themed
+    (``<a href="..." class="icon icon-home">``) HTML files across frozen
+    archived releases while skipping static redirect stubs.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of one rendered documentation version.
+    home_url : str, optional
+        Destination URL for the top-left brand link, by default
+        ``"https://suews.io/"``.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    home_esc = html.escape(home_url, quote=True)
+    navbar_repl = f'<a class="navbar-brand logo" href="{home_esc}">'
+    rtd_repl = f'<a href="{home_esc}" class="icon icon-home">'
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if 'http-equiv="refresh"' in text:
+            continue
+        new_text = _NAVBAR_LOGO_RE.sub(navbar_repl, text)
+        new_text = _RTD_HOME_RE.sub(rtd_repl, new_text)
+        if new_text != text:
+            html_path.write_text(new_text, encoding="utf-8")
+            updated += 1
+    return updated
+
+
+def sync_brand_theme(
+    path_version_dir: Path,
+    *,
+    path_brand_css: Path,
+    fonts_css_url: str = BRAND_FONTS_CSS_URL,
+) -> int:
+    """Sync the current SUEWS brand stylesheet and fonts into a modern version tree.
+
+    Only version directories that already ship ``_static/brand.css`` (modern
+    ``sphinx-book-theme`` releases) are updated; legacy RTD-theme archives such
+    as ``2019a`` and ``2020a`` are left untouched. Also repairs the retired
+    ``brand/showcase.html`` footer link if present.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of a rendered documentation version.
+    path_brand_css : Path
+        Canonical ``docs/source/_static/brand.css`` stylesheet to copy in.
+    fonts_css_url : str, optional
+        Webfont stylesheet URL injected into ``<head>`` when not already present.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    target_css = path_version_dir / "_static" / "brand.css"
+    if not target_css.is_file() or not path_brand_css.is_file():
+        return 0
+
+    shutil.copy2(path_brand_css, target_css)
+    font_link = f'<link rel="stylesheet" href="{html.escape(fonts_css_url, quote=True)}" />\n'
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if 'http-equiv="refresh"' in text:
+            continue
+        new_text = text
+        if "</head>" in new_text and "Instrument+Sans" not in new_text:
+            new_text = new_text.replace("</head>", font_link + "</head>", 1)
+        if LEGACY_BRAND_SHOWCASE_URL in new_text:
+            new_text = new_text.replace(LEGACY_BRAND_SHOWCASE_URL, BRAND_HOME_URL)
+        if new_text != text:
+            html_path.write_text(new_text, encoding="utf-8")
+            updated += 1
+    return updated
+
+
+def write_redirect_stubs(path_version_dir: Path, path_redirects: Path) -> int:
+    """Write static HTML redirect stubs inside one version directory.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of a rendered docs version (such as ``_site/docs-test/latest``).
+    path_redirects : Path
+        Path to ``docs/redirects.yaml``.
+
+    Returns
+    -------
+    int
+        Number of redirect stubs written (existing real pages are never overwritten).
+    """
+    raw: dict[str, Any] = (
+        yaml.safe_load(path_redirects.read_text(encoding="utf-8")) or {}
+    )
+    mapping: dict[str, str] = raw.get("redirects", {})
+    version_resolved = path_version_dir.resolve()
+    written = 0
+    for src_rel, dest in mapping.items():
+        rel_path = Path(src_rel)
+        if rel_path.is_absolute() or ".." in rel_path.parts:
+            raise ValueError(f"Unsafe redirect source path: {src_rel!r}")
+        stub_path = (version_resolved / rel_path).resolve()
+        if not stub_path.is_relative_to(version_resolved):
+            raise ValueError(f"Redirect path escapes target root: {src_rel!r}")
+        if stub_path.exists():
+            continue
+        stub_path.parent.mkdir(parents=True, exist_ok=True)
+        target_href = _compute_redirect_target(src_rel, str(dest))
+        stub_path.write_text(_render_redirect_html(target_href), encoding="utf-8")
+        written += 1
+    return written
+
+
+def assemble_docs_site(
+    *,
+    path_latest: Path,
+    path_out: Path,
+    base_url: str,
+    dir_archives: Path | None = None,
+    stable_tag: str | None = None,
+    path_redirects: Path | None = None,
+    path_archive: Path | None = None,
+    path_brand_css: Path | None = None,
+    fallback_stable_from_latest: bool = False,
+) -> dict[str, Any]:
+    """Assemble the complete multi-version documentation tree.
+
+    Parameters
+    ----------
+    path_latest : Path
+        Freshly built Sphinx HTML directory for ``latest/``.
+    path_out : Path
+        Destination directory (for example ``_site/docs-test``).
+    base_url : str
+        Public URL base corresponding to ``path_out``.
+    dir_archives : Path | None, optional
+        Directory holding ``suews-docs-<tag>.tar.gz`` archives, by default ``None``.
+    stable_tag : str | None, optional
+        Explicit release tag to mirror into ``stable/``. When ``None``, the
+        newest archived tag is chosen automatically.
+    path_redirects : Path | None, optional
+        Optional ``docs/redirects.yaml`` file for retired-page redirect stubs.
+    path_archive : Path | None, optional
+        Optional ``site/releases/archive.yaml`` file used to emit same-origin
+        redirect stubs and switcher entries for PDF-only historical releases.
+    path_brand_css : Path | None, optional
+        Optional canonical ``brand.css`` synced into modern archived versions
+        and ``stable/`` so styling matches ``latest/`` and ``suews.io``.
+    fallback_stable_from_latest : bool, optional
+        When ``True`` and no archives are present, mirror ``latest/`` into
+        ``stable/`` so local or bootstrap previews remain navigable.
+
+    Returns
+    -------
+    dict[str, Any]
+        Summary dictionary with ``stable_tag``, ``versions``, ``pdf_versions``,
+        ``redirects_written``, ``fallback_switcher_pages``, and
+        ``brand_theme_pages``.
+    """
+    if not path_latest.is_dir():
+        raise FileNotFoundError(f"Latest docs directory not found: {path_latest}")
+
+    if path_out.exists():
+        shutil.rmtree(path_out)
+    path_out.mkdir(parents=True, exist_ok=True)
+
+    shutil.copytree(path_latest, path_out / "latest")
+
+    archived_tags: list[str] = []
+    if dir_archives and dir_archives.is_dir():
+        for archive_path in sorted(dir_archives.glob("suews-docs-*.tar.gz")):
+            match = ARCHIVE_NAME_RE.match(archive_path.name)
+            if not match:
+                continue
+            tag = match.group("tag")
+            extract_archive_safely(archive_path, path_out / tag)
+            archived_tags.append(tag)
+
+    sorted_tags = sort_version_tags(archived_tags)
+    chosen_stable = stable_tag or (sorted_tags[0] if sorted_tags else None)
+    if chosen_stable and (path_out / chosen_stable).is_dir():
+        shutil.copytree(path_out / chosen_stable, path_out / "stable")
+    elif fallback_stable_from_latest:
+        shutil.copytree(path_latest, path_out / "stable")
+    else:
+        raise ValueError(
+            "No archived stable version available; pass --archives-dir with at least "
+            "one suews-docs-<tag>.tar.gz archive or --fallback-stable-from-latest."
+        )
+
+    switcher_url = f"{base_url.rstrip('/')}/switcher.json"
+    fallback_injected = 0
+    for tag in sorted_tags:
+        fallback_injected += inject_fallback_switcher(
+            path_out / tag,
+            switcher_url=switcher_url,
+            current_version=tag,
+            is_stable=False,
+        )
+    fallback_injected += inject_fallback_switcher(
+        path_out / "stable",
+        switcher_url=switcher_url,
+        current_version="stable",
+        is_stable=True,
+    )
+
+    logo_links_rewritten = 0
+    for version_dir in [path_out / "latest", path_out / "stable"] + [
+        path_out / tag for tag in sorted_tags
+    ]:
+        if version_dir.is_dir():
+            logo_links_rewritten += rewrite_logo_links(version_dir)
+
+    brand_theme_pages = 0
+    if path_brand_css and path_brand_css.is_file():
+        for tag in sorted_tags:
+            brand_theme_pages += sync_brand_theme(
+                path_out / tag,
+                path_brand_css=path_brand_css,
+            )
+        brand_theme_pages += sync_brand_theme(
+            path_out / "stable",
+            path_brand_css=path_brand_css,
+        )
+
+    redirects_written = 0
+    if path_redirects and path_redirects.is_file():
+        redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
+        redirects_written += write_redirect_stubs(path_out / "stable", path_redirects)
+
+    pdf_tags: list[str] = []
+    if path_archive and path_archive.is_file():
+        pdf_manuals = load_legacy_pdf_manuals(path_archive)
+        html_tag_set = set(sorted_tags)
+        pdf_only = {
+            tag: url for tag, url in pdf_manuals.items() if tag not in html_tag_set
+        }
+        pdf_tags = sort_version_tags(list(pdf_only))
+        for tag in pdf_tags:
+            pdf_dir = path_out / tag
+            pdf_dir.mkdir(parents=True, exist_ok=True)
+            (pdf_dir / "index.html").write_text(
+                _render_pdf_redirect_html(tag, pdf_only[tag]),
+                encoding="utf-8",
+            )
+
+    switcher = build_switcher_manifest(
+        base_url=base_url,
+        stable_tag=chosen_stable,
+        version_tags=sorted_tags,
+        pdf_version_tags=pdf_tags,
+    )
+    (path_out / "switcher.json").write_text(
+        json.dumps(switcher, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (path_out / "index.html").write_text(
+        _render_redirect_html("./stable/"),
+        encoding="utf-8",
+    )
+
+    return {
+        "stable_tag": chosen_stable,
+        "versions": sorted_tags,
+        "pdf_versions": pdf_tags,
+        "redirects_written": redirects_written,
+        "fallback_switcher_pages": fallback_injected,
+        "logo_links_rewritten": logo_links_rewritten,
+        "brand_theme_pages": brand_theme_pages,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the multi-version docs assembly CLI.
+
+    Parameters
+    ----------
+    argv : list[str] | None, optional
+        Optional argument vector, by default ``None`` (uses ``sys.argv``).
+
+    Returns
+    -------
+    int
+        Process exit status (``0`` on success).
+    """
+    parser = argparse.ArgumentParser(
+        description="Assemble a multi-version Sphinx docs tree for GitHub Pages."
+    )
+    parser.add_argument(
+        "--latest-dir",
+        type=Path,
+        required=True,
+        help="Path to the freshly built Sphinx HTML directory.",
+    )
+    parser.add_argument(
+        "--out-dir",
+        type=Path,
+        required=True,
+        help="Destination output directory (for example _site/docs-test).",
+    )
+    parser.add_argument(
+        "--base-url",
+        required=True,
+        help="Public base URL corresponding to --out-dir.",
+    )
+    parser.add_argument(
+        "--archives-dir",
+        type=Path,
+        default=None,
+        help="Optional directory of suews-docs-<tag>.tar.gz historical archives.",
+    )
+    parser.add_argument(
+        "--stable-tag",
+        default=None,
+        help="Optional release tag to mirror into stable/ (defaults to newest archive).",
+    )
+    parser.add_argument(
+        "--redirects-file",
+        type=Path,
+        default=Path("docs/redirects.yaml"),
+        help="Declarative YAML redirect map for retired documentation paths.",
+    )
+    parser.add_argument(
+        "--archive-yaml",
+        type=Path,
+        default=None,
+        help="Optional site/releases/archive.yaml for PDF-only legacy version redirects.",
+    )
+    parser.add_argument(
+        "--brand-css",
+        type=Path,
+        default=Path("docs/source/_static/brand.css"),
+        help="Canonical brand.css synced into modern archived versions and stable/.",
+    )
+    parser.add_argument(
+        "--fallback-stable-from-latest",
+        action="store_true",
+        help="Mirror latest/ into stable/ when no historical archives are present.",
+    )
+    args = parser.parse_args(argv)
+    summary = assemble_docs_site(
+        path_latest=args.latest_dir,
+        path_out=args.out_dir,
+        base_url=args.base_url,
+        dir_archives=args.archives_dir,
+        stable_tag=args.stable_tag,
+        path_redirects=args.redirects_file,
+        path_archive=args.archive_yaml,
+        path_brand_css=args.brand_css,
+        fallback_stable_from_latest=args.fallback_stable_from_latest,
+    )
+    print(
+        f"Assembled docs at {args.out_dir} "
+        f"(stable={summary['stable_tag'] or 'latest-fallback'}, "
+        f"archived={len(summary['versions'])}, "
+        f"pdf_versions={len(summary['pdf_versions'])}, "
+        f"redirects={summary['redirects_written']})"
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -17,6 +17,7 @@ from .hard_invariants import (
     check_same_surface_property,
     check_spartacus_storage_heat,
     check_stebbs_internal_shading,
+    check_stebbs_qf_coupling,
     is_modelled_irrigation_active,
     resolve_water_use_code,
 )
@@ -59,6 +60,7 @@ __all__ = [
     "check_same_surface_property",
     "check_spartacus_storage_heat",
     "check_stebbs_internal_shading",
+    "check_stebbs_qf_coupling",
     "freeze_model",
     "is_modelled_irrigation_active",
     "resolve_water_use_code",

@@ -59,22 +59,24 @@ Input
    grid                                        ...
    1         15.0  15.0              2.7  2.7  ...  40.0    1.9   14.2
 
-The details of all state variables can be found in :doc:`/data-structures/df_state`.
+For YAML parameter definitions, see :doc:`/inputs/yaml/config-reference/index`; for the internal ``(var, ind_dim)`` DataFrame structure and runtime introspection helpers, see `df_state reference <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ in ``dev-ref/``.
 
 **Dimensionality encoding:**
 
 Properties are stored as *flattened values* to fit into the tabular DataFrame format, though they may
-actually be of higher dimension. The ``ind_dim`` level in columns indicates variable dimensionality:
+actually be of higher dimension. The ``ind_dim`` level in columns uses string keys indicating variable dimensionality:
 
-- ``0`` for scalars
-- ``(ind_dim1, ind_dim2, ...)`` for arrays (vectors are 1D arrays)
+- ``'0'`` for scalars
+- ``'(0,)'``, ``'(0, 0, 0)'``, etc. for 1D or higher-dimensional array indices
 
 The sample values shown here come from
 :meth:`~supy.SUEWSSimulation.from_sample_data` and change with the sample
 configuration.
 
-For example, ``ohm_coef`` has dimension {8, 4, 3} according to
-:option:`its description <ohm_coef>`. The flattened representation:
+For example, ``ohm_coef`` has dimension ``(8, 4, 3)`` in ``df_state_init``
+(8 surface/snow types, 4 season/wetness states, and 3 OHM coefficients; see
+:input:option:`ohm_coef` for the YAML parameter definition). The flattened
+representation:
 
 .. code-block:: python
 
@@ -181,8 +183,7 @@ state reached at the end of the run. That end-of-run state is carried by the
 This structure is retained for compatibility with code written for the
 DataFrame interface.
 
-The meanings of state variables in ``df_state_final`` are the same as in ``df_state_init``,
-documented in :doc:`/data-structures/df_state`.
+The structure and variable names in ``df_state_final`` match ``df_state_init`` (see :doc:`/inputs/yaml/config-reference/index` for parameter definitions and `df_state notes <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ in ``dev-ref/`` for internal DataFrame structure details).
 
 For new object-oriented continuation workflows, use ``SUEWSCheckpoint`` rather
 than ``df_state_final`` as the restart artefact.
@@ -237,7 +238,8 @@ by the runtime.
 Related Documentation
 ---------------------
 
-- :doc:`/data-structures/df_state` - Complete state variable reference
+- :doc:`/inputs/yaml/config-reference/index` - Generated YAML parameter reference
+- `df_state internal layout <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/df_state.rst>`_ - Internal ``df_state`` layout and introspection notes in ``dev-ref/``
 - :doc:`/data-structures/df_forcing` - Forcing variable reference
 - :doc:`/outputs/variables/index` - Output variable reference
 - :ref:`suews_checkpoint` - Typed checkpoint restart artefact

@@ -25,17 +25,17 @@ This module contains:
   it to the CO2 flux, consumed by
   ``SUEWSConfig._iter_critical_null_site_param_issues``.
 - ``CO2_*``, ``QF_STATISTICAL_HEAT_DIGITS``, ``HEAT_METABOLISM_SCALARS`` and
-  ``OHM_COEF_*``, the
-  anthropogenic CO2 scalars and land-cover OHM coefficients with the methods
-  that read them, consumed by
-  ``SUEWSConfig._iter_active_ohm_co2_scalar_issues`` (gh#2309); not yet
-  described in ``DOC_REQUIRED_WHEN``.
+  ``OHM_COEF_*``, the anthropogenic CO2 scalars and land-cover OHM
+  coefficients with the methods that read them, consumed by
+  ``SUEWSConfig._iter_active_ohm_co2_scalar_issues`` (gh#2309) and described
+  in ``DOC_REQUIRED_WHEN``.
 - The scheme-gated tables for the biogenic CO2 parameters
   (``BIOGENIC_CO2_*``), the modelled-LAI power coefficients
   (``LAI_POWER_REQUIRED``) and the land-cover OHM thresholds and AnOHM
   parameters (``OHM_*``, ``ANOHM_*``), each recording which method codes read
-  the field in the kernel (gh#2309). These are not yet described in
-  ``DOC_REQUIRED_WHEN``.
+  the field in the kernel (gh#2309). The no-default biogenic CO2 and LAI-power
+  parameters are described in ``DOC_REQUIRED_WHEN``; defaulted OHM thresholds
+  and AnOHM parameters carry defaults and are not listed there.
 - The snow and modelled-irrigation tables (``SNOW_*``, ``IRRIGATION_*``),
   mirroring the engine bridge's own requirements (gh#2309), consumed by
   ``SUEWSConfig.validate_snow_parameters`` and
@@ -279,7 +279,8 @@ CO2_POINT_SOURCE_REQUIRED: RequirementTable = {
 #   (``EmissionsMethod >= 11``, ``calc_co2``);
 # - the vehicle energy factor converts traffic QF to CO2 under a CO2 method
 #   and builds QF itself under the statistical heat methods (units digit 4-6);
-# - the heat metabolism bounds set ``QF_metab`` under every method except 0.
+# - the heat metabolism bounds set ``QF_metab`` under every method except 0
+#   and 7 (STEBBS heat never enters ``AnthropogenicEmissions``).
 # Omitted or null, each was dropped from the engine YAML and refused only at
 # run time. Checked by SUEWSConfig._iter_active_ohm_co2_scalar_issues.
 CO2_ANTHROPOGENIC_MIN_METHOD: int = 11
@@ -457,7 +458,7 @@ WATER_USE_MODELLED: int = 0
 # refused only at run time; omitting it keeps the field's default.
 # - ``baset_cooling``/``baset_heating``: every method, 0 included
 #   (``update_DailyState_Day`` reads them for the degree days);
-# - ``qf0_beu``/``popdensdaytime``: every method except 0;
+# - ``qf0_beu``/``popdensdaytime``: every method except 0 and 7;
 # - the other heat fields: the units digit of the method selects the heat
 #   basis (``DAY_PROFILE_HEAT_DIGITS``);
 # - ``co2.emission_factor_co2_vehicle``: the CO2 methods (11 and above);
@@ -483,10 +484,9 @@ DAY_PROFILE_CO2_DIGITS: dict[str, tuple[int, ...]] = {"traffic_rate": (4, 5, 6)}
 # (gh#2309). ``TraffProf_24hr`` is read only under ``use_detailed_qf`` (units
 # digit 4-6), and under emissions 1-3 the validator's science fixes null it
 # (``_CO2_BLOCK_QF_FIELDS_4_TO_6`` in ``pipeline/patches.py``). The engine
-# bridge still requires its slots whenever emissions is not 0, so a null slot
-# under units digit 1-3 (emissions 1-3, 11-13, ...) is refused there at run
-# time, not at load. Presence and hour coverage keep the owning scheme's wider
-# gate.
+# bridge follows the same read condition (gh#2491), so a null slot under units
+# digit 1-3 (emissions 1-3, 11-13, ...) is accepted at load and by the bridge.
+# Presence and hour coverage keep the owning scheme's wider gate.
 HOURLY_PROFILE_NULL_SLOT_DIGITS: dict[str, tuple[int, ...]] = {
     "anthropogenic_emissions.co2.profile_traffic_24hr": (4, 5, 6),
 }
@@ -582,6 +582,12 @@ WATER_DISTRIBUTION_REQUIRED: dict[str, tuple[str, ...]] = {
 }
 
 
+# Active non-water drainage equations and coefficients enforced by
+# SUEWSConfig._iter_drainage_coefficient_issues.
+DRAINAGE_REQUIRED_EQUATIONS: tuple[int, ...] = (1, 2, 3)
+DRAINAGE_COEFFICIENTS_REQUIRED: tuple[str, ...] = ("drain_coef_1", "drain_coef_2")
+
+
 def _option(path: str, codes: tuple[int, ...], names: tuple[str, ...]) -> str:
     """Name a physics option and the codes that trigger a requirement."""
     choices = " or ".join(
@@ -604,6 +610,47 @@ _RSL_VARIABLE = (
 _DYOHM_BUILDING = _option(
     "model.physics.storage_heat", DYOHM_BUILDING_METHODS, ("DyOHM", "DyOHM_BUILDING")
 )
+_SNOW_ENABLED = _option("model.physics.snow_use", (1,), ("ENABLED",))
+_OHM_LAND_COVER_STORAGE_HEAT = _option(
+    "model.physics.storage_heat",
+    OHM_COEF_STORAGE_HEAT_METHODS,
+    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM_BUILDING"),
+)
+_OHM_SNOW_STORAGE_HEAT = _option(
+    "model.physics.storage_heat",
+    SNOW_OHM_STORAGE_HEAT_METHODS,
+    ("OHM_WITHOUT_QF", "ANOHM", "DyOHM", "STEBBS", "DyOHM_BUILDING"),
+)
+_MODELLED_IRRIGATION = (
+    "modelled irrigation is active (``model.physics.water_use`` is ``0`` / "
+    "``modelled`` and at least one weekday in ``irrigation.daywat`` is ``1.0``)"
+)
+_OBSERVED_WATER_USE = (
+    "water use is observed (``model.physics.water_use`` is ``1`` / ``observed``)"
+)
+_CO2_METHODS = (
+    "``model.physics.emissions`` is a CO2 method "
+    "(``11``-``16``, ``21``-``26``, ``31``-``36`` or ``41``-``46``)"
+)
+_HANDOFF_OMISSION_NOTE = (
+    "(explicit null is rejected at load; omission is rejected at "
+    "``validate_for_engine()`` / ``to_df_state()`` so older sparse configs "
+    "still load)"
+)
+_OHM_COEF_CONDITION = (
+    "used on ``land_cover.<surface>.ohm_coef`` (all seven surfaces and all "
+    f"four seasons, regardless of ``sfr``) with {_OHM_LAND_COVER_STORAGE_HEAT} "
+    f"{_HANDOFF_OMISSION_NOTE}, or on ``snow.ohm_coef.winter_wet`` when "
+    f"{_SNOW_ENABLED} and {_OHM_SNOW_STORAGE_HEAT} (rejected at load and "
+    "engine handoff)"
+)
+_DRAINAGE_COEF_CONDITION = (
+    "used on an active non-water surface (``sfr > 0`` for ``paved``, "
+    "``bldgs``, ``evetr``, ``dectr``, ``grass`` or ``bsoil``) with "
+    "``drain_eq`` set to ``1``, ``2`` or ``3`` (an omitted "
+    "``storage_drain_params`` block is accepted at load and rejected at "
+    "engine handoff; explicit ``0.0`` is allowed)"
+)
 
 
 def _present(surface: str, label: str) -> str:
@@ -622,6 +669,10 @@ _NON_WATER_PRESENT = (
     "(``sfr`` above zero for ``paved``, ``bldgs``, ``evetr``, ``dectr``, "
     "``grass`` or ``bsoil``)"
 )
+_NON_VEGETATED_LAND_PRESENT = (
+    "a non-vegetated land surface using these parameters is present "
+    "(``sfr`` above zero for ``paved``, ``bldgs`` or ``bsoil``)"
+)
 _SOIL_OBSERVED = _option("model.physics.soil_moisture", (1,), ("OBSERVED",))
 
 
@@ -630,6 +681,44 @@ def _soil_conditions(present: str) -> dict[str, str]:
     return {
         **dict.fromkeys(SOIL_REQUIRED, present),
         **dict.fromkeys(SOIL_OBSERVED_REQUIRED, f"{present} and {_SOIL_OBSERVED}"),
+    }
+
+
+def _biogenic_family_clause(families: tuple[int, ...]) -> str:
+    """Describe the biogenic CO2 emissions methods for *families*."""
+    ranges = [f"``{family}1``-``{family}6``" for family in families]
+    listed = " or ".join(filter(None, (", ".join(ranges[:-1]), ranges[-1])))
+    return f"``model.physics.emissions`` is a biogenic CO2 method ({listed})"
+
+
+def _biogenic_respiration_present(surface: str | None = None, label: str = "") -> str:
+    """Describe when biogenic respiration fraction thresholds are exceeded."""
+    if surface is None:
+        return (
+            "a vegetated surface using these parameters exceeds the "
+            "respiration thresholds (``sfr`` exceeds the single-precision "
+            "``0.005`` threshold -- including exact ``0.005`` -- for "
+            "``grass``, ``dectr`` or ``evetr``, and total vegetated ``sfr`` "
+            "exceeds the single-precision ``0.01`` threshold -- including "
+            "exact ``0.01``)"
+        )
+    return (
+        f"{label} exceed the respiration thresholds "
+        f"(``land_cover.{surface}.sfr`` exceeds the single-precision ``0.005`` "
+        "threshold -- including exact ``0.005`` -- and total vegetated ``sfr`` "
+        "exceeds the single-precision ``0.01`` threshold -- including exact "
+        "``0.01``)"
+    )
+
+
+def _biogenic_co2_conditions(present: str, respiration_present: str) -> dict[str, str]:
+    """Describe when biogenic CO2 fields must be supplied for a vegetated surface."""
+    return {
+        field: (
+            f"{respiration_present if field in BIOGENIC_RESPIRATION_FIELDS else present} "
+            f"and {_biogenic_family_clause(families)}"
+        )
+        for field, families in BIOGENIC_CO2_REQUIRED_FAMILIES.items()
     }
 
 
@@ -650,10 +739,8 @@ def _dls_condition(other_end: str) -> str:
 def _irrigation_condition(other_end: str) -> str:
     """Describe when one end of the irrigation window must be supplied."""
     return (
-        f"modelled irrigation is active (``model.physics.water_use`` is ``0`` / "
-        f"``modelled`` and at least one weekday in ``irrigation.daywat`` is "
-        f"``1.0``) and ``{other_end}`` is set to a day of year (not ``0`` or "
-        "null): the irrigation window needs both ends, or neither"
+        f"{_MODELLED_IRRIGATION} and ``{other_end}`` is set to a day of year "
+        "(not ``0`` or null): the irrigation window needs both ends, or neither"
     )
 
 
@@ -712,7 +799,20 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
             f"{_VEGETATION_PRESENT} and {_LAI_MODELLED}",
         ),
     },
+    "LAIPowerCoefficients": dict.fromkeys(
+        LAI_POWER_REQUIRED,
+        f"{_VEGETATION_PRESENT} and {_LAI_MODELLED}",
+    ),
     "SurfaceProperties": _soil_conditions(_NON_WATER_PRESENT),
+    # Shared base models, documented on their own reference pages: the soil
+    # conditions match those of the concrete non-water subclasses (gh#2076).
+    "NonVegetatedSurfaceProperties": _soil_conditions(_NON_VEGETATED_LAND_PRESENT),
+    "VegetatedSurfaceProperties": {
+        **_soil_conditions(_VEGETATION_PRESENT),
+        **_biogenic_co2_conditions(
+            _VEGETATION_PRESENT, _biogenic_respiration_present()
+        ),
+    },
     "PavedProperties": _soil_conditions(_PAVED_PRESENT),
     "BldgsProperties": {
         **_soil_conditions(_BUILDINGS_PRESENT),
@@ -721,20 +821,39 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     },
     "EvetrProperties": {
         **_soil_conditions(_EVERGREEN_PRESENT),
+        **_biogenic_co2_conditions(
+            _EVERGREEN_PRESENT,
+            _biogenic_respiration_present("evetr", "evergreen trees"),
+        ),
         "height_evergreen_tree": _EVERGREEN_PRESENT,
         "fai_evergreen_tree": _fai_condition(_EVERGREEN_PRESENT),
     },
     "DectrProperties": {
         **_soil_conditions(_DECIDUOUS_PRESENT),
+        **_biogenic_co2_conditions(
+            _DECIDUOUS_PRESENT,
+            _biogenic_respiration_present("dectr", "deciduous trees"),
+        ),
         "height_deciduous_tree": _DECIDUOUS_PRESENT,
         "fai_deciduous_tree": _fai_condition(_DECIDUOUS_PRESENT),
     },
-    "GrassProperties": _soil_conditions(_GRASS_PRESENT),
+    "GrassProperties": {
+        **_soil_conditions(_GRASS_PRESENT),
+        **_biogenic_co2_conditions(
+            _GRASS_PRESENT,
+            _biogenic_respiration_present("grass", "grass"),
+        ),
+    },
     "BsoilProperties": _soil_conditions(_BSOIL_PRESENT),
     "ThermalLayers": dict.fromkeys(
         DYOHM_BUILDING_LAYERS_REQUIRED,
         "used as the building layers (``land_cover.bldgs.thermal_layers``) "
         f"and {_DYOHM_BUILDING}",
+    ),
+    "OHMCoefficients": dict.fromkeys(OHM_COEF_TERMS, _OHM_COEF_CONDITION),
+    "SnowParams": dict.fromkeys(SNOW_ACTIVE_REQUIRED_FIELDS, _SNOW_ENABLED),
+    "StorageDrainParams": dict.fromkeys(
+        DRAINAGE_COEFFICIENTS_REQUIRED, _DRAINAGE_COEF_CONDITION
     ),
     "StebbsProperties": {
         field: _shading_condition(modes)
@@ -744,13 +863,35 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
     "IrrigationParams": {
         "ie_start": _irrigation_condition("ie_end"),
         "ie_end": _irrigation_condition("ie_start"),
+        **dict.fromkeys(IRRIGATION_MODELLED_REQUIRED_FIELDS, _MODELLED_IRRIGATION),
+        **dict.fromkeys(
+            IRRIGATION_WATER_USE_REQUIRED_FIELDS,
+            f"{_MODELLED_IRRIGATION} or {_OBSERVED_WATER_USE}",
+        ),
     },
-    "CO2Params": dict.fromkeys(
-        CO2_POINT_SOURCE_REQUIRED,
-        "``model.physics.emissions`` is a biogenic CO2 method (``11``-``16``, "
-        "``21``-``26``, ``31``-``36`` or ``41``-``46``); give ``0`` for a site "
-        "without a point source. Methods ``0``-``6`` do not use it",
-    ),
+    "CO2Params": {
+        **dict.fromkeys(
+            CO2_POINT_SOURCE_REQUIRED,
+            "``model.physics.emissions`` is a biogenic CO2 method (``11``-``16``, "
+            "``21``-``26``, ``31``-``36`` or ``41``-``46``); give ``0`` for a site "
+            "without a point source. Methods ``0``-``6`` do not use it",
+        ),
+        **dict.fromkeys(
+            CO2_ONLY_SCALARS,
+            f"{_CO2_METHODS} {_HANDOFF_OMISSION_NOTE}",
+        ),
+        CO2_VEHICLE_ENERGY_SCALAR: (
+            f"{_CO2_METHODS} or a statistical heat method (units digit "
+            "``4``-``6``, i.e. ``4``-``6``, ``14``-``16``, ``24``-``26``, "
+            f"``34``-``36`` or ``44``-``46``) {_HANDOFF_OMISSION_NOTE}"
+        ),
+        **dict.fromkeys(
+            HEAT_METABOLISM_SCALARS,
+            "``model.physics.emissions`` models anthropogenic heat (any "
+            f"method except ``0`` / observed and ``7`` / STEBBS) "
+            f"{_HANDOFF_OMISSION_NOTE}",
+        ),
+    },
     "AnthropogenicEmissions": {
         "startdls": _dls_condition("enddls"),
         "enddls": _dls_condition("startdls"),

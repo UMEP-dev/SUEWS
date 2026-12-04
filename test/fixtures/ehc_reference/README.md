@@ -2,10 +2,10 @@
 
 The two CSVs freeze fourteen heat-flux, temperature, resistance and iteration diagnostics at seven significant figures for the slab and SPARTACUS facet routes.
 Both runs use the packaged 2012 sample site, storage heat method 5, and omitted coupling and stability selectors, exercising the implicit/off defaults.
-The facet setup disables vegetation in the third vertical layer, matching the existing EHC regression configuration.
+The facet setup explicitly zeroes vegetation in the third vertical layer (matching the pre-#2323 EHC regression setup; redundant under the derived sample layers whose third layer already has zero vegetation).
 
 Each run evolves continuously through the whole year before selecting 1-2 January (startup), 1-3 February (winter envelope loss), 9 August (explicit-slab nocturnal oscillation night) and 17-19 August (late-August warm-night convergence).
-The reference records zero unconverged timesteps on both routes and retains the unclipped negative facet `QF_Air` values during cold winter nights (100 steps in 1-3 February).
+The reference records zero unconverged timesteps on both routes and retains the unclipped negative facet `QF_Air` values during cold winter nights (133 steps in 1-3 February).
 This is regression evidence for one site/year without multi-year spin-up, not independent scientific validation.
 
 Regenerate with `python scripts/suews/gen_ehc_reference.py` in the CI-pinned `quay.io/pypa/manylinux2014_x86_64:2025.10.10-1` image, using the release build and CPython 3.12.

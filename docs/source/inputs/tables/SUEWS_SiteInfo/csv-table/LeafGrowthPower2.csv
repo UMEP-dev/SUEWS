@@ -1,5 +1,0 @@
-"Referencing Table","Requirement","Comment"
-"`SUEWS_Veg.txt`","`MD`","Example values
-
-- `LAIEq` = 0: 0.0005 :cite:`J11`
-- `LAIEq` = 1: 0.001 :cite:`J14`"

@@ -1763,6 +1763,24 @@ fn apply_waterdist_overrides(
     Ok(())
 }
 
+/// Physical bounds on `lai_min` and `lai_max` in m2 m-2, checked on every
+/// vegetated surface whatever its fraction (gh#570). They mirror
+/// `LAIParams.LAI_PHYSICAL_MIN` and `LAIParams.LAI_PHYSICAL_MAX` in
+/// `src/supy/data_model/core/site.py`, which records the literature behind the
+/// upper bound (largest field-measured LAI of 18 in Asner et al., 2003).
+const LAI_PHYSICAL_MIN: f64 = 0.0;
+const LAI_PHYSICAL_MAX: f64 = 20.0;
+
+fn check_lai_physical_bounds(value: f64, path: &[&str], at: &str) -> Result<(), String> {
+    if (LAI_PHYSICAL_MIN..=LAI_PHYSICAL_MAX).contains(&value) {
+        return Ok(());
+    }
+    Err(format!(
+        "`{}` must lie between {LAI_PHYSICAL_MIN} and {LAI_PHYSICAL_MAX} m2 m-2, got {value}",
+        yaml_path_display(at, path),
+    ))
+}
+
 /// Read LAI parameters for one vegetated land cover (`evetr`, `dectr`, `grass`).
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
@@ -1824,7 +1842,7 @@ fn apply_lai_overrides(
     {
         lai.sdd_full = v;
     }
-    lai.lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
+    let lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
     let lai_max = require_numeric(lc_root, &["lai", "laimax"], at)?;
     if active && lai_max <= 0.0 {
         return Err(format!(
@@ -1834,6 +1852,9 @@ fn apply_lai_overrides(
             yaml_path_display(at, &["lai", "laimax"]),
         ));
     }
+    check_lai_physical_bounds(lai_min, &["lai", "laimin"], at)?;
+    check_lai_physical_bounds(lai_max, &["lai", "laimax"], at)?;
+    lai.lai_min = lai_min;
     lai.lai_max = lai_max;
     if let Some(v) = require_if_active_numeric(
         lc_root,
@@ -2704,7 +2725,7 @@ fn apply_irrigation_overrides(
     //   internal components whenever `wu` can be non-zero: either active
     //   modelled irrigation (`WaterUseMethod == 0` with any `daywat == 1.0`) or
     //   observed water use (`WaterUseMethod == 1`, where forcing supplies `wu`).
-    //   When `WaterUseMethod == 0` and every `daywat != 1.0`, `WUDay_id == 0`
+    //   When `WaterUseMethod == 0` and every `daywat != 1.0`, the `wu_day_*` budgets are 0
     //   and `wu == 0` unconditionally, so `internalwateruse_h` is inactive.
     let modelled_water_use = config.water_use_method == 0;
     let observed_water_use = config.water_use_method == 1;
@@ -3336,9 +3357,11 @@ fn apply_conductance_overrides(
 ///   every timestep by `update_DailyState_Day` (for `HDD_id(1)` / `HDD_id(2)`),
 ///   so both `working_day` and `holiday` are always required regardless of
 ///   `EmissionsMethod`.
-/// - When `EmissionsMethod == 0`, `AnthropogenicEmissions` is never called, so
-///   all other `heat.*` and `co2.*` fields are inactive.
-/// - When `EmissionsMethod != 0` (`sub = EmissionsMethod % 10` in `1..=6`):
+/// - When `EmissionsMethod` is 0 or 7, `AnthropogenicEmissions` is never called,
+///   so all other `heat.*` and `co2.*` fields are inactive. Method 7 supplies
+///   anthropogenic heat flux calculated by STEBBS (`SUEWS_cal_Qs`), and
+///   `SUEWS_cal_AnthropogenicEmission` returns before reading any of them.
+/// - For legacy modelled emissions (`sub = EmissionsMethod % 10` in `1..=6`):
 ///   - `popdensdaytime`, `popdensnighttime`, and `qf0_beu` are required across
 ///     all modelled methods (`1..=6`, `11..=46`).
 ///   - Heat basis: `qf_a`/`qf_b`/`qf_c` are required for J11 (`sub` in
@@ -3357,14 +3380,18 @@ fn apply_conductance_overrides(
 ///     it (#2363, BR-03).
 ///   - `EnEF_v_Jkm` is copied only under `use_detailed_qf .OR. calc_co2`, so it
 ///     is required for `sub` in `{4, 5, 6}` or `EmissionsMethod >= 11`.
-///   - Hourly profiles: `AnthropogenicEmissions` unconditionally reads all four
-///     24-hour profiles (`heat.ahprof_24hr`, `heat.popprof_24hr`,
-///     `co2.profile_traffic_24hr`, `co2.profile_human_activity_24hr`) whenever
-///     `EmissionsMethod != 0`, so all four require complete finite `working_day`
-///     and `holiday` mappings when active.
+///   - Hourly profiles: `AnthropogenicEmissions` reads `heat.ahprof_24hr`,
+///     `heat.popprof_24hr` and `co2.profile_human_activity_24hr` whenever
+///     `EmissionsMethod != 0`, so those three require complete finite
+///     `working_day` and `holiday` mappings when active.
+///     `co2.profile_traffic_24hr` (`TraffProf_24hr`) is read only under
+///     `use_detailed_qf` (`sub` in `{4, 5, 6}`); on `sub` in `{1, 2, 3}` the
+///     kernel sets `TraffDorNorT = 0` without reading it, so it may be
+///     omitted or null there, as the validator's science fixes leave it
+///     (#2491, BR-03).
 ///   - Detailed methods (`sub` in `{4, 5, 6}`): additionally require
-///     `co2.traffic_rate` and `co2.type_traffic_rate` (unused on `sub` in
-///     `{1, 2, 3}`).
+///     `co2.traffic_rate`, `co2.type_traffic_rate` and
+///     `co2.profile_traffic_24hr` (unused on `sub` in `{1, 2, 3}`).
 /// - When inactive, non-numeric scalar placeholders are ignored (leaving
 ///   defaults; #2363), while non-finite IEEE inputs (`NaN`/`Inf`) and
 ///   malformed structural parent mappings still fail cleanly.
@@ -3379,7 +3406,8 @@ fn apply_anthro_emis_overrides(
     validate_optional_mapping(site_root, &[base[0], base[1], "heat"], &site_at)?;
     validate_optional_mapping(site_root, &[base[0], base[1], "co2"], &site_at)?;
 
-    let anthro_on = emissions_method != 0;
+    // Method 7 takes QF from STEBBS and never enters `AnthropogenicEmissions`.
+    let anthro_on = emissions_method != 0 && emissions_method != 7;
     let sub = emissions_method % 10;
     let j11_method = anthro_on && matches!(sub, 2 | 5);
     let l11_or_updated = anthro_on && matches!(sub, 1 | 3 | 4 | 6);
@@ -3636,7 +3664,7 @@ fn apply_anthro_emis_overrides(
         &site_at,
         &mut e.traffprof_24hr_working,
         &mut e.traffprof_24hr_holiday,
-        anthro_on,
+        detailed_method,
     )?;
     apply_hourly_profile_overrides_with_bounds(
         site_root,
@@ -3673,8 +3701,8 @@ fn apply_config_overrides(
     if !is_valid_emissions_method(emissions_method) {
         return Err(format!(
             "`model.physics.emissions` has unsupported value {emissions_method}; valid values are 0 \
-             (observed), 1..=6 (modelled heat), or 11..=16, 21..=26, 31..=36, 41..=46 \
-             (biogenic CO2)"
+             (observed), 1..=6 (modelled heat), 7 (STEBBS anthropogenic heat), or \
+             11..=16, 21..=26, 31..=36, 41..=46 (biogenic CO2)"
         ));
     }
     config.emissions_method = emissions_method;
@@ -3709,6 +3737,9 @@ fn apply_config_overrides(
     config.lai_method = require_i32(root, &["model", "physics", "laimethod"], "")?;
     config.rsl_level = require_i32(root, &["model", "physics", "rsllevel"], "")?;
     config.stebbs_method = require_i32(root, &["model", "physics", "stebbsmethod"], "")?;
+    if emissions_method == 7 {
+        validate_stebbs_qf_coupling(config)?;
+    }
     let stebbs_active = config.stebbs_method != StebbsMethod::None.as_i32();
     if let Some(v) =
         require_if_active_i32(root, &["model", "physics", "rcmethod"], "", stebbs_active)
@@ -5150,12 +5181,34 @@ fn apply_state_overrides(
 /// `src/suews/src/suews_phys_biogenco2.f95`:
 /// - `0`: observed `qf` from forcing
 /// - `1..=6`: modelled anthropogenic heat (CO2 fluxes zeroed by driver)
+/// - `7`: anthropogenic heat flux calculated by the building energy model STEBBS
 /// - `11..=16`, `21..=26`, `31..=36`, `41..=46`: biogenic CO2 families 1..=4
 ///   paired with anthropogenic heat/CO2 branches 1..=6.
 pub(crate) fn is_valid_emissions_method(emissions_method: i32) -> bool {
-    emissions_method == 0
-        || (1..=6).contains(&emissions_method)
-        || emissions_method_uses_co2_point_source(emissions_method)
+    (0..=7).contains(&emissions_method) || emissions_method_uses_co2_point_source(emissions_method)
+}
+
+/// Reject `EmissionsMethod == 7` unless STEBBS supplies both storage heat and
+/// QF: the kernel takes `QF = sfr_bldg * QEC_bldg_tstepFA` after the STEBBS call
+/// in `SUEWS_cal_Qs`, which needs `StorageHeatMethod == 7`, an enabled STEBBS
+/// (`STEBBSMethod` 1 or 2) and SPARTACUS facet radiation (1001..=1003). The
+/// kernel repeats this check as fatal code 120.
+fn validate_stebbs_qf_coupling(config: &SuewsConfig) -> Result<(), String> {
+    if config.storage_heat_method != StorageHeatMethod::Stebbs.as_i32() {
+        return Err("`model.physics.emissions=7` requires storage_heat=7".to_string());
+    }
+    if !matches!(
+        StebbsMethod::try_from(config.stebbs_method),
+        Ok(StebbsMethod::Default | StebbsMethod::Provided)
+    ) {
+        return Err("`model.physics.emissions=7` requires STEBBS enabled".to_string());
+    }
+    if !(1001..=1003).contains(&config.net_radiation_method) {
+        return Err(
+            "`model.physics.emissions=7` requires SPARTACUS (net_radiation=1001..1003)".to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// Whether the CO2 point source reaches the model output under this
@@ -9436,7 +9489,7 @@ mod tests {
 
     #[test]
     fn emissions_method_allowlist_accepts_every_valid_code_and_rejects_holes() {
-        let mut expected_valid = vec![0, 1, 2, 3, 4, 5, 6];
+        let mut expected_valid = vec![0, 1, 2, 3, 4, 5, 6, 7];
         for family in [10, 20, 30, 40] {
             for sub in 1..=6 {
                 expected_valid.push(family + sub);
@@ -9463,8 +9516,8 @@ mod tests {
             assert_eq!(run_cfg.config.emissions_method, code);
         }
 
-        // Invalid holes (including 17, 7..10, 18..20, 27..30, 37..40, 47, -1) fail loudly.
-        for bad in [-1, 7, 8, 9, 10, 17, 18, 19, 20, 27, 30, 37, 40, 47, 51, 999] {
+        // Invalid holes (including 17, 8..10, 18..20, 27..30, 37..40, 47, -1) fail loudly.
+        for bad in [-1, 8, 9, 10, 17, 18, 19, 20, 27, 30, 37, 40, 47, 51, 999] {
             let mut root: Value =
                 serde_yaml::from_str(stebbs_fixture_yaml()).expect("fixture should parse");
             *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
@@ -9487,6 +9540,73 @@ mod tests {
                 load_run_config_from_value(&mut root).is_err(),
                 "malformed emissions={malformed} must be rejected"
             );
+        }
+    }
+
+    #[test]
+    fn stebbs_qf_requires_coupled_building_configuration() {
+        for (path, replacement, expected) in [
+            (
+                &["model", "physics", "storage_heat"][..],
+                "{value: 1}",
+                "storage_heat=7",
+            ),
+            (
+                &["model", "physics", "stebbs", "enabled"][..],
+                "{value: false}",
+                "STEBBS enabled",
+            ),
+            (
+                &["model", "physics", "net_radiation"][..],
+                "{value: 3}",
+                "SPARTACUS",
+            ),
+        ] {
+            let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+            *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
+                serde_yaml::from_str("{value: 7}").unwrap();
+            *get_path_mut(&mut root, path).unwrap() = serde_yaml::from_str(replacement).unwrap();
+            let err = load_run_config_from_value(&mut root)
+                .expect_err("STEBBS QF must reject an incompatible configuration");
+            assert!(
+                err.contains("model.physics.emissions") && err.contains(expected),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn stebbs_qf_omits_legacy_anthro_inputs_but_keeps_daily_base_temperatures() {
+        let mut root: Value = serde_yaml::from_str(stebbs_fixture_yaml()).unwrap();
+        *get_path_mut(&mut root, &["model", "physics", "emissions"]).unwrap() =
+            serde_yaml::from_str("{value: 7}").unwrap();
+        let ae = get_path_mut(
+            first_site_mut(&mut root).unwrap(),
+            &["properties", "anthropogenic_emissions"],
+        )
+        .unwrap();
+        let heat = ae["heat"].as_mapping_mut().unwrap();
+        heat.retain(|key, _| matches!(key.as_str(), Some("baset_heating" | "baset_cooling")));
+        remove_key(ae, "co2");
+        remove_key(ae, "startdls");
+        remove_key(ae, "enddls");
+        let cfg = load_run_config_from_value(&mut root.clone()).expect(
+            "building-only STEBBS QF must not require SAHP, traffic or SUEWS metabolism inputs",
+        );
+        assert_eq!(cfg.config.emissions_method, 7);
+        assert_eq!(cfg.config.to_flat()[1], 7.0);
+
+        for base_temperature in ["baset_heating", "baset_cooling"] {
+            let mut missing = root.clone();
+            let heat = get_path_mut(
+                first_site_mut(&mut missing).unwrap(),
+                &["properties", "anthropogenic_emissions", "heat"],
+            )
+            .unwrap();
+            remove_key(heat, base_temperature);
+            let err = load_run_config_from_value(&mut missing)
+                .expect_err("DailyState still needs heating/cooling base temperatures");
+            assert!(err.contains(base_temperature), "{err}");
         }
     }
 
@@ -11432,7 +11552,7 @@ mod tests {
                 "heat.popprof_24hr.working_day",
             ),
             (
-                2,
+                4,
                 "co2",
                 "profile_traffic_24hr",
                 Some("holiday"),
@@ -11605,6 +11725,70 @@ mod tests {
                     "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_human_activity_24hr.working_day.12`"
                 ),
                 "{err}"
+            );
+        }
+
+        // The traffic profile is read only under use_detailed_qf (units digit 4-6,
+        // suews_phys_anthro.f95); on units digit 1-3 the kernel sets TraffDorNorT = 0
+        // without reading it, so a null slot, null days or an omitted profile load
+        // there (the validator's science fixes null it under emissions 1-3), while a
+        // null slot under units digit 4-6 is rejected naming the slot (#2491).
+        let traffic_path = [
+            "properties",
+            "anthropogenic_emissions",
+            "co2",
+            "profile_traffic_24hr",
+        ];
+        let null_traffic_slot = |code: i32| -> Value {
+            let mut root = with_emissions(code);
+            let mut wd_path = traffic_path.to_vec();
+            wd_path.push("working_day");
+            let wd = get_path_mut(first_site_mut(&mut root).unwrap(), &wd_path).unwrap();
+            let Value::Mapping(wd_map) = wd else {
+                panic!("working_day should be a mapping");
+            };
+            wd_map.insert(Value::String("7".to_string()), Value::Null);
+            root
+        };
+        for code in [1, 2, 3, 12, 13] {
+            load_run_config_from_value(&mut null_traffic_slot(code)).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile must accept a null slot: {err}")
+            });
+
+            let mut null_days = with_emissions(code);
+            let profile =
+                get_path_mut(first_site_mut(&mut null_days).unwrap(), &traffic_path).unwrap();
+            let Value::Mapping(profile_map) = profile else {
+                panic!("profile_traffic_24hr should be a mapping");
+            };
+            for day in ["working_day", "holiday"] {
+                profile_map.insert(Value::String(day.to_string()), Value::Null);
+            }
+            load_run_config_from_value(&mut null_days).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile must accept null days: {err}")
+            });
+
+            let mut omitted = with_emissions(code);
+            remove_key(
+                get_path_mut(
+                    first_site_mut(&mut omitted).unwrap(),
+                    &traffic_path[..traffic_path.len() - 1],
+                )
+                .unwrap(),
+                "profile_traffic_24hr",
+            );
+            load_run_config_from_value(&mut omitted).unwrap_or_else(|err| {
+                panic!("em={code}: unread traffic profile may be omitted: {err}")
+            });
+        }
+        for code in [4, 5, 6, 14] {
+            let err = load_run_config_from_value(&mut null_traffic_slot(code))
+                .expect_err("read traffic profile must reject a null slot");
+            assert!(
+                err.contains(
+                    "`sites[gridiv=1].properties.anthropogenic_emissions.co2.profile_traffic_24hr.working_day.7`"
+                ),
+                "em={code}: {err}"
             );
         }
 
@@ -12267,6 +12451,56 @@ mod tests {
                     )) && err.contains(expected_fragment),
                     "{field} (laimethod={lai_method}): {err}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn lai_min_and_lai_max_outside_physical_bounds_are_rejected() {
+        // gh#570: 0 <= lai_min, lai_max <= 20 m2 m-2 on every vegetated
+        // surface, whether active or not.
+        for surface in ["evetr", "dectr", "grass"] {
+            for sfr in ["{value: 0.1}", "{value: 0.0}"] {
+                for field in ["lai_min", "lai_max"] {
+                    for (literal, accepted) in [
+                        ("{value: 0.0}", field == "lai_min" || sfr == "{value: 0.0}"),
+                        ("{value: 20.0}", true),
+                        ("{value: 20.5}", false),
+                        ("55.0", false),
+                        ("{value: -0.1}", false),
+                    ] {
+                        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml())
+                            .expect("fixture should parse");
+                        let site = first_site_mut(&mut root).expect("fixture has site");
+                        let lc = get_path_mut(site, &["properties", "land_cover", surface])
+                            .expect("surface block exists");
+                        *get_path_mut(lc, &["sfr"]).unwrap() = serde_yaml::from_str(sfr).unwrap();
+                        // Keep lai_min <= lai_max for the accepted cases.
+                        *get_path_mut(lc, &["lai", "lai_min"]).unwrap() =
+                            serde_yaml::from_str("{value: 0.0}").unwrap();
+                        *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
+                            serde_yaml::from_str("{value: 20.0}").unwrap();
+                        *get_path_mut(lc, &["lai", field]).unwrap() =
+                            serde_yaml::from_str(literal).unwrap();
+                        rebalance_sfr(site, "paved");
+                        let result = load_run_config_from_value(&mut root);
+                        if accepted {
+                            result.unwrap_or_else(|err| {
+                                panic!("{surface} {field}={literal} sfr={sfr}: {err}")
+                            });
+                            continue;
+                        }
+                        let err = result.expect_err(&format!(
+                            "{surface} {field}={literal} sfr={sfr} must be rejected"
+                        ));
+                        assert!(
+                            err.contains(&format!(
+                                "`sites[gridiv=1].properties.land_cover.{surface}.lai.{field}`"
+                            )),
+                            "{surface} {field}={literal} sfr={sfr}: {err}"
+                        );
+                    }
+                }
             }
         }
     }

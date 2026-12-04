@@ -48,11 +48,12 @@ Validation ends in a readiness verdict at one of two levels:
 Otherwise the verdict is ``cannot_run`` (a blocking issue remains),
 ``incomplete`` (a rule could not finish) or ``partial`` (not every stage ran
 to completion). Which findings block is set by each rule's blocking class and
-the validation mode (``--mode public``, the default, or ``--mode dev``); the
-:ref:`validation_rulebook` explains the classes and the per-finding verdicts.
+the validation mode (selected with ``--mode``; see :ref:`api_command_line` for
+the CLI options and defaults); the :ref:`validation_rulebook` explains the
+classes and the per-finding verdicts.
 
 .. toctree::
-   :hidden:
+   :maxdepth: 1
 
    rulebook
 
@@ -80,8 +81,9 @@ Basic Usage
     # Continue running downstream read-only stages after an upstream failure
     suews validate --continue-on-error config.yml
 
-A dry run takes exactly one file and leaves the forcing checks out unless
-``--forcing on`` is given, so its verdict is at most ``config_runnable``.
+A dry run takes exactly one file and skips forcing checks unless
+``--forcing on`` is passed, so its verdict is at most ``config_runnable``
+(see :ref:`api_command_line` for all ``suews validate`` flags and defaults).
 A dry run accepts outdated names that the data model itself maps to current
 ones (for example ``soildepth`` for ``soil_depth``), but not every rename
 the full run applies: ``diagmethod`` and a thermal-layer ``cp`` (the renames
@@ -91,9 +93,7 @@ parameter, whereas
 ``suews validate`` without ``--dry-run`` renames them and writes the result
 to the updated YAML. If a dry run of an older file reports unknown or
 missing parameters, run ``suews validate`` once without ``--dry-run`` and
-check the updated YAML. A
-run that writes files checks the forcing data by default (``--forcing on``);
-pass ``--forcing off`` to skip it.
+check the updated YAML.
 
 .. note::
 
@@ -123,9 +123,10 @@ verdict is at most ``config_runnable``; pass ``forcing="on"`` with a YAML file
 path to evaluate ``run_ready``. For a loaded simulation,
 :meth:`~supy.SUEWSSimulation.check_readiness` adds the forcing, run-period,
 restart and backend checks; note that it defaults to ``mode="dev"``, whereas
-``suews validate`` and :func:`~supy.validate_config` default to the public
-profile. Both return a :class:`~supy.ValidationReport`. Worked examples are in
-:ref:`api_python_cli_equivalents`.
+``suews validate`` (see :ref:`api_command_line`) and
+:func:`~supy.validate_config` default to the public profile. Both return a
+:class:`~supy.ValidationReport`. See :doc:`/api/simulation` and
+:doc:`/auto_examples/index` for Python usage examples.
 
 Site Longitude and Resolved Engine Input
 ----------------------------------------
@@ -143,19 +144,17 @@ configuration with defaults resolved before invoking the native engine.
 Scientific Fix Policy
 ---------------------
 
-``--science-fixes`` controls transformations that can change scientific or
-user-provided values:
+``--science-fixes`` controls whether scientific initialisation transformations
+are suggested, written, or skipped (see :ref:`api_command_line` for the CLI
+default, and :ref:`validation_rulebook` for every scientific rule and its fix
+policy):
 
-- ``suggest`` (default): report CRU-derived initial temperatures, annual/monthly
-  temperature metrics, DLS/timezone, deciduous LAI seasonality, vegetation albedo,
-  removal of the initial snow albedo for a snow-free start (its default 0.5 then
-  applies), CO2/STEBBS nullification, setpoint/profile cleanup,
-  WWR-dependent nullification, and small land-cover fraction normalisation as
-  suggested updates. They are not written to YAML.
+- ``suggest``: report scientific initialisation transformations as suggested
+  updates without writing them to YAML.
 - ``apply``: apply the same transformations to the output YAML and record each
   change under **APPLIED UPDATES**.
-- ``off``: run scientific validation checks only. No scientific transformation
-  suggestions are collected or applied.
+- ``off``: run scientific validation checks only, without collecting or
+  applying scientific transformation suggestions.
 
 Climatology-derived values are initialisation suggestions, not scientific truth.
 They may be inappropriate for observed initial states, spin-up workflows,
@@ -190,7 +189,7 @@ Reports use stable action sections:
   configuration can be used.
 - **REVIEW ADVISED**: warnings that are not blockers but should be reviewed.
 - **SUGGESTED UPDATES**: scientific initialisation changes proposed when
-  ``--science-fixes suggest`` (the default) is used.
+  ``--science-fixes suggest`` is used.
 - **APPLIED UPDATES**: structural updates, such as renamed parameters, and
   any scientific transformations applied because ``--science-fixes apply``
   was selected.
@@ -270,7 +269,7 @@ parseable. The content of ``data`` depends on the run:
   ``rule_id``.
 - Without ``--dry-run``, when validation cannot start or stops before it can
   return a report (for example a file without a ``.yml`` or ``.yaml``
-  extension, YAML that cannot be read in the default ``--mode public``, a
+  extension, YAML that cannot be read under ``--mode public``, a
   restricted experimental feature, or a failure to write the output files;
   under ``--mode dev`` unreadable YAML instead returns a full report):
   ``status`` is ``error``, the reason and an error ``code`` are in

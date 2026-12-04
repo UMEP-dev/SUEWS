@@ -130,77 +130,6 @@ def subprocess_cmd(command):
 # subprocess_cmd('cd supy/proc_var_info; python3 gen_rst.py')
 
 
-# load all csv as a whole df
-def load_df_csv(path_csv):
-    if not path_csv.exists():
-        print(str(path_csv), "not existing!")
-        sys.exit()
-
-    # get list of all csv file names
-    list_csv = list(path_csv.glob("*csv"))
-    df_csv = pd.concat(
-        {
-            csv.stem: pd.read_csv(csv, skipinitialspace=True, quotechar='"')
-            for csv in list_csv
-        },
-        sort=False,
-    )
-    return df_csv
-
-
-# retrieve description from rst files
-def load_df_opt_desc(file_options):
-    ser_opts = pd.read_csv(
-        file_options,
-        sep=r"\n",
-        skipinitialspace=True,
-    )
-    ser_opts = ser_opts.iloc[:, 0]
-    ind_opt = ser_opts.index[ser_opts.str.contains(".. option::")]
-    ser_opt_name = ser_opts[ind_opt].str.replace(".. option::", "").str.strip()
-    ser_opt_desc = ser_opts[ind_opt + 2].str.strip()
-    df_opt_desc = pd.DataFrame(
-        {"desc": ser_opt_desc.values}, index=ser_opt_name.rename("option")
-    )
-    return df_opt_desc
-
-
-# generate dataframe for a specific SUEWS table `csv_suews`
-def gen_df_suews(df_csv, df_opt_desc, csv_suews):
-    print("\t", csv_suews + ".csv")
-    df_csv_suews = df_csv.loc[csv_suews].dropna(axis=1).copy()
-    df_csv_suews.loc[:, "No."] = df_csv_suews.loc[:, "No."].astype(int)
-    for ind, row in df_csv_suews.iterrows():
-        var = row.loc["Column Name"].strip("`")
-        if var in df_opt_desc.index:
-            print(f"\t\t {var} found...")
-            df_csv_suews.at[ind, "Description"] = df_opt_desc.loc[var].values[0]
-        else:
-            print(f"\t\t {var} NOT found...")
-            sys.exit(0)
-    print(f"\n")
-    return df_csv_suews
-
-
-# save all re-generated CSV files to `path_csv`
-def gen_csv_suews(path_csv):
-    print("re-generating summary tables ...")
-    # load all csv as a whole df
-    df_csv = load_df_csv(path_csv)
-
-    # retrieve description from rst files
-    file_options = path_csv.parent / "Input_Options.rst"
-    df_opt_desc = load_df_opt_desc(file_options)
-
-    list_csv_suews = df_csv.index.levels[0].to_series().filter(like="SUEWS")
-    for csv_suews in list_csv_suews:
-        if "Profiles" not in csv_suews:
-            df_csv_suews = gen_df_suews(df_csv, df_opt_desc, csv_suews)
-            df_csv_suews.to_csv(path_csv / (csv_suews + ".csv"), index=False)
-
-    return list_csv_suews
-
-
 # Use git version for both version and release
 # This ensures the displayed version matches the actual codebase version
 # Previously used RST filenames from version-history/, which was outdated
@@ -220,17 +149,7 @@ read_the_docs_build = os.environ.get("READTHEDOCS", None) == "True"
 
 # Define path to source directory
 path_source = Path(__file__).parent
-
-if read_the_docs_build:
-    # generate summary tables using info in `Input_Options.rst`
-    path_csv = path_source / "inputs/tables/SUEWS_SiteInfo/csv-table"
-    gen_csv_suews(path_csv)
-
-    # update `today`
-    dt_today = datetime.today()
-else:
-    dt_today = datetime.today()  # Use current date for local builds too
-    pass
+dt_today = datetime.today()
 
 
 # -- Project information ----------------------------------------------------
@@ -496,7 +415,7 @@ html_theme_options = dict(
     home_page_in_toc=False,
     extra_footer=f"""<p>Version: {git_version_string} |
     Commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}">{git_commit_short}</a> |
-    <a href="https://umep-dev.github.io/SUEWS/brand/showcase.html">Brand</a></p>""",
+    <a href="https://suews.io/brand/">Brand</a></p>""",
     # Keep the PyData top navbar empty, as sphinx_book_theme intends. When this
     # key is absent, pydata-sphinx-theme 0.20 adds a search field to it, which
     # renders a hidden navbar carrying its own sidebar toggles; the theme JS
@@ -508,15 +427,38 @@ html_theme_options = dict(
     # twitter_url="https://twitter.com/xarray_devs",
 )
 
-# Add announcement banner if this is a development version
-if is_dev_version:
+# Optional multi-version switcher and staged base URL (used by GitHub Pages
+# builds; left unset on Read the Docs so RTD behaviour remains unchanged).
+docs_base_url = os.environ.get("SUEWS_DOCS_BASE_URL", "").strip().rstrip("/")
+switcher_json_url = os.environ.get("SUEWS_DOCS_SWITCHER_URL", "").strip() or (
+    f"{docs_base_url}/switcher.json" if docs_base_url else ""
+)
+if switcher_json_url:
+    version_match = os.environ.get("SUEWS_DOCS_VERSION_MATCH", "").strip() or (
+        "latest" if is_dev_version else git_version_string
+    )
+    html_theme_options["switcher"] = {
+        "json_url": switcher_json_url,
+        "version_match": version_match,
+    }
+    html_theme_options["check_switcher"] = False
+    html_theme_options["show_version_warning_banner"] = True
+    html_theme_options["primary_sidebar_end"] = ["version-switcher"]
+
+stable_docs_url = (
+    f"{docs_base_url}/stable/" if docs_base_url else "https://docs.suews.io/stable/"
+)
+
+# Add announcement banner for development versions only when PyData's native
+# multi-version warning banner is not active (avoids stacking two banners).
+if is_dev_version and not switcher_json_url:
     print(f"DEBUG: Adding announcement banner for dev version: {git_version_string}")
     html_theme_options["announcement"] = f"""
     <div style="background-color: #f0ad4e; border: 1px solid #eea236; border-radius: 4px; padding: 10px; margin: 10px 0;">
         <strong>⚠️ Development Version:</strong> This documentation was built from a development version
         ({git_version_string}, commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}" style="color: #31708f;">{git_commit_short}</a>).
         Features described here may be unstable or subject to change. For stable documentation, please visit the
-        <a href="https://docs.suews.io/stable/" style="color: #31708f;">latest release</a>.
+        <a href="{stable_docs_url}" style="color: #31708f;">latest release</a>.
     </div>
     """
 else:
@@ -539,6 +481,7 @@ html_static_path = ["_static"]
 # Paired with the `publications_topic_annotate` extension, which stamps each
 # bibliography <li> with pub-entry + pub-kw-<slug> classes the JS reads.
 html_css_files = [
+    "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
     "publications-filter.css",
 ]
 html_js_files = [
@@ -565,6 +508,7 @@ html_favicon = "_static/suews-logo.svg"
 html_theme_options["logo"] = {
     "image_light": "_static/suews-logo-stacked-light.svg",  # Dark text for light theme
     "image_dark": "_static/suews-logo-stacked-dark.svg",  # White text for dark theme
+    "link": "https://suews.io/",
 }
 # html_theme_options = {
 # "logo_only": True,
@@ -700,18 +644,6 @@ def source_read_handler(app, docname, source):
         source[0] = src
         return
 
-    # Add deprecation warning to table-based input documentation
-    deprecation_warning = ""
-    if docname.startswith("inputs/tables/") and not docname.endswith("index"):
-        deprecation_warning = """
-.. warning::
-
-   **DEPRECATED**: This table-based input format is deprecated as of 2025.
-   Please use the modern :ref:`YAML format <yaml_input>` instead.
-   See our :doc:`transition guide </inputs/transition_guide>` for migration help.
-
-"""
-
     # modify the issue link to provide page specific URL
     str_base = "docs/source"
     str_repo = html_context["github_repo"]
@@ -730,7 +662,7 @@ def source_read_handler(app, docname, source):
     str_GHPage = f"""
 .. _Report Issue for This Page: {str_url}
 """
-    rendered = "\n".join([str_GHPage, deprecation_warning, src])
+    rendered = "\n".join([str_GHPage, src])
     source[0] = rendered.rstrip("\n")
 
 
@@ -969,7 +901,7 @@ class MySort_year_author_title(Sorter):
 
         return (
             entry.fields.get("year", ""),
-            str(num_mon),
+            num_mon,
             # entry.fields.get("month", ""),
             author_key,
             entry.fields.get("title", ""),

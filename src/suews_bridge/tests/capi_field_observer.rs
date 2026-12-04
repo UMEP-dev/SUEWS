@@ -1273,7 +1273,9 @@ fn build_hydro_state(
     HydroState {
         soilstore_surf: exp.real_arr_1d::<NSURF>(&p("soil_store_surf"), 1),
         state_surf: exp.real_arr_1d::<NSURF>(&p("state_surf"), 1),
-        wuday_id: exp.real_arr_1d::<9>(&p("WUDay_id"), 1),
+        wu_day_total: exp.real_arr_1d::<NSURF>(&p("wu_day_total"), 1),
+        wu_day_auto: exp.real_arr_1d::<NSURF>(&p("wu_day_auto"), 1),
+        wu_day_manual: exp.real_arr_1d::<NSURF>(&p("wu_day_manual"), 1),
         soilstore_roof: exp.real_vec_1d(&p("soil_store_roof"), nlayer),
         state_roof: exp.real_vec_1d(&p("state_roof"), nlayer),
         soilstore_wall: exp.real_vec_1d(&p("soil_store_wall"), nlayer),
@@ -4405,18 +4407,18 @@ fn variable_length_unpackers_reject_integer_overflow_dimensions() {
         assert!(obs_layer.values.is_empty());
     }
 
-    // HYDRO_STATE: 104 + 6 * 715_827_883 = 2^32 + 106 wraps to +106 in unchecked 32-bit c_int.
-    // Match the exact wrapped length (106) so an unchecked exact-length guard would pass.
-    let wrap_hydro_106 = vec![0.0_f64; 106];
+    // HYDRO_STATE: 116 + 6 * 715_827_883 = 2^32 + 118 wraps to +118 in unchecked 32-bit c_int.
+    // Match the exact wrapped length (118) so an unchecked exact-length guard would pass.
+    let wrap_hydro_118 = vec![0.0_f64; 118];
     let obs_hydro = call_observer_1d(
         observer_manifest::suews_obs_unpack_hydro_state,
-        &wrap_hydro_106,
+        &wrap_hydro_118,
         715_827_883,
         OBS_FIELDS_HYDRO_STATE,
     );
     assert_eq!(
         obs_hydro.err, SUEWS_CAPI_BAD_BUFFER,
-        "hydro_state_unpack must reject 32-bit-wrapping nlayer=715827883 with wrapped len=106"
+        "hydro_state_unpack must reject 32-bit-wrapping nlayer=715827883 with wrapped len=118"
     );
     assert!(obs_hydro.values.is_empty());
 
@@ -4553,7 +4555,7 @@ fn variable_length_unpackers_reject_integer_overflow_dimensions() {
     assert!(obs_state_heat_wrap.values.is_empty());
 
     let (hydro_wrap_flat, hydro_wrap_toc) =
-        rebuild_member_buffer(&state_flat, &state_toc, 8, &wrap_hydro_106);
+        rebuild_member_buffer(&state_flat, &state_toc, 8, &wrap_hydro_118);
     let obs_state_hydro_wrap = call_observer_state(
         &hydro_wrap_flat,
         &hydro_wrap_toc,
@@ -4564,7 +4566,7 @@ fn variable_length_unpackers_reject_integer_overflow_dimensions() {
     );
     assert_eq!(
         obs_state_hydro_wrap.err, SUEWS_CAPI_BAD_BUFFER,
-        "unpack_state_members must reject 32-bit-wrapping hydro_state dimensions with wrapped len=106"
+        "unpack_state_members must reject 32-bit-wrapping hydro_state dimensions with wrapped len=118"
     );
     assert!(obs_state_hydro_wrap.values.is_empty());
 }

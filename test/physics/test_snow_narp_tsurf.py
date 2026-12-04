@@ -70,12 +70,6 @@ def _run_snow_narp_day(
     site["initial_states"]["snowalb"] = 0.8 if snowpack_mm > 0.0 else 0.0
     site["properties"]["snow"]["narp_emissivity_snow"] = snow_emissivity
 
-    # Clear upper-layer vegetation above tree height so SPARTACUS checks accept
-    # the matched EHC site configuration alongside NARP schemes.
-    layers = site["properties"]["vertical_layers"]
-    for key in ("veg_frac", "veg_scale"):
-        layers[key]["value"][2] = 0.0
-
     physics = {
         "net_radiation": net_radiation,
         "snow_use": snow_use,

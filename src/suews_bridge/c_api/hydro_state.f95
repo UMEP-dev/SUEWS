@@ -17,13 +17,17 @@ public :: SUEWS_CAPI_OK
 public :: SUEWS_CAPI_BAD_BUFFER
 public :: SUEWS_CAPI_BAD_STATE
 
-integer(c_int), parameter, public :: SUEWS_CAPI_HYDRO_STATE_BASE_LEN = 10_c_int * int(nsurf, c_int) + 34_c_int
-integer(c_int), parameter, public :: SUEWS_CAPI_HYDRO_STATE_SCHEMA_VERSION = 1_c_int
+integer(c_int), parameter, public :: SUEWS_CAPI_HYDRO_STATE_BASE_LEN = 13_c_int * int(nsurf, c_int) + 25_c_int
+! Schema 2 (gh#243): the nine-slot wuday_id is replaced by the per-surface
+! wu_day_total, wu_day_auto and wu_day_manual arrays (nsurf each).
+integer(c_int), parameter, public :: SUEWS_CAPI_HYDRO_STATE_SCHEMA_VERSION = 2_c_int
 
 type :: hydro_state_shadow
    real(c_double), dimension(nsurf) :: soil_store_surf = 0.0_c_double
    real(c_double), dimension(nsurf) :: state_surf = 0.0_c_double
-   real(c_double), dimension(9) :: wuday_id = 0.0_c_double
+   real(c_double), dimension(nsurf) :: wu_day_total = 0.0_c_double
+   real(c_double), dimension(nsurf) :: wu_day_auto = 0.0_c_double
+   real(c_double), dimension(nsurf) :: wu_day_manual = 0.0_c_double
 
    real(c_double), dimension(:), allocatable :: soil_store_roof
    real(c_double), dimension(:), allocatable :: state_roof
@@ -223,8 +227,18 @@ subroutine hydro_state_pack( &
       idx = idx + 1
    end do
 
-   do i = 1, 9
-      flat(idx) = state%wuday_id(i)
+   do i = 1, nsurf
+      flat(idx) = state%wu_day_total(i)
+      idx = idx + 1
+   end do
+
+   do i = 1, nsurf
+      flat(idx) = state%wu_day_auto(i)
+      idx = idx + 1
+   end do
+
+   do i = 1, nsurf
+      flat(idx) = state%wu_day_manual(i)
       idx = idx + 1
    end do
 
@@ -432,8 +446,18 @@ subroutine hydro_state_unpack(flat, n_flat, nlayer, state, err)
       idx = idx + 1_c_int
    end do
 
-   do i = 1_c_int, 9_c_int
-      state%wuday_id(i) = flat(idx)
+   do i = 1_c_int, int(nsurf, c_int)
+      state%wu_day_total(i) = flat(idx)
+      idx = idx + 1_c_int
+   end do
+
+   do i = 1_c_int, int(nsurf, c_int)
+      state%wu_day_auto(i) = flat(idx)
+      idx = idx + 1_c_int
+   end do
+
+   do i = 1_c_int, int(nsurf, c_int)
+      state%wu_day_manual(i) = flat(idx)
       idx = idx + 1_c_int
    end do
 

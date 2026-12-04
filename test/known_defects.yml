@@ -16,99 +16,15 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "derived_run_bounds"
-    contract: "C-SCHEMA"
-    issue: 2076
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "derived_output_defaults"
-    contract: "C-SCHEMA"
-    issue: 2076
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "derived_schema_version"
-    contract: "C-SCHEMA"
-    issue: 2076
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "optional_stream_chunk"
-    contract: "C-SCHEMA"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "optional_reference_metadata"
-    contract: "C-SCHEMA"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "optional_soil_obs_bulk_density"
-    contract: "C-SCHEMA"
-    issue: 2083
-    classification: "accepted_exception"
-  - selector:
-      ledger: "S"
-      group: "debt_soil_non_water"
-    contract: "C-SCHEMA"
-    issue: 2076
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_soil_water"
-    contract: "C-SCHEMA"
-    issue: 2076
-    classification: "defect"
-  - selector:
-      ledger: "S"
       group: "debt_building_layer_soil"
     contract: "C-VALID"
-    issue: 2076
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_biogenic_co2"
-    contract: "C-VALID"
-    issue: 2309
+    issue: 2575
     classification: "defect"
   - selector:
       ledger: "S"
       group: "debt_anthro_co2"
     contract: "C-VALID"
     issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_irrigation_no_default"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_lai_power"
-    contract: "C-VALID"
-    issue: 2076
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_ohm_coefficients"
-    contract: "C-VALID"
-    issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_snow_no_default"
-    contract: "C-VALID"
-    issue: 1982
-    classification: "defect"
-  - selector:
-      ledger: "S"
-      group: "debt_storage_drain_no_default"
-    contract: "C-VALID"
-    issue: 2076
     classification: "defect"
   - selector:
       ledger: "S"
@@ -184,6 +100,24 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
+      group: "nullable_day_profile_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_weekly_profile_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
+      group: "nullable_stebbs_archetype_name_gated"
+    contract: "C-SCHEMA"
+    issue: 2363
+    classification: "accepted_exception"
+  - selector:
+      ledger: "S"
       group: "debt_opt_stebbs_props"
     contract: "C-VALID"
     issue: 2309
@@ -222,9 +156,9 @@ mappings:
   - selector:
       ledger: "M"
       category: "active_gap"
-      owner_issue: "#2076"
+      owner_issue: "#2575"
     contract: "C-VALID"
-    issue: 2076
+    issue: 2575
     classification: "defect"
   - selector:
       ledger: "M"
@@ -275,7 +209,7 @@ mappings:
       ledger: "X1"
       id: "snow_use::1"
     contract: "C-BALANCE"
-    issue: 1958
+    issue: 1927
     classification: "defect"
   - selector:
       ledger: "T1"

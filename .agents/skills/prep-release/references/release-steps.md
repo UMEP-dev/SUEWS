@@ -105,7 +105,7 @@ If any structural schema bump occurred during the cycle (`.dev1` .. `.devN`), pe
      ```bash
      python test/fixtures/sample_short/make_sample_short.py
      ```
-   - Vendor the collapsed release fixture under `test/fixtures/release_configs/${VERSION}.yml` (verified by `test/data_model/test_release_compat.py` and `test/data_model/test_yaml_upgrade.py`).
+   - Vendor the collapsed release fixture under `test/fixtures/release_configs/${VERSION}.yml` (verified by `test/unit/test_release_compat.py` and `test/unit/test_yaml_upgrade.py`).
 
 ---
 
@@ -222,7 +222,7 @@ Create `.github/releases/${VERSION}.md` in Markdown for the GitHub Releases page
 Update the parent release issue (`2-meta:release`) with the governance and benchmark-gate summary, and create linked GitHub sub-issues for manual post-merge steps:
 - Submit PR and merge to `master` (closed by the release PR)
 - Tag merge commit on `master`
-- Verify PyPI, GitHub Release, Zenodo, and run `release-docs-anchor.yml`
+- Verify PyPI, GitHub Release, Zenodo, `release-docs-archive.yml`, and `pages-deploy.yml`
 - Record benchmark result in `benchmark/results/index.json` and `site/benchmark/`
 - Update `UMEP-dev/umep-reqs` to `supy==${VERSION}`
 
@@ -278,22 +278,26 @@ Monitor (~20 min):
 
 ---
 
-## Step 11a: Publish Stable Docs (`release-docs-anchor.yml`)
+## Step 11a: Publish Stable Docs (`release-docs-archive.yml` + `pages-deploy.yml`)
 
-Once `docs-sync.yml` has updated the `rtd` branch with the merged release docs, dispatch `release-docs-anchor.yml` to build a clean, banner-free HTML anchor (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and move the `${VERSION}` tag onto it:
+Publishing the GitHub Release automatically triggers `release-docs-archive.yml` to build a clean, banner-free `suews-docs-${VERSION}.tar.gz` (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and attach it to the release. If you need to trigger it manually:
 
 ```bash
-gh workflow run release-docs-anchor.yml -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
+gh workflow run release-docs-archive.yml -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
 ```
 
-After Read the Docs finishes rebuilding `stable`, verify that the development banner is absent:
+Once `suews-docs-${VERSION}.tar.gz` is attached to the release, dispatch `pages-deploy.yml` to promote `${VERSION}` to `/docs/stable/`, refresh `/docs/switcher.json`, and update `https://suews.io/releases/`:
+
+```bash
+gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
+```
+
+Verify that the development banner is absent on both `stable` and the numbered version:
 
 ```bash
 curl -fsSL https://docs.suews.io/stable/inputs/forcing-data.html \
   | grep -c "built from a development version"   # must print 0
 ```
-
-Note: RTD `stable` rebuilds automatically when the tag moves, whereas the numbered `/YYYY.M.D/` RTD version may require clicking **Build version** in the RTD dashboard (see `republish-docs`).
 
 ---
 

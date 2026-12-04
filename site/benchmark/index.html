@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SUEWS Benchmark Suite</title>
-    <meta name="description" content="SUEWS model releases scored against eddy-covariance observations at urban flux sites.">
+    <meta name="description" content="SUEWS model releases scored against observations at urban flux sites.">
     <link rel="icon" type="image/svg+xml" href="/brand/assets/icon-disk/suews-icon-dark-disk.svg">
     <script>
         (function () {
@@ -19,7 +19,7 @@
     <link rel="stylesheet" href="/css/tokens.css">
     <link rel="stylesheet" href="/css/base.css">
     <link rel="stylesheet" href="/css/subpage.css">
-    <link rel="stylesheet" href="/css/benchmark.css?v=14">
+    <link rel="stylesheet" href="/css/benchmark.css?v=15">
 </head>
 <body>
     <button class="theme-toggle" id="themeToggle" aria-label="Toggle theme">
@@ -40,8 +40,8 @@
             <a class="back-link" href="/"><span class="arrow">&larr;</span> suews.io</a>
             <div class="subpage-label">Regression benchmark</div>
             <h1 class="subpage-title">The <em>benchmark suite</em></h1>
-            <p class="subpage-lede">SUEWS releases scored against eddy-covariance observations at urban flux sites.</p>
-            <p class="subpage-intro">Each site scores the modelled energy balance and air temperature against tower observations across SUEWS releases. One site is benchmarked so far &mdash; London, across six releases (<span class="mono" style="font-family:'JetBrains Mono',monospace;font-size:0.85rem">2025.7 &ndash; 2026.6</span>), with no energy-balance regression detected. Open a site to compare releases. Further sites are planned.</p>
+            <p class="subpage-lede">SUEWS releases scored against observations at urban flux sites.</p>
+            <p class="subpage-intro">Each site scores the modelled energy balance and air temperature against tower observations across SUEWS releases. One site is benchmarked so far &mdash; London, across six releases (<span class="mono" style="font-family:'JetBrains Mono',monospace;font-size:0.85rem">2025.7 &ndash; 2026.6</span>), with no full-period energy-balance regression detected. Open a site to compare releases. Further sites are planned.</p>
         </header>
 
         <section class="subpage-group">
@@ -84,7 +84,8 @@
                     <span class="go" aria-hidden="true"></span>
                 </div>
             </div>
-            <p class="bm-suite-note">The bar shows the latest release vs the previous one across 34 cases &mdash; 25 energy-balance (5 fluxes &times; full + 4 seasons, within 0.05&nbsp;W&nbsp;m&#8315;&#178;) and 9 air-temperature (3 RSL heights &times; full + 2 windows, within 0.05&nbsp;K): <span style="color:var(--veg-green)">better</span> / <span style="color:var(--text-secondary)">same</span> / <span style="color:var(--energy-orange)">worse</span>. Basel, Berlin and IMU are sites esmae has presets for &mdash; not yet benchmarked here.</p>
+            <div class="bm-key"><span class="bm-key-label">Key</span><span class="bm-key-swatch better"><i aria-hidden="true"></i>error shrank</span><span class="bm-key-swatch same"><i aria-hidden="true"></i>within 0.05</span><span class="bm-key-swatch worse"><i aria-hidden="true"></i>error grew</span></div>
+            <p class="bm-suite-note">The bar shows the latest release vs the previous one across 34 cases &mdash; 25 energy-balance (5 fluxes &times; full + 4 seasons, within 0.05&nbsp;W&nbsp;m&#8315;&#178;) and 9 air-temperature (3 RSL heights &times; full + 2 windows, within 0.05&nbsp;K): error <span style="color:var(--veg-green)">shrank</span> / <span style="color:var(--text-secondary)">within 0.05</span> / <span style="color:var(--energy-orange)">grew</span>. Basel, Berlin and IMU are sites esmae has presets for &mdash; not yet benchmarked here.</p>
         </section>
 
         <section class="subpage-group">
@@ -93,11 +94,11 @@
                 <span class="subpage-group-line"></span>
             </div>
             <ul class="bm-method">
-                <li>Each SUEWS release is run on the <b>same</b> site configuration, meteorological forcing and observations, over a <b>fixed</b> evaluation period &mdash; only the model version changes, so any difference is attributable to the model.</li>
-                <li>Each release runs a configuration <b>valid in its own schema</b>; performance is the mean absolute error (MAE) and mean bias (MBE) of the modelled energy-balance fluxes (K<sub>up</sub>, L<sub>up</sub>, Q<sub>N</sub>, Q<sub>H</sub>, Q<sub>E</sub>) and the RSL air-temperature profile against the tower observations.</li>
-                <li>A release is compared with the previous one to flag <b>regressions</b>; a site is flagged if error grows materially.</li>
+                <li>Each SUEWS release is run on the <b>same</b> site configuration, meteorological forcing and observations, over a <b>fixed</b> evaluation period. What changes between runs is the SUEWS release and the Python environment it needs (recorded per release), so a difference reflects the release as run, not necessarily the model physics alone.</li>
+                <li>Each release runs a configuration <b>valid in its own schema</b>; performance is the mean absolute error (MAE) and mean bias (MBE) of the modelled energy-balance fluxes (K<sub>up</sub>, L<sub>up</sub>, Q<sub>N</sub>, Q<sub>H</sub>, Q<sub>E</sub>) against radiation and eddy-covariance observations, and of the near-surface air temperature, interpolated from the roughness-sublayer (RSL) profile to the measurement heights.</li>
+                <li>A release is compared with the previous one to flag <b>regressions</b>; the bars and colours on these pages use a fixed display threshold (0.05&nbsp;W&nbsp;m&#8315;&#178; / 0.05&nbsp;K), separate from the regression check&rsquo;s own tolerances.</li>
                 <li>Every run is <b>reproducible</b>: re-running a release yields a byte-identical statistics fingerprint.</li>
-                <li>Observations are <b>access-restricted</b> and fetched at run time from a protected archive; only the derived statistics shown here are published.</li>
+                <li>Observations and forcing are <b>access-restricted</b> and fetched at run time from a protected archive; only the derived statistics shown here are published.</li>
             </ul>
         </section>
 

@@ -7,15 +7,22 @@ from ..document import read_scalar, unwrap_entry
 from ....core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ....core.type import (
     is_ohm_active_for_storage_heat,
+    resolve_emissions_code,
     resolve_stebbs_method_code,
     resolve_storage_heat_code,
 )
 from ...core.yaml_helpers import get_value_safe
 from ...required_fields import BUILDING_PRESENT_SFR_TOL
-from ...rules.advisory import check_same_surface_unchecked_advisory
+from ...rules.advisory import (
+    check_building_fai_geometry_advisory,
+    check_same_surface_unchecked_advisory,
+)
 from ...rules.hard_invariants import (
+    ROUGHNESS_ELEMENT_FIELDS,
     SPARTACUS_METHODS,
+    check_roughness_element_morphology,
     check_spartacus_storage_heat,
+    check_stebbs_qf_coupling,
 )
 from ...rules.typed_view import (
     TypedConfigView,
@@ -24,6 +31,7 @@ from ...rules.typed_view import (
 )
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import List, Optional
 
 
@@ -441,6 +449,36 @@ def validate_storageheatmethod_dependencies(
     return results
 
 
+def validate_stebbs_qf_dependency(
+    emissionsmethod, storageheatmethod, stebbsmethod, netradiationmethod
+) -> list[ValidationResult]:
+    """Validate the options STEBBS anthropogenic heat (``emissions == 7``) needs.
+
+    Delegates the decision to
+    ``validation.rules.hard_invariants.check_stebbs_qf_coupling`` so
+    ``SUEWSConfig`` and Phase B share one authoritative rule (gh#2373).
+    """
+    emissions_code = _method_code(emissionsmethod, "emissions")
+    if emissions_code != 7:
+        return []
+    violations = check_stebbs_qf_coupling(
+        emissions_code,
+        _method_code(storageheatmethod, "storage_heat"),
+        _method_code(stebbsmethod, "stebbs"),
+        _method_code(netradiationmethod, "net_radiation"),
+    )
+    if violations:
+        return [ValidationResult.from_violation(v) for v in violations]
+    return [
+        ValidationResult(
+            status="PASS",
+            category="MODEL_OPTIONS",
+            parameter="emissions-stebbs",
+            message="STEBBS anthropogenic heat coupling validated",
+        )
+    ]
+
+
 def validate_rcmethod_stebbs_dependency(rcmethod, stebbsmethod):
     """Validate that non-default RC/capacitance choices are used with STEBBS.
 
@@ -584,6 +622,8 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     - SPARTACUS radiation cannot be combined with observed storage heat
       and, where buildings are present, needs a facet-resolved storage-heat
       method (EHC or STEBBS).
+    - STEBBS anthropogenic heat (emissions method 7) needs STEBBS storage
+      heat, an enabled STEBBS model and SPARTACUS radiation.
     """
 
     view = getattr(context, "view", None) or TypedConfigView.from_mapping(
@@ -600,6 +640,11 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
     netradiationmethod = physics.read("net_radiation")
     stebbsmethod = physics.stebbs_method
     rcmethod = physics.stebbs_value("capacitance")
+    try:
+        # Resolves flat codes, readable names and the orthogonal heat/co2 form.
+        emissionsmethod = resolve_emissions_code(physics.raw)
+    except (OverflowError, TypeError, ValueError):
+        emissionsmethod = None
 
     # RSL method and stability method dependencies
     result = validate_rslmethod_dependency(rslmethod=rslmethod, stabilitymethod=stabilitymethod)
@@ -635,6 +680,16 @@ def validate_model_option_dependencies(context) -> List[ValidationResult]:
             bldgs_present=view.any_buildings_present(),
             netradiationmethod=netradiationmethod,
             storageheatmethod=storageheatmethod,
+        )
+    )
+
+    # STEBBS anthropogenic heat coupling (gh#2373)
+    results.extend(
+        validate_stebbs_qf_dependency(
+            emissionsmethod=emissionsmethod,
+            storageheatmethod=storageheatmethod,
+            stebbsmethod=stebbsmethod,
+            netradiationmethod=netradiationmethod,
         )
     )
 
@@ -1137,5 +1192,110 @@ def validate_forcing_height_vs_buildings(context) -> List[ValidationResult]:
                     suggested_value=f"Reduce z to <= {max_z_max} (max building height={h_max}).",
                 )
             )
+
+    return results
+
+
+@RulesRegistry.add_rule(
+    "morphology",
+    category="LAND_COVER",
+    blocking_class="invariant",
+    fix="none",
+    reads=(
+        "model.physics.frontal_area_index",
+        "sites.*.properties.land_cover",
+        "sites.*.properties.surfacearea",
+        "sites.*.properties.n_buildings",
+    ),
+    depends_on=("land_cover",),
+    when_description="sites with buildings or trees (sfr > 0)",
+    level="config_runnable",
+)
+def validate_roughness_element_morphology(context) -> list[ValidationResult]:
+    """Check plan fraction, height and frontal area index of buildings and trees.
+
+    For buildings (``bldgs``), evergreen trees (``evetr``) and deciduous
+    trees (``dectr``) with ``sfr > 0``, a height of zero is an error, and so
+    is a frontal area index of zero when the model reads the supplied value
+    (``frontal_area_index: observed``). Under that option, a building
+    frontal area index far from the value the building geometry implies is a
+    warning: the estimate is ``bldgh * sqrt(n_buildings * bldgs.sfr /
+    surfacearea)`` for ``n_buildings`` square buildings, and the warning
+    fires outside a factor 1.5 of it, or below the single-building value
+    when ``n_buildings`` is 1. The rule reports the estimate and changes no
+    value.
+
+    Parameters
+    ----------
+    context : ValidationContext
+        Immutable validation context; rules read the configuration through
+        ``context.view``.
+
+    Returns
+    -------
+    list of ValidationResult
+        One result per finding (empty when nothing is reported).
+
+    Notes
+    -----
+    - Missing heights and frontal area indices on active surfaces are
+      reported by the ``land_cover`` rule, not here.
+    - Surfaces with ``sfr`` of zero are not checked: the model ignores
+      their height and frontal area index, and the ``land_cover`` rule
+      already notes that their parameters are unused.
+    - Tree frontal area indices get no geometry warning, since tree crowns
+      have no plan-geometry estimate comparable to the building one.
+    """
+    view = getattr(context, "view", None) or TypedConfigView.from_mapping(
+        context.yaml_data
+    )
+    results: list[ValidationResult] = []
+    fai_is_read = view.physics.code("frontal_area_index", 0) == 0
+
+    for site in view.sites:
+        site_name = site.name
+        bldgs_contradicted = False
+        for surface, height_field, fai_field, label in ROUGHNESS_ELEMENT_FIELDS:
+            surface_props = unwrap_entry(site.land_cover.get(surface))
+            if not isinstance(surface_props, Mapping):
+                continue
+            violations = check_roughness_element_morphology(
+                surface,
+                sfr=_as_float(surface_props.get("sfr")),
+                height=_as_float(get_value_safe(surface_props, height_field)),
+                fai=_as_float(get_value_safe(surface_props, fai_field)),
+                fai_is_read=fai_is_read,
+                height_field=height_field,
+                fai_field=fai_field,
+                label=label,
+                site_name=site_name,
+            )
+            results.extend(
+                ValidationResult.from_violation(
+                    replace(v, site_index=site.index, site_gridid=site.gridid)
+                )
+                for v in violations
+            )
+            bldgs_contradicted |= surface == "bldgs" and bool(violations)
+
+        # The geometry estimate is meaningless once bldgh or faibldg is zero.
+        if not fai_is_read or bldgs_contradicted:
+            continue
+        bldgs = unwrap_entry(site.land_cover.get("bldgs"))
+        if not isinstance(bldgs, Mapping):
+            continue
+        results.extend(
+            ValidationResult.from_advisory(finding)
+            for finding in check_building_fai_geometry_advisory(
+                fai=_as_float(get_value_safe(bldgs, "faibldg")),
+                height=_as_float(get_value_safe(bldgs, "bldgh")),
+                sfr=_as_float(bldgs.get("sfr")),
+                surface_area=_as_float(site.scalar(site.properties, "surfacearea")),
+                n_buildings=_as_float(site.scalar(site.properties, "n_buildings")),
+                site_name=site_name,
+                site_index=site.index,
+                site_gridid=site.gridid,
+            )
+        )
 
     return results

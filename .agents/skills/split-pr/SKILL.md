@@ -139,6 +139,14 @@ downstream coordination of the resulting stack.
   statuses from step 1's `git diff --name-status` tell you which paths need this.
 - **By commit** (the source has clean per-concern commits): cherry-pick the
   commit group onto the child branch (cherry-pick preserves the original author).
+  **Mandatory commit-message check:** before pushing any child that must leave
+  `#<issue>` open (every non-final stacked child, and **both** parallel
+  independent children before either sibling merges into `master`), inspect
+  every commit message (`git log origin/<base>..HEAD`) and rewrite any GitHub
+  closing keyword (`close|closes|closed|fix|fixes|fixed|resolve|resolves|resolved`)
+  targeting `#<issue>` to `Refs #<issue>` so a cherry-picked commit cannot
+  auto-close `#<issue>` early (`.claude/rules/pr-description.md`,
+  "Issue links (Fixes vs Refs)").
 - Carve out mechanical/generated changes (formatting sweeps, regenerated
   artefacts, large fixture updates) into their own child PR first so the semantic
   children stay small and reviewable.
@@ -188,10 +196,27 @@ After approval, push the child branches and open the PRs:
 - Independent children: base each on `<base>`.
 - Stacked children: base each PR on its parent child branch; note the stacking in
   the PR body so a reviewer reads them in order.
-- Write each child PR description per `.claude/rules/pr-description.md`,
-  link every child to the original (`Refs #<original>`), and include a
-  `## Stack` section listing the series order in each child body. Schema/sample-config/build/CHANGELOG changes should be their
-  own child (schema bumps already warrant a dedicated change per
+- Write each child PR description per `.claude/rules/pr-description.md` ("Issue
+  links (Fixes vs Refs)"), include a `## Stack` section listing the series order,
+  and distinguish the source PR from the underlying issue:
+  - Link every child carved from an existing PR to that source PR (`Refs #<original-PR>`).
+  - For a **stacked series** addressing `#<issue>`: non-final children carry
+    `Refs #<issue>` (naming the final child), and the final (tip) child carries
+    `Fixes #<issue>` (retargeted to `master` before merge so GitHub's
+    default-branch closing keyword fires; never merge the tip into its parent
+    branch).
+  - For **parallel independent children** addressing `#<issue>` (capped at 2 per
+    `.claude/rules/work-sizing.md`; more than 2 signals `needs-split`
+    decomposition into leaf sub-issues first): open each child with
+    `Refs #<issue>` naming its sibling PR, and switch the remaining child's body
+    to `Fixes #<issue>` only **after** its sibling has merged into `master`
+    (respecting the `Refs` -> `Fixes` timing guard in
+    `.claude/rules/pr-description.md`: only before merge approval or arming
+    `gh pr merge --auto`; after that, disarm auto-merge and get fresh approval,
+    and never dequeue a PR already in the merge queue -- stop and ask; fallback:
+    a maintainer closes `#<issue>` citing both PRs).
+  Schema/sample-config/build/CHANGELOG changes should be their own child (schema
+  bumps already warrant a dedicated change per
   `.claude/rules/python/schema-versioning.md`; see also the "one PR per logical
   group" rule in `.claude/rules/naming-convention.md`).
 

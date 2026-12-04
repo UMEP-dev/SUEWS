@@ -423,6 +423,11 @@ class SurfaceInitialState(DataModelBase):
                 else self.soilstore
             ),
         }
+        if vert_idx is None:
+            # Legacy DFState retains zero placeholders, never irrigation restart
+            # memory: one slot per surface in each daily water-use budget (gh#243).
+            for name in WU_DAY_STATE_NAMES:
+                cols[(name, f"({surf_idx},)")] = 0.0
         inactive_snow_export = _SNOW_ACTIVE_CONTEXT.get() is False
         for snow_field in ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens"):
             raw_snow = getattr(self, snow_field)
@@ -541,6 +546,7 @@ class SurfaceInitialState(DataModelBase):
 
         # Snow/ice parameters
         if str_type not in ["roof", "wall"]:
+            _reject_dfstate_irrigation_memory(df, grid_id, surf_idx)
             snow_inactive = _SNOW_ACTIVE_CONTEXT.get() is False
 
             def _read_snow_state(field_name: str):
@@ -622,6 +628,11 @@ RETIRED_CONTINUATION_STATE_FIELDS = (
     "rs",
 )
 VEG_SURFACE_NAMES = ("evetr", "dectr", "grass")
+# Per-surface daily irrigation budgets held in HYDRO_STATE (gh#243).
+WU_DAY_STATE_NAMES = ("wu_day_total", "wu_day_auto", "wu_day_manual")
+# Pre-gh#243 DFState column: nine slots (total, automatic, manual for each of
+# evetr, dectr, grass). Still read from older DFState files, never written.
+LEGACY_WUDAY_ID_SLOTS = 9
 
 
 def _df_scalar_matches(value: object, allowed: tuple[float, ...]) -> bool:
@@ -633,6 +644,30 @@ def _df_scalar_matches(value: object, allowed: tuple[float, ...]) -> bool:
     except (TypeError, ValueError, OverflowError):
         return False
     return math.isfinite(numeric) and any(numeric == target for target in allowed)
+
+
+def _reject_dfstate_irrigation_memory(
+    df: pd.DataFrame, grid_id: int, surf_idx: int
+) -> None:
+    """Refuse a non-zero daily irrigation budget for one surface (gh#243).
+
+    A DFState is a fresh-run adapter, not a complete checkpoint, so the
+    surface's ``wu_day_*`` columns, and for a vegetated surface its three
+    slots of the legacy nine-slot ``wuday_id``, may only hold zeros.
+    """
+    columns = [(name, surf_idx) for name in WU_DAY_STATE_NAMES]
+    veg_idx = surf_idx - 2
+    if 0 <= veg_idx < len(VEG_SURFACE_NAMES):
+        columns += [("wuday_id", veg_idx * 3 + offset) for offset in range(3)]
+    for name, i in columns:
+        column = (name, f"({i},)")
+        if column in df.columns and not _df_scalar_matches(
+            df.loc[grid_id, column], (0.0,)
+        ):
+            raise ValueError(
+                f"{name}[{i}] cannot initialise irrigation memory from "
+                "DFState. Use a complete checkpoint for continuation."
+            )
 
 
 class InitialStatePaved(SurfaceInitialState):
@@ -786,9 +821,6 @@ class InitialStateVeg(SurfaceInitialState):
                 ("sdd_id", f"({veg_idx},)"): sdd_val,
             },
         )
-        # Legacy DFState retains zero placeholders, never irrigation restart memory.
-        for offset in range(3):
-            cols[("wuday_id", f"({veg_idx * 3 + offset},)")] = 0.0
         return cols
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:
@@ -833,19 +865,6 @@ class InitialStateVeg(SurfaceInitialState):
         lai_id = RefValue(lai_id)
         gdd_id = RefValue(gdd_id)
         sdd_id = RefValue(sdd_id)
-
-        # A DFState is a fresh-run adapter, not a complete checkpoint.
-        veg_idx = surf_idx - 2
-        for offset in range(3):
-            idx = veg_idx * 3 + offset
-            column = ("wuday_id", f"({idx},)")
-            if column in df.columns and not _df_scalar_matches(
-                df.loc[grid_id, column], (0.0,)
-            ):
-                raise ValueError(
-                    f"wuday_id[{idx}] cannot initialise irrigation memory from "
-                    "DFState. Use a complete checkpoint for continuation."
-                )
 
         return cls(
             **base_instance.model_dump(round_trip=True),

@@ -52,10 +52,11 @@ except ImportError:
     "-f",
     "--from",
     "fromVer",
+    show_default="auto-detect",
     help=(
         "Source version. For .nml inputs pick a table release (e.g. 2024a); "
         "for .yml inputs pass a supy release tag (e.g. 2026.1.28) or a "
-        "schema version. Auto-detected when omitted."
+        "schema version."
     ),
     required=False,
     default=None,

@@ -14,15 +14,18 @@ import ast
 from collections import Counter
 from dataclasses import dataclass, replace
 import json
+import os
 from pathlib import Path
 import re
+import stat
 from typing import NamedTuple
 
 import yaml
 
 LINKS = "test/known_defects.yml"
-SCHEMA = "test/data_model/schema_contract_baseline.json"
-MUTATIONS = "test/data_model/known_mutation_gaps.json"
+SCHEMA = "test/unit/schema_contract_baseline.json"
+MUTATIONS = "test/unit/known_mutation_gaps.json"
+LEGACY_TABLE_ROUNDTRIP = "test/unit/test_legacy_table_roundtrip.py"
 JACOBIAN = "src/suews_bridge/tests/yaml_jacobian.rs"
 OBSERVER = "scripts/suews/gen_capi_field_observer.py"
 MANIFEST = "src/suews_bridge/test_observer/observer_manifest.rs"
@@ -111,8 +114,41 @@ UniqueLoader.add_constructor(
 )
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    """Return True when ``path`` is a symlink or a Windows directory junction."""
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _safe_repo_file(root: Path, name: str) -> Path:
+    """Resolve ``root / name`` while rejecting traversal and symlink/junction components."""
+    if not name or "\\" in name or name.startswith("/"):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    parts = Path(name).parts
+    if any(part in {"", ".", ".."} for part in parts):
+        raise ValueError(f"unsafe relative path: {name!r}")
+    resolved_root = root.resolve()
+    current = resolved_root
+    for idx, part in enumerate(parts):
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except OSError as exc:
+            if isinstance(exc, FileNotFoundError):
+                raise
+            raise ValueError(f"cannot inspect {name!r}: {exc}") from exc
+        if stat.S_ISLNK(st.st_mode) or _is_link_or_junction(current):
+            rel_bad = "/".join(parts[: idx + 1])
+            raise ValueError(
+                f"symlink or junction component not permitted: {rel_bad!r}"
+            )
+    resolved_target = current.resolve(strict=True)
+    if not resolved_target.is_relative_to(resolved_root):
+        raise ValueError(f"path escapes repository root: {name!r}")
+    return current
+
+
 def _load(root, name):
-    source = (root / name).read_text(encoding="utf-8")
+    source = _safe_repo_file(root, name).read_text(encoding="utf-8")
     if name.endswith(".json"):
         payload = json.loads(source, object_pairs_hook=_unique_pairs)
     else:
@@ -148,7 +184,7 @@ def _record(ledger, identifier, source, **attributes):
 
 def _python_values(root, name, names):
     """Read named module constants using literals, names and set union only."""
-    tree = ast.parse((root / name).read_text(encoding="utf-8"), filename=name)
+    tree = ast.parse(_safe_repo_file(root, name).read_text(encoding="utf-8"), filename=name)
     definitions = {}
     repeated = set()
     initial_targets = set()
@@ -1697,11 +1733,15 @@ def _schema_records(root):
         "validator_warning_swallows",
         "doc_required_when_pending_from_yaml",
     ):
-        for field, value in _container(payload[section], dict, SCHEMA, section).items():
+        for field, value in _container(
+            payload[section], dict, SCHEMA, section
+        ).items():
             attributes = {"group": section}
             if isinstance(value, dict) and "owner_issue" in value:
                 attributes["owner_issue"] = value["owner_issue"]
-            records.append(_record("S", f"{section}/{field}", SCHEMA, **attributes))
+            records.append(
+                _record("S", f"{section}/{field}", SCHEMA, **attributes)
+            )
     return records
 
 
@@ -1731,7 +1771,9 @@ def _json_records(root):
     records += _schema_records(root)
     for item in _entries(_load(root, MUTATIONS), MUTATIONS):
         for key, expected in (("anchors", list), ("mutations", dict)):
-            _container(item[key], expected, MUTATIONS, f"entries/{item['id']}/{key}")
+            _container(
+                item[key], expected, MUTATIONS, f"entries/{item['id']}/{key}"
+            )
         records.append(
             _record(
                 "M",
@@ -1855,10 +1897,10 @@ def _python_ledger_records(root):
     for ledger, path, name in (
         (
             "T1",
-            "test/data_model/test_legacy_table_roundtrip.py",
+            LEGACY_TABLE_ROUNDTRIP,
             "_SENTINEL_CANONICALISED_COLS",
         ),
-        ("T2", "test/data_model/test_legacy_table_roundtrip.py", "_MLM_ALLOWED"),
+        ("T2", LEGACY_TABLE_ROUNDTRIP, "_MLM_ALLOWED"),
         ("Z", "scripts/lint/check_saved_fortran_locals.py", "ALLOWED"),
         ("X1", OPTION_SWEEP, "OPTION_VALUES_XFAIL"),
     ):

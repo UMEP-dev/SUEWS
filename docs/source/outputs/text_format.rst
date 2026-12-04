@@ -5,7 +5,7 @@
 Text Format Output
 ==================
 
-Since version ``2025.10.15`` (see :ref:`release notes <new_2025.10.15>`), text
+Since version ``2025.10.15`` (see the `2025.10.15 release notes <https://suews.io/releases/#2025.10.15>`_), text
 format output is organised as tab-delimited simulation files by output group and
 simulation year. Current object-oriented workflows also save a typed checkpoint
 JSON file for continuation runs:
@@ -95,39 +95,14 @@ controlled by ``groups`` in the output block of your YAML configuration:
            - DailyState
            - snow  # if snow module enabled
 
-``freq`` is in seconds. When ``groups`` is omitted, ``SUEWS`` and
-``DailyState`` are saved. The allowed values and defaults are listed in the
-generated :ref:`OutputControl reference <outputcontrol>`, and every variable of
-every group in :doc:`variables/index`.
+``freq`` is in seconds. Allowed values, default groups, and provisional-group
+rules are defined in the generated :ref:`OutputControl reference <outputcontrol>`,
+and every group and variable is documented in :doc:`variables/index`.
 
-**Default Groups**
-
-- :ref:`SUEWS <output-suews>` - Main energy and water balance outputs
-- :ref:`DailyState <output-dailystate>` - Daily state variables
-
-**Optional Groups**
-
-- :ref:`snow <output-snow>` - Snow module outputs
-- :ref:`RSL <output-rsl>` - Roughness sublayer profiles
-- :ref:`BL <output-bl>` - Convective boundary layer outputs
-- :ref:`ESTM <output-estm>` - Element Surface Temperature Method (not
-  available in the current version)
-- ``debug`` - Debugging diagnostics (not for production use); see
-  :ref:`debug_output`
-
-**Provisional Groups**
-
-The variables of these groups may change between releases. Naming one in
-``groups`` stops the save with an error unless ``include_provisional: true``
-is also set in the output block; with it, the save goes ahead with a warning.
-
-- :ref:`SPARTACUS <output-spartacus>` - SPARTACUS-Surface radiation outputs
-- ``EHC`` - Explicit heat conduction diagnostics; see :ref:`ehc_output` and
-  :doc:`ehc`
-- ``BEERS`` - BEERS radiation outputs; see :ref:`beers_output` and
-  :ref:`beers_scheme`
-- ``STEBBS`` - Building energy outputs; see :ref:`stebbs_output`
-- ``NHood`` - Neighbourhood outputs; see :ref:`nhood_output`
+For groups classified as provisional in :ref:`OutputControl <outputcontrol>`,
+variable definitions may change between releases: naming one in ``groups``
+stops the save with an error unless ``include_provisional: true`` is also set
+in the output block, in which case the save proceeds with a warning.
 
 A group whose rows hold no data at all over the saved period is not written:
 for example, ``snow`` with the snow module disabled, or ``ESTM``, writes no
@@ -137,8 +112,9 @@ file even when it is listed in ``groups``.
 Group Details
 ~~~~~~~~~~~~~
 
-The lists below summarise each group; the generated pages linked above hold
-the names, units and descriptions of the individual variables.
+The notes below highlight group-specific behaviour and file-level conventions;
+the generated pages under :doc:`variables/index` hold the complete variable
+lists, units, and descriptions.
 
 .. _output-suews:
 
@@ -149,7 +125,8 @@ the names, units and descriptions of the individual variables.
    - Water balance components (rain, irrigation, runoff)
    - Meteorological variables (temperature, humidity, wind)
    - Surface state variables
-   - **Ts**: Bulk surface temperature (area-weighted average)
+   - **Ts**: Grid-scale surface temperature: the aerodynamic surface temperature diagnosed from QH (with EHC, the area-weighted solved surface temperature); not a radiometric temperature
+   - **Tsurf** (deprecated): Internal surface temperature of the net radiation scheme, to be removed in a future release; use ``Ts`` instead. From output contract ``3.0.0`` it is assigned to the extended output level and omitted from legacy ``output_level=2`` text output (levels ``0`` and ``1`` still include it)
    - **Ts_[Surface]**: Surface-specific temperatures (e.g., Ts_Paved, Ts_Bldgs)
 
 .. _output-dailystate:
@@ -252,40 +229,11 @@ the names, units and descriptions of the individual variables.
 State Persistence
 -----------------
 
-SUEWS saves typed runtime state for continuation runs using checkpoint JSON.
-
-At the end of each object-oriented simulation, the output returned by
-:meth:`~supy.SUEWSSimulation.run` exposes ``output.checkpoint``, and
-:meth:`~supy.SUEWSSimulation.save` writes ``{site}_SUEWS_checkpoint.json``. The checkpoint contains:
-
-- Backend runtime state keyed by grid ID
-- Elapsed model-time metadata needed for exact continuation
-- Checkpoint and backend-state schema versions
-- SUEWS/SuPy version metadata
-- The last forcing timestamp represented by the checkpoint
-
-This file can be used to:
-
-1. **Restart simulations** - Continue from a saved state
-2. **Chain simulations** - Use end state as input for subsequent runs
-3. **Preserve typed backend state** - Avoid lossy DataFrame restart conversion
-
-The checkpoint contains typed runtime state and elapsed timer metadata, but not
-the YAML configuration or forcing data. To continue a run, load the same YAML
-configuration, attach the next forcing period, and run from
-:meth:`~supy.SUEWSSimulation.from_checkpoint`. The current checkpoint schema
-version is 4; checkpoints written with schema version 1 (state only), 2
-(legacy ``DailyState`` window) or 3 (older timer layout) cannot preserve
-continuity and must be regenerated.
-Chunked and restarted outputs are expected to match uninterrupted outputs within
-relative and absolute tolerances of ``1e-12``; JSON and bridge round-trips may
-otherwise differ in the final floating-point bits.
-
-``df_state_SSss.csv`` and ``df_state_final`` remain legacy/developer-facing
-DataFrame structures for backwards compatibility and state inspection. They are
-not the preferred restart artefact for new object-oriented workflows. See
-:doc:`/api/io-data-structures` for the typed ``SUEWSCheckpoint`` and the
-DataFrame structures.
+Object-oriented runs expose ``output.checkpoint`` and write
+``{site}_SUEWS_checkpoint.json`` via :meth:`~supy.SUEWSSimulation.save` for
+exact continuation through :meth:`~supy.SUEWSSimulation.from_checkpoint`. See
+:ref:`suews_checkpoint` in :doc:`/api/io-data-structures` for checkpoint
+contents, schema version compatibility, and legacy ``df_state_SSss.csv`` notes.
 
 
 .. _legacy-output-control:
@@ -336,8 +284,3 @@ Legacy Initial Conditions Output
    a legacy/developer compatibility file.
 
 See :doc:`variables/index` for the complete list of output variables.
-
-.. note::
-
-   For detailed column-by-column mappings showing legacy column numbers and
-   WriteOutOption mappings, see the :doc:`legacy text column reference <legacy_text_columns>`.

@@ -30,11 +30,6 @@ import yaml
 # Import from validation package
 from .. import logger_supy
 from ...core._yaml_io import safe_load_yaml
-from ...core.field_renames import normalise_yaml_renames
-from ...core.profile import (
-    normalise_hourly_profile_keys_in_raw_config,
-    normalise_ten_minute_profile_keys_in_raw_config,
-)
 from ..core.yaml_helpers import (
     DLSCheck,
     get_mean_annual_air_temperature as _get_mean_annual_air_temperature,
@@ -389,15 +384,10 @@ def _load_phase_b_input(uptodate_yaml_file: str) -> dict:
         raise FileNotFoundError(f"Required file not found: {uptodate_yaml_file}")
 
     try:
-        from ...core.physics_families import flatten_physics_in_config
+        from ..normalise import normalise_config  # ruff: ignore[import-outside-top-level]
 
         with open(uptodate_yaml_file, encoding="utf-8") as f:
-            uptodate_data = normalise_yaml_renames(safe_load_yaml(f))
-        uptodate_data, _ = normalise_hourly_profile_keys_in_raw_config(uptodate_data)
-        uptodate_data, _ = normalise_ten_minute_profile_keys_in_raw_config(
-            uptodate_data
-        )
-        flatten_physics_in_config(uptodate_data)
+            uptodate_data = normalise_config(safe_load_yaml(f)).data
     except yaml.YAMLError as e:
         raise ValueError(f"Invalid YAML format: {e}") from e
 

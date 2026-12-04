@@ -49,7 +49,7 @@ every tolerance set to zero on each built platform for the two CPython bookends 
 uploads one `tolerance-spread-<platform>-<arch>-<cpXY>` artefact per cell (also on
 `workflow_dispatch` with the `tolerance_spread` input). `tolerance_spread.py
 summarise` prints the spread across a set of those artefacts beside the current
-tolerance. Tolerances in `test/core/test_sample_output.py` are to be derived from
+tolerance. Tolerances in `test/physics/test_sample_output.py` are to be derived from
 that spread (a documented multiple of it, floored by the table above) and must cite
 the artefacts they came from; a tolerance loosened without a spread artefact behind
 it is a bare number and should be flagged in review.
@@ -58,7 +58,7 @@ it is a bare number and should be flagged in review.
 the sample-output tolerances to catch small physics changes: macOS arm64 and
 Linux x86_64 builds of one commit already differ in the last stored digit of
 about half the values. Small changes are caught instead by
-`test/core/test_sample_output_exact.py`, which compares the full-year run with
+`test/physics/test_sample_output_exact.py`, which compares the full-year run with
 the shards byte for byte on the build that generated them (see "Exact reference
 gate" in `.claude/rules/physics-change-evidence.md`).
 
@@ -87,7 +87,7 @@ with pytest.raises(ValueError, match="must be positive"):
 ## Pytest Markers
 
 Markers sit on orthogonal axes (gh#1300, gh#2349). Every pytest-discoverable
-file under `test/` (except `test/umep/`, which receives its markers
+file under `test/` (except `test/native/umep/`, which receives its markers
 automatically) **must** declare one primary dependency axis at module level;
 orthogonal cross-axis slices (`os_compat`, `e2e`) and importance/cost markers
 compose on top. The standalone exceptions outside `test/` (see "Test File
@@ -142,28 +142,24 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
 When two primary axes fit a file, pick the more expensive one (`native` over
 `unit`, `physics` over `native`); do not declare two primary axes on one file. [decision: software maintainer, 2026-11-26]
 
-UMEP tests (`test/umep/*.py`) pick up `native`, `os_compat`, and `qgis`
-automatically via `test/umep/conftest.py`; no file-level `pytestmark`
-declaration is needed there (`AUTO_APPLIED_DIRS`). [fact: git grep -n 'AUTO_APPLIED_DIRS' scripts/lint/check_test_markers.py && git grep -n 'item.add_marker(pytest.mark.native)' test/umep/conftest.py]
+UMEP tests (`test/native/umep/*.py`) pick up `native`, `os_compat`, and `qgis`
+automatically via `test/native/umep/conftest.py`; no file-level `pytestmark`
+declaration is needed there (`AUTO_APPLIED_DIRS`). [fact: git grep -n 'AUTO_APPLIED_DIRS' scripts/lint/check_test_markers.py && git grep -n 'item.add_marker(pytest.mark.native)' test/native/umep/conftest.py]
 These remain needed with the Rust backend because they guard the UMEP/QGIS
 plugin-facing API contracts rather than model physics.
 
-**Enforcement and legacy `api` compatibility shim:**
+**Enforcement:**
 
 - **Static AST lint (`scripts/lint/check_test_markers.py`):** checks every
   pytest-discoverable file under `test/` (outside `AUTO_APPLIED_DIRS`) to
   enforce exactly one primary axis from
   `AXIS_MARKERS = frozenset({"tooling", "unit", "native", "physics"})` at
-  module level, reject conflicting nested axis decorators, and reject directly
-  authored `api` markers outside `LOCKED_PR_FILE_AXES`. [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n "LEGACY_SHIM_MARKER" scripts/lint/check_test_markers.py]
+  module level, reject conflicting nested axis decorators, and reject any
+  re-introduced marker in `RETIRED_AXIS_MARKERS` (`api`). [fact: git grep -n 'AXIS_MARKERS.*frozenset({"tooling", "unit", "native", "physics"})' scripts/lint/check_test_markers.py && git grep -n 'RETIRED_AXIS_MARKERS.*frozenset({"api"})' scripts/lint/check_test_markers.py]
 - **Runtime collection hook (`test/conftest.py::pytest_collection_finish`):**
   on full-tree pytest runs, enforces primary-axis cardinality per collected
-  item (every collected test carries exactly one marker in `AXIS_MARKERS`). [fact: git grep -n "def pytest_collection_finish" test/conftest.py && git grep -n "if len(axes) == 1:" test/conftest.py]
-- **Locked-PR compatibility mapping (`LOCKED_PR_FILE_AXES`):** exact
-  repo-relative paths for still-open pre-`W1-4` pull requests may keep legacy
-  `pytestmark = pytest.mark.api`; `test/conftest.py::pytest_collection_modifyitems`
-  attaches their mapped primary axis (and any `LOCKED_PR_FILE_EXTRA_MARKERS`)
-  at collection time until those PRs land. [fact: git grep -n 'LOCKED_PR_FILE_AXES' scripts/lint/check_test_markers.py test/conftest.py]
+  item (every collected test carries exactly one marker in `AXIS_MARKERS` and
+  none in `RETIRED_AXIS_MARKERS`). [fact: git grep -n "def pytest_collection_finish" test/conftest.py && git grep -n "if len(axes) == 1:" test/conftest.py && git grep -n "RETIRED_AXIS_MARKERS" test/conftest.py]
 
 If the lint fires on a new or edited test file, add
 `pytestmark = pytest.mark.<axis>` using one of the four primary axes -- do not
@@ -332,18 +328,20 @@ assertions, a full-year run that is 148 s of wall on Windows); the plugin
 records the reason and the check accepts it. Skipped and xfailed nodes are
 excluded by outcome and not judged. An artefact whose per-test records carry a
 schema version this lint does not read stops the check with an error rather
-than being skipped, so a schema bump cannot read as no drift. The nightly
-`cost_markers` job in `build-publish_to_pypi.yml` runs the check after the four
-Linux `cp312` lanes (`tooling`, `unit`, `native`, `physics`; also on
-`workflow_dispatch` with the `cost_markers` input) with `continue-on-error`, so
-drift is reported in the step summary and never reddens the run;
-`report_scheduled_run` prints the drift count in its own summary, and drift
-never counts as a failure. [fact: git grep -n "cost_markers:" .github/workflows/build-publish_to_pypi.yml && git grep -n -- "--require-axis physics" .github/workflows/build-publish_to_pypi.yml]
-On a pull request that changes test files, the `cost_markers_pr` job runs the
-same check restricted to those files (`--test-file`) on the PR's own Linux
-`cp312` metrics and adds the result to the CI summary comment; it never gates,
-and it cannot judge tests the PR tier does not run (non-core `slow` tests on
-non-physics lanes, or non-smoke physics tests under `physics-core`). [fact: git grep -n "cost_markers_pr:" .github/workflows/build-publish_to_pypi.yml] Run it locally on downloaded artefacts:
+than being skipped, so a schema bump cannot read as no drift.
+
+How CI runs these checks (`cost_markers` on `schedule` / `workflow_dispatch`,
+plus `cost_markers_pr` and `test_duration_guard` on `pull_request` events),
+which tests a PR tier covers, and their current workflow wiring are specified in
+`.claude/rules/ci/conventions.md` ("Test Tier Definitions" and "The Nightly as
+the Scientific Tier"). Under the 2026-12-03 Gate G6 decision (#2366, #2349),
+nightly `cost_markers` remains an advisory recording job (`continue-on-error:
+true`) so cost-marker drift or lint failure never gates merges or reddens the
+nightly, whereas `cost_markers_pr` and `test_duration_guard` on `pull_request`
+events are promoted from warn-only to blocking PR gates wired into `pr-gate`
+(calibrated from post-`03bdde1fe2` hosted runs; if runner noise or false
+positives recur later, handle in a dedicated follow-up issue or PR). [decision: software maintainer, 2026-12-03]
+Run `check_cost_markers.py` locally on downloaded artefacts:
 
 ```bash
 for axis in tooling unit native physics; do
@@ -416,7 +414,7 @@ simulation windows to what the assertion actually requires:
   window that triggers the code path, and keep mutating tests on private copies.
 
 **Origin.** Derived from the 22 Nov 2026 API-lane profile, in which
-`test/core/test_stream_chunk.py` accounted for 37-38% of API-lane runtime and
+`test/native/test_stream_chunk.py` accounted for 37-38% of API-lane runtime and
 repeated Python setup and reference-run overhead dominated.
 #2349 Wave 0A (`W0A-3`) shortens that file to minimal windows plus pairwise
 checks, so read the figure as the dated baseline that redesign is measured
@@ -428,22 +426,26 @@ against, not as a current reading. [procedure: Principle 1]
 
 **All tests for shipped `src/supy/**`, `mcp/**`, and documentation contracts
 live under `test/`.** Do not place `test_*.py` beside the source they exercise
-or in ad-hoc subdirectories. Pick the `test/` subdirectory by what the test
-exercises: [decision: software maintainer, 2026-11-17]
+or in ad-hoc subdirectories. Under the Wave 3 axis-bijection layout (`#2368`),
+a test file's top-level directory matches its module-level primary dependency
+axis (or `test/e2e/` when the module declares `pytest.mark.e2e`, and
+`test/native/umep/` for QGIS/UMEP integration tests; enforced by
+`scripts/lint/check_test_markers.py`): [decision: software maintainer, 2026-12-04]
 
 ```
 test/
-|-- core/           # API, CLI, utilities
-|-- data_model/     # Pydantic config + converters (yaml_upgrade, table converter)
-|-- physics/        # Scientific validation
-|-- io_tests/       # Input/output handling
-|-- cmd/            # CLI entry points
-|-- docs/           # Documentation checks
-|-- knowledge/      # Knowledge-base schema and tooling checks
-|-- mcp/            # MCP server delegation and contract tests
-|-- umep/           # UMEP/QGIS plugin-facing API contracts
-`-- fixtures/       # Test data
+|-- tooling/        # Repo scripts, lints, CI helpers, docs checks (source lane)
+|-- unit/           # Pure-Python supy / suews_mcp tests (source lane)
+|-- native/         # Compiled extension or suews-engine contracts, guards, I/O
+|   `-- umep/       # UMEP/QGIS plugin-facing API contracts (auto-marked)
+|-- physics/        # Numerical / physical output assertions from compiled runs
+|-- e2e/            # Module-level CLI / suews-engine subprocess tests
+`-- fixtures/       # Test data and non-test manual checklists
 ```
+
+This axis-bijection tree replaces the legacy functional subdirectories
+(`test/{core,data_model,io_tests,cmd,docs,knowledge,mcp,umep}/` and root
+`test/test_api_surface.py`) settled on 2026-11-17. [decision: software maintainer, 2026-12-04]
 
 **Narrow standalone exceptions outside `test/`:**
 
@@ -512,7 +514,7 @@ Levels, and what each one owns:
 - **Adaptor layers** (CLI wrapping supy; MCP wrapping the CLI) -> assert
   DELEGATION: argument construction, envelope pass-through, error mapping.
   Do not re-test the wrapped layer's outcomes; those belong to that layer's
-  own tests. (`test/mcp/` is the reference implementation of this style.)
+  own tests. (MCP delegation tests under `test/unit/test_tool_*.py` are the reference implementation of this style.)
 - **Pure helpers** (public, no I/O) -> plain unit tests are correct.
 
 Banned test constructions (each has produced real dead weight here):
@@ -667,7 +669,7 @@ def sample_yaml_path() -> Iterator[Path]:
 
 ### Worked examples already in the tree
 
-Two helpers in `test/cmd/test_validate_config.py` are the reference
+Two helpers in `test/unit/test_validate_config.py` are the reference
 implementations. Copy those rather than reinventing:
 
 - `_sample_yaml_path()` -- the `as_file` context-manager helper, for handing a

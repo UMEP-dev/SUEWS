@@ -1,3 +1,4 @@
+#![cfg(feature = "physics")]
 //! The land-cover surface-fraction sum contract is enforced at every native reader entry point.
 // contract: C-VALID, C-NATIVE-ERROR, C-PARITY
 

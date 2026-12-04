@@ -9,9 +9,11 @@ and ``supy.data_model.output.artefacts``.
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 import errno
+from functools import lru_cache
 from hashlib import sha256
 from html import escape as html_escape
 from html.parser import HTMLParser
@@ -500,6 +502,100 @@ def _read_json_bytes(content: bytes, label: str) -> Any:
         raise ContractPublicationError(f"{label}: invalid JSON: {exc}") from exc
 
 
+_SCHEMA_VALIDATOR_CACHE_MAXSIZE = 64
+_VALIDATED_BUNDLE_CACHE_MAXSIZE = 256
+_VALIDATED_BUNDLE_CACHE_LOCK = threading.Lock()
+_VALIDATED_BUNDLE_CACHE: OrderedDict[tuple[str, str, int, int], None] = OrderedDict()
+
+
+@lru_cache(maxsize=_SCHEMA_VALIDATOR_CACHE_MAXSIZE)
+def _compile_schema_validator(schema_bytes: bytes) -> Draft202012Validator:
+    """Compile and cache an offline Draft 2020-12 validator from immutable bytes.
+
+    Keying on immutable UTF-8 JSON bytes ensures callers cannot mutate a cached
+    schema dictionary or poison cached validator state. Invalid JSON, non-object
+    schemas, and invalid JSON Schemas raise and are never cached.
+    """
+    schema = json.loads(
+        schema_bytes.decode("utf-8"),
+        parse_constant=_reject_json_constant,
+    )
+    if not isinstance(schema, dict):
+        raise TypeError("schema must be a JSON object")
+    Draft202012Validator.check_schema(schema)
+    return Draft202012Validator(schema, registry=_OFFLINE_REGISTRY)
+
+
+def _clear_validation_caches() -> None:
+    """Clear internal schema-validator and verified-bundle caches."""
+    _compile_schema_validator.cache_clear()
+    with _VALIDATED_BUNDLE_CACHE_LOCK:
+        _VALIDATED_BUNDLE_CACHE.clear()
+
+
+def _validate_schema_and_catalogue(
+    interface: ContractInterface,
+    version: str,
+    schema_bytes: bytes,
+    catalogue_bytes: bytes,
+    schema_digest: str,
+    catalogue_digest: str,
+) -> None:
+    """Validate immutable catalogue bytes against immutable schema bytes offline.
+
+    Reuses compiled ``Draft202012Validator`` instances keyed by immutable schema
+    bytes and memoises successful ``(schema_digest, catalogue_digest)`` pairs in
+    a bounded thread-safe LRU cache. Validation failures are never cached.
+    """
+    cache_key = (
+        schema_digest,
+        catalogue_digest,
+        len(schema_bytes),
+        len(catalogue_bytes),
+    )
+    with _VALIDATED_BUNDLE_CACHE_LOCK:
+        if cache_key in _VALIDATED_BUNDLE_CACHE:
+            _VALIDATED_BUNDLE_CACHE.move_to_end(cache_key)
+            return
+
+    schema_key = bytes(schema_bytes)
+    try:
+        validator = _compile_schema_validator(schema_key)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ContractPublicationError(
+            f"{interface}/{version}/catalogue.schema.json: invalid JSON: {exc}"
+        ) from exc
+    except TypeError as exc:
+        _read_json_bytes(catalogue_bytes, f"{interface}/{version}/catalogue.json")
+        raise ContractPublicationError(
+            f"{interface}/{version}/catalogue.schema.json: schema must be a JSON object"
+        ) from exc
+    except SchemaError as exc:
+        _read_json_bytes(catalogue_bytes, f"{interface}/{version}/catalogue.json")
+        detail = getattr(exc, "message", str(exc))
+        raise ContractPublicationError(
+            f"{interface}/{version}: catalogue fails schema validation: {detail}"
+        ) from exc
+
+    catalogue = _read_json_bytes(
+        catalogue_bytes,
+        f"{interface}/{version}/catalogue.json",
+    )
+    try:
+        validator.validate(catalogue)
+    except (SchemaError, ValidationError, Unresolvable, NoSuchResource) as exc:
+        detail = getattr(exc, "message", str(exc))
+        raise ContractPublicationError(
+            f"{interface}/{version}: catalogue fails schema validation: {detail}"
+        ) from exc
+
+    with _VALIDATED_BUNDLE_CACHE_LOCK:
+        _VALIDATED_BUNDLE_CACHE[cache_key] = None
+        _VALIDATED_BUNDLE_CACHE.move_to_end(cache_key)
+        while len(_VALIDATED_BUNDLE_CACHE) > _VALIDATED_BUNDLE_CACHE_MAXSIZE:
+            _VALIDATED_BUNDLE_CACHE.popitem(last=False)
+
+
 def _validate_bundle_content(
     interface: ContractInterface,
     version: str,
@@ -522,8 +618,9 @@ def _validate_bundle_content(
         raise ContractPublicationError(
             f"{interface}/{version}/manifest.json: manifest must be a JSON object"
         )
+    content_digests = {name: sha256_digest(bundle[name]) for name in CONTENT_FILENAMES}
     expected_manifest = {
-        "files": {name: sha256_digest(bundle[name]) for name in CONTENT_FILENAMES},
+        "files": content_digests,
         "interface": interface,
         "version": version,
     }
@@ -532,50 +629,40 @@ def _validate_bundle_content(
             f"{interface}/{version}/manifest.json: metadata or file digests do not match"
         )
 
+    actual_manifest_digest: str | None = None
     if expected_registry_digest is not None:
         if interface == "forcing":
-            actual_digest = sha256_digest(bundle["catalogue.json"])
+            actual_digest = content_digests["catalogue.json"]
             if actual_digest != expected_registry_digest:
                 raise ContractPublicationError(
                     f"forcing/{version}/catalogue.json: digest {actual_digest} "
                     f"does not match FORCING_VERSIONS ({expected_registry_digest})"
                 )
         else:
-            actual_digest = sha256_digest(bundle["manifest.json"])
-            if actual_digest != expected_registry_digest:
+            actual_manifest_digest = sha256_digest(bundle["manifest.json"])
+            if actual_manifest_digest != expected_registry_digest:
                 raise ContractPublicationError(
-                    f"output/{version}/manifest.json: digest {actual_digest} "
+                    f"output/{version}/manifest.json: digest {actual_manifest_digest} "
                     f"does not match OUTPUT_VERSIONS ({expected_registry_digest})"
                 )
 
     if expected_manifest_digest is not None:
-        actual_manifest_digest = sha256_digest(bundle["manifest.json"])
+        if actual_manifest_digest is None:
+            actual_manifest_digest = sha256_digest(bundle["manifest.json"])
         if actual_manifest_digest != expected_manifest_digest:
             raise ContractPublicationError(
                 f"{interface}/{version}/manifest.json: digest {actual_manifest_digest} "
                 f"does not match pinned digest ({expected_manifest_digest})"
             )
 
-    schema = _read_json_bytes(
+    _validate_schema_and_catalogue(
+        interface,
+        version,
         bundle["catalogue.schema.json"],
-        f"{interface}/{version}/catalogue.schema.json",
-    )
-    catalogue = _read_json_bytes(
         bundle["catalogue.json"],
-        f"{interface}/{version}/catalogue.json",
+        content_digests["catalogue.schema.json"],
+        content_digests["catalogue.json"],
     )
-    if not isinstance(schema, dict):
-        raise ContractPublicationError(
-            f"{interface}/{version}/catalogue.schema.json: schema must be a JSON object"
-        )
-    try:
-        Draft202012Validator.check_schema(schema)
-        Draft202012Validator(schema, registry=_OFFLINE_REGISTRY).validate(catalogue)
-    except (SchemaError, ValidationError, Unresolvable, NoSuchResource) as exc:
-        detail = getattr(exc, "message", str(exc))
-        raise ContractPublicationError(
-            f"{interface}/{version}: catalogue fails schema validation: {detail}"
-        ) from exc
 
     return manifest
 

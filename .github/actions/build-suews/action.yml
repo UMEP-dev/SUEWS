@@ -342,7 +342,7 @@ runs:
           ${{ inputs.test_tier == 'smoke' && '-m "physics and smoke and not (medium or slow)"' ||
               inputs.test_tier == 'core' && '-m "physics and (smoke or core) and not slow"' ||
               inputs.test_tier == 'cfg' && '-m "physics and (smoke or cfg) and not slow"' ||
-              inputs.test_tier == 'physics-core' && '-m "physics and smoke and not (medium or slow)" --suews-include-node test/core/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly' ||
+              inputs.test_tier == 'physics-core' && '-m "physics and smoke and not (medium or slow)" --suews-include-node test/physics/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly' ||
               inputs.test_tier == 'standard' && '-m "physics and (core or not slow)"' ||
               inputs.test_tier == 'physics-full' && '-m physics' ||
               inputs.test_tier == 'all' && '-m physics' ||
@@ -390,7 +390,7 @@ runs:
         if-no-files-found: error
         retention-days: 14
 
-    # The exact sample-output check (test/core/test_sample_output_exact.py)
+    # The exact sample-output check (test/physics/test_sample_output_exact.py)
     # writes the regenerated reference here when the run no longer reproduces
     # the committed shards, so an intended physics change is refreshed from the
     # CI build itself. Nothing is written when the reference reproduces.

@@ -90,7 +90,7 @@ It applies in both modes; the sections below give the pipeline's detail.
   A pull request that changes code does not, in the same pull request, loosen a tolerance, weaken or remove an assertion of an existing test, add a skip or xfail to an existing test, or change `AGENTS.md`, a file under `.claude/` or a required CI check.
   Here code means everything except tests, `AGENTS.md`, `.claude/`, `dev-ref/`, the documentation and CI configuration.
   Such an edit goes in its own pull request that says why the check or rule should change.
-  Exempt: tests added for the new behaviour, an assertion changed to the intended new behaviour with the reason stated in the PR body, an assertion removed together with the behaviour it tested, and a fixture or snapshot refresh carrying the evidence its owning rule requires (for physics fixtures, `physics-change-evidence.md`).
+  Exempt: tests added for the new behaviour, an assertion changed to the intended new behaviour with the reason stated in the PR body, an assertion removed together with the behaviour it tested, a fixture or snapshot refresh carrying the evidence its owning rule requires (for physics fixtures, `physics-change-evidence.md`), and strictly command-verifiable `[fact: ...]` pointer updates in `.claude/rules/**` only (never `AGENTS.md`) whose underlying code or CI fact changed in the same PR. Existing unlabelled pure factual statements in `.claude/rules/**` may be updated and labelled `[fact: <cmd>]` in the same PR only when the original statement is strictly command-verifiable and carries no decision or procedure clause (ambiguous statements, and all `[decision]` or `[procedure]` edits, remain in their own rule PR). [decision: software maintainer, 2026-12-02] (origin: `#2474`, `#2422`; recognised from diff hunks in `.claude/rules/**`; overturn if ever used to smuggle a `[decision]` or `[procedure]` change).
 - Standalone lint and guard script pull requests (`scripts/lint/**`) sit on the code side of that separation boundary (not under the CI-configuration exclusion, regardless of their path-filter category in `.claude/rules/ci/conventions.md`).
   Adding or modifying a lint or guard script under `scripts/lint/**` (together with its own unit tests and any baseline file it owns) belongs in its own pull request stating why the check is added or changed, and does not bundle `AGENTS.md` or `.claude/**` rule edits, or `.github/workflows/**` required-check changes, in the same pull request.
   Rule updates land in their own rule pull request, and `.github/workflows/**` required-check changes land in their own CI pull request.
@@ -99,7 +99,7 @@ It applies in both modes; the sections below give the pipeline's detail.
 
 ### Agents (Principles 1 and 3)
 
-- An agent opens a pull request only when asked, or when the invoked skill says so.
+- An agent opens a pull request only when the person directing the session has asked for it, directly or through their standing instructions, or when the invoked skill says so. [decision: software maintainer, 2026-12-02]
 - A question the tree or the rules answer is not handed back.
   One they do not answer is decided and reported as a choice, unless it changes a model output value, changes what a user of the model sees, or cannot be undone.
 - A problem outside the goal is reported, not fixed in the same change.
@@ -157,9 +157,13 @@ without reading prose:
   `Applied:` drives the batch coverage split; `Blocking question:` / `Next:` carry
   the needs-discussion reason fix-issue echoes.
 - needs-split -> umbrella decomposition (`work-sizing.md`), not implementation.
-  The five-stage pipeline terminates here at "umbrella proposed"; a human creates
-  the umbrella and sub-issues, and sweeping the resulting waves is outside this
-  contract (each child re-enters the pipeline as its own issue).
+  The five-stage pipeline stops here at "umbrella proposed" until a maintainer
+  approves the decomposition table (`work-sizing.md`, "Canonical decomposition
+  table and minimal child template"); a maintainer creates the umbrella and
+  sub-issues, or approves that table authorising an agent to post the table
+  comment, create and link the listed sub-issues using the fixed minimal
+  template, and tick the parent checklist (each child then re-enters the
+  pipeline as its own leaf issue). [decision: software maintainer, 2026-12-02]
 - fix-issue -> audit-pr / merge: `[fix-issue] PR-ready report` with `Audit loop:`
   and `Remaining:`. fix-issue terminates at PR-ready; it never merges.
 - audit-pr -> fix-issue / split-pr: `Verdict: clean|needs-attention`,
@@ -246,8 +250,8 @@ Every stage partitions its actions into three tiers:
 The following are ALWAYS human-gated, in every stage and both modes:
 
 - Merging or enqueuing a PR (`queue-pr --enqueue` / any `gh pr merge`).
-- Closing, superseding, or marking an issue duplicate.
-- Creating issues or parent/child links (umbrella decomposition).
+- Closing, superseding, or marking an issue duplicate manually or outside merge. Placing a closing keyword (`Fixes #N`) in a PR body or commit message is covered by the human merge gate above rather than being a separate close action (`.claude/rules/pr-description.md`, "Issue links (Fixes vs Refs)"). [decision: software maintainer, 2026-12-02]
+- Creating issues or parent/child links (umbrella decomposition), except where a maintainer has approved a decomposition table (`work-sizing.md`), which covers posting that table comment on the parent, creating and natively linking the listed sub-issues using the fixed minimal template, and ticking the parent checklist -- never merging, enqueueing, closing, or adding work outside a leaf's approved Done line. [decision: software maintainer, 2026-12-02]
 - Pushing to a branch the agent did not create this run (including any force-push
   or rewrite), or editing the body/metadata of a PR you do not own.
 - Posting to a reporter or onto a PR you do not own.

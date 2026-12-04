@@ -154,10 +154,8 @@ def validate_file_against_schema(
     "--version",
     "schema_version",
     default=None,
-    help=(
-        "Schema version to expose. Defaults to the current schema version. "
-        "Only consulted when no subcommand is given."
-    ),
+    show_default="current version",
+    help="Schema version to expose. Only consulted when no subcommand is given.",
 )
 @click.option(
     "--format",
@@ -179,8 +177,8 @@ def cli(ctx, verbose, quiet, schema_version, out_format):
     including version checking, migration between versions, and schema export.
 
     When invoked without a subcommand (``suews schema [--version V]
-    [--format json|text]``), it returns a single envelope wrapping the
-    JSON Schema for the requested (or current) version.
+    [--format F]``), it returns a single envelope wrapping the
+    JSON Schema for the requested version.
     """
     ctx.ensure_object(dict)
     ctx.obj["verbose"] = verbose
@@ -406,10 +404,9 @@ def _migrate_capturing_older_target_warning(
 @click.argument("files", nargs=-1, type=click.Path(exists=True), required=True)
 @click.option(
     "--target-version",
-    help=(
-        "Target schema version for migration "
-        "(omit to migrate to the current installed schema)"
-    ),
+    default=None,
+    show_default="current installed schema",
+    help="Target schema version for migration",
 )
 @click.option(
     "--output-dir", "-o", type=click.Path(), help="Output directory for migrated files"
@@ -636,23 +633,23 @@ def info(ctx):
 
     console.print("\n[bold]Available Versions:[/bold]")
     for version, description in SCHEMA_VERSIONS.items():
-        marker = "→" if version == CURRENT_SCHEMA_VERSION else " "
+        marker = "->" if version == CURRENT_SCHEMA_VERSION else "  "
         console.print(f"  {marker} v{version}: {description}")
 
     console.print("\n[bold]CLI Commands:[/bold]")
-    console.print("  • Check version: [cyan]suews schema version config.yml[/cyan]")
-    console.print("  • Validate configs: [cyan]suews validate config.yml[/cyan]")
-    console.print("  • Migrate: [cyan]suews schema migrate old.yml[/cyan]")
-    console.print("  • Export schema: [cyan]suews schema export -o schema.json[/cyan]")
+    console.print("  - Check version: [cyan]suews schema version config.yml[/cyan]")
+    console.print("  - Validate configs: [cyan]suews validate config.yml[/cyan]")
+    console.print("  - Migrate: [cyan]suews schema migrate old.yml[/cyan]")
+    console.print("  - Export schema: [cyan]suews schema export -o schema.json[/cyan]")
 
     console.print("\n[bold]Integration:[/bold]")
     console.print(
-        "  • Use with CI/CD: [cyan]suews validate *.yml --dry-run --format json[/cyan]"
+        "  - Use with CI/CD: [cyan]suews validate config.yml --dry-run --format json[/cyan]"
     )
     console.print(
-        "  • Batch operations: [cyan]suews schema version configs/*.yml --update[/cyan]"
+        "  - Batch operations: [cyan]suews schema version configs/*.yml --update[/cyan]"
     )
-    console.print("  • Future wizard: Will use these utilities for validation")
+    console.print("  - Future wizard: Will use these utilities for validation")
 
 
 # One coordinated operation, shared with the existing converter CLI.

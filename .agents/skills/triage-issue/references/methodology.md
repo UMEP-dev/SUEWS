@@ -134,14 +134,20 @@ Propose, do not create:
 - Link children to the parent with GitHub native sub-issues, not body mentions.
 - Preserve the original report and raiser attribution on the parent exactly as a
   rewrite would (see "Original report" in `rewrite-template.md`).
-- For a large split with several related children, structure it as a parent
-  umbrella plus native sub-issues grouped into dependency-ordered waves, per the
-  "Umbrella decomposition for large splits" section of
-  `.claude/rules/work-sizing.md`, so the children can be swept in order.
+- For a large split with several related children, present the canonical
+  decomposition table (`Title | Done | Wave | Labels | Opens PR?`) alongside the
+  fixed minimal child body template in `.claude/rules/work-sizing.md`
+  ("Canonical decomposition table and minimal child template") so the children
+  can be swept in order.
 - Creating the child issues and the parent/child links is human-gated: in
-  autonomous mode the verdict is always `needs-discussion` with the decomposition
-  in `Next:`; in interactive mode present the decomposition for approval before
-  creating anything.
+  autonomous mode `triage-issue` always emits `needs-discussion` (`Applied:
+  none`) with the proposed decomposition table in `Next:`, and in interactive
+  mode it presents the decomposition table and minimal child template for
+  approval before creating anything. Once a maintainer approves the table,
+  executing it (posting the table comment, creating and linking the listed
+  leaves, and updating the parent checklist) runs as a separate post-approval
+  step per `.claude/rules/work-sizing.md`, after which each leaf enters the
+  pipeline on its own.
 
 ## Autonomous Verdict Output
 

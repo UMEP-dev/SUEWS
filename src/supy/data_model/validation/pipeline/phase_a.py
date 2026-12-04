@@ -19,6 +19,7 @@ from ...core.field_renames import (
 from ...core.model import REQUIRED_PHYSICS_OPTIONS, REQUIRED_STEBBS_SWITCHES
 from ...core.type import (
     NULL_REJECTED_FIELDS,
+    is_anthropogenic_emissions_active,
     is_biogenic_co2_active,
     is_lambda_c_active,
     is_narp_trans_site_active,
@@ -372,7 +373,13 @@ def _normalise_model_physics_stebbs(
                 stebbs_block = {"value": existing}
 
     for public_key, canonical_key in STEBBS_PUBLIC_KEY_ALIASES.items():
-        if public_key not in stebbs_block:
+        # The public spelling (``stebbs.parameter_source``) is current, not
+        # legacy: keep it as the user wrote it, as Phase A already does for
+        # ``leaf_area_index`` and ``snow``. The comparison sees it folded
+        # through ``flatten_physics_in_config``. Fold here only when a legacy
+        # switch above has already written the internal key, so the two
+        # spellings never both reach the updated YAML.
+        if public_key not in stebbs_block or canonical_key not in stebbs_block:
             continue
         public_value = stebbs_block.pop(public_key)
         _set_if_missing_or_nullish(stebbs_block, canonical_key, public_value)
@@ -1133,7 +1140,7 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
         if field_name == "soil_observation" and ctx["smd_code"] is not None and ctx["smd_code"] != 1:
             return True
         if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
-            return ctx["em_code"] == 0
+            return not is_anthropogenic_emissions_active(ctx["em_code"])
         if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
             return True
         if field_name == "narp_trans_site" and not ctx["narp_active"]:

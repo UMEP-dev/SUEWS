@@ -193,7 +193,9 @@ CONTAINS
                HDD_id => anthroEmisState%HDD_id, &
                state_surf => hydroState%state_surf, &
                soilstore_surf => hydroState%soil_store_surf, &
-               WUDay_id => hydroState%WUDay_id, &
+               wu_day_total => hydroState%wu_day_total, &
+               wu_day_auto => hydroState%wu_day_auto, &
+               wu_day_manual => hydroState%wu_day_manual, &
                WaterUseMethod => config%WaterUseMethod, &
                Ie_start => irrPrm%Ie_start, &
                Ie_end => irrPrm%Ie_end, &
@@ -461,14 +463,14 @@ CONTAINS
                ! --------------------------------------------------------------------------------
                ! Calculate modelled daily irrigation budget at the opening step of each
                ! right-closed local-standard delivery day (or on a fresh cold start),
-               ! before SUEWS_cal_WaterUse runs, and hold WUDay_id frozen through D+1 00:00
+               ! before SUEWS_cal_WaterUse runs, and hold the wu_day_* budgets frozen through D+1 00:00
                ! (gh#2381).
                IF (irrig_new_day_Q) THEN
                   CALL update_WaterUse( &
                      irr_doy, WaterUseMethod, [irr_dow, irr_month, 0], lat, Faut, HDD_id, & !input
                      state_surf, soilstore_surf, SoilStoreCap, H_maintain, & !input
                      Ie_a, Ie_m, Ie_start, Ie_end, DayWatPer, DayWat, &
-                     WUDay_id) !output
+                     wu_day_total, wu_day_auto, wu_day_manual) !output
                END IF
 
                ! --------------------------------------------------------------------------------
@@ -802,7 +804,7 @@ CONTAINS
       id, WaterUseMethod, DayofWeek_id, lat, FrIrriAuto, HDD_id, & !input
       state_surf, soilstore_surf, SoilStoreCap_surf, H_maintain, & !input
       Ie_a, Ie_m, Ie_start, Ie_end, DayWatPer, DayWat, & !input
-      WUDay_id) !output
+      wu_day_total, wu_day_auto, wu_day_manual) !output
 
       IMPLICIT NONE
 
@@ -827,7 +829,10 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(in) :: SoilStoreCap_surf !Capacity of soil store for each surface [mm]
       REAL(KIND(1D0)), INTENT(IN) :: H_maintain ! ponding water depth to maintain [mm]
 
-      REAL(KIND(1D0)), DIMENSION(9), INTENT(OUT) :: WUDay_id !Daily water use for EveTr, DecTr, Grass [mm] (see SUEWS_DailyState.f95)
+      ! Daily water use for each surface [mm]; only ConifSurf:GrassSurf are modelled
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(OUT) :: wu_day_total ! automatic + manual [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(OUT) :: wu_day_auto ! automatic, including ponding demand [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf), INTENT(OUT) :: wu_day_manual ! manual [mm]
 
       REAL(KIND(1D0)), DIMENSION(3) :: h_need !water level to maintain: surface+soil [mm]
       REAL(KIND(1D0)), DIMENSION(3) :: store_total !current water level: surface+soil [mm]
@@ -837,7 +842,6 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(3) :: WUDay_total !Coefficients for manual irrigation models
 
       INTEGER :: wd ! Day of week index (DOW_SUNDAY..DOW_SATURDAY)
-      INTEGER :: i
 
       REAL(KIND(1D0)) :: temp_avg
       REAL(KIND(1D0)) :: days_since_rain
@@ -846,8 +850,10 @@ CONTAINS
       temp_avg = HDD_id(9)
       days_since_rain = HDD_id(12)
 
-      ! initialise WUDay_id
-      WUDay_id = 0
+      ! initialise the daily water-use budgets
+      wu_day_total = 0
+      wu_day_auto = 0
+      wu_day_manual = 0
       WUDay_P = 0
       WUDay_A = 0
       WUDay_M = 0
@@ -883,17 +889,18 @@ CONTAINS
                ! WUDay_A already includes the ponding demand WUDay_P (gh#1864)
                WUDay_total = WUDay_A + WUDay_M
 
-               ! transfer values to WUDay_id
-               WUDay_id([((i - 1)*3 + 1, i=1, 3)]) = WUDay_total
-               WUDay_id([((i - 1)*3 + 2, i=1, 3)]) = WUDay_A
-               WUDay_id([((i - 1)*3 + 3, i=1, 3)]) = WUDay_M
+               ! transfer values to the vegetated slots; other surfaces stay zero
+               wu_day_total(ConifSurf:GrassSurf) = WUDay_total
+               wu_day_auto(ConifSurf:GrassSurf) = WUDay_A
+               wu_day_manual(ConifSurf:GrassSurf) = WUDay_M
 
             ELSE !If no irrigation on this day
-               WUDay_id = 0
+               wu_day_total = 0
+               wu_day_auto = 0
+               wu_day_manual = 0
             END IF
          END IF
       END IF
-      ! print *, 'WUDay_id in update_WaterUse', WUDay_id
 
    END SUBROUTINE update_WaterUse
 
@@ -1008,7 +1015,9 @@ CONTAINS
             albEveTr_id => phenState%albEveTr_id, &
             albGrass_id => phenState%albGrass_id, &
             porosity_id => phenState%porosity_id, &
-            WUDay_id => hydroState%WUDay_id, &
+            wu_day_total => hydroState%wu_day_total, &
+            wu_day_auto => hydroState%wu_day_auto, &
+            wu_day_manual => hydroState%wu_day_manual, &
             SnowAlb => snowState%snow_albedo, &
             SnowDens => snowState%snow_density, &
             HDD_id => anthroEmisState%HDD_id, &
@@ -1041,7 +1050,10 @@ CONTAINS
                                 AlbEveTr_id, &
                                 AlbDecTr_id, &
                                 AlbGrass_id, &
-                                WUDay_id, &
+                                ! WU_<veg>1..3: total, automatic, manual (unchanged column order)
+                                wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
+                                wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
+                                wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf), &
                                 VegPhenLumps, &
                                 SnowAlb, &
                                 SnowDens, &

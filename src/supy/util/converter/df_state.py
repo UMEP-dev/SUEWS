@@ -99,6 +99,53 @@ def detect_df_state_version(df: pd.DataFrame) -> str:
     return "old"
 
 
+def _map_legacy_wuday_id(df: pd.DataFrame) -> pd.DataFrame:
+    """Carry legacy ``wuday_id`` values into the per-surface ``wu_day_*`` columns.
+
+    Before gh#243 the daily irrigation budget was one nine-slot column,
+    ordered total, automatic, manual for each of evetr, dectr and grass
+    (surface indices 2, 3, 4). Mapping the values rather than dropping the
+    old columns keeps any non-zero value visible to the DFState validation,
+    which refuses irrigation memory in a DFState.
+
+    Returns
+    -------
+        Copy of ``df`` with ``wuday_id`` replaced by ``wu_day_*`` columns, or
+        ``df`` unchanged when it holds no ``wuday_id`` column.
+    """
+    from ...data_model.core.state import (  # noqa: PLC0415 - avoid import cycle
+        LEGACY_WUDAY_ID_SLOTS,
+        WU_DAY_STATE_NAMES,
+    )
+
+    legacy_cols = [c for c in df.columns if isinstance(c, tuple) and c[0] == "wuday_id"]
+    if not legacy_cols:
+        return df
+
+    df_new = df.drop(columns=legacy_cols)
+    n_budgets = len(WU_DAY_STATE_NAMES)
+    for slot in range(LEGACY_WUDAY_ID_SLOTS):
+        col_old = ("wuday_id", f"({slot},)")
+        if col_old not in df.columns:
+            continue
+        veg_idx, budget_idx = divmod(slot, n_budgets)
+        col_new = (WU_DAY_STATE_NAMES[budget_idx], f"({veg_idx + 2},)")
+        if col_new in df.columns and not df[col_new].equals(df[col_old]):
+            # A frame carrying both layouts must agree; overwriting either
+            # one would silently discard a value (gh#243).
+            raise ValueError(
+                f"DFState holds both {col_old[0]}{col_old[1]} and "
+                f"{col_new[0]}{col_new[1]} with different values; keep one "
+                "layout of the daily irrigation budget."
+            )
+        df_new[col_new] = df[col_old]
+    logger.info(
+        "Mapped %d legacy wuday_id columns to per-surface wu_day_* columns",
+        len(legacy_cols),
+    )
+    return df_new
+
+
 def convert_df_state_format(df_old: pd.DataFrame) -> pd.DataFrame:
     """Convert old/different df_state format to current format.
 
@@ -120,6 +167,10 @@ def convert_df_state_format(df_old: pd.DataFrame) -> pd.DataFrame:
 
     # Get template for current version
     df_template = _get_current_df_state_template()
+
+    # Renamed columns are carried over before the generic column diff, so
+    # their values are kept rather than dropped as extras.
+    df_old = _map_legacy_wuday_id(df_old)
 
     # Import version here to match runtime behaviour
     from ..._version import __version__ as sp_version

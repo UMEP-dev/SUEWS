@@ -39,9 +39,6 @@ def build_sim(case, coupling=None):
         physics["storage_heat"] = {"value": 5}
     if case == "ehc_facets":
         physics["net_radiation"] = {"value": 1003}
-        layers = config["sites"][0]["properties"]["vertical_layers"]
-        layers["veg_frac"]["value"][2] = 0.0
-        layers["veg_scale"]["value"][2] = 0.0
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         config.pop(key, None)
     sim.update_config(SUEWSConfig.model_validate(config), auto_load_forcing=False)

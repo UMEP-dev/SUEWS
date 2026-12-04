@@ -44,10 +44,11 @@ MODULE module_ctrl_driver
    USE module_phys_dailystate, ONLY: update_DailyStateLine, SUEWS_cal_DailyState
    USE module_phys_waterdist, ONLY: &
       drainage, cal_water_storage, cal_water_storage_surf, &
-      cal_water_storage_building, &
+      cal_water_storage_building, use_building_facet_hydrology, &
+      cal_building_facet_soilstore_cap, reconcile_building_facet_ledger, &
       SUEWS_cal_SoilState, &
       SUEWS_update_SoilMoist, &
-      ReDistributeWater, SUEWS_cal_HorizontalSoilWater, &
+      ReDistributeWater, cal_waterdist_infiltration_first, SUEWS_cal_HorizontalSoilWater, &
       SUEWS_cal_WaterUse
    USE module_phys_lumps, ONLY: LUMPS_cal_QHQE
    USE module_phys_evap, ONLY: cal_evap, cal_evap_multi
@@ -321,6 +322,18 @@ CONTAINS
                   RETURN
                END IF
             END IF
+
+            ! Under EHC + SPARTACUS facets the roof and wall stores are the building
+            ! water (gh#2196): align the building ledger entries with them before the
+            ! timestep-start snapshot and before any process reads them, so the first
+            ! step measures its storage change from the facet stores. A no-op once the
+            ! facet balance has written the aggregate, and outside this regime.
+            CALL reconcile_building_facet_ledger( &
+               config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, siteInfo%nlayer, &
+               siteInfo%sfr_surf, siteInfo%sfr_roof, siteInfo%sfr_wall, &
+               modState%hydroState%state_roof, modState%hydroState%soil_store_roof, &
+               modState%hydroState%state_wall, modState%hydroState%soil_store_wall, &
+               modState%hydroState%state_surf, modState%hydroState%soil_store_surf)
 
             ! save initial values of model states
             modState_tstepstart = modState
@@ -1497,6 +1510,20 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: notUsed = -999
       REAL(KIND(1D0)) :: Tair !ambient air temperature [degC]
 
+      IF (config%EmissionsMethod == 7) THEN
+         ! Building-only QF is assigned from this pass's STEBBS QEC in
+         ! SUEWS_cal_Qs. Do not read or add legacy SAHP, traffic or metabolism.
+         modState%heatState%qf = 0.0D0
+         modState%heatState%QF_SAHP = 0.0D0
+         ehcDiag%qf_build = 0.0D0
+         modState%anthroEmisState%Fc_anthro = 0.0D0
+         modState%anthroEmisState%Fc_metab = 0.0D0
+         modState%anthroEmisState%Fc_traff = 0.0D0
+         modState%anthroEmisState%Fc_build = 0.0D0
+         modState%anthroEmisState%Fc_point = 0.0D0
+         RETURN
+      END IF
+
       ASSOCIATE ( &
          anthroEmisState => modState%anthroEmisState, &
          heatState => modState%heatState, &
@@ -2365,6 +2392,7 @@ CONTAINS
                                LC_GRASS_PRM, LC_BSOIL_PRM, LC_WATER_PRM, &
                                HEAT_STATE, HYDRO_STATE, SUEWS_STATE
       USE module_ctrl_const_allocate, ONLY: ncolumnsDataOutSTEBBS
+      USE, INTRINSIC :: ieee_arithmetic, ONLY: IEEE_IS_FINITE
       IMPLICIT NONE
 
       TYPE(SUEWS_CLOCK), INTENT(IN) :: clock
@@ -2707,13 +2735,6 @@ CONTAINS
                a2 = -999
                a3 = -999
 
-               ! calculate qn if qf should be included
-               IF (OHMIncQF == OHM_QF_INCLUDE) THEN
-                  qn_use = qf + qn
-               ELSEIF (OHMIncQF == OHM_QF_EXCLUDE) THEN
-                  qn_use = qn
-               END IF
-
                ! Reject StorageHeatMethod == SHM_STEBBS when STEBBS is disabled
                ! so stale or uninitialised QS_stebbs can never contaminate QS (#2363).
                IF (StorageHeatMethod == SHM_STEBBS .AND. &
@@ -2728,6 +2749,22 @@ CONTAINS
                   RETURN
                END IF
 
+               ! EmissionsMethod 7 takes QF from STEBBS QEC, so it needs coupled
+               ! STEBBS storage heat and SPARTACUS facet radiation (#2373).
+               IF (EmissionsMethod == 7) THEN
+                  IF (StorageHeatMethod /= SHM_STEBBS .OR. &
+                      (config%stebbsmethod /= STEBBS_DEFAULT .AND. config%stebbsmethod /= STEBBS_PROVIDED) .OR. &
+                      config%NetRadiationMethod < 1001 .OR. config%NetRadiationMethod > 1003) THEN
+                     QS_surf = -999.0D0
+                     QS_roof = -999.0D0
+                     QS_wall = -999.0D0
+                     CALL set_supy_error(120, &
+                        'SUEWS_cal_Qs: EmissionsMethod 7 requires StorageHeatMethod 7, '// &
+                        'STEBBSMethod 1 or 2 and NetRadiationMethod 1001-1003')
+                     RETURN
+                  END IF
+               END IF
+
                !==============use STEBBS to get localised surface temperature and storage heat flux==================
                ! MP 12 Sep 2024: STEBBS is a simplified BEM
                IF (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED) THEN
@@ -2738,6 +2775,31 @@ CONTAINS
                      datetimeLine, nlayer, & ! input
                      dataOutLineSTEBBS) ! output
                   IF (supy_error_flag()) RETURN
+               END IF
+
+               IF (EmissionsMethod == 7) THEN
+                  ! QEC already includes STEBBS sensible metabolism. Convert
+                  ! footprint to grid area once; replace, never accumulate QF.
+                  qf = 0.0D0
+                  IF (sfr_surf(BldgSurf) > 0.0D0) THEN
+                     IF (.NOT. IEEE_IS_FINITE(stebbsState%buildings(1)%QEC_bldg_tstepFA) .OR. &
+                         stebbsState%buildings(1)%QEC_bldg_tstepFA < 0.0D0) THEN
+                        QS_surf = -999.0D0
+                        QS_roof = -999.0D0
+                        QS_wall = -999.0D0
+                        CALL set_supy_error(120, 'SUEWS_cal_Qs: STEBBS QEC must be finite and non-negative')
+                        RETURN
+                     END IF
+                     qf = sfr_surf(BldgSurf)*stebbsState%buildings(1)%QEC_bldg_tstepFA
+                  END IF
+                  ehcDiag%qf_build = qf
+               END IF
+
+               ! Use the current complete QF before storage and turbulent fluxes.
+               IF (OHMIncQF == OHM_QF_INCLUDE) THEN
+                  qn_use = qf + qn
+               ELSEIF (OHMIncQF == OHM_QF_EXCLUDE) THEN
+                  qn_use = qn
                END IF
 
                IF (StorageHeatMethod == SHM_ANOHM) THEN
@@ -3054,6 +3116,8 @@ CONTAINS
 
       REAL(KIND(1D0)), DIMENSION(6, nsurf) :: StoreDrainPrm ! drain storage capacity [mm]
       REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1) :: WaterDist !Within-grid water distribution to other surfaces and runoff/soil store [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf + 1, nsurf - 1) :: WaterDist_eff !WaterDist after infiltration-first partition (gh#50) [-]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap !Capacity of soil store [mm]
 
       INTEGER :: is
 
@@ -3204,12 +3268,33 @@ CONTAINS
 
             drain_surf(WaterSurf) = 0 ! Set drainage from water body to zero
 
+            ! Under EHC + SPARTACUS facets the roof and wall stores hold the building
+            ! water and do not drain to other surfaces (gh#2196): the single-store
+            ! building drainage would move water those stores never released.
+            IF (use_building_facet_hydrology( &
+                config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, sfr_surf(BldgSurf))) THEN
+               drain_surf(BldgSurf) = 0.0D0
+               IF (NonWaterFraction /= 0) &
+                  drain_per_tstep = DOT_PRODUCT(drain_surf(1:nsurf - 1), sfr_surf(1:nsurf - 1))/NonWaterFraction
+            END IF
+
+            ! Infiltration first (gh#50): drainage from each land-pervious surface enters
+            ! its soil store up to the start-of-timestep deficit; only the remainder is
+            ! routed by the WithinGridWaterDist fractions below.
+            SoilStoreCap = [pavedPrm%soil%soil_store_capacity, bldgPrm%soil%soil_store_capacity, &
+                            evetrPrm%soil%soil_store_capacity, dectrPrm%soil%soil_store_capacity, &
+                            grassPrm%soil%soil_store_capacity, bsoilPrm%soil%soil_store_capacity, &
+                            waterPrm%soil%soil_store_capacity]
+            CALL cal_waterdist_infiltration_first( &
+               sfr_surf, drain_surf, hydroState%soil_store_surf, SoilStoreCap, WaterDist, & ! input:
+               WaterDist_eff) ! output
+
             ! Distribute water within grid, according to WithinGridWaterDist matrix (Cols 1-7)
             IF (Diagnose == 1) WRITE (*, *) 'Calling ReDistributeWater...'
             ! CALL ReDistributeWater
             !Calculates AddWater(is)
             CALL ReDistributeWater( &
-               SnowUse, WaterDist, sfr_surf, drain_surf, & ! input:
+               SnowUse, WaterDist_eff, sfr_surf, drain_surf, & ! input:
                frac_water2runoff, AddWater) ! output
 
          END ASSOCIATE
@@ -3706,14 +3791,17 @@ CONTAINS
 
       REAL(KIND(1D0)) :: pin !Rain per time interval
       REAL(KIND(1D0)) :: tlv !Latent heat of vapourisation per timestep [J kg-1 s-1]
-      REAL(KIND(1D0)) :: state_building !aggregated surface water of building facets [mm]
-      REAL(KIND(1D0)) :: soilstore_building !aggregated soilstore of building facets[mm]
-      REAL(KIND(1D0)) :: capStore_builing ! aggregated storage capacity of building facets[mm]
-      REAL(KIND(1D0)) :: runoff_building !aggregated Runoff of building facets [mm]
-      REAL(KIND(1D0)) :: qe_building !aggregated qe of building facets[W m-2]
-      REAL(KIND(1D0)) :: ev_building !aggregated evaporation of building facets [mm]
-      REAL(KIND(1D0)), DIMENSION(nsurf) :: drain
+      ! building facet aggregates, per unit building plan area
+      REAL(KIND(1D0)) :: state_building !surface water of building facets [mm]
+      REAL(KIND(1D0)) :: soilstore_building !soil store of building facets [mm]
+      REAL(KIND(1D0)) :: SoilStoreCap_building !soil store capacity of building facets [mm]
+      REAL(KIND(1D0)) :: runoff_building !runoff leaving building facets [mm]
+      REAL(KIND(1D0)) :: ev_building !evaporation of building facets [mm]
       REAL(KIND(1D0)), DIMENSION(7) :: capStore_surf ! current storage capacity [mm]
+      ! soil store capacities seen by the grid soil-moisture ledger and by the
+      ! horizontal soil-water exchange [mm]
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap_ledger
+      REAL(KIND(1D0)), DIMENSION(nsurf) :: SoilStoreCap_lateral
       LOGICAL :: use_building_facets_for_ehc
 
       ! CALL hydroState_next%allocHydro(nlayer)
@@ -3724,14 +3812,13 @@ CONTAINS
 
       ! load dim constants
       nlayer = siteInfo%nlayer
-      use_building_facets_for_ehc = config%StorageHeatMethod == SHM_EHC &
-                                    .AND. config%NetRadiationMethod > 1000 &
-                                    .AND. siteInfo%sfr_surf(BldgSurf) > 0.0D0
+      use_building_facets_for_ehc = use_building_facet_hydrology( &
+                                    config%StorageHeatMethod, config%NetRadiationMethod, config%SnowUse, &
+                                    siteInfo%sfr_surf(BldgSurf))
       state_building = 0.0D0
       soilstore_building = 0.0D0
-      capStore_builing = 0.0D0
+      SoilStoreCap_building = 0.0D0
       runoff_building = 0.0D0
-      qe_building = 0.0D0
       ev_building = 0.0D0
 
       ALLOCATE (rss_roof(nlayer))
@@ -3901,7 +3988,7 @@ CONTAINS
                   rss_surf, ev0_surf, qe0_surf) !output
 
                ! MP: Use EHC
-               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
+               IF (use_building_facets_for_ehc) THEN
                      ! --- roofs ---
                      ! net available energy for evaporation
                      qn_e_roof = qn_roof - qs_roof ! qn1 changed to qn1_snowfree, lj in May 2013
@@ -3922,55 +4009,66 @@ CONTAINS
 
                   ! == calculate water balance ==
                   ! --- building facets: roofs and walls ---
+                  ! The roof and wall stores carry the whole building water balance:
+                  ! rain, water use and drainage from other surfaces on to buildings
+                  ! enter them, and their aggregates replace the single-store building
+                  ! balance in the seven-surface ledger (gh#2196).
                   CALL cal_water_storage_building( &
-                     pin, nsh_real, nlayer, &
-                     sfr_roof, StateLimit_roof, SoilStoreCap_roof, WetThresh_roof, & ! input:
+                     pin, nsh_real, nlayer, sfr_surf(BldgSurf), & ! input:
+                     WU_surf(BldgSurf) + AddWater_surf(BldgSurf), & ! input:
+                     sfr_roof, StateLimit_roof, SoilStoreCap_roof, & ! input:
                      ev_roof, state_roof_in, soilstore_roof_in, & ! input:
-                     sfr_wall, StateLimit_wall, SoilStoreCap_wall, WetThresh_wall, & ! input:
+                     sfr_wall, StateLimit_wall, SoilStoreCap_wall, & ! input:
                      ev_wall, state_wall_in, soilstore_wall_in, & ! input:
-                     !                      ev_roof,
                      state_roof, soilstore_roof, runoff_roof, & ! general output:
-                     !                      ev_wall,
                      state_wall, soilstore_wall, runoff_wall, & ! general output:
-                     state_building, soilstore_building, runoff_building, capStore_builing)
+                     state_building, soilstore_building, runoff_building, ev_building, & ! aggregates:
+                     SoilStoreCap_building)
 
                   ! update QE based on the water balance
                   qe_roof = tlv*ev_roof
                   qe_wall = tlv*ev_wall
 
-                  IF (sfr_surf(BldgSurf) < 1.0E-8) THEN
-                     qe_building = 0.0D0
-                     ev_building = 0.0D0
-                  ELSE
-                     qe_building = (DOT_PRODUCT(qe_roof, sfr_roof) + DOT_PRODUCT(qe_wall, sfr_wall))/sfr_surf(BldgSurf)
-                     ev_building = (DOT_PRODUCT(ev_roof, sfr_roof) + DOT_PRODUCT(ev_wall, sfr_wall))/sfr_surf(BldgSurf)
-                  END IF
+                  ! --- general suews surfaces, with the building taken from its facets ---
+                  CALL cal_water_storage_surf( &
+                     pin, nsh_real, SnowFrac_in, &
+                     PipeCapacity, RunoffToWater, & ! input:
+                     addImpervious, addVeg, addWaterBody, FlowChange, &
+                     SoilStoreCap_surf, StateLimit_surf, &
+                     sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
+                     ev0_surf, state_surf_in, soilstore_surf_in, &
+                     runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
+                     ev_surf, state_surf, soilstore_surf, & ! output:
+                     runoff_surf, &
+                     ev_bldg_facet=ev_building, state_bldg_facet=state_building, &
+                     soilstore_bldg_facet=soilstore_building, runoff_bldg_facet=runoff_building)
+                  IF (supy_error_flag()) RETURN
+               ELSE
+                  ! --- general suews surfaces ---
+                  CALL cal_water_storage_surf( &
+                     pin, nsh_real, SnowFrac_in, &
+                     PipeCapacity, RunoffToWater, & ! input:
+                     addImpervious, addVeg, addWaterBody, FlowChange, &
+                     SoilStoreCap_surf, StateLimit_surf, &
+                     sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
+                     ev0_surf, state_surf_in, soilstore_surf_in, &
+                     runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
+                     ev_surf, state_surf, soilstore_surf, & ! output:
+                     runoff_surf)
+                  IF (supy_error_flag()) RETURN
                END IF
-               ! --- general suews surfaces ---
-               CALL cal_water_storage_surf( &
-                  pin, nsh_real, SnowFrac_in, &
-                  PipeCapacity, RunoffToWater, & ! input:
-                  addImpervious, addVeg, addWaterBody, FlowChange, &
-                  SoilStoreCap_surf, StateLimit_surf, &
-                  sfr_surf, drain_surf, AddWater_surf, frac_water2runoff_surf, WU_surf, &
-                  ev0_surf, state_surf_in, soilstore_surf_in, &
-                  runoffAGimpervious, runoffAGveg, runoffPipes, runoffwaterbody, & ! output:
-                  ev_surf, state_surf, soilstore_surf, & ! output:
-                  runoff_surf)
 
                ! update QE based on the water balance
                qe_surf = tlv*ev_surf
 
-               ! --- update building related ---
-               IF (storageheatmethod == SHM_EHC .AND. use_building_facets_for_ehc) THEN
-                  ! update building specific values
-                  qe_surf(BldgSurf) = qe_building
-                  ev_surf(BldgSurf) = ev_building
-                  state_surf(BldgSurf) = state_building
-                  IF (capStore_builing > 0.0D0) THEN
-                     soilstore_surf(BldgSurf) = soilstore_building/capStore_builing*capStore_surf(BldgSurf)
-                  END IF
-                  runoff_surf(BldgSurf) = runoff_building
+               ! soil store capacities for the soil-moisture ledger and the lateral exchange
+               SoilStoreCap_ledger = SoilStoreCap_surf
+               SoilStoreCap_lateral = SoilStoreCap_surf
+               IF (use_building_facets_for_ehc) THEN
+                  ! the building soil store is the facet stores: their capacity, and no
+                  ! lateral exchange with ground soil (a zero capacity excludes a surface)
+                  SoilStoreCap_ledger(BldgSurf) = SoilStoreCap_building
+                  SoilStoreCap_lateral(BldgSurf) = 0.0D0
                END IF
 
                ! aggregate all surface water fluxes/amounts
@@ -4001,17 +4099,16 @@ CONTAINS
 
                ! state_id_out = state_id_out
                ! soilstore_id_out = soilstore_id
-               IF (storageheatmethod == SHM_EHC) THEN
+               IF (use_building_facets_for_ehc) THEN
                   IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE soilstore_building = ', soilstore_building
-                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_builing = ', capStore_builing
-                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE capStore_surf(BldgSurf) = ', capStore_surf(BldgSurf)
+                  IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE SoilStoreCap_building = ', SoilStoreCap_building
                END IF
                IF (Diagnose == 1) PRINT *, 'in SUEWS_cal_QE soilstore_id = ', soilstore_surf
 
                !=== Horizontal movement between soil stores ===
                CALL SUEWS_cal_HorizontalSoilWater( &
                   sfr_surf, & ! input: ! surface fractions
-                  SoilStoreCap_surf, & !Capacity of soil store for each surface [mm]
+                  SoilStoreCap_lateral, & !Capacity of soil store for each surface [mm]
                   SoilDepth_surf, & !Depth of sub-surface soil store for each surface [mm]
                   SatHydraulicConduct_surf, & !Saturated hydraulic conductivity for each soil subsurface [mm s-1]
                   SurfaceArea, & !Surface area of the study area [m2]
@@ -4025,7 +4122,7 @@ CONTAINS
                !========== Calculate soil moisture of a whole grid ============
                CALL SUEWS_cal_SoilState( &
                   SMDMethod, xsmd, NonWaterFraction, SoilMoistCap, & !input
-                  SoilStoreCap_surf, surf_chang_per_tstep, &
+                  SoilStoreCap_ledger, surf_chang_per_tstep, &
                   soilstore_surf, soilstore_surf_in, sfr_surf, &
                   smd, smd_surf, tot_chang_per_tstep, SoilState, & !output
                   modState)
@@ -4979,13 +5076,17 @@ CONTAINS
    END SUBROUTINE validate_outputline_layout
 
    FUNCTION cal_tsfc(qh, dens_air, vcp_air, RA, temp_c) RESULT(tsfc_C)
-      ! calculate surface/skin temperature
+      ! calculate surface/skin temperature by inverting the bulk transfer
+      ! relation QH = dens_air*vcp_air*(tsfc_C - temp_C)/RA
       ! TS, 23 Oct 2019
       IMPLICIT NONE
       REAL(KIND(1D0)), INTENT(in) :: qh ! sensible heat flux [W m-2]
       REAL(KIND(1D0)), INTENT(in) :: dens_air ! air density [kg m-3]
-      REAL(KIND(1D0)), INTENT(in) :: vcp_air !air volumetric heat capacity [J m-3 K-1]
-      REAL(KIND(1D0)), INTENT(in) :: RA !Aerodynamic resistance [s m^-1]
+      ! specific heat capacity of air at constant pressure [J kg-1 K-1]
+      ! (callers pass avcp; despite the name this is not a volumetric heat
+      ! capacity: dens_air*vcp_air is the volumetric one [J m-3 K-1])
+      REAL(KIND(1D0)), INTENT(in) :: vcp_air
+      REAL(KIND(1D0)), INTENT(in) :: RA ! aerodynamic resistance for heat [s m-1]
       REAL(KIND(1D0)), INTENT(in) :: temp_C ! air temperature [C]
 
       REAL(KIND(1D0)) :: tsfc_C ! surface temperature [C]
@@ -5244,21 +5345,23 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     ! and fixed deep-soil temperature.
     !
     ! Inputs:
-    !   K           - thermal conductivity [W/m K]
-    !   C           - volumetric heat capacity [J/m3 K]
+    !   Temp_in(nz) - soil temperature profile from previous timestep [degC]
+    !   Qs          - storage heat flux/conductive heat flux at top [W m-2], positive downward
+    !   K           - thermal conductivity [W m-1 K-1]
+    !   C           - volumetric heat capacity [J m-3 K-1]
     !   z(nz)       - depth coordinates [m], start=0, increasing downward
-    !   Qs          - storage heat flux/conductive heat flux at top [W/m2], positive downward
-    !   T_bottom    - fixed temperature of deep ground[°C]
+    !   nz          - number of depth nodes [-]
+    !   T_bottom    - fixed temperature of deep ground [degC]
     !   dt          - timestep [s]
-    !
-    ! Input:
-    !   Temp_in(nz)    - soil temperature profile from previous timestep [°C]
+    !   errorState  - optional per-grid warning log (INOUT); receives the
+    !                 stability warning below
     !
     ! Result:
-    !   Temp_out(nz) - soil temperature profile for next timestep [°C]
+    !   Temp_out(nz) - soil temperature profile for next timestep [degC]
     !
     ! Notes:
-    !   Stability criterion: alpha*dt/dz_min^2 ≤ 0.5
+    !   Thermal diffusivity alpha = K/C [m2 s-1]
+    !   Stability criterion: alpha*dt/dz_min^2 <= 0.5 [-]
     !--------------------------------------------------------------------
     IMPLICIT NONE
     INTEGER, INTENT(IN) :: nz, dt
@@ -5270,7 +5373,7 @@ FUNCTION cal_tsfc_dyohm(Temp_in, Qs, K, C, z, nz, T_bottom, dt, errorState) RESU
     INTEGER :: i
 
     !----------------------------------------------------------
-    ! Compute thermal diffusivity [m/s]
+    ! Compute thermal diffusivity [m2 s-1]
     !----------------------------------------------------------
     alpha = K / C
 

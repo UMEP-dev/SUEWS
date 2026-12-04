@@ -107,7 +107,9 @@ mount/namespace (`{original_path, per_run_path, method}`) in `mechanics`.
 
 Record virtual-environment installation changes separately in the install step so they
 do not swamp reader outputs. List additional write locations and any unobserved
-scope. Retain full stdout/stderr as files; excerpts in the report point to them.
+scope. Retain full stdout/stderr as files, including emitted warnings
+(`DeprecationWarning`, `UserWarning`, fallback warnings) even on `exit_code: 0`;
+excerpts in the report point to them.
 An unrun step has null exit code, not zero; a timeout records the termination
 and any observed process status. Missing evidence is not a pass. Use null plus
 an explanation for unknown software revision or unavailable distribution hashes.
@@ -129,7 +131,17 @@ in a separate corrective-comparison section. [procedure: Principle 1]
 Each finding has `observation`, `observation_status` (`reported` or `confirmed`),
 `attribution` (`observed` or `inferred`), `cause` (`page`, `software`, `compile`,
 or unresolved), `evidence`, `premise`, `next_check` and `reproduction` (null until
-available). Infrastructure/setup blockers (including a coordinator setup error
+available). Record a missing-input block caused by an earlier step on the same
+page (at compile time or execution time, as distinct from a missing external
+declared input) as a finding rather than parking it solely as unrun scope: use
+`cause: "page"` when the page omitted creating or misnamed the local input, or
+attribute `cause` (`page` vs `software`) from execution and code evidence when an
+earlier page step ran and failed to produce its promised output, while still
+listing downstream unexecuted steps in `unrun` and `untested_scope`.
+Retain post-run `stderr` warning checks and static identifier checks on
+defined-but-uncalled page code (e.g. checking output names against
+`OUTPUT_REGISTRY` without inventing synthetic calls) in the diagnosis record.
+Infrastructure/setup blockers (including a coordinator setup error
 where a wrongly chosen or wrongly assembled declared input mismatches the quoted
 page assumption, citing both the quoted assumption and the mismatching property)
 have their own record. Populate the handoff in SKILL.md from these records,
@@ -142,7 +154,9 @@ status by association. [procedure: Principle 1]
 Draft exactly one fenced `json` block between the literal lines
 `<!-- exercise-docs:pr-report:v1 -->` and `<!-- /exercise-docs:pr-report -->`.
 The block contains one JSON object, no comments, duplicate keys or trailing
-commas. All fields below are required; arrays may be empty. Reject unknown
+commas. All fields below are required; `sources` and each page's `evidence`
+must be non-empty (`blockers` must also be non-empty when `status` is
+`"blocked"`), and other arrays may be empty. Reject unknown
 schema versions rather than guessing. These are type definitions, not sample
 run results. [procedure: Principle 1]
 
@@ -172,11 +186,18 @@ Commit = full 40-character lowercase hexadecimal git commit
 Hash = 64-character lowercase hexadecimal SHA-256
 ```
 
-Paths are repository-relative POSIX paths, unique within each page array.
+Paths are repository-relative POSIX paths (no leading `/`, no `..`, no `\`),
+unique within each page array.
 `commit` is the actual source revision run at, not automatically the latest PR
 head. `head_commit` pins selection; later commits are acceptable only if every
-selected page and source dependency is unchanged. `sources` lists the page and
-transitive includes/prerequisites in path order. `page_hash` equals the skill's
+selected page and source dependency is unchanged. For deleted hand-written pages
+in `removed_pages`, `head_commit` must be a revision at which each listed path no
+longer exists. `sources` is non-empty, unique and sorted by `path`, MUST include
+`page.path` itself and every file in its transitive `.. include::` and
+`.. literalinclude::` closure (for `.rst`, `.txt`, and `.inc` files, resolving a
+target starting with `/` relative to `docs/source` and otherwise relative to the
+including file's directory, normalised as a POSIX path), plus any explicitly
+directed prerequisite sources. `page_hash` equals the skill's
 `page_source_hash`, including those dependencies, and the first cache-key item.
 Compute it from UTF-8 JSON `[[path, sha256], ...]`, sorted by path, with no spaces
 or trailing newline (`ensure_ascii=true`, separators `,` and `:`). Hash the exact
@@ -185,15 +206,25 @@ convention. [procedure: Principle 1]
 
 `cache_key` identifies the primary compile, designated before results are seen;
 it does not select a run after execution. `independent_cache_keys` lists both
-blind first-attempt compile keys, including the primary key. Both compiles
-must be executed in separate fresh environments; the evidence points to their
-comparison, both run records, result differences and all corrective attempts. For no executable
-steps or a block before compilation, use null and an empty array; explain why
-in evidence/blockers. Never fabricate a compile key for an uncompiled page.
-`baseline.revision` is the PR base commit at which the entry was read. Preserve
-its own run commit in the linked entry. Evidence pointers must resolve to retained,
-shareable records with step/assertion or factual-check identifiers; private host
-or scratch paths are not shareable pointers. [procedure: Principle 1]
+blind first-attempt compile keys, including `cache_key`; every key in
+`independent_cache_keys` starts with `page_hash`. `status: "exercised"` requires
+a non-null `cache_key` and at least `2` distinct keys in `independent_cache_keys`.
+Both compiles must be executed in separate fresh environments; the evidence points
+to their comparison, both run records, result differences and all corrective
+attempts. `status: "no-executable-steps"` requires `cache_key: null` and
+`independent_cache_keys: []`; `status: "blocked"` requires non-empty `blockers`
+and uses `null` / `[]` when blocked before compilation, or retains its compile
+provenance when blocked during execution; explain why in `evidence` and
+`blockers`. Never fabricate a compile key for an uncompiled page.
+`baseline` (when non-null) has `path` equal to `dev-ref/docs-baseline/<page>.json`
+and `revision` equal to `report.base_commit` on the base branch; when a baseline
+entry exists at base, `baseline` must be non-null and `page.findings` must account
+for every baseline finding ID as `"known"` or `"resolved"` citing `baseline_id`.
+Preserve the baseline entry's own run commit inside that JSON file. Evidence
+pointers must be non-empty and resolve to retained, shareable records (such as
+sanitised GitHub Issue Artifacts created via `gh issue artifact create` after the
+mandatory privacy scan) with step/assertion or factual-check identifiers; private
+host or scratch paths are not shareable pointers. [procedure: Principle 1]
 
 `new_findings` is the sum of findings classified `new` across all pages, including
 accepted/filed ones; count each page-local ID once. `baseline_id` is required and
@@ -207,15 +238,16 @@ apply the missing-baseline distinction in modes.md.
 Otherwise use `new-findings` if the count is positive, or `no-new-findings` if
 zero. Incomplete takes precedence even at zero. This verdict describes evidence,
 not merge permission: #2187's maintainer sign-off is separate and required.
-`complete` is true only when that page has no blockers and all required checks
-and promised scope were exercised; false always makes the report incomplete.
-[procedure: Principle 1]
+`complete` is true only when `status != "blocked"`, `blockers` is empty, all
+required checks ran and `untested_scope` is empty; false always makes the report
+incomplete. [procedure: Principle 1]
 
 ## Baseline entry (schema version 1)
 
 Store a JSON object with these exact required fields under the planned directory
-specified in modes.md. This committed summary is the exception to the raw-run
-artefact prohibition at the start of this reference. [procedure: Principle 1]
+specified in modes.md (`dev-ref/docs-baseline/<page>.json`). This committed
+summary is the exception to the raw-run artefact prohibition at the start of
+this reference. [procedure: Principle 1]
 
 ```text
 Baseline = {
@@ -229,13 +261,19 @@ Baseline = {
 }
 ```
 
-`summary` is one line. `disposition` has exactly one key: `issue` is the verified
-linked issue URL, or `declined` contains the maintainer's reason (the structured
-form of `declined: <reason>`). IDs are unique within the page and stable across
-updates. `sign_off` identifies the approving maintainer and a durable approval
-record. `evidence` at entry level links the source inventory, independent compile
-comparison and machine record, or the factual-check record for a no-step page.
-Use null `cache_key` for `no-executable-steps` or a block before compilation.
+`page` must match the repository-relative page path mirrored by the entry's
+filename. `summary` is a non-empty single line (no newlines). `disposition` has
+exactly one key: `issue` is the verified linked issue URL, or `declined`
+contains the maintainer's reason (the structured form of `declined: <reason>`).
+IDs are unique within the page and stable across updates. `sign_off` identifies
+the approving maintainer and a durable approval record (both non-empty).
+`evidence` at entry level links the source inventory, independent compile
+comparison and machine record, or the factual-check record for a no-step page
+(for example via durable GitHub Issue Artifact pointers attached to `#2188` via
+`gh issue artifact create` after the mandatory privacy scan, with compliant
+alphanumeric-bounded `[A-Za-z0-9 ._-]` names).
+`status: "exercised"` requires a non-null `cache_key`; use `null` for
+`no-executable-steps` or a block before compilation.
 A `blocked` entry requires a non-empty `blocking_reason` (for example an external
 service, a GUI-only step or unavailable data), explicit non-empty `untested_scope`
 and evidence of the blocker; other statuses use null `blocking_reason`.
@@ -247,7 +285,8 @@ exercised; its PR report remains `incomplete`.
 A PR touching a blocked page reports `incomplete`, which does not by itself block
 merge under #2187; the gate requires a current report and the maintainer sign-off.
 Untested scope must remain explicit, and never turns into evidence of success.
-Do not embed raw logs or scripts in an entry. [procedure: Principle 1]
+Keep entries compact in git: do not embed raw logs or scripts in an entry.
+[procedure: Principle 1]
 
 ## API triage output (schema version 1)
 

@@ -499,9 +499,20 @@ jobs:
             echo "Expected suews-validate in $PWD/.lowest-venv/bin, got: ${SUEWS_VALIDATE_BIN:-<missing>}" >&2
             exit 1
           fi
+          WAVE3_DIRS=(test/tooling test/unit test/native test/e2e test/physics)
+          MISSING_DIRS=()
+          for dir in "${WAVE3_DIRS[@]}"; do
+            if [[ ! -d "$dir" ]]; then
+              MISSING_DIRS+=("$dir")
+            fi
+          done
+          if [[ "${#MISSING_DIRS[@]}" -ne 0 ]]; then
+            echo "::error::Missing Wave 3 test directories for lowest_direct_deps: ${MISSING_DIRS[*]}" >&2
+            exit 1
+          fi
           .lowest-venv/bin/python -m pytest -n 4 --dist worksteal -q --tb=short \
             -m "(smoke or core) and not slow and not qgis" \
-            test/core test/data_model test/io_tests test/cmd
+            "${WAVE3_DIRS[@]}"
           printf '{"result": "success"}\n' > lowest-direct-deps-result.json
 
       - name: Upload lowest-direct dependency result marker
@@ -597,14 +608,20 @@ jobs:
       - name: Run the suite under coverage
         timeout-minutes: 80
         shell: bash
-        run: >-
-          python -m pytest test -m "not qgis"
-          --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix
-          -n 4 --dist worksteal -q --tb=short -p no:cacheprovider
-          --cov
-          --cov-report=json:coverage/coverage.json
-          --cov-report=xml:coverage/coverage.xml
-          --cov-report=term
+        run: |
+          set -euo pipefail
+          mutation_test="test/unit/test_adversarial_mutations.py"
+          if [[ ! -f "$mutation_test" ]]; then
+            echo "::error::Adversarial mutation test not found at ${mutation_test}" >&2
+            exit 1
+          fi
+          python -m pytest test -m "not qgis" \
+            --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+            -n 4 --dist worksteal -q --tb=short -p no:cacheprovider \
+            --cov \
+            --cov-report=json:coverage/coverage.json \
+            --cov-report=xml:coverage/coverage.xml \
+            --cov-report=term
 
       - name: Summarise coverage
         if: always()

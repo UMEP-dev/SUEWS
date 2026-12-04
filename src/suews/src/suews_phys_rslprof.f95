@@ -175,7 +175,6 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: r = 0.1
       REAL(KIND(1D0)), PARAMETER :: a1 = 4., a2 = -0.1, a3 = 1.5, a4 = -1. ! constraints to determine beta
 
-      REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! assumed porosity of evergreen trees, ref: Lai et al. (2022), http://dx.doi.org/10.2139/ssrn.4058842
 
       ! Variables array [z,U,T,q, 12 debug vars]
       ! z: height array
@@ -998,7 +997,6 @@ CONTAINS
       REAL(KIND(1D0)), PARAMETER :: kappa = 0.40 ! von karman constant
       REAL(KIND(1D0)), PARAMETER :: r = 0.1
       REAL(KIND(1D0)), PARAMETER :: a1 = 4., a2 = -0.1, a3 = 1.5, a4 = -1. ! constraints to determine beta
-      REAL(KIND(1D0)), PARAMETER :: porosity_evetr = 0.32 ! assumed porosity of evergreen trees, ref: Lai et al. (2022), http://dx.doi.org/10.2139/ssrn.4058842
 
       ! Reject non-finite inputs before MAX/MIN clamps can erase NaN into finite defaults.
       IF (.NOT. ieee_is_finite(L_MOD)) THEN

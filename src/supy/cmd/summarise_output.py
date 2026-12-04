@@ -292,7 +292,7 @@ def _build_text_message(data: dict[str, Any]) -> str:
         "standalone output file. Multi-group Parquet outputs preserve each "
         "(group, variable) series independently. Pass --variables to restrict "
         "the columns using bare names (e.g. QH,QE,QN) or group-qualified "
-        "names (e.g. SUEWS.QS,ESTM.QS); the default is every numeric column.\n\n"
+        "names (e.g. SUEWS.QS,ESTM.QS).\n\n"
         "Examples:\n\n"
         "\b\n"
         "  suews summarise path/to/run_dir\n"

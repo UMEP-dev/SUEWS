@@ -1,2 +1,0 @@
-"Referencing Table","Requirement","Comment"
-"`SUEWS_SiteSelect.txt`","`MD`","Limit when surface totally covered with water [mm] Used for LUMPS surface wetness control. Default recommended value of 1 mm from :cite:t:`L11` . "

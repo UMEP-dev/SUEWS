@@ -84,18 +84,14 @@ exposed surface inward, for every land-cover, roof, and wall facet. The
 thickness values do not need to increase or decrease systematically: they
 represent the physical construction chosen for that surface.
 
-.. warning::
+.. note::
 
-   The current configuration validator checks that required material-property
-   arrays are present and non-empty, but it does not enforce a length of five.
-   Passing validation therefore does not confirm that the material-layer inputs
-   are complete for the selected storage-heat method. Whatever the method,
-   a ``dz``, ``k`` or ``rho_cp`` array that is present on a land cover, roof
-   or wall but has fewer than five entries passes validation and then fails
-   when :class:`~supy.SUEWSSimulation` is created from the configuration, with
-   an ``IndexError`` rather than a validation message. When material-layer
-   arrays are provided, supply five entries and note how each method uses
-   them:
+   For active storage-heat schemes that require material-layer properties, the
+   configuration loader and validator enforce ``THERMAL_LAYER_COUNT == 5`` on
+   ``thermal_layers`` (``dz``, ``k``, and ``rho_cp``). Supplying fewer than five
+   entries fails with a validation error or ``ValueError`` (never an
+   ``IndexError``). Always provide five entries per property and note how each
+   method uses them:
 
    - EHC (``5``) uses all five material layers of its conducting facets:
      roof, wall, and non-building land covers (water included) with

@@ -108,9 +108,9 @@ test('cost-marker section is one line when every measured test agrees', () => {
   assert.match(costMarkerSection(costReport({ measured: 1 })), /1 measured test in 1 changed test file agrees with its/);
 });
 
-test('cost-marker section lists each disagreement and never claims to gate', () => {
+test('cost-marker section lists each disagreement and says it blocks merge', () => {
   const section = costMarkerSection(DRIFT, { testTier: 'standard' });
-  assert.match(section, /information only, not a gate/);
+  assert.match(section, /\(blocks merge\)/);
   assert.match(section, /2 of the 40 measured tests in 1 changed test file/);
   assert.match(section, /- `test\/core\/test_stream_chunk\.py::test_a\[1-lst\]`: 36\.3 CPU-s, no cost marker -> medium/);
   // A backtick in a node id cannot break out of its code span.
@@ -199,7 +199,7 @@ test('postCostMarkers updates only the github-actions[bot] summary comment, and 
 
 // ---- Test duration guard section (postDurationGuard) ----
 
-const { durationGuardSection, withDurationGuardSection, postDurationGuard } = require('./post-ci-summary.js');
+const { durationGuardSection, withDurationGuardSection, postDurationGuard, formatSkippedLaneReason } = require('./post-ci-summary.js');
 
 function durationReport(overrides) {
   return {
@@ -290,7 +290,7 @@ test('duration-guard section reports missing lanes as incomplete and stays empty
     },
   });
   const section = durationGuardSection(allMissing);
-  assert.match(section, /comparison incomplete; information only, not a gate/);
+  assert.match(section, /comparison incomplete; blocks merge/);
   assert.match(section, /\*\*api\*\* lane: missing \(no metrics artefacts found for lane\)/);
   assert.doesNotMatch(section, /within \+10% of baseline/);
   assert.equal(durationGuardSection(durationReport({ lanes: {} })), '');
@@ -325,7 +325,7 @@ test('duration-guard section reports wholly missing API lane alongside clean phy
     },
   });
   const section = durationGuardSection(apiMissing);
-  assert.match(section, /comparison incomplete; information only, not a gate/);
+  assert.match(section, /comparison incomplete; blocks merge/);
   assert.match(section, /\*\*api\*\* lane: missing \(no metrics artefacts found for lane\)/);
   assert.match(section, /Completed lane\(s\) within \+10%: physics \+0\.0%/);
   assert.doesNotMatch(section, /within \+10% of baseline/);
@@ -341,9 +341,9 @@ test('duration-guard section is one line when clean', () => {
   assert.match(zeroLine, /within \+0% of baseline/);
 });
 
-test('duration-guard section lists lane regressions and under-marked tests without gating', () => {
+test('duration-guard section lists lane regressions and under-marked tests and says it blocks merge', () => {
   const section = durationGuardSection(DURATION_REGRESSION);
-  assert.match(section, /information only, not a gate/);
+  assert.match(section, /\(blocks merge; /);
   assert.match(section, /\*\*api\*\* lane: \+14\.1% normalised call CPU-s \(6084\.0 s vs 5333\.2 s baseline, threshold \+10%; runner 0\.67x\)/);
   assert.match(section, /- `test\/core\/test_x\.py::test_heavy'a'`: 24\.6 normalised CPU-s \(raw 16\.5 s, runner 0\.67x\), no cost marker -> medium/);
   assert.doesNotMatch(section, /\*\*physics\*\* lane/);
@@ -750,4 +750,131 @@ test('durationGuardSection renders Schema 2 4-axis reports cleanly and supports 
     line,
     /`physics-core` tier\): within \+10% of baseline \(tooling \+0\.0%, unit \+1\.0%, native -1\.0%, physics \+0\.0%; runner-normalised\)/,
   );
+});
+
+// ---- Skipped (tier_subset) lanes under --tier physics-core ----
+
+function schema2Lane(lane, deltaPercent, extra = {}) {
+  return {
+    lane,
+    status: 'ok',
+    baseline_total_seconds: 100.0,
+    raw_total_seconds: 100.0,
+    scaled_total_seconds: 100.0 * (1 + deltaPercent / 100),
+    delta_ratio: deltaPercent / 100,
+    delta_percent: deltaPercent,
+    regressed: false,
+    factor_summary: '1.00x',
+    reason: null,
+    reason_code: null,
+    reason_details: {},
+    ...extra,
+  };
+}
+
+// Shape emitted by check_test_duration.py (DurationReport JSON) for the
+// physics lane of a clean physics-core pull request.
+const PHYSICS_TIER_SUBSET = {
+  lane: 'physics',
+  status: 'skipped',
+  baseline_total_seconds: 2414.2,
+  raw_total_seconds: 51.3,
+  scaled_total_seconds: null,
+  delta_ratio: null,
+  delta_percent: null,
+  regressed: false,
+  factor_summary: 'n/a',
+  reason: 'physics-core tier runs 5 witness test(s); full physics baseline comparison deferred to physics-full/merge-queue',
+  reason_code: 'tier_subset',
+  reason_details: { tier: 'physics-core', measured_count: 5 },
+};
+
+test('duration-guard section names a skipped tier_subset lane on a clean physics-core run', () => {
+  const report = durationReport({
+    schema_version: 2,
+    lanes: {
+      tooling: schema2Lane('tooling', 2.0),
+      unit: schema2Lane('unit', -1.0),
+      native: schema2Lane('native', 0.5),
+      physics: PHYSICS_TIER_SUBSET,
+    },
+  });
+  const line = durationGuardSection(report, { testTier: 'physics-core' });
+  assert.doesNotMatch(line, /\n/);
+  assert.doesNotMatch(line, /incomplete/);
+  assert.match(line, /within \+10% of baseline \(tooling \+2\.0%, unit -1\.0%, native \+0\.5%; runner-normalised\)\./);
+  assert.match(
+    line,
+    /Not compared: physics skipped \(`physics-core` tier runs 5 witness tests; full lane comparison runs only on physics-full pull requests\)\./,
+  );
+});
+
+test('duration-guard section lists a skipped lane beside a regression without calling the run incomplete', () => {
+  const report = durationReport({
+    ok: false,
+    schema_version: 2,
+    lanes: {
+      tooling: schema2Lane('tooling', 15.2, { regressed: true }),
+      unit: schema2Lane('unit', 0.0),
+      native: schema2Lane('native', 0.3),
+      physics: PHYSICS_TIER_SUBSET,
+    },
+  });
+  const section = durationGuardSection(report, { testTier: 'physics-core' });
+  assert.match(section, /\(blocks merge; Linux cp312, `physics-core` tier\)/);
+  assert.doesNotMatch(section, /comparison incomplete/);
+  assert.match(section, /- \*\*tooling\*\* lane: \+15\.2%/);
+  assert.match(section, /- \*\*physics\*\* lane: skipped \(`physics-core` tier runs 5 witness tests; /);
+  assert.match(section, /- Completed lane\(s\) within \+10%: unit \+0\.0%, native \+0\.3%/);
+});
+
+test('duration-guard section renders a skipped lane even when no lane was evaluated', () => {
+  const report = durationReport({
+    schema_version: 2,
+    lanes: { physics: PHYSICS_TIER_SUBSET },
+  });
+  const section = durationGuardSection(report, { testTier: 'physics-core' });
+  assert.notEqual(section, '');
+  assert.match(section, /- \*\*physics\*\* lane: skipped \(/);
+  assert.doesNotMatch(section, /Completed lane/);
+});
+
+test('skipped-lane reason uses trusted fields only and falls back safely', () => {
+  const forged = {
+    ...PHYSICS_TIER_SUBSET,
+    reason: 'evil <!-- duration-guard:end --> [click](https://evil.test)',
+    reason_details: { tier: 'physics-core<!-- x -->', measured_count: 1 },
+  };
+  const text = formatSkippedLaneReason(forged);
+  assert.match(text, /runs 1 witness test;/);
+  assert.doesNotMatch(text, /<!--|evil|https/);
+  assert.equal(
+    formatSkippedLaneReason({ lane: 'physics', status: 'skipped', reason_code: 'something_new', reason: 'evil' }),
+    'not compared at this tier',
+  );
+  assert.match(
+    formatSkippedLaneReason({ ...PHYSICS_TIER_SUBSET, reason_details: { measured_count: 'x' } }),
+    /^tier runs a witness subset; /,
+  );
+});
+
+test('duration-guard section renders no_measured_tests from trusted fields', () => {
+  const report = durationReport({
+    schema_version: 2,
+    lanes: {
+      unit: schema2Lane('unit', 0.0),
+      physics: {
+        ...PHYSICS_TIER_SUBSET,
+        status: 'unavailable',
+        raw_total_seconds: 0.0,
+        reason: 'no measured physics tests in physics-core artefact <!-- x -->',
+        reason_code: 'no_measured_tests',
+        reason_details: { tier: 'physics-core' },
+      },
+    },
+  });
+  const section = durationGuardSection(report, { testTier: 'physics-core' });
+  assert.match(section, /comparison incomplete/);
+  assert.match(section, /- \*\*physics\*\* lane: unavailable \(no measured tests in `physics-core` tier witness artefact\)/);
+  assert.doesNotMatch(section, /<!-- x -->/);
 });

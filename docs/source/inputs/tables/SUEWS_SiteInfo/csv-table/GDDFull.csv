@@ -1,5 +1,0 @@
-"Referencing Table","Requirement","Comment"
-"`SUEWS_Veg.txt`","`MU`","This should be checked carefully for your study area using modelled LAI from the DailyState output file compared to known behaviour in the study area.
-See section 2.2 :cite:t:`J11` ; Appendix A :cite:t:`J14` for more details.
-Example values: 300 for `EveTr` :cite:t:`J11`
-"

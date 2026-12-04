@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/timestamp-convention.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "4c42ea9c91ed1b70e8ccbd0a99333613713a9cbc7f0652156976d5060f19d4d4",
+  "cache_key": [
+    "4c42ea9c91ed1b70e8ccbd0a99333613713a9cbc7f0652156976d5060f19d4d4",
+    "v14.0",
+    "antigravity"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [
+    "Start-of-interval forcing shift snippet (`df_raw.index = df_raw.index + pd.Timedelta('1h')`, lines 152-155; illustrative in-memory DataFrame).",
+    "Calendar resampling (`W`, `MS`, `ME`, `YE`) alignment on DailyState (lines 124-125) and offset-grid native timestep DailyState emission (lines 135-137).",
+    "`suews validate` forcing coverage gap error output (line 109)."
+  ],
+  "evidence": [
+    "UMEP-dev/SUEWS#2188 Issue Artifact 7 ('Stage 2 Batch 3 Exercise Report 2026-12-03')",
+    "Dual blind compiles: antigravity (J1 pandas snippet passed; J2 crashed on reused stateful sim without reset()) and gpt-6-astra medium (6/6 non-blocked steps passed including J1, J2, J9, 4 blocked, 5/7 executable assertions passed with 2 harness TypeErrors).",
+    "Targeted fresh-SUEWSSimulation verification on supy==2026.12.3.dev20 confirmed date bounds (2012-01-02..2012-01-03 -> 01-02 00:05..01-04 00:00), timestamp bounds (01-02 00:00..01-03 00:00), hourly DailyState alignment on D+1 00:00, out-of-range ValueError, and clip_to_forcing=True overlap."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

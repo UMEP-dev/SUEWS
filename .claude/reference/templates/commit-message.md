@@ -10,7 +10,7 @@ type: brief description (max 50 chars)
 Fixes #issue-number
 ```
 
-Use `Fixes #N` or `Closes #N` when merging the PR resolves the issue, or `Refs #N` when the commit is partial/related and must not auto-close the issue.
+Follow `.claude/rules/pr-description.md` ("Issue links (Fixes vs Refs)") for mandatory `Fixes #N`, the five permitted `Refs #N` cases, and the commit-message closing-keyword / negation guard.
 
 ## Types
 
@@ -52,5 +52,5 @@ docs: update installation guide for Windows users
 - Include troubleshooting section for common errors
 - Update screenshots to latest version
 
-Refs #420
+Fixes #420
 ```

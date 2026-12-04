@@ -1,11 +1,6 @@
 {
   "build": {
     "compilers": {
-      "c": {
-        "full_version": "cc (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)",
-        "id": "gcc",
-        "version": "10.2.1"
-      },
       "fortran": {
         "full_version": "GNU Fortran (GCC) 10.2.1 20210130 (Red Hat 10.2.1-11)",
         "id": "gcc",
@@ -13,8 +8,8 @@
       }
     },
     "fortran_build_profile": "release",
-    "git_commit": "dcacde6",
-    "supy_version": "2026.11.27.dev28"
+    "git_commit": "db1ee4f",
+    "supy_version": "2026.12.3.dev11"
   },
   "cases": {
     "ehc_facets": {
@@ -36,10 +31,10 @@
         "EHC|T_Deep_EHC",
         "debug|iter"
       ],
-      "config_sha256": "159896183e1197a33aa9e4b5365633db52fda509fbd7a19d53ba13cd38d73772",
-      "negative_qf_air_steps": 94,
+      "config_sha256": "70d6dcb6e5747dc2fa83922fe5c8b6042df9e4cf009e4af9371668e7622cb11d",
+      "negative_qf_air_steps": 133,
       "rows": 2591,
-      "sha256": "9c6d5ea705da9ee5f0329d30aedfe54a98139d7d586175a7beca44d55a270db0"
+      "sha256": "265b646f2c7948fed3b19c51c6f8eac0ab85f4a8b019044bdf0851a0a1aa2c20"
     },
     "ehc_slab": {
       "annual_rows": 105408,
@@ -60,15 +55,15 @@
         "EHC|T_Deep_EHC",
         "debug|iter"
       ],
-      "config_sha256": "4a2f8e11d59b2166adcf026543bd7e9e664bb517d12461430b6fbc6558602d1c",
+      "config_sha256": "7b83ee570cb09d07891aa2034a9cffda4f6d0630d2b631be50a5c549dc33c09b",
       "negative_qf_air_steps": 0,
       "rows": 2591,
-      "sha256": "b6235bde44862a657ba5e30f057980149f131197bceb2b43a81fc5824baced3c"
+      "sha256": "f8ce4492a9438fe0f0fe1b7688577f9867be7e68219aab04b8b1215a77a06f16"
     }
   },
   "float_format": "%.7g",
   "format_version": 1,
-  "generated_utc": "2026-11-27T16:02:04.005712+00:00",
+  "generated_utc": "2026-12-03T10:32:39.244414+00:00",
   "platform": {
     "libc": "glibc 2.17",
     "machine": "x86_64",

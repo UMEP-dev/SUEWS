@@ -17,6 +17,14 @@ If yes/no cannot be established, list the page in `unprocessed` with a reason;
 never count uncertainty as no. Rank 1 is first, with a reason for each rank.
 [procedure: Principle 1]
 
+A maintainer-accepted structural/manual inventory audit covering every
+`:doc-source: hand-written` page at the pinned inventory commit (recording
+per-page executable-steps classification and execution ranking) and attached to
+`#2188` as a GitHub Issue Artifact satisfies `#2188` triage in place of the
+bare-API `Triage` JSON schema above when recorded alongside its `$0` bare-API
+spend (without fabricating API model, prompt or token counts).
+[decision: software maintainer, 2026-12-03]
+
 ## PR selection and comparison
 
 Pin the PR base and head commits and their merge base; inspect the three-dot PR
@@ -73,18 +81,31 @@ coverage acceptance never reports a blocked page as passing. [procedure: Princip
 Triage the full labelled inventory. Exercise pages with executable steps in
 rank order. For pages without executable steps, check factual statements against
 pinned code; route CLI help/docstring restatements through the code-text handoff.
-Retain citations, observations and unsupported/untested claims. Until the checker
-is on master, record that part as `not run`, not as successful fact checking.
+Retain citations, observations and unsupported/untested claims.
 [decision: software maintainer, 2026-11-21] (#2188)
+Run `python scripts/lint/check_code_text.py --revision <REV> --output <report.json>`
+in a fresh environment containing the matching installed `supy` and `numpydoc`
+(per `scripts/lint/code_text_checks.md`), preserving `unsupported` and
+`needs-reading` statuses alongside `mismatch` and `format` findings without
+treating non-zero-finding exit 0 as passing; record the code-text check as
+`not run` only when exercising an earlier revision where
+`scripts/lint/check_code_text.py` is absent. [procedure: Principle 1]
 
 Prepare one JSON entry per page using record-format.md. The planned directory
 `dev-ref/docs-baseline/` does not exist as part of this procedure change; create
 entries only in a separately authorised baseline/page-change PR. Mirror the
 page's repository-relative path below that directory and append `.json` to its
-full filename; this is a naming rule, not an existing repository path. Store
-summaries and durable, shareable evidence pointers only. Raw run records,
-snapshots, logs and compiled scripts stay with the preserved run evidence.
-[procedure: Principle 1]
+full filename; this is a naming rule, not an existing repository path. Keep
+`dev-ref/docs-baseline/<path>.json` compact in git with summaries and durable,
+shareable evidence pointers only, and zero raw logs or compiled scripts
+committed. Full sanitised run records, dual-compile comparisons, diagnostician
+reports and accepted inventory audits may be stored externally as GitHub Issue
+Artifacts attached to `#2188` via `gh issue artifact create` (names must start
+and end with an alphanumeric character and use only letters, numbers, spaces,
+periods, hyphens and underscores; run a mandatory privacy scan before upload
+confirming zero private hostnames, absolute local paths, internal tracker IDs
+or private channel names), and linked from each baseline entry's `evidence`
+array. [procedure: Principle 1, 2]
 
 The PR changing the page owns its baseline update, after maintainer sign-off.
 Initial entries for the existing inventory belong to the #2188 baseline PR;
@@ -97,3 +118,8 @@ issue or record `declined: <reason>` from the maintainer; do not invent a decisi
 or file an issue through this skill. Remove resolved findings only with the PR
 report's resolution evidence; keep their history in git and that report.
 [decision: software maintainer, 2026-11-21] (#2188)
+Any finding drafted as a proposed GitHub issue for maintainer approval MUST
+follow `.claude/rules/issue-description.md` (`.github/ISSUE_TEMPLATE/docs-issue-report.md`
+for documentation bugs or `.github/ISSUE_TEMPLATE/bug_report.md` for software
+bugs; never PR-style headings such as `## Why`, `## What changed`, or
+`Refs #N`). [procedure: Principle 1, 2]

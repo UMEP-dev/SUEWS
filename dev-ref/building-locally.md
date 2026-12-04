@@ -78,7 +78,7 @@ make bridge
   ```bash
   python scripts/suews/gen_fortran_deps.py
   ```
-  This updates `src/suews/Makefile.deps` (verified in CI by `test/core/test_fortran_deps.py`).
+  This updates `src/suews/Makefile.deps` (verified in CI by `test/tooling/test_fortran_deps.py`).
 - Convert legacy table-based inputs to YAML with `suews convert` (the older `suews-convert` command is deprecated).
 - Never push directly to `master`: open a pull request and merge via the GitHub merge queue (`gh pr merge --auto` or `/queue-pr`).
 
@@ -90,7 +90,7 @@ SUEWS/
 |   |-- suews/          # Fortran physics engine (src/suews/src/*.f95)
 |   |-- suews_bridge/   # C-ABI facades (c_api/) + Rust PyO3 extension (suews_bridge)
 |   `-- supy/           # Python interface (SUEWSSimulation, Pydantic data_model, CLI)
-|-- test/               # Pytest suite (core, data_model, physics, io_tests, cmd, mcp, docs, knowledge, umep)
+|-- test/               # Pytest suite (tooling, unit, native/umep, physics, e2e, fixtures)
 |-- docs/               # User documentation (Sphinx)
 |-- dev-ref/            # Developer documentation, rationale, and audit ledgers
 `-- .claude/            # Active coding rules, skills, and review subagents

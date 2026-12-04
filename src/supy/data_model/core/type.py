@@ -654,6 +654,13 @@ def init_df_state(grid_id: int) -> pd.DataFrame:
     return df_state
 
 
+def unwrap_df_state_cell(value: Any) -> Any:
+    """Unwrap a single-element ``pandas.Series`` returned from a non-unique MultiIndex."""
+    if isinstance(value, pd.Series) and len(value) == 1:
+        return value.iloc[0]
+    return value
+
+
 # Scheme-gating validation contexts propagated from SUEWSConfig during nested
 # construction and df_state reconstruction:
 # - None: standalone model construction (no parent model.physics; stay strict).
@@ -938,6 +945,18 @@ def storage_heat_code_context(sh_code: int | None) -> Generator[None, None, None
 def is_lambda_c_active(sh_code: int | None) -> bool:
     """Return True when ``lambda_c`` is consumed (``storage_heat in {6, 8}`` or unresolved)."""
     return sh_code is None or sh_code in (6, 8)
+
+
+def is_anthropogenic_emissions_active(em_code: int | None) -> bool:
+    """Return True when the SUEWS anthropogenic heat/CO2 calculation reads its inputs.
+
+    ``SUEWS_cal_AnthropogenicEmission`` evaluates the modelled heat and CO2
+    branches for every ``emissions`` code except observed QF (``0``) and
+    STEBBS anthropogenic heat (``7``), which takes QF from the STEBBS building
+    energy model and returns before reading any ``anthropogenic_emissions``
+    input. An unresolved code (``None``) is treated as active.
+    """
+    return em_code is None or em_code not in {0, 7}
 
 
 def is_biogenic_co2_active(em_code: int | None) -> bool:
@@ -1852,8 +1871,9 @@ class _SchemeActiveGuard:
                     resolve_net_radiation_code(physics),
                 )
             if self._scheme == "emissions":
-                em_code = resolve_emissions_code(physics)
-                return em_code is None or em_code != 0
+                return is_anthropogenic_emissions_active(
+                    resolve_emissions_code(physics)
+                )
             if self._scheme == "roughness_in":
                 return is_roughness_in_active(
                     resolve_roughness_mom_code(physics),

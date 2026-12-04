@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/inputs/transition_guide.rst",
+  "commit": "d39e44089c2dbdc7bcac80e30a2ea4da268d1328",
+  "page_hash": "5d9ccd78f41ab8823e3e267c50037e86f8393fee334daa06eec1331b315f5b59",
+  "cache_key": [
+    "5d9ccd78f41ab8823e3e267c50037e86f8393fee334daa06eec1331b315f5b59",
+    "v14.0",
+    "antigravity-gemini"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "TG-1",
+      "summary": "suews convert -i .../RunControl.nml -o <newdir>/config.yml fails with FileNotFoundError ([Errno 2]) when the output parent directory does not pre-exist (convert_to_yaml lacks mkdir).",
+      "evidence": [
+        "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 2 (docs/source/inputs/transition_guide.rst, j1_s1/j1_s2/j1_s4, src/supy/util/converter/yaml.py:326, attempt 2 discriminating check)"
+      ],
+      "disposition": {
+        "issue": "https://github.com/UMEP-dev/SUEWS/issues/2552"
+      }
+    }
+  ],
+  "untested_scope": [
+    "Example 2 with -f 2024a (lines 82-85; not exercised against repository test/fixtures/legacy_format/2024a/RunControl.nml during the packaged-wheel run)",
+    "Standalone signed YAML fixtures for every individual intermediate schema version (2026.6.dev1..dev24, 2026.4, 2026.1, 2025.12; exercised cumulatively via 2026.5, 2026.6.dev5, and --from 2026.4.3/2026.1.28/2025.11.20)",
+    "Full-period suews validate after --from 2026.4.3 conversion (manifest forcing covers 2012 only while 2026.4.3.yml spans 2011-2013; --dry-run passed)",
+    "Legacy bulk Wuh conversion equations (lines 171-210), 11.2 mm rain waterdist example (lines 654-680), orthogonal physics decompositions (lines 1419-1476), and waterdist live-mutation invariants (lines 1544-1579)"
+  ],
+  "evidence": [
+    "Issue Artifact #6 (Stage 2 Batch 1 Exercise Report 2026-12-03) on https://github.com/UMEP-dev/SUEWS/issues/2188 — Section 2 (docs/source/inputs/transition_guide.rst)",
+    "Dual independent blind compiles (antigravity-gemini + gpt-6-astra) executing convert_table, suews convert, suews schema migrate, observed-soil conversion, and nested physics checks in fresh Python 3.12 uv venvs on pinned supy 2026.12.3.dev20 wheel"
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "Maintainer @sunt05 approved Stage 2 baseline entries after reviewing consolidated Issue Artifacts #4-#7 summary and recording finding dispositions (#2552-#2565): https://github.com/UMEP-dev/SUEWS/pull/2551#issuecomment-7395697837"
+  }
+}

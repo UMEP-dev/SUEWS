@@ -225,6 +225,82 @@ def check_spartacus_storage_heat(
     return violations
 
 
+STEBBS_QF_EMISSIONS_METHOD = 7
+"""``model.physics.emissions`` code that takes QF from STEBBS QEC (gh#2373)."""
+
+
+def check_stebbs_qf_coupling(
+    emissions_code: int | None,
+    storage_heat_code: int | None,
+    stebbs_method: int | None,
+    net_radiation_code: int | None,
+) -> list[InvariantViolation]:
+    """Validate the options that STEBBS anthropogenic heat (``emissions == 7``) needs.
+
+    The kernel takes ``QF = sfr_bldg * QEC_bldg_tstepFA`` immediately after the
+    STEBBS call in ``SUEWS_cal_Qs``, so method 7 is only meaningful when STEBBS
+    supplies storage heat (``storage_heat == 7``), STEBBS is enabled
+    (composed ``stebbs_method`` 1 or 2) and SPARTACUS provides facet radiation
+    (``net_radiation`` 1001-1003). The Rust bridge and the kernel (fatal code
+    120) refuse the same combinations; this kernel lets ``SUEWSConfig`` and
+    Phase B report them before a run.
+
+    Parameters
+    ----------
+    emissions_code : int or None
+        Resolved integer code for ``model.physics.emissions``.
+    storage_heat_code : int or None
+        Resolved integer code for ``model.physics.storage_heat``.
+    stebbs_method : int or None
+        Composed STEBBS method code (0/1/2).
+    net_radiation_code : int or None
+        Resolved integer code for ``model.physics.net_radiation``.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per unmet requirement; empty when ``emissions != 7``.
+    """
+    if emissions_code != STEBBS_QF_EMISSIONS_METHOD:
+        return []
+
+    prefix = "emissions=7 (STEBBS anthropogenic heat) requires "
+    requirements = (
+        (
+            storage_heat_code == 7,
+            "STEBBS_QF.STORAGE_HEAT",
+            "emissions-storageheatmethod",
+            "storage_heat=7 so STEBBS supplies building storage heat",
+            "Set model.physics.storage_heat=stebbs.",
+        ),
+        (
+            stebbs_method in {1, 2},
+            "STEBBS_QF.STEBBS_DISABLED",
+            "emissions-stebbsmethod",
+            "STEBBS to be enabled (model.physics.stebbs.enabled=true)",
+            "Set model.physics.stebbs.enabled=true.",
+        ),
+        (
+            net_radiation_code in SPARTACUS_METHODS,
+            "STEBBS_QF.NET_RADIATION",
+            "emissions-netradiationmethod",
+            "SPARTACUS-Surface net radiation (1001, 1002 or 1003)",
+            "Set model.physics.net_radiation to a SPARTACUS scheme.",
+        ),
+    )
+    return [
+        InvariantViolation(
+            code=code,
+            category="MODEL_OPTIONS",
+            parameter=parameter,
+            message=prefix + need,
+            suggested_value=suggestion,
+        )
+        for ok, code, parameter, need, suggestion in requirements
+        if not ok
+    ]
+
+
 def _coerce_finite_float(raw: Any) -> float | None:
     if _is_bool_like(raw):
         return None
@@ -984,3 +1060,119 @@ def check_land_cover_fraction_sum(
             ),
         ),
     )
+
+
+# Roughness elements whose plan fraction, height and frontal area index the
+# kernel combines into zH and FAI (``SUEWS_cal_RoughnessParameters`` in
+# ``suews_phys_resist.f95``): (surface key, height field, FAI field, label).
+ROUGHNESS_ELEMENT_FIELDS: tuple[tuple[str, str, str, str], ...] = (
+    ("bldgs", "bldgh", "faibldg", "buildings"),
+    ("evetr", "height_evergreen_tree", "fai_evergreen_tree", "evergreen trees"),
+    ("dectr", "height_deciduous_tree", "fai_deciduous_tree", "deciduous trees"),
+)
+
+
+def check_roughness_element_morphology(
+    surface: str,
+    *,
+    sfr: float | None,
+    height: float | None,
+    fai: float | None,
+    fai_is_read: bool,
+    height_field: str,
+    fai_field: str,
+    label: str,
+    site_name: str,
+) -> list[InvariantViolation]:
+    """Reject plan fraction, height and frontal area that contradict each other (#753).
+
+    A building or tree surface with ``sfr > 0`` covers part of the
+    plan area, so it must stand above the ground and present some frontal
+    area to the wind. A height of zero (or below) contradicts the plan
+    fraction for every momentum roughness method, because the kernel weights
+    the element heights by ``sfr`` to form the canopy height zH. A frontal
+    area index of zero (or below) contradicts it only when the kernel reads
+    the supplied FAI (``frontal_area_index: observed``); under the
+    ``modelled`` scheme the kernel derives FAI itself.
+
+    A surface with ``sfr = 0`` is not checked: the kernel ignores its height
+    and FAI, and the ``land_cover`` rule already warns that parameters under
+    a zero-fraction surface are unused.
+
+    Missing (``None``) values are not reported here: the ``land_cover`` rule
+    already reports a missing parameter on an active surface, and a null FAI
+    is the way to give none for an absent one.
+
+    Parameters
+    ----------
+    surface : str
+        Land-cover key (``bldgs``, ``evetr`` or ``dectr``).
+    sfr, height, fai : float or None
+        Unwrapped finite values, or ``None`` when absent or not numeric.
+    fai_is_read : bool
+        Whether the kernel reads the supplied FAI (``frontal_area_index``
+        resolves to 0, ``observed``).
+    height_field, fai_field : str
+        YAML field names of the height and FAI on this surface.
+    label : str
+        Plain-language name of the surface for messages.
+    site_name : str
+        Site label for messages.
+
+    Notes
+    -----
+    Presence follows the kernel, which keeps an element's FAI whenever its
+    ``sfr > 0`` (the ``MERGE`` in ``SUEWS_cal_RoughnessParameters``), so no
+    tolerance is applied: a very small positive fraction still counts.
+
+    Returns
+    -------
+    list of InvariantViolation
+        One violation per contradiction found (empty when consistent).
+    """
+    if sfr is None:
+        return []
+    if sfr <= 0.0:
+        return []
+
+    violations: list[InvariantViolation] = []
+    if height is not None and height <= 0.0:
+        violations.append(
+            InvariantViolation(
+                code="LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE",
+                category="LAND_COVER",
+                parameter=f"{surface}.{height_field}",
+                message=(
+                    f"Site '{site_name}': {label} cover part of the site "
+                    f"({surface}.sfr = {sfr:g}) but {surface}.{height_field} = "
+                    f"{height:g} m. A surface with a plan fraction above zero "
+                    "must have a height above zero; SUEWS weights this height "
+                    "by sfr to form the roughness-element height zH."
+                ),
+                suggested_value=(
+                    f"Set {surface}.{height_field} to the mean {label} height "
+                    f"in metres, or set {surface}.sfr to 0 if there are no {label}."
+                ),
+            )
+        )
+    if fai_is_read and fai is not None and fai <= 0.0:
+        violations.append(
+            InvariantViolation(
+                code="LAND_COVER.MORPHOLOGY.FAI_NOT_POSITIVE",
+                category="LAND_COVER",
+                parameter=f"{surface}.{fai_field}",
+                message=(
+                    f"Site '{site_name}': {label} cover part of the site "
+                    f"({surface}.sfr = {sfr:g}) but {surface}.{fai_field} = "
+                    f"{fai:g}. With frontal_area_index: observed, SUEWS uses "
+                    "this value directly, and elements with a plan fraction "
+                    "above zero must present frontal area above zero."
+                ),
+                suggested_value=(
+                    f"Set {surface}.{fai_field} to the frontal area index of the "
+                    f"{label}, set {surface}.sfr to 0 if there are no {label}, "
+                    "or use frontal_area_index: modelled to let SUEWS estimate it."
+                ),
+            )
+        )
+    return violations

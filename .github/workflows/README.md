@@ -130,31 +130,38 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for
   scheduled builds, tagged releases, and explicit manual validation.
 - On `physics-core`, `standard`, and `physics-full` pull requests, the
-  report-only `Test duration guard (Linux cp312)` job
+  blocking (Gate G6, wired into `pr-gate`) `Test duration guard (Linux cp312)` job
   (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
-  `native`, and `physics` metrics against `scripts/lint/test_duration_baseline.json`
-  (reporting `unavailable` while the committed baseline remains Schema 1 until
-  `W1-5b` refreshes it). It never gates merges. Regenerate the baseline after
-  deliberate suite growth or hotspot speed-ups with
-  `python scripts/lint/check_test_duration.py --write-baseline <run_dirs...>`.
+  `native`, and `physics` metrics against the Schema 2 baseline in
+  `scripts/lint/test_duration_baseline.json`, passing the PR's tier as
+  `--tier "$TEST_TIER"`. The baseline is stratified: top-level `lanes` hold the
+  PR/merge-queue cohort used for `physics-core`, `standard`, and
+  `physics-full`, while `tiers["all"]` holds the scheduled-nightly cohort
+  selected only by `--tier all` (no CI job runs that yet; use it offline on
+  nightly artefacts). Under `physics-core` the physics lane runs only its smoke
+  witness, so it is checked for completeness and reported as `skipped`
+  (`tier_subset`) rather than compared; the CI summary comment names it as not
+  compared. The job runs with `continue-on-error` and never gates merges.
+  Regenerate the baseline after deliberate suite growth or hotspot speed-ups
+  from recent green `merge_group` runs and scheduled nightlies with
+  `python scripts/lint/check_test_duration.py --write-baseline --baseline-schema 2 <merge_group_run_dirs...> --all-tier-runs <nightly_run_dirs...>`
+  (the download loop is in the script's module docstring).
 - UMEP/QGIS tests are `qgis`-marked integration tests: they run only when `all`
   reaches the Windows + Python 3.12 compatibility cell or when selected
   explicitly.
 
-### 3. GitHub Pages Deploy (`pages-deploy.yml`)
-Deploys static site content to GitHub Pages at suews.io:
-- Deploys `site/` directory content on push to master
-- Creates ephemeral PR previews at `/preview/pr-{number}/`
-- Manual dispatch for force redeploys
-- Simple, reliable design with no wget dependencies
+### 3. GitHub Pages Deploy (`pages-deploy.yml`) and Release Docs Archive (`release-docs-archive.yml`)
+Deploys the static site, multi-version Sphinx documentation, release history, and data contracts to GitHub Pages at `suews.io`:
+- `pages-deploy.yml` builds `latest` Sphinx docs on push to `master` (or after `release-docs-archive.yml` completes), downloads frozen `suews-docs-<tag>.tar.gz` assets from GitHub Releases, assembles `/docs/` (`stable/`, `latest/`, versioned tags, `switcher.json`, and retired-URL redirects), generates `/releases/`, and publishes `/contracts/`
+- `release-docs-archive.yml` builds a clean, banner-free `suews-docs-<tag>.tar.gz` archive on published GitHub Releases (or manual `workflow_dispatch`) and attaches it to the release
+- Manual dispatch on `pages-deploy.yml` supports force redeploys
 
 **Content served:**
-- Landing page (`site/index.html`)
-- Brand assets (`site/brand/`)
-- CNAME configuration for suews.io
-
-**PR Previews:**
-Previews are ephemeral - they exist only until the next deployment. Each deployment includes full production content from the repository (single source of truth).
+- Landing page (`site/index.html`) and brand assets (`site/brand/`)
+- Multi-version documentation (`/docs/`, reached from `docs.suews.io` via Cloudflare `301`)
+- Plain-language release history (`/releases/`)
+- Versioned forcing and output data contracts (`/contracts/`)
+- CNAME configuration for `suews.io`
 
 ### 4. Debug cibuildwheel (`cibuildwheel-debug.yml`)
 Interactive debugging environment for cibuildwheel build issues with SSH access, Claude Code CLI integration, and comprehensive error capture.
@@ -183,7 +190,6 @@ These have been replaced by the unified `auto-format.yml` workflow that runs onl
 ## Configuration
 
 ### Required Secrets
-- `RTD_PUSH_TOKEN`: PAT used only for syncing the protected `rtd` branch
 - `SUEWS_AGENT_PUSH_TOKEN`: fine-grained PAT used only by
   `sync-agent-plugin.yml` to publish the generated `UMEP-dev/suews-agent`
   repository. Scope it to `UMEP-dev/suews-agent` with Contents read/write.

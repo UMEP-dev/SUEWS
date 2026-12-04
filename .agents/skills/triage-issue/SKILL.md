@@ -217,8 +217,12 @@ rubric readiness status to a verdict:
 - `needs-repro`, `needs-scope`, `needs-acceptance` -> `needs-discussion`
   (state the precise missing item; do not ping the reporter).
 - `needs-split` -> `needs-discussion` (propose the decomposition into focused
-  child issues per `.claude/rules/work-sizing.md`; never auto-create issues or
-  parent/child links).
+  child issues using the canonical decomposition table and fixed minimal child
+  body template in `.claude/rules/work-sizing.md`, "Canonical decomposition table
+  and minimal child template"; autonomous `triage-issue` never auto-creates
+  issues or parent/child links -- executing a maintainer-approved decomposition
+  table is a separate post-approval step per `.claude/rules/work-sizing.md`,
+  after which each created leaf enters the pipeline on its own).
 - `misframed` -> `triaged` via a confidence-gated body rewrite (plus a matching
   retitle when the current title is misleading) when every gate above holds;
   otherwise `needs-discussion`.
@@ -245,7 +249,10 @@ rubric readiness status to a verdict:
   zero hits inside verbatim preserved content; if any confidence gate or
   verbatim privacy check fails, record `needs-discussion`. Human-gated actions
   (closes, supersedes, duplicates, assignments, child-issue creation, reporter
-  pings) always resolve to `needs-discussion`. Stop when the set is exhausted
+  pings) always resolve to `needs-discussion` inside autonomous triage (a
+  maintainer-approved decomposition table is executed as a separate
+  post-approval step per `.claude/rules/work-sizing.md`). Stop when the set is
+  exhausted
   and emit the `Scope:` line and partitioned `Summary:` aggregate defined in
   `methodology.md`.
 - Idempotency across runs uses the `0-auto:audited` label as the queryable marker

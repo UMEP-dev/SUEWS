@@ -113,7 +113,7 @@ integer(c_int), parameter :: SUEWS_CAPI_ANTHROEMIS_STATE_LEN = 22_c_int
 integer(c_int), parameter :: SUEWS_CAPI_SOLAR_STATE_LEN = 3_c_int
 integer(c_int), parameter :: SUEWS_CAPI_ATM_STATE_LEN = 39_c_int
 integer(c_int), parameter :: SUEWS_CAPI_PHENOLOGY_STATE_LEN = 76_c_int
-integer(c_int), parameter :: SUEWS_CAPI_HYDRO_STATE_BASE_LEN = 10_c_int * int(nsurf, c_int) + 34_c_int
+integer(c_int), parameter :: SUEWS_CAPI_HYDRO_STATE_BASE_LEN = 13_c_int * int(nsurf, c_int) + 25_c_int
 integer(c_int), parameter :: SUEWS_CAPI_HEAT_STATE_BASE_LEN = 7_c_int * int(nsurf, c_int) + 79_c_int
 integer(c_int), parameter :: SUEWS_CAPI_ROUGHNESS_STATE_LEN = 11_c_int
 integer(c_int), parameter :: SUEWS_CAPI_NHOOD_STATE_LEN = 5_c_int
@@ -1938,8 +1938,14 @@ subroutine pack_hydro_state(s, nlayer_c, flat, n_flat, err)
    do i = 1_c_int, int(nsurf, c_int)
       flat(idx) = s%state_surf(i); idx = idx + 1_c_int
    end do
-   do i = 1_c_int, 9_c_int
-      flat(idx) = s%wuday_id(i); idx = idx + 1_c_int
+   do i = 1_c_int, int(nsurf, c_int)
+      flat(idx) = s%wu_day_total(i); idx = idx + 1_c_int
+   end do
+   do i = 1_c_int, int(nsurf, c_int)
+      flat(idx) = s%wu_day_auto(i); idx = idx + 1_c_int
+   end do
+   do i = 1_c_int, int(nsurf, c_int)
+      flat(idx) = s%wu_day_manual(i); idx = idx + 1_c_int
    end do
 
    do i = 1_c_int, nlayer_c

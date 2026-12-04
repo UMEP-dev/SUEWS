@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/other.rst",
+  "commit": "1111111111111111111111111111111111111111",
+  "page_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+  "cache_key": null,
+  "status": "blocked",
+  "blocking_reason": "The page's only step needs an external data service.",
+  "findings": [],
+  "untested_scope": ["download step and every promise after it"],
+  "evidence": ["blocker record other/1"],
+  "sign_off": {"maintainer": "@software-lead", "evidence": "review record other-1"}
+}

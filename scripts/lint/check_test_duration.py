@@ -1480,6 +1480,15 @@ def _build_lane_baseline(
     scaled_totals: list[float] = []
     measured_counts: list[int] = []
     for run_artefacts in run_artefacts_list:
+        run_node_map = cost_markers.build_cross_layout_node_map(
+            (
+                test.node_id
+                for artefact in run_artefacts
+                for test in artefact.tests
+                if test.measured
+            ),
+            provisional.reference_tests.keys(),
+        )
         scaled_run: list[ScaledTest] = []
         for artefact in run_artefacts:
             scale, scaled, _unmeasured = _scale_artefact(
@@ -1487,6 +1496,7 @@ def _build_lane_baseline(
                 provisional,
                 set(),
                 min_reference_matches=min_reference_matches,
+                node_map=run_node_map,
             )
             if scale.runner_factor is None:
                 raise ValueError(
@@ -1771,12 +1781,14 @@ def band_factors(
 
 def _test_factor(
     test: cost_markers.TestCost,
-    lane_baseline: LaneBaseline,
+    reference_cpu: float | None,
     light_factor: float,
     heavy_factor: float,
 ) -> float:
     """Return the band factor that scales ``test``.
 
+    ``reference_cpu`` is the baseline cost of the test's reference entry
+    (matched across test layouts), or ``None`` when it is not a reference.
     A reference test is placed by its baseline cost, the band its own ratio
     was counted in. Any other test has no recorded cost, so it is placed by its
     measured cost divided by the larger band factor: a light test then always
@@ -1785,7 +1797,7 @@ def _test_factor(
     above the edge may be scaled as light, which understates its cost rather
     than inventing a regression.
     """
-    base_cpu = lane_baseline.reference_tests.get(test.node_id)
+    base_cpu = reference_cpu
     if base_cpu is None:
         base_cpu = test.cpu_seconds / max(light_factor, heavy_factor)
     return heavy_factor if base_cpu >= HEAVY_REFERENCE_SECONDS else light_factor
@@ -1797,14 +1809,30 @@ def _scale_artefact(
     changed_files: set[str],
     *,
     min_reference_matches: int,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
+    node_map: Mapping[str, str] | None = None,
 ) -> tuple[ArtefactScale, list[ScaledTest], int]:
     """Normalise one artefact against unchanged reference tests in ``lane_baseline``."""
     measured = [test for test in artefact.tests if test.measured]
     unmeasured = len(artefact.tests) - len(measured)
 
+    if node_map is None:
+        node_map = cost_markers.build_cross_layout_node_map(
+            (test.node_id for test in measured),
+            lane_baseline.reference_tests.keys(),
+            source_layout=source_layout,
+            target_layout=target_layout,
+        )
+
     ratios: list[tuple[float, float]] = []
     for test in measured:
-        base_cpu = lane_baseline.reference_tests.get(test.node_id)
+        base_key = node_map.get(test.node_id)
+        base_cpu = (
+            lane_baseline.reference_tests.get(base_key)
+            if base_key is not None
+            else None
+        )
         if not _is_finite_positive(base_cpu) or not _is_finite_positive(
             test.cpu_seconds
         ):
@@ -1851,7 +1879,13 @@ def _scale_artefact(
                 runner_factor=None,
             )
             return scale, [], unmeasured
-        test_factor = _test_factor(test, lane_baseline, light_factor, heavy_factor)
+        base_key = node_map.get(test.node_id)
+        reference_cpu = (
+            lane_baseline.reference_tests.get(base_key)
+            if base_key is not None
+            else None
+        )
+        test_factor = _test_factor(test, reference_cpu, light_factor, heavy_factor)
         scaled_cpu = test.cpu_seconds / test_factor
         if not _is_finite_nonneg(scaled_cpu):
             scale = ArtefactScale(
@@ -2047,6 +2081,8 @@ def _evaluate_lane(
     max_regression: float,
     min_reference_matches: int,
     min_coverage_ratio: float,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
 ) -> tuple[LaneResult, list[ScaledTest]]:
     """Normalise every artefact in ``lane``, aggregate across shards, and judge total."""
     precondition_failure = _check_lane_preconditions(
@@ -2054,6 +2090,18 @@ def _evaluate_lane(
     )
     if precondition_failure is not None:
         return precondition_failure, []
+
+    lane_node_map = cost_markers.build_cross_layout_node_map(
+        (
+            test.node_id
+            for artefact in lane_artefacts
+            for test in artefact.tests
+            if test.measured
+        ),
+        lane_baseline.reference_tests.keys(),
+        source_layout=source_layout,
+        target_layout=target_layout,
+    )
 
     artefact_scales: list[ArtefactScale] = []
     scaled_all: list[ScaledTest] = []
@@ -2063,6 +2111,9 @@ def _evaluate_lane(
             lane_baseline,
             changed_files,
             min_reference_matches=min_reference_matches,
+            source_layout=source_layout,
+            target_layout=target_layout,
+            node_map=lane_node_map,
         )
         artefact_scales.append(scale)
         scaled_all.extend(scaled)
@@ -2194,37 +2245,43 @@ def _evaluate_lane(
         )
     regressed = delta_ratio > max_regression
 
-    changed_deltas = [
-        TestDelta(
-            node_id=item.test.node_id,
-            lane=lane,
-            scaled_cpu_seconds=item.scaled_cpu_seconds,
-            baseline_cpu_seconds=lane_baseline.reference_tests.get(item.test.node_id),
-            delta_seconds=(
-                None
-                if item.test.node_id not in lane_baseline.reference_tests
-                else item.scaled_cpu_seconds
-                - lane_baseline.reference_tests[item.test.node_id]
-            ),
+    changed_deltas: list[TestDelta] = []
+    for item in deduped:
+        if cost_markers.node_file(item.test.node_id) not in changed_files:
+            continue
+        base_key = lane_node_map.get(item.test.node_id)
+        base_cpu = (
+            lane_baseline.reference_tests[base_key] if base_key is not None else None
         )
-        for item in deduped
-        if cost_markers.node_file(item.test.node_id) in changed_files
-    ]
+        changed_deltas.append(
+            TestDelta(
+                node_id=item.test.node_id,
+                lane=lane,
+                scaled_cpu_seconds=item.scaled_cpu_seconds,
+                baseline_cpu_seconds=base_cpu,
+                delta_seconds=(
+                    None if base_cpu is None else item.scaled_cpu_seconds - base_cpu
+                ),
+            )
+        )
     changed_deltas.sort(key=lambda td: (-td.scaled_cpu_seconds, td.node_id))
 
-    ref_increases = [
-        TestDelta(
-            node_id=item.test.node_id,
-            lane=lane,
-            scaled_cpu_seconds=item.scaled_cpu_seconds,
-            baseline_cpu_seconds=lane_baseline.reference_tests[item.test.node_id],
-            delta_seconds=item.scaled_cpu_seconds
-            - lane_baseline.reference_tests[item.test.node_id],
-        )
-        for item in deduped
-        if item.test.node_id in lane_baseline.reference_tests
-        and item.scaled_cpu_seconds > lane_baseline.reference_tests[item.test.node_id]
-    ]
+    ref_increases: list[TestDelta] = []
+    for item in deduped:
+        base_key = lane_node_map.get(item.test.node_id)
+        if base_key is None:
+            continue
+        base_cpu = lane_baseline.reference_tests[base_key]
+        if item.scaled_cpu_seconds > base_cpu:
+            ref_increases.append(
+                TestDelta(
+                    node_id=item.test.node_id,
+                    lane=lane,
+                    scaled_cpu_seconds=item.scaled_cpu_seconds,
+                    baseline_cpu_seconds=base_cpu,
+                    delta_seconds=item.scaled_cpu_seconds - base_cpu,
+                )
+            )
     ref_increases.sort(
         key=lambda td: (-(td.delta_seconds or 0.0), td.node_id)
     )
@@ -2430,6 +2487,15 @@ def check_durations(
         if artefact.lane in by_lane:
             by_lane[artefact.lane].append(artefact)
 
+    run_layout = cost_markers.infer_nodes_layout(
+        test.node_id for art in artefact_list for test in art.tests
+    )
+    baseline_layout = cost_markers.infer_nodes_layout(
+        node_id
+        for lane_base in active_lanes.values()
+        for node_id in lane_base.reference_tests
+    )
+
     lane_results: dict[str, LaneResult] = {}
     all_scaled: list[ScaledTest] = []
     for lane, lane_baseline in active_lanes.items():
@@ -2446,6 +2512,8 @@ def check_durations(
             max_regression=max_regression,
             min_reference_matches=min_reference_matches,
             min_coverage_ratio=min_coverage_ratio,
+            source_layout=run_layout,
+            target_layout=baseline_layout,
         )
         lane_results[lane] = result
         all_scaled.extend(scaled_lane)

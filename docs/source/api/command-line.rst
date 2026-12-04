@@ -98,7 +98,7 @@ Related Documentation
 
 - :doc:`simulation` - Object-oriented Python interface (:class:`~supy.SUEWSSimulation`)
 - :doc:`/workflow` - Complete workflow guide
-- :doc:`/inputs/converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
+- :ref:`input_converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
 - :doc:`/inputs/yaml/validation` - Configuration validation workflow and options
 - :ref:`validation_rulebook` - Every rule applied by ``suews validate``
 - `Schema management CLI guide <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/schema_cli.rst>`_ - Schema CLI reference in ``dev-ref/``

@@ -95,12 +95,21 @@ these columns undeclared to read per-interval amounts in mm as before.
 
 Undeclared columns keep their existing interpretation; omitting ``units``
 leaves loading unchanged. Missing-value sentinels are preserved. Column names
-and file aliases are case-insensitive. Unknown or absent columns, columns
-without an unconditional registry unit, non-string units, unsupported unit
-strings and dimension mismatches raise errors naming the column. Unit strings
-must be accepted by :func:`~supy.units.parse_unit`. Upgrade notes are in
-:ref:`units_migration_guide`. In-memory forcing already uses runtime units
+and file aliases are case-insensitive. Unit strings must be accepted by
+:func:`~supy.units.parse_unit`. In-memory forcing already uses runtime units
 and does not accept a file-unit declaration.
+
+Every declaration error names the column it concerns:
+
+- ``unknown column in units declaration``: key is not a forcing column or file alias (see :ref:`df_forcing_var`).
+- ``declared column is absent from file``: file has no such column.
+- ``duplicate units declaration``: the same column is declared twice (for example under a name and its alias).
+- ``unit must be a string`` or ``is not in the SUEWS unit vocabulary``: write a CF string accepted by :func:`~supy.units.parse_unit`, such as ``"degC"``, ``"hPa"`` or ``"mm h-1"``.
+- ``cannot convert ... the dimensions differ``: declared unit measures a different quantity from the column.
+- ``time coordinates (iy, id, it, imin) take no units declaration``: timestamp columns are integers, not physical quantities.
+- ``water flux requires a time unit``: declare ``rain``, ``Wuh`` or ``wuh_*`` as a rate (``kg m-2 s-1``, ``mm h-1`` or ``mm d-1``), or leave the column undeclared for per-interval amounts in mm.
+
+For full upgrade notes across forcing and output contracts, see :ref:`units_migration_guide`.
 
 **Time Information**
 
@@ -791,6 +800,53 @@ uses the configured model soil-store capacity and field-capacity reference.
 Positional imports require ``source_contract="2.0.0"``. The direct Rust file
 runner refuses populated ``sm`` until it can prepare deficits with site
 metadata; use :class:`~supy.SUEWSSimulation` for observed runs.
+
+.. _units_migration_observed_soil:
+
+Converting legacy observed soil moisture
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A configuration with observed soil moisture (legacy method 1, volumetric, or
+2, gravimetric) cannot be upgraded on its own: the YAML and its ``xsmd``
+forcing are converted together in one step that writes a new YAML, a new
+forcing file and a JSON manifest, without modifying the inputs.
+
+1. **Add ``soil_field_capacity`` to the YAML.** Every non-water land-cover
+   surface with a positive fraction needs
+   ``land_cover.<surface>.soil_field_capacity`` in |m^3| |m^-3|, such that
+   :math:`1000\,\theta_{fc}\,d \ge C`, with :math:`d` the surface's
+   ``soil_depth`` (in mm) converted to metres and :math:`C` its
+   ``soil_store_capacity`` in kg |m^-2|. When missing or too small, the
+   converter reports each surface and the smallest valid value.
+
+2. **Fill gaps in the observed series.** The converter checks every row of the
+   forcing file regardless of ``start_time`` and ``end_time``: any missing
+   value (``-999`` or ``NaN``) in ``xsmd`` is refused. Fill gaps before
+   conversion (recording how they were filled) or trim the forcing file to a
+   period with complete observations and set the run bounds inside it.
+
+3. **Convert, first with ``--dry-run``:**
+
+   .. code-block:: bash
+
+      suews convert -i config.yml -o new/config.yml \
+          --forcing forcing.txt --forcing-output new/forcing.txt \
+          --manifest new/conversion.json \
+          --layer-top 0 --layer-depth 0.35 --dry-run
+
+   ``--layer-depth`` is the represented soil layer in metres and must equal
+   the ``soil_depth`` of every contributing surface converted from mm to
+   metres (for example ``0.35`` for 350 mm); ``--layer-top`` is ``0``. The
+   legacy ``depth`` is treated as the sensor installation depth and replaced
+   by ``--layer-depth`` unless ``--legacy-depth-is-thickness`` confirms it was
+   the layer thickness. With the ambiguous ``observed`` selector add
+   ``--source-unit 'm3 m-3'`` or ``--source-unit 'kg kg-1'``; for a headerless
+   forcing file add ``--source-contract`` (``1.0.0``, ``1.1.0`` or ``1.2.0``).
+   Repeat without ``--dry-run`` to write the files.
+
+4. **Run inside the observed period.** Observed ``sm`` is interpolated only
+   between valid observations and never extrapolated; start the run at or
+   after the first observation.
 
 See Also
 --------

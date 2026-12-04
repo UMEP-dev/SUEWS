@@ -17,7 +17,7 @@ Key Features
 - **Auto-detection**: Automatically detect input format and version
 - **Python Integration**: Direct Python API for tool integration (e.g., QGIS plugins)
 
-For CLI usage, see :doc:`/inputs/converter`.
+For CLI usage, see :ref:`input_converter`.
 
 Functions
 ---------
@@ -119,7 +119,6 @@ The converter functions raise informative exceptions on errors:
 Related Documentation
 ---------------------
 
-- :doc:`/inputs/converter` - Command-line usage guide
-- :doc:`/inputs/transition_guide` - Transition guide to YAML format
+- :ref:`input_converter` - Command-line usage guide and YAML transition guide
 - :doc:`/inputs/yaml/index` - YAML configuration reference
 - :doc:`simulation` - SUEWSSimulation class for running simulations

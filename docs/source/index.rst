@@ -63,9 +63,8 @@ Get started immediately with the :ref:`Getting Started <getting_started>` guide,
 
 **For existing users:**
 
-- **Migration guide**: :ref:`Transition from table-based inputs <transition_guide>` to modern YAML configuration
+- **Migration guide**: :ref:`Transition from table-based inputs <transition_guide>` and :ref:`suews convert <input_converter>` for legacy files and schema upgrades
 - **Release history**: See `SUEWS Releases <https://suews.io/releases/>`_ for updates in each version
-- **Legacy support**: The :doc:`SUEWS Format Converter <inputs/converter>` helps convert existing input files
 
 **Scientific Background:**
 

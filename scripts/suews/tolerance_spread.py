@@ -35,6 +35,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,14 +47,55 @@ SCHEMA_VERSION = 1
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEST_DIR = PROJECT_ROOT / "test"
 TEST_CORE_DIR = TEST_DIR / "core"
+TEST_PHYSICS_DIR = TEST_DIR / "physics"
 # The full-year test allows the engine this long; the spread run is the same run.
 ENGINE_TIMEOUT_SECONDS = 1800
 BUILD_PROFILE_ENV = "SUEWS_BUILD_PROFILE"
 
 
+def _is_safe_regular_file(base_dir: Path, subdir: str, filename: str) -> bool:
+    """Return True if ``base_dir / subdir / filename`` is a regular file with no symlinks."""
+    resolved_base = base_dir.resolve()
+    current = resolved_base
+    for part in (subdir, filename):
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or current.is_symlink() or current.is_junction():
+            raise ValueError(f"Symlink or junction component not permitted: {current}")
+    resolved_file = current.resolve(strict=True)
+    if not resolved_file.is_relative_to(resolved_base):
+        raise ValueError(f"Path escapes test directory: {current}")
+    return stat.S_ISREG(os.lstat(current).st_mode)
+
+
+def _resolve_sample_test_dir(test_dir: Path = TEST_DIR) -> Path:
+    """Locate the directory containing ``test_sample_output.py`` across layouts."""
+    if test_dir.is_symlink() or test_dir.is_junction():
+        raise ValueError(f"Symlink or junction test directory not permitted: {test_dir}")
+    candidates = ("core", "physics")
+    matches = [
+        test_dir / subdir
+        for subdir in candidates
+        if _is_safe_regular_file(test_dir, subdir, "test_sample_output.py")
+    ]
+    if len(matches) > 1:
+        found = ", ".join(str(path) for path in matches)
+        raise RuntimeError(f"Ambiguous test_sample_output.py locations: {found}")
+    if len(matches) == 1:
+        return matches[0]
+    searched = ", ".join(
+        str(test_dir / subdir / "test_sample_output.py") for subdir in candidates
+    )
+    raise FileNotFoundError(f"test_sample_output.py not found in: {searched}")
+
+
 def _import_sample_test():
     """Import the sample-output test module so its helpers are reused, not copied."""
-    for path in (TEST_DIR, TEST_CORE_DIR):
+    sample_dir = _resolve_sample_test_dir(TEST_DIR)
+    for path in (TEST_DIR, sample_dir):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
     import test_sample_output as sample  # noqa: PLC0415

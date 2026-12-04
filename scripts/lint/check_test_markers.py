@@ -39,7 +39,8 @@ from __future__ import annotations
 
 import argparse
 import ast
-from collections.abc import Mapping
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
 import itertools
 import json
 import math
@@ -53,11 +54,36 @@ from typing import NoReturn
 
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
 RETIRED_AXIS_MARKERS: frozenset[str] = frozenset({"api"})
+_LEGACY_ONLY_SUBDIRS: frozenset[str] = frozenset({
+    "core",
+    "data_model",
+    "io_tests",
+    "cmd",
+    "docs",
+    "knowledge",
+    "mcp",
+    "umep",
+})
+_WAVE3_ONLY_SUBDIRS: frozenset[str] = frozenset({
+    "tooling",
+    "unit",
+    "native",
+    "e2e",
+})
+_SHARED_TEST_SUBDIRS: frozenset[str] = frozenset({"physics"})
+_VALID_LAYOUTS: frozenset[str] = frozenset({"legacy", "wave3"})
+WAVE3_LAYOUT_DIRS: tuple[str, ...] = (
+    "test/tooling",
+    "test/unit",
+    "test/native",
+    "test/physics",
+    "test/e2e",
+)
 
 # Directories whose tests pick up their primary axis (`native`) automatically
 # via pytest_collection_modifyitems. Files under these prefixes do not declare
 # a module-level axis (but are still checked for conflicts and lane coverage).
-AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/umep/",)
+AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/umep/", "test/native/umep/")
 
 # Documented peripheral test surfaces intentionally excluded from Makefile's
 # TEST_DEFAULT_PATHS (see Makefile and .claude/rules/00-project-essentials.md).
@@ -67,6 +93,7 @@ PERIPHERAL_TEST_DIRS: tuple[str, ...] = (
     "test/docs",
     "test/knowledge",
     "test/umep",
+    "test/native/umep",
 )
 
 # Make parser regexes (applied to leading-whitespace-trimmed non-recipe lines).
@@ -840,6 +867,71 @@ def is_auto_applied(rel: Path) -> bool:
     return any(rel_posix.startswith(prefix) for prefix in AUTO_APPLIED_DIRS)
 
 
+def expected_wave3_dir(primary_axis: str, *, is_e2e: bool = False) -> str:
+    """Return the Wave 3 top-level test directory for ``primary_axis`` and ``e2e``.
+
+    Optional helper hook for Wave 3 (#2368); not enforced by ``main()`` until
+    files move into ``test/{tooling,unit,native,physics,e2e}/``.
+
+    Parameters
+    ----------
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str
+        Expected Wave 3 directory prefix (for example ``"test/unit"`` or
+        ``"test/e2e"``).
+    """
+    if primary_axis not in AXIS_MARKERS:
+        raise ValueError(
+            f"unknown primary axis {primary_axis!r}; expected one of {sorted(AXIS_MARKERS)}"
+        )
+    return "test/e2e" if is_e2e else f"test/{primary_axis}"
+
+
+def check_wave3_directory_bijection(
+    rel_posix: str,
+    primary_axis: str,
+    *,
+    is_e2e: bool = False,
+) -> str | None:
+    """Check whether ``rel_posix`` matches its Wave 3 axis-bijection directory.
+
+    Optional non-enforced helper hook for Wave 3 (#2368). Returns ``None`` when
+    ``rel_posix`` lies under :func:`expected_wave3_dir`, or an ASCII diagnostic
+    otherwise.
+
+    Parameters
+    ----------
+    rel_posix : str
+        Repository-relative POSIX path to a test file.
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str | None
+        ``None`` when the path matches the Wave 3 bijection, else a diagnostic.
+    """
+    expected = expected_wave3_dir(primary_axis, is_e2e=is_e2e)
+    normalised = rel_posix.replace("\\", "/")
+    while normalised.startswith("./"):
+        normalised = normalised[2:]
+    if normalised.startswith(f"{expected}/"):
+        return None
+    marker_desc = f"{primary_axis}+e2e" if is_e2e else primary_axis
+    return (
+        f"{normalised}: Wave 3 directory bijection expects '{expected}/' "
+        f"for marker '{marker_desc}'"
+    )
+
+
 def _has_odd_trailing_backslashes(line: str) -> bool:
     """Return True when ``line`` ends with an odd count of backslashes."""
     trailing = len(line) - len(line.rstrip("\\"))
@@ -973,21 +1065,24 @@ def _apply_makefile_target_line(
     code: str,
     raw_tokens: list[str],
     found: bool,
+    *,
+    var_name: str = "TEST_DEFAULT_PATHS",
+    plain_assign_re: re.Pattern[str] = _PLAIN_ASSIGN_RE,
 ) -> tuple[list[str], bool]:
-    """Validate and apply one non-recipe line referencing ``TEST_DEFAULT_PATHS``."""
+    """Validate and apply one non-recipe line referencing ``var_name``."""
     if raw_line.startswith("\t"):
         raise ValueError(
-            "TEST_DEFAULT_PATHS uses unsupported tab-indented construct outside a recipe"
+            f"{var_name} uses unsupported tab-indented construct outside a recipe"
         )
-    match = _PLAIN_ASSIGN_RE.match(code)
+    match = plain_assign_re.match(code)
     if match is None:
         raise ValueError(
-            f"TEST_DEFAULT_PATHS uses unsupported Make construct: {code.strip()}"
+            f"{var_name} uses unsupported Make construct: {code.strip()}"
         )
     value = match.group("value")
     if "$" in value:
         raise ValueError(
-            "TEST_DEFAULT_PATHS contains unsupported Make variable reference: "
+            f"{var_name} contains unsupported Make variable reference: "
             f"{value.strip()}"
         )
     op = match.group("op")
@@ -999,30 +1094,25 @@ def _apply_makefile_target_line(
     return ([*raw_tokens, *tokens], True)
 
 
-def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
-    """Parse ``TEST_DEFAULT_PATHS`` directly from a ``Makefile``.
-
-    Parameters
-    ----------
-    makefile_path : Path
-        Path to the repository ``Makefile``.
-
-    Returns
-    -------
-    list[str]
-        Normalised repository-relative POSIX paths declared in
-        ``TEST_DEFAULT_PATHS``.
-
-    Raises
-    ------
-    ValueError
-        If ``TEST_DEFAULT_PATHS`` is missing, empty, uses unsupported Make
-        syntax (conditionals, variable references, ``include``, ``eval``,
-        ``call``, ``define``, ``export``, ``unexport``, ``undefine``,
-        ``vpath``, ``.RECIPEPREFIX``, directive prefixes, ``:::=``/``!=``,
-        target-specific assignments, computed variable names, or tab-indented
-        assignments outside a recipe), or contains an invalid path token.
-    """
+def _parse_makefile_path_var(
+    makefile_path: Path,
+    var_name: str,
+    *,
+    required: bool = True,
+) -> list[str] | None:
+    """Parse a literal path-list variable ``var_name`` directly from a ``Makefile``."""
+    mentions_re = (
+        _MENTIONS_TARGET_RE
+        if var_name == "TEST_DEFAULT_PATHS"
+        else re.compile(rf"\b{re.escape(var_name)}\b")
+    )
+    plain_assign_re = (
+        _PLAIN_ASSIGN_RE
+        if var_name == "TEST_DEFAULT_PATHS"
+        else re.compile(
+            rf"^{re.escape(var_name)}[ \t]*(?P<op>::=|:=|\?=|\+=|=)(?P<value>.*)$"
+        )
+    )
     with makefile_path.open("r", encoding="utf-8", newline="") as handle:
         text = handle.read()
     found = False
@@ -1034,7 +1124,7 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
             if _DYNAMIC_MAKE_CALL_RE.search(line):
                 raise ValueError(
                     "Makefile eval/call inside recipe is unsupported when parsing "
-                    f"TEST_DEFAULT_PATHS: {line.strip()}"
+                    f"{var_name}: {line.strip()}"
                 )
             continue
 
@@ -1049,13 +1139,18 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
         if inline_recipe is not None and _DYNAMIC_MAKE_CALL_RE.search(inline_recipe):
             raise ValueError(
                 "Makefile eval/call inside inline recipe is unsupported when "
-                f"parsing TEST_DEFAULT_PATHS: {stripped}"
+                f"parsing {var_name}: {stripped}"
             )
         _reject_unsupported_makefile_line(code, is_assignment=is_assignment)
 
-        if _MENTIONS_TARGET_RE.search(code):
+        if mentions_re.search(code):
             raw_tokens, found = _apply_makefile_target_line(
-                line, code, raw_tokens, found
+                line,
+                code,
+                raw_tokens,
+                found,
+                var_name=var_name,
+                plain_assign_re=plain_assign_re,
             )
             in_rule = False
             continue
@@ -1068,15 +1163,126 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
             in_rule = False
 
     if not found:
-        raise ValueError(
-            f"TEST_DEFAULT_PATHS assignment not found in {makefile_path.name}"
-        )
+        if not required:
+            return None
+        raise ValueError(f"{var_name} assignment not found in {makefile_path.name}")
     if not raw_tokens:
-        raise ValueError(f"TEST_DEFAULT_PATHS is empty in {makefile_path.name}")
+        raise ValueError(f"{var_name} is empty in {makefile_path.name}")
 
-    return [
-        _validate_relative_token(token, "TEST_DEFAULT_PATHS") for token in raw_tokens
-    ]
+    return [_validate_relative_token(token, var_name) for token in raw_tokens]
+
+
+def parse_makefile_test_default_paths(
+    makefile_path: Path,
+    *,
+    test_root: Path | None = None,
+) -> list[str]:
+    """Parse active default test paths directly from a ``Makefile``.
+
+    Returns ``TEST_WAVE3_DEFAULT_PATHS`` when the inspected ``test/`` tree
+    (``test_root`` or ``makefile_path.parent / "test"``) is in the Wave 3
+    layout and ``TEST_WAVE3_DEFAULT_PATHS`` is declared; otherwise returns
+    ``TEST_DEFAULT_PATHS``.
+
+    Parameters
+    ----------
+    makefile_path : Path
+        Path to the repository ``Makefile``.
+    test_root : Path | None, optional
+        Explicit ``test/`` directory used to determine layout; defaults to the
+        neighbouring ``makefile_path.parent / "test"`` directory.
+
+    Returns
+    -------
+    list[str]
+        Normalised repository-relative POSIX paths declared for the active
+        layout in ``makefile_path``.
+
+    Raises
+    ------
+    ValueError
+        If ``TEST_DEFAULT_PATHS`` (or ``TEST_WAVE3_DEFAULT_PATHS`` when active)
+        is missing, empty, uses unsupported Make syntax (conditionals, variable
+        references, ``include``, ``eval``, ``call``, ``define``, ``export``,
+        ``unexport``, ``undefine``, ``vpath``, ``.RECIPEPREFIX``, directive
+        prefixes, ``:::=``/``!=``, target-specific assignments, computed
+        variable names, or tab-indented assignments outside a recipe), or
+        contains an invalid path token.
+    """
+    default_paths = _parse_makefile_path_var(
+        makefile_path, "TEST_DEFAULT_PATHS", required=True
+    )
+    assert default_paths is not None
+    effective_test_root = (
+        test_root if test_root is not None else makefile_path.parent / "test"
+    )
+    if _detect_test_tree_layout(effective_test_root) == "wave3":
+        wave3_paths = parse_makefile_wave3_default_paths(makefile_path)
+        if wave3_paths is not None:
+            return wave3_paths
+    return default_paths
+
+
+def parse_makefile_wave3_default_paths(makefile_path: Path) -> list[str] | None:
+    """Parse optional ``TEST_WAVE3_DEFAULT_PATHS`` directly from a ``Makefile``."""
+    return _parse_makefile_path_var(
+        makefile_path, "TEST_WAVE3_DEFAULT_PATHS", required=False
+    )
+
+
+def _subdir_has_test_files(subdir: Path) -> bool:
+    """Return True if ``subdir`` is a non-link directory holding any test module."""
+    if not subdir.is_dir() or _is_link_or_junction(subdir):
+        return False
+    for dirpath, dirnames, filenames in os.walk(subdir, followlinks=False):
+        current_dir = Path(dirpath)
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d != "__pycache__" and not _is_link_or_junction(current_dir / d)
+        ]
+        for filename in filenames:
+            if not _is_test_filename(filename):
+                continue
+            candidate = current_dir / filename
+            if not _is_link_or_junction(candidate) and candidate.is_file():
+                return True
+    return False
+
+
+def _detect_test_tree_layout(test_root: Path) -> str | None:
+    """Detect whether ``test_root`` holds the legacy or Wave 3 directory layout."""
+    if _is_link_or_junction(test_root) or not test_root.is_dir():
+        return None
+    has_legacy_tests = any(
+        _subdir_has_test_files(test_root / d) for d in _LEGACY_ONLY_SUBDIRS
+    ) or any(
+        child.is_file()
+        and not _is_link_or_junction(child)
+        and _is_test_filename(child.name)
+        for child in test_root.iterdir()
+    )
+    has_wave3_tests = any(
+        _subdir_has_test_files(test_root / d) for d in _WAVE3_ONLY_SUBDIRS
+    )
+    has_wave3_dir = any(
+        (test_root / d).is_dir() and not _is_link_or_junction(test_root / d)
+        for d in _WAVE3_ONLY_SUBDIRS
+    )
+    if has_legacy_tests and not has_wave3_dir:
+        return "legacy"
+    if has_wave3_tests and not has_legacy_tests:
+        return "wave3"
+    if not has_legacy_tests and not has_wave3_tests:
+        has_legacy_dir = any(
+            (test_root / d).is_dir() and not _is_link_or_junction(test_root / d)
+            for d in _LEGACY_ONLY_SUBDIRS
+        )
+        if has_legacy_dir and not has_wave3_dir:
+            return "legacy"
+        if has_wave3_dir and not has_legacy_dir:
+            return "wave3"
+    return None
 
 
 def _is_covered_by_lane(
@@ -1191,12 +1397,22 @@ def _check_lane_coverage(
         )
 
     try:
-        default_paths = parse_makefile_test_default_paths(makefile)
+        default_paths = _parse_makefile_path_var(
+            makefile, "TEST_DEFAULT_PATHS", required=True
+        )
+        assert default_paths is not None
+        wave3_paths = parse_makefile_wave3_default_paths(makefile)
     except (OSError, UnicodeError, ValueError) as exc:
         return (discovered_files, [*walk_errors, str(exc)], [])
 
+    active_paths = (
+        wave3_paths
+        if wave3_paths is not None
+        and _detect_test_tree_layout(resolved_test_root) == "wave3"
+        else default_paths
+    )
     errors, covered_files, covered_dirs = _collect_covered_lanes(
-        resolved_root, resolved_test_root, default_paths, peripheral_dirs
+        resolved_root, resolved_test_root, active_paths, peripheral_dirs
     )
     errors.extend(walk_errors)
 
@@ -2614,11 +2830,222 @@ def write_ast_guards_baseline(
     )
 
 
+def _ast_split_node_id(node_id: str) -> tuple[str, str | None]:
+    """Split an AST baseline node id into ``(normalised_file_path, member)``."""
+    if "::" not in node_id:
+        path = node_id.replace("\\", "/")
+        while path.startswith("./"):
+            path = path[2:]
+        return path, None
+    file_part, member_part = node_id.split("::", 1)
+    path = file_part.replace("\\", "/")
+    while path.startswith("./"):
+        path = path[2:]
+    return path, member_part
+
+
+def _ast_valid_member(member: str | None) -> bool:
+    """Return True when ``member`` is ``None`` or a valid AST-guard node member."""
+    if member is None:
+        return True
+    if not member or member != member.strip():
+        return False
+    if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in member):
+        return False
+    head, bracket, param_tail = member.partition("[")
+    if not head:
+        return False
+    if bracket and (not param_tail or not param_tail.endswith("]")):
+        return False
+    return all(seg and seg == seg.strip() for seg in head.split("::"))
+
+
+def _ast_test_parts(rel_posix: str) -> tuple[str, ...] | None:
+    """Return validated path segments for a relative path under ``test/``."""
+    if not rel_posix or rel_posix.startswith(("/", "\\")):
+        return None
+    if not rel_posix.startswith("test/"):
+        return None
+    parts = tuple(rel_posix.split("/"))
+    if any(not part or part in {".", ".."} for part in parts):
+        return None
+    return parts
+
+
+def _ast_layout_kind(parts: tuple[str, ...]) -> str:
+    """Classify a validated ``test/`` path as legacy_only, wave3_only, shared, or other."""
+    if len(parts) == 2:
+        return "legacy_only" if parts[1].endswith(".py") else "other"
+    subdir = parts[1]
+    if subdir in _LEGACY_ONLY_SUBDIRS:
+        return "legacy_only"
+    if subdir in _WAVE3_ONLY_SUBDIRS:
+        return "wave3_only"
+    if subdir in _SHARED_TEST_SUBDIRS:
+        return "shared"
+    return "other"
+
+
+def _ast_infer_layout(nodes: Iterable[str]) -> str | None:
+    """Infer ``"legacy"`` or ``"wave3"`` layout from disjoint node IDs."""
+    has_legacy = False
+    has_wave3 = False
+    for node in nodes:
+        file_part, _ = _ast_split_node_id(node)
+        parts = _ast_test_parts(file_part)
+        if parts is None:
+            continue
+        kind = _ast_layout_kind(parts)
+        if kind == "legacy_only":
+            has_legacy = True
+        elif kind == "wave3_only":
+            has_wave3 = True
+        if has_legacy and has_wave3:
+            return None
+    if has_legacy:
+        return "legacy"
+    if has_wave3:
+        return "wave3"
+    return None
+
+
+def _ast_cross_layout_pair(
+    path_a: str,
+    path_b: str,
+    *,
+    source_layout: str | None,
+    target_layout: str | None,
+) -> bool:
+    """Return True when two paths form a valid legacy <-> Wave 3 relocation."""
+    parts_a = _ast_test_parts(path_a)
+    parts_b = _ast_test_parts(path_b)
+    if parts_a is None or parts_b is None or parts_a == parts_b:
+        return False
+    if parts_a[-1] != parts_b[-1]:
+        return False
+    sub_a = parts_a[1] if len(parts_a) >= 3 else ""
+    sub_b = parts_b[1] if len(parts_b) >= 3 else ""
+    if sub_a == sub_b:
+        return False
+    kind_a = _ast_layout_kind(parts_a)
+    kind_b = _ast_layout_kind(parts_b)
+    if "other" in (kind_a, kind_b) or kind_a == kind_b:
+        return False
+    if source_layout is not None and source_layout == target_layout:
+        return False
+    if kind_a == "legacy_only" and kind_b == "wave3_only":
+        return source_layout in {None, "legacy"} and target_layout in {None, "wave3"}
+    if kind_a == "wave3_only" and kind_b == "legacy_only":
+        return source_layout in {None, "wave3"} and target_layout in {None, "legacy"}
+    if source_layout == "legacy" and target_layout == "wave3":
+        return kind_a in {"legacy_only", "shared"} and kind_b in {
+            "wave3_only",
+            "shared",
+        }
+    if source_layout == "wave3" and target_layout == "legacy":
+        return kind_a in {"wave3_only", "shared"} and kind_b in {
+            "legacy_only",
+            "shared",
+        }
+    return False
+
+
+def _ast_pair_remaining(
+    unmatched_sources: Sequence[str],
+    remaining_targets: Sequence[str],
+    *,
+    source_layout: str | None,
+    target_layout: str | None,
+) -> dict[str, str]:
+    """Pair remaining unmatched AST node IDs strictly 1-to-1 across layouts."""
+    targets_by_key: dict[tuple[str, str | None], list[tuple[str, str]]] = defaultdict(
+        list
+    )
+    for tgt in remaining_targets:
+        tgt_file, tgt_member = _ast_split_node_id(tgt)
+        if not _ast_valid_member(tgt_member):
+            continue
+        tgt_parts = _ast_test_parts(tgt_file)
+        if tgt_parts is None:
+            continue
+        targets_by_key[tgt_parts[-1], tgt_member].append((tgt, tgt_file))
+
+    src_candidates: dict[str, list[str]] = {}
+    tgt_candidates: dict[str, list[str]] = defaultdict(list)
+    for src in unmatched_sources:
+        src_file, src_member = _ast_split_node_id(src)
+        if not _ast_valid_member(src_member):
+            continue
+        src_parts = _ast_test_parts(src_file)
+        if src_parts is None:
+            continue
+        matches = [
+            tgt
+            for tgt, tgt_file in targets_by_key.get((src_parts[-1], src_member), ())
+            if _ast_cross_layout_pair(
+                src_file,
+                tgt_file,
+                source_layout=source_layout,
+                target_layout=target_layout,
+            )
+        ]
+        if matches:
+            src_candidates[src] = matches
+            for tgt in matches:
+                tgt_candidates[tgt].append(src)
+
+    return {
+        src: matches[0]
+        for src, matches in src_candidates.items()
+        if len(matches) == 1 and len(tgt_candidates[matches[0]]) == 1
+    }
+
+
+def _ast_cross_layout_map(
+    source_nodes: Iterable[str],
+    target_nodes: Iterable[str],
+    *,
+    source_layout: str | None = None,
+    target_layout: str | None = None,
+) -> dict[str, str]:
+    """Map observed AST-guard node IDs onto baseline node IDs exact-first."""
+    sources = list(dict.fromkeys(source_nodes))
+    targets = list(dict.fromkeys(target_nodes))
+    target_set = set(targets)
+    mapping: dict[str, str] = {}
+    used_targets: set[str] = set()
+    unmatched: list[str] = []
+    for src in sources:
+        if src in target_set:
+            mapping[src] = src
+            used_targets.add(src)
+        else:
+            unmatched.append(src)
+    remaining = [tgt for tgt in targets if tgt not in used_targets]
+    if unmatched and remaining:
+        eff_src = (
+            source_layout if source_layout is not None else _ast_infer_layout(sources)
+        )
+        eff_tgt = (
+            target_layout if target_layout is not None else _ast_infer_layout(targets)
+        )
+        mapping.update(
+            _ast_pair_remaining(
+                unmatched,
+                remaining,
+                source_layout=eff_src,
+                target_layout=eff_tgt,
+            )
+        )
+    return mapping
+
+
 def compare_ast_guards_against_baseline(
     scan: AstGuardScan,
     baseline: Mapping[str, object],
     *,
     default_e2e_cap: int = DEFAULT_E2E_COMMAND_CAP,
+    scan_layout: str | None = None,
 ) -> list[str]:
     """Enforce monotonic AST-guard ratchet: fail on new debt AND stale entries."""
     errs: list[str] = list(scan.scan_errors)
@@ -2629,22 +3056,61 @@ def compare_ast_guards_against_baseline(
         isinstance(b_sim, dict) and isinstance(b_unm, dict) and isinstance(b_caps, dict)
     )
     hint = "; run --update-ast-baseline"
-    for nid in sorted(set(scan.parametrised_simulation) | set(b_sim)):
-        obs, base = scan.parametrised_simulation.get(nid, 0), b_sim.get(nid)
-        if base is None:
+    eff_scan_layout = (
+        scan_layout
+        if scan_layout is not None
+        else _ast_infer_layout(
+            [*scan.parametrised_simulation.keys(), *scan.unmarked_e2e.keys()]
+        )
+    )
+    eff_base_layout = _ast_infer_layout([*b_sim.keys(), *b_unm.keys()])
+
+    sim_map = _ast_cross_layout_map(
+        scan.parametrised_simulation.keys(),
+        b_sim.keys(),
+        source_layout=eff_scan_layout,
+        target_layout=eff_base_layout,
+    )
+    matched_b_sim = set(sim_map.values())
+    for nid in sorted(scan.parametrised_simulation):
+        obs = scan.parametrised_simulation[nid]
+        base_nid = sim_map.get(nid)
+        if base_nid is None:
             errs.append(f"parametrised_simulation: NEW {nid} ({obs} call(s))")
-        elif obs > base:
+            continue
+        base = b_sim[base_nid]
+        if obs > base:
             errs.append(f"parametrised_simulation: INCREASED {nid} ({base} -> {obs})")
         elif obs < base:
             errs.append(f"parametrised_simulation: STALE {nid} ({base} -> {obs}){hint}")
-    for nid in sorted(set(scan.unmarked_e2e) | set(b_unm)):
-        obs_c, base_c = set(scan.unmarked_e2e.get(nid, ())), set(b_unm.get(nid, ()))
+    for base_nid in sorted(b_sim):
+        if base_nid not in matched_b_sim:
+            errs.append(
+                f"parametrised_simulation: STALE {base_nid} ({b_sim[base_nid]} -> 0){hint}"
+            )
+
+    unm_map = _ast_cross_layout_map(
+        scan.unmarked_e2e.keys(),
+        b_unm.keys(),
+        source_layout=eff_scan_layout,
+        target_layout=eff_base_layout,
+    )
+    matched_b_unm = set(unm_map.values())
+    for nid in sorted(scan.unmarked_e2e):
+        obs_c = set(scan.unmarked_e2e[nid])
+        base_nid = unm_map.get(nid)
+        base_c = set(b_unm[base_nid]) if base_nid is not None else set()
         if extra := sorted(obs_c - base_c):
             errs.append(
                 f"unmarked_e2e: NEW {nid} ({', '.join(extra)}); add @pytest.mark.e2e"
             )
         if stale := sorted(base_c - obs_c):
             errs.append(f"unmarked_e2e: STALE {nid} ({', '.join(stale)}){hint}")
+    for base_nid in sorted(b_unm):
+        if base_nid not in matched_b_unm:
+            stale_cmds = ", ".join(sorted(set(b_unm[base_nid])))
+            errs.append(f"unmarked_e2e: STALE {base_nid} ({stale_cmds}){hint}")
+
     for cmd in sorted(set(scan.e2e_command_counts) | set(b_caps)):
         obs, bcap = scan.e2e_command_counts.get(cmd, 0), b_caps.get(cmd)
         cap = bcap if bcap is not None else default_e2e_cap
@@ -2707,7 +3173,12 @@ def _check_axis_markers(
 
 
 def _eval_ast_baseline(
-    ast_scan: AstGuardScan, repo_root: Path, baseline_arg: str | None, update: bool
+    ast_scan: AstGuardScan,
+    repo_root: Path,
+    baseline_arg: str | None,
+    update: bool,
+    *,
+    scan_layout: str | None = None,
 ) -> tuple[Path, list[str]]:
     """Resolve baseline path and evaluate ``ast_scan`` unless updating."""
     explicit = baseline_arg is not None
@@ -2717,7 +3188,13 @@ def _eval_ast_baseline(
     baseline, errs = load_ast_guards_baseline(
         path, repo_root=repo_root, explicit=explicit
     )
-    return (path, errs or compare_ast_guards_against_baseline(ast_scan, baseline))
+    return (
+        path,
+        errs
+        or compare_ast_guards_against_baseline(
+            ast_scan, baseline, scan_layout=scan_layout
+        ),
+    )
 
 
 class _AsciiArgumentParser(argparse.ArgumentParser):
@@ -2767,7 +3244,11 @@ def main(argv: list[str]) -> int:
         repo_root, test_files
     )
     baseline_path, ast_errors = _eval_ast_baseline(
-        ast_scan, repo_root, args.ast_baseline, args.update_ast_baseline
+        ast_scan,
+        repo_root,
+        args.ast_baseline,
+        args.update_ast_baseline,
+        scan_layout=_detect_test_tree_layout(test_root),
     )
 
     failed = False

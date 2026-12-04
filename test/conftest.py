@@ -479,13 +479,22 @@ def suppress_import_warnings():
         yield
 
 
+@lru_cache(maxsize=None)
+def _is_mcp_test_path(path: Path) -> bool:
+    """Return True for MCP test modules under either legacy or Wave 3 layouts."""
+    if path.parent.name == "mcp":
+        return True
+    try:
+        return "suews_mcp" in path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
 @pytest.fixture(autouse=True)
 def _authorise_mcp_test_roots(request, monkeypatch):
     """Explicit launcher authorisation for temporary MCP test projects."""
-    if request.path.parent.name != "mcp":
+    if not _is_mcp_test_path(request.path):
         return
-    import json
-
     tmp_path = request.getfixturevalue("tmp_path")
     monkeypatch.delenv("SUEWS_MCP_PROJECT_ROOT", raising=False)
     monkeypatch.setenv(

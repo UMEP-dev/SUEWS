@@ -31,6 +31,9 @@ pytestmark = [
 _SNAPSHOT = load_snapshot()
 
 
+# Each case runs the command once per profile; on the Linux reference runner
+# that is 10 to 30 CPU seconds per case.
+@pytest.mark.medium
 @pytest.mark.parametrize("case", CLI_CASES)
 def test_cli_output_matches_snapshot(case: str) -> None:
     """``suews validate`` outcome for *case* matches the committed snapshot."""

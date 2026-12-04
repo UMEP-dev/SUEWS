@@ -16,6 +16,7 @@ from pydantic import ValidationError
 import pytest
 import yaml
 
+from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.site import LAIParams
 
@@ -96,3 +97,31 @@ def test_inactive_surface_may_keep_zero_lai():
     lai = config.sites[0].properties.land_cover.evetr.lai
     assert lai.lai_min.value == pytest.approx(0.0)
     assert lai.lai_max.value == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("surface", ("evetr", "dectr", "grass"))
+@pytest.mark.parametrize("field", LAI_FIELDS)
+@pytest.mark.parametrize("value", (-0.1, 55.0, math.nan), ids=("neg", "55", "nan"))
+def test_live_mutation_out_of_range_rejected_before_handoff(surface, field, value):
+    # Assigning to a loaded config skips the field validator, so the bound must
+    # hold again where the config is handed on (to_df_state, update_config, run).
+    # A negative or NaN lai_max on an active surface may be reported first by the
+    # existing active-surface ``lai_max > 0`` check; either message names the
+    # field and rejects the value.
+    config = SUEWSConfig.from_dict(_sample_raw())
+    lai = getattr(config.sites[0].properties.land_cover, surface).lai
+    getattr(lai, field).value = value
+    path = rf"land_cover\.{surface}\.lai\.{field}"
+    with pytest.raises(ValueError, match=path) as exc:
+        config.to_df_state()
+    if value > LAI_MAX:
+        assert "in [0, 20] m2 m-2" in str(exc.value)
+    with pytest.raises(ValueError, match=path):
+        SUEWSSimulation().update_config(config, auto_load_forcing=False)
+
+
+def test_live_mutation_within_range_still_hands_off():
+    config = SUEWSConfig.from_dict(_sample_raw())
+    config.sites[0].properties.land_cover.dectr.lai.lai_max.value = LAI_MAX
+    df_state = config.to_df_state()
+    assert df_state.loc[:, ("laimax", "(1,)")].iloc[0] == pytest.approx(LAI_MAX)

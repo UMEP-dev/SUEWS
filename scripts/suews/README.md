@@ -50,14 +50,18 @@ to the controller as `TestReport` attributes. `cpu_seconds` and `wall_seconds`
 are keyed by phase. The `medium` and `slow` cost markers are checked against
 these records by `scripts/lint/check_cost_markers.py`.
 
-On standard-tier pull requests, `scripts/lint/check_test_duration.py` (wired in
-`build-publish_to_pypi.yml` as the report-only `test_duration_guard` job) reads
-the Linux cp312 API and physics metrics artefacts (unsharded or N-sharded),
+On `physics-core`, `standard` and `physics-full` pull requests,
+`scripts/lint/check_test_duration.py` (wired in `build-publish_to_pypi.yml` as
+the `test_duration_guard` job, which blocks the merge through `pr-gate` under
+Gate G6) reads the Linux cp312 `tooling`, `unit`, `native` and `physics`
+metrics artefacts (unsharded or N-sharded),
 scales each artefact independently relative to unchanged reference tests in
-`scripts/lint/test_duration_baseline.json` (median per-test ratio, cancelling
-bimodal hosted-runner speed differences while measuring cost relative to that
-reference cohort — a uniform slowdown affecting every reference test equally is
-absorbed into the cohort factor), and warns when:
+`scripts/lint/test_duration_baseline.json` (light and heavy tests each by the
+median per-test ratio of their own band of reference tests, cancelling
+bimodal hosted-runner speed differences, including heavy tests slowing down
+more than light ones on a slower runner, while measuring cost relative to that
+reference cohort; a slowdown shared by a band's reference tests is absorbed
+into that band's factor), and fails when:
 
 - any new or changed test's cohort-normalised `call`-phase CPU seconds exceed
   the `medium` (10 CPU-s) or `slow` (30 CPU-s) threshold beyond the hysteresis
@@ -67,10 +71,10 @@ absorbed into the cohort factor), and warns when:
 
 Regenerate `scripts/lint/test_duration_baseline.json` after deliberate suite
 growth (such as a new test module) or after test-hotspot speed-ups land on
-`master`: download both the Linux cp312 API (`ci-metrics-api-cp312-manylinux-x86_64*`)
-and physics (`ci-metrics-physics-cp312-manylinux-x86_64*`) artefacts from 6 or
-more recent green `standard` runs into `.context/runs/<run-id>/{api,physics}`
-and run `python scripts/lint/check_test_duration.py --write-baseline .context/runs/*`.
+`master`, following "Regenerating the baseline" in the module docstring of
+`scripts/lint/check_test_duration.py` (Schema 2: the `tooling`, `unit`,
+`native` and `physics` lane artefacts of recent green `merge_group` runs, plus
+scheduled nightly runs for the `all` tier).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,
 their count/hash, `busy_duration_seconds`, `finished_at_seconds` and

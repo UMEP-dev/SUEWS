@@ -130,7 +130,7 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
   when they are slow. All normal tiers exclude `qgis`; `all` is reserved for
   scheduled builds, tagged releases, and explicit manual validation.
 - On `physics-core`, `standard`, and `physics-full` pull requests, the
-  report-only `Test duration guard (Linux cp312)` job
+  blocking (Gate G6, wired into `pr-gate`) `Test duration guard (Linux cp312)` job
   (`scripts/lint/check_test_duration.py`) compares the Linux `tooling`, `unit`,
   `native`, and `physics` metrics against the Schema 2 baseline in
   `scripts/lint/test_duration_baseline.json`, passing the PR's tier as

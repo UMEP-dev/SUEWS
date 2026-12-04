@@ -108,9 +108,9 @@ test('cost-marker section is one line when every measured test agrees', () => {
   assert.match(costMarkerSection(costReport({ measured: 1 })), /1 measured test in 1 changed test file agrees with its/);
 });
 
-test('cost-marker section lists each disagreement and never claims to gate', () => {
+test('cost-marker section lists each disagreement and says it blocks merge', () => {
   const section = costMarkerSection(DRIFT, { testTier: 'standard' });
-  assert.match(section, /information only, not a gate/);
+  assert.match(section, /\(blocks merge\)/);
   assert.match(section, /2 of the 40 measured tests in 1 changed test file/);
   assert.match(section, /- `test\/core\/test_stream_chunk\.py::test_a\[1-lst\]`: 36\.3 CPU-s, no cost marker -> medium/);
   // A backtick in a node id cannot break out of its code span.
@@ -290,7 +290,7 @@ test('duration-guard section reports missing lanes as incomplete and stays empty
     },
   });
   const section = durationGuardSection(allMissing);
-  assert.match(section, /comparison incomplete; information only, not a gate/);
+  assert.match(section, /comparison incomplete; blocks merge/);
   assert.match(section, /\*\*api\*\* lane: missing \(no metrics artefacts found for lane\)/);
   assert.doesNotMatch(section, /within \+10% of baseline/);
   assert.equal(durationGuardSection(durationReport({ lanes: {} })), '');
@@ -325,7 +325,7 @@ test('duration-guard section reports wholly missing API lane alongside clean phy
     },
   });
   const section = durationGuardSection(apiMissing);
-  assert.match(section, /comparison incomplete; information only, not a gate/);
+  assert.match(section, /comparison incomplete; blocks merge/);
   assert.match(section, /\*\*api\*\* lane: missing \(no metrics artefacts found for lane\)/);
   assert.match(section, /Completed lane\(s\) within \+10%: physics \+0\.0%/);
   assert.doesNotMatch(section, /within \+10% of baseline/);
@@ -341,9 +341,9 @@ test('duration-guard section is one line when clean', () => {
   assert.match(zeroLine, /within \+0% of baseline/);
 });
 
-test('duration-guard section lists lane regressions and under-marked tests without gating', () => {
+test('duration-guard section lists lane regressions and under-marked tests and says it blocks merge', () => {
   const section = durationGuardSection(DURATION_REGRESSION);
-  assert.match(section, /information only, not a gate/);
+  assert.match(section, /\(blocks merge; /);
   assert.match(section, /\*\*api\*\* lane: \+14\.1% normalised call CPU-s \(6084\.0 s vs 5333\.2 s baseline, threshold \+10%; runner 0\.67x\)/);
   assert.match(section, /- `test\/core\/test_x\.py::test_heavy'a'`: 24\.6 normalised CPU-s \(raw 16\.5 s, runner 0\.67x\), no cost marker -> medium/);
   assert.doesNotMatch(section, /\*\*physics\*\* lane/);
@@ -821,7 +821,7 @@ test('duration-guard section lists a skipped lane beside a regression without ca
     },
   });
   const section = durationGuardSection(report, { testTier: 'physics-core' });
-  assert.match(section, /\(information only, not a gate; Linux cp312, `physics-core` tier\)/);
+  assert.match(section, /\(blocks merge; Linux cp312, `physics-core` tier\)/);
   assert.doesNotMatch(section, /comparison incomplete/);
   assert.match(section, /- \*\*tooling\*\* lane: \+15\.2%/);
   assert.match(section, /- \*\*physics\*\* lane: skipped \(`physics-core` tier runs 5 witness tests; /);

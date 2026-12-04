@@ -56,7 +56,12 @@ default to the extended output level (so legacy `output_level=2` text files drop
 `Tsurf`, making this a major release), and describes `Ts` as the aerodynamic
 surface temperature (with EHC, the area-weighted solved surface temperature);
 `output_level=0` and `output_level=1` text layouts, OOP DataFrame columns,
-values, names, units, groups and catalogue ordinals are unchanged. A group is covered when that group is
+values, names, units, groups and catalogue ordinals are unchanged. Output contract `3.1.0`
+appends nine explicitly named DailyState water-use columns (`WU_<veg>_total`,
+`WU_<veg>_auto`, `WU_<veg>_manual` for `EveTr`, `DecTr` and `Grass`) with the
+same values as `WU_<veg>1..3`, and marks the numbered columns as deprecated in
+their descriptions; existing columns, ordinals, levels and values are
+unchanged. A group is covered when that group is
 present; the contract does not promise that every optional group is emitted by
 every run.
 

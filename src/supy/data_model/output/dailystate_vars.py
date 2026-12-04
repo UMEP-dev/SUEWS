@@ -234,12 +234,16 @@ DAILYSTATE_VARIABLES = [
     ),
     # Modelled daily irrigation water use by vegetation type: 1 = total,
     # 2 = automatic (including the ponding demand), 3 = manual; zero unless
-    # water use is modelled
+    # water use is modelled. Deprecated in favour of the explicitly named
+    # WU_<veg>_total/_auto/_manual columns at the end of this group (gh#2626).
     OutputVariable(
         name="WU_EveTr1",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily total irrigation water use for evergreen trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_EveTr_total. "
+            "Modelled daily total irrigation water use for evergreen trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -248,7 +252,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_EveTr2",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily automatic irrigation water use for evergreen trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_EveTr_auto. "
+            "Modelled daily automatic irrigation water use for evergreen trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -257,7 +264,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_EveTr3",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily manual irrigation water use for evergreen trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_EveTr_manual. "
+            "Modelled daily manual irrigation water use for evergreen trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -266,7 +276,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_DecTr1",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily total irrigation water use for deciduous trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_DecTr_total. "
+            "Modelled daily total irrigation water use for deciduous trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -275,7 +288,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_DecTr2",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily automatic irrigation water use for deciduous trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_DecTr_auto. "
+            "Modelled daily automatic irrigation water use for deciduous trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -284,7 +300,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_DecTr3",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily manual irrigation water use for deciduous trees",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_DecTr_manual. "
+            "Modelled daily manual irrigation water use for deciduous trees"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -293,7 +312,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_Grass1",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily total irrigation water use for grass",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_Grass_total. "
+            "Modelled daily total irrigation water use for grass"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -302,7 +324,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_Grass2",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily automatic irrigation water use for grass",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_Grass_auto. "
+            "Modelled daily automatic irrigation water use for grass"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -311,7 +336,10 @@ DAILYSTATE_VARIABLES = [
         name="WU_Grass3",
         cell_methods="time: sum",
         unit="mm",
-        description="Modelled daily manual irrigation water use for grass",
+        description=(
+            "Deprecated, to be removed in a future release; use WU_Grass_manual. "
+            "Modelled daily manual irrigation water use for grass"
+        ),
         aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
@@ -461,6 +489,91 @@ DAILYSTATE_VARIABLES = [
             "dynamic OHM is used"
         ),
         aggregation=AggregationMethod.LAST,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    # Modelled daily irrigation water use by vegetation type, with explicit
+    # names (gh#2626); same values as the deprecated WU_<veg>1..3 columns.
+    # Automatic use includes the ponding demand; zero unless water use is
+    # modelled.
+    OutputVariable(
+        name="WU_EveTr_total",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily total irrigation water use for evergreen trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_EveTr_auto",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily automatic irrigation water use for evergreen trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_EveTr_manual",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily manual irrigation water use for evergreen trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_DecTr_total",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily total irrigation water use for deciduous trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_DecTr_auto",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily automatic irrigation water use for deciduous trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_DecTr_manual",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily manual irrigation water use for deciduous trees",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_Grass_total",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily total irrigation water use for grass",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_Grass_auto",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily automatic irrigation water use for grass",
+        aggregation=AggregationMethod.SUM,
+        group=OutputGroup.DAILYSTATE,
+        level=OutputLevel.DEFAULT,
+    ),
+    OutputVariable(
+        name="WU_Grass_manual",
+        cell_methods="time: sum",
+        unit="mm",
+        description="Modelled daily manual irrigation water use for grass",
+        aggregation=AggregationMethod.SUM,
         group=OutputGroup.DAILYSTATE,
         level=OutputLevel.DEFAULT,
     ),

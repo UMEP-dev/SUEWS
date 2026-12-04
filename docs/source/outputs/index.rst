@@ -126,7 +126,10 @@ fluxes to rate units (``mm h-1``, ``mm d-1``, ``kg m-2 s-1``):
    rates = hourly.to_units({"Rain": "mm h-1"}) # mm h-1, interval mean
 
 **DailyState water totals.** ``P_day`` and daily water-use totals
-(``WU_EveTr1-3``, ``WU_DecTr1-3``, ``WU_Grass1-3``) remain daily totals in mm
+(``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` for ``EveTr``,
+``DecTr`` and ``Grass``, and the deprecated ``WU_EveTr1-3``, ``WU_DecTr1-3``
+and ``WU_Grass1-3``, where 1, 2 and 3 are total, automatic and manual) remain
+daily totals in mm
 (accepting amount units such as ``mm`` or ``kg m-2`` and refusing rate units),
 carrying ``time: sum`` metadata with ``daily_coverage_s`` in text sidecars.
 When resampled across multiple days (for example ``output.resample("ME")``),
@@ -154,7 +157,7 @@ field metadata, and ``output.units.metadata`` exposes them in memory:
 
    with open("KCL1_2012_SUEWS_60.txt.units.json", encoding="utf-8") as f:
        meta = json.load(f)
-   meta["output_contract_version"]           # "3.0.0"
+   meta["output_contract_version"]           # "3.1.0"
    meta["columns"]["Rain"]["units"]          # "kg m-2 s-1"
    meta["columns"]["Rain"]["cell_methods"]   # "time: mean (interval: 1 hour)"
 

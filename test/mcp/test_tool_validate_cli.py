@@ -47,6 +47,7 @@ def _write_config(path: Path, data: dict) -> Path:
     return path
 
 
+@pytest.mark.medium
 @_require_installed_cli
 def test_real_cli_validate_config_valid_struct_science_and_public_mode(
     tmp_path: Path,

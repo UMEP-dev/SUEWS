@@ -1449,9 +1449,6 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     lc = sample_raw["sites"][0]["properties"]["land_cover"]
     for surf in ("evetr", "dectr", "grass", "bsoil", "water"):
         lc[surf]["sfr"] = {"value": "0.0"}
-    # Absent trees carry no frontal area (``morphology`` rule, #753).
-    lc["evetr"]["fai_evergreen_tree"] = {"value": 0.0}
-    lc["dectr"]["fai_deciduous_tree"] = {"value": 0.0}
     lc["paved"]["sfr"] = {"value": "0.6"}
     lc["bldgs"]["sfr"] = {"value": "0.40005"}
     cfg_path = tmp_path / "str_sfr.yml"

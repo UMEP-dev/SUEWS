@@ -3770,10 +3770,10 @@ sites:
             desc: 'Unreferenced: inactive zero placeholder (irrigation disabled in
               sample); not in SUEWS-database'
         fai_evergreen_tree:
-          value: 0.0
+          value: 0.3
           ref:
-            desc: 'Unreferenced: inactive zero placeholder (evergreen trees absent,
-              sfr 0, in sample); not in SUEWS-database'
+            desc: 'Unreferenced: sample evergreen-tree frontal-area index (0.3; not
+              tabulated in Ward et al., 2016, Table 1)'
         height_evergreen_tree:
           value: 13.1
           ref:
@@ -10186,10 +10186,10 @@ _yaml_raw:
               desc: 'Unreferenced: inactive zero placeholder (irrigation disabled
                 in sample); not in SUEWS-database'
           fai_evergreen_tree:
-            value: 0.0
+            value: 0.3
             ref:
-              desc: 'Unreferenced: inactive zero placeholder (evergreen trees absent,
-                sfr 0, in sample); not in SUEWS-database'
+              desc: 'Unreferenced: sample evergreen-tree frontal-area index (0.3;
+                not tabulated in Ward et al., 2016, Table 1)'
           height_evergreen_tree:
             value: 13.1
             ref:

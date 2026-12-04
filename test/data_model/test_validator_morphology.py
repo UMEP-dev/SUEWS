@@ -110,18 +110,18 @@ def test_absent_element_is_not_checked(sfr: float | None) -> None:
     assert _morphology("evetr", sfr=sfr, height=0.0, fai=0.0) == []
 
 
-@pytest.mark.parametrize("sfr", [0.0, 1e-7])
-def test_fai_on_an_absent_element_is_a_violation_when_fai_is_read(sfr: float) -> None:
-    """A frontal area index above zero describes elements that are not there."""
-    violations = _morphology("evetr", sfr=sfr, height=0.0, fai=0.3)
-
-    assert [(v.code, v.parameter) for v in violations] == [
-        ("LAND_COVER.MORPHOLOGY.FAI_WITHOUT_SURFACE", "evetr.fai_evergreen_tree")
+def test_a_very_small_positive_fraction_counts_as_present() -> None:
+    """The kernel keeps an element's FAI whenever sfr > 0, so no tolerance applies."""
+    assert _morphology("evetr", sfr=1e-7) == []
+    assert [v.code for v in _morphology("evetr", sfr=1e-7, height=0.0)] == [
+        "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE"
     ]
 
 
-def test_fai_on_an_absent_element_is_not_a_violation_when_fai_is_not_read() -> None:
-    assert _morphology("evetr", sfr=0.0, fai=0.3, fai_is_read=False) == []
+def test_fai_on_an_absent_element_is_left_to_the_land_cover_rule() -> None:
+    """The kernel drops the FAI of a surface with sfr = 0; the land_cover rule notes it is unused."""
+    assert _morphology("evetr", sfr=0.0, height=0.0, fai=0.3) == []
+
 
 
 def test_missing_height_and_fai_are_left_to_the_land_cover_rule() -> None:
@@ -266,35 +266,18 @@ def test_zero_height_or_fai_on_an_active_surface_blocks(
     assert warnings == ([] if surface == "bldgs" else ["bldgs.faibldg"])
 
 
-def test_sample_absent_evergreen_trees_carry_a_zero_fai_and_are_quiet() -> None:
-    """evetr.sfr = 0 in the sample; its FAI placeholder is 0, its height unchecked."""
+def test_sample_absent_evergreen_trees_are_quiet() -> None:
+    """evetr.sfr = 0 in the sample; its FAI of 0.3 and its height are not checked."""
     data = _sample()
     evetr = _land_cover(data)["evetr"]
     assert evetr["sfr"]["value"] == pytest.approx(0.0)
-    assert evetr["fai_evergreen_tree"]["value"] == pytest.approx(0.0)
+    assert evetr["fai_evergreen_tree"]["value"] == pytest.approx(0.3)
     evetr["height_evergreen_tree"]["value"] = 0.0
 
     _, issues = _rule_issues(data)
 
     assert not [i for i in issues if i.yaml_path.startswith("evetr.")]
 
-
-def test_fai_given_for_absent_evergreen_trees_blocks() -> None:
-    data = _sample()
-    _land_cover(data)["evetr"]["fai_evergreen_tree"]["value"] = 0.3
-
-    report, issues = _rule_issues(data)
-
-    assert [
-        (i.severity, i.code, i.yaml_path) for i in issues if i.severity == "ERROR"
-    ] == [
-        (
-            "ERROR",
-            "LAND_COVER.MORPHOLOGY.FAI_WITHOUT_SURFACE",
-            "evetr.fai_evergreen_tree",
-        )
-    ]
-    assert report.verdict == "cannot_run"
 
 
 def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
@@ -307,3 +290,43 @@ def test_modelled_fai_skips_the_fai_checks_but_not_the_height_check() -> None:
     _, issues = _rule_issues(data)
 
     assert [(i.severity, i.yaml_path) for i in issues] == [("ERROR", "bldgs.bldgh")]
+
+
+def test_negative_height_on_an_active_surface_blocks() -> None:
+    data = _sample()
+    _land_cover(data)["bldgs"]["bldgh"]["value"] = -5.0
+
+    _, issues = _rule_issues(data)
+
+    assert [(i.severity, i.code) for i in issues] == [
+        ("ERROR", "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE")
+    ]
+
+
+def test_contradiction_blocks_through_the_cli_and_apply_changes_nothing(
+    tmp_path,
+) -> None:
+    """The public CLI reports the error; ``--science-fixes apply`` leaves the file alone."""
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli as suews_cli
+
+    data = _sample()
+    _land_cover(data)["dectr"]["height_deciduous_tree"]["value"] = 0.0
+    path = tmp_path / "zero_height.yml"
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    before = path.read_bytes()
+
+    result = CliRunner().invoke(
+        suews_cli, ["validate", "--dry-run", "--format", "json", str(path)]
+    )
+    report = supy.validate_config(path, forcing="off", science_fixes="apply")
+
+    assert result.exit_code != 0, result.output
+    assert "LAND_COVER.MORPHOLOGY.HEIGHT_NOT_POSITIVE" in result.output
+    morphology = [i for i in report.issues if i.rule_id == RULE_ID]
+    assert [(i.severity, i.yaml_path) for i in morphology if i.severity == "ERROR"] == [
+        ("ERROR", "dectr.height_deciduous_tree")
+    ]
+    assert not any(i.applied_fix for i in morphology)
+    assert path.read_bytes() == before

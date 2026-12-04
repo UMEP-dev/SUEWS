@@ -1217,9 +1217,7 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
     For buildings (``bldgs``), evergreen trees (``evetr``) and deciduous
     trees (``dectr``) with ``sfr > 0``, a height of zero is an error, and so
     is a frontal area index of zero when the model reads the supplied value
-    (``frontal_area_index: observed``). Under that option, a frontal area
-    index above zero on a surface with ``sfr`` of zero is also an error,
-    since there are no elements to present it. Under that option too, a building
+    (``frontal_area_index: observed``). Under that option, a building
     frontal area index far from the value the building geometry implies is a
     warning: the estimate is ``bldgh * sqrt(n_buildings * bldgs.sfr /
     surfacearea)`` for ``n_buildings`` square buildings, and the warning
@@ -1242,9 +1240,9 @@ def validate_roughness_element_morphology(context) -> list[ValidationResult]:
     -----
     - Missing heights and frontal area indices on active surfaces are
       reported by the ``land_cover`` rule, not here.
-    - On surfaces with ``sfr`` of zero (at most 1e-6) only a frontal area
-      index above zero is reported; their height is not checked, since the
-      model ignores it.
+    - Surfaces with ``sfr`` of zero are not checked: the model ignores
+      their height and frontal area index, and the ``land_cover`` rule
+      already notes that their parameters are unused.
     - Tree frontal area indices get no geometry warning, since tree crowns
       have no plan-geometry estimate comparable to the building one.
     """

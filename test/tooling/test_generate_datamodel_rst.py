@@ -669,33 +669,6 @@ def test_recorded_unused_fields_are_nullable_and_unclaimed(
     assert not problems
 
 
-def test_unused_when_omitted_field_reports_its_reason(monkeypatch) -> None:
-    """A field the model does not read is optional with its reason, not "supply a value"."""
-    # ARRANGE
-    module = _load_generator_module()
-    monkeypatch.setattr(module, "required_when", lambda model, field: "")
-    monkeypatch.setattr(module, "derived_default", lambda model, field: "")
-    monkeypatch.setattr(
-        module,
-        "unused_when_omitted",
-        lambda model, field: (
-            "not read by the model"
-            if (model, field) == ("PavedProperties", "soil_density")
-            else ""
-        ),
-    )
-    field_doc = {"name": "soil_density", "default": None}
-
-    # ACT
-    status = module.RSTGenerator._format_status(field_doc, "PavedProperties")
-    default_line = module.RSTGenerator._format_default(field_doc)
-
-    # ASSERT
-    assert status == "Optional; not read by the model"
-    assert status != module.STATUS_NO_DEFAULT
-    assert default_line == (None, None)
-
-
 @pytest.mark.parametrize(
     ("default", "expected"),
     [

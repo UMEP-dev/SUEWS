@@ -13,7 +13,7 @@ Every new GitHub issue opened on `UMEP-dev/SUEWS` MUST use the matching template
 - `.github/ISSUE_TEMPLATE/feature_request.md` -- new features or enhancements. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/general.md` -- dev tasks, maintenance, umbrellas, refactoring, CI, or discussions. [decision: software maintainer, 2026-12-03]
 - `.github/ISSUE_TEMPLATE/release-checklist.md` -- releases. [decision: software maintainer, 2026-12-03]
-- `.github/ISSUE_TEMPLATE/validation-rule.md` -- a new configuration check, or a change to what an existing check accepts or rejects (`.claude/rules/python/validation-rules.md`). [decision: software maintainer, 2026-12-04]
+- `.github/ISSUE_TEMPLATE/validation-rule.md` -- a new configuration check, or a deliberate change to what an existing check is meant to do; a check that misbehaves against its stated rule stays a bug report (`.claude/rules/python/validation-rules.md`, "Where a rule starts"). [decision: software maintainer, 2026-12-04]
 
 Two dedicated governance workflows use their own prescribed issue formats while preserving the separation from PR descriptions: child sub-issues created under a maintainer-approved decomposition table use the fixed minimal child body template in `.claude/rules/work-sizing.md` ("Canonical decomposition table and minimal child template"), and maintainer-ready rewrites or minimal maintainer summaries preserve the original report under `.agents/skills/triage-issue/references/rewrite-template.md`. [decision: software maintainer, 2026-12-03]
 

@@ -490,7 +490,11 @@ SPECIAL_WITNESSES: dict[str, str] = {
 NATIVE_WITNESSES: dict[str, str] = {
     "run_period": "test_check_readiness_run_period_and_blocking_backend",
 }
-_NATIVE_FILE = Path(__file__).with_name("test_validator_readiness_execution.py")
+_NATIVE_FILE = (
+    Path(__file__).resolve().parents[1]
+    / "native"
+    / "test_validator_readiness_execution.py"
+)
 
 
 _CONTROL_REPORT_CACHE: dict[

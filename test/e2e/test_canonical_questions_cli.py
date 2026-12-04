@@ -29,7 +29,9 @@ pytestmark = [pytest.mark.native, pytest.mark.e2e, pytest.mark.contract("C-API")
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-FIXTURE_PATH = REPO_ROOT / "test" / "mcp" / "fixtures" / "canonical_questions.yml"
+FIXTURE_PATH = (
+    REPO_ROOT / "test" / "fixtures" / "mcp" / "canonical_questions.yml"
+)
 
 
 pytestmark_skipif = pytest.mark.skipif(

@@ -57,7 +57,7 @@ misleading results.
 ### One Layer-3 question
 
 Pick one canonical question from
-[`fixtures/canonical_questions.yml`](fixtures/canonical_questions.yml).
+[`canonical_questions.yml`](canonical_questions.yml).
 Sue's **B5** is the most demanding because it forces the assistant to
 chain `search_schema` + `list_examples` + `query_knowledge`:
 

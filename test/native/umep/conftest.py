@@ -26,7 +26,7 @@ except ImportError:
 
 
 def pytest_collection_modifyitems(items):
-    """Auto-apply qgis + native + os_compat markers and skip condition to test/umep/.
+    """Auto-apply qgis + native + os_compat markers and skip condition to test/native/umep/.
 
     UMEP tests exercise the QGIS plugin-facing wrapper surface including
     ``SUEWSSimulation.run()`` in ``test_processor.py``, so they carry the
@@ -35,8 +35,9 @@ def pytest_collection_modifyitems(items):
     platform skip below enforces that at runtime.
     """
     for item in items:
-        # Only apply to tests in test/umep/
-        if "test/umep" in str(item.fspath) or "test\\umep" in str(item.fspath):
+        # Only apply to tests in test/native/umep/
+        fspath_str = str(item.fspath)
+        if "test/native/umep" in fspath_str or "test\\native\\umep" in fspath_str:
             existing = {m.name for m in item.iter_markers()}
             if "qgis" not in existing:
                 item.add_marker(pytest.mark.qgis)

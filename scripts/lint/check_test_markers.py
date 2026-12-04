@@ -3121,9 +3121,33 @@ def compare_ast_guards_against_baseline(
     return errs
 
 
+def _check_bijection_violation(
+    rel_posix: str,
+    tree: ast.Module | None,
+    *,
+    is_auto: bool,
+) -> str | None:
+    """Return any Wave 3 axis-directory bijection violation for one file."""
+    if is_auto:
+        return check_wave3_directory_bijection(rel_posix, "native", is_e2e=False)
+    if tree is None:
+        return None
+    mod_markers, _ = _extract_scope_pytestmark(tree.body)
+    primary_axes = mod_markers & AXIS_MARKERS
+    if len(primary_axes) != 1:
+        return None
+    return check_wave3_directory_bijection(
+        rel_posix,
+        next(iter(primary_axes)),
+        is_e2e=("e2e" in mod_markers),
+    )
+
+
 def _check_axis_markers(
     repo_root: Path,
     test_files: list[Path],
+    *,
+    enforce_wave3_bijection: bool = False,
 ) -> tuple[int, int, list[str], list[str], AstGuardScan]:
     """Scan test files for single-axis markers and syntactic AST guards in one pass."""
     violations: list[str] = []
@@ -3160,6 +3184,10 @@ def _check_axis_markers(
         )
         if err is not None:
             violations.append(err)
+        elif enforce_wave3_bijection:
+            bijection_err = _check_bijection_violation(rel_posix, tree, is_auto=is_auto)
+            if bijection_err is not None:
+                violations.append(bijection_err)
         if tree is not None:
             part = scan_file_ast_guards(rel_posix, source, tree=tree)
             ast_scan.parametrised_simulation.update(part.parametrised_simulation)
@@ -3237,18 +3265,21 @@ def main(argv: list[str]) -> int:
         print(_to_ascii(f"[X] test/ not found under {repo_root}"), file=sys.stderr)
         return 1
 
+    test_layout = _detect_test_tree_layout(test_root)
     test_files, lane_errors, orphans = _check_lane_coverage(
         repo_root, test_root=test_root
     )
     checked, auto_applied, violations, read_errors, ast_scan = _check_axis_markers(
-        repo_root, test_files
+        repo_root,
+        test_files,
+        enforce_wave3_bijection=(test_layout == "wave3"),
     )
     baseline_path, ast_errors = _eval_ast_baseline(
         ast_scan,
         repo_root,
         args.ast_baseline,
         args.update_ast_baseline,
-        scan_layout=_detect_test_tree_layout(test_root),
+        scan_layout=test_layout,
     )
 
     failed = False

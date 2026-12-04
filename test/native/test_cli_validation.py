@@ -218,7 +218,12 @@ def test_validate_second_run_not_truncated(suews_validate_exe, tmp_path):
 @pytest.mark.e2e
 def test_validate_issue_1097_fixture(suews_validate_exe, tmp_path):
     """The issue #1097 fixture should still yield non-empty, meaningful outputs."""
-    fixture = Path(__file__).parent / "data" / "issue_1097" / "yaml_setup.yml"
+    fixture = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "issue_1097"
+        / "yaml_setup.yml"
+    )
     if not fixture.exists():
         pytest.skip("Issue 1097 fixture data not available")
 

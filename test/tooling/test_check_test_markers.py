@@ -3000,3 +3000,53 @@ def test_helper_varargs_and_non_subprocess_param_limit_exclusion() -> None:
     assert scan_ns.scan_errors == []
     assert scan_ns.unmarked_e2e == {}
     assert scan_ns.e2e_command_counts == {}
+
+
+@pytest.mark.core
+def test_main_enforces_wave3_directory_bijection_when_wave3_layout(
+    tmp_path: Path, capsys
+) -> None:
+    """Wave 3 trees enforce axis/e2e directory bijection in check_test_markers.main()."""
+    makefile = (
+        "TEST_DEFAULT_PATHS := test/core\n"
+        "TEST_WAVE3_DEFAULT_PATHS := test/tooling test/unit test/native test/physics test/e2e\n"
+    )
+    repo_bad = _make_repo(
+        tmp_path / "bad_axis",
+        {
+            "test/unit/test_wrong_dir.py": (
+                "import pytest\npytestmark = pytest.mark.physics\ndef test_a(): pass\n"
+            ),
+        },
+        makefile=makefile,
+    )
+    assert _run(repo_bad) == 1
+    assert "expects 'test/physics/'" in capsys.readouterr().err
+
+    repo_e2e = _make_repo(
+        tmp_path / "bad_e2e",
+        {
+            "test/native/test_cli_wrong.py": (
+                "import pytest\n"
+                "pytestmark = [pytest.mark.native, pytest.mark.e2e]\n"
+                "def test_cli(): pass\n"
+            ),
+        },
+        makefile=makefile,
+    )
+    assert _run(repo_e2e) == 1
+    assert "expects 'test/e2e/'" in capsys.readouterr().err
+
+    repo_ok = _make_repo(
+        tmp_path / "ok_wave3",
+        {
+            "test/tooling/test_t.py": "import pytest\npytestmark = pytest.mark.tooling\ndef test_t(): pass\n",
+            "test/unit/test_u.py": "import pytest\npytestmark = pytest.mark.unit\ndef test_u(): pass\n",
+            "test/native/test_n.py": "import pytest\npytestmark = pytest.mark.native\ndef test_n(): pass\n",
+            "test/native/umep/test_q.py": "def test_q(): pass\n",
+            "test/physics/test_p.py": "import pytest\npytestmark = pytest.mark.physics\ndef test_p(): pass\n",
+            "test/e2e/test_e.py": "import pytest\npytestmark = [pytest.mark.unit, pytest.mark.e2e]\ndef test_e(): pass\n",
+        },
+        makefile=makefile,
+    )
+    assert _run(repo_ok) == 0, capsys.readouterr().err

@@ -112,7 +112,7 @@ def test_validate_known_bad_config_returns_actionable_diagnostics() -> None:
     """
     from suews_mcp.tools import validate_config
 
-    bad_fixture = REPO_ROOT / "test" / "mcp" / "fixtures" / "known_bad_config.yml"
+    bad_fixture = REPO_ROOT / "test" / "fixtures" / "mcp" / "known_bad_config.yml"
     assert bad_fixture.exists(), f"Bad fixture missing at {bad_fixture}."
 
     envelope = validate_config(

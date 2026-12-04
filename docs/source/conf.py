@@ -415,7 +415,7 @@ html_theme_options = dict(
     home_page_in_toc=False,
     extra_footer=f"""<p>Version: {git_version_string} |
     Commit: <a href="https://github.com/UMEP-dev/SUEWS/commit/{git_commit_full}">{git_commit_short}</a> |
-    <a href="https://umep-dev.github.io/SUEWS/brand/showcase.html">Brand</a></p>""",
+    <a href="https://suews.io/brand/">Brand</a></p>""",
     # Keep the PyData top navbar empty, as sphinx_book_theme intends. When this
     # key is absent, pydata-sphinx-theme 0.20 adds a search field to it, which
     # renders a hidden navbar carrying its own sidebar toggles; the theme JS
@@ -481,6 +481,7 @@ html_static_path = ["_static"]
 # Paired with the `publications_topic_annotate` extension, which stamps each
 # bibliography <li> with pub-entry + pub-kw-<slug> classes the JS reads.
 html_css_files = [
+    "https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap",
     "publications-filter.css",
 ]
 html_js_files = [

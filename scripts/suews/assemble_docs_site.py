@@ -23,6 +23,13 @@ CALVER_RE = re.compile(r"^(?P<year>\d{4})\.(?P<month>\d+)\.(?P<day>\d+)$")
 SITE_HOME_URL = "https://suews.io/"
 _NAVBAR_LOGO_RE = re.compile(r'<a class="navbar-brand logo" href="[^"]*">')
 _RTD_HOME_RE = re.compile(r'<a href="[^"]*" class="icon icon-home">')
+BRAND_FONTS_CSS_URL = (
+    "https://fonts.googleapis.com/css2?"
+    "family=Instrument+Sans:wght@400;500;600;700&"
+    "family=JetBrains+Mono:wght@400;500&display=swap"
+)
+LEGACY_BRAND_SHOWCASE_URL = "https://umep-dev.github.io/SUEWS/brand/showcase.html"
+BRAND_HOME_URL = "https://suews.io/brand/"
 
 
 def sort_version_tags(tags: list[str]) -> list[str]:
@@ -437,6 +444,55 @@ def rewrite_logo_links(
     return updated
 
 
+def sync_brand_theme(
+    path_version_dir: Path,
+    *,
+    path_brand_css: Path,
+    fonts_css_url: str = BRAND_FONTS_CSS_URL,
+) -> int:
+    """Sync the current SUEWS brand stylesheet and fonts into a modern version tree.
+
+    Only version directories that already ship ``_static/brand.css`` (modern
+    ``sphinx-book-theme`` releases) are updated; legacy RTD-theme archives such
+    as ``2019a`` and ``2020a`` are left untouched. Also repairs the retired
+    ``brand/showcase.html`` footer link if present.
+
+    Parameters
+    ----------
+    path_version_dir : Path
+        Root directory of a rendered documentation version.
+    path_brand_css : Path
+        Canonical ``docs/source/_static/brand.css`` stylesheet to copy in.
+    fonts_css_url : str, optional
+        Webfont stylesheet URL injected into ``<head>`` when not already present.
+
+    Returns
+    -------
+    int
+        Number of HTML files updated.
+    """
+    target_css = path_version_dir / "_static" / "brand.css"
+    if not target_css.is_file() or not path_brand_css.is_file():
+        return 0
+
+    shutil.copy2(path_brand_css, target_css)
+    font_link = f'<link rel="stylesheet" href="{html.escape(fonts_css_url, quote=True)}" />\n'
+    updated = 0
+    for html_path in sorted(path_version_dir.rglob("*.html")):
+        text = html_path.read_text(encoding="utf-8", errors="replace")
+        if 'http-equiv="refresh"' in text:
+            continue
+        new_text = text
+        if "</head>" in new_text and "Instrument+Sans" not in new_text:
+            new_text = new_text.replace("</head>", font_link + "</head>", 1)
+        if LEGACY_BRAND_SHOWCASE_URL in new_text:
+            new_text = new_text.replace(LEGACY_BRAND_SHOWCASE_URL, BRAND_HOME_URL)
+        if new_text != text:
+            html_path.write_text(new_text, encoding="utf-8")
+            updated += 1
+    return updated
+
+
 def write_redirect_stubs(path_version_dir: Path, path_redirects: Path) -> int:
     """Write static HTML redirect stubs inside one version directory.
 
@@ -483,6 +539,7 @@ def assemble_docs_site(
     stable_tag: str | None = None,
     path_redirects: Path | None = None,
     path_archive: Path | None = None,
+    path_brand_css: Path | None = None,
     fallback_stable_from_latest: bool = False,
 ) -> dict[str, Any]:
     """Assemble the complete multi-version documentation tree.
@@ -505,6 +562,9 @@ def assemble_docs_site(
     path_archive : Path | None, optional
         Optional ``site/releases/archive.yaml`` file used to emit same-origin
         redirect stubs and switcher entries for PDF-only historical releases.
+    path_brand_css : Path | None, optional
+        Optional canonical ``brand.css`` synced into modern archived versions
+        and ``stable/`` so styling matches ``latest/`` and ``suews.io``.
     fallback_stable_from_latest : bool, optional
         When ``True`` and no archives are present, mirror ``latest/`` into
         ``stable/`` so local or bootstrap previews remain navigable.
@@ -513,7 +573,8 @@ def assemble_docs_site(
     -------
     dict[str, Any]
         Summary dictionary with ``stable_tag``, ``versions``, ``pdf_versions``,
-        ``redirects_written``, and ``fallback_switcher_pages``.
+        ``redirects_written``, ``fallback_switcher_pages``, and
+        ``brand_theme_pages``.
     """
     if not path_latest.is_dir():
         raise FileNotFoundError(f"Latest docs directory not found: {path_latest}")
@@ -569,6 +630,18 @@ def assemble_docs_site(
         if version_dir.is_dir():
             logo_links_rewritten += rewrite_logo_links(version_dir)
 
+    brand_theme_pages = 0
+    if path_brand_css and path_brand_css.is_file():
+        for tag in sorted_tags:
+            brand_theme_pages += sync_brand_theme(
+                path_out / tag,
+                path_brand_css=path_brand_css,
+            )
+        brand_theme_pages += sync_brand_theme(
+            path_out / "stable",
+            path_brand_css=path_brand_css,
+        )
+
     redirects_written = 0
     if path_redirects and path_redirects.is_file():
         redirects_written += write_redirect_stubs(path_out / "latest", path_redirects)
@@ -612,6 +685,7 @@ def assemble_docs_site(
         "redirects_written": redirects_written,
         "fallback_switcher_pages": fallback_injected,
         "logo_links_rewritten": logo_links_rewritten,
+        "brand_theme_pages": brand_theme_pages,
     }
 
 
@@ -672,6 +746,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional site/releases/archive.yaml for PDF-only legacy version redirects.",
     )
     parser.add_argument(
+        "--brand-css",
+        type=Path,
+        default=Path("docs/source/_static/brand.css"),
+        help="Canonical brand.css synced into modern archived versions and stable/.",
+    )
+    parser.add_argument(
         "--fallback-stable-from-latest",
         action="store_true",
         help="Mirror latest/ into stable/ when no historical archives are present.",
@@ -685,6 +765,7 @@ def main(argv: list[str] | None = None) -> int:
         stable_tag=args.stable_tag,
         path_redirects=args.redirects_file,
         path_archive=args.archive_yaml,
+        path_brand_css=args.brand_css,
         fallback_stable_from_latest=args.fallback_stable_from_latest,
     )
     print(

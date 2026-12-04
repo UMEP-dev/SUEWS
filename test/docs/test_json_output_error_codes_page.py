@@ -16,15 +16,8 @@ pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-API", "C-ERROR")]
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 GENERATOR = PROJECT_ROOT / "docs" / "generate_error_codes_rst.py"
-PAGE = PROJECT_ROOT / "docs" / "source" / "contributing" / "json-output-integration.rst"
-FRAGMENT = (
-    PROJECT_ROOT
-    / "docs"
-    / "source"
-    / "contributing"
-    / "_generated"
-    / "error_codes_table.rst.inc"
-)
+PAGE = PROJECT_ROOT / "dev-ref" / "json-output-integration.rst"
+FRAGMENT = PROJECT_ROOT / "dev-ref" / "_generated" / "error_codes_table.rst.inc"
 
 _INCLUDE_RE = re.compile(r"^\.\. include::\s+(\S+)\s*$", re.MULTILINE)
 _ROW_RE = re.compile(

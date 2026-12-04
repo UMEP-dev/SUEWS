@@ -7,7 +7,7 @@ Command-Line Tools
 
 SUEWS (Surface Urban Energy and Water Balance Scheme) provides command-line tools for common operations without requiring Python scripting.
 
-All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands (all except ``run`` and ``suews schema`` subcommands ``info``/``migrate``/``version``; ``suews schema export`` writes raw JSON Schema rather than the envelope, and for ``knowledge`` and ``contracts`` the flag lives on their subcommands) accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see :doc:`/contributing/json-output-integration`).
+All tools are subcommands of a single ``suews`` command. Run ``suews --help`` for the list, and ``suews <subcommand> --help`` for the options of each one. Most subcommands (all except ``run`` and ``suews schema`` subcommands ``info``/``migrate``/``version``; ``suews schema export`` writes raw JSON Schema rather than the envelope, and for ``knowledge`` and ``contracts`` the flag lives on their subcommands) accept ``--format json``, which writes the standard SUEWS JSON envelope to stdout (see `JSON output integration <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/json-output-integration.rst>`_ in ``dev-ref/``).
 
 .. note::
 
@@ -101,7 +101,7 @@ Related Documentation
 - :doc:`/inputs/converter` - Configuration converter CLI guide (see :doc:`converter` for the Python API)
 - :doc:`/inputs/yaml/validation` - Configuration validation workflow and options
 - :ref:`validation_rulebook` - Every rule applied by ``suews validate``
-- :doc:`/contributing/schema/schema_cli` - Schema management CLI guide
-- :ref:`data_interface_versioning` - Versioned forcing and output data contracts
+- `Schema management CLI guide <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/schema_cli.rst>`_ - Schema CLI reference in ``dev-ref/``
+- `Data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_ - Versioned forcing and output data contracts in ``dev-ref/``
 - :doc:`knowledge-pack` - Source-evidence knowledge pack format and source policy
 - :doc:`/inputs/yaml/index` - YAML configuration reference

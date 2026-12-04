@@ -30,7 +30,7 @@ inspected or exported locally with ``suews contracts info output`` and
 ``suews contracts export output``, or retrieved from the published static
 artefacts at `https://suews.io/contracts/output/ <https://suews.io/contracts/output/>`_
 (build packaged releases locally with ``make contracts-site``; see
-:ref:`data_interface_versioning`).
+`data interface versioning <https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/data_interface_versioning.rst>`_).
 
 .. toctree::
    :maxdepth: 1

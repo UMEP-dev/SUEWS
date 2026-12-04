@@ -139,7 +139,6 @@ How to support SUEWS?
    integration/index
    troubleshooting
    benchmark/benchmark_report
-   benchmark/drift
    notation
    Release history <https://suews.io/releases/>
 
@@ -151,7 +150,6 @@ How to support SUEWS?
    :hidden:
 
    contributing/contributing
-   contributing/schema/index
    acknowledgement
    GitHub repository <https://github.com/UMEP-dev/SUEWS>
 

@@ -521,6 +521,53 @@ def _strip_ref_blocks(obj):
 
 
 
+def _yaml_line_key(line: str):
+    """Return ``(key_column, key, dash_column)`` for a block-YAML line.
+
+    ``None`` for blank and comment lines. ``key`` is ``None`` when the line
+    holds no mapping key; ``dash_column`` is set when the line opens a list
+    item.
+    """
+    stripped = line.lstrip(" ")
+    if not stripped or stripped.startswith("#"):
+        return None
+    column = len(line) - len(stripped)
+    dash_column = None
+    if stripped.startswith("- "):
+        dash_column = column
+        rest = stripped[2:].lstrip(" ")
+        column += len(stripped) - len(rest)
+        stripped = rest
+    key, sep, _ = stripped.partition(":")
+    return column, (key.strip() if sep else None), dash_column
+
+
+def _sibling_keys(lines, index: int, column: int) -> set:
+    """Keys at ``column`` in the same mapping as ``lines[index]``."""
+    keys = set()
+    for i in range(index - 1, -1, -1):
+        info = _yaml_line_key(lines[i])
+        if info is None:
+            continue
+        col, key, dash = info
+        if col < column:
+            break
+        if col == column and key:
+            keys.add(key)
+        if dash is not None and dash < column:
+            break
+    for i in range(index + 1, len(lines)):
+        info = _yaml_line_key(lines[i])
+        if info is None:
+            continue
+        col, key, dash = info
+        if col < column or (dash is not None and dash < column):
+            break
+        if col == column and key:
+            keys.add(key)
+    return keys
+
+
 def handle_renamed_parameters(yaml_content: str, skip=()):
     lines = yaml_content.split("\n")
     replacements = []
@@ -534,6 +581,12 @@ def handle_renamed_parameters(yaml_content: str, skip=()):
             continue
         new_key = RENAMED_PARAMS.get(old_key)
         if new_key is not None:
+            column = len(line) - len(line.lstrip(" "))
+            # Both spellings in one mapping: leave the legacy line alone so
+            # the document keeps the user's two values (the conflict itself is
+            # reported by the checks) instead of gaining a duplicate key.
+            if new_key in _sibling_keys(lines, i, column):
+                continue
             indent = line[: len(line) - len(stripped)]
             value = rest.strip()
             lines[i] = (

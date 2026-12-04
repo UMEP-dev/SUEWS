@@ -33,8 +33,9 @@ _SNAPSHOT = load_snapshot()
 
 # Each case runs the command once per profile; on the Linux reference runner
 # that is 10 to 30 CPU seconds per case. ``stebbs_on`` stops at the public-mode
-# gate before any check runs, so it stays fast.
-_FAST_CASES = {"stebbs_on"}
+# gate before any check runs, and ``release_2026.6.5`` (one command profile)
+# is rejected in one in-memory run, so both stay fast.
+_FAST_CASES = {"stebbs_on", "release_2026.6.5"}
 
 
 @pytest.mark.parametrize(

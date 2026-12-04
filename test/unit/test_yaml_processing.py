@@ -462,6 +462,35 @@ sites:
         self.assertNotIn("model.physics.rsl_method", extra_paths)
         self.assertNotIn("model.physics.gs_model", extra_paths)
 
+    def test_legacy_key_beside_its_current_spelling_is_left_in_place(self):
+        """A legacy key is not renamed onto a sibling that already has the new name."""
+        content = (
+            "model:\n"
+            "  physics:\n"
+            "    net_radiation:\n"
+            "      value: 3\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+            "sites:\n"
+            "- name: a\n"
+            "  properties:\n"
+            "    lat: 1\n"
+            "- netradiationmethod: 2\n"
+            "  other: 0\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
+
+        renamed, replacements = handle_renamed_parameters(
+            content.replace("    net_radiation:\n      value: 3\n", "")
+        )
+        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
+        self.assertEqual(
+            yaml.safe_load(renamed)["model"]["physics"]["net_radiation"]["value"], 1
+        )
+
     def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
         """Legacy control keys should migrate before Phase A structure checks."""
         legacy_data = deepcopy(self.standard_data)

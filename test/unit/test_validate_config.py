@@ -2764,3 +2764,53 @@ def test_schema_info_recommended_dry_run_command_succeeds(
     envelope = json.loads(run_res.stdout)
     _assert_sample_geometry_warning_only(envelope)
     assert envelope["data"]["is_valid"] is True
+
+
+class _DuplicateKeyLoader(yaml.SafeLoader):
+    """Safe loader that rejects a mapping with a repeated key."""
+
+
+def _construct_unique_mapping(loader, node, deep=False):
+    keys = [loader.construct_object(k, deep=deep) for k, _ in node.value]
+    repeated = {k for k in keys if keys.count(k) > 1}
+    if repeated:
+        raise AssertionError(f"repeated keys {sorted(repeated)} at {node.start_mark}")
+    return loader.construct_mapping(node, deep=deep)
+
+
+_DuplicateKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
+
+
+def test_rejected_run_keeps_both_spellings_in_updated_yaml(tmp_path: Path) -> None:
+    """Old and new spelling with a missing forcing file: no duplicate key is written.
+
+    The forcing error rejects the run before the later checks replace the
+    document, so the published YAML is the structural check's annotated copy;
+    it must keep the user's two values rather than rename one into the other.
+    """
+    from supy.cmd.validate_config import cli as validate_cli
+
+    data = _sample_dict_template()
+    physics = data["model"]["physics"]
+    current = physics["net_radiation"]
+    legacy = {"value": 1}
+    physics["netradiationmethod"] = legacy
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    cfg = tmp_path / "both.yml"
+    cfg.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    updated = tmp_path / "updated_both.yml"
+    assert updated.is_file()
+    text = updated.read_text(encoding="utf-8")
+    published = yaml.load(text, Loader=_DuplicateKeyLoader)
+    published_physics = published["model"]["physics"]
+    assert published_physics["net_radiation"] == current
+    assert published_physics["netradiationmethod"] == legacy
+    assert 'changed into "net_radiation"' not in text

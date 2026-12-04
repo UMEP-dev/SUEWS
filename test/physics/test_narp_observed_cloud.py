@@ -37,10 +37,6 @@ def test_observed_cloud_sets_incoming_longwave(
     if method == 1002:
         # Urban SPARTACUS requires a facet-resolved storage scheme.
         config.model.physics.storage_heat = 5
-        # The top layer of the sample grid lies above both tree crowns.
-        layers = config.sites[0].properties.vertical_layers
-        layers.veg_frac.value[-1] = 0.0
-        layers.veg_scale.value[-1] = 0.0
     _, weather = sample_forcing_parsed(TIMESTEPS_PER_DAY)
     cloud = np.resize([0.0, 0.2, 0.8, 1.0], len(weather))
     tair, rh, pressure = 20.0, 50.0, 1013.0

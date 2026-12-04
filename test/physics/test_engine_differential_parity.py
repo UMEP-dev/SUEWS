@@ -59,7 +59,7 @@ def _load_physics_anchors():
     if existing is not None:
         return existing
     anchor_path = (
-        Path(__file__).resolve().parents[1] / "data_model" / "_physics_anchors.py"
+        Path(__file__).resolve().parents[1] / "unit" / "_physics_anchors.py"
     )
     spec = importlib.util.spec_from_file_location(module_name, anchor_path)
     assert spec is not None and spec.loader is not None

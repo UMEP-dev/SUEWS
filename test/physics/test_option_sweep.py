@@ -136,9 +136,8 @@ OPTION_VALUES_REFUSED = {
     ("net_radiation", 100): "forcing column 'ldown'",
     ("net_radiation", 200): "forcing column 'fcld'",
     # SPARTACUS with buildings needs a facet-resolved storage heat method
-    # (gh#1834) and zero vegetation above tree crowns, which the sample's
-    # storage_heat=1 and vertical layers do not satisfy; varying one option
-    # at a time cannot satisfy the paired rules.
+    # (gh#1834), which the sample's storage_heat=1 does not satisfy; varying
+    # one option at a time cannot satisfy the paired rule.
     ("net_radiation", 1001): "SPARTACUS with buildings",
     ("net_radiation", 1002): "SPARTACUS with buildings",
     ("net_radiation", 1003): "SPARTACUS with buildings",
@@ -269,7 +268,6 @@ class CoupledOptionCase:
     physics_overrides: Mapping[str, Enum]
     forcing_columns: tuple[str, ...] = ()
     enable_stebbs: bool = False
-    spartacus_vertical_layers: bool = False
     soil_observation: bool = False
 
 
@@ -332,7 +330,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         },
         forcing_columns=("ldown",),
         enable_stebbs=True,
-        spartacus_vertical_layers=True,
     ),
     CoupledOptionCase(
         case_id="spartacus_ldown_cloud_stebbs",
@@ -346,7 +343,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
         },
         forcing_columns=("fcld",),
         enable_stebbs=True,
-        spartacus_vertical_layers=True,
     ),
     CoupledOptionCase(
         case_id="spartacus_ldown_air_stebbs",
@@ -359,7 +355,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
             "storage_heat": StorageHeatMethod.STEBBS,
         },
         enable_stebbs=True,
-        spartacus_vertical_layers=True,
     ),
     CoupledOptionCase(
         case_id="emissions_stebbs_spartacus_air",
@@ -370,7 +365,6 @@ COUPLED_OPTION_RUNS: tuple[CoupledOptionCase, ...] = (
             "emissions": EmissionsMethod.STEBBS,
         },
         enable_stebbs=True,
-        spartacus_vertical_layers=True,
     ),
     CoupledOptionCase(
         case_id="emissions_observed",
@@ -545,12 +539,6 @@ def build_coupled_case(
     config = build_sweep_config(base_config, case.physics_overrides)
     if case.enable_stebbs:
         config.model.physics.stebbs.enabled = True
-    if case.spartacus_vertical_layers:
-        for site in config.sites:
-            # The top vertical layer in the sample sits above both tree crowns.
-            layers = site.properties.vertical_layers
-            layers.veg_frac.value[-1] = 0.0
-            layers.veg_scale.value[-1] = 0.0
     if case.soil_observation:
         non_water = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
         for site in config.sites:

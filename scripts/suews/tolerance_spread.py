@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measure the zero-tolerance spread of the full-year sample comparison.
 
-The physics regression in ``test/core/test_sample_output.py`` compares the
+The physics regression in ``test/physics/test_sample_output.py`` compares the
 engine's full-year run of the sample configuration against the vendored
 reference and accepts each variable within a tolerance. Every tolerance there
 is a bare number: nothing records the cross-platform and cross-CPython spread
@@ -35,6 +35,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import stat
 import subprocess
 import sys
 import tempfile
@@ -45,15 +46,45 @@ import numpy as np
 SCHEMA_VERSION = 1
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 TEST_DIR = PROJECT_ROOT / "test"
-TEST_CORE_DIR = TEST_DIR / "core"
+TEST_PHYSICS_DIR = TEST_DIR / "physics"
 # The full-year test allows the engine this long; the spread run is the same run.
 ENGINE_TIMEOUT_SECONDS = 1800
 BUILD_PROFILE_ENV = "SUEWS_BUILD_PROFILE"
 
 
+def _is_safe_regular_file(base_dir: Path, subdir: str, filename: str) -> bool:
+    """Return True if ``base_dir / subdir / filename`` is a regular file with no symlinks."""
+    resolved_base = base_dir.resolve()
+    current = resolved_base
+    for part in (subdir, filename):
+        current = current / part
+        try:
+            st = os.lstat(current)
+        except FileNotFoundError:
+            return False
+        if stat.S_ISLNK(st.st_mode) or current.is_symlink() or current.is_junction():
+            raise ValueError(f"Symlink or junction component not permitted: {current}")
+    resolved_file = current.resolve(strict=True)
+    if not resolved_file.is_relative_to(resolved_base):
+        raise ValueError(f"Path escapes test directory: {current}")
+    return stat.S_ISREG(os.lstat(current).st_mode)
+
+
+def _resolve_sample_test_dir(test_dir: Path = TEST_DIR) -> Path:
+    """Locate ``test/physics/`` containing ``test_sample_output.py``."""
+    if test_dir.is_symlink() or test_dir.is_junction():
+        raise ValueError(f"Symlink or junction test directory not permitted: {test_dir}")
+    if _is_safe_regular_file(test_dir, "physics", "test_sample_output.py"):
+        return test_dir / "physics"
+    raise FileNotFoundError(
+        f"test_sample_output.py not found in: {test_dir / 'physics' / 'test_sample_output.py'}"
+    )
+
+
 def _import_sample_test():
     """Import the sample-output test module so its helpers are reused, not copied."""
-    for path in (TEST_DIR, TEST_CORE_DIR):
+    sample_dir = _resolve_sample_test_dir(TEST_DIR)
+    for path in (TEST_DIR, sample_dir):
         if str(path) not in sys.path:
             sys.path.insert(0, str(path))
     import test_sample_output as sample  # noqa: PLC0415

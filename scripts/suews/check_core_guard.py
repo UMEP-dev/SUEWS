@@ -76,7 +76,7 @@ else:
     from pytest_shard import shard_of
 
 EXACT_REFERENCE_TEST = (
-    "test/core/test_sample_output_exact.py::"
+    "test/physics/test_sample_output_exact.py::"
     "test_sample_run_reproduces_reference_exactly"
 )
 LINUX = ("manylinux", "x86_64")
@@ -234,7 +234,9 @@ def load_allowlist(path: Path) -> tuple[list[dict[str, str]], list[dict[str, str
 
 
 def check_collection_skips(
-    skips: dict[str, str], allowed: list[dict[str, str]], report: Report
+    skips: dict[str, str],
+    allowed: list[dict[str, str]],
+    report: Report,
 ) -> None:
     """Refuse modules that skipped at collection unless each is allowlisted."""
     listed = {entry["node_id"]: entry for entry in allowed}
@@ -534,9 +536,7 @@ def check_linux_lane(
             unexpected,
         )
 
-    allowed = {
-        entry["node_id"]: entry for entry in allowlist if entry.get("lane") == kind
-    }
+    allowed = {entry["node_id"]: entry for entry in allowlist if entry.get("lane") == kind}
     if kind == "abi3_smoke":
         _check_abi3_smoke_lane(
             name, expression, expected, outcomes, inventory, allowed, report
@@ -690,7 +690,11 @@ def run_guard(
     inventory, collection_skips = load_inventory(inventories[0])
     report.note(f"inventory: {len(inventory)} tests from {inventories[0].name}")
     allowlist, allowed_skips = load_allowlist(allowlist_path)
-    check_collection_skips(collection_skips, allowed_skips, report)
+    check_collection_skips(
+        collection_skips,
+        allowed_skips,
+        report,
+    )
 
     required = _required_lanes(
         schema=resolved,
@@ -736,7 +740,13 @@ def run_guard(
             else tier
         )
         check_linux_lane(
-            key, union, inventory, lane_tier, allowlist, report, schema=resolved
+            key,
+            union,
+            inventory,
+            lane_tier,
+            allowlist,
+            report,
+            schema=resolved,
         )
     return report
 

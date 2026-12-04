@@ -23,7 +23,7 @@
   ],
   "collection_skips": [
     {
-      "node_id": "test/docs/test_code_text_checks.py",
+      "node_id": "test/tooling/test_code_text_checks.py",
       "reason": "Module-level pytest.importorskip('numpydoc'): numpydoc is a dev extra the api lanes do not install. The module carries no core test."
     }
   ]

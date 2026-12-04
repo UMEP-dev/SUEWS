@@ -53,21 +53,22 @@ from typing import NoReturn
 
 AXIS_MARKERS: frozenset[str] = frozenset({"tooling", "unit", "native", "physics"})
 RETIRED_AXIS_MARKERS: frozenset[str] = frozenset({"api"})
+WAVE3_LAYOUT_DIRS: tuple[str, ...] = (
+    "test/tooling",
+    "test/unit",
+    "test/native",
+    "test/physics",
+    "test/e2e",
+)
 
 # Directories whose tests pick up their primary axis (`native`) automatically
 # via pytest_collection_modifyitems. Files under these prefixes do not declare
 # a module-level axis (but are still checked for conflicts and lane coverage).
-AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/umep/",)
+AUTO_APPLIED_DIRS: tuple[str, ...] = ("test/native/umep/",)
 
 # Documented peripheral test surfaces intentionally excluded from Makefile's
 # TEST_DEFAULT_PATHS (see Makefile and .claude/rules/00-project-essentials.md).
-PERIPHERAL_TEST_DIRS: tuple[str, ...] = (
-    "test/cmd",
-    "test/mcp",
-    "test/docs",
-    "test/knowledge",
-    "test/umep",
-)
+PERIPHERAL_TEST_DIRS: tuple[str, ...] = ("test/native/umep",)
 
 # Make parser regexes (applied to leading-whitespace-trimmed non-recipe lines).
 _MAKE_WHITESPACE = " \t"
@@ -840,6 +841,71 @@ def is_auto_applied(rel: Path) -> bool:
     return any(rel_posix.startswith(prefix) for prefix in AUTO_APPLIED_DIRS)
 
 
+def expected_wave3_dir(primary_axis: str, *, is_e2e: bool = False) -> str:
+    """Return the Wave 3 top-level test directory for ``primary_axis`` and ``e2e``.
+
+    Enforced by ``main()`` under the ``test/{tooling,unit,native,physics,e2e}/``
+    directory bijection (#2368).
+
+    Parameters
+    ----------
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str
+        Expected Wave 3 directory prefix (for example ``"test/unit"`` or
+        ``"test/e2e"``).
+    """
+    if primary_axis not in AXIS_MARKERS:
+        raise ValueError(
+            f"unknown primary axis {primary_axis!r}; expected one of {sorted(AXIS_MARKERS)}"
+        )
+    return "test/e2e" if is_e2e else f"test/{primary_axis}"
+
+
+def check_wave3_directory_bijection(
+    rel_posix: str,
+    primary_axis: str,
+    *,
+    is_e2e: bool = False,
+) -> str | None:
+    """Check whether ``rel_posix`` matches its Wave 3 axis-bijection directory.
+
+    Enforced by ``main()`` (#2368). Returns ``None`` when
+    ``rel_posix`` lies under :func:`expected_wave3_dir`, or an ASCII diagnostic
+    otherwise.
+
+    Parameters
+    ----------
+    rel_posix : str
+        Repository-relative POSIX path to a test file.
+    primary_axis : str
+        Primary dependency axis in ``AXIS_MARKERS``.
+    is_e2e : bool, optional
+        Whether the test file carries the ``e2e`` marker (default ``False``).
+
+    Returns
+    -------
+    str | None
+        ``None`` when the path matches the Wave 3 bijection, else a diagnostic.
+    """
+    expected = expected_wave3_dir(primary_axis, is_e2e=is_e2e)
+    normalised = rel_posix.replace("\\", "/")
+    while normalised.startswith("./"):
+        normalised = normalised[2:]
+    if normalised.startswith(f"{expected}/"):
+        return None
+    marker_desc = f"{primary_axis}+e2e" if is_e2e else primary_axis
+    return (
+        f"{normalised}: Wave 3 directory bijection expects '{expected}/' "
+        f"for marker '{marker_desc}'"
+    )
+
+
 def _has_odd_trailing_backslashes(line: str) -> bool:
     """Return True when ``line`` ends with an odd count of backslashes."""
     trailing = len(line) - len(line.rstrip("\\"))
@@ -973,21 +1039,24 @@ def _apply_makefile_target_line(
     code: str,
     raw_tokens: list[str],
     found: bool,
+    *,
+    var_name: str = "TEST_DEFAULT_PATHS",
+    plain_assign_re: re.Pattern[str] = _PLAIN_ASSIGN_RE,
 ) -> tuple[list[str], bool]:
-    """Validate and apply one non-recipe line referencing ``TEST_DEFAULT_PATHS``."""
+    """Validate and apply one non-recipe line referencing ``var_name``."""
     if raw_line.startswith("\t"):
         raise ValueError(
-            "TEST_DEFAULT_PATHS uses unsupported tab-indented construct outside a recipe"
+            f"{var_name} uses unsupported tab-indented construct outside a recipe"
         )
-    match = _PLAIN_ASSIGN_RE.match(code)
+    match = plain_assign_re.match(code)
     if match is None:
         raise ValueError(
-            f"TEST_DEFAULT_PATHS uses unsupported Make construct: {code.strip()}"
+            f"{var_name} uses unsupported Make construct: {code.strip()}"
         )
     value = match.group("value")
     if "$" in value:
         raise ValueError(
-            "TEST_DEFAULT_PATHS contains unsupported Make variable reference: "
+            f"{var_name} contains unsupported Make variable reference: "
             f"{value.strip()}"
         )
     op = match.group("op")
@@ -999,30 +1068,25 @@ def _apply_makefile_target_line(
     return ([*raw_tokens, *tokens], True)
 
 
-def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
-    """Parse ``TEST_DEFAULT_PATHS`` directly from a ``Makefile``.
-
-    Parameters
-    ----------
-    makefile_path : Path
-        Path to the repository ``Makefile``.
-
-    Returns
-    -------
-    list[str]
-        Normalised repository-relative POSIX paths declared in
-        ``TEST_DEFAULT_PATHS``.
-
-    Raises
-    ------
-    ValueError
-        If ``TEST_DEFAULT_PATHS`` is missing, empty, uses unsupported Make
-        syntax (conditionals, variable references, ``include``, ``eval``,
-        ``call``, ``define``, ``export``, ``unexport``, ``undefine``,
-        ``vpath``, ``.RECIPEPREFIX``, directive prefixes, ``:::=``/``!=``,
-        target-specific assignments, computed variable names, or tab-indented
-        assignments outside a recipe), or contains an invalid path token.
-    """
+def _parse_makefile_path_var(
+    makefile_path: Path,
+    var_name: str,
+    *,
+    required: bool = True,
+) -> list[str] | None:
+    """Parse a literal path-list variable ``var_name`` directly from a ``Makefile``."""
+    mentions_re = (
+        _MENTIONS_TARGET_RE
+        if var_name == "TEST_DEFAULT_PATHS"
+        else re.compile(rf"\b{re.escape(var_name)}\b")
+    )
+    plain_assign_re = (
+        _PLAIN_ASSIGN_RE
+        if var_name == "TEST_DEFAULT_PATHS"
+        else re.compile(
+            rf"^{re.escape(var_name)}[ \t]*(?P<op>::=|:=|\?=|\+=|=)(?P<value>.*)$"
+        )
+    )
     with makefile_path.open("r", encoding="utf-8", newline="") as handle:
         text = handle.read()
     found = False
@@ -1034,7 +1098,7 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
             if _DYNAMIC_MAKE_CALL_RE.search(line):
                 raise ValueError(
                     "Makefile eval/call inside recipe is unsupported when parsing "
-                    f"TEST_DEFAULT_PATHS: {line.strip()}"
+                    f"{var_name}: {line.strip()}"
                 )
             continue
 
@@ -1049,13 +1113,18 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
         if inline_recipe is not None and _DYNAMIC_MAKE_CALL_RE.search(inline_recipe):
             raise ValueError(
                 "Makefile eval/call inside inline recipe is unsupported when "
-                f"parsing TEST_DEFAULT_PATHS: {stripped}"
+                f"parsing {var_name}: {stripped}"
             )
         _reject_unsupported_makefile_line(code, is_assignment=is_assignment)
 
-        if _MENTIONS_TARGET_RE.search(code):
+        if mentions_re.search(code):
             raw_tokens, found = _apply_makefile_target_line(
-                line, code, raw_tokens, found
+                line,
+                code,
+                raw_tokens,
+                found,
+                var_name=var_name,
+                plain_assign_re=plain_assign_re,
             )
             in_rule = False
             continue
@@ -1068,15 +1137,45 @@ def parse_makefile_test_default_paths(makefile_path: Path) -> list[str]:
             in_rule = False
 
     if not found:
-        raise ValueError(
-            f"TEST_DEFAULT_PATHS assignment not found in {makefile_path.name}"
-        )
+        if not required:
+            return None
+        raise ValueError(f"{var_name} assignment not found in {makefile_path.name}")
     if not raw_tokens:
-        raise ValueError(f"TEST_DEFAULT_PATHS is empty in {makefile_path.name}")
+        raise ValueError(f"{var_name} is empty in {makefile_path.name}")
 
-    return [
-        _validate_relative_token(token, "TEST_DEFAULT_PATHS") for token in raw_tokens
-    ]
+    return [_validate_relative_token(token, var_name) for token in raw_tokens]
+
+
+def parse_makefile_test_default_paths(
+    makefile_path: Path,
+) -> list[str]:
+    """Parse ``TEST_DEFAULT_PATHS`` directly from a ``Makefile``.
+
+    Parameters
+    ----------
+    makefile_path : Path
+        Path to the repository ``Makefile``.
+
+    Returns
+    -------
+    list[str]
+        Normalised repository-relative POSIX paths declared in ``TEST_DEFAULT_PATHS``.
+
+    Raises
+    ------
+    ValueError
+        If ``TEST_DEFAULT_PATHS`` is missing, empty, uses unsupported Make syntax
+        (conditionals, variable references, ``include``, ``eval``, ``call``,
+        ``define``, ``export``, ``unexport``, ``undefine``, ``vpath``,
+        ``.RECIPEPREFIX``, directive prefixes, ``:::=``/``!=``, target-specific
+        assignments, computed variable names, or tab-indented assignments outside
+        a recipe), or contains an invalid path token.
+    """
+    default_paths = _parse_makefile_path_var(
+        makefile_path, "TEST_DEFAULT_PATHS", required=True
+    )
+    assert default_paths is not None
+    return default_paths
 
 
 def _is_covered_by_lane(
@@ -1191,7 +1290,10 @@ def _check_lane_coverage(
         )
 
     try:
-        default_paths = parse_makefile_test_default_paths(makefile)
+        default_paths = _parse_makefile_path_var(
+            makefile, "TEST_DEFAULT_PATHS", required=True
+        )
+        assert default_paths is not None
     except (OSError, UnicodeError, ValueError) as exc:
         return (discovered_files, [*walk_errors, str(exc)], [])
 
@@ -2629,22 +2731,37 @@ def compare_ast_guards_against_baseline(
         isinstance(b_sim, dict) and isinstance(b_unm, dict) and isinstance(b_caps, dict)
     )
     hint = "; run --update-ast-baseline"
-    for nid in sorted(set(scan.parametrised_simulation) | set(b_sim)):
-        obs, base = scan.parametrised_simulation.get(nid, 0), b_sim.get(nid)
-        if base is None:
+
+    for nid in sorted(scan.parametrised_simulation):
+        obs = scan.parametrised_simulation[nid]
+        if nid not in b_sim:
             errs.append(f"parametrised_simulation: NEW {nid} ({obs} call(s))")
-        elif obs > base:
+            continue
+        base = b_sim[nid]
+        if obs > base:
             errs.append(f"parametrised_simulation: INCREASED {nid} ({base} -> {obs})")
         elif obs < base:
             errs.append(f"parametrised_simulation: STALE {nid} ({base} -> {obs}){hint}")
-    for nid in sorted(set(scan.unmarked_e2e) | set(b_unm)):
-        obs_c, base_c = set(scan.unmarked_e2e.get(nid, ())), set(b_unm.get(nid, ()))
+    for base_nid in sorted(b_sim):
+        if base_nid not in scan.parametrised_simulation:
+            errs.append(
+                f"parametrised_simulation: STALE {base_nid} ({b_sim[base_nid]} -> 0){hint}"
+            )
+
+    for nid in sorted(scan.unmarked_e2e):
+        obs_c = set(scan.unmarked_e2e[nid])
+        base_c = set(b_unm.get(nid, ()))
         if extra := sorted(obs_c - base_c):
             errs.append(
                 f"unmarked_e2e: NEW {nid} ({', '.join(extra)}); add @pytest.mark.e2e"
             )
         if stale := sorted(base_c - obs_c):
             errs.append(f"unmarked_e2e: STALE {nid} ({', '.join(stale)}){hint}")
+    for base_nid in sorted(b_unm):
+        if base_nid not in scan.unmarked_e2e:
+            stale_cmds = ", ".join(sorted(set(b_unm[base_nid])))
+            errs.append(f"unmarked_e2e: STALE {base_nid} ({stale_cmds}){hint}")
+
     for cmd in sorted(set(scan.e2e_command_counts) | set(b_caps)):
         obs, bcap = scan.e2e_command_counts.get(cmd, 0), b_caps.get(cmd)
         cap = bcap if bcap is not None else default_e2e_cap
@@ -2655,11 +2772,33 @@ def compare_ast_guards_against_baseline(
     return errs
 
 
+def _check_bijection_violation(
+    rel_posix: str,
+    tree: ast.Module | None,
+    *,
+    is_auto: bool,
+) -> str | None:
+    """Return any Wave 3 axis-directory bijection violation for one file."""
+    if is_auto:
+        return check_wave3_directory_bijection(rel_posix, "native", is_e2e=False)
+    if tree is None:
+        return None
+    mod_markers, _ = _extract_scope_pytestmark(tree.body)
+    primary_axes = mod_markers & AXIS_MARKERS
+    if len(primary_axes) != 1:
+        return None
+    return check_wave3_directory_bijection(
+        rel_posix,
+        next(iter(primary_axes)),
+        is_e2e=("e2e" in mod_markers),
+    )
+
+
 def _check_axis_markers(
     repo_root: Path,
     test_files: list[Path],
 ) -> tuple[int, int, list[str], list[str], AstGuardScan]:
-    """Scan test files for single-axis markers and syntactic AST guards in one pass."""
+    """Scan test files for single-axis markers, bijection, and syntactic AST guards."""
     violations: list[str] = []
     read_errors: list[str] = []
     ast_scan = AstGuardScan()
@@ -2694,6 +2833,10 @@ def _check_axis_markers(
         )
         if err is not None:
             violations.append(err)
+        else:
+            bijection_err = _check_bijection_violation(rel_posix, tree, is_auto=is_auto)
+            if bijection_err is not None:
+                violations.append(bijection_err)
         if tree is not None:
             part = scan_file_ast_guards(rel_posix, source, tree=tree)
             ast_scan.parametrised_simulation.update(part.parametrised_simulation)
@@ -2707,7 +2850,10 @@ def _check_axis_markers(
 
 
 def _eval_ast_baseline(
-    ast_scan: AstGuardScan, repo_root: Path, baseline_arg: str | None, update: bool
+    ast_scan: AstGuardScan,
+    repo_root: Path,
+    baseline_arg: str | None,
+    update: bool,
 ) -> tuple[Path, list[str]]:
     """Resolve baseline path and evaluate ``ast_scan`` unless updating."""
     explicit = baseline_arg is not None
@@ -2717,7 +2863,10 @@ def _eval_ast_baseline(
     baseline, errs = load_ast_guards_baseline(
         path, repo_root=repo_root, explicit=explicit
     )
-    return (path, errs or compare_ast_guards_against_baseline(ast_scan, baseline))
+    return (
+        path,
+        errs or compare_ast_guards_against_baseline(ast_scan, baseline),
+    )
 
 
 class _AsciiArgumentParser(argparse.ArgumentParser):
@@ -2764,10 +2913,14 @@ def main(argv: list[str]) -> int:
         repo_root, test_root=test_root
     )
     checked, auto_applied, violations, read_errors, ast_scan = _check_axis_markers(
-        repo_root, test_files
+        repo_root,
+        test_files,
     )
     baseline_path, ast_errors = _eval_ast_baseline(
-        ast_scan, repo_root, args.ast_baseline, args.update_ast_baseline
+        ast_scan,
+        repo_root,
+        args.ast_baseline,
+        args.update_ast_baseline,
     )
 
     failed = False

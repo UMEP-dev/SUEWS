@@ -52,7 +52,7 @@ evidence the conversion is right.
 
 Full guidance, including how to bind a real path for a test's lifetime:
 `.claude/rules/tests/patterns.md` ("Locating packaged data"). Worked examples:
-`_sample_yaml_path` / `_copy_sample_data` in `test/cmd/test_validate_config.py`.\
+`_sample_yaml_path` / `_copy_sample_data` in `test/unit/test_validate_config.py`.\
 """
 
 

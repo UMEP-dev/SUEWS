@@ -19,7 +19,7 @@ Key Features
 - **Simple API**: Clean interface focused on essential functionality
 - **Format Support**: Save results in txt or parquet formats via OutputControl (``model.control.output``)
 
-For usage examples and tutorials, see :doc:`/sub-tutorials/suews-simulation-tutorial`.
+For usage examples and tutorials, see :doc:`/auto_examples/index`.
 
 Class Reference
 ---------------
@@ -188,7 +188,7 @@ starter configuration and forcing file (see :doc:`/workflow`).
 Related Documentation
 ---------------------
 
-- :doc:`/sub-tutorials/suews-simulation-tutorial` - Comprehensive tutorial with examples
+- :doc:`/auto_examples/index` - Executable Python tutorials and examples
 - :doc:`/inputs/yaml/index` - YAML configuration guide
 - :ref:`suews_checkpoint` - Typed checkpoint restart artefact
 - :doc:`/data-structures/df_forcing` - Forcing data format
@@ -222,3 +222,32 @@ Their single-site reader consumes the first site; a native batch is a list of
 independent single-site payloads.
 Use the Python simulation interface for public labels outside the native
 signed 32-bit range.
+
+.. _procedural_api_migration:
+
+Migrating from the Procedural API
+---------------------------------
+
+The procedural simulation interface has been retired. Use
+:class:`~supy.SUEWSSimulation` for configuration, forcing, execution, and
+saving, and :class:`~supy.SUEWSOutput` for output manipulation.
+
+======================= =====================================================
+Removed name            Replacement
+======================= =====================================================
+``init_supy``           ``SUEWSSimulation(config).state_init``
+``load_sample_data``    ``SUEWSSimulation.from_sample_data()``
+``load_SampleData``     ``SUEWSSimulation.from_sample_data()``
+``load_config_from_df`` ``SUEWSConfig.from_df_state(df_state)``
+``init_config``         ``SUEWSConfig()`` or ``SUEWSConfig.from_df_state(df_state)``
+``run_supy``            ``SUEWSSimulation.run()``
+``run_supy_sample``     ``SUEWSSimulation.from_sample_data().run()``
+``save_supy``           ``SUEWSSimulation.save()`` or ``SUEWSOutput.save()``
+``resample_output``     ``SUEWSOutput.resample()``
+======================= =====================================================
+
+``load_forcing_grid`` is retained only for the UMEP processor's YAML,
+single-grid integration. New code should construct a
+:class:`~supy.SUEWSSimulation` and access its
+:attr:`~supy.SUEWSSimulation.forcing` property.
+

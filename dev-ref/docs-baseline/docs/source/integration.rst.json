@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/integration.rst",
+  "commit": "040640eb3b65d865b6c0aadf86d9c54de2264a09",
+  "page_hash": "ff40ba5dffaea0d8bf86334ae9e8552615fd77c58807c7df75a1414b7a152aa8",
+  "cache_key": null,
+  "status": "no-executable-steps",
+  "blocking_reason": null,
+  "findings": [],
+  "untested_scope": [],
+  "evidence": [
+    "No executable reader journey: navigation and external-pointer page created by #2605 Slice 2."
+  ],
+  "sign_off": {
+    "maintainer": "@sunt05",
+    "evidence": "https://github.com/UMEP-dev/SUEWS/issues/2605"
+  }
+}

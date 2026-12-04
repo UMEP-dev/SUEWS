@@ -5,7 +5,7 @@
 Text Format Output
 ==================
 
-Since version ``2025.10.15`` (see :ref:`release notes <new_2025.10.15>`), text
+Since version ``2025.10.15`` (see the `2025.10.15 release notes <https://suews.io/releases/#2025.10.15>`_), text
 format output is organised as tab-delimited simulation files by output group and
 simulation year. Current object-oriented workflows also save a typed checkpoint
 JSON file for continuation runs:
@@ -313,8 +313,3 @@ Legacy Initial Conditions Output
    a legacy/developer compatibility file.
 
 See :doc:`variables/index` for the complete list of output variables.
-
-.. note::
-
-   For detailed column-by-column mappings showing legacy column numbers and
-   WriteOutOption mappings, see the :doc:`legacy text column reference <legacy_text_columns>`.

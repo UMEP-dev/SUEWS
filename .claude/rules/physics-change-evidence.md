@@ -286,7 +286,7 @@ the change before merge; non-physics axes (`tooling`, `unit`, `native`,
 The tolerance test (`test_sample_output_validation_full_year`) is sized for
 cross-platform noise, so it cannot see a change like #1848 (273.16 -> 273.15 K),
 which moved QS by up to 0.08 W m-2 and was merged without a refresh or the
-label. `test/core/test_sample_output_exact.py` closes that gap:
+label. `test/physics/test_sample_output_exact.py` closes that gap:
 
 - On the build that generated the reference (system, machine, C library,
   Fortran compiler and build profile as recorded in `provenance.json`), the
@@ -338,7 +338,7 @@ selection.) The `physics and slow and not core` set holds two entries:
   `standard` and `physics-core`, so it runs whenever CI selects full `-m physics`
   and not on Python-only PRs that remain at `physics-core` (see
   `.claude/rules/ci/conventions.md`, "Multi-Axis CI Topology"). [decision: software maintainer, 2026-11-22; aligned with GATE_AXIS_SCHEMA=2 decision, 2026-11-26]
-- `test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]`:
+- `test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]`:
   the full-year SPARTACUS-facet implicit EHC exact reference (~280-310 CPU-s).
   It is `slow` and not `core` on purpose under #2349 (`W1-5a`): the fast
   startup-window witness `test_default_ehc_startup_matches_committed_reference`
@@ -348,17 +348,17 @@ selection.) The `physics and slow and not core` set holds two entries:
   tiers. [decision: software maintainer, 2026-11-24]
 
 Other `slow` physics regressions that also carry `core` (including
-`test/core/test_sample_output.py::TestSampleOutput::test_sample_output_validation_full_year`,
+`test/physics/test_sample_output.py::TestSampleOutput::test_sample_output_validation_full_year`,
 `::TestSTEBBSOutput::test_stebbs_building_energy_outputs`,
-`test/core/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly`,
-`test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_slab]`,
-and `test/core/test_ehc_implicit.py::test_stability_control_checkpoint_after_august_cycle[*]`)
+`test/physics/test_sample_output_exact.py::test_sample_run_reproduces_reference_exactly`,
+`test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_slab]`,
+and `test/physics/test_ehc_implicit.py::test_stability_control_checkpoint_after_august_cycle[*]`)
 continue to run in `standard`. Before the continuation matrix (9 September
 2026, master at `ce29700498`) the two tiers collected the same 178 physics
 nodes.
 
 A collection check keeps this paragraph honest.
-`test/core/test_physics_tier_delta.py::test_physics_full_tier_adds_exactly_what_the_rule_records`
+`test/tooling/test_physics_tier_delta.py::test_physics_full_tier_adds_exactly_what_the_rule_records`
 (a `core` test, so `standard` and every fuller tier and `make test` run it;
 logic in `scripts/lint/check_physics_tier_delta.py`) collects
 `physics and slow and not core` with pytest itself and compares the node ids
@@ -375,11 +375,13 @@ collect with.
 
 <!-- physics-full-only nodes: begin -->
 ```text
-test/core/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
+test/physics/test_ehc_reference.py::test_default_ehc_matches_committed_reference[ehc_facets]
 test/physics/test_continuation_matrix.py::test_continuation_matrix[*]
 test/physics/test_continuation_matrix.py::test_checkpoint_perturbation_is_detected
 ```
 <!-- physics-full-only nodes: end -->
+
+Recorded `physics-full` delta node paths verified in the repository tree. [fact: git grep -n "def test_default_ehc_matches_committed_reference" test/physics/test_ehc_reference.py && git grep -n "def test_continuation_matrix\|def test_checkpoint_perturbation_is_detected" test/physics/test_continuation_matrix.py]
 
 ## Related
 

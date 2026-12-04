@@ -50,14 +50,18 @@ to the controller as `TestReport` attributes. `cpu_seconds` and `wall_seconds`
 are keyed by phase. The `medium` and `slow` cost markers are checked against
 these records by `scripts/lint/check_cost_markers.py`.
 
-On standard-tier pull requests, `scripts/lint/check_test_duration.py` (wired in
-`build-publish_to_pypi.yml` as the report-only `test_duration_guard` job) reads
-the Linux cp312 API and physics metrics artefacts (unsharded or N-sharded),
+On `physics-core`, `standard` and `physics-full` pull requests,
+`scripts/lint/check_test_duration.py` (wired in `build-publish_to_pypi.yml` as
+the `test_duration_guard` job, which blocks the merge through `pr-gate` under
+Gate G6) reads the Linux cp312 `tooling`, `unit`, `native` and `physics`
+metrics artefacts (unsharded or N-sharded),
 scales each artefact independently relative to unchanged reference tests in
-`scripts/lint/test_duration_baseline.json` (median per-test ratio, cancelling
-bimodal hosted-runner speed differences while measuring cost relative to that
-reference cohort — a uniform slowdown affecting every reference test equally is
-absorbed into the cohort factor), and warns when:
+`scripts/lint/test_duration_baseline.json` (light and heavy tests each by the
+median per-test ratio of their own band of reference tests, cancelling
+bimodal hosted-runner speed differences, including heavy tests slowing down
+more than light ones on a slower runner, while measuring cost relative to that
+reference cohort; a slowdown shared by a band's reference tests is absorbed
+into that band's factor), and fails when:
 
 - any new or changed test's cohort-normalised `call`-phase CPU seconds exceed
   the `medium` (10 CPU-s) or `slow` (30 CPU-s) threshold beyond the hysteresis
@@ -67,10 +71,10 @@ absorbed into the cohort factor), and warns when:
 
 Regenerate `scripts/lint/test_duration_baseline.json` after deliberate suite
 growth (such as a new test module) or after test-hotspot speed-ups land on
-`master`: download both the Linux cp312 API (`ci-metrics-api-cp312-manylinux-x86_64*`)
-and physics (`ci-metrics-physics-cp312-manylinux-x86_64*`) artefacts from 6 or
-more recent green `standard` runs into `.context/runs/<run-id>/{api,physics}`
-and run `python scripts/lint/check_test_duration.py --write-baseline .context/runs/*`.
+`master`, following "Regenerating the baseline" in the module docstring of
+`scripts/lint/check_test_duration.py` (Schema 2: the `tooling`, `unit`,
+`native` and `physics` lane artefacts of recent green `merge_group` runs, plus
+scheduled nightly runs for the `all` tier).
 
 For xdist, each `execution.workers` record contains the assigned node IDs,
 their count/hash, `busy_duration_seconds`, `finished_at_seconds` and
@@ -179,7 +183,7 @@ platform and xdist worker. Without `--suews-shard` the plugin does nothing.
 python -m pytest -p scripts.suews.pytest_shard --suews-shard 1/2 test -m "api and (core or not slow) and not qgis"
 ```
 
-The split is by node id rather than by file because `test/core/test_stream_chunk.py`
+The split is by node id rather than by file because `test/native/test_stream_chunk.py`
 alone was 37% of the Windows api lane's test wall time (run 44997671456); a
 file-level split left one shard at 1.35 times an even half, the node-id split
 at 1.02 to 1.03 across three pull-request runs.
@@ -188,7 +192,7 @@ at 1.02 to 1.03 across three pull-request runs.
 
 **Script**: `tolerance_spread.py`
 
-`test/core/test_sample_output.py` accepts each output variable of the
+`test/physics/test_sample_output.py` accepts each output variable of the
 full-year sample run within a tolerance, and every tolerance there is a bare
 number: nothing records the cross-platform and cross-CPython spread the numbers
 are meant to absorb. This script records that spread so the tolerances can be
@@ -247,7 +251,7 @@ subpackage, the modules directly under `supy`, and `suews_mcp`).
 
 ```bash
 python -m pytest test -m "not qgis" \
-  --deselect test/data_model/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
+  --deselect test/unit/test_adversarial_mutations.py::test_exhaustive_all_leaf_mutation_matrix \
   -n 4 --cov --cov-report=json:coverage/coverage.json
 python scripts/suews/coverage_summary.py coverage/coverage.json [--markdown SUMMARY]
 ```
@@ -474,4 +478,4 @@ instead of editing `CHANGELOG.md` (format: `changes/README.md` and
 (`--check`) and, before a release, folds them into `CHANGELOG.md` under the
 date each fragment was committed, then deletes them (`--dry-run` shows the
 diff; `--date YYYY-MM-DD` overrides the git date; `--keep` leaves the files).
-It only inserts lines. Tests: `test/core/test_fold_changelog.py`.
+It only inserts lines. Tests: `test/tooling/test_fold_changelog.py`.

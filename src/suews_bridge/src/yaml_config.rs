@@ -1763,6 +1763,24 @@ fn apply_waterdist_overrides(
     Ok(())
 }
 
+/// Physical bounds on `lai_min` and `lai_max` in m2 m-2, checked on every
+/// vegetated surface whatever its fraction (gh#570). They mirror
+/// `LAIParams.LAI_PHYSICAL_MIN` and `LAIParams.LAI_PHYSICAL_MAX` in
+/// `src/supy/data_model/core/site.py`, which records the literature behind the
+/// upper bound (largest field-measured LAI of 18 in Asner et al., 2003).
+const LAI_PHYSICAL_MIN: f64 = 0.0;
+const LAI_PHYSICAL_MAX: f64 = 20.0;
+
+fn check_lai_physical_bounds(value: f64, path: &[&str], at: &str) -> Result<(), String> {
+    if (LAI_PHYSICAL_MIN..=LAI_PHYSICAL_MAX).contains(&value) {
+        return Ok(());
+    }
+    Err(format!(
+        "`{}` must lie between {LAI_PHYSICAL_MIN} and {LAI_PHYSICAL_MAX} m2 m-2, got {value}",
+        yaml_path_display(at, path),
+    ))
+}
+
 /// Read LAI parameters for one vegetated land cover (`evetr`, `dectr`, `grass`).
 ///
 /// Option-gated per BR-03 against `suews_phys_lai.f95::update_gddlai` and
@@ -1824,7 +1842,7 @@ fn apply_lai_overrides(
     {
         lai.sdd_full = v;
     }
-    lai.lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
+    let lai_min = require_numeric(lc_root, &["lai", "laimin"], at)?;
     let lai_max = require_numeric(lc_root, &["lai", "laimax"], at)?;
     if active && lai_max <= 0.0 {
         return Err(format!(
@@ -1834,6 +1852,9 @@ fn apply_lai_overrides(
             yaml_path_display(at, &["lai", "laimax"]),
         ));
     }
+    check_lai_physical_bounds(lai_min, &["lai", "laimin"], at)?;
+    check_lai_physical_bounds(lai_max, &["lai", "laimax"], at)?;
+    lai.lai_min = lai_min;
     lai.lai_max = lai_max;
     if let Some(v) = require_if_active_numeric(
         lc_root,
@@ -12430,6 +12451,56 @@ mod tests {
                     )) && err.contains(expected_fragment),
                     "{field} (laimethod={lai_method}): {err}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn lai_min_and_lai_max_outside_physical_bounds_are_rejected() {
+        // gh#570: 0 <= lai_min, lai_max <= 20 m2 m-2 on every vegetated
+        // surface, whether active or not.
+        for surface in ["evetr", "dectr", "grass"] {
+            for sfr in ["{value: 0.1}", "{value: 0.0}"] {
+                for field in ["lai_min", "lai_max"] {
+                    for (literal, accepted) in [
+                        ("{value: 0.0}", field == "lai_min" || sfr == "{value: 0.0}"),
+                        ("{value: 20.0}", true),
+                        ("{value: 20.5}", false),
+                        ("55.0", false),
+                        ("{value: -0.1}", false),
+                    ] {
+                        let mut root: Value = serde_yaml::from_str(sample_fixture_yaml())
+                            .expect("fixture should parse");
+                        let site = first_site_mut(&mut root).expect("fixture has site");
+                        let lc = get_path_mut(site, &["properties", "land_cover", surface])
+                            .expect("surface block exists");
+                        *get_path_mut(lc, &["sfr"]).unwrap() = serde_yaml::from_str(sfr).unwrap();
+                        // Keep lai_min <= lai_max for the accepted cases.
+                        *get_path_mut(lc, &["lai", "lai_min"]).unwrap() =
+                            serde_yaml::from_str("{value: 0.0}").unwrap();
+                        *get_path_mut(lc, &["lai", "lai_max"]).unwrap() =
+                            serde_yaml::from_str("{value: 20.0}").unwrap();
+                        *get_path_mut(lc, &["lai", field]).unwrap() =
+                            serde_yaml::from_str(literal).unwrap();
+                        rebalance_sfr(site, "paved");
+                        let result = load_run_config_from_value(&mut root);
+                        if accepted {
+                            result.unwrap_or_else(|err| {
+                                panic!("{surface} {field}={literal} sfr={sfr}: {err}")
+                            });
+                            continue;
+                        }
+                        let err = result.expect_err(&format!(
+                            "{surface} {field}={literal} sfr={sfr} must be rejected"
+                        ));
+                        assert!(
+                            err.contains(&format!(
+                                "`sites[gridiv=1].properties.land_cover.{surface}.lai.{field}`"
+                            )),
+                            "{surface} {field}={literal} sfr={sfr}: {err}"
+                        );
+                    }
+                }
             }
         }
     }

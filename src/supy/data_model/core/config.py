@@ -5829,7 +5829,40 @@ class SUEWSConfig(DataModelBase):
                             f"{site_name}: land_cover.{surf_name}.{field_name} "
                             f"({raw!r}) must be finite and in [0, 1]"
                         )
+            bound_errors.extend(self._check_lai_physical_bounds(site_name, land_cover))
         return bound_errors
+
+    def _check_lai_physical_bounds(self, site_name: str, land_cover: Any) -> list[str]:
+        """Re-check the ``LAIParams`` physical range (gh#570) on live vegetated surfaces.
+
+        ``LAIParams`` rejects out-of-range ``lai_min``/``lai_max`` at construction;
+        this catches values set afterwards (``lai.lai_max.value = 55``) before
+        ``to_df_state()``, ``update_config()`` or a run hands them on.
+        """
+        low, high = LAIParams.LAI_PHYSICAL_MIN, LAIParams.LAI_PHYSICAL_MAX
+        errors: list[str] = []
+        for surf_name in ("evetr", "dectr", "grass"):
+            lai = getattr(getattr(land_cover, surf_name, None), "lai", None)
+            if lai is None:
+                continue
+            for field_name in ("lai_min", "lai_max"):
+                raw = _unwrap_value(getattr(lai, field_name, None))
+                # A live assignment is not coerced by ``LAIParams``, so check
+                # whatever the export will read as a number (NumPy scalars,
+                # ``Decimal``, numeric strings) by its float value. Booleans and
+                # values with no float reading are left to the type checks.
+                if isinstance(raw, (bool, np.bool_)):
+                    continue
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    continue
+                if not self._is_finite_in_range(value, low, high):
+                    errors.append(
+                        f"{site_name}: land_cover.{surf_name}.lai.{field_name} "
+                        f"({raw!r}) must be finite and in [{low:g}, {high:g}] m2 m-2"
+                    )
+        return errors
 
     @staticmethod
     def _extract_land_cover_fractions(land_cover: Any) -> dict[str, Any]:

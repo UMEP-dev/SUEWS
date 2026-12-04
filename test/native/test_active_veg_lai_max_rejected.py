@@ -17,7 +17,9 @@ public configuration and engine routes:
 
 Inactive vegetated surfaces (``sfr == 0``) with ``lai_max == 0`` or omitted
 ``lai_max`` and active surfaces with small positive ``lai_max > 0`` remain
-accepted.
+accepted. Since gh#570 a negative or non-finite ``lai_max`` is rejected first by
+the physical bound on every surface (0 to 20 m2 m-2), so those cases carry the
+bound message rather than the active-surface one; zero keeps the latter.
 
 Cost shape (gh#2349). The sample YAML and resolved engine mapping are parsed
 once per module with libyaml when available. The full 36-case
@@ -189,6 +191,16 @@ def _assert_active_lai_max_error(message: str, surface: str) -> None:
     assert f"set {surface}.sfr to 0" in message, message
 
 
+def _assert_rejected_lai_max(message: str, surface: str, bad_value: Any) -> None:
+    """Zero gets the active-surface message; anything outside 0-20 the bound (gh#570)."""
+    raw = bad_value["value"] if isinstance(bad_value, dict) else bad_value
+    if raw == 0:
+        _assert_active_lai_max_error(message, surface)
+        return
+    assert f"properties.land_cover.{surface}.lai.lai_max" in message, message
+    assert "lai_max must" in message and "between 0 and 20 m2 m-2" in message, message
+
+
 @pytest.mark.parametrize("surface", VEG_SURFACES)
 @pytest.mark.parametrize(
     "bad_value",
@@ -231,11 +243,11 @@ def test_from_dict_and_constructor_reject_non_positive_or_nonfinite_lai_max(
 
     with pytest.raises(ValueError) as exc_dict:
         SUEWSConfig.from_dict(copy.deepcopy(data))
-    _assert_active_lai_max_error(str(exc_dict.value), surface)
+    _assert_rejected_lai_max(str(exc_dict.value), surface, bad_value)
 
     with pytest.raises(ValueError) as exc_ctor:
         SUEWSConfig(**copy.deepcopy(data))
-    _assert_active_lai_max_error(str(exc_ctor.value), surface)
+    _assert_rejected_lai_max(str(exc_ctor.value), surface, bad_value)
 
 
 @pytest.mark.parametrize(("surface", "bad_value"), _YAML_REJECTION_CASES)
@@ -251,7 +263,7 @@ def test_from_yaml_rejects_non_positive_or_nonfinite_lai_max(
 
     with pytest.raises(ValueError) as exc_yaml:
         SUEWSConfig.from_yaml(str(yaml_path))
-    _assert_active_lai_max_error(str(exc_yaml.value), surface)
+    _assert_rejected_lai_max(str(exc_yaml.value), surface, bad_value)
 
 
 @pytest.mark.parametrize("surface", VEG_SURFACES)

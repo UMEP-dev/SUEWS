@@ -96,3 +96,77 @@ See :doc:`/auto_examples/tutorial_07_attribution` for a worked example.
     diagnose_q2
     diagnose_u10
     AttributionResult
+
+.. _api_core_functions:
+
+Runtime, Validation, and Logging
+--------------------------------
+
+.. currentmodule:: supy
+
+Top-level helpers for inspecting the installed SuPy version, validating YAML
+configurations in memory, and controlling file logging. For the retired
+procedural simulation functions (``run_supy``, ``init_supy``, etc.), see
+:ref:`procedural_api_migration`.
+
+.. autosummary::
+    :toctree: _autosummary
+
+    show_version
+    validate_config
+    ValidationEngine
+    ValidationReport
+    enable_file_logging
+    disable_file_logging
+
+By default SuPy logs only to the console; no ``SuPy.log`` file is created.
+Call :func:`enable_file_logging` to also write a log file (lazily created on
+the first message) and :func:`disable_file_logging` to stop writing to it:
+
+.. code-block:: python
+
+    import supy
+
+    supy.enable_file_logging()                  # writes SuPy.log in the current directory
+    supy.enable_file_logging("~/logs/run.log")  # explicit file (~ is expanded)
+    supy.show_version()                         # emits a log record and creates the file lazily
+    supy.disable_file_logging()
+
+To enable file logging without changing code, set ``SUPY_LOGFILE`` (explicit
+file path, takes precedence) or ``SUPY_LOG_DIR`` (directory containing
+``SuPy.log``) before importing ``supy``:
+
+.. code-block:: bash
+
+    export SUPY_LOGFILE=~/logs/run.log
+    export SUPY_LOG_DIR=~/logs
+
+.. _api_converter:
+
+Configuration Converter
+-----------------------
+
+.. currentmodule:: supy.util.converter
+
+Python helpers for converting legacy table-based SUEWS inputs to YAML and
+migrating between table versions. For CLI usage, see :ref:`input_converter`.
+
+.. autofunction:: convert_to_yaml
+
+.. autofunction:: convert_table
+
+.. autofunction:: detect_input_type
+
+.. autofunction:: detect_table_version
+
+Example conversion from legacy ``RunControl.nml`` to YAML:
+
+.. code-block:: python
+
+    from supy.util.converter import convert_to_yaml
+
+    convert_to_yaml(
+        input_file="path/to/RunControl.nml",
+        output_file="config.yml",
+    )
+

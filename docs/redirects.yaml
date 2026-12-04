@@ -9,6 +9,9 @@
 redirects:
   api/python-cli-equivalents.html: "api/command-line.html"
   api/python-cli-equivalents/conversion.html: "api/converter.html"
+  api/core-functions.html: "api/utility-functions.html#api-core-functions"
+  api/converter.html: "api/utility-functions.html#api-converter"
+  api/knowledge-pack.html: "https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/knowledge-pack.md"
   api/python-cli-equivalents/run.html: "api/simulation.html"
   api/python-cli-equivalents/schema.html: "https://github.com/UMEP-dev/SUEWS/blob/master/dev-ref/schema/schema_cli.rst"
   api/python-cli-equivalents/validation.html: "inputs/yaml/validation.html"

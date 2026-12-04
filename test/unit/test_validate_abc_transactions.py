@@ -357,6 +357,7 @@ def test_public_abc_concurrent_results_match_isolated_controls(source, hooks, tm
 
 
 @pytest.mark.e2e
+@pytest.mark.medium  # Four full command runs plus a concurrent pair: about 20 CPU-s.
 @pytest.mark.parametrize("routes", [("suews", "suews-validate"), ("suews-validate", "suews")])
 def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(source, hooks, tmp_path, routes):
     original = _snapshot(list(source.parent.iterdir()))

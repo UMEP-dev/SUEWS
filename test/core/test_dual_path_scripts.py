@@ -1617,3 +1617,44 @@ def test_sparse_checkout_lint_scripts_are_self_contained(tmp_path: Path) -> None
             check=False,
         )
         assert proc.returncode == 0, proc.stdout + proc.stderr
+
+
+def test_wave3_detection_ignores_non_test_files_in_legacy_dirs(tmp_path: Path) -> None:
+    """Non-test baseline JSON/YAML under test/data_model/ never misclassifies Wave 3 as legacy."""
+    for rel in (
+        "test/tooling/test_lint.py",
+        "test/unit/test_cfg.py",
+        "test/native/test_ffi.py",
+        "test/physics/test_eb.py",
+        "test/e2e/test_cli.py",
+    ):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            "import pytest\npytestmark = pytest.mark.unit\ndef test_ok(): pass\n",
+            encoding="utf-8",
+        )
+    # Leave non-test baseline artefacts under test/data_model/ (as in W3-b transition).
+    baseline = tmp_path / "test/data_model/known_mutation_gaps.json"
+    baseline.parent.mkdir(parents=True, exist_ok=True)
+    baseline.write_text("{}\n", encoding="utf-8")
+    (tmp_path / "test/core").mkdir(parents=True, exist_ok=True)
+
+    assert test_layout_paths.detect_repo_layout(tmp_path) == "wave3"
+    assert check_test_markers._detect_test_tree_layout(tmp_path / "test") == "wave3"
+
+    (tmp_path / "Makefile").write_text(
+        (REPO_ROOT / "Makefile").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    test_proc = subprocess.run(
+        ["make", "test", "PYTHON=echo"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert test_proc.returncode == 0, test_proc.stderr
+    assert (
+        "-m pytest test/tooling test/unit test/native test/physics test/e2e"
+        in test_proc.stdout
+    )

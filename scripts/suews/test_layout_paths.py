@@ -305,8 +305,31 @@ def infer_nodes_layout(nodes: Iterable[str]) -> str | None:
     return None
 
 
+def _subdir_has_test_files(subdir: Path) -> bool:
+    """Return True if ``subdir`` is a non-link directory holding any ``test_*.py`` file."""
+    if not subdir.is_dir() or _is_link_or_junction(subdir):
+        return False
+    for dirpath, dirnames, filenames in os.walk(subdir, followlinks=False):
+        current_dir = Path(dirpath)
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d != "__pycache__" and not _is_link_or_junction(current_dir / d)
+        ]
+        for filename in filenames:
+            if not (filename.startswith("test_") and filename.endswith(".py")):
+                continue
+            candidate = current_dir / filename
+            if not _is_link_or_junction(candidate) and candidate.is_file():
+                return True
+    return False
+
+
 def detect_repo_layout(repo_root: Path) -> str | None:
     """Detect whether ``repo_root / 'test'`` uses the legacy or Wave 3 layout.
+
+    Non-test files (such as JSON baselines left under ``test/data_model/``)
+    do not classify a tree as legacy once test modules live under Wave 3.
 
     Parameters
     ----------
@@ -321,9 +344,8 @@ def detect_repo_layout(repo_root: Path) -> str | None:
     test_root = repo_root / "test"
     if _is_link_or_junction(test_root) or not test_root.is_dir():
         return None
-    has_legacy = any(
-        (test_root / d).is_dir() and not _is_link_or_junction(test_root / d)
-        for d in LEGACY_ONLY_SUBDIRS
+    has_legacy_tests = any(
+        _subdir_has_test_files(test_root / d) for d in LEGACY_ONLY_SUBDIRS
     ) or any(
         child.is_file()
         and not _is_link_or_junction(child)
@@ -331,14 +353,26 @@ def detect_repo_layout(repo_root: Path) -> str | None:
         and child.name.endswith(".py")
         for child in test_root.iterdir()
     )
-    has_wave3 = any(
+    has_wave3_tests = any(
+        _subdir_has_test_files(test_root / d) for d in WAVE3_ONLY_SUBDIRS
+    )
+    has_wave3_dir = any(
         (test_root / d).is_dir() and not _is_link_or_junction(test_root / d)
         for d in WAVE3_ONLY_SUBDIRS
     )
-    if has_legacy and not has_wave3:
+    if has_legacy_tests and not has_wave3_dir:
         return "legacy"
-    if has_wave3 and not has_legacy:
+    if has_wave3_tests and not has_legacy_tests:
         return "wave3"
+    if not has_legacy_tests and not has_wave3_tests:
+        has_legacy_dir = any(
+            (test_root / d).is_dir() and not _is_link_or_junction(test_root / d)
+            for d in LEGACY_ONLY_SUBDIRS
+        )
+        if has_legacy_dir and not has_wave3_dir:
+            return "legacy"
+        if has_wave3_dir and not has_legacy_dir:
+            return "wave3"
     return None
 
 

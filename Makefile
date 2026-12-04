@@ -230,10 +230,10 @@ test: lint-fortran-constants lint-python-constants
 	@echo "      Runs on up to $(TEST_JOBS) workers (make test TEST_JOBS=N);"
 	@echo "      re-run only the last failures with 'pytest --lf'."
 	@echo ""
-	@if [ -d test/core ] || [ -d test/data_model ] || [ -d test/io_tests ]; then \
-		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
-	elif [ -d test/unit ] || [ -d test/native ] || [ -d test/tooling ] || [ -d test/e2e ]; then \
+	@if [ -d test/unit ] || [ -d test/native ] || [ -d test/tooling ] || [ -d test/e2e ]; then \
 		TEST_PATHS="$(TEST_WAVE3_DEFAULT_PATHS)"; \
+	elif [ -d test/core ] || [ -d test/data_model ] || [ -d test/io_tests ]; then \
+		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
 	else \
 		TEST_PATHS="$(TEST_DEFAULT_PATHS)"; \
 	fi; \

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "page": "docs/source/guide.rst",
+  "commit": "1111111111111111111111111111111111111111",
+  "page_hash": "2222222222222222222222222222222222222222222222222222222222222222",
+  "cache_key": [
+    "2222222222222222222222222222222222222222222222222222222222222222",
+    "v13.5",
+    "model-a"
+  ],
+  "status": "exercised",
+  "blocking_reason": null,
+  "findings": [
+    {
+      "id": "guide-F1",
+      "summary": "Step 2 promises an output file the command does not write.",
+      "evidence": ["run-record guide/route-a#step-2/assert-1"],
+      "disposition": {"issue": "https://github.com/UMEP-dev/SUEWS/issues/1"}
+    }
+  ],
+  "untested_scope": [],
+  "evidence": ["run-record guide/comparison", "run-record guide/route-a"],
+  "sign_off": {"maintainer": "@science-lead", "evidence": "review record guide-1"}
+}

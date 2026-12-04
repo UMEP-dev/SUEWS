@@ -1,0 +1,85 @@
+{
+  "_comment": "Recorded pull-request states in the shape fetch_snapshot() returns. REPORT_BODY is replaced with the rendered report comment; timestamps fix the order of report and label events.",
+  "signed_off": {
+    "author": "contributor",
+    "labels": ["1-maintenance", "0-docs:exercised"],
+    "comments": [
+      {"id": 10, "author": "contributor", "created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:00:00Z", "body": "Thanks for the review."},
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "1-maintenance", "actor": "contributor", "created_at": "2026-11-20T09:00:00Z"},
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "Software-Lead", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "no_report": {
+    "author": "contributor",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 10, "author": "contributor", "created_at": "2026-11-20T10:00:00Z", "updated_at": "2026-11-20T10:00:00Z", "body": "Ready for review."}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "software-lead", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "no_label": {
+    "author": "contributor",
+    "labels": ["1-maintenance"],
+    "comments": [
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": []
+  },
+  "label_by_author": {
+    "author": "software-lead",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "software-lead", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "Software-Lead", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "label_by_module_owner": {
+    "author": "contributor",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "module-owner", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "label_by_bot": {
+    "author": "contributor",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "github-actions[bot]", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "relabelled_by_author": {
+    "author": "contributor",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "software-lead", "created_at": "2026-11-21T12:00:00Z"},
+      {"event": "unlabeled", "label": "0-docs:exercised", "actor": "contributor", "created_at": "2026-11-21T13:00:00Z"},
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "contributor", "created_at": "2026-11-21T14:00:00Z"}
+    ]
+  },
+  "label_before_report_edit": {
+    "author": "contributor",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "contributor", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-22T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "software-lead", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  }
+}

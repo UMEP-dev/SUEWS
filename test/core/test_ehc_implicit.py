@@ -41,10 +41,6 @@ def _ehc_sim(short_sample_sim, net_radiation, n_steps, coupling="implicit"):
     cfg["model"]["physics"]["net_radiation"] = {"value": net_radiation}
     cfg["model"]["physics"]["storage_heat"] = {"value": 5}
     cfg["model"]["physics"]["ehc_surface_coupling"] = {"value": coupling}
-    if net_radiation > 1000:
-        layers = cfg["sites"][0]["properties"]["vertical_layers"]
-        layers["veg_frac"]["value"][2] = 0.0
-        layers["veg_scale"]["value"][2] = 0.0
     for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
         cfg.pop(key, None)
     sim.update_config(cfg, auto_load_forcing=False)
@@ -597,9 +593,6 @@ def other_storage_outputs(short_sample_sim, storage_heat, include_qf):
         if storage_heat == 7:
             physics["net_radiation"] = {"value": 1003}
             physics["stebbs"]["enabled"] = True
-            layers = cfg["sites"][0]["properties"]["vertical_layers"]
-            layers["veg_frac"]["value"][2] = 0.0
-            layers["veg_scale"]["value"][2] = 0.0
         for key in ("_yaml_path", "_auto_generate_annotated", "_yaml_raw"):
             cfg.pop(key, None)
         sim.update_config(SUEWSConfig.model_validate(cfg), auto_load_forcing=False)

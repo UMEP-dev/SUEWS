@@ -26,7 +26,7 @@ def _site_properties(data):
 
 
 def _enable_spartacus(data, storage_heat=StorageHeatMethod.EHC.value):
-    """Enable SPARTACUS while working around the sample-data issue in #1699.
+    """Enable SPARTACUS on the packaged sample.
 
     SPARTACUS with buildings needs a facet-resolved storage heat method
     (gh#1834), so the sample's OHM is replaced by ``storage_heat``: EHC by
@@ -36,10 +36,6 @@ def _enable_spartacus(data, storage_heat=StorageHeatMethod.EHC.value):
         "value": NetRadiationMethod.LDOWN_SS_OBSERVED.value
     }
     data["model"]["physics"]["storage_heat"] = {"value": storage_heat}
-    vertical_layers = _site_properties(data)["vertical_layers"]
-    for key in ("veg_frac", "veg_scale"):
-        values = vertical_layers[key]["value"]
-        values[2] = 0.0
 
 
 def _assert_public_rejection(data, *expected_fragments):

@@ -584,10 +584,11 @@ def test_recorded_derived_defaults_exist_and_resolve_at_runtime() -> None:
     # can apply the 3600 s native fallback or preserve a fixed resampled interval.
     assert OutputControl().freq is None
 
-    # Runtime check 4: the output directory, output groups and run bounds stay
-    # None on the model, so the save and run paths apply their fallbacks
-    # (behaviour covered by test/io_tests/test_save_groups.py and the
-    # start_time=None run in test/core/test_suews_simulation.py).
+    # Check 4 (model side only): the output directory, output groups and run
+    # bounds stay None on the model, so no static default pre-empts the
+    # fallbacks applied by the resolvers named in derived_fields.py. This does
+    # not exercise the fallbacks themselves; the default output groups are
+    # covered by test/io_tests/test_save_supy.py::test_save_default_groups.
     output = OutputControl()
     assert output.dir is None
     assert output.groups is None

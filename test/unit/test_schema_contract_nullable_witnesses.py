@@ -765,16 +765,33 @@ def test_every_witnessed_ledger_entry_has_cases() -> None:
 
 
 def test_unused_when_omitted_witnesses_are_registered() -> None:
-    """Each registry-sourced witness names a field still documented as unused."""
+    """Each registry-sourced witness names a documented-unused field and has cases.
+
+    These witnesses moved out of the ledger groups, so they keep the same
+    coverage guard as ``test_every_witnessed_ledger_entry_has_cases``: at
+    least one case, including one where null is accepted.
+    """
     # ARRANGE / ACT
     unregistered = [
         key
         for key in UNUSED_WHEN_OMITTED_WITNESSES
         if not unused_when_omitted(*key.split("."))
     ]
+    without_cases = []
+    without_accepted_null = []
+    for key, builder in UNUSED_WHEN_OMITTED_WITNESSES.items():
+        cases = builder(key)
+        if not cases:
+            without_cases.append(key)
+        elif all(case.rejected for case in cases):
+            without_accepted_null.append(key)
 
     # ASSERT
     assert not unregistered
+    assert not without_cases, f"no witness case: {without_cases}"
+    assert not without_accepted_null, (
+        f"no case where null is accepted: {without_accepted_null}"
+    )
 
 
 @pytest.mark.parametrize(

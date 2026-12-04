@@ -264,8 +264,8 @@ def test_assemble_docs_site_generates_legacy_pdf_redirects_and_switcher_entries(
         '    manual_pdf: "https://example.org/SUEWS_V2019a_Manual.pdf"\n'
         '  - tag: "2017b"\n'
         '    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2017b_Manual.pdf?download=1"\n'
-        '  - tag: "2015a"\n'
-        '    manual_pdf: "https://zenodo.org/records/24825830/files/SUEWS_V2015a_Manual.pdf?download=1"\n'
+        '  - tag: "2016a"\n'
+        '    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2016a_Manual.pdf?download=1"\n'
         '  - tag: "2014b"\n'
         '    manual_pdf: "https://zenodo.org/records/17739547/files/SUEWS_V2014b_Manual.pdf?download=1"\n',
         encoding="utf-8",
@@ -281,7 +281,7 @@ def test_assemble_docs_site_generates_legacy_pdf_redirects_and_switcher_entries(
     )
 
     assert summary["versions"] == ["2026.6.5", "2019a"]
-    assert summary["pdf_versions"] == ["2017b", "2015a", "2014b"]
+    assert summary["pdf_versions"] == ["2017b", "2016a", "2014b"]
 
     # Archived HTML for 2019a is preserved, never overwritten by a PDF redirect stub.
     assert (out_dir / "2019a" / "index.html").read_text(encoding="utf-8") == (
@@ -301,6 +301,6 @@ def test_assemble_docs_site_generates_legacy_pdf_redirects_and_switcher_entries(
         ("2026.6.5", "2026.6.5", "https://suews.io/docs-test/2026.6.5/"),
         ("2019a", "2019a", "https://suews.io/docs-test/2019a/"),
         ("2017b (PDF)", "2017b", "https://suews.io/docs-test/2017b/"),
-        ("2015a (PDF)", "2015a", "https://suews.io/docs-test/2015a/"),
+        ("2016a (PDF)", "2016a", "https://suews.io/docs-test/2016a/"),
         ("2014b (PDF)", "2014b", "https://suews.io/docs-test/2014b/"),
     ]

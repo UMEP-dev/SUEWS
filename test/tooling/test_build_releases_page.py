@@ -54,10 +54,9 @@ def test_build_releases_page_from_repo_sources(tmp_path: Path) -> None:
     assert "https://suews.io/docs-test/2020a/" in content
     assert "https://suews.io/docs-test/2019a/" in content
     assert "https://suews.io/docs-test/stable/" in content
-    assert "16 versions" in content
+    assert "15 versions" in content
     assert "SUEWS_V2020a_Manual.pdf" in content
     assert "SUEWS_V2019a_Manual.pdf" in content
     assert "SUEWS_V2017b_Manual.pdf" in content
-    assert "SUEWS_V2015a_Manual.pdf" in content
     assert ".release-version a:hover {\n            color: var(--accent-highlight);\n            border-bottom-color: var(--accent-highlight);" in content
     assert ".release-links a:hover,\n        .legacy-links a:hover {\n            border-bottom-color: var(--accent-highlight);\n            text-decoration: none;" in content

@@ -865,6 +865,11 @@ def _append_dry_run_engine_errors(
                 })
         return "cannot_run" if errors else "partial"
 
+    # With --stop-on-error the run stops at the first stage that fails: the
+    # file check above has already failed, so the engine does not run.
+    if not continue_on_error and errors:
+        return "cannot_run"
+
     engine_pipeline = "ABC" if science_fixes == "apply" else "AB"
     try:
         engine_report = ValidationEngine().validate(

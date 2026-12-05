@@ -184,6 +184,18 @@ def test_an_invalid_public_stebbs_spelling_is_named_as_written() -> None:
     assert blocked == {path}
 
 
+def test_an_invalid_emissions_name_skips_the_option_dependency_check() -> None:
+    """The option-dependency check reads ``emissions``; an unknown name skips it."""
+    cfg = _config()
+    cfg["model"]["physics"]["emissions"] = {"value": "not_a_scheme"}
+
+    report = validate_config(cfg)
+
+    records = {r["rule_id"]: r for r in _records(report)}
+    assert records["option_dependencies"]["status"] == "skipped"
+    assert records["option_dependencies"]["blocked_by"] == ["model.physics.emissions"]
+
+
 def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
     """The surface-fraction sum is still checked when ``soil_moisture`` names no scheme."""
     cfg = _config(sfr_off=True)
@@ -223,6 +235,30 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
 
     stopped = validate_config(path, forcing="on", continue_on_error=False)
     assert [i.code for i in stopped.errors] == ["A.FORCING"]
+
+
+@pytest.mark.parametrize("continue_on_error", [True, False])
+def test_a_physics_spelling_clash_does_not_hide_a_missing_forcing_file(
+    tmp_path, continue_on_error: bool
+) -> None:
+    """A switch written under both spellings still leaves the forcing file checked.
+
+    The clash stops the structural check before its schema pass; the forcing
+    file is read from the user's own entry, so its absence is reported too.
+    """
+    cfg = _config()
+    physics = cfg["model"]["physics"]
+    physics["snow_use"] = copy.deepcopy(physics["snow"])
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    report = validate_config(path, forcing="on", continue_on_error=continue_on_error)
+
+    codes = [issue.code for issue in report.errors]
+    assert "A.PIPELINE.NORMALISATION_ERROR" in codes
+    assert "A.FORCING" in codes
+    forcing = [r for r in _records(report) if r["rule_id"] == "forcing_data"]
+    assert forcing and forcing[0]["status"] == "completed"
 
 
 def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
@@ -279,6 +315,10 @@ def test_reported_findings_are_dropped_line_by_line() -> None:
         )
         is None
     )
+    # A separator inside a bracketed site name is part of the name.
+    named = "sites[0] (North; East, gridiv=1): Surface fractions sum to 1.1000"
+    assert _drop_reported_findings(named, ["Surface fractions sum to 1.1000"]) is None
+    assert _drop_reported_findings(named, ["unrelated"]) == named
 
 
 def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
@@ -492,6 +532,42 @@ def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) ->
     )
 
 
+def test_dry_run_stop_on_error_stops_at_the_file_check(tmp_path) -> None:
+    """A failed file check is the first failing stage under ``--stop-on-error``.
+
+    The older schema version fails the file check, so neither the structural
+    nor the scientific check runs; collecting every issue still reports the
+    surface fractions too.
+    """
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli
+    from supy.cmd.validate_config import ErrorCode
+
+    cfg = _config(sfr_off=True)
+    cfg["schema_version"] = "2025.12"
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    args = [
+        "validate", str(path), "--forcing", "off", "--format", "json", "--dry-run",
+    ]
+
+    stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
+    collect = CliRunner().invoke(cli, args)
+
+    mismatch = ErrorCode.SCHEMA_VERSION_MISMATCH.value
+    stop_errors = json.loads(stop.stdout)["errors"]
+    assert stop.exit_code == 1, stop.output
+    assert [err.get("code") for err in stop_errors] == [mismatch], stop_errors
+    collect_errors = json.loads(collect.stdout)["errors"]
+    assert mismatch in [err.get("code") for err in collect_errors]
+    assert any(
+        "SURFACE_FRACTIONS" in str(err.get("issue_code")) for err in collect_errors
+    ), collect_errors
+
+
 def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
     """With the other checks clean, the drainage error is not repeated."""
     import json
@@ -516,32 +592,43 @@ def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
     assert len(drainage) == 1, errors
 
 
-def test_stop_on_error_dry_run_runs_the_deferred_model_check(tmp_path) -> None:
-    """Once the structural and scientific checks pass, the model check runs."""
-    from pathlib import Path
+def test_stop_on_error_dry_run_runs_the_deferred_model_check(
+    tmp_path, monkeypatch
+) -> None:
+    """Under ``--stop-on-error`` the command runs the model check once the others pass.
 
-    from supy.cmd.validate_config import _append_dry_run_engine_errors
+    The first file check leaves the model check out; once the structural and
+    scientific checks report nothing, the command runs it.
+    """
+    import json
 
+    from click.testing import CliRunner
+
+    from supy.cmd import validate_config as command
+    from supy.cmd.suews_cli import cli
+
+    calls: list[dict[str, Any]] = []
+    real = command.validate_single_file
+
+    def recording(*args, **kwargs):
+        calls.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(command, "validate_single_file", recording)
     path = tmp_path / "config.yml"
     path.write_text(yaml.safe_dump(_config(), sort_keys=False), encoding="utf-8")
-    calls: list[int] = []
 
-    def model_check() -> list:
-        calls.append(1)
-        return ["model check finding"]
-
-    errors: list = []
-    verdict = _append_dry_run_engine_errors(
-        Path(path),
-        pipeline="ABC",
-        mode="public",
-        forcing="off",
-        errors=errors,
-        target_is_current=True,
-        continue_on_error=False,
-        deferred_model_check=model_check,
+    result = CliRunner().invoke(
+        cli,
+        [
+            "validate", str(path), "--forcing", "off", "--format", "json",
+            "--dry-run", "--stop-on-error",
+        ],
     )
 
-    assert calls == [1]
-    assert errors == ["model check finding"]
-    assert verdict == "cannot_run"
+    assert json.loads(result.stdout)["errors"] == [], result.output
+    assert [
+        (call.get("run_pydantic"), call.get("run_critical_physics", True))
+        for call in calls
+    ] == [(False, False), (True, True)]
+    assert calls[1].get("run_schema") is False

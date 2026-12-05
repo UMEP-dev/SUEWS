@@ -786,13 +786,41 @@ def _finding_reported(finding: str, known: Sequence[str]) -> bool:
     )
 
 
+def _split_findings(line: str) -> list[str]:
+    """Split *line* at each ``"; "`` outside brackets.
+
+    A check joins the findings for several sites with ``"; "`` and names each
+    site in brackets (``sites[0] (North): ...``), so a separator inside a
+    bracketed site name is part of that name, not a boundary.
+    """
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}" and depth:
+            depth -= 1
+        elif depth == 0 and line.startswith("; ", i):
+            parts.append(line[start:i])
+            start = i + 2
+            i += 2
+            continue
+        i += 1
+    parts.append(line[start:])
+    return parts
+
+
 def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
     """Remove findings already reported; ``None`` when nothing new is left.
 
-    Findings are the lines of *message*, each split at ``"; "`` (how a check
-    joins findings for several sites). A first line ending in ``:`` followed
-    by further lines is a heading (``Critical validation failed:``) and is
-    kept above the remaining findings.
+    Findings are the lines of *message*, each split at ``"; "`` outside
+    brackets (how a check joins findings for several sites; see
+    :func:`_split_findings`). A first line ending in ``:`` followed by
+    further lines is a heading (``Critical validation failed:``) and is kept
+    above the remaining findings.
     """
     lines = [line for line in message.splitlines() if line.strip()]
     heading: list[str] = []
@@ -801,7 +829,7 @@ def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
     kept_lines: list[str] = []
     changed = False
     for line in lines:
-        parts = line.split("; ")
+        parts = _split_findings(line)
         kept = [part for part in parts if not _finding_reported(part, known)]
         changed = changed or len(kept) != len(parts)
         if kept:

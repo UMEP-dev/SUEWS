@@ -316,8 +316,16 @@ class TestCLIConversion:
 # ========== CLI: DF_STATE FROM A RUN (gh#2554) ==========
 
 
-def _write_df_state(path_csv: Path, *, run_final: bool = True) -> None:
-    """Write the bundled sample state as a df_state CSV.
+@pytest.fixture(scope="module")
+def sample_state_init():
+    """The bundled sample's initial state, built once for this module."""
+    if not SUPY_AVAILABLE:
+        pytest.skip("SuPy not available")
+    return SUEWSSimulation.from_sample_data().state_init
+
+
+def _write_df_state(path_csv: Path, state_init, *, run_final: bool = True) -> None:
+    """Write ``state_init`` (the bundled sample state) as a df_state CSV.
 
     With ``run_final`` the frame is shaped like a run's final state: the
     initial state plus the ``("version", "0")`` column the run adds, which
@@ -325,14 +333,16 @@ def _write_df_state(path_csv: Path, *, run_final: bool = True) -> None:
     ``convert_df_state_format``. Without it the frame is in the current
     format and is converted directly.
     """
-    df_state = SUEWSSimulation.from_sample_data().state_init.copy()
+    df_state = state_init.copy()
     if run_final:
         df_state["version", "0"] = "0.0.0"
     df_state.to_csv(path_csv)
 
 
 @pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
-def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path, caplog):
+def test_cli_converts_run_final_df_state_without_warning(
+    cli_runner, tmp_path, caplog, sample_state_init
+):
     """A valid df_state converts with exit 0 and nothing on stderr.
 
     Before gh#2554 this printed ``[WARNING] Validation warning: 'Level var
@@ -345,7 +355,7 @@ def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path, c
 
     path_csv = tmp_path / "df_state.csv"
     path_yaml = tmp_path / "config.yml"
-    _write_df_state(path_csv)
+    _write_df_state(path_csv, sample_state_init)
     caplog.clear()
 
     with caplog.at_level(logging.WARNING):
@@ -376,7 +386,7 @@ def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path, c
     ],
 )
 def test_cli_invalid_df_state_fails_with_reason(
-    cli_runner, tmp_path, run_final, detected
+    cli_runner, tmp_path, run_final, detected, sample_state_init
 ):
     """A df_state the data model refuses still stops with the reason.
 
@@ -388,7 +398,7 @@ def test_cli_invalid_df_state_fails_with_reason(
 
     path_csv = tmp_path / "df_state.csv"
     path_yaml = tmp_path / "config.yml"
-    _write_df_state(path_csv, run_final=run_final)
+    _write_df_state(path_csv, sample_state_init, run_final=run_final)
     df_state = pd.read_csv(path_csv, header=[0, 1], index_col=0)
     df_state["netradiationmethod", "0"] = 999
     df_state.to_csv(path_csv)

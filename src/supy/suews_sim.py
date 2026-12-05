@@ -2576,7 +2576,10 @@ class SUEWSSimulation:
             Complete simulation output with all variable groups, handed out
             as ``output.df`` is: a new frame object on each access, equal to
             ``output.df`` but not the same object, and no write to it changes
-            the stored output. None if simulation hasn't been run yet.
+            the stored output. With pandas 2 and copy-on-write off, it is a
+            read-only view: partial in-place writes raise ``ValueError``, and
+            ``.copy()`` gives a writable frame. None if simulation hasn't been
+            run yet.
 
         See Also
         --------

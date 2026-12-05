@@ -14,6 +14,7 @@ except ImportError:
 
 import supy._run_rust as run_rust_module
 from supy.suews_checkpoint import SUEWSCheckpoint
+from supy.suews_output import _copy_on_write_active
 import supy.suews_sim as suews_sim_module
 from supy.suews_sim import SUEWSSimulation
 
@@ -1105,7 +1106,7 @@ class TestResultsDeprecated:
 
         assert results.equals(output.df)
         assert results is not output.df
-        assert results is not sim._df_output
+        assert results is not sim.results
 
     @pytest.mark.filterwarnings("ignore:sim.results is deprecated:DeprecationWarning")
     def test_writes_to_results_do_not_change_stored_output(self, short_sample_sim):
@@ -1114,11 +1115,14 @@ class TestResultsDeprecated:
         before = output.df.copy()
 
         results = sim.results
-        try:
+        if _copy_on_write_active():
+            # The write copies the touched data: it lands in ``results`` only.
             results.iloc[0, 0] = -999.0
-        except ValueError:
+            assert results.iloc[0, 0] == pytest.approx(-999.0)
+        else:
             # pandas 2 without copy-on-write: the frame is a read-only view.
-            pass
+            with pytest.raises(ValueError, match="read-only"):
+                results.iloc[0, 0] = -999.0
 
         pd.testing.assert_frame_equal(sim.output.df, before)
 

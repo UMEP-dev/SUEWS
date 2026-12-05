@@ -2323,6 +2323,32 @@ class TestDaylightControlRenameLogging:
             "control_daylight" not in block for block in self._stebbs_blocks(migrated)
         )
 
+    def test_convert_cli_does_not_log_daylight_control_round_trip(self, tmp_path: Path):
+        """``suews convert`` reaches the same handler through ``upgrade_yaml``."""
+        from supy.cmd.suews_cli import cli as suews_cli_root
+
+        source = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        source_values = [
+            block["daylight_control"] for block in self._stebbs_blocks(source)
+        ]
+        assert source_values, "fixture has no stebbs.daylight_control"
+        out_path = tmp_path / "converted.yml"
+
+        result = CliRunner().invoke(
+            suews_cli_root,
+            ["convert", "-i", str(self._FIXTURE), "-o", str(out_path)],
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "control_daylight" not in result.stderr
+        converted = yaml.safe_load(out_path.read_text(encoding="utf-8"))
+        assert [
+            block["daylight_control"] for block in self._stebbs_blocks(converted)
+        ] == source_values
+        assert all(
+            "control_daylight" not in block for block in self._stebbs_blocks(converted)
+        )
+
     def test_dev9_spelling_is_renamed_once_to_daylight_control(
         self, capsys: pytest.CaptureFixture[str]
     ):

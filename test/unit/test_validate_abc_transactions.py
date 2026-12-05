@@ -238,30 +238,27 @@ def wait_for(name):
             raise TimeoutError("Test barrier not released: " + name)
         time.sleep(0.01)
 
-original_b = engine.run_phase_b
+original_publish = engine._publish_abc_outputs
 
-def phase_b(*args, **kwargs):
-    report = original_b(*args, **kwargs)
-    # Existence signals a complete JSON payload, not an open/truncated file.
-    # Each role owns its staging name; replacement stays on the same filesystem.
+def publish(publish_map, workspace, final_report):
+    # Both runs have validated and staged their outputs in a private workspace
+    # before either publishes. Existence signals a complete JSON payload, not an
+    # open or truncated file; each role owns its staging name.
+    staged = {Path(final).name: str(source) for final, source in publish_map.items()
+              if source is not None}
     ready = control / (role + ".ready")
     pending = control / (role + ".ready.tmp")
     pending.write_text(json.dumps({
-        "yaml": args[3], "report": args[4],
+        "yaml": next(path for name, path in staged.items() if name.startswith("updated_")),
+        "report": staged[final_report.name],
     }), encoding="utf-8")
     os.replace(pending, ready)
     wait_for("release")
-    return report
-
-engine.run_phase_b = phase_b
-original_publish = engine._publish_abc_outputs
-
-def publish(*args, **kwargs):
     if os.environ.get("SUEWS_TEST_FAIL") == "1":
         # Ensure the failed invocation snapshots the successful concurrent
         # publication, then fails after replacing YAML and text.
         wait_for("good-published")
-    original_publish(*args, **kwargs)
+    original_publish(publish_map, workspace, final_report)
     (control / "good-published").touch()
 
 engine._publish_abc_outputs = publish
@@ -328,6 +325,7 @@ def _stop(processes):
 
 
 @pytest.mark.e2e
+@pytest.mark.medium  # Two isolated command runs plus a concurrent pair: about 21 CPU-s per case.
 @pytest.mark.parametrize("routes", [
     ("suews", "suews"), ("suews-validate", "suews-validate"), ("suews", "suews-validate"),
 ])
@@ -360,6 +358,7 @@ def test_public_abc_concurrent_results_match_isolated_controls(source, hooks, tm
 
 
 @pytest.mark.e2e
+@pytest.mark.medium  # Four full command runs plus a concurrent pair: about 20 CPU-s.
 @pytest.mark.parametrize("routes", [("suews", "suews-validate"), ("suews-validate", "suews")])
 def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(source, hooks, tmp_path, routes):
     original = _snapshot(list(source.parent.iterdir()))
@@ -381,9 +380,10 @@ def test_public_abc_concurrent_write_failure_preserves_good_set_and_retries(sour
         assert "injected final JSON publication failure" in envelope["errors"][0]["message"]
         assert _products(source) == good_control
         evidence = Path(envelope["data"]["evidence_dir"])
-        for phase in "ABC":
-            for suffix in ("txt", "json"):
-                assert (evidence / f"temp_report{phase}_{source.stem}.{suffix}").is_file()
+        # The run's one staged output set is kept, not per-phase files.
+        for name in (f"updated_{source.name}", f"report_{source.stem}.txt",
+                     f"report_{source.stem}.json"):
+            assert (evidence / name).is_file()
         retained = _snapshot([path for path in evidence.iterdir() if path.is_file()])
         _success(_run(routes[0], source, "off"), "off")
         assert _products(source) == off_control
@@ -418,11 +418,11 @@ def test_public_abc_table_json_and_rejection_evidence(source, route, out_format,
         assert ("Validation failed" if reject else "Validation completed") in result.stdout
     if reject:
         assert b"bogus_extra_param" in products[f"report_{source.stem}.txt"]
-        evidence, = source.parent.glob(".suews-validate-*")
-        assert products[f"updated_{source.name}"] == (evidence / f"updatedB_{source.name}").read_bytes()
+        # The last check that produced a document names the published YAML;
+        # the rejecting check names none, and no workspace is left behind.
+        assert report["phases"][1]["yaml_out"] == str(source.parent / f"updated_{source.name}")
         assert report["phases"][-1]["yaml_out"] is None
-    else:
-        assert not list(source.parent.glob(".suews-validate-*"))
+    assert not list(source.parent.glob(".suews-validate-*"))
     assert _snapshot(original) == original
 
 

@@ -498,9 +498,14 @@ def test_installed_cli_phase_c_drift_hint_outer_boundary(
     assert proc.returncode == 1, proc.stdout + proc.stderr
     envelope = json.loads(proc.stdout)
     assert envelope["status"] == "error"
-    evidence_dir = Path(envelope["data"]["evidence_dir"])
-    assert evidence_dir.is_dir()
-    assert list(tmp_path.glob(".suews-validate-*")) == [evidence_dir]
+    if pipeline == "ABC":
+        # The whole pipeline publishes once from the in-memory engine.
+        assert "evidence_dir" not in envelope["data"]
+        assert not list(tmp_path.glob(".suews-validate-*"))
+    else:
+        evidence_dir = Path(envelope["data"]["evidence_dir"])
+        assert evidence_dir.is_dir()
+        assert list(tmp_path.glob(".suews-validate-*")) == [evidence_dir]
 
     report_txt = (tmp_path / "report_sample_config.txt").read_text(encoding="utf-8")
     report_json = json.loads(

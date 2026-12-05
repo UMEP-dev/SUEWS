@@ -1178,6 +1178,113 @@ def _run_pipeline_staged(
     )
 
 
+def publish_validation_outputs(
+    user_yaml_file: str | Path,
+    phases: Sequence[PhaseReport],
+    document: str | None,
+    document_phases: Sequence[str] = (),
+    *,
+    mode: str = "public",
+    science_fixes: str = "suggest",
+) -> ABCPipelineResult:
+    """Write the outputs of an in-memory validation run beside the input, once.
+
+    Publishes ``report_<stem>.txt``, its JSON sidecar and, when *document* is
+    given, ``updated_<name>.yml``. A stale ``updated_<name>.yml`` is removed
+    when there is no document to publish. The three files are replaced as one
+    set: if any replacement fails, earlier files are restored.
+
+    Parameters
+    ----------
+    user_yaml_file : str or pathlib.Path
+        The configuration that was validated.
+    phases : sequence of PhaseReport
+        The run's phase reports. Their output paths are set to the published
+        files.
+    document : str or None
+        The updated YAML text, or ``None``.
+    document_phases : sequence of str
+        The phases that produced a document; their reports name the published
+        YAML.
+    mode, science_fixes : str
+        Rendering options for the text report.
+
+    Returns
+    -------
+    ABCPipelineResult
+        The phases and the published paths. ``evidence_dir`` is set only when
+        publication fails and the private workspace is kept.
+
+    Raises
+    ------
+    ABCOutputError
+        If writing or publishing a file fails.
+    """
+    from .renderers import render_text_report
+    from .report_schema import JSON_REPORT_WRITER, ValidationReport
+
+    user_path = Path(user_yaml_file)
+    final_yaml = user_path.parent / f"updated_{user_path.name}"
+    final_report = user_path.parent / f"report_{user_path.stem}.txt"
+    phases = list(phases)
+    workspace = Path(
+        tempfile.mkdtemp(prefix=".suews-validate-", dir=user_path.parent)
+    )
+    try:
+        staged_yaml = workspace / final_yaml.name
+        staged_report = workspace / final_report.name
+        if document is not None:
+            with open(staged_yaml, "w", encoding="utf-8", newline="\n") as f:
+                f.write(document)
+        REPORT_WRITER.write(
+            staged_report,
+            render_text_report(
+                ValidationReport(phases=phases),
+                mode=mode,
+                science_fixes=science_fixes,
+            ),
+        )
+        resolved_input = user_path.resolve()
+        for index, report in enumerate(phases):
+            report.text_report_path = str(final_report)
+            report.json_report_path = str(report_json_sidecar(final_report))
+            # Only the first check reads the user's file; later checks read
+            # the previous check's document, which is not published.
+            if index > 0 or (
+                report.yaml_in and Path(report.yaml_in).resolve() != resolved_input
+            ):
+                report.yaml_in = None
+            report.yaml_out = (
+                str(final_yaml)
+                if document is not None and report.phase in document_phases
+                else None
+            )
+        JSON_REPORT_WRITER.write(
+            report_json_sidecar(staged_report),
+            ValidationReport(phases=phases),
+        )
+        publish_map: dict[Path, Path | None] = {
+            final_yaml: staged_yaml if document is not None else None,
+            final_report: staged_report,
+            report_json_sidecar(final_report): report_json_sidecar(staged_report),
+        }
+        _publish_abc_outputs(publish_map, workspace, final_report)
+    except OSError as exc:
+        raise ABCOutputError(exc, workspace) from exc
+    cleanup_warning = None
+    try:
+        shutil.rmtree(workspace)
+    except OSError as exc:
+        cleanup_warning = str(exc)
+    return ABCPipelineResult(
+        phases=phases,
+        report_path=final_report,
+        yaml_path=final_yaml if document is not None else None,
+        evidence_dir=workspace if workspace.exists() else None,
+        cleanup_warning=cleanup_warning,
+    )
+
+
 def _write_missing_phase_report(phase_report: "PhaseReport", mode: str) -> None:
     """Retain typed diagnostics when a rejected input produced no text report."""
     if not Path(phase_report.text_report_path).exists():
@@ -1591,25 +1698,19 @@ _STANDARD_UPDATED_YAML_HEADER = """# ===========================================
 """
 
 
-def write_yaml_with_standard_header(data: object, dest_file: str) -> None:
-    """Serialise normalised YAML data with the standardised processor header."""
-    with open(dest_file, "w", encoding="utf-8", newline="\n") as f:
-        f.write(_STANDARD_UPDATED_YAML_HEADER)
-        yaml.dump(
-            data,
-            f,
-            default_flow_style=False,
-            sort_keys=False,
-            allow_unicode=True,
-        )
+def render_yaml_with_standard_header(data: object) -> str:
+    """Serialise normalised YAML data under the standardised processor header."""
+    return _STANDARD_UPDATED_YAML_HEADER + yaml.dump(
+        data,
+        default_flow_style=False,
+        sort_keys=False,
+        allow_unicode=True,
+    )
 
 
-def copy_yaml_with_standard_header(source_file: str, dest_file: str) -> None:
-    """Copy YAML file and add standardised header."""
-    with open(source_file, "r", encoding="utf-8", errors="replace") as f:
-        original_content = f.read()
-
-    lines = original_content.split("\n")
+def restamp_yaml_header(content: str) -> str:
+    """Replace the leading comment block of a YAML text with the standard header."""
+    lines = content.split("\n")
     content_start_idx = 0
 
     for i, line in enumerate(lines):
@@ -1619,10 +1720,22 @@ def copy_yaml_with_standard_header(source_file: str, dest_file: str) -> None:
             content_start_idx = i
             break
 
-    clean_content = "\n".join(lines[content_start_idx:])
+    return _STANDARD_UPDATED_YAML_HEADER + "\n".join(lines[content_start_idx:])
+
+
+def write_yaml_with_standard_header(data: object, dest_file: str) -> None:
+    """Serialise normalised YAML data with the standardised processor header."""
+    with open(dest_file, "w", encoding="utf-8", newline="\n") as f:
+        f.write(render_yaml_with_standard_header(data))
+
+
+def copy_yaml_with_standard_header(source_file: str, dest_file: str) -> None:
+    """Copy YAML file and add standardised header."""
+    with open(source_file, "r", encoding="utf-8", errors="replace") as f:
+        original_content = f.read()
 
     with open(dest_file, "w", encoding="utf-8", newline="\n") as f:
-        f.write(_STANDARD_UPDATED_YAML_HEADER + clean_content)
+        f.write(restamp_yaml_header(original_content))
 
 
 def main():

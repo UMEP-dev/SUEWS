@@ -413,7 +413,9 @@ def test_convert_to_yaml_load_failure_after_detection_names_both_releases(
 
 
 @pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
-def test_convert_to_yaml_commented_current_tables_load_directly(tmp_path, capsys):
+def test_convert_to_yaml_commented_current_tables_load_directly(
+    tmp_path, monkeypatch
+):
     """2025a tables that load are converted as they are, whatever detection says.
 
     Detection misreads a SiteSelect table with a ``!`` line above its header
@@ -421,8 +423,13 @@ def test_convert_to_yaml_commented_current_tables_load_directly(tmp_path, capsys
     the loader already reads, so detection is consulted only after a direct
     load fails (gh#2553).
     """
-    from supy.util.converter import convert_to_yaml
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
     from supy.util.converter.table import detect_table_version
+
+    def _no_table_conversion(*args, **kwargs):
+        raise AssertionError("tables that load as 2025a were converted")
+
+    monkeypatch.setattr(yaml_converter, "convert_table", _no_table_conversion)
 
     path_runcontrol = _copy_current_tables_with_comment(tmp_path / "tables")
     # The case is meaningful only while detection misreads these tables
@@ -432,4 +439,3 @@ def test_convert_to_yaml_commented_current_tables_load_directly(tmp_path, capsys
     convert_to_yaml(str(path_runcontrol), str(path_yaml))
 
     assert path_yaml.is_file()
-    assert "Detected table version" not in capsys.readouterr().out

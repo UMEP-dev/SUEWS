@@ -271,23 +271,30 @@ sites:
 
 
 @pytest.mark.parametrize(
-    ("run_ver", "neighbour_ver"),
+    ("run_ver", "neighbour_ver", "drop_table", "expected_error"),
     [
-        pytest.param("2025a", "2024a", id="current-beside-old"),
-        pytest.param("2024a", "2025a", id="old-beside-current"),
+        pytest.param("2025a", "2024a", None, None, id="current-beside-old"),
+        pytest.param(
+            "2025a",
+            "2024a",
+            "SUEWS_AnthropogenicEmission.txt",
+            FileNotFoundError,
+            id="broken-current-beside-old",
+        ),
+        pytest.param("2024a", "2025a", None, KeyError, id="old-beside-current"),
     ],
 )
 def test_namelist_under_another_name_is_not_judged_by_neighbour(
-    tmp_path, run_ver, neighbour_ver
+    tmp_path, run_ver, neighbour_ver, drop_table, expected_error
 ):
     """A namelist not named RunControl.nml is not judged by a neighbour.
 
     Release detection reads ``RunControl.nml``; a differently named namelist
-    beside one that points at other tables must be neither refused nor
-    explained by the neighbour's release (gh#2553). Its load failure is left
-    as the loader reported it, as before the check existed.
+    beside one that points at other tables must keep its own result: it loads
+    if its tables load, and a load failure keeps the loader's own error
+    rather than being explained by the neighbour's release (gh#2553).
     """
-    from supy._supy_module import _explain_legacy_tables
+    from supy._supy_module import _load_namelist_state
 
     fixture_root = Path(__file__).parent.parent / "fixtures/legacy_format"
     site_dir = tmp_path / "site"
@@ -299,9 +306,16 @@ def test_namelist_under_another_name_is_not_judged_by_neighbour(
         (site_dir / name).write_text(
             text.replace('"./Input/"', f'"./Input_{ver}/"'), encoding="utf-8"
         )
+    if drop_table:
+        (site_dir / f"Input_{run_ver}" / drop_table).unlink()
 
-    # Returns, so the caller re-raises the loader's own error
-    _explain_legacy_tables((site_dir / "site.nml").resolve(), KeyError("probe"))
+    if expected_error is None:
+        df_state = _load_namelist_state(site_dir / "site.nml")
+        assert ("n_buildings", "0") in df_state.columns
+    else:
+        # The loader's own error type, not the release explanation
+        with pytest.raises(expected_error):
+            _load_namelist_state(site_dir / "site.nml")
 
 
 def test_namelist_commented_current_tables_still_load(tmp_path):

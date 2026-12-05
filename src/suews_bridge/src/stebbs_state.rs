@@ -7,7 +7,6 @@ use std::collections::BTreeMap;
 
 pub const STEBBS_STATE_RSL_LEN: usize = 30;
 pub const STEBBS_STATE_BASE_FLAT_LEN: usize = 155;
-pub const STEBBS_STATE_FLAT_LEN: usize = STEBBS_STATE_BASE_FLAT_LEN;
 pub const STEBBS_BLDG_PROFILE_STEPS: usize = 144;
 pub const STEBBS_BLDG_PROFILE_GROUPS: usize = 2;
 pub const STEBBS_BLDG_ENERGY_EXCHANGES_LEN: usize = 45;
@@ -18,16 +17,6 @@ const DIM_BUILDINGS: &str = "buildings";
 const DIM_BLDG_NLAYER: &str = "bldg_nlayer";
 
 pub type StebbsStateValuesPayload = ValuesPayloadWithDims;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StebbsStateSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub base_flat_len: usize,
-    pub bldg_base_flat_len: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
 
 /// Complete numeric/logical/allocatable state mirroring Fortran `STEBBS_BLDG`.
 ///

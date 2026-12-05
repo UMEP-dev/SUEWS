@@ -91,14 +91,6 @@ impl ValuesPayloadWithDims {
             dims: PayloadDims::new(),
         }
     }
-
-    /// Drop dimension metadata and return the underlying [`ValuesPayload`].
-    pub fn into_legacy(self) -> ValuesPayload {
-        ValuesPayload {
-            schema_version: self.schema_version,
-            values: self.values,
-        }
-    }
 }
 
 /// Conversion between a typed struct and its flat Fortran buffer.
@@ -317,17 +309,8 @@ macro_rules! impl_state_module_fns {
                 Ok(schema_version as u32)
             }
 
-            pub fn [<$prefix _field_index>](name: &str) -> Option<usize> {
-                let names = [<$prefix _field_names>]();
-                crate::codec::field_index(&names, name)
-            }
-
             pub fn [<$prefix _to_map>](state: &$StateType) -> std::collections::BTreeMap<String, f64> {
                 crate::codec::to_map(state)
-            }
-
-            pub fn [<$prefix _to_ordered_values>](state: &$StateType) -> Vec<f64> {
-                state.to_flat()
             }
 
             pub fn [<$prefix _from_ordered_values>](values: &[f64]) -> Result<$StateType, crate::error::BridgeError> {

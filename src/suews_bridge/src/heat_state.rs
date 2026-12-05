@@ -61,17 +61,6 @@ const HEAT_ALLOC_FIELDS: [&str; 21] = [
     "qh_resist_wall",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HeatStateSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub base_flat_len: usize,
-    pub nlayer: usize,
-    pub ndepth: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type HeatStateValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -509,12 +498,6 @@ impl HeatState {
         Ok(state)
     }
 
-    pub fn from_ordered_values(values: &[f64]) -> Result<Self, BridgeError> {
-        let (expected_len, nlayer, ndepth) = heat_state_schema()?;
-        validate_flat_len(values, expected_len)?;
-        Self::from_flat_with_dims(values, nlayer, ndepth)
-    }
-
     pub fn to_flat_checked(&self) -> Result<Vec<f64>, BridgeError> {
         self.validate_layout()?;
         let expected_len = heat_state_expected_flat_len(self.nlayer, self.ndepth)?;
@@ -729,11 +712,6 @@ pub fn heat_state_field_names_with_dims(nlayer: usize, ndepth: usize) -> Vec<Str
 
     names.extend(heat_state_base_field_names());
     names
-}
-
-pub fn heat_state_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, nlayer, ndepth) = heat_state_schema()?;
-    Ok(heat_state_field_names_with_dims(nlayer, ndepth))
 }
 
 pub fn heat_state_to_map(state: &HeatState) -> BTreeMap<String, f64> {

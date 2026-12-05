@@ -17,7 +17,8 @@ public configuration and engine routes:
 
 Inactive vegetated surfaces (``sfr == 0``) with ``lai_max == 0`` or omitted
 ``lai_max`` and active surfaces with small positive ``lai_max > 0`` remain
-accepted. Since gh#570 a negative or non-finite ``lai_max`` is rejected first by
+accepted at load; an omitted value is written to ``df_state`` as missing
+(gh#2575). Since gh#570 a negative or non-finite ``lai_max`` is rejected first by
 the physical bound on every surface (0 to 20 m2 m-2), so those cases carry the
 bound message rather than the active-surface one; zero keeps the latter.
 
@@ -40,13 +41,13 @@ import warnings
 
 from click.testing import CliRunner
 import numpy as np
+import pandas as pd
 import pytest
 import yaml
 
 from supy import SUEWSSimulation
 from supy.cmd.suews_cli import cli
 from supy.data_model.core import SUEWSConfig
-from supy.data_model.core.site import LAIParams
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation.pipeline.phase_c import collect_phase_c_issues
 
@@ -328,10 +329,14 @@ def test_active_vegetated_surface_accepts_small_positive_lai_max(
     )
 
 
-def test_inactive_omitted_lai_max_keeps_df_default_fallback(
+def test_inactive_omitted_lai_max_stays_missing_in_df_state(
     sample_dict: dict[str, Any],
 ) -> None:
-    """Omitted ``lai_max`` on an inactive surface still uses ``LAIMAX_DF_DEFAULT``."""
+    """Omitted ``lai_max`` on an inactive surface is written as missing (gh#2575).
+
+    ``to_df_state`` used to write a 10.0 stand-in that the legacy df_state
+    route then ran with, although ``sim.run`` refuses the same configuration.
+    """
     data = copy.deepcopy(sample_dict)
     lc = _land_cover(data)
     _deactivate_surface(lc, "grass")
@@ -339,9 +344,7 @@ def test_inactive_omitted_lai_max_keeps_df_default_fallback(
 
     cfg = SUEWSConfig.from_dict(data)
     df_state = cfg.to_df_state()
-    assert float(df_state.iloc[0]["laimax", "(2,)"]) == pytest.approx(
-        float(LAIParams.LAIMAX_DF_DEFAULT)
-    )
+    assert pd.isna(df_state.iloc[0]["laimax", "(2,)"])
 
 
 @pytest.mark.parametrize("surface", VEG_SURFACES)

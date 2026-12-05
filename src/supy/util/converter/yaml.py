@@ -380,7 +380,6 @@ def convert_to_yaml(
         load_df_state_file,
         detect_df_state_version,
         convert_df_state_format,
-        validate_converted_df_state,
     )
 
     input_path = Path(input_file)
@@ -410,13 +409,10 @@ def convert_to_yaml(
             if version == "old":
                 click.echo("  Converting from old format to current...")
                 df_state = convert_df_state_format(df_state)
-
-                # Validate
-                is_valid, message = validate_converted_df_state(df_state)
-                if is_valid:
-                    click.echo(f"  [OK] {message}")
-                else:
-                    click.echo(f"  [WARNING] {message}", err=True)
+                # No separate check here: building the configuration below
+                # validates the frame against the current data model and
+                # fails with the reason. The legacy check_state rule file
+                # predates many current state columns (gh#2554).
             elif version == "unknown":
                 click.echo("  Warning: Unknown format, attempting conversion anyway...")
                 df_state = convert_df_state_format(df_state)

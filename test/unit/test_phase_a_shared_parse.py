@@ -551,10 +551,15 @@ def test_duplicate_keys_without_renames_match_safe_loader(
     assert _canonical_engine_dict(cfg_pub) == _canonical_engine_dict(cfg_yaml)
 
 
-def test_duplicate_key_created_by_text_rename_reparses_correctly(
+def test_legacy_key_beside_its_current_spelling_is_not_renamed_onto_it(
     sample_yaml_text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Renaming a legacy key onto an existing key triggers re-parse identically."""
+    """Phase A keeps a legacy key whose current spelling is already present.
+
+    Renaming it would write the current key twice and silently keep one value;
+    the published YAML keeps both of the user's keys instead, and the conflict
+    is left to the model check.
+    """
     dup_rename_text = sample_yaml_text.replace(
         "    roughness_sublayer: variable\n",
         "    diagmethod: 0\n    roughness_sublayer: variable\n",
@@ -567,9 +572,11 @@ def test_duplicate_key_created_by_text_rename_reparses_correctly(
     exit_code, envelope = _invoke_phase_a_cli(tmp_path, monkeypatch, source)
     assert exit_code == 0, envelope
     published = Path(envelope["data"]["updated_yaml"]).resolve()
-    cfg_pub = SUEWSConfig.from_yaml(str(published))
-    # Last key wins after diagmethod -> roughness_sublayer: variable (code 2)
-    assert int(cfg_pub.model.physics.roughness_sublayer.value.value) == 2
+    text = published.read_text(encoding="utf-8")
+    assert text.count("roughness_sublayer:") == 1
+    physics = yaml.safe_load(text)["model"]["physics"]
+    assert physics["diagmethod"] == 0
+    assert physics["roughness_sublayer"] == "variable"
 
 
 def test_duplicate_legacy_stebbs_aliases_rejected_in_public_mode(

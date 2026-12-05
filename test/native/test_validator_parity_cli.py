@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 from validator_parity_corpus import (
     CLI_CASES,
-    CLI_PROFILES,
+    cli_profiles_for,
     diff_snapshots,
     load_snapshot,
     snapshot_case,
@@ -33,8 +33,9 @@ _SNAPSHOT = load_snapshot()
 
 # Each case runs the command once per profile; on the Linux reference runner
 # that is 10 to 30 CPU seconds per case. ``stebbs_on`` stops at the public-mode
-# gate before any check runs, so it stays fast.
-_FAST_CASES = {"stebbs_on"}
+# gate before any check runs, and ``release_2026.6.5`` (one command profile)
+# is rejected in one in-memory run, so both stay fast.
+_FAST_CASES = {"stebbs_on", "release_2026.6.5"}
 
 
 @pytest.mark.parametrize(
@@ -48,7 +49,7 @@ def test_cli_output_matches_snapshot(case: str) -> None:
     """``suews validate`` outcome for *case* matches the committed snapshot."""
     # ARRANGE
     recorded = _SNAPSHOT.get(case, {})
-    expected = {case: {name: recorded.get(name) for name in CLI_PROFILES}}
+    expected = {case: {name: recorded.get(name) for name in cli_profiles_for(case)}}
 
     # ACT
     actual = {case: snapshot_case(case, engine=False)}

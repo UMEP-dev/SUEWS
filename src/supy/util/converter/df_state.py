@@ -232,6 +232,11 @@ def convert_df_state_format(df_old: pd.DataFrame) -> pd.DataFrame:
     if version_col in df_new.columns and version_col not in ordered_cols:
         ordered_cols.append(version_col)
     df_new = df_new[ordered_cols]
+    # Building the frame from a dict of tuple keys drops the column level
+    # names; consumers select by level name (``var``), so restore them
+    df_new.columns = pd.MultiIndex.from_tuples(
+        df_new.columns, names=df_template.columns.names
+    )
 
     if hasattr(df_template.index, "name"):
         df_new.index.name = df_template.index.name

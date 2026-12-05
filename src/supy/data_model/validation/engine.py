@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass
 from pathlib import Path
 import types
 from typing import (
@@ -27,11 +28,21 @@ import yaml
 
 from ..core._yaml_io import safe_load_yaml
 from ..core.field_renames import read_physics_key
+from ..core.profile import (
+    normalise_hourly_profile_keys_in_raw_config,
+    normalise_ten_minute_profile_keys_in_raw_config,
+)
 from .core.yaml_helpers import get_stebbsmethod_value
 from .normalise import normalise_config
 from .pipeline import phase_a, phase_b, phase_c
 from .pipeline.document import thaw_copy
-from .pipeline.orchestrator import VALID_PIPELINES, run_pipeline
+from .pipeline.orchestrator import (
+    VALID_PIPELINES,
+    publish_validation_outputs,
+    render_yaml_with_standard_header,
+    restamp_yaml_header,
+    run_pipeline,
+)
 from .pipeline.renderers import warn_legacy_phase_deprecation
 from .readiness import evaluate_runtime_readiness_for_config
 from .pipeline.phase_b_rules import (
@@ -858,8 +869,13 @@ def _load_source_in_memory(
     *,
     first_phase: str,
     preserve_resolved_defaults: bool = False,
+    text_out: list[str] | None = None,
 ) -> tuple[Any, Path | None, PhaseReport | None]:
-    """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes."""
+    """Resolve *source* into ``(raw_data, source_path, error_report)`` without writes.
+
+    For a file, the text that was parsed is appended to *text_out* when
+    given, so the updated YAML is rendered from exactly what was checked.
+    """
     from ..core.config import SUEWSConfig  # noqa: PLC0415
 
     from_readonly_proxy = isinstance(source, ReadOnlyModelProxy)
@@ -963,6 +979,8 @@ def _load_source_in_memory(
                     yaml_in=str(path),
                 ),
             )
+        if text_out is not None:
+            text_out.append(text)
         try:
             loaded = safe_load_yaml(text)
         except (yaml.YAMLError, ValueError) as exc:
@@ -996,8 +1014,13 @@ def _run_phase_a_in_memory(
     *,
     source_path: Path | None,
     forcing: str,
+    findings_out: dict[str, Any] | None = None,
 ) -> tuple[Any, PhaseReport]:
-    """Run Phase A structural checks in memory without writing any files."""
+    """Run Phase A structural checks in memory without writing any files.
+
+    When *findings_out* is given and the checks run to the end, it receives
+    what :func:`_render_structure_document` needs to build the updated YAML.
+    """
     from ..core.config import (  # noqa: PLC0415
         _soil_contract_conflict_message,
         _soil_contract_conflicts,
@@ -1208,6 +1231,24 @@ def _run_phase_a_in_memory(
         extra_params=extra_params,
         migration_errors=migration_errors,
     )
+    if findings_out is not None:
+        findings_out.update(
+            data=working,
+            legacy_soil=legacy_soil,
+            has_findings=bool(
+                missing_params
+                or renamed_replacements
+                or extra_params
+                or dimension_errors
+                or forcing_errors
+                or nlayer_limit_errors
+                or forcing_warnings
+                or migration_errors
+            ),
+            dimension_errors=dimension_errors,
+            missing_params=missing_params,
+            extra_params=extra_params,
+        )
     return (
         working,
         PhaseReport(
@@ -1217,6 +1258,61 @@ def _run_phase_a_in_memory(
             extra={"rule_evaluations": phase_a_evals},
         ),
     )
+
+
+def _render_structure_document(
+    source_text: str | None,
+    raw_data: Any,
+    findings: Mapping[str, Any],
+    *,
+    mode: str,
+) -> str | None:
+    """Render the updated YAML the structure check (Phase A) publishes.
+
+    The document is built from the user's own text, so that comments and
+    layout survive wherever no rename or fold forces a re-serialisation.
+    Returns ``None`` when the checks stopped early or there is no source text.
+    """
+    if source_text is None or not findings:
+        return None
+    skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
+    try:
+        text, _, _ = phase_a.prepare_structure_document(
+            source_text, thaw_copy(raw_data), rename_skip=skip
+        )
+    except (yaml.YAMLError, ValueError):
+        return None
+    return phase_a.render_structure_document(
+        text,
+        findings["data"],
+        has_findings=findings["has_findings"],
+        dimension_errors=findings["dimension_errors"],
+        missing_params=findings["missing_params"],
+        extra_params=findings["extra_params"],
+        mode=mode,
+    )
+
+
+def _render_science_document(data: Any, *, phase_a_performed: bool) -> str:
+    """Render the updated YAML the scientific check (Phase B) publishes."""
+    return phase_b.create_science_yaml_header(phase_a_performed) + yaml.dump(
+        data, default_flow_style=False, sort_keys=False
+    )
+
+
+def _render_consistency_document(previous: str, data: Any) -> str:
+    """Render the updated YAML the consistency check (Phase C) publishes.
+
+    Phase C changes the document only to make profile keys canonical; it
+    otherwise republishes *previous* under the standard header.
+    """
+    normalised, hourly = normalise_hourly_profile_keys_in_raw_config(data)
+    normalised, ten_minute = normalise_ten_minute_profile_keys_in_raw_config(
+        normalised
+    )
+    if hourly or ten_minute:
+        return render_yaml_with_standard_header(normalised)
+    return restamp_yaml_header(previous)
 
 
 def _prepare_typed_model_proxy(
@@ -1641,19 +1737,42 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 _run_ready_checked=False,
             )
-        staged = run_pipeline(
-            path_str,
-            pipeline=pipeline_norm,
-            mode=mode_norm,
-            forcing=forcing_norm,
-            science_fixes=(
-                "off" if has_policy_errors and fixes_norm == "apply" else fixes_norm
-            ),
-            continue_on_error=continue_on_error,
-            prepend_issues=policy_issues or None,
-            prepend_rule_evaluations=[policy_record.to_dict()],
-            checkpoint=checkpoint,
-        )
+        if pipeline_norm == "ABC" and not continue_on_error:
+            # The unified run: checked in memory, published once.
+            report, document = self._validate_in_memory(
+                path_str,
+                pipeline_norm=pipeline_norm,
+                mode_norm=mode_norm,
+                forcing_norm=forcing_norm,
+                fixes_norm=fixes_norm,
+                continue_on_error=False,
+                checkpoint=checkpoint,
+                want_document=True,
+            )
+            staged = publish_validation_outputs(
+                path_str,
+                report.phases,
+                document.text if document is not None else None,
+                document.phases if document is not None else (),
+                mode=mode_norm,
+                science_fixes=fixes_norm,
+            )
+        else:
+            staged = run_pipeline(
+                path_str,
+                pipeline=pipeline_norm,
+                mode=mode_norm,
+                forcing=forcing_norm,
+                science_fixes=(
+                    "off"
+                    if has_policy_errors and fixes_norm == "apply"
+                    else fixes_norm
+                ),
+                continue_on_error=continue_on_error,
+                prepend_issues=policy_issues or None,
+                prepend_rule_evaluations=[policy_record.to_dict()],
+                checkpoint=checkpoint,
+            )
         staged_phases = list(staged.phases)
         if staged.cleanup_warning:
             evidence_note = (
@@ -1720,18 +1839,58 @@ class ValidationEngine:
                 checkpoint=checkpoint,
             )
 
+        report, _ = self._validate_in_memory(
+            source,
+            pipeline_norm=pipeline_norm,
+            mode_norm=mode_norm,
+            forcing_norm=forcing_norm,
+            fixes_norm=fixes_norm,
+            continue_on_error=continue_on_error,
+            checkpoint=checkpoint,
+            preserve_resolved_defaults=_preserve_resolved_defaults,
+        )
+        return report
+
+    def _validate_in_memory(
+        self,
+        source: str | Path | Mapping[str, Any] | SUEWSConfig | ReadOnlyModelProxy,
+        *,
+        pipeline_norm: str,
+        mode_norm: str,
+        forcing_norm: str,
+        fixes_norm: str,
+        continue_on_error: bool,
+        checkpoint: Any = None,
+        preserve_resolved_defaults: bool = False,
+        want_document: bool = False,
+    ) -> tuple[ValidationReport, PublishedDocument | None]:
+        """Run every requested check in memory, writing nothing.
+
+        Returns the report and, when *want_document* is set and the source
+        is a YAML file, the updated YAML that a published run writes: the
+        document of the last check that passed (the structure check's
+        annotated copy of the user's text, the scientific check's
+        serialisation, or the consistency check's restamped copy), with the
+        phases that produced a document. It is ``None`` when no check
+        produced one.
+        """
         first_phase = pipeline_norm[0]
+        source_text: list[str] = []
         raw_data, source_path, load_error = _load_source_in_memory(
             source,
             first_phase=first_phase,
-            preserve_resolved_defaults=_preserve_resolved_defaults,
+            preserve_resolved_defaults=preserve_resolved_defaults,
+            text_out=source_text,
         )
         if load_error is not None:
-            return ValidationReport(
-                phases=[load_error],
-                _render_mode=mode_norm,
-                _render_science_fixes=fixes_norm,
-                _run_ready_checked=False,
+            return (
+                ValidationReport(
+                    phases=[load_error],
+                    _render_mode=mode_norm,
+                    _render_science_fixes=fixes_norm,
+                    _run_ready_checked=False,
+                ),
+                None,
             )
         unwrapped_source: Any = (
             _unwrap_model_for_validation(source)
@@ -1749,31 +1908,47 @@ class ValidationEngine:
             issue.severity == SEVERITY_ERROR for issue in policy_issues
         )
         if has_policy_errors and not continue_on_error:
-            return ValidationReport(
-                phases=[
-                    PhaseReport(
-                        phase=first_phase,
-                        issues=policy_issues,
-                        yaml_in=str(source_path) if source_path else None,
-                        extra={"rule_evaluations": [policy_record.to_dict()]},
-                    )
-                ],
-                _render_mode=mode_norm,
-                _render_science_fixes=fixes_norm,
-                _run_ready_checked=False,
+            return (
+                ValidationReport(
+                    phases=[
+                        PhaseReport(
+                            phase=first_phase,
+                            issues=policy_issues,
+                            yaml_in=str(source_path) if source_path else None,
+                            extra={"rule_evaluations": [policy_record.to_dict()]},
+                        )
+                    ],
+                    _render_mode=mode_norm,
+                    _render_science_fixes=fixes_norm,
+                    _run_ready_checked=False,
+                ),
+                None,
             )
 
         phases: list[PhaseReport] = []
+        document: str | None = None
+        document_phases: list[str] = []
         working_data = raw_data
         has_errors = has_policy_errors
 
         if "A" in pipeline_norm:
+            findings: dict[str, Any] = {}
             phase_a_out, phase_a_report = _run_phase_a_in_memory(
                 raw_data,
                 source_path=source_path,
                 forcing=forcing_norm,
+                findings_out=findings,
             )
             phases.append(phase_a_report)
+            if want_document:
+                document = _render_structure_document(
+                    source_text[0] if source_text else None,
+                    raw_data,
+                    findings,
+                    mode=mode_norm,
+                )
+                if document is not None:
+                    document_phases.append("A")
             if not phase_a_report.has_errors:
                 working_data = phase_a_out
             has_errors = has_errors or phase_a_report.has_errors
@@ -1808,6 +1983,11 @@ class ValidationEngine:
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
                 working_data = phase_b_out
+                if want_document and not has_errors:
+                    document = _render_science_document(
+                        phase_b_out, phase_a_performed="A" in pipeline_norm
+                    )
+                    document_phases.append("B")
             has_errors = has_errors or phase_b_report.has_errors
 
         if "C" in pipeline_norm and (not has_errors or continue_on_error):
@@ -1817,6 +1997,14 @@ class ValidationEngine:
                 check_missing_critical_physics="A" not in pipeline_norm,
             )
             phases.append(phase_c_report)
+            if (
+                want_document
+                and document is not None
+                and not has_errors
+                and not phase_c_report.has_errors
+            ):
+                document = _render_consistency_document(document, working_data)
+                document_phases.append("C")
 
         if policy_issues:
             _prepend_phase_issues(
@@ -1848,11 +2036,60 @@ class ValidationEngine:
                     *(rec.to_dict() for rec in rt_records),
                 ]
 
-        return ValidationReport(
-            phases=phases,
-            _render_mode=mode_norm,
-            _render_science_fixes=fixes_norm,
+        return (
+            ValidationReport(
+                phases=phases,
+                _render_mode=mode_norm,
+                _render_science_fixes=fixes_norm,
+            ),
+            PublishedDocument(document, tuple(document_phases))
+            if document is not None
+            else None,
         )
+
+
+
+@dataclass(frozen=True)
+class PublishedDocument:
+    """The updated YAML a published validation run writes.
+
+    Attributes
+    ----------
+    text : str
+        The complete document, header included.
+    phases : tuple of str
+        The phases that produced a document, in order; the last one wrote
+        *text*.
+    """
+
+    text: str
+    phases: tuple[str, ...]
+
+
+def validate_for_publication(
+    source: str | Path,
+    *,
+    mode: str = "public",
+    forcing: str = "on",
+    science_fixes: str = "suggest",
+) -> tuple[ValidationReport, PublishedDocument | None]:
+    """Validate a YAML file in memory and render the updated YAML it publishes.
+
+    The report is the one :func:`validate_config` returns for the same
+    arguments; the document is what ``suews validate`` writes as
+    ``updated_<name>.yml`` (``None`` when no check produced one). Nothing is
+    written: :func:`~supy.data_model.validation.pipeline.orchestrator.publish_validation_outputs`
+    writes the files.
+    """
+    return ValidationEngine()._validate_in_memory(
+        source,
+        pipeline_norm="ABC",
+        mode_norm=_normalise_mode_arg(mode),
+        forcing_norm=_normalise_forcing_arg(forcing),
+        fixes_norm=_normalise_science_fixes_arg(science_fixes),
+        continue_on_error=False,
+        want_document=True,
+    )
 
 
 def validate_config(

@@ -82,7 +82,7 @@ when a guide here disagrees with a rule, skill or agent file, follow the higher 
 
 - **[Release Manual](RELEASE_MANUAL.md)** - Release procedures
   - CalVer (`YYYY.M.D`) single-wheel PyPI releases and TestPyPI `.dev` builds
-  - Read the Docs release anchors (`release-docs-anchor.yml`) and Zenodo DOI archiving
+  - GitHub Pages release docs archives (`release-docs-archive.yml` + `pages-deploy.yml`) and Zenodo DOI archiving
 
 ## External Links
 - [GitHub Repository](https://github.com/UMEP-dev/SUEWS)

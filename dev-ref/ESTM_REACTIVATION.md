@@ -84,7 +84,7 @@ cannot run two. These have to be addressed first, in roughly this order:
    `Ts5mindata_ir`, the legacy `_ESTM_Ts_data.txt`, which the YAML interface
    never carried, so the run read past a zero-length array. Either add the
    input to the forcing contract (with a data-interface version bump, see
-   `docs/source/contributing/schema/data_interface_versioning.rst`) or change
+   `dev-ref/schema/data_interface_versioning.rst`) or change
    the scheme so it does not need it.
 3. **Module-name clashes.** The file defines a module named `heatflux`; EHC's
    heat-conduction module is `module_phys_ehc_heatflux` and nothing else uses

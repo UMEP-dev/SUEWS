@@ -17,11 +17,11 @@ assignees: ''
 - [ ] **Docs build**: `make docs` (no errors)
 - [ ] **Fold fragments**: `python scripts/suews/fold_changelog.py --dry-run`, then without `--dry-run` (moves `changes/*.md` into `CHANGELOG.md`)
 - [ ] **Update CHANGELOG.md**: Add any entry still missing under its commit date with `[feature]`, `[bugfix]`, `[change]` tags + issue links
-- [ ] **Create version history page**: Create `docs/source/version-history/vYYYY.M.D.rst` and add to toctree in `version-history.rst` (remove `new_latest` label from previous version)
+- [ ] **Create release notes and update registry**: Create `.github/releases/YYYY.M.D.md` (filtering out `[experimental]` and `[internal]` entries) and add the release entry to `src/supy/_model_registry/registry.yaml` (feeds GitHub Releases and `https://suews.io/releases/`)
 
 ## Create Release
 
-- [ ] **Commit & push**: `git add CHANGELOG.md changes/ docs/source/version-history/ && git commit -m "docs: update changelog and version history for YYYY.M.D" && git push`
+- [ ] **Open Release PR & merge via merge queue**: `git add CHANGELOG.md changes/ src/supy/_model_registry/registry.yaml .github/releases/ && git commit -m "docs: prepare release YYYY.M.D"` on branch `release/YYYY.M.D`, open PR, and merge to `master`
 - [ ] **Tag & push**:
 ```bash
 VERSION="YYYY.M.D"
@@ -44,6 +44,7 @@ git push origin $VERSION
 - [ ] **PyPI**: Verify [supy](https://pypi.org/project/supy/) shows new version
 - [ ] **GitHub Release**: Check [releases](https://github.com/UMEP-dev/SUEWS/releases) created automatically
 - [ ] **Zenodo** (~10 min): Check [dashboard](https://zenodo.org/me/uploads) for DOI
+- [ ] **Stable Docs**: Confirm `release-docs-archive.yml` uploaded `suews-docs-YYYY.M.D.tar.gz`, then run `gh workflow run pages-deploy.yml --ref master` and verify `https://docs.suews.io/stable/` and `https://suews.io/releases/`
 - [ ] **Test install**: `pip install --upgrade supy` in fresh environment
 
 ## Monitor (24h)
@@ -52,10 +53,9 @@ git push origin $VERSION
 
 ## Announce (Optional)
 
-- [ ] [SUEWS Discussions](https://github.com/UMEP-dev/SUEWS/discussions)
+- [ ] [SUEWS Community Forum](https://community.suews.io)
 
 ---
 
-**RC Release?** (Major changes only): `git tag -a "YYYY.M.Drc1" -m "..." && git push origin YYYY.M.Drc1`
-**Hotfix needed?** See [dev-ref/RELEASE_MANUAL.md Appendix F](../../dev-ref/RELEASE_MANUAL.md#appendix-f-hotfix-and-patch-release-process)
+**Hotfix needed?** See [dev-ref/RELEASE_MANUAL.md](../../dev-ref/RELEASE_MANUAL.md#hotfix-procedure-yyyymdpatch)
 **Full guide**: [dev-ref/RELEASE_MANUAL.md](../../dev-ref/RELEASE_MANUAL.md)

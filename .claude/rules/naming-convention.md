@@ -425,7 +425,8 @@ practical approach:
    default `extra="ignore"` will otherwise swallow user values
    silently.
 4. The CHANGELOG and the relevant
-   `docs/source/version-history/v<release>.rst` page must list the
+   `.github/releases/<release>.md` release notes (rendered to
+   `https://suews.io/releases/`) must list the
    user-visible renames in the release that ships them.
 5. The vendored release fixtures under
    `test/fixtures/release_configs/` get the updated shape so

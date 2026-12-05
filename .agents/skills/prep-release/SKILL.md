@@ -57,12 +57,12 @@ The parent release issue stays open until all sub-issues are closed. The PR shou
 
 CHANGELOG entries use status tags (`[experimental]`, `[stable]`, `[internal]`) on `[feature]` and `[change]` items. These tags control what appears in public-facing release documentation:
 
-- **`[stable]`** and **untagged** entries -> included in release notes (RST and GitHub Release MD)
+- **`[stable]`** and **untagged** entries -> included in public release notes (`.github/releases/YYYY.M.D.md`, rendered to GitHub Releases and `https://suews.io/releases/`)
 - **`[experimental]`** entries -> excluded from release notes; remain only in the CHANGELOG
 - **`[internal]`** entries -> excluded from release notes
 - **`[bugfix]`**, **`[maintenance]`**, **`[doc]`** entries -> always included (no status tag needed)
 
-When writing version history RST and GitHub Release notes, filter the CHANGELOG to include only stable/untagged features and changes alongside all bugfixes, maintenance, and documentation entries. Do not expose experimental features in public release documentation.
+When writing GitHub Release notes (`.github/releases/YYYY.M.D.md`), filter the CHANGELOG to include only stable/untagged features and changes alongside all bugfixes, maintenance, and documentation entries. Do not expose experimental features in public release documentation.
 
 ## Release Decision
 
@@ -167,12 +167,12 @@ VERSION="$(date +%Y.%-m.%-d)"
 git fetch origin master
 git checkout -b release/$VERSION origin/master
 
-# 3. Update docs (use :pr:`XXX` in RST, #XXX in Markdown)
+# 3. Update release metadata and notes
 # - CHANGELOG.md
-# - docs/source/version-history/v$VERSION.rst
-# - .github/releases/$VERSION.md (GitHub Release notes)
-git add CHANGELOG.md changes/ docs/source/version-history/ .github/releases/
-git commit -m "docs: update changelog and version history for $VERSION"
+# - src/supy/_model_registry/registry.yaml
+# - .github/releases/$VERSION.md (GitHub Release notes + https://suews.io/releases/)
+git add CHANGELOG.md changes/ src/supy/_model_registry/registry.yaml .github/releases/
+git commit -m "docs: update changelog and release notes for $VERSION"
 
 # 4. Submit PR
 git push -u origin release/$VERSION

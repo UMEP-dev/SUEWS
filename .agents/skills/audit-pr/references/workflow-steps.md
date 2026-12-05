@@ -86,7 +86,7 @@ Check: FIRST principles, AAA pattern, tolerance assertions.
   have moved
 - **Schema bump trigger** -- if `src/supy/data_model/configuration/version.py`
   moved `CURRENT_SCHEMA_VERSION`, the PR must also touch
-  `docs/source/contributing/schema/schema_versioning.rst` and
+  `dev-ref/schema/schema_versioning.rst` and
   `docs/source/inputs/transition_guide.rst`. See the full trigger-specific
   checklist in `review-checklist.md` -> "Schema version bump".
 

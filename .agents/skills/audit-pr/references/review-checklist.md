@@ -163,15 +163,15 @@ If the PR changes `src/supy/data_model/configuration/version.py` so that
 reports a bump is required), check each item below in addition to the general
 "User Documentation" bullets above:
 
-- [ ] `docs/source/contributing/schema/schema_versioning.rst` -- version
+- [ ] `dev-ref/schema/schema_versioning.rst` -- version
       history list and any illustrative schema tags updated to match
       `SCHEMA_VERSIONS`
 - [ ] `docs/source/inputs/transition_guide.rst` -- new entry under "YAML
       schema migrations" describing what users see change and the
       `suews convert` / `suews schema migrate` command to run
-- [ ] `docs/source/version-history/v<release>.rst` (ONLY when the bump rides a
+- [ ] `.github/releases/<release>.md` (ONLY when the bump rides a
       formal release PR, never on `.devN` bumps) -- migration chain noted in
-      "Breaking Changes"
+      "Breaking Changes" (feeds GitHub Releases and `https://suews.io/releases/`)
 - [ ] Handler added in `src/supy/util/converter/yaml_upgrade.py::_HANDLERS`
       from the previous schema to the new one (every dropped field carries a
       human-readable `reason`)

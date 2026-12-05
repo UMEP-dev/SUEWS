@@ -1,191 +1,76 @@
 # SUEWS Documentation System
 
-This directory contains the complete documentation build system for SUEWS (Surface Urban Energy and Water balance Scheme) using Sphinx with reStructuredText and Markdown sources.
+This directory contains the Sphinx documentation build system for SUEWS (Surface Urban Energy and Water Balance Scheme). User-facing documentation is published to GitHub Pages at `https://suews.io/docs/` (with `https://docs.suews.io` redirecting via Cloudflare 301).
 
-## Documentation Structure
+Developer and maintainer reference material (schema versioning internals, release manual, knowledge-pack design, and architecture notes) lives in `../dev-ref/`. Release notes live in `../.github/releases/` and `../site/releases/archive.yaml`, rendered to `https://suews.io/releases/`.
 
-### Build System
-- **`Makefile`**: Build automation for Sphinx documentation
-- **`make.bat`**: Windows build script
-- **`build/`**: Generated documentation output (HTML, PDF, etc.)
+## Directory Structure
 
-> **Note**: Documentation dependencies are specified in `../pyproject.toml`.
+### Build and Generation Scripts (`docs/`)
+- **`Makefile`** / **`make.bat`**: Build automation for Sphinx documentation (`html`, `livehtml`, `generate-rst`, `clean`, `help`)
+- **`redirects.yaml`**: HTML redirect map for retired documentation paths (processed during site assembly by `scripts/suews/assemble_docs_site.py`)
+- **`generate_datamodel_rst.py`**: Generates untracked YAML configuration reference RST under `source/inputs/yaml/config-reference/` from Pydantic models
+- **`generate_output_variable_rst.py`**: Generates untracked output variable reference RST under `source/outputs/variables/` from `OUTPUT_REGISTRY`
+- **`generate_forcing_variable_rst.py`**: Generates tracked `source/data-structures/df_forcing.rst` from `FORCING_REGISTRY`
+- **`generate_rulebook_rst.py`**, **`generate_temporal_profiles_rst.py`**, **`generate_error_codes_rst.py`**: Generate derived input/validation reference content
+- **`plot_ohm_transitions.py`**: Regenerates `source/assets/img/ohm_coefficient_transitions.png`
+- **`build/`**: Untracked Sphinx build output
 
 ### Source Content (`source/`)
-- **`conf.py`**: Sphinx configuration with custom styles, themes, and plugins
-- **`index.rst`**: Main documentation entry point
+- **`conf.py`**: Sphinx configuration (`sphinx_book_theme`, `sphinx-gallery`, `sphinxcontrib.bibtex`, custom `rst_prolog` unit macros, and `suews.io` brand styling)
+- **`index.rst`**: Main documentation entry point and three-section sidebar (`Get Started`, `Reference`, `Community`)
 
-### Content Organization
+#### Get Started
+- **`installation.rst`**: Installing `supy` (PyPI, TestPyPI `.dev` builds, source builds)
+- **`workflow.rst`**: End-to-end simulation workflow, YAML configuration, validation, and output inspection
+- **`tutorials/`**: Executable Python scripts rendered via `sphinx-gallery` into untracked `source/auto_examples/`
+- **`troubleshooting.rst`**: Common errors, diagnostics, and fixes
 
-#### Core Documentation
-- **`installation.rst`**: Installation instructions
-- **`workflow.rst`**: User workflow guidance  
-- **`notation.rst`**: Mathematical notation and symbols
-- **`contributing.rst`**: Contribution guide, developer links, and acknowledgements (linking to canonical team / funding / dependencies pages on suews.io)
-- **`troubleshooting.rst`**: Common issues and solutions
+#### Reference
+- **`inputs/`**: Input configuration and meteorological forcing documentation
+  - `index.rst`: Inputs overview
+  - `forcing-data.rst`: Meteorological forcing variables and format
+  - `timestamp-convention.rst`: Timestamp alignment conventions
+  - `surface-data-preparation.rst`: Preparing site and surface inputs
+  - `transition_guide.rst`: Legacy table-to-YAML migration and schema migrations
+  - `yaml/`: YAML guide (`index.rst`, `layer-conventions.rst`, `rulebook.rst`, `temporal-profiles.rst`, `validation.rst`) plus generated `config-reference/`
+- **`outputs/`**: Output format documentation (`index.rst`, `parquet_format.rst`, `text_format.rst`) plus generated `variables/` reference
+- **`data-structures/df_forcing.rst`**: Generated forcing DataFrame column specification
+- **`api.rst`** and **`api/`**: Python and CLI reference (`simulation.rst`, `io-data-structures.rst`, `utility-functions.rst`, `command-line.rst`)
+- **`parameterisations-and-sub-models.rst`**: Physics schemes and sub-models
+- **`notation.rst`**: Mathematical symbols and units
+- **`integration.rst`**: Integration with UMEP/QGIS and external tools
 
-#### Input/Output Reference
-- **`input_files/`**: Complete input file specifications
-  - Site information tables (`SUEWS_SiteInfo/`)
-  - Meteorological data format (`met_input.rst`)
-  - Control files (`RunControl/`, `Initial_Conditions/`)
-  - Physics modules (`ESTM_input/`, `CBL_input/`)
-  - Input converter documentation (`input_converter.rst`)
-  - File converter utilities (`SUEWS_TableConverter.py`)
+#### Community
+- **`contributing.rst`**: Contributing guide, developer links, and acknowledgements (linking to canonical pages on `suews.io`)
+- **`related_publications.rst`**, **`community_publications.rst`**, **`references.rst`**: SUEWS publications and bibliography
 
-- **`outputs/`**: Output file format specifications
-  - Format documentation (`text_format.rst`, `parquet_format.rst`)
-  - Auto-generated variable reference (`variables/`) with 1,100+ output variables
-  - Legacy diagnostics (`legacy_diagnostics.rst`) for error/warning files
-
-#### Technical References
-- **`parameterisations-and-sub-models.rst`**: Physics implementation details
-- **`api.rst`**: Python API documentation entry point
-- **`references.rst`**: Scientific references and bibliography
-- **`related_publications.rst`**: SUEWS-related publications
-
-#### Version History
-- **`version-history/`**: Release notes for all versions from v2011b to development
-
-#### Guides and Tutorials
-- **`contributing/`**: Development and contribution guides
-  - `contributing.rst`: General contribution guidelines
-  - `dev_guide.rst`: Developer setup and workflow
-  - `doc_guide.rst`: Documentation writing guidelines
-  - `report_guide.rst`: Bug reporting guidelines
-
-- **`benchmark/`**: Performance benchmarking reports
-
-#### Related Software
-- **`related-softwares/`**: Integration with other tools
-  - `umep.rst`: UMEP (Urban Multi-scale Environmental Predictor) integration
-  - `supy/`: SuPy Python interface documentation
-
-### Assets and Resources
-
-#### Visual Content
-- **`images/`**: Screenshots, diagrams, and figures (300+ images)
-  - Workflow diagrams
-  - GUI screenshots
-  - Result visualizations
-  - Logo variants in `logo/` subdirectory
-
-- **`assets/`**: Supporting files
-  - `csv/`: Comparison tables and data files
-  - `doc/`: PDF manuals for older versions
-  - `html/`: Benchmark reports and web content
-  - `img/`: Core documentation images
-  - `refs/`: BibTeX bibliography files
-
-#### Styling and Configuration
-- **`_static/`**: Custom CSS, JavaScript, and theme overrides
-  - `theme_overrides.css`: RTD theme customizations
-
-- **`_ext/`**: Custom Sphinx extensions
-
-## Special Features
-
-### Multi-format Output
-- **HTML**: Web documentation with search, cross-references
-- **PDF**: LaTeX-generated manual via `lualatex`/`pdflatex`
-
-### Interactive Elements
-- **Jupyter integration**: Via `nbsphinx` for notebook documentation
-- **Live preview**: `make livehtml` with auto-rebuild
-
-### Bibliography System
-- Custom citation styles with `sphinxcontrib.bibtex`
-- Author-year format with parenthetical citations
-- Multiple bibliography files for different reference types
-- Custom sorting and labeling systems
+#### Assets, Extensions, and Styling
+- **`_ext/`**: Custom Sphinx extensions (`doc_source.py`, `input_domain.py`, `output_domain.py`, `publications_topic_annotate.py`, `suews_config_editor.py`)
+- **`_static/`**: Brand stylesheet (`brand.css`), theme overrides (`theme_overrides.css`), publication filter JS/CSS, and SVG logos
+- **`assets/`**: Bibliography files (`refs/`), core figures (`img/`), data tables (`csv/`), and embedded HTML assets (`html/`)
+- **`images/`**: Additional diagrams and screenshots
 
 ## Build Commands
 
-### Essential Commands
+Documentation dependencies are declared in `../pyproject.toml` (Python 3.12+). From the repository root, install the editable package and docs extras (`make dev && make docs-setup`), then run from `docs/` (or via top-level `make docs` / `make livehtml`):
+
 ```bash
+# Regenerate derived RST (config-reference and output variables)
+make generate-rst
+
 # Build HTML documentation
 make html
 
 # Build with live reload during development
 make livehtml
 
-# Build all formats
-make
-
-# Install supy in development mode
-make pip
-
-# Process CSV tables
-make proc-csv
-
-# Generate configuration schema from Pydantic models
-make schema
-
-# Start local server for configuration UI testing
-make config-ui
-
-# Get help
-make help
+# Remove generated build artefacts
+make clean
 ```
 
-### Advanced Building
-The build system automatically:
-- Processes CSV tables from RST descriptions
-- Updates bibliography formatting
-- Handles multi-language content
-- Manages cross-references and links
-- Generates JSON Schema for configuration UI
+## Publishing and Conventions
 
-### Dependencies
-Python dependencies specified in `pyproject.toml`.
-SUEWS requires Python 3.12 or newer (`requires-python` in `pyproject.toml`);
-the documentation tooling runs on the same interpreter.
-Recommended local setup:
-
-```bash
-make dev
-make docs-setup
-```
-
-System-level tools must be installed separately:
-- **pandoc** for format conversion (`brew install pandoc` / `apt install pandoc`)
-- **Node.js** for web UI components
-
-Python packages:
-- **Sphinx** with book theme
-- **bibtex** tools for bibliography
-- Various Sphinx extensions
-
-## Development Notes
-
-### Adding New Content
-1. Place RST/MD files in appropriate `source/` subdirectories
-2. Update `index.rst` table of contents if needed
-3. Add images to `images/` with descriptive names
-4. Use proper cross-referencing syntax
-
-### Schema Updates
-1. Modify Pydantic models in `src/supy/data_model/`
-2. Run `make schema` to regenerate schema
-3. Configuration UI automatically uses updated schema
-
-### Local Development
-1. Run `make config-ui` to start local server
-2. Access configuration UI at `http://localhost:8080/index.html`
-3. Test configuration builder at `http://localhost:8080/config-builder.html`
-
-### Custom Features
-- Dynamic table generation from CSV + RST descriptions
-- GitHub integration with issue templates
-- Custom bibliography styles for academic citations
-- Responsive tables with CSS overrides
-- Multi-platform LaTeX support
-
-### Configuration Highlights
-- **Theme**: `sphinx_book_theme` with custom styling
-- **Extensions**: 20+ Sphinx extensions for rich features
-- **Cross-refs**: Auto-linking to pandas, xarray, numpy docs
-- **Comments**: Hypothesis and Utterances integration
-- **Analytics**: Configurable via Read the Docs
-
-This documentation system provides comprehensive coverage of SUEWS functionality while maintaining professional academic standards for scientific software documentation.
+- **Multi-version publishing**: `.github/workflows/pages-deploy.yml` builds `latest` from `master`, unpacks frozen release tarballs uploaded by `.github/workflows/release-docs-archive.yml`, aliases the newest CalVer release to `stable`, writes `switcher.json` and redirects, and regenerates `https://suews.io/releases/`.
+- **House style and generated-file rules**: See `../.claude/rules/docs/conventions.md`, `../.claude/rules/docs/release-docs-sanity.md`, and `../.claude/rules/docs/bib-topic-tags.md`.
+- **Provenance policy**: Hand-written pages carry `:doc-source: hand-written`; see `../dev-ref/doc-sources.md`.

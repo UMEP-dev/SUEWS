@@ -61,7 +61,7 @@ Shared governance, path-scoped rules, skills, review subagents, hooks, and valid
     |-- split-pr/          # Workflow: carve oversized PR into stacked series
     |-- queue-pr/          # Workflow: PR coordination and merge-queue preflight
     |-- prep-release/      # Workflow: release pre-flight + tag
-    |-- republish-docs/    # Workflow: move release docs tag to clean anchor
+    |-- republish-docs/    # Workflow: rebuild release docs archive & redeploy Pages
     |-- lint-code/         # Operation: static style and contract linters
     |-- verify-build/      # Operation: build graph and packaging checks
     |-- audit-docs/        # Operation: docs ASCII + bib topic-tag checks
@@ -146,7 +146,7 @@ prep-release (release workflow)
   `-- log-changes                      (CHANGELOG)
 
 republish-docs (docs workflow)
-  `-- docs-sync + release-docs-anchor  (move tag to a clean anchor)
+  `-- release-docs-archive + pages-deploy  (rebuild archive & redeploy Pages)
 
 exercise-docs (journeys, PR reports, baseline summaries; procedure: Principle 1)
   |-- optional API triage              (hand-written pages, capped included credit)

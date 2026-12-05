@@ -99,7 +99,8 @@ definitive checklist is in
    labels), add a per-release entry in :ref:`transition_guide`
    (rename/drop summary + the ``suews schema migrate`` command), and
    if a release is involved, note the migration chain in the
-   matching ``docs/source/version-history/v<release>.rst``.
+   matching ``.github/releases/<release>.md`` release notes (which
+   feed both GitHub Releases and ``https://suews.io/releases/``).
 
 Audit Gates
 -----------
@@ -115,7 +116,7 @@ with everything it needs:
    either (a) the YAML configuration shape changed but
    ``CURRENT_SCHEMA_VERSION`` did not, or (b)
    ``CURRENT_SCHEMA_VERSION`` moved but neither
-   ``docs/source/contributing/schema/schema_versioning.rst`` nor
+   ``dev-ref/schema/schema_versioning.rst`` nor
    ``docs/source/inputs/transition_guide.rst`` was touched.
 
 **Bypass label: 0-ci:schema-audit-ok**

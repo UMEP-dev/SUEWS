@@ -73,7 +73,13 @@ class TestSampleRunPhysics(TestCase):
             not results.empty,
             not sim.state_final.empty,
         ])
-        self.assertTrue(test_non_empty and not sim.state_final.isnull().values.any())
+        # soil_density is read by no kernel or bridge code; the sample leaves
+        # it out, so df_state carries it as missing (NaN) rather than the
+        # legacy -999.0 sentinel (gh#2575). Every other column must be finite.
+        nan_cols = set(
+            sim.state_final.columns[sim.state_final.isnull().any()].get_level_values(0)
+        )
+        self.assertTrue(test_non_empty and nan_cols <= {"soildensity"}, nan_cols)
 
     # test if dailystate are written out correctly
     def test_dailystate_meaningful(self):

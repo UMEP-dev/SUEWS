@@ -4,10 +4,6 @@
   "validator_warning_swallows": {},
   "doc_required_when_pending_from_yaml": {},
   "groups": {
-    "debt_building_layer_soil": {
-      "owner_issue": "#2575",
-      "reason": "BuildingLayer soil_store_capacity has no default and no validator rule."
-    },
     "debt_anthro_co2": {
       "owner_issue": "#2309",
       "reason": "CO2Params.type_traffic_rate is checked only by the engine bridge under detailed emissions methods (units digit 4-6) and is not yet enforced in Python SUEWSConfig (the eight enforced anthropogenic CO2 scalars graduated to DOC_REQUIRED_WHEN under #2309)."
@@ -82,16 +78,13 @@
     "summary_counts": {
       "derived_runtime": 0,
       "legitimately_optional_nullable": 0,
-      "unclassified_debt": 4,
-      "total": 4
+      "unclassified_debt": 1,
+      "total": 1
     },
     "derived_runtime": {},
     "legitimately_optional_nullable": {},
     "unclassified_debt": {
-      "BuildingLayer.soil_store_capacity": "debt_building_layer_soil",
-      "CO2Params.type_traffic_rate": "debt_anthro_co2",
-      "RoofLayer.soil_store_capacity": "debt_building_layer_soil",
-      "WallLayer.soil_store_capacity": "debt_building_layer_soil"
+      "CO2Params.type_traffic_rate": "debt_anthro_co2"
     }
   },
   "optional_ref_with_default": {

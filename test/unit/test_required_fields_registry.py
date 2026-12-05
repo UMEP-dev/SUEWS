@@ -40,10 +40,13 @@ from supy.data_model.core.site import (
 from supy.data_model.core.surface import (
     BldgsProperties,
     BsoilProperties,
+    BuildingLayer,
     NonVegetatedSurfaceProperties,
     PavedProperties,
+    RoofLayer,
     SurfaceProperties,
     ThermalLayers,
+    WallLayer,
 )
 from supy.data_model.core.type import RefValue, SurfaceType
 from supy.data_model.validation.required_fields import (
@@ -61,6 +64,7 @@ from supy.data_model.validation.required_fields import (
     DYOHM_BUILDING_LAYERS_REQUIRED,
     EVERGREEN_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
+    FACET_SOIL_REQUIRED,
     HEAT_METABOLISM_SCALARS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
     IRRIGATION_WATER_USE_REQUIRED_FIELDS,
@@ -92,6 +96,9 @@ MODELS = {
     "DectrProperties": DectrProperties,
     "GrassProperties": GrassProperties,
     "BsoilProperties": BsoilProperties,
+    "BuildingLayer": BuildingLayer,
+    "RoofLayer": RoofLayer,
+    "WallLayer": WallLayer,
     "AnthropogenicEmissions": AnthropogenicEmissions,
     "CO2Params": CO2Params,
     "OHMCoefficients": OHMCoefficients,
@@ -128,6 +135,9 @@ RULE_FIELDS_BY_MODEL = {
         *HEAT_METABOLISM_SCALARS,
     ),
     "ThermalLayers": DYOHM_BUILDING_LAYERS_REQUIRED,
+    "BuildingLayer": tuple(FACET_SOIL_REQUIRED),
+    "RoofLayer": tuple(FACET_SOIL_REQUIRED),
+    "WallLayer": tuple(FACET_SOIL_REQUIRED),
     "StebbsProperties": tuple(STEBBS_SHADING_REQUIRED_MODES),
     "WaterDistribution": tuple(
         {field for fields in WATER_DISTRIBUTION_REQUIRED.values() for field in fields}
@@ -146,6 +156,7 @@ ALL_TABLES = (
     DECIDUOUS_REQUIRED_PROVIDED_FAI,
     CO2_POINT_SOURCE_REQUIRED,
     SOIL_REQUIRED,
+    FACET_SOIL_REQUIRED,
 )
 
 EXPECTED_TABLES = {
@@ -275,6 +286,13 @@ EXPECTED_TABLES = {
             "Add saturated hydraulic conductivity of the soil layer in mm s-1",
         ),
     },
+    "FACET_SOIL_REQUIRED": {
+        "soil_store_capacity": (
+            "Soil store capacity is required for each roof and wall layer when "
+            "EHC resolves the facets",
+            "Add the maximum water storage capacity of this layer in kg m-2",
+        ),
+    },
 }
 
 
@@ -328,6 +346,8 @@ def test_every_physics_rule_field_has_a_documented_condition() -> None:
         ("BldgsProperties", "faibldg", "``model.physics.frontal_area_index``"),
         ("BldgsProperties", "faibldg", "``model.physics.roughness_sublayer``"),
         ("ThermalLayers", "dz", "``model.physics.storage_heat``"),
+        ("RoofLayer", "soil_store_capacity", "``model.physics.net_radiation``"),
+        ("WallLayer", "soil_store_capacity", "``model.physics.storage_heat``"),
         ("OHMCoefficients", "a1", "``model.physics.storage_heat``"),
         ("OHMCoefficients", "a1", "``model.physics.snow_use``"),
         ("SnowParams", "snow_density_min", "``model.physics.snow_use``"),
@@ -988,6 +1008,7 @@ def test_message_strings_are_frozen() -> None:
         "DECIDUOUS_REQUIRED_PROVIDED_FAI": DECIDUOUS_REQUIRED_PROVIDED_FAI,
         "CO2_POINT_SOURCE_REQUIRED": CO2_POINT_SOURCE_REQUIRED,
         "SOIL_REQUIRED": SOIL_REQUIRED,
+        "FACET_SOIL_REQUIRED": FACET_SOIL_REQUIRED,
     }
 
     # ACT / ASSERT

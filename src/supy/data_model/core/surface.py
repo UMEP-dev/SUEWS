@@ -719,7 +719,9 @@ class SurfaceProperties(DataModelBase):
                     defaults = {
                         "soil_depth": float("nan"),
                         "saturated_hydraulic_conductivity": float("nan"),
-                        "soil_density": -999.0,
+                        # Read by no kernel or bridge code; written as missing
+                        # rather than the legacy -999.0 sentinel (gh#2575).
+                        "soil_density": float("nan"),
                     }
                     value = defaults.get(field_name, 0.0)
                 cols[(col_name, f"({surf_idx},)")] = value
@@ -837,6 +839,12 @@ class SurfaceProperties(DataModelBase):
                 col_key = (col_name, f"({surf_idx},)")
                 if col_key in df.columns:
                     value = unwrap_df_state_cell(df.loc[grid_id, col_key])
+                    if col_name == "soildensity" and pd.isna(value):
+                        # soil_density is not read by the model: a missing
+                        # value stays unset, as when the YAML omits it, so
+                        # the validator does not see an authored null
+                        # (gh#2575).
+                        continue
                     if col_name in (
                         "soildepth",
                         "sathydraulicconduct",

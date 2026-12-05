@@ -171,6 +171,7 @@ from ..validation.required_fields import (
     DYOHM_BUILDING_METHODS,
     EHC_STORAGE_HEAT_METHOD,
     EVERGREEN_REQUIRED,
+    FACET_SOIL_REQUIRED,
     EVERGREEN_REQUIRED_PROVIDED_FAI,
     HEAT_METABOLISM_SCALARS,
     IRRIGATION_MODELLED_REQUIRED_FIELDS,
@@ -3112,6 +3113,9 @@ class SUEWSConfig(DataModelBase):
     def set_default_vegetation_albedo(self) -> "SUEWSConfig":
         """Auto-calculate initial vegetation albedo from LAI state when missing.
 
+        A surface whose ``lai_max`` is not given is left as it is: there is no
+        LAI range to scale by (gh#2575).
+
         The relationship between canopy albedo and LAI differs between vegetation
         types. As stated in Omidvar et al. (2022) Section 4.1: "For evergreen and
         deciduous trees, alpha_LAI,min (alpha_LAI,max) in Eq. (6) typically
@@ -3183,13 +3187,13 @@ class SUEWSConfig(DataModelBase):
 
                 lai_min_val = _unwrap_value(getattr(lai_params, "lai_min", None))
                 lai_max_val = _unwrap_value(getattr(lai_params, "lai_max", None))
-                # Fallback: LAIParams.lai_min defaults to 0.1; LAIParams.lai_max
-                # defaults to None (the DataFrame serialisation path in
-                # LAIParams.to_df_state uses 10.0 as its fallback).
+                # lai_max has no default, so without it there is no LAI range
+                # to scale by: leave alb_id unset rather than derive it from a
+                # stand-in maximum (gh#2575). LAIParams.lai_min defaults to 0.1.
+                if lai_max_val is None:
+                    continue
                 if lai_min_val is None:
                     lai_min_val = LAIParams.model_fields["lai_min"].default
-                if lai_max_val is None:
-                    lai_max_val = LAIParams.LAIMAX_DF_DEFAULT
 
                 lai_range = lai_max_val - lai_min_val
                 if lai_range <= 0:
@@ -5766,6 +5770,7 @@ class SUEWSConfig(DataModelBase):
         issues.extend(self._iter_active_defaulted_null_issues())
         issues.extend(self._iter_active_snow_irrigation_issues())
         issues.extend(self._iter_active_thermal_issues())
+        issues.extend(self._iter_active_facet_soil_issues())
         issues.extend(self._iter_active_day_profile_null_issues())
         return issues
 
@@ -5777,6 +5782,7 @@ class SUEWSConfig(DataModelBase):
             *self._iter_active_defaulted_null_issues(),
             *self._iter_active_snow_irrigation_issues(),
             *self._iter_active_thermal_issues(),
+            *self._iter_active_facet_soil_issues(),
             *self._iter_active_day_profile_null_issues(),
         ]
         if null_issues:
@@ -6573,6 +6579,76 @@ class SUEWSConfig(DataModelBase):
                             path,
                             "EHC resolves the roof and wall facets",
                         )
+        return issues
+
+    def _iter_active_facet_soil_issues(self) -> list[dict[str, str]]:
+        """Return issues for roof and wall soil store capacity EHC reads.
+
+        When EHC resolves the roof and wall facets (storage heat method 5 with
+        SPARTACUS), the engine bridge reads ``soil_store_capacity`` from each of
+        the first ``vertical_layers.nlayer`` roof and wall layers and refuses a
+        missing, null or non-finite value (``yaml_config.rs``
+        ``apply_ehc_overrides``, ``require_numeric``). The field has no
+        default, so before this check such a configuration loaded and only the
+        run refused it (gh#2575). Outside that combination the bridge does not
+        read the field, and an omitted value stays accepted (gh#2363).
+
+        An unresolved storage-heat or net-radiation selector counts as reading
+        the field, as in ``_iter_active_thermal_issues``. Like the other null
+        checks this runs at load and at the engine handoff.
+        """
+        if not getattr(self, "sites", None):
+            return []
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        sh_code = resolve_storage_heat_code(physics)
+        ehc_on = sh_code is None or sh_code == EHC_STORAGE_HEAT_METHOD
+        spartacus_on = is_spartacus_active_for_net_radiation(
+            resolve_net_radiation_code(physics)
+        )
+        if not (ehc_on and spartacus_on):
+            return []
+
+        issues: list[dict[str, str]] = []
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            props = getattr(site, "properties", None)
+            vertical_layers = getattr(props, "vertical_layers", None)
+            if vertical_layers is None:
+                continue
+            nlayer = _unwrap_value(getattr(vertical_layers, "nlayer", None))
+            for facet_attr in ("roofs", "walls"):
+                facets = getattr(vertical_layers, facet_attr, None)
+                if not isinstance(facets, list):
+                    continue
+                if isinstance(nlayer, int) and not isinstance(nlayer, bool):
+                    facets = facets[: max(nlayer, 0)]
+                for f_idx, facet in enumerate(facets):
+                    for field_name, (message, fix) in FACET_SOIL_REQUIRED.items():
+                        value = _unwrap_value(getattr(facet, field_name, None))
+                        if is_finite_real_number(value):
+                            continue
+                        label = f"vertical_layers.{facet_attr}[{f_idx}].{field_name}"
+                        state = (
+                            "is missing"
+                            if value is None
+                            else f"({value!r}) is not a finite number"
+                        )
+                        issues.append({
+                            "error_text": (
+                                f"sites[{i}] ({site_name}): {label} {state}; it "
+                                "must be a finite number when EHC resolves the "
+                                "roof and wall facets (storage heat method 5 with "
+                                "SPARTACUS)"
+                            ),
+                            "path": (
+                                f"sites[{i}]/properties/vertical_layers/"
+                                f"{facet_attr}/{f_idx}"
+                            ),
+                            "param": field_name,
+                            "message": message,
+                            "fix": fix,
+                        })
         return issues
 
     def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:

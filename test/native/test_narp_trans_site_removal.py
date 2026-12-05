@@ -2,20 +2,28 @@
 
 The kernel only read ``narp_trans_site`` in NARP longwave options 4/5, which no
 ``net_radiation`` setting selects, so schema ``2026.6.dev25`` drops the field.
-These tests pin the user-facing side: the data model no longer carries it, and
-migrating an older YAML removes it with a log line instead of silently.
+These tests pin the user-facing side: the data model no longer carries it,
+migrating a YAML removes it with a log line instead of silently (also when the
+file is already stamped with the current version), loading an unmigrated YAML
+warns, and schema exports for older versions still describe it.
 """
 
 from __future__ import annotations
 
 from copy import deepcopy
 from importlib.resources import files
+from pathlib import Path
 
+from click.testing import CliRunner
+import jsonschema
 import pytest
 import yaml
 
+from supy.cmd.schema_cli import validate_file_against_schema
+from supy.cmd.suews_cli import cli
 from supy.data_model import SUEWSConfig
 from supy.data_model.configuration import CURRENT_SCHEMA_VERSION, SchemaMigrator
+from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core.site import SiteProperties
 
 pytestmark = [
@@ -88,3 +96,79 @@ def test_migration_drops_narp_trans_site_from_every_site() -> None:
 
     for site in migrated["sites"]:
         assert "narp_trans_site" not in site["properties"]
+
+
+def test_loading_unmigrated_config_warns_and_drops_narp_trans_site() -> None:
+    """A current-shape YAML that still carries the key loads, with a warning."""
+    cfg = _load_sample_raw()
+    cfg["sites"][0]["properties"]["narp_trans_site"] = {"value": 1.0}
+
+    with pytest.warns(DeprecationWarning, match="suews schema migrate") as record:
+        config = SUEWSConfig.from_dict(cfg)
+
+    assert any("narp_trans_site" in str(w.message) for w in record)
+    props = config.sites[0].properties
+    assert "narp_trans_site" not in props.model_dump()
+    assert not hasattr(props, "narp_trans_site")
+
+
+def test_same_version_migration_drops_narp_trans_site(capsys) -> None:
+    """A file already stamped current but still carrying the key is cleaned too."""
+    cfg = _load_sample_raw()
+    cfg["sites"][0]["properties"]["narp_trans_site"] = {"value": 1.0}
+    before = deepcopy(cfg)
+    capsys.readouterr()
+
+    migrated = SchemaMigrator().migrate(cfg, to_version=CURRENT_SCHEMA_VERSION)
+
+    assert cfg == before, "migration must not modify its input in place"
+    assert "narp_trans_site" not in migrated["sites"][0]["properties"]
+    assert "dropped 'narp_trans_site'" in capsys.readouterr().err
+
+
+def test_schema_migrate_cli_writes_current_file_without_narp_trans_site(
+    tmp_path: Path,
+) -> None:
+    cfg = _load_sample_raw()
+    cfg["sites"][0]["properties"]["narp_trans_site"] = {"value": 1.0}
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    result = CliRunner().invoke(
+        cli, ["schema", "--quiet", "migrate", str(source)], terminal_width=240
+    )
+
+    assert result.exit_code == 0, result.output
+    target = source.with_suffix(".migrated.yml")
+    assert target.is_file(), result.output
+    written = yaml.safe_load(target.read_text(encoding="utf-8"))
+    assert written["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "narp_trans_site" not in written["sites"][0]["properties"]
+
+
+def test_schema_exports_keep_narp_trans_site_before_dev25_only(
+    tmp_path: Path,
+) -> None:
+    dev24 = generate_json_schema("2026.6.dev24")
+    current = generate_json_schema(CURRENT_SCHEMA_VERSION)
+
+    assert "narp_trans_site" in dev24["$defs"]["SiteProperties"]["properties"]
+    assert "narp_trans_site" not in current["$defs"]["SiteProperties"]["properties"]
+
+    # `suews schema validate` against the file's own (dev24) stamp raises
+    # nothing about the key. (The sample trips the exported JSON schema on
+    # unrelated structured physics options, so only this key is checked.)
+    source = tmp_path / "dev24.yml"
+    dev24_cfg = _dev24_with_narp_trans_site()
+    source.write_text(yaml.safe_dump(dev24_cfg, sort_keys=False), encoding="utf-8")
+    _, errors = validate_file_against_schema(source, schema_version="2026.6.dev24")
+    assert not [err for err in errors if "narp_trans_site" in err], errors
+
+    # The current export rejects the key (SiteProperties forbids extra keys).
+    current_errors = list(
+        jsonschema.Draft7Validator(current).iter_errors({
+            **dev24_cfg,
+            "schema_version": CURRENT_SCHEMA_VERSION,
+        })
+    )
+    assert any("narp_trans_site" in err.message for err in current_errors)

@@ -143,7 +143,11 @@ def test_native_inactive_ohm_inc_qf_under_observed_and_ehc_bit_identical(
 def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     _base_sample_dict: dict, _short_forcing_df
 ) -> None:
-    """Relaxing inactive emissions, irrigation, roughness_in, RSL, and NARP fields is bit-identical."""
+    """Relaxing inactive emissions, irrigation, roughness_in and RSL fields is bit-identical.
+
+    The name keeps ``narp`` for continuity with the duration baseline; its NARP
+    case went with ``narp_trans_site`` (gh#2651).
+    """
     # 1. Inactive emissions == 0 (needs qf) + inactive modelled irrigation (all daywat == 0)
     forcing_em = _short_forcing_df.copy()
     forcing_em["qf"] = 10.0

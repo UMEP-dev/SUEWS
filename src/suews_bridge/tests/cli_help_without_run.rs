@@ -19,14 +19,17 @@ fn help_without_run_names_the_features_run_needs() {
     );
     // clap may re-wrap long help text, so compare with whitespace collapsed.
     let text = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    // The kernel has to be built before the engine, so the steps must appear
+    // in that order.
+    let mut last = 0;
     for expected in [
         "make -C src/suews all",
         "cargo build --manifest-path src/suews_bridge/Cargo.toml --features physics,arrow-output",
         "suews run <config>",
     ] {
-        assert!(
-            text.contains(expected),
-            "help should contain `{expected}`:\n{stdout}"
-        );
+        let pos = text[last..].find(expected).unwrap_or_else(|| {
+            panic!("help should contain `{expected}` after the previous step:\n{stdout}")
+        });
+        last += pos + expected.len();
     }
 }

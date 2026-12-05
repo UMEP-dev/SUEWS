@@ -318,6 +318,23 @@ class TestCLIConversion:
 _LEGACY_FORMAT_DIR = Path(__file__).parent.parent / "fixtures/legacy_format"
 
 
+def _copy_current_tables_with_comment(dest: Path) -> Path:
+    """Copy the 2025a tables with a comment line above the SiteSelect header.
+
+    The loader skips ``!`` lines, so the copy still loads; release detection
+    reads the second line of ``SUEWS_SiteSelect.txt`` as the header and so
+    misreads it as an older release. Returns the copy's ``RunControl.nml``.
+    """
+    import shutil
+
+    shutil.copytree(_LEGACY_FORMAT_DIR / "2025a", dest)
+    path_siteselect = dest / "Input" / "SUEWS_SiteSelect.txt"
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines.insert(1, "! site notes kept with the table\n")
+    path_siteselect.write_text("".join(lines), encoding="utf-8")
+    return dest / "RunControl.nml"
+
+
 def _site_without_paths(path_yaml: Path) -> dict:
     """Return the first site of a converted YAML, for content comparison."""
     payload = yaml.safe_load(path_yaml.read_text(encoding="utf-8"))
@@ -391,6 +408,28 @@ def test_convert_to_yaml_load_failure_after_detection_names_both_releases(
             str(tmp_path / "config.yml"),
         )
 
-    assert "detected as release 2024a and converted to 2025a" in (
-        excinfo.value.message
-    )
+    message = excinfo.value.message
+    assert "detected as release 2024a and converted to 2025a" in message
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_commented_current_tables_load_directly(tmp_path, capsys):
+    """2025a tables that load are converted as they are, whatever detection says.
+
+    Detection misreads a SiteSelect table with a ``!`` line above its header
+    as an older release. Converting from that release would rewrite tables
+    the loader already reads, so detection is consulted only after a direct
+    load fails (gh#2553).
+    """
+    from supy.util.converter import convert_to_yaml
+    from supy.util.converter.table import detect_table_version
+
+    path_runcontrol = _copy_current_tables_with_comment(tmp_path / "tables")
+    # The case is meaningful only while detection misreads these tables
+    assert detect_table_version(path_runcontrol.parent) not in {None, "2025a"}
+    path_yaml = tmp_path / "config.yml"
+
+    convert_to_yaml(str(path_runcontrol), str(path_yaml))
+
+    assert path_yaml.is_file()
+    assert "Detected table version" not in capsys.readouterr().out

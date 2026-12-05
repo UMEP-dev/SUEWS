@@ -21,33 +21,105 @@ from .table import convert_table, detect_table_version, list_ver_from
 TABLE_VER_CURRENT = "2025a"
 
 
-def _resolve_table_version(table_dir: Path, from_ver: str | None) -> str | None:
-    """Return the table release to convert from, detecting it when not given.
+class _TableLoadError(Exception):
+    """Reading prepared tables failed; the cause is the loader's own error."""
 
-    ``from_ver`` wins when given. Otherwise the release is detected from the
-    tables in ``table_dir``: a legacy release is returned so the tables are
-    converted before loading, while the current release, or tables whose
-    release cannot be detected, give ``None`` so they are loaded directly.
 
-    Parameters
-    ----------
-    table_dir : Path
-        Directory holding ``RunControl.nml``.
-    from_ver : str or None
-        Release named by the caller.
+def _load_tables_as(
+    table_dir: Path,
+    from_ver: str | None,
+    debug_dir: str | None,
+    validate_profiles: bool,
+) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None]:
+    """Load the tables in ``table_dir``, converting them from ``from_ver`` first.
+
+    Conversion errors propagate unchanged; only a failure to read the
+    prepared tables is raised as ``_TableLoadError``.
 
     Returns
     -------
-    str or None
-        Release to convert from, or ``None`` to load the tables as they are.
+    tuple
+        ``(df_state, path_runcontrol, temp_dir_obj)``; ``temp_dir_obj`` holds
+        the converted tables and is ``None`` when nothing was converted.
     """
+    processing_dir, temp_dir_obj = _prepare_processing_dir(
+        table_dir, from_ver, debug_dir, validate_profiles
+    )
+    path_runcontrol = processing_dir / "RunControl.nml"
+    if not path_runcontrol.exists():
+        raise click.ClickException(f"RunControl.nml not found in {processing_dir}")
+    click.echo("Loading SUEWS input tables...")
+    try:
+        df_state = load_InitialCond_grid_df(path_runcontrol)
+    except Exception as e:
+        if temp_dir_obj:
+            temp_dir_obj.cleanup()
+        raise _TableLoadError(str(e)) from e
+    return df_state, path_runcontrol, temp_dir_obj
+
+
+def _load_tables(
+    table_dir: Path,
+    from_ver: str | None,
+    debug_dir: str | None,
+    validate_profiles: bool,
+) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None, str | None]:
+    """Load the tables in ``table_dir``, detecting a legacy release on failure.
+
+    With ``from_ver`` the tables are converted from that release and loaded.
+    Without it they are first loaded as release 2025a. Only when that fails is
+    the release detected: a legacy release is converted and loaded, and
+    otherwise the error names ``from_ver`` as the way out. Detection never
+    refuses tables that load, so a guess about the release cannot turn a
+    working input into a failing one (gh#2553).
+
+    Returns
+    -------
+    tuple
+        ``(df_state, path_runcontrol, temp_dir_obj, from_ver)``, where
+        ``from_ver`` is the release the tables were converted from, or
+        ``None`` when they were loaded as they are.
+    """
+    hint = (
+        "if they come from another release, pass it as from_ver "
+        f"(suews convert -f). Supported: {', '.join(list_ver_from)}"
+    )
     if from_ver:
-        return from_ver
-    detected = detect_table_version(table_dir)
-    if detected is None or detected == TABLE_VER_CURRENT:
-        return None
-    click.echo(f"Detected table version: {detected}")
-    return detected
+        try:
+            return (
+                *_load_tables_as(table_dir, from_ver, debug_dir, validate_profiles),
+                from_ver,
+            )
+        except _TableLoadError as e:
+            raise click.ClickException(
+                f"Failed to load SUEWS tables: {e}"
+            ) from e.__cause__
+
+    try:
+        return (*_load_tables_as(table_dir, None, debug_dir, validate_profiles), None)
+    except _TableLoadError as direct_error:
+        detected = detect_table_version(table_dir)
+        if detected is None or detected == TABLE_VER_CURRENT:
+            raise click.ClickException(
+                f"Failed to load SUEWS tables: {direct_error}. The tables were "
+                f"read as release {TABLE_VER_CURRENT}; {hint}"
+            ) from direct_error.__cause__
+
+    click.echo(
+        f"The tables do not load as release {TABLE_VER_CURRENT}; "
+        f"detected table version: {detected}"
+    )
+    try:
+        return (
+            *_load_tables_as(table_dir, detected, debug_dir, validate_profiles),
+            detected,
+        )
+    except _TableLoadError as e:
+        raise click.ClickException(
+            f"Failed to load SUEWS tables: {e}. The tables were detected as "
+            f"release {detected} and converted to {TABLE_VER_CURRENT} before "
+            f"loading; {hint}"
+        ) from e.__cause__
 
 
 def _prepare_processing_dir(
@@ -359,41 +431,9 @@ def convert_to_yaml(
             table_dir = input_path.parent
             click.echo(f"Processing table files from: {table_dir}")
 
-            # Without from_ver, legacy tables would be read as 2025a and fail
-            # on the first column that release added
-            from_ver_given = from_ver
-            from_ver = _resolve_table_version(table_dir, from_ver)
-
-            # Prepare processing directory
-            processing_dir, temp_dir_obj = _prepare_processing_dir(
+            df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
                 table_dir, from_ver, debug_dir, validate_profiles
             )
-
-            path_runcontrol = processing_dir / "RunControl.nml"
-            if not path_runcontrol.exists():
-                raise click.ClickException(
-                    f"RunControl.nml not found in {processing_dir}"
-                )
-
-            click.echo("Loading SUEWS input tables...")
-            try:
-                df_state = load_InitialCond_grid_df(path_runcontrol)
-            except Exception as e:
-                message = f"Failed to load SUEWS tables: {e}"
-                if not from_ver_given:
-                    if from_ver:
-                        how_read = (
-                            f"detected as release {from_ver} and converted to "
-                            f"{TABLE_VER_CURRENT} before loading"
-                        )
-                    else:
-                        how_read = f"read as release {TABLE_VER_CURRENT}"
-                    message += (
-                        f". The tables were {how_read}; if they come from "
-                        "another release, pass it as from_ver (suews convert "
-                        f"-f). Supported: {', '.join(list_ver_from)}"
-                    )
-                raise click.ClickException(message) from e
 
             click.echo("Creating YAML configuration...")
             try:

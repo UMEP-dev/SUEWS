@@ -246,7 +246,7 @@ field order with the module's own Fortran pack and unpack routines.
 
 | File(s) | Role |
 |---|---|
-| `c_api/common.f95` | Shared `SUEWS_CAPI_*` error codes, error text lookup and null-terminated Fortran-to-C string copy (`copy_to_c_buffer`). |
+| `c_api/common.f95` | Shared `SUEWS_CAPI_*` error codes and the null-terminated Fortran-to-C string copy (`copy_to_c_buffer`). |
 | `c_api/driver.f95` | Batch simulation C entry point `suews_cal_multitsteps_c` (`physics`-gated): validates lengths/TOCs, copies `intent(in)` `forcing_flat` into a local `metforcing_block`, unpacks timer/config/site scalars/18 site members/13 state members, calls `SUEWS_cal_multitsteps`, writes outputs/warnings and packs post-run state/timer. |
 | `c_api/sunposition.f95` | Thin `bind(c)` wrapper around `module_phys_narp::NARP_cal_SunPosition` (`physics`-gated). |
 | 44 per-type `c_api/<type>.f95` | Per-type Fortran C-API facades (`3` non-per-type files above + `44` per-type = `47` total): `30` provide direct `*_unpack` routines (including `c_api/stebbs_prm.f95` as the annotated reference facade and `c_api/ohm.f95`), and `14` provide schema/default routines only (`8` nested parameter types unpacked inline by parent facades, `config.f95` and `timer.f95` unpacked inside `driver.f95`, plus `forcing.f95`, `output_line.f95`, `error_entry.f95` and `error_state.f95`). |

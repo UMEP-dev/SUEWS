@@ -25,22 +25,36 @@ from .migration import (
     migrate_config_file,
 )
 
-# Update utilities
-from .updater import (
-    increment_schema_version,
-    update_yaml_schema_version,
-)
+# The updater, publisher and exporter submodules are loaded on first use
+# (PEP 562) rather than here. Each is runnable as ``python -m
+# supy.data_model.configuration.<module>``; importing them while the package
+# loads put them in ``sys.modules`` before ``runpy`` executed them, which
+# raised a ``RuntimeWarning`` on every such run (gh#2556).
+_LAZY_EXPORTS = {
+    "increment_schema_version": "updater",
+    "update_yaml_schema_version": "updater",
+    "generate_json_schema": "publisher",
+    "save_schema": "publisher",
+    "create_schema_bundle": "publisher",
+    "validate_config_against_schema": "publisher",
+    "export_schema": "exporter",
+}
 
-# Publishing functionality
-from .publisher import (
-    generate_json_schema,
-    save_schema,
-    create_schema_bundle,
-    validate_config_against_schema,
-)
 
-# Export functionality
-from .exporter import export_schema
+def __getattr__(name):
+    module_name = _LAZY_EXPORTS.get(name)
+    if module_name is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    from importlib import import_module
+
+    value = getattr(import_module(f".{module_name}", __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(_LAZY_EXPORTS))
+
 
 __all__ = [
     "CURRENT_SCHEMA_VERSION",

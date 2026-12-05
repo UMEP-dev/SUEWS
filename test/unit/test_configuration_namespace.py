@@ -135,3 +135,79 @@ def test_legacy_updater_preserves_unsuccessful_exit_code(tmp_path: Path) -> None
 
     assert result.returncode == 1, result.stderr
     assert "No files to update" in result.stdout
+
+
+@pytest.mark.e2e
+@pytest.mark.os_compat
+@pytest.mark.parametrize(
+    ("module_name", "args"),
+    [
+        ("exporter", ["--help"]),
+        ("publisher", ["--help"]),
+        ("updater", ["--help"]),
+        # The documented exporter run itself (gh#2556 reproduction).
+        ("exporter", ["--output-dir", "schemas"]),
+    ],
+)
+def test_canonical_executable_modules_run_with_clean_stderr(
+    module_name: str,
+    args: list[str],
+    tmp_path: Path,
+) -> None:
+    """``python -m supy.data_model.configuration.<module>`` writes nothing to stderr.
+
+    Importing the package used to import these submodules eagerly, so
+    ``runpy`` found them in ``sys.modules`` before running them and raised a
+    ``RuntimeWarning``; the exporter also warned about a missing HTML
+    template that no longer ships (gh#2556).
+    """
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-W",
+            "error::RuntimeWarning",
+            "-m",
+            f"supy.data_model.configuration.{module_name}",
+            *args,
+        ],
+        check=False,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    if args == ["--help"]:
+        assert "usage:" in result.stdout.lower()
+    else:
+        output_dir = tmp_path / "schemas"
+        assert (output_dir / "latest.json").is_file()
+        assert "<html" in (output_dir / "index.html").read_text(encoding="utf-8")
+
+
+@pytest.mark.e2e
+@pytest.mark.os_compat
+def test_package_import_leaves_executable_modules_unloaded() -> None:
+    """Importing the package loads none of the runnable submodules (gh#2556)."""
+    code = (
+        "import sys\n"
+        "import supy.data_model.configuration as c\n"
+        "names = ('exporter', 'publisher', 'updater')\n"
+        "loaded = [n for n in names if f'{c.__name__}.{n}' in sys.modules]\n"
+        "print(','.join(loaded))\n"
+        "c.export_schema\n"
+        "print(f'{c.__name__}.exporter' in sys.modules)\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["", "True"]

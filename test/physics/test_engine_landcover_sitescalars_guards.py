@@ -212,6 +212,13 @@ _WITNESS_CASES = [
         ("pipecapacity", "null"),
         id="site-scalar-null-pipecapacity",
     ),
+    pytest.param(
+        ("properties", "pipecapacity"),
+        {"value": "invalid"},
+        "sites[gridiv=1].properties.pipecapacity",
+        ("pipecapacity",),
+        id="site-scalar-malformed-pipecapacity",
+    ),
     # Land-cover scalars subsystem: missing, null, malformed
     pytest.param(
         ("properties", "land_cover", "paved", "sfr"),

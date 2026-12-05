@@ -35,13 +35,13 @@
         "omit": "silent_site_default"
       },
       "category": "active_gap",
-      "active_condition": "Always active for every site; validate_site_required_fields lists all 10 scalars as required.",
+      "active_condition": "Active for every site; validate_site_required_fields requires these scalars (z0m_in and zdm_in only while roughness_in is active).",
       "owner_issue": "#2309",
       "related_issues": [
         "#1991",
         "#2101"
       ],
-      "rationale": "SiteProperties fills hardcoded site defaults (e.g. lng=-0.13, lat=51.5, z=10.0) on omit instead of rejecting; omitting them from engine YAML silently substitutes 0.0 in the Rust bridge for 8 of 10 scalars and triggers kernel error 14/110 for z and z0m_in."
+      "rationale": "SiteProperties fills hardcoded site defaults (e.g. lng=-0.13, lat=51.5, z=10.0) on omit instead of rejecting. In engine YAML the Rust reader requires lat, lng, alt, timezone, surfacearea and z, and requires z0m_in, zdm_in, pipecapacity and runofftowater while their schemes are active."
     },
     {
       "id": "control-optional-run-window-and-freq",

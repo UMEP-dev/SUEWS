@@ -29,20 +29,19 @@
         "sites[0].properties.z0m_in",
         "sites[0].properties.zdm_in",
         "sites[0].properties.pipecapacity",
-        "sites[0].properties.runofftowater",
-        "sites[0].properties.narp_trans_site"
+        "sites[0].properties.runofftowater"
       ],
       "mutations": {
         "omit": "silent_site_default"
       },
       "category": "active_gap",
-      "active_condition": "Always active for every site; validate_site_required_fields lists all 11 scalars as required.",
+      "active_condition": "Always active for every site; validate_site_required_fields lists all 10 scalars as required.",
       "owner_issue": "#2309",
       "related_issues": [
         "#1991",
         "#2101"
       ],
-      "rationale": "SiteProperties fills hardcoded site defaults (e.g. lng=-0.13, lat=51.5, z=10.0) on omit instead of rejecting; omitting them from engine YAML silently substitutes 0.0 in the Rust bridge for 9 of 11 scalars and triggers kernel error 14/110 for z and z0m_in."
+      "rationale": "SiteProperties fills hardcoded site defaults (e.g. lng=-0.13, lat=51.5, z=10.0) on omit instead of rejecting; omitting them from engine YAML silently substitutes 0.0 in the Rust bridge for 8 of 10 scalars and triggers kernel error 14/110 for z and z0m_in."
     },
     {
       "id": "control-optional-run-window-and-freq",
@@ -1513,32 +1512,6 @@
         "#2348"
       ],
       "rationale": "Initial conduction-profile temperatures are only consumed by EHC (storage_heat=5); inactive 5-element lists with null elements are relaxed and omitted/nulled from engine YAML while wrong-length lists stay rejected."
-    },
-    {
-      "id": "narp-trans-site-inactive",
-      "anchors": [
-        "all_surfaces_baseline",
-        "co2_methods",
-        "snow_cold",
-        "spartacus_ehc_stebbs",
-        "observed_and_dyohm",
-        "irrigation_and_dls"
-      ],
-      "path_patterns": [
-        "sites[0].properties.narp_trans_site"
-      ],
-      "mutations": {
-        "bare_null": "dropped",
-        "wrapped_null": "null_or_empty"
-      },
-      "category": "inactive_optional",
-      "active_condition": "Inactive across all supported net_radiation methods: Fortran suews_phys_narp.f95 only reads narp_trans_site under ldown_option == 4 or 5, which RadMethod does not emit (matching yaml_config.rs).",
-      "owner_issue": "#2363",
-      "related_issues": [
-        "#2083",
-        "#2348"
-      ],
-      "rationale": "narp_trans_site is unconsumed by supported net_radiation methods and accepts explicit null while still rejecting malformed or non-finite values."
     },
     {
       "id": "irrigation-faut-inactive",

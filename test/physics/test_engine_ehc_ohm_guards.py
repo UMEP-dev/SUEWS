@@ -179,7 +179,7 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
         check_exact=True,
     )
 
-    # 2. Inactive z0m_in/zdm_in (mom=2, rsl=1) + inactive narp_trans_site (nrad=0, needs qn)
+    # 2. Inactive z0m_in/zdm_in (mom=2, rsl=1) under observed Q* (nrad=0, needs qn)
     forcing_qn = _short_forcing_df.copy()
     forcing_qn["qn"] = 50.0
     base_site = deepcopy(_base_sample_dict)
@@ -190,21 +190,19 @@ def test_native_inactive_emissions_irrigation_roughness_narp_bit_identical(
     props = relaxed_site["sites"][0]["properties"]
     props["z0m_in"] = None
     props["zdm_in"] = None
-    props["narp_trans_site"] = None
     pdt.assert_frame_equal(
         _run_df(relaxed_site, forcing_qn),
         _run_df(base_site, forcing_qn),
         check_exact=True,
     )
 
-    # 3. Inactive n_buildings/h_std under MOST (rsl=0) + inactive narp_trans_site under net_radiation=3
+    # 3. Inactive n_buildings/h_std under MOST (rsl=0) with net_radiation=3
     base_most = deepcopy(_base_sample_dict)
     base_most["model"]["physics"]["roughness_sublayer"] = 0
     base_most["model"]["physics"]["net_radiation"] = 3
     relaxed_most = deepcopy(base_most)
     relaxed_most["sites"][0]["properties"]["n_buildings"] = None
     relaxed_most["sites"][0]["properties"]["h_std"] = None
-    relaxed_most["sites"][0]["properties"]["narp_trans_site"] = None
     pdt.assert_frame_equal(
         _run_df(relaxed_most, _short_forcing_df),
         _run_df(base_most, _short_forcing_df),

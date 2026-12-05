@@ -63,6 +63,7 @@ from .suews_forcing import SUEWSForcing
 from .suews_output import (
     SUEWSOutput,
     _configured_site_grids,
+    _frame_for_caller,
     _select_variable_grid,
     _variable_groups,
     streamed_output_error,
@@ -2021,8 +2022,8 @@ class SUEWSSimulation:
 
         >>> from supy import SUEWSSimulation
         >>> sim = SUEWSSimulation.from_sample_data()
-        >>> sim.run()
-        >>> results = sim.results
+        >>> output = sim.run()
+        >>> df_output = output.df
 
         """
         from ._env import trv_supy_module
@@ -2566,13 +2567,19 @@ class SUEWSSimulation:
 
         .. deprecated:: 2025.1
             Use ``output = sim.run()`` to get a ``SUEWSOutput`` object,
-            then ``output.df`` for the raw DataFrame if needed.
+            then ``output.df`` for the raw DataFrame if needed. ``sim.results``
+            will be removed in a future release.
 
         Returns
         -------
         pandas.DataFrame or None
-            Complete simulation output with all variable groups.
-            None if simulation hasn't been run yet.
+            Complete simulation output with all variable groups, handed out
+            as ``output.df`` is: a new frame object on each access, equal to
+            ``output.df`` but not the same object, and no write to it changes
+            the stored output. With pandas 2 and copy-on-write off, it is a
+            read-only view: partial in-place writes raise ``ValueError``, and
+            ``.copy()`` gives a writable frame. None if simulation hasn't been
+            run yet.
 
         See Also
         --------
@@ -2582,7 +2589,7 @@ class SUEWSSimulation:
         save : Save results to files
         """
         warnings.warn(
-            "sim.results is deprecated and will be removed in version 2026.1. "
+            "sim.results is deprecated and will be removed in a future release. "
             "Use 'output = sim.run()' to get a SUEWSOutput "
             "object, then 'output.df' for the raw DataFrame if needed.",
             DeprecationWarning,
@@ -2590,7 +2597,12 @@ class SUEWSSimulation:
         )
         if self._streamed_paths is not None:
             raise streamed_output_error(self._streamed_paths)
-        return self._df_output
+        if self._df_output is None:
+            return None
+        # Same hand-out as ``SUEWSOutput.df`` (gh#1849, gh#2557): no copy of
+        # the table, and no write through the returned frame reaches the
+        # stored output.
+        return _frame_for_caller(self._df_output)
 
     @property
     def output(self) -> Optional[SUEWSOutput]:

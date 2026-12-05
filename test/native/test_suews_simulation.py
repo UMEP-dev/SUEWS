@@ -14,6 +14,7 @@ except ImportError:
 
 import supy._run_rust as run_rust_module
 from supy.suews_checkpoint import SUEWSCheckpoint
+from supy.suews_output import _copy_on_write_active
 import supy.suews_sim as suews_sim_module
 from supy.suews_sim import SUEWSSimulation
 
@@ -1071,6 +1072,59 @@ class TestRun:
         )
         assert output.times.min() == full_forcing_start
         assert output.times.max() == pd.Timestamp(config_end) + pd.Timedelta(days=1)
+
+
+class TestResultsDeprecated:
+    """``sim.results`` is deprecated; its warning and hand-out (gh#2557)."""
+
+    @staticmethod
+    def _run_short(short_sample_sim):
+        sim = short_sample_sim()
+        output = sim.run(end_date=sim.forcing.index[23])
+        return sim, output
+
+    def test_results_warning_names_no_past_removal_version(self, short_sample_sim):
+        sim, _ = self._run_short(short_sample_sim)
+
+        with pytest.warns(DeprecationWarning) as record:
+            _ = sim.results
+
+        messages = [str(w.message) for w in record]
+        assert any(
+            "sim.results is deprecated and will be removed in a future release"
+            in message
+            for message in messages
+        ), messages
+        assert not any("2026.1" in message for message in messages), messages
+
+    @pytest.mark.filterwarnings("ignore:sim.results is deprecated:DeprecationWarning")
+    def test_results_equals_output_df_but_is_a_separate_frame(self, short_sample_sim):
+        """As documented in ``docs/source/api/io-data-structures.rst``."""
+        sim, output = self._run_short(short_sample_sim)
+
+        results = sim.results
+
+        assert results.equals(output.df)
+        assert results is not output.df
+        assert results is not sim.results
+
+    @pytest.mark.filterwarnings("ignore:sim.results is deprecated:DeprecationWarning")
+    def test_writes_to_results_do_not_change_stored_output(self, short_sample_sim):
+        """Same contract as ``output.df`` (gh#1849): no write reaches the output."""
+        sim, output = self._run_short(short_sample_sim)
+        before = output.df.copy()
+
+        results = sim.results
+        if _copy_on_write_active():
+            # The write copies the touched data: it lands in ``results`` only.
+            results.iloc[0, 0] = -999.0
+            assert results.iloc[0, 0] == pytest.approx(-999.0)
+        else:
+            # pandas 2 without copy-on-write: the frame is a read-only view.
+            with pytest.raises(ValueError, match="read-only"):
+                results.iloc[0, 0] = -999.0
+
+        pd.testing.assert_frame_equal(sim.output.df, before)
 
 
 class TestSave:

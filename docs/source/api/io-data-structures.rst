@@ -37,8 +37,15 @@ checkpoint object for restart workflows:
 - ``df_state_final`` (``output.state_final``, also :attr:`~supy.SUEWSSimulation.state_final`): Legacy compatibility view (repeats the initial states; see below)
 - ``SUEWSCheckpoint`` (``output.checkpoint``): Typed runtime state for continuation runs
 
-The deprecated ``sim.results`` property returns the same DataFrame as
-``output.df``.
+The deprecated ``sim.results`` property returns the same data as
+``output.df``, handed out the same way: each access gives a new frame object
+that equals ``output.df`` but is not the same object (``sim.results is
+output.df`` is ``False``, as is ``output.df is output.df``), and writing to it
+never changes the stored output. With pandas 2 and copy-on-write off (the
+pandas 2 default), the frame is a read-only view, so a partial in-place write
+such as ``results.iloc[0, 0] = x`` raises ``ValueError``; call ``.copy()`` on
+it first for a frame you can write to. ``sim.results`` will be removed in a
+future release; use ``output.df`` instead.
 
 
 Input

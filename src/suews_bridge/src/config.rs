@@ -1,15 +1,10 @@
-use crate::codec::{
-    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
-    StateCodec, TypeSchema, ValuesPayload,
-};
+use crate::codec::{to_map, validate_flat_len, StateCodec, TypeSchema};
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
 
 pub const SUEWS_CONFIG_FLAT_LEN: usize = 29;
 pub const SUEWS_CONFIG_SCHEMA_VERSION: u32 = 5;
-
-pub type SuewsConfigValuesPayload = ValuesPayload;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SuewsConfig {
@@ -270,21 +265,6 @@ pub fn suews_config_to_map(state: &SuewsConfig) -> BTreeMap<String, f64> {
     to_map(state)
 }
 
-pub fn suews_config_to_values_payload(state: &SuewsConfig) -> SuewsConfigValuesPayload {
-    to_values_payload(state)
-}
-
-pub fn suews_config_from_values_payload(
-    payload: &SuewsConfigValuesPayload,
-) -> Result<SuewsConfig, BridgeError> {
-    from_values_payload(payload)
-}
-
-pub fn suews_config_from_map(values: &BTreeMap<String, f64>) -> Result<SuewsConfig, BridgeError> {
-    let default_state = suews_config_default_from_fortran()?;
-    from_map(values, &default_state)
-}
-
 pub fn suews_config_default_from_fortran() -> Result<SuewsConfig, BridgeError> {
     let n_flat = suews_config_schema()?;
     if n_flat != SUEWS_CONFIG_FLAT_LEN {
@@ -335,28 +315,6 @@ mod tests {
         let state2 =
             SuewsConfig::from_flat(&state.to_flat()).expect("flat roundtrip should succeed");
         assert_eq!(state, state2);
-    }
-
-    #[test]
-    fn state_map_roundtrip() {
-        let state = suews_config_default_from_fortran().expect("default state should be available");
-        let mut mapped = suews_config_to_map(&state);
-        mapped.insert("water_use_method".to_string(), 2.0);
-        mapped.insert("use_sw_direct_albedo".to_string(), 1.0);
-        mapped.insert("flag_test".to_string(), 1.0);
-        mapped.insert("control_ehc_initial_profile".to_string(), 0.0);
-        mapped.insert("resistance_ehc_indoor_roof".to_string(), 0.25);
-        mapped.insert("resistance_ehc_indoor_wall".to_string(), 0.30);
-        mapped.insert("control_ehc_stability".to_string(), 2.0);
-
-        let updated = suews_config_from_map(&mapped).expect("map to state should succeed");
-        assert_eq!(updated.water_use_method, 2);
-        assert!(updated.use_sw_direct_albedo);
-        assert!(updated.flag_test);
-        assert!(!updated.control_ehc_initial_profile);
-        assert_eq!(updated.resistance_ehc_indoor_roof, 0.25);
-        assert_eq!(updated.resistance_ehc_indoor_wall, 0.30);
-        assert_eq!(updated.control_ehc_stability, 2);
     }
 
     #[test]
@@ -489,23 +447,6 @@ mod tests {
             };
             assert_eq!(err, expected, "configuration length {config_len}");
         }
-    }
-
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state = suews_config_default_from_fortran().expect("default state should be available");
-        let payload = suews_config_to_values_payload(&state);
-        let recovered =
-            suews_config_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = SuewsConfigValuesPayload {
-            schema_version: SUEWS_CONFIG_SCHEMA_VERSION + 1,
-            values: payload.values,
-        };
-        let err = suews_config_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
     }
 
     #[test]

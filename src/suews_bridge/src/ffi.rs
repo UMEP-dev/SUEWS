@@ -121,13 +121,6 @@ unsafe extern "C" {
 
     pub fn suews_forcing_schema_version(schema_version: *mut c_int, err: *mut c_int);
 
-    pub fn suews_forcing_default(
-        flat: *mut c_double,
-        n_flat: c_int,
-        ts5mindata_ir_len: *mut c_int,
-        err: *mut c_int,
-    );
-
     pub fn suews_hydro_state_len(
         n_flat: *mut c_int,
         soilstore_roof_len: *mut c_int,
@@ -432,8 +425,6 @@ unsafe extern "C" {
     );
 
     pub fn suews_output_line_schema_version(schema_version: *mut c_int, err: *mut c_int);
-
-    pub fn suews_output_line_default(flat: *mut c_double, n_flat: c_int, err: *mut c_int);
 
     pub fn suews_error_entry_len(
         timer_flat_len: *mut c_int,

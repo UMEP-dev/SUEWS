@@ -8,13 +8,9 @@
 //! arrays only; canonical variable names and units live in Python's output
 //! registry (`src/supy/data_model/output/`).
 
-use crate::codec::{
-    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
-    StateCodec, TypeSchema, ValuesPayload,
-};
+use crate::codec::{validate_flat_len, StateCodec, TypeSchema};
 use crate::error::BridgeError;
 use crate::ffi;
-use std::collections::BTreeMap;
 
 // Group widths come from the ncolumnsDataOut* constants that build.rs parses
 // out of suews_ctrl_const.f95, so they cannot drift from the Fortran facade.
@@ -49,8 +45,6 @@ pub const OUTPUT_LINE_FLAT_LEN: usize = OUTPUT_LINE_DATETIME_LEN
 pub const OUTPUT_LINE_SCHEMA_VERSION: u32 = 2;
 
 pub type OutputLineSchema = crate::codec::SimpleSchema;
-
-pub type OutputLineValuesPayload = ValuesPayload;
 
 /// Single-timestep output arrays across datetime and all 11 SUEWS output groups.
 #[derive(Debug, Clone, PartialEq)]
@@ -287,45 +281,6 @@ pub fn output_line_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn output_line_to_map(state: &OutputLine) -> BTreeMap<String, f64> {
-    to_map(state)
-}
-
-pub fn output_line_to_values_payload(state: &OutputLine) -> OutputLineValuesPayload {
-    to_values_payload(state)
-}
-
-pub fn output_line_from_values_payload(
-    payload: &OutputLineValuesPayload,
-) -> Result<OutputLine, BridgeError> {
-    from_values_payload(payload)
-}
-
-pub fn output_line_from_map(values: &BTreeMap<String, f64>) -> Result<OutputLine, BridgeError> {
-    let default_state = output_line_default_from_fortran()?;
-    from_map(values, &default_state)
-}
-
-pub fn output_line_default_from_fortran() -> Result<OutputLine, BridgeError> {
-    let n_flat = output_line_schema()?;
-    if n_flat != OUTPUT_LINE_FLAT_LEN {
-        return Err(BridgeError::BadState);
-    }
-
-    let mut flat = vec![0.0_f64; n_flat];
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_output_line_default(flat.as_mut_ptr(), n_flat as i32, &mut err as *mut i32);
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-
-    OutputLine::from_flat(&flat)
-}
-
 // contract: C-CODEC, C-OUTPUT
 #[cfg(test)]
 mod tests {
@@ -345,44 +300,4 @@ mod tests {
         assert_eq!(n_flat, OUTPUT_LINE_FLAT_LEN);
     }
 
-    #[test]
-    fn default_state_roundtrip() {
-        let state = output_line_default_from_fortran().expect("default state should be available");
-        assert_eq!(state, OutputLine::default());
-
-        let state2 =
-            OutputLine::from_flat(&state.to_flat()).expect("flat roundtrip should succeed");
-        assert_eq!(state, state2);
-    }
-
-    #[test]
-    fn state_map_roundtrip() {
-        let state = output_line_default_from_fortran().expect("default state should be available");
-        let mut mapped = output_line_to_map(&state);
-        mapped.insert("datetime_line.3".to_string(), 2026.0);
-        mapped.insert("data_out_line_suews.12".to_string(), 42.0);
-        mapped.insert("data_out_line_nhood.6".to_string(), 1.0);
-
-        let updated = output_line_from_map(&mapped).expect("map to state should succeed");
-        assert!((updated.datetime_line[2] - 2026.0).abs() < 1.0e-12);
-        assert!((updated.data_out_line_suews[11] - 42.0).abs() < 1.0e-12);
-        assert!((updated.data_out_line_nhood[5] - 1.0).abs() < 1.0e-12);
-    }
-
-    #[test]
-    fn values_payload_roundtrip_and_version_guard() {
-        let state = output_line_default_from_fortran().expect("default state should be available");
-        let payload = output_line_to_values_payload(&state);
-        let recovered =
-            output_line_from_values_payload(&payload).expect("payload decode should work");
-        assert_eq!(state, recovered);
-
-        let bad_payload = OutputLineValuesPayload {
-            schema_version: OUTPUT_LINE_SCHEMA_VERSION + 1,
-            values: payload.values,
-        };
-        let err = output_line_from_values_payload(&bad_payload)
-            .expect_err("payload with schema mismatch should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
 }

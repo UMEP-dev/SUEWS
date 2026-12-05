@@ -239,27 +239,6 @@ fn is_known_member(name: &str) -> bool {
     SUEWS_SITE_MEMBER_ORDER.contains(&name)
 }
 
-fn split_flat_map(
-    values: &BTreeMap<String, f64>,
-) -> Result<BTreeMap<String, BTreeMap<String, f64>>, BridgeError> {
-    let mut nested: BTreeMap<String, BTreeMap<String, f64>> = BTreeMap::new();
-
-    for (flat_name, value) in values {
-        let mut parts = flat_name.splitn(2, '.');
-        let member = parts.next().ok_or(BridgeError::BadState)?;
-        let field = parts.next().ok_or(BridgeError::BadState)?;
-        if member.is_empty() || field.is_empty() || !is_known_member(member) {
-            return Err(BridgeError::BadState);
-        }
-        nested
-            .entry(member.to_string())
-            .or_default()
-            .insert(field.to_string(), *value);
-    }
-
-    Ok(nested)
-}
-
 fn update_from_nested_maps(
     site: &mut SuewsSite,
     nested: &BTreeMap<String, BTreeMap<String, f64>>,
@@ -422,13 +401,6 @@ pub fn suews_site_to_map(state: &SuewsSite) -> BTreeMap<String, f64> {
     flat
 }
 
-pub fn suews_site_from_map(values: &BTreeMap<String, f64>) -> Result<SuewsSite, BridgeError> {
-    let nested = split_flat_map(values)?;
-    let mut site = suews_site_default_from_fortran()?;
-    update_from_nested_maps(&mut site, &nested)?;
-    Ok(site)
-}
-
 pub fn suews_site_to_values_payload(state: &SuewsSite) -> SuewsSiteValuesPayload {
     SuewsSiteValuesPayload {
         schema_version: SUEWS_SITE_SCHEMA_VERSION,
@@ -488,14 +460,6 @@ pub fn suews_site_schema_info() -> Result<SuewsSiteSchema, BridgeError> {
     })
 }
 
-pub fn suews_site_to_nested_payload(state: &SuewsSite) -> Value {
-    nested_payload_to_value(&suews_site_to_values_payload(state))
-}
-
-pub fn suews_site_from_nested_payload(payload: &Value) -> Result<SuewsSite, BridgeError> {
-    SuewsSite::from_nested_payload(payload)
-}
-
 // contract: C-CODEC
 #[cfg(test)]
 mod tests {
@@ -510,28 +474,11 @@ mod tests {
     }
 
     #[test]
-    fn default_roundtrip_via_map() {
-        let default = suews_site_default_from_fortran().expect("default site should be available");
-        let mapped = suews_site_to_map(&default);
-        let decoded = suews_site_from_map(&mapped).expect("map decode should succeed");
-        assert_eq!(decoded, default);
-    }
-
-    #[test]
     fn default_roundtrip_via_values_payload() {
         let default = suews_site_default_from_fortran().expect("default site should be available");
         let payload = suews_site_to_values_payload(&default);
         let decoded =
             suews_site_from_values_payload(&payload).expect("values payload decode should succeed");
-        assert_eq!(decoded, default);
-    }
-
-    #[test]
-    fn default_roundtrip_via_nested_payload() {
-        let default = suews_site_default_from_fortran().expect("default site should be available");
-        let payload = suews_site_to_nested_payload(&default);
-        let decoded =
-            suews_site_from_nested_payload(&payload).expect("nested payload decode should succeed");
         assert_eq!(decoded, default);
     }
 
@@ -545,23 +492,4 @@ mod tests {
             .any(|name| name.starts_with("spartacus.") && name.ends_with("air_ext_lw")));
     }
 
-    #[test]
-    fn map_decode_rejects_unknown_member_prefix() {
-        let mut bad = BTreeMap::new();
-        bad.insert("unknown.field".to_string(), 1.0);
-        let err = suews_site_from_map(&bad).expect_err("unknown member should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
-
-    #[test]
-    fn nested_payload_decode_rejects_unknown_member() {
-        let payload = serde_json::json!({
-            "schema_version": SUEWS_SITE_SCHEMA_VERSION,
-            "members": {
-                "unknown": { "x": 1.0 }
-            }
-        });
-        let err = suews_site_from_nested_payload(&payload).expect_err("unknown member should fail");
-        assert_eq!(err, BridgeError::BadState);
-    }
 }

@@ -8,7 +8,9 @@ This is especially important for editable installs where each subprocess
 triggers a ninja rebuild check (10-20+ seconds).
 """
 
+import os
 from pathlib import Path
+import shlex
 import shutil
 
 from conftest import run_cli_command
@@ -224,6 +226,40 @@ sites:
         assert "deprecated" in combined
         assert "positional argument" in combined
 
+    def test_namelist_pre_2025a_tables_report_conversion(self, cli_runner, tmp_path):
+        """Pre-2025a tables stop with the conversion to run, not a KeyError.
+
+        Before gh#2553 ``suews run RunControl.nml`` on 2024a tables failed with
+        ``Unexpected error (KeyError): ('n_buildings', 'base', 'base')``.
+        """
+        # A space and shell metacharacters: the command must quote the path
+        run_dir = tmp_path / "run $case & 2024a"
+        shutil.copytree(
+            Path(__file__).parent.parent / "fixtures/legacy_format/2024a", run_dir
+        )
+
+        result = self.run_suews_run(
+            cli_runner, str(run_dir / "RunControl.nml"), check=False
+        )
+
+        combined = result.stderr + result.stdout
+        assert result.returncode == 1
+        assert "Unexpected error" not in combined
+        assert "appears to use SUEWS 2024a tables" in combined
+        assert "supports 2025a tables only" in combined
+        # The loader's own error is kept, in case detection is wrong
+        assert "n_buildings" in combined
+        path_runcontrol = str((run_dir / "RunControl.nml").resolve())
+        if os.name == "nt":
+            path_quoted = f'"{path_runcontrol}"'
+        else:
+            path_quoted = shlex.quote(path_runcontrol)
+        assert f"suews convert -i {path_quoted} -o config.yml" in combined
+        if os.name != "nt":
+            # The quoted path splits back into the one unchanged argument
+            assert shlex.split(path_quoted) == [path_runcontrol]
+        assert not (run_dir / "Output").exists()
+
     def test_migration_guide_in_warning(self, cli_runner, sample_nml):
         """Test that namelist deprecation includes migration guide."""
         result = self.run_suews_run(cli_runner, str(sample_nml), check=False)
@@ -232,3 +268,76 @@ sites:
         combined = result.stderr + result.stdout
         assert "suews convert -i" in combined
         assert "config.yml" in combined
+
+
+@pytest.mark.parametrize(
+    ("run_ver", "neighbour_ver", "drop_table", "expected_error"),
+    [
+        pytest.param("2025a", "2024a", None, None, id="current-beside-old"),
+        pytest.param(
+            "2025a",
+            "2024a",
+            "SUEWS_AnthropogenicEmission.txt",
+            FileNotFoundError,
+            id="broken-current-beside-old",
+        ),
+        pytest.param("2024a", "2025a", None, KeyError, id="old-beside-current"),
+    ],
+)
+def test_namelist_under_another_name_is_not_judged_by_neighbour(
+    tmp_path, run_ver, neighbour_ver, drop_table, expected_error
+):
+    """A namelist not named RunControl.nml is not judged by a neighbour.
+
+    Release detection reads ``RunControl.nml``; a differently named namelist
+    beside one that points at other tables must keep its own result: it loads
+    if its tables load, and a load failure keeps the loader's own error
+    rather than being explained by the neighbour's release (gh#2553).
+    """
+    from supy._supy_module import _load_namelist_state
+
+    fixture_root = Path(__file__).parent.parent / "fixtures/legacy_format"
+    site_dir = tmp_path / "site"
+    site_dir.mkdir()
+    for ver in (run_ver, neighbour_ver):
+        shutil.copytree(fixture_root / ver / "Input", site_dir / f"Input_{ver}")
+    for name, ver in (("site.nml", run_ver), ("RunControl.nml", neighbour_ver)):
+        text = (fixture_root / ver / "RunControl.nml").read_text(encoding="utf-8")
+        (site_dir / name).write_text(
+            text.replace('"./Input/"', f'"./Input_{ver}/"'), encoding="utf-8"
+        )
+    if drop_table:
+        (site_dir / f"Input_{run_ver}" / drop_table).unlink()
+
+    if expected_error is None:
+        df_state = _load_namelist_state(site_dir / "site.nml")
+        assert ("n_buildings", "0") in df_state.columns
+    else:
+        # The loader's own error type, not the release explanation
+        with pytest.raises(expected_error):
+            _load_namelist_state(site_dir / "site.nml")
+
+
+def test_namelist_commented_current_tables_still_load(tmp_path):
+    """2025a tables that load are never refused on a detected release.
+
+    Detection misreads a SiteSelect table with a ``!`` line above its header
+    as an older release; the loader skips the line and reads the tables. The
+    release is consulted only after a load fails (gh#2553).
+    """
+    from supy._supy_module import _load_namelist_state
+    from supy.util.converter.table import detect_table_version
+
+    fixture = Path(__file__).parent.parent / "fixtures/legacy_format/2025a"
+    run_dir = tmp_path / "run"
+    shutil.copytree(fixture, run_dir)
+    path_siteselect = run_dir / "Input" / "SUEWS_SiteSelect.txt"
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines.insert(1, "! site notes kept with the table\n")
+    path_siteselect.write_text("".join(lines), encoding="utf-8")
+    # The case is meaningful only while detection misreads these tables
+    assert detect_table_version(run_dir) not in {None, "2025a"}
+
+    df_state = _load_namelist_state(run_dir / "RunControl.nml")
+
+    assert ("n_buildings", "0") in df_state.columns

@@ -25,6 +25,19 @@ from .migration import (
     migrate_config_file,
 )
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # Static analysers see the lazily loaded exports with their signatures.
+    from .exporter import export_schema
+    from .publisher import (
+        create_schema_bundle,
+        generate_json_schema,
+        save_schema,
+        validate_config_against_schema,
+    )
+    from .updater import increment_schema_version, update_yaml_schema_version
+
 # The updater, publisher and exporter submodules are loaded on first use
 # (PEP 562) rather than here. Each is runnable as ``python -m
 # supy.data_model.configuration.<module>``; importing them while the package

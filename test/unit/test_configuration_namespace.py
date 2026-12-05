@@ -139,11 +139,16 @@ def test_legacy_updater_preserves_unsuccessful_exit_code(tmp_path: Path) -> None
 
 
 def test_export_schema_without_template_logs_no_warning(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Writing the built-in index page is the normal path, not a warning (gh#2556)."""
     from supy.data_model.configuration import exporter
 
+    # The lookup also searches the checkout's site/ tree, which a local
+    # exporter run can populate; pin the no-template precondition.
+    monkeypatch.setattr(exporter, "_find_template", lambda output_dir: None)
     output_dir = tmp_path / "schemas"
     with caplog.at_level(logging.INFO, logger=exporter.__name__):
         exporter.export_schema(output_dir=output_dir)

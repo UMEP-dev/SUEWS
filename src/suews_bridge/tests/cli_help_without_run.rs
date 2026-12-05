@@ -1,0 +1,24 @@
+//! `suews-engine --help` in a build without `run` says what the build lacks (gh#2645).
+#![cfg(not(all(feature = "physics", feature = "arrow-output")))]
+// contract: C-TOOLING
+
+use std::process::Command;
+
+#[test]
+fn help_without_run_names_the_features_run_needs() {
+    let out = Command::new(env!("CARGO_BIN_EXE_suews-engine"))
+        .arg("--help")
+        .output()
+        .expect("invoke suews-engine binary");
+
+    assert!(out.status.success(), "--help should exit 0");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("no `run` command"),
+        "help should say this build has no run command:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("--features physics,arrow-output"),
+        "help should name the features run needs:\n{stdout}"
+    );
+}

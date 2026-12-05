@@ -15,7 +15,7 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -734,6 +734,38 @@ def _evaluate_config_restart_readiness(
         issue_count=len(restart_issues),
     )
     return restart_issues, rec
+
+
+def engine_contract_issues_alongside_errors(
+    raw_data: Any,
+    *,
+    source_path: Path | None,
+    reported_messages: Iterable[str] = (),
+) -> list[Issue]:
+    """Check the configuration-only engine contract when other checks failed.
+
+    Used when validation collects every issue: an error elsewhere (a missing
+    forcing file, say) must not hide an independent configuration error that
+    ``SUEWSConfig.validate_for_engine()`` would report. The check needs the
+    configuration model, so it runs only when the model builds; when it does
+    not, the model check has already reported why. Run-period, restart and
+    backend readiness are not judged here, since they presuppose a clean
+    configuration.
+
+    ``validate_for_engine()`` stops at its first failure, which is often one
+    the other checks have already reported; an issue whose message contains
+    one of ``reported_messages`` is dropped rather than reported twice.
+    """
+    cfg_data = _resolve_raw_mapping(raw_data, source_path)
+    config_obj, _ = _resolve_config_model_with_error(cfg_data)
+    if config_obj is None:
+        return []
+    known = [msg for msg in reported_messages if msg]
+    return [
+        issue
+        for issue in _check_config_engine_contract(config_obj, None)
+        if not any(msg in issue.message for msg in known)
+    ]
 
 
 def evaluate_runtime_readiness_for_config(

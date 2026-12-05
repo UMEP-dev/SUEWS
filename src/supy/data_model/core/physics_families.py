@@ -356,6 +356,13 @@ def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     return values
 
 
+def _physics_field_path(field_name: str) -> str:
+    """Dotted YAML path of a physics option, nested STEBBS options included."""
+    if field_name in STEBBS_PHYSICS_ENUM_FIELDS:
+        return f"model.physics.stebbs.{field_name}"
+    return f"model.physics.{field_name}"
+
+
 def resolve_scalar_name(field_name: str, name: str) -> int:
     """Resolve a registered human-readable physics method name to its code."""
     table = _ALIAS_TO_CODE.get(field_name, {})
@@ -376,7 +383,7 @@ def resolve_scalar_name(field_name: str, name: str) -> int:
     elif field_name in {"net_radiation", "emissions"}:
         hint = " Orthogonal decomposed mappings are also accepted for this field."
     raise InvalidFieldValue(
-        f"model.physics.{field_name}",
+        _physics_field_path(field_name),
         f"'{field_name}' got unknown scheme name {name!r}; valid names: {valid}.{hint}",
     )
 

@@ -105,11 +105,18 @@ def test_default_collects_issues_from_every_check(continue_on_error) -> None:
     assert [p.phase for p in report.phases] == ["A", "B", "C"]
     codes = _codes(report)
     assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
-    assert any(
-        issue.yaml_path == INVALID_FIELD and issue.severity == "ERROR"
+    by_phase = {
+        phase.phase: {
+            issue.code
+            for issue in phase.issues
+            if issue.severity == "ERROR" and issue.yaml_path == INVALID_FIELD
+        }
         for phase in report.phases
-        for issue in phase.issues
-    )
+    }
+    # Each check reports the field in its own words: the model check is not
+    # merely echoing the scientific check's error.
+    assert "VALIDATOR.INVALID_FIELD_VALUE" in by_phase["B"]
+    assert "C.PYDANTIC.VALUE_ERROR" in by_phase["C"]
 
 
 @pytest.mark.parametrize("pipeline", ["B", "AB"])
@@ -128,6 +135,78 @@ def test_scientific_check_alone_blocks_on_an_invalid_field(pipeline: str) -> Non
     assert field_errors[0].severity == "ERROR"
     assert field_errors[0].yaml_path == INVALID_FIELD
     assert report.verdict == "cannot_run"
+
+
+def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
+    """A STEBBS option is reported under ``model.physics.stebbs``, where it is written."""
+    cfg = _config()
+    cfg["model"]["physics"]["stebbs"]["capacitance"] = "not_a_scheme"
+
+    report = validate_config(cfg, pipeline="B")
+
+    paths = {
+        issue.yaml_path
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    }
+    assert paths == {"model.physics.stebbs.capacitance"}
+    blocked = {
+        path
+        for record in _records(report)
+        for path in record.get("blocked_by") or ()
+    }
+    assert blocked <= {"model.physics.stebbs.capacitance"}
+
+
+def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
+    """The surface-fraction sum is still checked when ``soil_moisture`` names no scheme."""
+    cfg = _config(sfr_off=True)
+    cfg["model"]["physics"]["soil_moisture"] = "not_a_scheme"
+
+    report = validate_config(cfg, pipeline="B")
+
+    codes = _codes(report)
+    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
+    assert "VALIDATOR.INVALID_FIELD_VALUE" in codes
+
+
+def _missing_drainage(cfg: dict[str, Any]) -> dict[str, Any]:
+    cfg["sites"][0]["properties"]["land_cover"]["paved"].pop("storage_drain_params")
+    return cfg
+
+
+def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
+    """A missing forcing file does not hide a missing drainage block.
+
+    The forcing file named by the sample is not beside the written config, so
+    the structural check fails on it; the configuration itself is still
+    checked against the engine contract. ``continue_on_error=False`` stops at
+    the forcing error as before.
+    """
+    path = tmp_path / "config.yml"
+    path.write_text(
+        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        encoding="utf-8",
+    )
+
+    report = validate_config(path, forcing="on")
+    codes = [issue.code for issue in report.errors]
+    assert "A.FORCING" in codes
+    contract = [i for i in report.errors if i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"]
+    assert contract and "storage_drain_params" in contract[0].message
+
+    stopped = validate_config(path, forcing="on", continue_on_error=False)
+    assert [i.code for i in stopped.errors] == ["A.FORCING"]
+
+
+def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
+    """When the engine contract fails on an error already reported, it adds nothing."""
+    report = validate_config(_missing_drainage(_config(sfr_off=True)))
+
+    codes = [issue.code for issue in report.errors]
+    assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
+    assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in codes
 
 
 def test_stop_on_error_keeps_first_failure_behaviour() -> None:
@@ -210,7 +289,12 @@ def test_command_default_collects_issues_from_every_check(tmp_path) -> None:
     assert envelope["data"]["phases_run"] == ["A", "B", "C"]
     codes = [issue["code"] for issue in envelope["errors"]]
     assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
-    assert any(issue["yaml_path"] == INVALID_FIELD for issue in envelope["errors"])
+    field_codes = {
+        issue["code"]
+        for issue in envelope["errors"]
+        if issue["yaml_path"] == INVALID_FIELD
+    }
+    assert {"VALIDATOR.INVALID_FIELD_VALUE", "C.PYDANTIC.VALUE_ERROR"} <= field_codes
     assert not any(code.startswith("VALIDATOR.RULE_FAILED") for code in codes)
 
 
@@ -249,3 +333,32 @@ def test_command_public_restriction_is_reported_with_the_other_issues(tmp_path) 
     stop_result, stop_envelope = _run_command(tmp_path, cfg, "--stop-on-error")
     assert stop_result.exit_code == 1, stop_result.output
     assert stop_envelope["errors"][0]["code"] == "experimental_features_restricted"
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
+    tmp_path, dry_run: bool
+) -> None:
+    """``suews validate --forcing on`` names the missing drainage block too."""
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli
+
+    path = tmp_path / "config.yml"
+    path.write_text(
+        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        encoding="utf-8",
+    )
+    args = ["validate", str(path), "--forcing", "on", "--format", "json"]
+    if dry_run:
+        args.append("--dry-run")
+
+    collect = CliRunner().invoke(cli, args)
+    stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
+
+    assert collect.exit_code == 1, collect.output
+    assert stop.exit_code == 1, stop.output
+    assert "storage_drain_params" in json.dumps(json.loads(collect.stdout)["errors"])
+    assert "storage_drain_params" not in json.dumps(json.loads(stop.stdout)["errors"])

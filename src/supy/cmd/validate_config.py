@@ -13,6 +13,7 @@ from contextlib import nullcontext as _nullcontext, redirect_stdout
 import io
 import logging
 from pathlib import Path
+from collections.abc import Callable
 from typing import Optional, List
 import jsonschema
 from rich import box
@@ -335,10 +336,15 @@ def validate_single_file(
     *,
     run_schema: bool = True,
     run_pydantic: bool = True,
+    run_critical_physics: bool = True,
     warnings: Optional[List] = None,
 ) -> tuple[bool, List]:
     """
     Validate a single configuration file.
+
+    ``run_critical_physics`` and ``run_pydantic`` together are the model
+    check; ``--stop-on-error`` dry runs defer both until the structural and
+    scientific checks report no blocking error.
 
     Returns:
         Tuple of (is_valid, list_of_errors)
@@ -428,6 +434,7 @@ def validate_single_file(
         # agree on omitted required physics switches (top-level and STEBBS).
         if (
             target_is_current
+            and run_critical_physics
             and CRITICAL_PHYSICS_PARAMS
             and isinstance(config, dict)
             and isinstance(config.get("model", {}), dict)
@@ -731,6 +738,39 @@ _DRY_RUN_SUPPRESSED_ADVISORY_CODES = frozenset(
 )
 
 
+def _append_engine_contract_errors(path: Path, errors: list) -> None:
+    """Add configuration-only engine-contract errors beside other errors.
+
+    Collecting every issue, an error elsewhere must not hide an independent
+    engine-contract error (a missing drainage block, for example); the
+    readiness checks that would report it run only on a clean configuration.
+    """
+    from ..data_model.validation.readiness import (
+        engine_contract_issues_alongside_errors,
+    )
+
+    reported = [getattr(err, "message", str(err)) for err in errors]
+    try:
+        issues = engine_contract_issues_alongside_errors(
+            None, source_path=path, reported_messages=reported
+        )
+    except Exception:
+        return
+    for issue in issues:
+        if ValidationError and ErrorCode:
+            errors.append(
+                ValidationError(
+                    code=ErrorCode.VALIDATION_FAILED,
+                    message=issue.message,
+                    field=issue.yaml_path or "runtime",
+                    location=str(path),
+                    details={"issue_code": issue.code, "phase": issue.phase},
+                )
+            )
+        else:
+            errors.append(issue.message)
+
+
 def _append_dry_run_engine_errors(
     path: Path,
     *,
@@ -742,8 +782,14 @@ def _append_dry_run_engine_errors(
     science_fixes: str = "suggest",
     continue_on_error: bool = True,
     warnings: Optional[List] = None,
+    deferred_model_check: Callable[[], list] | None = None,
 ) -> str:
     """Augment dry-run errors with unified public-mode and in-memory A/B/C checks.
+
+    ``deferred_model_check`` (used with ``--stop-on-error``) runs the model
+    check only once the earlier checks and the in-memory engine report no
+    blocking error, and before the readiness checks, so the run stops at the
+    first stage that fails.
 
     Returns the canonical Tree-2 readiness verdict for *path*.
     """
@@ -872,6 +918,8 @@ def _append_dry_run_engine_errors(
             warnings.append(warn_entry)
 
     if not engine_report.has_errors:
+        if deferred_model_check is not None and not errors:
+            errors.extend(deferred_model_check())
         if errors:
             return "cannot_run"
         if engine_pipeline == "ABC":
@@ -1297,6 +1345,9 @@ def cli(
         path = Path(files[0])
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
+        # With --stop-on-error the model check waits for the structural and
+        # scientific checks; collecting every issue runs it up front.
+        defer_model_check = not continue_on_error and not apply_transformed_abc
         with (
             silent_supy_logger() if out_format == "json" else _nullcontext(),
             redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
@@ -1307,9 +1358,22 @@ def cli(
                 show_details=True,
                 schema_version=target_version,
                 run_schema=not apply_transformed_abc,
-                run_pydantic=not apply_transformed_abc,
+                run_pydantic=not apply_transformed_abc and not defer_model_check,
+                run_critical_physics=not defer_model_check,
                 warnings=abc_warnings,
             )
+
+            def _deferred_model_check() -> list:
+                return validate_single_file(
+                    path,
+                    schema,
+                    show_details=True,
+                    schema_version=target_version,
+                    run_schema=False,
+                    run_pydantic=True,
+                    warnings=abc_warnings,
+                )[1]
+
             abc_verdict = _append_dry_run_engine_errors(
                 path,
                 pipeline="ABC",
@@ -1320,7 +1384,12 @@ def cli(
                 errors=errors,
                 target_is_current=target_is_current,
                 warnings=abc_warnings,
+                deferred_model_check=(
+                    _deferred_model_check if defer_model_check else None
+                ),
             )
+            if errors and continue_on_error and not apply_transformed_abc:
+                _append_engine_contract_errors(path, errors)
             is_valid = len(errors) == 0
 
         # Convert ValidationError objects to dicts for JSON serialization

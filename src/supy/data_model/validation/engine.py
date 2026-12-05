@@ -44,7 +44,10 @@ from .pipeline.orchestrator import (
     run_pipeline,
 )
 from .pipeline.renderers import warn_legacy_phase_deprecation
-from .readiness import evaluate_runtime_readiness_for_config
+from .readiness import (
+    engine_contract_issues_alongside_errors,
+    evaluate_runtime_readiness_for_config,
+)
 from .pipeline.phase_b_rules import (
     _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
@@ -2035,6 +2038,21 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
+        elif pipeline_norm == "ABC" and phases and continue_on_error:
+            # Collecting every issue: an error elsewhere must not hide an
+            # independent engine-contract error in the configuration itself.
+            phases[-1].issues.extend(
+                engine_contract_issues_alongside_errors(
+                    working_data,
+                    source_path=source_path,
+                    reported_messages=[
+                        issue.message
+                        for phase in phases
+                        for issue in phase.issues
+                        if issue.severity == SEVERITY_ERROR
+                    ],
+                )
+            )
 
         return (
             ValidationReport(

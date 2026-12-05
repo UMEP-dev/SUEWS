@@ -63,8 +63,10 @@ implicit none
 private
 
 integer(c_int), parameter :: SUEWS_CAPI_TIMER_LEN = 8_c_int
-! Must equal SUEWS_CAPI_SITE_SCALARS_LEN in src/sim.rs (not checked at run
-! time). The layout is encode_site_scalars (Rust) / unpack_site_scalars here.
+! Must equal SUEWS_CAPI_SITE_SCALARS_LEN in src/sim.rs. The layout is
+! encode_site_scalars (Rust) / unpack_site_scalars here; a buffer of any other
+! length is rejected with SUEWS_CAPI_BAD_BUFFER rather than read with shifted
+! slots (gh#2651 removed one slot).
 integer(c_int), parameter :: SUEWS_CAPI_SITE_SCALARS_LEN = 23_c_int
 integer(c_int), parameter :: SUEWS_CAPI_FORCING_COLS = 32_c_int
 
@@ -277,7 +279,7 @@ subroutine suews_cal_multitsteps_c( &
       return
    end if
 
-   if (site_scalars_len<SUEWS_CAPI_SITE_SCALARS_LEN) then
+   if (site_scalars_len/=SUEWS_CAPI_SITE_SCALARS_LEN) then
       err = SUEWS_CAPI_BAD_BUFFER
       return
    end if
@@ -1374,7 +1376,7 @@ subroutine unpack_site_scalars(flat, n_flat, site, err)
    type(SUEWS_SITE), intent(inout) :: site
    integer(c_int), intent(out) :: err
 
-   if (n_flat<SUEWS_CAPI_SITE_SCALARS_LEN) then
+   if (n_flat/=SUEWS_CAPI_SITE_SCALARS_LEN) then
       err = SUEWS_CAPI_BAD_BUFFER
       return
    end if

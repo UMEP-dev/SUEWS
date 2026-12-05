@@ -124,7 +124,8 @@ const STATE_MEMBER_STEBBS_STATE: usize = 11;
 const STATE_MEMBER_NHOOD_STATE: usize = 12;
 /// Length of the site-scalars buffer; must equal `SUEWS_CAPI_SITE_SCALARS_LEN`
 /// in `c_api/driver.f95`. This pair is separate from the per-type `*_LEN`
-/// constants and is not checked against Fortran at run time.
+/// constants; the Fortran side rejects a buffer of any other length with
+/// `SUEWS_CAPI_BAD_BUFFER`.
 pub const SUEWS_CAPI_SITE_SCALARS_LEN: usize = 23;
 
 /// Site-level scalars that the driver passes to Fortran as one fixed buffer

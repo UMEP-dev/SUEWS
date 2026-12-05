@@ -81,7 +81,7 @@ Data crosses four layers during a simulation:
   (parsed by the same YAML loader in `src/yaml_config.rs`).
 - **Rust parsing:** `src/yaml_config.rs` normalises field names using
   `src/field_renames.rs` and populates a `RunConfig` holding `SuewsConfig`,
-  `SuewsTimer`, `SiteScalars` (24 site-level scalars), `SuewsSite` (18 member
+  `SuewsTimer`, `SiteScalars` (23 site-level scalars), `SuewsSite` (18 member
   parameter structs) and cold-start `SuewsState` (13 member state structs).
 - **ABI packing:** `src/sim.rs` encodes each member through its `StateCodec`
   flat `[f64]` buffer (`src/codec.rs`), concatenates site and state members
@@ -201,7 +201,7 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 |---|---|
 | `src/lib.rs` | Crate root, module re-exports, justified crate-level clippy allowances, and the `#[cfg(feature = "python")]` PyO3 module (`suews_bridge`: `#[pyclass]` wrappers for the state types SuPy and its tests decode from checkpoints, `run_suews*` / `run_suews*_into` direct-output buffer lending, and output-layout helpers). |
 | `src/main.rs` | Standalone `suews-engine` CLI binary (`run` for resolved YAML batch simulation with Arrow output). |
-| `src/sim.rs` | Multi-timestep simulation orchestration (`physics`-gated): encodes `SiteScalars` (24), `SuewsSite` (18 members + TOC) and `SuewsState` (13 members + TOC), validates dimensions/overflow/timestep compatibility, invokes `ffi::suews_cal_multitsteps_c`, decodes post-run state/timer/warnings, and owns `OutputBuffers` / `OutputMatrix` and `OUTPUT_GROUP_LAYOUT`. |
+| `src/sim.rs` | Multi-timestep simulation orchestration (`physics`-gated): encodes `SiteScalars` (23), `SuewsSite` (18 members + TOC) and `SuewsState` (13 members + TOC), validates dimensions/overflow/timestep compatibility, invokes `ffi::suews_cal_multitsteps_c`, decodes post-run state/timer/warnings, and owns `OutputBuffers` / `OutputMatrix` and `OUTPUT_GROUP_LAYOUT`. |
 | `src/ffi.rs` | Raw `unsafe extern "C"` bindings to `libsuews_bridge.a` and `SUEWS_CAPI_*` status code constants. No safety invariants are enforced here; callers own pointer/layout checks. |
 | `src/error.rs` | `BridgeError` enum mapping C-API status codes (`from_code`), checkpoint envelope/value errors, and kernel `SimulationError` diagnostics. |
 

@@ -252,8 +252,9 @@ class TestDailyStateWaterUseTotal:
 
     N_DAYS = 5
 
-    @pytest.mark.core
-    def test_total_equals_automatic_plus_manual(self):
+    @pytest.fixture(scope="class")
+    def df_dailystate_raw(self) -> pd.DataFrame:
+        """DailyState of a short irrigated run, every timestep kept (shared)."""
         sim = SUEWSSimulation.from_sample_data()
         _enable_modelled_irrigation(sim)
         df_forcing = sim.forcing.df.copy().iloc[: TIMESTEPS_PER_DAY * self.N_DAYS]
@@ -261,11 +262,11 @@ class TestDailyStateWaterUseTotal:
 
         results = sim.run(end_date=df_forcing.index[-1])
 
-        df_daily = (
-            results.xs("DailyState", level="group", axis=1)
-            .xs(1, level="grid")
-            .dropna(how="all")
-        )
+        return results.xs("DailyState", level="group", axis=1).xs(1, level="grid")
+
+    @pytest.mark.core
+    def test_total_equals_automatic_plus_manual(self, df_dailystate_raw):
+        df_daily = df_dailystate_raw.copy().dropna(how="all")
         assert len(df_daily) >= self.N_DAYS - 1
         for veg in ("EveTr", "DecTr", "Grass"):
             ser_total = df_daily[f"WU_{veg}1"]
@@ -284,6 +285,27 @@ class TestDailyStateWaterUseTotal:
                     "(regression of gh#1864)"
                 ),
             )
+
+    @pytest.mark.core
+    def test_explicit_columns_carry_numbered_values(self, df_dailystate_raw):
+        """``WU_<veg>_total/_auto/_manual`` repeat ``WU_<veg>1..3`` exactly (gh#2626).
+
+        The automatic and manual parts differ on every surface in this run,
+        so a swapped kernel slot would show; comparing every timestep also
+        checks that the new columns are missing on the same non-closing steps.
+        """
+        df_raw = df_dailystate_raw.copy()
+        for veg in ("EveTr", "DecTr", "Grass"):
+            ser_auto = df_raw[f"WU_{veg}2"].dropna()
+            ser_manual = df_raw[f"WU_{veg}3"].dropna()
+            assert (ser_manual > 0).any(), f"WU_{veg}3 should be non-zero here"
+            assert not np.allclose(ser_auto.to_numpy(), ser_manual.to_numpy())
+            for digit, kind in (("1", "total"), ("2", "auto"), ("3", "manual")):
+                np.testing.assert_array_equal(
+                    df_raw[f"WU_{veg}_{kind}"].to_numpy(),
+                    df_raw[f"WU_{veg}{digit}"].to_numpy(),
+                    err_msg=f"WU_{veg}_{kind} differs from WU_{veg}{digit}",
+                )
 
 
 @pytest.mark.core

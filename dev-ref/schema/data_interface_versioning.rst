@@ -27,7 +27,7 @@ Current status
 The current versions are ``CURRENT_FORCING_VERSION`` in
 ``src/supy/data_model/forcing/version.py`` and ``CURRENT_OUTPUT_VERSION`` in
 ``src/supy/data_model/output/version.py``; ``suews contracts info`` prints both
-with their digests. At the time of writing forcing is ``2.1.0`` and output is ``3.0.0``. The paragraph
+with their digests. At the time of writing forcing is ``2.1.0`` and output is ``3.1.0``. The paragraph
 below summarises each release; the version histories themselves
 (``FORCING_VERSIONS`` and ``OUTPUT_VERSIONS`` in the same files) are the
 authoritative list. The output history has no ``1.1.4`` or ``1.1.5`` entry.
@@ -63,6 +63,7 @@ Per-step water fluxes are written as ``kg m-2 s-1`` rates.
 Output ``2.0.0`` is frozen like every earlier version: its digest is immutable, and any later correction needs a new version.
 Output ``2.1.0`` appends seven EHC diagnostics to the end of the EHC group (``dUdt_EHC``, ``QBot_EHC``, ``QIndoor_EHC``, ``QF_Bldg``, ``QF_Air``, ``T_Indoor_EHC``, ``T_Deep_EHC``), leaving every existing column, ordinal, unit and description unchanged.
 Output ``3.0.0`` marks ``Tsurf`` as deprecated and moves it from the default to the extended output level (so legacy ``output_level=2`` text files drop ``Tsurf``, making this a major release), and describes ``Ts`` as the aerodynamic surface temperature (with EHC, the area-weighted solved surface temperature); ``output_level=0`` and ``output_level=1`` text layouts, OOP DataFrame columns, values, names, units, groups and catalogue ordinals remain unchanged.
+Output ``3.1.0`` appends nine DailyState columns with explicit names for the modelled daily irrigation water use (``WU_EveTr_total``, ``WU_EveTr_auto``, ``WU_EveTr_manual`` and the same for ``DecTr`` and ``Grass``), carrying the same values, units and aggregation as ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3``, and marks those numbered columns as deprecated in their descriptions; every existing column, ordinal, unit, level and value is unchanged.
 Native in-memory amounts remain available, with their actual units exposed by the output accessor.
 :ref:`units_migration_guide` describes what these forcing and output versions change for users.
 Each forcing release is stored as an immutable canonical

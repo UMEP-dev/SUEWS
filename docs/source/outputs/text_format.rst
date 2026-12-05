@@ -138,7 +138,8 @@ lists, units, and descriptions.
    - Vegetation parameters
    - One file per grid and year, like the other groups
 
-   Water outputs ``P_day`` and ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` are daily totals in ``mm`` with ``time: sum``.
+   Water outputs ``P_day`` and the daily water use ``WU_<veg>_total``, ``WU_<veg>_auto`` and ``WU_<veg>_manual`` (``<veg>`` is ``EveTr``, ``DecTr`` or ``Grass``) are daily totals in ``mm`` with ``time: sum``.
+   The numbered ``WU_EveTr1-3``, ``WU_DecTr1-3`` and ``WU_Grass1-3`` columns (1 total, 2 automatic, 3 manual) carry the same values and are deprecated; they will be removed in a future release.
    The model sums are written unchanged, including a partial first day; a run that ends part-way through a day writes no row for that day.
    Coverage is recorded as information in ``daily_coverage_s`` in text sidecars and ``supy_output_daily_coverage_s`` in Parquet attrs; it never divides the totals.
    Requests for ``m`` or ``kg m-2`` convert the amounts; rate units are rejected.

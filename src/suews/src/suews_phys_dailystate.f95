@@ -1062,7 +1062,12 @@ CONTAINS
                                 a3, &
                                 a1_bldg, &
                                 a2_bldg, &
-                                a3_bldg]
+                                a3_bldg, &
+                                ! WU_<veg>_total/_auto/_manual: explicit names for the
+                                ! WU_<veg>1..3 columns above, same values (gh#2626)
+                                wu_day_total(ConifSurf), wu_day_auto(ConifSurf), wu_day_manual(ConifSurf), &
+                                wu_day_total(DecidSurf), wu_day_auto(DecidSurf), wu_day_manual(DecidSurf), &
+                                wu_day_total(GrassSurf), wu_day_auto(GrassSurf), wu_day_manual(GrassSurf)]
             END IF
 
          END ASSOCIATE

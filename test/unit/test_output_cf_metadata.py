@@ -40,11 +40,11 @@ def test_registry_cf_metadata(variable):
 
 
 def test_only_water_flux_fields_change_from_previous_contract():
-    """Keep stores, names and layouts unchanged across 1.1.9 -> 2.0.0, append only EHC diagnostics in 2.1.0, and change only the Tsurf/Ts description and Tsurf level in 3.0.0."""
+    """Keep stores, names and layouts unchanged across 1.1.9 -> 2.0.0, append only EHC diagnostics in 2.1.0, and change only the Tsurf/Ts description and Tsurf level in 3.0.0 (published bundles)."""
     artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
     v119 = json.loads(artefacts.joinpath("1.1.9/catalogue.json").read_text(encoding="utf-8"))
     v200 = json.loads(artefacts.joinpath("2.0.0/catalogue.json").read_text(encoding="utf-8"))
-    current = get_output_contract_catalogue().model_dump(mode="json")
+    v300 = json.loads(artefacts.joinpath("3.0.0/catalogue.json").read_text(encoding="utf-8"))
     for before, after in zip(v119["variables"], v200["variables"]):
         if before["unit"] == "mm" and before["group"] == "DailyState":
             assert after == dict(before, aggregation="S", interval_water_flux=False)
@@ -60,7 +60,7 @@ def test_only_water_flux_fields_change_from_previous_contract():
     assert len(v200["variables"]) == len(v119["variables"])
 
     v200_by_key = {(v["group"], v["name"]): v for v in v200["variables"]}
-    current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
+    current_by_key = {(v["group"], v["name"]): v for v in v300["variables"]}
     # 3.0.0 deprecates Tsurf (moved to OutputLevel.EXTENDED) and rewrites the
     # Ts description; nothing else about either column may change.
     dict_changed = {
@@ -85,6 +85,39 @@ def test_only_water_flux_fields_change_from_previous_contract():
         ("EHC", "T_Indoor_EHC"),
         ("EHC", "T_Deep_EHC"),
     }
+
+
+def test_only_explicit_water_use_columns_change_from_3_0_0():
+    """Append the explicitly named DailyState water use in 3.1.0 and deprecate the numbered columns, leaving everything else unchanged (gh#2626)."""
+    artefacts = importlib.resources.files("supy.data_model.output").joinpath("artefacts")
+    v300 = json.loads(artefacts.joinpath("3.0.0/catalogue.json").read_text(encoding="utf-8"))
+    current = get_output_contract_catalogue().model_dump(mode="json")
+    v300_by_key = {(v["group"], v["name"]): v for v in v300["variables"]}
+    current_by_key = {(v["group"], v["name"]): v for v in current["variables"]}
+    vegs = ("EveTr", "DecTr", "Grass")
+    kinds = (("1", "total"), ("2", "auto"), ("3", "manual"))
+    numbered = {("DailyState", f"WU_{veg}{digit}") for veg in vegs for digit, _ in kinds}
+
+    for key, before in v300_by_key.items():
+        after = current_by_key[key]
+        if key in numbered:
+            assert {k for k in before if before[k] != after[k]} == {"description"}
+            assert after["description"].startswith("Deprecated")
+        else:
+            assert after == before
+
+    added = set(current_by_key) - set(v300_by_key)
+    assert added == {("DailyState", f"WU_{veg}_{kind}") for veg in vegs for _, kind in kinds}
+    # The new columns follow every 3.0.0 column, so existing ordinals hold.
+    names = [v["name"] for v in current["variables"] if v["group"] == "DailyState"]
+    assert names[-9:] == [f"WU_{veg}_{kind}" for veg in vegs for _, kind in kinds]
+    for veg in vegs:
+        for digit, kind in kinds:
+            old = current_by_key["DailyState", f"WU_{veg}{digit}"]
+            new = current_by_key["DailyState", f"WU_{veg}_{kind}"]
+            assert f"use WU_{veg}_{kind}" in old["description"]
+            for field in ("unit", "aggregation", "cell_methods", "level", "units_metadata", "interval_water_flux"):
+                assert new[field] == old[field], field
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

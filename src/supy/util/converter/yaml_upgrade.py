@@ -3688,11 +3688,19 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
 
     The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
     so dropping it changes no output; the log line tells the user it went.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
     """
-    sites = cfg.get("sites")
-    if not isinstance(sites, list):
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list) or not any(
+        isinstance(site, dict)
+        and isinstance(site.get("properties"), dict)
+        and "narp_trans_site" in site["properties"]
+        for site in sites
+    ):
         return cfg
-    for site in sites:
+    cfg = deepcopy(cfg)
+    for site in cfg["sites"]:
         props = site.get("properties") if isinstance(site, dict) else None
         if isinstance(props, dict):
             _drop_obsolete_field(props, "narp_trans_site", _NARP_TRANS_SITE_DROP_REASON)

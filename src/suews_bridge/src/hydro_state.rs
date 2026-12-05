@@ -803,6 +803,20 @@ pub fn hydro_state_default_from_fortran() -> Result<HydroState, BridgeError> {
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, alloc_lens) = hydro_state_schema().expect("schema should be available");
+        let runtime = hydro_state_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, HYDRO_STATE_SCHEMA_VERSION);
+        assert_eq!(
+            flat_len,
+            hydro_state_field_names_with_lens(alloc_lens).len()
+        );
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let (flat_len, alloc_lens) = hydro_state_schema().expect("schema call should succeed");

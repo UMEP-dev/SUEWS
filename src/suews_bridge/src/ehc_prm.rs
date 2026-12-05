@@ -514,6 +514,20 @@ pub fn ehc_prm_default_from_fortran() -> Result<EhcPrm, BridgeError> {
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, nlayer, ndepth) = ehc_prm_schema().expect("schema should be available");
+        let runtime =
+            ehc_prm_schema_version_runtime().expect("runtime schema version should be available");
+        assert_eq!(runtime, EHC_PRM_SCHEMA_VERSION);
+        assert_eq!(
+            flat_len,
+            ehc_prm_field_names_with_dims(nlayer, ndepth).len()
+        );
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let (n_flat, nlayer, ndepth) = ehc_prm_schema().expect("schema call should succeed");

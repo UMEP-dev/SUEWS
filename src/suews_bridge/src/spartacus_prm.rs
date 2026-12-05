@@ -446,6 +446,22 @@ pub fn spartacus_prm_default_from_fortran() -> Result<SpartacusPrm, BridgeError>
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, height_len, nlayer) =
+            spartacus_prm_schema().expect("schema should be available");
+        let runtime = spartacus_prm_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, SPARTACUS_PRM_SCHEMA_VERSION);
+        assert_eq!(nlayer, spartacus_prm_nlayer_from_height_len(height_len));
+        assert_eq!(
+            flat_len,
+            spartacus_prm_field_names_with_height_len(height_len).len()
+        );
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let (n_flat, height_len, nlayer) =

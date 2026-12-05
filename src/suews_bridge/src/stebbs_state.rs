@@ -1951,6 +1951,17 @@ pub fn stebbs_state_default_from_fortran() -> Result<StebbsState, BridgeError> {
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let flat_len = stebbs_state_schema().expect("schema length should be available");
+        let runtime = stebbs_state_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, STEBBS_STATE_SCHEMA_VERSION);
+        assert_eq!(flat_len, stebbs_state_field_names().len());
+    }
+
     fn sample_building(seed: f64, nlayer: usize) -> StebbsBldg {
         let mut flowrate_water_supply_profile = [[0.0; STEBBS_BLDG_PROFILE_STEPS]; STEBBS_BLDG_PROFILE_GROUPS];
         flowrate_water_supply_profile[0][0] = 0.0011 + seed * 1.0e-4;

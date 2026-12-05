@@ -916,6 +916,24 @@ pub fn heat_state_default_from_fortran() -> Result<HeatState, BridgeError> {
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, nlayer, ndepth) = heat_state_schema().expect("schema should be available");
+        let runtime = heat_state_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, HEAT_STATE_SCHEMA_VERSION);
+        assert_eq!(
+            flat_len,
+            heat_state_expected_flat_len(nlayer, ndepth).expect("expected length should be valid")
+        );
+        assert_eq!(
+            flat_len,
+            heat_state_field_names_with_dims(nlayer, ndepth).len()
+        );
+    }
+
     fn build_allocated_state(nlayer: usize, ndepth: usize) -> HeatState {
         let mut state = HeatState {
             nlayer,

@@ -659,6 +659,17 @@ pub fn building_archetype_prm_default_from_fortran() -> Result<BuildingArchetype
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let flat_len = building_archetype_prm_schema().expect("schema length should be available");
+        let runtime = building_archetype_prm_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION);
+        assert_eq!(flat_len, building_archetype_prm_field_names().len());
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let n_flat = building_archetype_prm_schema().expect("schema call should succeed");

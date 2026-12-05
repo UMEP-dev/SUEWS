@@ -370,6 +370,17 @@ macro_rules! impl_state_module_fns {
 
                 <$StateType>::from_flat(&flat)
             }
+
+            // Every module built by this macro gets a check that the Fortran
+            // facade and the Rust constants agree on schema version and length.
+            #[cfg(test)]
+            mod [<$prefix _schema_parity_tests>] {
+                #[test]
+                fn fortran_schema_matches_rust_schema() {
+                    super::[<$prefix _schema_info>]()
+                        .expect("Fortran schema version and length should match the Rust schema");
+                }
+            }
         }
     };
 }

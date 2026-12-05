@@ -584,9 +584,19 @@ def daywat_flag_error(daywat: Any) -> str | None:
     """
     if daywat is None:
         return None
+    # A whole-profile replacement after loading can leave a plain mapping here.
+    if isinstance(daywat, Mapping):
+        daywat_get = daywat.get
+    else:
+
+        def daywat_get(day: str) -> Any:
+            return getattr(daywat, day, None)
+
     bad = []
     for day in _WEEKDAYS:
-        value = getattr(daywat, day, None)
+        value = daywat_get(day)
+        if isinstance(value, RefValue):
+            value = value.value
         if value is None:
             continue
         # numbers.Real also covers NumPy scalars (np.int64, np.float32), which
@@ -1024,6 +1034,12 @@ class IrrigationParams(
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
         daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
+        # In df_state an unset weekday flag is NaN (a multi-grid frame turns a
+        # None into NaN), so read it back as unset rather than as a bad flag.
+        for day in _WEEKDAYS:
+            flag = getattr(daywat, day, None)
+            if isinstance(flag, (float, np.floating)) and math.isnan(flag):
+                setattr(daywat, day, None)
 
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active

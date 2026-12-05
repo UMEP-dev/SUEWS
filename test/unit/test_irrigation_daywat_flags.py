@@ -154,4 +154,45 @@ def test_post_load_valid_flag_still_exports(
     cfg = SUEWSConfig(**copy.deepcopy(_sample_config_template))
     cfg.sites[0].properties.irrigation.daywat.monday = value
     df_state = cfg.to_df_state()
-    assert float(df_state.iloc[0][("daywat", "(1,)")]) == float(value)
+    assert float(df_state.iloc[0]["daywat", "(1,)"]) == float(value)
+
+
+@pytest.mark.cfg
+def test_multi_grid_df_state_round_trip_keeps_unset_flag(
+    _sample_config_template: dict,
+) -> None:
+    """An unset flag becomes NaN in a multi-grid ``df_state`` and must reload.
+
+    Under observed water use ``daywat`` is not read, so ``None`` is accepted;
+    combining it with a second grid's ``0.0`` gives a float column holding NaN.
+    """
+    cfg_dict = copy.deepcopy(_sample_config_template)
+    cfg_dict["model"]["physics"]["water_use"] = {"value": 1}
+    site_two = copy.deepcopy(cfg_dict["sites"][0])
+    site_two["name"] = "site_two"
+    site_two["gridiv"] = 2
+    site_two["properties"]["irrigation"]["daywat"]["monday"] = None
+    cfg_dict["sites"].append(site_two)
+
+    df_state = SUEWSConfig(**cfg_dict).to_df_state()
+    reloaded = SUEWSConfig.from_df_state(df_state)
+    assert reloaded.sites[1].properties.irrigation.daywat.monday is None
+    assert reloaded.sites[0].properties.irrigation.daywat.monday == 0.0
+
+
+@pytest.mark.cfg
+def test_whole_profile_replacement_rejected_at_boundary(
+    _sample_config_template: dict, tmp_path: Path
+) -> None:
+    """Replacing ``daywat`` with a plain mapping after loading is still checked.
+
+    Observed water use does not read the flags, so only this check can catch
+    the bad value before it is exported.
+    """
+    cfg = SUEWSConfig(**_with_daywat(_sample_config_template, 0.0, 1))
+    cfg.sites[0].properties.irrigation.daywat = {"monday": 0.5}
+
+    with pytest.raises(ValueError, match=r"got monday=0\.5"):
+        cfg.validate_for_engine()
+    with pytest.raises(ValueError, match=r"got monday=0\.5"):
+        cfg.to_yaml(str(tmp_path / "replaced.yml"))

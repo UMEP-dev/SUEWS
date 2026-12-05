@@ -1346,8 +1346,9 @@ def cli(
         abc_warnings: List = []
         apply_transformed_abc = target_is_current and science_fixes == "apply"
         # With --stop-on-error the model check waits for the structural and
-        # scientific checks; collecting every issue runs it up front.
-        defer_model_check = not continue_on_error and not apply_transformed_abc
+        # scientific checks (with or without --science-fixes apply);
+        # collecting every issue runs it up front.
+        defer_model_check = not continue_on_error
         with (
             silent_supy_logger() if out_format == "json" else _nullcontext(),
             redirect_stdout(io.StringIO()) if out_format == "json" else _nullcontext(),
@@ -1370,7 +1371,7 @@ def cli(
                     show_details=True,
                     schema_version=target_version,
                     run_schema=False,
-                    run_pydantic=True,
+                    run_pydantic=not apply_transformed_abc,
                     warnings=abc_warnings,
                 )[1]
 
@@ -1388,7 +1389,12 @@ def cli(
                     _deferred_model_check if defer_model_check else None
                 ),
             )
-            if errors and continue_on_error and not apply_transformed_abc:
+            if (
+                errors
+                and continue_on_error
+                and target_is_current
+                and not apply_transformed_abc
+            ):
                 _append_engine_contract_errors(path, errors)
             is_valid = len(errors) == 0
 

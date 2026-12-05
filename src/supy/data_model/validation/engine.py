@@ -2018,10 +2018,11 @@ class ValidationEngine:
             )
         _prepend_rule_evaluations(phases, [policy_record.to_dict()])
 
+        checks_failed = any(p.has_errors for p in phases)
         if (
             pipeline_norm == "ABC"
             and phases
-            and (not any(p.has_errors for p in phases) or checkpoint is not None)
+            and (not checks_failed or checkpoint is not None)
         ):
             rt_issues, rt_records = evaluate_runtime_readiness_for_config(
                 working_data,
@@ -2038,9 +2039,12 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
-        elif pipeline_norm == "ABC" and phases and continue_on_error:
+        if pipeline_norm == "ABC" and phases and checks_failed and continue_on_error:
             # Collecting every issue: an error elsewhere must not hide an
             # independent engine-contract error in the configuration itself.
+            # Runtime readiness checks the contract only on a clean
+            # configuration, so this never repeats its check, with or
+            # without a checkpoint.
             phases[-1].issues.extend(
                 engine_contract_issues_alongside_errors(
                     working_data,

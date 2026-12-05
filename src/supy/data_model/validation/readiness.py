@@ -16,6 +16,7 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -752,20 +753,41 @@ def engine_contract_issues_alongside_errors(
     backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    ``validate_for_engine()`` stops at its first failure, which is often one
-    the other checks have already reported; an issue whose message contains
-    one of ``reported_messages`` is dropped rather than reported twice.
+    ``validate_for_engine()`` stops at its first failing check, which is
+    often one the other checks have already reported, and that check may list
+    several findings, one per line. A finding line that contains one of
+    ``reported_messages`` is dropped; the issue is kept with the findings that
+    remain, and dropped only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
     config_obj, _ = _resolve_config_model_with_error(cfg_data)
     if config_obj is None:
         return []
     known = [msg for msg in reported_messages if msg]
-    return [
-        issue
-        for issue in _check_config_engine_contract(config_obj, None)
-        if not any(msg in issue.message for msg in known)
-    ]
+    kept: list[Issue] = []
+    for issue in _check_config_engine_contract(config_obj, None):
+        message = _drop_reported_findings(issue.message, known)
+        if message is not None:
+            kept.append(dataclasses.replace(issue, message=message))
+    return kept
+
+
+def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
+    """Remove finding lines already reported; ``None`` when nothing new is left.
+
+    A first line ending in ``:`` followed by further lines is a heading
+    (``Critical validation failed:``) and is kept above the remaining findings.
+    """
+    lines = [line for line in message.splitlines() if line.strip()]
+    heading: list[str] = []
+    if len(lines) > 1 and lines[0].rstrip().endswith(":"):
+        heading, lines = lines[:1], lines[1:]
+    remaining = [line for line in lines if not any(msg in line for msg in known)]
+    if not remaining:
+        return None
+    if len(remaining) == len(lines):
+        return message
+    return "\n".join([*heading, *remaining])
 
 
 def evaluate_runtime_readiness_for_config(

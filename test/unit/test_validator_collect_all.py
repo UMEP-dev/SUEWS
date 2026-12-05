@@ -24,6 +24,7 @@ from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
     RuleEvaluationRecord,
     _has_full_config_completion_evidence,
 )
+from supy.data_model.validation.readiness import _drop_reported_findings
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -156,7 +157,7 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
         for record in _records(report)
         for path in record.get("blocked_by") or ()
     }
-    assert blocked <= {"model.physics.stebbs.capacitance"}
+    assert blocked == {"model.physics.stebbs.capacitance"}
 
 
 def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
@@ -198,6 +199,46 @@ def test_an_unrelated_error_does_not_hide_the_engine_contract(tmp_path) -> None:
 
     stopped = validate_config(path, forcing="on", continue_on_error=False)
     assert [i.code for i in stopped.errors] == ["A.FORCING"]
+
+
+def test_a_checkpoint_does_not_hide_the_engine_contract(tmp_path) -> None:
+    """Validating a restart reports the missing drainage block too."""
+    import json
+
+    from supy.suews_checkpoint import SUEWSCheckpoint
+
+    path = tmp_path / "config.yml"
+    path.write_text(
+        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        encoding="utf-8",
+    )
+    checkpoint = SUEWSCheckpoint(
+        checkpoint_schema_version=3,
+        last_timestamp="2012-01-01T00:30:00",
+        grid_states={1: json.dumps({"state": {"members": {}}})},
+    )
+
+    report = validate_config(path, forcing="on", checkpoint=checkpoint)
+
+    codes = [issue.code for issue in report.errors]
+    assert "A.FORCING" in codes
+    assert "C.RUNTIME.RESTART_INVALID" in codes
+    contract = [i for i in report.errors if i.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"]
+    assert len(contract) == 1
+    assert "storage_drain_params" in contract[0].message
+
+
+def test_reported_findings_are_dropped_line_by_line() -> None:
+    """Only the findings already reported leave an aggregated contract error."""
+    message = "Critical validation failed:\nfirst finding\nsecond finding"
+
+    assert (
+        _drop_reported_findings(message, ["first finding"])
+        == "Critical validation failed:\nsecond finding"
+    )
+    assert _drop_reported_findings(message, ["first finding", "second finding"]) is None
+    assert _drop_reported_findings(message, ["unrelated"]) == message
+    assert _drop_reported_findings("sites[0]: sum is off", ["sum is off"]) is None
 
 
 def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
@@ -360,5 +401,52 @@ def test_command_reports_the_engine_contract_beside_a_missing_forcing_file(
 
     assert collect.exit_code == 1, collect.output
     assert stop.exit_code == 1, stop.output
+
+    def _issue_codes(result) -> set[str]:
+        # The dry run carries the validator's code as ``issue_code``.
+        return {
+            err.get("issue_code") if dry_run else err.get("code")
+            for err in json.loads(result.stdout)["errors"]
+        }
+
+    assert {"A.FORCING", "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"} <= _issue_codes(collect)
     assert "storage_drain_params" in json.dumps(json.loads(collect.stdout)["errors"])
-    assert "storage_drain_params" not in json.dumps(json.loads(stop.stdout)["errors"])
+    assert _issue_codes(stop) == {"A.FORCING"}
+
+
+def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) -> None:
+    """With ``--science-fixes apply`` too, the model check waits for the structural stage.
+
+    The structural stage reports the omitted switch itself
+    (``A.MISSING_PARAM.CRITICAL``); the model check's own missing-field error
+    must not appear before it has passed.
+    """
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli
+
+    cfg = _config()
+    del cfg["model"]["physics"]["net_radiation"]
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    args = [
+        "validate", str(path), "--forcing", "on", "--format", "json",
+        "--dry-run", "--science-fixes", "apply",
+    ]
+
+    stop = CliRunner().invoke(cli, [*args, "--stop-on-error"])
+    collect = CliRunner().invoke(cli, args)
+
+    stop_errors = json.loads(stop.stdout)["errors"]
+    assert stop.exit_code == 1, stop.output
+    assert {err.get("phase") for err in stop_errors} == {"A"}, stop_errors
+    assert {err.get("issue_code") for err in stop_errors} == {
+        "A.MISSING_PARAM.CRITICAL",
+        "A.FORCING",
+    }
+    # Collecting every issue still runs the model check alongside.
+    assert any(
+        err.get("phase") is None for err in json.loads(collect.stdout)["errors"]
+    )

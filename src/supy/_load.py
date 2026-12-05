@@ -26,21 +26,7 @@ str_second = "S" if version.parse(pd.__version__) < version.parse("1.5.0") else 
 
 
 # Variable lists from static metadata (previously extracted from f90wrap docstrings)
-from ._var_metadata import (
-    list_var_input,
-    list_var_inout,
-    list_var_output,
-    set_var_input,
-    set_var_inout,
-    set_var_ouput,
-    list_var_input_multitsteps,
-    list_var_inout_multitsteps,
-    list_var_output_multitsteps,
-    set_var_input_multitsteps,
-    set_var_inout_multitsteps,
-    set_var_ouput_multitsteps,
-    set_var_use,
-)
+from ._var_metadata import set_var_use
 
 ##############################################################################
 # input processor
@@ -189,13 +175,6 @@ def _coalesce_case_variant_columns(
             other = other.bfill(axis=1).iloc[:, 0]
         result = result.combine_first(other)
     return result
-
-
-######################################################################
-# Variable type information from static metadata
-from ._var_metadata import get_df_var_info
-
-df_var_info = get_df_var_info()
 
 
 # load model settings
@@ -349,106 +328,6 @@ def lookup_KeySeq_lib(indexKey, subKey, indexCode, path_input):
         res = res[0] if len(res) == 1 else res
     # final result
     return res
-
-
-# load surface characteristics
-def load_SUEWS_SurfaceChar(path_input):
-    # load all libraries
-    dict_libs = load_SUEWS_Libs(path_input)
-    list_grid = dict_libs["lib_SiteSelect"].index
-    # construct a dictionary in the form: {grid:{var:value,...}}
-    dict_gridSurfaceChar = {
-        grid: {
-            k: lookup_KeySeq_lib(k, v, grid, path_input)
-            for k, v in dict_var2SiteSelect.items()
-        }
-        for grid in list_grid
-    }
-    # convert the above dict to DataFrame
-    df_gridSurfaceChar = pd.DataFrame.from_dict(dict_gridSurfaceChar).T
-    # empty dict to hold updated values
-    # dict_x_grid = {}
-    # modify some variables to be compliant with SUEWS requirement
-    for xgrid in df_gridSurfaceChar.index:
-        # transpose snowprof (use .copy(order='F') for Pandas 3.0+ CoW compatibility
-        # while preserving Fortran memory layout):
-        df_gridSurfaceChar.at[xgrid, "snowprof_24hr"] = np.asfortranarray(
-            np.array(df_gridSurfaceChar.at[xgrid, "snowprof_24hr"], order="F").T
-        )
-
-        # transpose laipower (use asfortranarray for Pandas 3.0+ CoW compatibility
-        # while preserving Fortran memory layout):
-        df_gridSurfaceChar.at[xgrid, "laipower"] = np.asfortranarray(
-            np.array(df_gridSurfaceChar.at[xgrid, "laipower"], order="F").T
-        )
-
-        # select non-zero values for waterdist of water surface:
-        # Copy only the container (shallow copy) to avoid modifying read-only view,
-        # then copy+modify only the last element (Pandas 3.0+ CoW compatibility)
-        waterdist = list(df_gridSurfaceChar.at[xgrid, "waterdist"])
-        x = np.array(waterdist[-1], copy=True)
-        waterdist[-1] = x[np.nonzero(x)]
-        df_gridSurfaceChar.at[xgrid, "waterdist"] = waterdist
-
-        # surf order as F (use asfortranarray for Pandas 3.0+ CoW compatibility
-        # while preserving Fortran memory layout):
-        df_gridSurfaceChar.at[xgrid, "storedrainprm"] = np.asfortranarray(
-            df_gridSurfaceChar.at[xgrid, "storedrainprm"]
-        )
-
-        # convert to np.array (use .copy() for Pandas 3.0+ CoW compatibility):
-        df_gridSurfaceChar.at[xgrid, "alb"] = np.array(
-            df_gridSurfaceChar.at[xgrid, "alb"]
-        ).copy()
-
-        # convert unit of `surfacearea` from ha to m^2 for table-based inputs
-        df_gridSurfaceChar.at[xgrid, "surfacearea"] = np.array(
-            df_gridSurfaceChar.at[xgrid, "surfacearea"] * 10000.0
-        ).copy()
-
-        # print type(df_gridSurfaceChar.loc[xgrid, 'alb'])
-
-        # dict holding updated values that can be converted to DataFrame later
-        # dict_x = df_gridSurfaceChar.loc[xgrid, :].to_dict()
-        # print 'len(dict_x)',len(dict_x['laipower'])
-
-        # profiles (use asfortranarray for Pandas 3.0+ CoW compatibility
-        # while preserving Fortran memory layout):
-        list_varTstep = [
-            "ahprof_24hr",
-            "popprof_24hr",
-            "traffprof_24hr",
-            "humactivity_24hr",
-            "wuprofm_24hr",
-            "wuprofa_24hr",
-            "metabolismprofile_24hr",
-            "applianceprofile_24hr",
-        ]
-        df_gridSurfaceChar.loc[xgrid, list_varTstep] = df_gridSurfaceChar.loc[
-            xgrid, list_varTstep
-        ].map(lambda x: np.asfortranarray(np.transpose(x)))
-
-    # convert to DataFrame
-    # df_x_grid = pd.DataFrame.from_dict(dict_x_grid).T
-    df_x_grid = df_gridSurfaceChar
-    return df_x_grid
-
-
-def func_parse_date(year, doy, hour, minute):
-    dt = pd.to_datetime(
-        " ".join([str(k) for k in [year, doy, hour, minute]]), format="%Y %j %H %M"
-    )
-    return dt
-
-
-def func_parse_date_row(row):
-    [year, doy, hour, tmin] = row.loc[["iy", "id", "it", "imin"]]
-    # dt = datetime.datetime.strptime(
-    #     ' '.join([year, doy, hour, min]), '%Y %j %H %M')
-    dt = pd.to_datetime(
-        " ".join([str(k) for k in [year, doy, hour, tmin]]), format="%Y %j %H %M"
-    )
-    return dt
 
 
 # calculate decimal time
@@ -2289,16 +2168,6 @@ def add_file_init_df(df_init):
     return df_init
 
 
-# load nml with multi-dimensional data
-def load_nml_multi(fn_nml):
-    df_nml = load_SUEWS_nml_simple(fn_nml)
-    dict_grid_layout = {
-        (name, "0"): r.dropna().values.tolist() for name, r in df_nml.iterrows()
-    }
-    df_grid_layout = pd.DataFrame(dict_grid_layout)
-    return df_grid_layout
-
-
 # load grid layout from namelist file
 def add_file_gridlayout_df(df_init):
     # load all nml info from file names:('file_init', '0')
@@ -2715,28 +2584,3 @@ def load_InitialCond_grid_df(path_runcontrol, force_reload=True):
 
 
     return df_init
-
-
-# load df_state from csv
-def load_df_state(path_csv: Path) -> pd.DataFrame:
-    """load `df_state` from `path_csv`
-
-    Parameters
-    ----------
-    path_csv : pathlib.Path
-        path to the csv file that stores `df_state` produced by a supy run
-
-    Returns
-    -------
-    pandas.DataFrame
-        `df_state` produced by a supy run
-    """
-
-    df_state = pd.read_csv(
-        path_csv,
-        header=[0, 1],
-        index_col=[0, 1],
-        parse_dates=True,
-        infer_datetime_format=True,
-    )
-    return df_state

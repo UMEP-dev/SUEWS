@@ -125,7 +125,7 @@ const STATE_MEMBER_NHOOD_STATE: usize = 12;
 /// Length of the site-scalars buffer; must equal `SUEWS_CAPI_SITE_SCALARS_LEN`
 /// in `c_api/driver.f95`. This pair is separate from the per-type `*_LEN`
 /// constants and is not checked against Fortran at run time.
-pub const SUEWS_CAPI_SITE_SCALARS_LEN: usize = 24;
+pub const SUEWS_CAPI_SITE_SCALARS_LEN: usize = 23;
 
 /// Site-level scalars that the driver passes to Fortran as one fixed buffer
 /// (`encode_site_scalars` here, `unpack_site_scalars` in `c_api/driver.f95`),
@@ -156,7 +156,6 @@ pub struct SiteScalars {
     pub zdm_in: f64,
     pub pipecapacity: f64,
     pub runofftowater: f64,
-    pub narp_trans_site: f64,
     pub co2_point_source: f64,
     pub flowchange: f64,
     pub n_buildings: f64,
@@ -179,7 +178,6 @@ impl Default for SiteScalars {
             zdm_in: 0.0,
             pipecapacity: 0.0,
             runofftowater: 0.0,
-            narp_trans_site: 0.0,
             co2_point_source: 0.0,
             flowchange: 0.0,
             n_buildings: 0.0,
@@ -512,14 +510,13 @@ fn encode_site_scalars(site_scalars: &SiteScalars) -> [f64; SUEWS_CAPI_SITE_SCAL
     out[7] = site_scalars.zdm_in;
     out[8] = site_scalars.pipecapacity;
     out[9] = site_scalars.runofftowater;
-    out[10] = site_scalars.narp_trans_site;
-    out[11] = site_scalars.co2_point_source;
-    out[12] = site_scalars.flowchange;
-    out[13] = site_scalars.n_buildings;
-    out[14] = site_scalars.h_std;
-    out[15] = site_scalars.lambda_c;
-    out[16..23].copy_from_slice(&site_scalars.sfr_surf);
-    out[23] = f64::from(site_scalars.gridiv);
+    out[10] = site_scalars.co2_point_source;
+    out[11] = site_scalars.flowchange;
+    out[12] = site_scalars.n_buildings;
+    out[13] = site_scalars.h_std;
+    out[14] = site_scalars.lambda_c;
+    out[15..22].copy_from_slice(&site_scalars.sfr_surf);
+    out[22] = f64::from(site_scalars.gridiv);
     out
 }
 

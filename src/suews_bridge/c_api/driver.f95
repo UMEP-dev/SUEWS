@@ -65,7 +65,7 @@ private
 integer(c_int), parameter :: SUEWS_CAPI_TIMER_LEN = 8_c_int
 ! Must equal SUEWS_CAPI_SITE_SCALARS_LEN in src/sim.rs (not checked at run
 ! time). The layout is encode_site_scalars (Rust) / unpack_site_scalars here.
-integer(c_int), parameter :: SUEWS_CAPI_SITE_SCALARS_LEN = 24_c_int
+integer(c_int), parameter :: SUEWS_CAPI_SITE_SCALARS_LEN = 23_c_int
 integer(c_int), parameter :: SUEWS_CAPI_FORCING_COLS = 32_c_int
 
 ! Site members travel as one flat buffer plus a table of contents (TOC) of
@@ -1389,14 +1389,13 @@ subroutine unpack_site_scalars(flat, n_flat, site, err)
    site%zdm_in = flat(8)
    site%pipecapacity = flat(9)
    site%runofftowater = flat(10)
-   site%narp_trans_site = flat(11)
-   site%co2pointsource = flat(12)
-   site%flow_change = flat(13)
-   site%n_buildings = flat(14)
-   site%h_std = flat(15)
-   site%lambda_c = flat(16)
-   site%sfr_surf(1:7) = flat(17:23)
-   site%gridiv = int(nint(flat(24)))
+   site%co2pointsource = flat(11)
+   site%flow_change = flat(12)
+   site%n_buildings = flat(13)
+   site%h_std = flat(14)
+   site%lambda_c = flat(15)
+   site%sfr_surf(1:7) = flat(16:22)
+   site%gridiv = int(nint(flat(23)))
 
    err = SUEWS_CAPI_OK
 

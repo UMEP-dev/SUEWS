@@ -5332,16 +5332,6 @@ fn apply_site_scalar_overrides(
         site_scalars.runofftowater = v;
     }
 
-    // `narp_trans_site` is only read in `suews_phys_narp.f95` under
-    // `ldown_option == 4 || 5`, which `RadMethod` does not currently emit.
-    // Permit omission/null while preserving the BR-02 malformed-input witness
-    // (`test_engine_landcover_sitescalars_guards.py`, `br02_guard_matrix.rs`).
-    if let Some(v) =
-        parse_optional_numeric(site_root, &["properties", "narp_trans_site"], &at)?
-    {
-        site_scalars.narp_trans_site = v;
-    }
-
     // supy writes the point source inside the co2 block as
     // `emission_co2_point_source`, which `normalize_field_names` folds to
     // `co2pointsource`. No schema has written a flat
@@ -10163,7 +10153,6 @@ mod tests {
             .unwrap();
         props.remove(Value::String("pipecapacity".to_string()));
         props.remove(Value::String("runofftowater".to_string()));
-        props.remove(Value::String("narp_trans_site".to_string()));
         props.remove(Value::String("lambda_c".to_string()));
         props.remove(Value::String("n_buildings".to_string()));
         props.remove(Value::String("h_std".to_string()));

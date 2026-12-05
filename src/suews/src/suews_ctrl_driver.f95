@@ -2160,7 +2160,6 @@ CONTAINS
             rsl_t_C => stebbsState%dataout_line_t_rsl, &
             spartacusPrm => siteInfo%spartacus, &
             spartacusLayerPrm => siteInfo%spartacus_layer, &
-            NARP_TRANS_SITE => siteInfo%NARP_TRANS_SITE, &
             nlayer => siteInfo%nlayer, &
             sfr_roof => siteInfo%sfr_roof, &
             sfr_wall => siteInfo%sfr_wall, &
@@ -2261,8 +2260,8 @@ CONTAINS
 
                   CALL NARP( &
                      nsurf, sfr_surf, tsfc_surf, SnowFrac, alb, emis, IceFrac, & !
-                     NARP_TRANS_SITE, NARP_EMIS_SNOW, &
-                     dectime, ZENITH_deg, kdown, Tair_C, avRH, ea_hPa, qn1_obs, ldown_obs, fcld_obs, &
+                     NARP_EMIS_SNOW, &
+                     ZENITH_deg, kdown, Tair_C, avRH, ea_hPa, qn1_obs, ldown_obs, fcld_obs, &
                      SnowAlb, &
                      AlbedoChoice, ldown_option, NetRadiationMethod_use, DiagQN, &
                      qn_surf, & ! output:

@@ -141,10 +141,6 @@ sites:
       value: 0.0
       ref:
         desc: 'Unreferenced: sample fraction of runoff routed to open water (0.0)'
-    narp_trans_site:
-      value: 1.0
-      ref:
-        desc: 'Unreferenced: sample NARP atmospheric transmissivity default (1.0)'
     lumps:
       raincover:
         value: 1.0
@@ -6086,10 +6082,6 @@ _yaml_raw:
         value: 0.0
         ref:
           desc: 'Unreferenced: sample fraction of runoff routed to open water (0.0)'
-      narp_trans_site:
-        value: 1.0
-        ref:
-          desc: 'Unreferenced: sample NARP atmospheric transmissivity default (1.0)'
       ref:
         desc: Ward et al. (2016) KCL site properties used by the sample configuration
         ID: W16

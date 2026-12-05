@@ -199,8 +199,8 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 
 | File | Role |
 |---|---|
-| `src/lib.rs` | Crate root, module re-exports, justified crate-level clippy allowances, and the `#[cfg(feature = "python")]` PyO3 module (`suews_bridge`: 40+ `#[pyclass]` wrappers, `run_suews*` / `run_suews*_into` direct-output buffer lending, and schema introspection functions). |
-| `src/main.rs` | Standalone `suews-engine` CLI binary (`run` for resolved YAML batch simulation with Arrow output; `schema` subcommands for JSON schema/sample inspection). |
+| `src/lib.rs` | Crate root, module re-exports, justified crate-level clippy allowances, and the `#[cfg(feature = "python")]` PyO3 module (`suews_bridge`: `#[pyclass]` wrappers for the state types SuPy and its tests decode from checkpoints, `run_suews*` / `run_suews*_into` direct-output buffer lending, and output-layout helpers). |
+| `src/main.rs` | Standalone `suews-engine` CLI binary (`run` for resolved YAML batch simulation with Arrow output). |
 | `src/sim.rs` | Multi-timestep simulation orchestration (`physics`-gated): encodes `SiteScalars` (24), `SuewsSite` (18 members + TOC) and `SuewsState` (13 members + TOC), validates dimensions/overflow/timestep compatibility, invokes `ffi::suews_cal_multitsteps_c`, decodes post-run state/timer/warnings, and owns `OutputBuffers` / `OutputMatrix` and `OUTPUT_GROUP_LAYOUT`. |
 | `src/ffi.rs` | Raw `unsafe extern "C"` bindings to `libsuews_bridge.a` and `SUEWS_CAPI_*` status code constants. No safety invariants are enforced here; callers own pointer/layout checks. |
 | `src/error.rs` | `BridgeError` enum mapping C-API status codes (`from_code`), checkpoint envelope/value errors, and kernel `SimulationError` diagnostics. |
@@ -246,7 +246,7 @@ field order with the module's own Fortran pack and unpack routines.
 
 | File(s) | Role |
 |---|---|
-| `c_api/common.f95` | Shared `SUEWS_CAPI_*` error codes, error text lookup and null-terminated Fortran-to-C string copy (`copy_to_c_buffer`). |
+| `c_api/common.f95` | Shared `SUEWS_CAPI_*` error codes and the null-terminated Fortran-to-C string copy (`copy_to_c_buffer`). |
 | `c_api/driver.f95` | Batch simulation C entry point `suews_cal_multitsteps_c` (`physics`-gated): validates lengths/TOCs, copies `intent(in)` `forcing_flat` into a local `metforcing_block`, unpacks timer/config/site scalars/18 site members/13 state members, calls `SUEWS_cal_multitsteps`, writes outputs/warnings and packs post-run state/timer. |
 | `c_api/sunposition.f95` | Thin `bind(c)` wrapper around `module_phys_narp::NARP_cal_SunPosition` (`physics`-gated). |
 | 44 per-type `c_api/<type>.f95` | Per-type Fortran C-API facades (`3` non-per-type files above + `44` per-type = `47` total): `30` provide direct `*_unpack` routines (including `c_api/stebbs_prm.f95` as the annotated reference facade and `c_api/ohm.f95`), and `14` provide schema/default routines only (`8` nested parameter types unpacked inline by parent facades, `config.f95` and `timer.f95` unpacked inside `driver.f95`, plus `forcing.f95`, `output_line.f95`, `error_entry.f95` and `error_state.f95`). |
@@ -356,13 +356,13 @@ python scripts/suews/gen_capi_field_observer.py --check
 # Full SuPy development install via root meson-python (`build_rust_bridge.py` -> cargo)
 # Installs the extension as `supy.suews_bridge` (and CLI at `supy/bin/suews-engine`)
 make dev
-python -c "import supy.suews_bridge as sb; print(sb.output_buffer_ncolumns())"
+python -c "import supy.suews_bridge as sb; print(sb.output_group_ncolumns())"
 make test-smoke
 
 # Or separate standalone crate-only Python extension via maturin (`src/suews_bridge/pyproject.toml`)
 # Installs the extension as top-level `suews_bridge` (`supy._run_rust` tries `supy.suews_bridge` first, then `suews_bridge`)
 maturin develop --manifest-path src/suews_bridge/Cargo.toml --features python-extension,physics
-python -c "import suews_bridge as sb; print(sb.output_buffer_ncolumns())"
+python -c "import suews_bridge as sb; print(sb.output_group_ncolumns())"
 ```
 
 For CLI arguments, run `src/suews_bridge/target/release/suews-engine --help`.

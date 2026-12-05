@@ -1500,25 +1500,6 @@ pub fn stebbs_state_schema() -> Result<usize, BridgeError> {
     Ok(n_flat as usize)
 }
 
-pub fn stebbs_state_schema_info() -> Result<StebbsStateSchema, BridgeError> {
-    let flat_len = stebbs_state_schema()?;
-    let schema_version_runtime = stebbs_state_schema_version_runtime()?;
-    let field_names = stebbs_state_field_names();
-
-    if schema_version_runtime != STEBBS_STATE_SCHEMA_VERSION || flat_len != field_names.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(StebbsStateSchema {
-        schema_version: STEBBS_STATE_SCHEMA_VERSION,
-        flat_len,
-        base_flat_len: STEBBS_STATE_BASE_FLAT_LEN,
-        bldg_base_flat_len: STEBBS_BLDG_BASE_FLAT_LEN,
-        field_names,
-        allocatable_dims: stebbs_state_dims_map(0, 0),
-    })
-}
-
 fn append_indexed_names(names: &mut Vec<String>, prefix: &str, len: usize) {
     for idx in 1..=len {
         names.push(format!("{prefix}.{idx}"));
@@ -1818,11 +1799,6 @@ pub fn stebbs_state_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn stebbs_state_field_index(name: &str) -> Option<usize> {
-    let names = stebbs_state_field_names();
-    field_index(&names, name)
-}
-
 pub fn stebbs_state_to_map(state: &StebbsState) -> BTreeMap<String, f64> {
     let names = stebbs_state_field_names_with_dims(state.buildings.len(), state.bldg_nlayer);
     let values = state.to_flat();
@@ -1974,6 +1950,17 @@ pub fn stebbs_state_default_from_fortran() -> Result<StebbsState, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let flat_len = stebbs_state_schema().expect("schema length should be available");
+        let runtime = stebbs_state_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, STEBBS_STATE_SCHEMA_VERSION);
+        assert_eq!(flat_len, stebbs_state_field_names().len());
+    }
 
     fn sample_building(seed: f64, nlayer: usize) -> StebbsBldg {
         let mut flowrate_water_supply_profile = [[0.0; STEBBS_BLDG_PROFILE_STEPS]; STEBBS_BLDG_PROFILE_GROUPS];

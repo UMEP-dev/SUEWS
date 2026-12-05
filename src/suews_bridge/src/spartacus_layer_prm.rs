@@ -223,31 +223,6 @@ pub fn spartacus_layer_prm_schema() -> Result<(usize, usize, usize), BridgeError
     Ok((n_flat as usize, nlayer as usize, nspec as usize))
 }
 
-pub fn spartacus_layer_prm_schema_info() -> Result<SpartacusLayerPrmSchema, BridgeError> {
-    let (flat_len, nlayer, nspec) = spartacus_layer_prm_schema()?;
-    let schema_version_runtime = spartacus_layer_prm_schema_version_runtime()?;
-    let field_names = spartacus_layer_prm_field_names_with_dims(nlayer, nspec);
-    let allocatable_dims = spartacus_layer_prm_dims_map(nlayer, nspec);
-
-    if schema_version_runtime != SPARTACUS_LAYER_PRM_SCHEMA_VERSION || flat_len != field_names.len()
-    {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(SpartacusLayerPrmSchema {
-        schema_version: SPARTACUS_LAYER_PRM_SCHEMA_VERSION,
-        flat_len,
-        nlayer,
-        nspec,
-        field_names,
-        allocatable_dims,
-    })
-}
-
-pub fn spartacus_layer_prm_schema_version() -> u32 {
-    SPARTACUS_LAYER_PRM_SCHEMA_VERSION
-}
-
 pub fn spartacus_layer_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -293,19 +268,10 @@ pub fn spartacus_layer_prm_field_names() -> Result<Vec<String>, BridgeError> {
     Ok(spartacus_layer_prm_field_names_with_dims(nlayer, nspec))
 }
 
-pub fn spartacus_layer_prm_field_index(name: &str) -> Result<Option<usize>, BridgeError> {
-    let names = spartacus_layer_prm_field_names()?;
-    Ok(field_index(&names, name))
-}
-
 pub fn spartacus_layer_prm_to_map(state: &SpartacusLayerPrm) -> BTreeMap<String, f64> {
     let names = spartacus_layer_prm_field_names_with_dims(state.nlayer, state.nspec);
     let values = state.to_flat();
     names.into_iter().zip(values).collect()
-}
-
-pub fn spartacus_layer_prm_to_ordered_values(state: &SpartacusLayerPrm) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn spartacus_layer_prm_to_values_payload(
@@ -451,6 +417,21 @@ pub fn spartacus_layer_prm_default_from_fortran() -> Result<SpartacusLayerPrm, B
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, nlayer, nspec) =
+            spartacus_layer_prm_schema().expect("schema should be available");
+        let runtime = spartacus_layer_prm_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, SPARTACUS_LAYER_PRM_SCHEMA_VERSION);
+        assert_eq!(
+            flat_len,
+            spartacus_layer_prm_field_names_with_dims(nlayer, nspec).len()
+        );
+    }
 
     #[test]
     fn schema_matches_expected_dimensions() {

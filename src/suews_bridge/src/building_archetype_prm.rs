@@ -1,5 +1,5 @@
 use crate::codec::{
-    field_index, from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
+    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
     StateCodec, TypeSchema, ValuesPayload,
 };
 use crate::error::BridgeError;
@@ -480,24 +480,6 @@ pub fn building_archetype_prm_schema() -> Result<usize, BridgeError> {
     Ok(n_flat as usize)
 }
 
-pub fn building_archetype_prm_schema_info() -> Result<BuildingArchetypePrmSchema, BridgeError> {
-    let flat_len = building_archetype_prm_schema()?;
-    let schema_version_runtime = building_archetype_prm_schema_version_runtime()?;
-    let field_names = building_archetype_prm_field_names();
-
-    if schema_version_runtime != BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION
-        || flat_len != field_names.len()
-    {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(BuildingArchetypePrmSchema {
-        schema_version: BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION,
-        flat_len,
-        field_names,
-    })
-}
-
 pub fn building_archetype_prm_field_names() -> Vec<String> {
     let mut names = vec![
         "buildingcount".to_string(),
@@ -601,10 +583,6 @@ pub fn building_archetype_prm_field_names() -> Vec<String> {
     names
 }
 
-pub fn building_archetype_prm_schema_version() -> u32 {
-    BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION
-}
-
 pub fn building_archetype_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -623,17 +601,8 @@ pub fn building_archetype_prm_schema_version_runtime() -> Result<u32, BridgeErro
     Ok(schema_version as u32)
 }
 
-pub fn building_archetype_prm_field_index(name: &str) -> Option<usize> {
-    let names = building_archetype_prm_field_names();
-    field_index(&names, name)
-}
-
 pub fn building_archetype_prm_to_map(state: &BuildingArchetypePrm) -> BTreeMap<String, f64> {
     to_map(state)
-}
-
-pub fn building_archetype_prm_to_ordered_values(state: &BuildingArchetypePrm) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn building_archetype_prm_from_ordered_values(
@@ -689,6 +658,17 @@ pub fn building_archetype_prm_default_from_fortran() -> Result<BuildingArchetype
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let flat_len = building_archetype_prm_schema().expect("schema length should be available");
+        let runtime = building_archetype_prm_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION);
+        assert_eq!(flat_len, building_archetype_prm_field_names().len());
+    }
 
     #[test]
     fn schema_matches_expected_dimensions() {

@@ -377,14 +377,6 @@ fn nested_payload_from_value(payload: &Value) -> Result<SuewsSiteValuesPayload, 
     })
 }
 
-pub fn suews_site_schema_version() -> u32 {
-    SUEWS_SITE_SCHEMA_VERSION
-}
-
-pub fn suews_site_schema_version_runtime() -> Result<u32, BridgeError> {
-    Ok(SUEWS_SITE_SCHEMA_VERSION)
-}
-
 pub fn suews_site_member_names() -> Vec<String> {
     SUEWS_SITE_MEMBER_ORDER
         .iter()
@@ -508,6 +500,14 @@ pub fn suews_site_from_nested_payload(payload: &Value) -> Result<SuewsSite, Brid
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SUEWS_SITE has no Fortran schema version of its own; this keeps the
+    // schema built from the Fortran default site in the default test run.
+    #[test]
+    fn schema_info_builds_from_fortran_default() {
+        let schema = suews_site_schema_info().expect("schema info should build");
+        assert_eq!(schema.member_names.len(), schema.member_field_counts.len());
+    }
 
     #[test]
     fn default_roundtrip_via_map() {

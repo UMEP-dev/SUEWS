@@ -2,10 +2,9 @@
 ! SUEWS Rust bridge C API facade for PHENOLOGY_STATE.
 ! -----------------------------------------------------------------------------
 module module_c_api_phenology
-use, intrinsic :: iso_c_binding, only: c_int, c_double, c_char
+use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
-   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-   copy_to_c_buffer, suews_capi_error_text
+   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_ctrl_const_allocate, only: nsurf, nvegsurf
 use module_type_vegetation, only: PHENOLOGY_STATE
 
@@ -49,7 +48,6 @@ end type phenology_state_shadow
 public :: suews_phenology_state_len
 public :: suews_phenology_state_schema_version
 public :: suews_phenology_state_default
-public :: suews_phenology_error_message
 public :: phenology_state_unpack
 
 contains
@@ -227,20 +225,6 @@ subroutine phenology_state_unpack(flat, n_flat, state, err)
    err = SUEWS_CAPI_OK
 
 end subroutine phenology_state_unpack
-
-subroutine suews_phenology_error_message(code, buffer, buffer_len) bind(C, name='suews_phenology_error_message')
-   implicit none
-
-   integer(c_int), value, intent(in) :: code
-   character(c_char), intent(out) :: buffer(*)
-   integer(c_int), value, intent(in) :: buffer_len
-
-   character(LEN=128) :: msg
-
-   call suews_capi_error_text(code, msg)
-   call copy_to_c_buffer(msg, buffer, buffer_len)
-
-end subroutine suews_phenology_error_message
 
 end module module_c_api_phenology
 

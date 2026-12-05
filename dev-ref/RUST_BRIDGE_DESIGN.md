@@ -27,12 +27,6 @@ the codecs or YAML loader. A new capability must name its owner and establish
 why it belongs there, following the repository's
 [placement rule](../.claude/rules/code-design.md).
 
-There is also legacy duplication: `c_api/ohm.f95` implements scalar OHM
-formulas rather than calling the owning `module_phys_ohm` procedures. Rust's
-`core` helpers and Python/CLI scalar APIs expose them. This is a recorded
-BR-01 deviation, not a pattern for new facades; resolving it needs a focused
-follow-up that preserves or explicitly changes the existing API contract.
-
 ## Parameter and configuration flow
 
 ```text
@@ -167,7 +161,6 @@ or unit.
 | Family | Main files under `src/suews_bridge/` | Boundary to inspect |
 |---|---|---|
 | Public entry points | `src/lib.rs`, `src/main.rs` | Python buffers, engine arguments, returned exceptions/results |
-| Legacy OHM scalar helpers | `src/core.rs`, `c_api/ohm.f95` | Copied model formulas and the exposed scalar API; a BR-01 deviation |
 | Configuration | `src/yaml_config.rs`, `src/field_renames.rs`, `src/config.rs` | Resolved input, aliases, required paths and option conditions |
 | Parameter transport | `src/*_prm.rs`, `src/bioco2.rs`, `src/conductance.rs`, `src/soil.rs`, `src/lai.rs`, `src/water_dist.rs`, corresponding `c_api/` files | Field order, nested offsets and unpack destination |
 | Site and orchestration | `src/suews_site.rs`, `src/sim.rs`, `src/timer.rs`, `c_api/driver.f95` | Member table of contents, dimensions, call lifetime and diagnostics |

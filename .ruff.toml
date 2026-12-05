@@ -147,7 +147,6 @@ dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 "scripts/suews/demo_deprecation_warning.py" = ["D103"]
 "scripts/suews/gen_sample_output.py" = ["D100"]
 "scripts/suews/run_ci_tests.py" = ["D103"]
-"src/suews_bridge/examples/ohm_state_python_demo.py" = ["D103"]
 "src/supy/__init__.py" = ["D104"]
 "src/supy/_check.py" = ["D205", "D406", "D407"]
 "src/supy/_load.py" = ["D202", "D400", "D403"]

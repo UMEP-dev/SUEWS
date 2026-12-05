@@ -1260,6 +1260,7 @@ _LEGACY_2025A_RUNCONTROL = (
 )
 
 
+@pytest.mark.os_compat
 @pytest.mark.parametrize(
     ("fmt", "filename", "loader"),
     [
@@ -1286,6 +1287,7 @@ def test_schema_export_creates_missing_parent_dir(
     assert "properties" in schema
 
 
+@pytest.mark.os_compat
 def test_convert_table_creates_missing_parent_dir(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1305,12 +1307,15 @@ def test_convert_table_creates_missing_parent_dir(
     assert converted["sites"], "converted YAML has no sites"
 
 
+@pytest.mark.os_compat
 def test_config_to_yaml_creates_missing_parent_dir(tmp_path: Path) -> None:
     """``SUEWSConfig.to_yaml`` owns the write, so it creates missing parents itself."""
+    from importlib.resources import as_file
+
     from supy.data_model.core.config import SUEWSConfig
 
-    sample = files("supy").joinpath("sample_data", "sample_config.yml")
-    config = SUEWSConfig.from_yaml(str(sample))
+    with as_file(files("supy").joinpath("sample_data", "sample_config.yml")) as sample:
+        config = SUEWSConfig.from_yaml(str(sample))
     output = tmp_path / "a" / "b" / "config.yml"
 
     config.to_yaml(output)

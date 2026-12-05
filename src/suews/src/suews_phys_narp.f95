@@ -1401,7 +1401,7 @@ CONTAINS
 
    !===============================================================================
    FUNCTION solar_ESdist(doy) RESULT(Rse)
-      !from Stull, 1998   Keep! called from SOLWEIG_clearnessindex_2013b
+      !from Stull, 1998
       INTEGER :: doy
       REAL(KIND(1D0)) :: Rse
       REAL(KIND(1D0)) :: MA, nu, e, a

@@ -49,7 +49,7 @@ Any new `src/suews/src/suews_phys_*.f95` module not listed in this file is treat
 | ESTM (disabled) | [`2-module:estm`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Aestm) | out of the build since gh#1802; source in git history, see [`ESTM_REACTIVATION.md`](ESTM_REACTIVATION.md) |
 | LUMPS | [`2-module:lumps`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Alumps) | `/src/suews/src/suews_phys_lumps.f95` |
 | NARP | [`2-module:narp`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Anarp) | `/src/suews/src/suews_phys_narp.f95` |
-| SOLWEIG | [`2-module:solweig`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Asolweig) | `/src/suews/src/suews_phys_solweig.f95` |
+| SOLWEIG (disabled) | [`2-module:solweig`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Asolweig) | out of the build since gh#2638; source in git history, see [`SOLWEIG_REACTIVATION.md`](dev-ref/SOLWEIG_REACTIVATION.md) |
 | BEERS | [`2-module:beers`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Abeers) | `/src/suews/src/suews_phys_beers.f95` |
 | Resistance | [`2-module:resist`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Aresist) | `/src/suews/src/suews_phys_resist.f95` |
 | BLUEWS (disabled) | [`2-module:bluews`](https://github.com/UMEP-dev/SUEWS/labels/2-module%3Abluews) | out of the build since gh#2172; source in git history, see [`BLUEWS_REACTIVATION.md`](dev-ref/BLUEWS_REACTIVATION.md) |

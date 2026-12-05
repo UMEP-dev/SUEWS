@@ -285,7 +285,6 @@ src_f95_all = [
   'suews_phys_resist.f95',
   'suews_phys_rslprof.f95',
   'suews_phys_snow.f95',
-  'suews_phys_solweig.f95',
   'suews_phys_spartacus.f95',
   'suews_phys_stebbs.f95',
   'suews_phys_waterdist.f95',

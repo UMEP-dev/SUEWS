@@ -2,7 +2,7 @@
 ! SUEWS Rust bridge C API facade for SOIL_PRM.
 ! -----------------------------------------------------------------------------
 MODULE module_c_api_soil
-   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double, c_char
+   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double
    USE module_c_api_common, ONLY: &
       SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 

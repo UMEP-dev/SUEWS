@@ -18,7 +18,7 @@
 !   src/stebbs_prm.rs.
 ! -----------------------------------------------------------------------------
 module module_c_api_stebbs_prm
-use, intrinsic :: iso_c_binding, only: c_int, c_double, c_char
+use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_type_stebbs, only: STEBBS_PRM

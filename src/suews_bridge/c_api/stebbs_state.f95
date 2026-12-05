@@ -2,7 +2,7 @@
 ! SUEWS Rust bridge C API facade for STEBBS_STATE (including buildings(:)).
 ! -----------------------------------------------------------------------------
 module module_c_api_stebbs_state
-use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_double, c_char
+use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_double
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE

@@ -2,7 +2,7 @@
 ! SUEWS Rust bridge C API facade for output_line.
 ! -----------------------------------------------------------------------------
 MODULE module_c_api_output_line
-   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double, c_char
+   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double
    USE module_c_api_common, ONLY: &
       SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
    USE module_ctrl_const_allocate, ONLY: &

@@ -2,7 +2,7 @@
 ! SUEWS Rust bridge C API facade for LC_BLDG_PRM.
 ! -----------------------------------------------------------------------------
 module module_c_api_lc_bldg_prm
-use, intrinsic :: iso_c_binding, only: c_int, c_double, c_char
+use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
    SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_type_landcover, only: LC_BLDG_PRM

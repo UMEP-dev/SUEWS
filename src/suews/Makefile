@@ -209,7 +209,6 @@ PHYS =	\
 	suews_phys_anthro.o \
     suews_phys_rslprof.o \
 	suews_phys_biogenco2.o \
-	suews_phys_solweig.o \
 	suews_phys_stebbs.o
 
 # SUEWS driver module (wrapper of all main calculations)

@@ -84,7 +84,7 @@ cannot run two. These have to be addressed first, in roughly this order:
    `Ts5mindata_ir`, the legacy `_ESTM_Ts_data.txt`, which the YAML interface
    never carried, so the run read past a zero-length array. Either add the
    input to the forcing contract (with a data-interface version bump, see
-   `docs/source/contributing/schema/data_interface_versioning.rst`) or change
+   `dev-ref/schema/data_interface_versioning.rst`) or change
    the scheme so it does not need it.
 3. **Module-name clashes.** The file defines a module named `heatflux`; EHC's
    heat-conduction module is `module_phys_ehc_heatflux` and nothing else uses
@@ -127,11 +127,8 @@ the branch must end up with:
   `test/unit/test_physics_options.py`, and the `("storage_heat", 4)`
   entry in `test/physics/test_option_sweep.py`.
 - Docs that currently say the option is disabled or not available:
-  `docs/source/inputs/tables/RunControl/csv-table/StorageHeatMethod.csv`,
-  `docs/source/inputs/tables/ESTM_input/ESTM_input.rst`,
   `docs/source/inputs/yaml/layer-conventions.rst`,
   `docs/source/inputs/transition_guide.rst`,
-  `docs/source/outputs/legacy_text_columns.rst`,
   `docs/source/outputs/text_format.rst`; the ESTM note in
   the output-variable row of `.claude/agents/docs-reviewer.md`; the code-106 comment
   in `suews_ctrl_error.f95`; and this page, which should then be deleted.

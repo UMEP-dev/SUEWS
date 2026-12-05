@@ -5,9 +5,9 @@ paths:
   - src/supy/sample_data/**/*
   - test/fixtures/release_configs/**/*
   - test/fixtures/sample_short/**/*
-  - docs/source/contributing/schema/schema_versioning.rst
+  - dev-ref/schema/schema_versioning.rst
   - docs/source/inputs/transition_guide.rst
-  - docs/source/version-history/**/*
+  - .github/releases/**/*
 ---
 
 # YAML Schema Versioning
@@ -101,7 +101,7 @@ the CI lint (which only checks that `CURRENT_SCHEMA_VERSION` moves
   `("2026.5.dev2", "2026.5.dev3"): _migrate_2026_5_dev2_to_current`.
 - `sample_config.yml`'s `schema_version` follows `CURRENT_SCHEMA_VERSION`
   at each step.
-- `docs/source/contributing/schema/schema_versioning.rst` and
+- `dev-ref/schema/schema_versioning.rst` and
   `docs/source/inputs/transition_guide.rst` each get a dedicated
   per-dev-label entry (the schema-audit CI check requires doc churn
   in the same PR whenever the version literal moves).
@@ -190,21 +190,22 @@ use `packaging.version.Version` for the comparison.
 6. **Sync the user-facing documentation.** A schema bump is a
    user-visible change, so the docs must move with the code. In the
    same PR, touch every file below that the change actually affects:
-   - `docs/source/contributing/schema/schema_versioning.rst` -- keep
+   - `dev-ref/schema/schema_versioning.rst` -- keep
      the "Version History" list and the illustrative schema tags in
      sync with `SCHEMA_VERSIONS`; the CalVer / compatibility-registry
-     narrative on that page is the authoritative user explanation.
+     narrative on that page is the authoritative schema reference.
    - `docs/source/inputs/transition_guide.rst` -- add (or extend) the
      "YAML schema migrations" section with a per-release entry
      describing what users see change (renames, removals, profile
      splits) and the exact `suews convert` / `suews schema migrate`
      invocation that upgrades their YAML (never the deprecated
      hyphenated `suews-convert` / `suews-schema` aliases). [fact: git grep -n "name=\"convert\"" src/supy/cmd/suews_cli.py && git grep -n "name=\"schema\"" src/supy/cmd/suews_cli.py]
-   - `docs/source/version-history/v<release-tag>.rst` -- when the bump
+   - `.github/releases/<release-tag>.md` -- when the bump
      ships in a formal release, list the migration chain under
-     "Breaking Changes" and link to the transition guide anchor.
-   - `docs/source/contributing/schema/schema-developer.rst` and
-     `schema_cli.rst` -- only if the bump changes the developer
+     "Breaking Changes" and link to the transition guide anchor
+     (this file feeds both the GitHub Release and `https://suews.io/releases/`).
+   - `dev-ref/schema/schema-developer.rst` and
+     `dev-ref/schema/schema_cli.rst` -- only if the bump changes the developer
      workflow (e.g. new flag, new CLI behaviour). Cosmetic bumps
      do not need this.
 
@@ -252,7 +253,7 @@ When reviewing a PR that touches `src/supy/data_model/`:
 - `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py`
   should still pass against every vendored fixture.
 - If `CURRENT_SCHEMA_VERSION` moved, confirm the PR also touches
-  `docs/source/contributing/schema/schema_versioning.rst` and
+  `dev-ref/schema/schema_versioning.rst` and
   `docs/source/inputs/transition_guide.rst` (see step 6 above).
   A schema bump without matching doc updates is a review blocker
   unless a maintainer applies the `0-ci:schema-audit-ok` label.
@@ -271,12 +272,12 @@ Forcing and output contract sources are intentionally outside this boundary.
 They have independent semantic-version owners. Their append-only release
 histories use the `.github/workflows/data-interface-version-audit.yml` gate
 documented in
-`docs/source/contributing/schema/data_interface_versioning.rst`; contract
+`dev-ref/schema/data_interface_versioning.rst`; contract
 content checks remain with the forcing and output definitions.
 
 The same script also enforces the docs sync from step 6: when
 `CURRENT_SCHEMA_VERSION` does move, at least one of
-`docs/source/contributing/schema/schema_versioning.rst` and
+`dev-ref/schema/schema_versioning.rst` and
 `docs/source/inputs/transition_guide.rst` must be touched in the same
 PR. This closes the loop opened by gh#1304 (where the version number
 was the missing piece) -- now the user-facing explanation of what

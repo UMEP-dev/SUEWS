@@ -7,8 +7,8 @@ paths:
 
 Rules for verifying that the **published release documentation** carries no
 stray development (`.dev`) markers. Run this check whenever cutting a release
-(see `.agents/skills/prep-release/SKILL.md`) and whenever revising the docs of
-an already-released version.
+(see `.agents/skills/prep-release/SKILL.md`) and whenever rebuilding the
+published archive of an already-released version.
 
 Both failures below shipped after 2026.6.5 despite passing every other gate.
 
@@ -33,14 +33,17 @@ the `SUEWS_DOCS_VERSION_REF` environment variable as the git ref. [fact: git gre
   `SUEWS_DOCS_VERSION_REF=<release-tag>` and `SUEWS_DOCS_VERSION_MATCH=<release-tag>`,
   so the version resolves clean (e.g. `2026.6.5`) and no dev banner is emitted.
 
-**How it is produced:** the `release-docs-archive.yml` workflow (triggered
-automatically when a GitHub Release is published, or manually via
-`workflow_dispatch` with input `release_tag`) builds clean HTML from the tag,
-asserts the built HTML lacks the development banner, and uploads
-`suews-docs-<release-tag>.tar.gz` to the GitHub Release. Running
-`pages-deploy.yml` then assembles all release tarballs into `/docs/`, aliases
-the newest CalVer release to `/docs/stable/`, refreshes `/docs/switcher.json`,
-and regenerates `/releases/`.
+**How it is produced:** the `release-docs-archive.yml` workflow builds clean
+HTML from `refs/tags/<release-tag>`, asserts the built HTML lacks the
+development banner, and uploads `suews-docs-<release-tag>.tar.gz` to the GitHub
+Release. Because `build-publish_to_pypi.yml` creates the GitHub Release with
+`${{ github.token }}` (whose `release: published` event does not trigger other
+workflows), dispatch `release-docs-archive.yml --ref master -f release_tag=<release-tag>`
+explicitly after automated release creation (`on: release: types: [published]`
+fires only for releases published manually or with a separate token). Running
+`pages-deploy.yml --ref master` then assembles all release tarballs into
+`/docs/`, aliases the newest CalVer release to `/docs/stable/`, refreshes
+`/docs/switcher.json`, and regenerates `/releases/`.
 
 **Manual check** (after `pages-deploy.yml` finishes). Grep the banner-specific
 sentence, not the bare phrase "Development Version" -- the latter legitimately
@@ -110,7 +113,8 @@ Any line this prints is a stray dev label to fix.
 ---
 
 Procedures that apply this check: `prep-release` (steps 6a and 11a) at
-release time, and `republish-docs` when revising an already-released version.
+release time, and `republish-docs` when rebuilding an already-released
+version's archive.
 
 ## Related
 

@@ -162,25 +162,11 @@ Categories: `[feature]`, `[bugfix]`, `[change]`, `[maintenance]`, `[doc]`, with 
 
 ## Step 6: Update Documentation and Verify Knowledge Pack
 
-### CHANGELOG.md and Version History RST
+### Release Registry and Schema Docs
 
-```bash
-VERSION="YYYY.M.D"
-PREV="2026.6.5"  # Latest existing version file under docs/source/version-history/
-
-cp "docs/source/version-history/v${PREV}.rst" "docs/source/version-history/v${VERSION}.rst"
-```
-
-Edit `docs/source/version-history/v${VERSION}.rst`:
-- Update title and release date.
-- Keep `.. _new_latest:` on the new file and remove it from `v${PREV}.rst`.
-- Add `v${VERSION}` at the top of the toctree in `docs/source/version-history/version-history.rst`.
-- Use Sphinx extlinks roles (`:pr:`, `:issue:`, `:gh:`) for clickable references:
-  - ``:pr:`1117` `` -> [#1117](https://github.com/UMEP-dev/SUEWS/pull/1117)
-  - ``:issue:`1081` `` -> [#1081](https://github.com/UMEP-dev/SUEWS/issues/1081)
-  - ``:gh:`245` `` -> [GH-245](https://github.com/UMEP-dev/SUEWS/issues/245)
-- **Filter by governance status**: exclude `[experimental]` and `[internal]` entries; include `[stable]` and untagged features/changes plus bugfixes, maintenance, and docs.
-- If a schema bump collapsed in Step 3, document the migration chain under "Breaking Changes" and align `docs/source/contributing/schema/schema_versioning.rst` and `docs/source/inputs/transition_guide.rst`.
+Update release metadata and align schema documentation:
+- Add the `${VERSION}` entry (release date, `schema_version`, physics era) to `src/supy/_model_registry/registry.yaml` (feeds `https://suews.io/releases/` and derives `_PACKAGE_TO_SCHEMA` in `src/supy/util/converter/yaml_upgrade.py`).
+- If a schema bump collapsed in Step 3, align `dev-ref/schema/schema_versioning.rst` and `docs/source/inputs/transition_guide.rst`, and record the migration chain under "Breaking Changes" in `.github/releases/${VERSION}.md` (Step 7).
 
 ### Knowledge Pack Freshness Gate
 
@@ -210,10 +196,10 @@ Any line printed by the scan is a stray `.dev` label to fix before opening the r
 
 ## Step 7: GitHub Release Notes
 
-Create `.github/releases/${VERSION}.md` in Markdown for the GitHub Releases page (installation, filtered highlights, citation info, `/stable/` documentation links). Key RST -> Markdown conversions:
-- ``(:pr:`1038`)`` -> `(#1038)`
-- `` ``code`` `` -> `` `code` ``
-- `**bold**` -> `**bold**`
+Create `.github/releases/${VERSION}.md` in Markdown (feeds both the GitHub Release page and `https://suews.io/releases/` via `scripts/suews/build_releases_page.py`):
+- **Filter by governance status**: exclude `[experimental]` and `[internal]` entries from `CHANGELOG.md`; include `[stable]` and untagged features/changes plus bugfixes, maintenance, and docs.
+- Include installation command, filtered highlights, breaking changes / schema migration chain (linking to `https://docs.suews.io/stable/inputs/transition_guide.html` when applicable), citation info, and `/stable/` documentation links.
+- Use GitHub `#XXX` references for PRs and issues.
 
 ---
 
@@ -231,7 +217,7 @@ Update the parent release issue (`2-meta:release`) with the governance and bench
 ## Step 9: Submit PR and Merge
 
 ```bash
-git add CHANGELOG.md changes/ docs/source/version-history/ .github/releases/
+git add CHANGELOG.md changes/ src/supy/_model_registry/registry.yaml .github/releases/
 # Include schema collapse, sample_short, and release_configs files if updated (never src/supy/knowledge/pack/current/)
 git commit -m "docs: prepare release $VERSION"
 git push -u origin "release/$VERSION"
@@ -242,7 +228,7 @@ gh pr create \
 
 - Collapsed schema version and updated migration/docs artefacts (if applicable)
 - Passed pre-release benchmark gate
-- Updated CHANGELOG.md, version history, and GitHub Release notes"
+- Updated CHANGELOG.md, registry.yaml, and GitHub Release notes"
 ```
 
 Wait for all PR CI checks to pass, then merge to `master` using a merge commit.
@@ -280,10 +266,10 @@ Monitor (~20 min):
 
 ## Step 11a: Publish Stable Docs (`release-docs-archive.yml` + `pages-deploy.yml`)
 
-Publishing the GitHub Release automatically triggers `release-docs-archive.yml` to build a clean, banner-free `suews-docs-${VERSION}.tar.gz` (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and attach it to the release. If you need to trigger it manually:
+Because `build-publish_to_pypi.yml` creates the GitHub Release using `${{ github.token }}`, GitHub Actions recursion protection prevents that event from triggering `release-docs-archive.yml` automatically (`release: published` fires only for releases published manually or with a separate token). Once the GitHub Release exists, dispatch `release-docs-archive.yml` explicitly to build a clean, banner-free `suews-docs-${VERSION}.tar.gz` (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and attach it to the release:
 
 ```bash
-gh workflow run release-docs-archive.yml -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
+gh workflow run release-docs-archive.yml --ref master -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
 ```
 
 Once `suews-docs-${VERSION}.tar.gz` is attached to the release, dispatch `pages-deploy.yml` to promote `${VERSION}` to `/docs/stable/`, refresh `/docs/switcher.json`, and update `https://suews.io/releases/`:

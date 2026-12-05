@@ -30,7 +30,7 @@ This workflow is **workspace-independent** - run from any worktree.
 9. **Submit PR** - Create PR, wait for CI, merge to master
 10. **Tag release** - Tag the merge commit on master
 11. **Verify** - Monitor Actions, PyPI, GitHub Release, Zenodo
-11a. **Publish stable docs** - Publishing the GitHub Release triggers `release-docs-archive.yml` automatically (or run `gh workflow run release-docs-archive.yml -f release_tag=YYYY.M.D`), which uploads `suews-docs-YYYY.M.D.tar.gz` to the release; then run `gh workflow run pages-deploy.yml --ref master` so `https://docs.suews.io/stable/` and `https://suews.io/releases/` reflect the new release. See `.claude/rules/docs/release-docs-sanity.md`.
+11a. **Publish stable docs** - Because `build-publish_to_pypi.yml` creates the GitHub Release using `${{ github.token }}` (which does not trigger `release: published` workflows), explicitly dispatch `gh workflow run release-docs-archive.yml --ref master -f release_tag=YYYY.M.D`, wait for `suews-docs-YYYY.M.D.tar.gz` to upload to the release, and then dispatch `gh workflow run pages-deploy.yml --ref master` so `https://docs.suews.io/stable/` and `https://suews.io/releases/` reflect the new release. See `.claude/rules/docs/release-docs-sanity.md`.
 12. **Record benchmark result** - After publication, append the released version to the benchmark page + `benchmark/results/index.json` and version the Zenodo reproducibility stack (the gate already ran the numbers; this publishes them under the final version). See `## Benchmark gate`.
 13. **Update umep-reqs** - PR to update supy version in UMEP-dev/umep-reqs
 
@@ -57,12 +57,12 @@ The parent release issue stays open until all sub-issues are closed. The PR shou
 
 CHANGELOG entries use status tags (`[experimental]`, `[stable]`, `[internal]`) on `[feature]` and `[change]` items. These tags control what appears in public-facing release documentation:
 
-- **`[stable]`** and **untagged** entries -> included in release notes (RST and GitHub Release MD)
+- **`[stable]`** and **untagged** entries -> included in public release notes (`.github/releases/YYYY.M.D.md`, rendered to GitHub Releases and `https://suews.io/releases/`)
 - **`[experimental]`** entries -> excluded from release notes; remain only in the CHANGELOG
 - **`[internal]`** entries -> excluded from release notes
 - **`[bugfix]`**, **`[maintenance]`**, **`[doc]`** entries -> always included (no status tag needed)
 
-When writing version history RST and GitHub Release notes, filter the CHANGELOG to include only stable/untagged features and changes alongside all bugfixes, maintenance, and documentation entries. Do not expose experimental features in public release documentation.
+When writing GitHub Release notes (`.github/releases/YYYY.M.D.md`), filter the CHANGELOG to include only stable/untagged features and changes alongside all bugfixes, maintenance, and documentation entries. Do not expose experimental features in public release documentation.
 
 ## Release Decision
 
@@ -114,8 +114,8 @@ Selection criteria:
 [PASS/FAIL] PR submitted and CI passed
 [PASS/FAIL] PR merged to master
 [PASS/FAIL] Git tag created on merge commit
-[PASS/FAIL] GitHub Release published (triggers Zenodo DOI and release-docs-archive.yml)
-[PASS/FAIL] Stable docs published: suews-docs-YYYY.M.D.tar.gz uploaded and pages-deploy.yml updated https://docs.suews.io/stable/ (no Development Version banner) and https://suews.io/releases/
+[PASS/FAIL] GitHub Release published (triggers Zenodo DOI; then dispatch release-docs-archive.yml explicitly)
+[PASS/FAIL] Stable docs published: release-docs-archive.yml uploaded suews-docs-YYYY.M.D.tar.gz and pages-deploy.yml updated https://docs.suews.io/stable/ (no Development Version banner) and https://suews.io/releases/
 [PASS/FAIL] Benchmark result recorded: released version added to page + benchmark/results/index.json; Zenodo reproducibility stack versioned
 [PASS/FAIL] umep-reqs PR created (UMEP-dev/umep-reqs)
 Ready: YES/NO
@@ -167,12 +167,12 @@ VERSION="$(date +%Y.%-m.%-d)"
 git fetch origin master
 git checkout -b release/$VERSION origin/master
 
-# 3. Update docs (use :pr:`XXX` in RST, #XXX in Markdown)
+# 3. Update release metadata and notes
 # - CHANGELOG.md
-# - docs/source/version-history/v$VERSION.rst
-# - .github/releases/$VERSION.md (GitHub Release notes)
-git add CHANGELOG.md changes/ docs/source/version-history/ .github/releases/
-git commit -m "docs: update changelog and version history for $VERSION"
+# - src/supy/_model_registry/registry.yaml
+# - .github/releases/$VERSION.md (GitHub Release notes + https://suews.io/releases/)
+git add CHANGELOG.md changes/ src/supy/_model_registry/registry.yaml .github/releases/
+git commit -m "docs: update changelog and release notes for $VERSION"
 
 # 4. Submit PR
 git push -u origin release/$VERSION

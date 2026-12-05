@@ -315,30 +315,6 @@ pub fn ehc_prm_schema() -> Result<(usize, usize, usize), BridgeError> {
     Ok((n_flat as usize, nlayer as usize, ndepth as usize))
 }
 
-pub fn ehc_prm_schema_info() -> Result<EhcPrmSchema, BridgeError> {
-    let (flat_len, nlayer, ndepth) = ehc_prm_schema()?;
-    let schema_version_runtime = ehc_prm_schema_version_runtime()?;
-    let field_names = ehc_prm_field_names_with_dims(nlayer, ndepth);
-    let allocatable_dims = ehc_prm_dims_map(nlayer, ndepth);
-
-    if schema_version_runtime != EHC_PRM_SCHEMA_VERSION || flat_len != field_names.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(EhcPrmSchema {
-        schema_version: EHC_PRM_SCHEMA_VERSION,
-        flat_len,
-        nlayer,
-        ndepth,
-        field_names,
-        allocatable_dims,
-    })
-}
-
-pub fn ehc_prm_schema_version() -> u32 {
-    EHC_PRM_SCHEMA_VERSION
-}
-
 pub fn ehc_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -359,19 +335,10 @@ pub fn ehc_prm_field_names() -> Result<Vec<String>, BridgeError> {
     Ok(ehc_prm_field_names_with_dims(nlayer, ndepth))
 }
 
-pub fn ehc_prm_field_index(name: &str) -> Result<Option<usize>, BridgeError> {
-    let names = ehc_prm_field_names()?;
-    Ok(field_index(&names, name))
-}
-
 pub fn ehc_prm_to_map(state: &EhcPrm) -> BTreeMap<String, f64> {
     let names = ehc_prm_field_names_with_dims(state.nlayer, state.ndepth);
     let values = state.to_flat();
     names.into_iter().zip(values).collect()
-}
-
-pub fn ehc_prm_to_ordered_values(state: &EhcPrm) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn ehc_prm_to_values_payload(state: &EhcPrm) -> EhcPrmValuesPayload {

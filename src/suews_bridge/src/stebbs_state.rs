@@ -1500,25 +1500,6 @@ pub fn stebbs_state_schema() -> Result<usize, BridgeError> {
     Ok(n_flat as usize)
 }
 
-pub fn stebbs_state_schema_info() -> Result<StebbsStateSchema, BridgeError> {
-    let flat_len = stebbs_state_schema()?;
-    let schema_version_runtime = stebbs_state_schema_version_runtime()?;
-    let field_names = stebbs_state_field_names();
-
-    if schema_version_runtime != STEBBS_STATE_SCHEMA_VERSION || flat_len != field_names.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(StebbsStateSchema {
-        schema_version: STEBBS_STATE_SCHEMA_VERSION,
-        flat_len,
-        base_flat_len: STEBBS_STATE_BASE_FLAT_LEN,
-        bldg_base_flat_len: STEBBS_BLDG_BASE_FLAT_LEN,
-        field_names,
-        allocatable_dims: stebbs_state_dims_map(0, 0),
-    })
-}
-
 fn append_indexed_names(names: &mut Vec<String>, prefix: &str, len: usize) {
     for idx in 1..=len {
         names.push(format!("{prefix}.{idx}"));
@@ -1816,11 +1797,6 @@ pub fn stebbs_state_schema_version_runtime() -> Result<u32, BridgeError> {
     }
 
     Ok(schema_version as u32)
-}
-
-pub fn stebbs_state_field_index(name: &str) -> Option<usize> {
-    let names = stebbs_state_field_names();
-    field_index(&names, name)
 }
 
 pub fn stebbs_state_to_map(state: &StebbsState) -> BTreeMap<String, f64> {

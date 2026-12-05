@@ -377,14 +377,6 @@ fn nested_payload_from_value(payload: &Value) -> Result<SuewsSiteValuesPayload, 
     })
 }
 
-pub fn suews_site_schema_version() -> u32 {
-    SUEWS_SITE_SCHEMA_VERSION
-}
-
-pub fn suews_site_schema_version_runtime() -> Result<u32, BridgeError> {
-    Ok(SUEWS_SITE_SCHEMA_VERSION)
-}
-
 pub fn suews_site_member_names() -> Vec<String> {
     SUEWS_SITE_MEMBER_ORDER
         .iter()

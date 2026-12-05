@@ -2,10 +2,9 @@
 ! SUEWS Rust bridge C API facade for output_line.
 ! -----------------------------------------------------------------------------
 MODULE module_c_api_output_line
-   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double, c_char
+   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double
    USE module_c_api_common, ONLY: &
-      SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-      copy_to_c_buffer, suews_capi_error_text
+      SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
    USE module_ctrl_const_allocate, ONLY: &
       ncolumnsDataOutSUEWS, ncolumnsDataOutSnow, ncolumnsDataOutESTM, ncolumnsDataOutEHC, &
       ncolumnsDataOutRSL, ncolumnsdataOutBL, ncolumnsDataOutBEERS, ncolumnsDataOutDebug, &
@@ -71,7 +70,6 @@ MODULE module_c_api_output_line
    PUBLIC :: suews_output_line_len
    PUBLIC :: suews_output_line_schema_version
    PUBLIC :: suews_output_line_default
-   PUBLIC :: suews_output_line_error_message
    PUBLIC :: suews_output_group_ncolumns
 
 CONTAINS
@@ -185,20 +183,6 @@ CONTAINS
 
    END SUBROUTINE output_line_pack
 
-
-   SUBROUTINE suews_output_line_error_message(code, buffer, buffer_len) BIND(C, name='suews_output_line_error_message')
-      IMPLICIT NONE
-
-      INTEGER(c_int), VALUE, INTENT(in) :: code
-      CHARACTER(c_char), INTENT(out) :: buffer(*)
-      INTEGER(c_int), VALUE, INTENT(in) :: buffer_len
-
-      CHARACTER(LEN=128) :: msg
-
-      CALL suews_capi_error_text(code, msg)
-      CALL copy_to_c_buffer(msg, buffer, buffer_len)
-
-   END SUBROUTINE suews_output_line_error_message
 
    SUBROUTINE suews_output_group_ncolumns(ncols_arr, n_groups, err) &
          BIND(C, name='suews_output_group_ncolumns')

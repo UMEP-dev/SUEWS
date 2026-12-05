@@ -1,5 +1,5 @@
 use crate::codec::{
-    field_index, from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
+    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
     StateCodec, TypeSchema, ValuesPayload,
 };
 use crate::error::BridgeError;
@@ -219,22 +219,6 @@ pub fn suews_config_schema() -> Result<usize, BridgeError> {
     Ok(n_flat as usize)
 }
 
-pub fn suews_config_schema_info() -> Result<SuewsConfigSchema, BridgeError> {
-    let flat_len = suews_config_schema()?;
-    let schema_version_runtime = suews_config_schema_version_runtime()?;
-    let field_names = suews_config_field_names();
-
-    if schema_version_runtime != SUEWS_CONFIG_SCHEMA_VERSION || flat_len != field_names.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(SuewsConfigSchema {
-        schema_version: SUEWS_CONFIG_SCHEMA_VERSION,
-        flat_len,
-        field_names,
-    })
-}
-
 pub fn suews_config_field_names() -> Vec<String> {
     vec![
         "rsl_method".to_string(),
@@ -288,21 +272,8 @@ pub fn suews_config_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn suews_config_field_index(name: &str) -> Option<usize> {
-    let names = suews_config_field_names();
-    field_index(&names, name)
-}
-
 pub fn suews_config_to_map(state: &SuewsConfig) -> BTreeMap<String, f64> {
     to_map(state)
-}
-
-pub fn suews_config_to_ordered_values(state: &SuewsConfig) -> Vec<f64> {
-    state.to_flat()
-}
-
-pub fn suews_config_from_ordered_values(values: &[f64]) -> Result<SuewsConfig, BridgeError> {
-    SuewsConfig::from_flat(values)
 }
 
 pub fn suews_config_to_values_payload(state: &SuewsConfig) -> SuewsConfigValuesPayload {

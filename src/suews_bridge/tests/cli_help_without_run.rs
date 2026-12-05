@@ -17,8 +17,16 @@ fn help_without_run_names_the_features_run_needs() {
         stdout.contains("no `run` command"),
         "help should say this build has no run command:\n{stdout}"
     );
-    assert!(
-        stdout.contains("--features physics,arrow-output"),
-        "help should name the features run needs:\n{stdout}"
-    );
+    // clap may re-wrap long help text, so compare with whitespace collapsed.
+    let text = stdout.split_whitespace().collect::<Vec<_>>().join(" ");
+    for expected in [
+        "make -C src/suews all",
+        "cargo build --manifest-path src/suews_bridge/Cargo.toml --features physics,arrow-output",
+        "suews run <config>",
+    ] {
+        assert!(
+            text.contains(expected),
+            "help should contain `{expected}`:\n{stdout}"
+        );
+    }
 }

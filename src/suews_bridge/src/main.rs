@@ -26,9 +26,10 @@ timezone, surfacearea and z. Use lng for site longitude.";
 const TOP_LEVEL_HELP: &str = RESOLVED_YAML_HINT;
 #[cfg(not(all(feature = "physics", feature = "arrow-output")))]
 const TOP_LEVEL_HELP: &str = "This build of suews-engine has no `run` command: `run` needs the \
-`physics` and `arrow-output` features. Build it with `cargo build --manifest-path \
-src/suews_bridge/Cargo.toml --features physics,arrow-output`. To run a config \
-from an installed SuPy, use `suews run <config>`.";
+`physics` and `arrow-output` features, and `physics` links the prebuilt SUEWS kernel. \
+From the repository root, build the kernel with `make -C src/suews all`, then build \
+the engine with `cargo build --manifest-path src/suews_bridge/Cargo.toml --features \
+physics,arrow-output`. To run a config from an installed SuPy, use `suews run <config>`.";
 
 #[derive(Debug, Parser)]
 #[command(

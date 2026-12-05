@@ -15,9 +15,10 @@ remaining code depends on the removed file.
 
 ## Where the code is
 
-- Last commit that holds the file:
+- Last commit that changed the file:
   `4e129d5a97c0aaedd7a122b0e6e5351c549b65c9`
-  (`src/suews/src/suews_phys_solweig.f95`, 1443 lines).
+  (`src/suews/src/suews_phys_solweig.f95`, 1443 lines). The file was
+  unchanged from there until its removal, so this revision restores it exactly.
 - The removal change is the pull request that closes gh#2638. Its diff is the
   authoritative record of every line that was taken out.
 
@@ -32,8 +33,8 @@ remaining code depends on the removed file.
   (`cal_ratio_height2width`, `hwToSVF_ground`, `hwToSVF_roof`,
   `clearnessindex_2013b`, `sun_distance`, `cylindric_wedge`,
   `diffusefraction`, `Kside_veg_v24`, `Kvikt_veg`, `Lside_veg_v2`,
-  `Lvikt_veg`, `issign`, `shadowingfunction_urban`, `sunonsurface_veg`).
-  None of them had a caller.
+  `Lvikt_veg`, `issign`, `str`, `shadowingfunction_urban`,
+  `sunonsurface_veg`). None of them had a caller outside the module.
 - `src/suews/Makefile`: the `suews_phys_solweig.o` entry in the `PHYS` object
   list. `src/supy/meson.build`: the `suews_phys_solweig.f95` source entry.
   `src/suews/Makefile.deps` was regenerated.
@@ -43,7 +44,9 @@ remaining code depends on the removed file.
 - `src/suews/src/suews_ctrl_type.f95`: `ncolumnsdataOutSOLWEIG` from the same
   import list.
 - `src/suews/src/suews_ctrl_const.f95`: the `ncolumnsdataOutSOLWEIG = 31`
-  parameter, used only by the module.
+  parameter, used only by the module. `src/suews_bridge/build.rs` generates an
+  `OUTPUT_<NAME>_COLS` constant for every `ncolumnsDataOut*` parameter, so
+  `OUTPUT_SOLWEIG_COLS` is no longer generated; nothing in the bridge used it.
 
 ## What was deliberately kept
 

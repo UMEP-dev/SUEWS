@@ -316,52 +316,79 @@ class TestCLIConversion:
 # ========== CLI: DF_STATE FROM A RUN (gh#2554) ==========
 
 
-def _write_run_final_df_state(path_csv: Path) -> None:
-    """Write a state frame shaped like a run's final state.
+def _write_df_state(path_csv: Path, *, run_final: bool = True) -> None:
+    """Write the bundled sample state as a df_state CSV.
 
-    A run's final state is the initial state plus the ``("version", "0")``
-    column the run adds, which is why the converter treats it as an older
-    format and passes it through ``convert_df_state_format``.
+    With ``run_final`` the frame is shaped like a run's final state: the
+    initial state plus the ``("version", "0")`` column the run adds, which
+    is why the converter treats it as an older format and passes it through
+    ``convert_df_state_format``. Without it the frame is in the current
+    format and is converted directly.
     """
     df_state = SUEWSSimulation.from_sample_data().state_init.copy()
-    df_state["version", "0"] = "0.0.0"
+    if run_final:
+        df_state["version", "0"] = "0.0.0"
     df_state.to_csv(path_csv)
 
 
 @pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
-def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path):
+def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path, caplog):
     """A valid df_state converts with exit 0 and nothing on stderr.
 
     Before gh#2554 this printed ``[WARNING] Validation warning: 'Level var
-    not found'``.
+    not found'``; restoring the level names alone would have let the legacy
+    ``check_state`` log its stale rule-file findings as errors instead.
     """
+    import logging
+
     from supy.data_model.core import SUEWSConfig
 
     path_csv = tmp_path / "df_state.csv"
     path_yaml = tmp_path / "config.yml"
-    _write_run_final_df_state(path_csv)
+    _write_df_state(path_csv)
+    caplog.clear()
 
-    result = run_cli_command(
-        cli_runner,
-        convert_table_cmd,
-        ["-i", str(path_csv), "-o", str(path_yaml)],
-        check=False,
-    )
+    with caplog.at_level(logging.WARNING):
+        result = run_cli_command(
+            cli_runner,
+            convert_table_cmd,
+            ["-i", str(path_csv), "-o", str(path_yaml)],
+            check=False,
+        )
 
     assert result.returncode == 0, result.stderr
-    assert "Level var not found" not in result.stderr + result.stdout
-    assert "WARNING" not in result.stderr
+    assert "Detected format: old" in result.stdout
+    assert result.stderr == ""
+    assert "Validation" not in result.stdout
+    list_logged = [
+        r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING
+    ]
+    assert list_logged == []
     SUEWSConfig.from_yaml(str(path_yaml))
 
 
 @pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
-def test_cli_invalid_df_state_fails_with_reason(cli_runner, tmp_path):
-    """A df_state the data model refuses still stops with the reason."""
+@pytest.mark.parametrize(
+    ("run_final", "detected"),
+    [
+        pytest.param(True, "old", id="run-final-old-format"),
+        pytest.param(False, "current", id="current-format"),
+    ],
+)
+def test_cli_invalid_df_state_fails_with_reason(
+    cli_runner, tmp_path, run_final, detected
+):
+    """A df_state the data model refuses still stops with the reason.
+
+    Covers both formats ``detect_df_state_version`` returns; it never
+    returns ``unknown``, so that branch of ``convert_to_yaml`` is not
+    exercised here.
+    """
     import pandas as pd
 
     path_csv = tmp_path / "df_state.csv"
     path_yaml = tmp_path / "config.yml"
-    _write_run_final_df_state(path_csv)
+    _write_df_state(path_csv, run_final=run_final)
     df_state = pd.read_csv(path_csv, header=[0, 1], index_col=0)
     df_state["netradiationmethod", "0"] = 999
     df_state.to_csv(path_csv)
@@ -373,6 +400,7 @@ def test_cli_invalid_df_state_fails_with_reason(cli_runner, tmp_path):
         check=False,
     )
 
+    assert f"Detected format: {detected}" in result.stdout
     assert result.returncode == 1
     assert "Conversion failed" in result.stderr
     assert "999" in result.stderr

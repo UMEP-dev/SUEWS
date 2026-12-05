@@ -234,8 +234,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     if not ctx["roughness_in_active"]:
                         props.pop("z0m_in", None)
                         props.pop("zdm_in", None)
-                    if not ctx["narp_active"]:
-                        props.pop("narp_trans_site", None)
                     if not ctx["lambda_c_active"]:
                         props.pop("lambda_c", None)
                     if isinstance(land_cover, dict):

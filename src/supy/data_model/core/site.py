@@ -21,7 +21,6 @@ from .type import (
     _EHC_ACTIVE_CONTEXT,
     _EMISSIONS_ACTIVE_CONTEXT,
     _LAMBDA_C_ACTIVE_CONTEXT,
-    _NARP_ACTIVE_CONTEXT,
     _ROUGHNESS_IN_ACTIVE_CONTEXT,
     _RSL_METHOD_CONTEXT,
     _SNOW_ACTIVE_CONTEXT,
@@ -39,7 +38,6 @@ from .type import (
     is_bool_scalar_or_wrapped,
     is_finite_real_number,
     is_lambda_c_active,
-    is_narp_trans_site_active,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
     is_vertical_layers_active,
@@ -4777,11 +4775,6 @@ class SiteProperties(DataModelBase):
         json_schema_extra={"unit": "1", "display_name": "Runofftowater"},
         default=0.0,
     )
-    narp_trans_site: FlexibleRefValue(float) = Field(
-        description="Site-specific NARP transmission coefficient",
-        json_schema_extra={"unit": "1", "display_name": "Narp Trans Site"},
-        default=0.2,
-    )
     lumps: LUMPSParams = Field(
         default_factory=LUMPSParams,
         description="Parameters for Local-scale Urban Meteorological Parameterization Scheme",
@@ -4853,7 +4846,6 @@ class SiteProperties(DataModelBase):
     _spartacus_validation_active: bool = PrivateAttr(default=True)
     _vertical_layers_validation_active: bool = PrivateAttr(default=True)
     _roughness_in_validation_active: bool = PrivateAttr(default=True)
-    _narp_validation_active: bool = PrivateAttr(default=True)
     _lambda_c_validation_active: bool = PrivateAttr(default=True)
     _rsl_method_code: int | None = PrivateAttr(default=None)
     _site_context_managed: bool = PrivateAttr(default=False)
@@ -4862,7 +4854,6 @@ class SiteProperties(DataModelBase):
     _GATED_SITE_FLOAT_SCALARS: ClassVar[tuple[str, ...]] = (
         "z0m_in",
         "zdm_in",
-        "narp_trans_site",
         "lambda_c",
         "pipecapacity",
         "runofftowater",
@@ -4937,14 +4928,6 @@ class SiteProperties(DataModelBase):
             )
         return bool(getattr(self, "_roughness_in_validation_active", True))
 
-    def _is_narp_validation_active(self) -> bool:
-        parent_ref = getattr(self, "_parent_config_ref", None)
-        parent_cfg = parent_ref.get() if parent_ref is not None else None
-        if parent_cfg is not None:
-            physics = getattr(getattr(parent_cfg, "model", None), "physics", None)
-            return is_narp_trans_site_active(resolve_net_radiation_code(physics))
-        return bool(getattr(self, "_narp_validation_active", True))
-
     def _is_lambda_c_validation_active(self) -> bool:
         parent_ref = getattr(self, "_parent_config_ref", None)
         parent_cfg = parent_ref.get() if parent_ref is not None else None
@@ -4978,8 +4961,6 @@ class SiteProperties(DataModelBase):
     def _is_site_scalar_active(self, field_name: str) -> bool:
         if field_name in ("z0m_in", "zdm_in"):
             return self._is_roughness_in_validation_active()
-        if field_name == "narp_trans_site":
-            return self._is_narp_validation_active()
         if field_name == "lambda_c":
             return self._is_lambda_c_validation_active()
         if field_name == "pipecapacity":
@@ -4996,7 +4977,6 @@ class SiteProperties(DataModelBase):
         scheme_map = {
             "z0m_in": "roughness_in",
             "zdm_in": "roughness_in",
-            "narp_trans_site": "narp",
             "lambda_c": "lambda_c",
             "pipecapacity": "pipe_capacity",
             "runofftowater": "runoff_to_water",
@@ -5019,7 +4999,6 @@ class SiteProperties(DataModelBase):
         spartacus_active: bool | None = None,
         vertical_layers_active: bool | None = None,
         roughness_in_active: bool | None = None,
-        narp_active: bool | None = None,
         lambda_c_active: bool | None = None,
         rsl_method_code: int | None = None,
         config: Any | None = None,
@@ -5043,8 +5022,6 @@ class SiteProperties(DataModelBase):
             object.__setattr__(
                 self, "_roughness_in_validation_active", roughness_in_active
             )
-        if narp_active is not None:
-            object.__setattr__(self, "_narp_validation_active", narp_active)
         if lambda_c_active is not None:
             object.__setattr__(self, "_lambda_c_validation_active", lambda_c_active)
         if rsl_method_code is not None:
@@ -5061,6 +5038,26 @@ class SiteProperties(DataModelBase):
                     guard=self._make_site_scalar_guard(field_name),
                 )
 
+    @model_validator(mode="before")
+    @classmethod
+    def _strip_removed_narp_trans_site(cls, values: Any) -> Any:
+        """Drop the removed ``narp_trans_site`` key with a ``DeprecationWarning`` (gh#2651).
+
+        Older configurations (and every sample before schema 2026.6.dev25)
+        carry this key, so strict extra-key validation would otherwise reject
+        them; it never reached the model, so dropping it changes no run.
+        """
+        if isinstance(values, Mapping) and "narp_trans_site" in values:
+            values = {k: v for k, v in values.items() if k != "narp_trans_site"}
+            warnings.warn(
+                "SiteProperties: field 'narp_trans_site' was removed in schema "
+                "2026.6.dev25 because the model never read it; remove it or run "
+                "'suews schema migrate'.",
+                DeprecationWarning,
+                stacklevel=4,
+            )
+        return values
+
     @model_validator(mode="wrap")
     @classmethod
     def _contextualise_optional_snow_block(
@@ -5075,7 +5072,6 @@ class SiteProperties(DataModelBase):
         spartacus_active = _SPARTACUS_ACTIVE_CONTEXT.get()
         vl_active = _VERTICAL_LAYERS_ACTIVE_CONTEXT.get()
         roughness_in_active = _ROUGHNESS_IN_ACTIVE_CONTEXT.get()
-        narp_active = _NARP_ACTIVE_CONTEXT.get()
         lambda_c_active = _LAMBDA_C_ACTIVE_CONTEXT.get()
         rsl_code = _RSL_METHOD_CONTEXT.get()
         in_config_ctx = any(
@@ -5087,7 +5083,6 @@ class SiteProperties(DataModelBase):
                 spartacus_active,
                 vl_active,
                 roughness_in_active,
-                narp_active,
                 lambda_c_active,
             )
         )
@@ -5102,7 +5097,6 @@ class SiteProperties(DataModelBase):
                     spartacus_active=spartacus_active,
                     vertical_layers_active=vl_active,
                     roughness_in_active=roughness_in_active,
-                    narp_active=narp_active,
                     lambda_c_active=lambda_c_active,
                     rsl_method_code=rsl_code,
                 )
@@ -5135,7 +5129,6 @@ class SiteProperties(DataModelBase):
         scalar_active_map: dict[str, bool] = {
             "z0m_in": roughness_in_active is not False,
             "zdm_in": roughness_in_active is not False,
-            "narp_trans_site": narp_active is not False,
             "lambda_c": lambda_c_active is not False,
             "pipecapacity": non_water_on,
             "runofftowater": runoff_on,
@@ -5182,7 +5175,6 @@ class SiteProperties(DataModelBase):
                 spartacus_active=spartacus_active,
                 vertical_layers_active=vl_active,
                 roughness_in_active=roughness_in_active,
-                narp_active=narp_active,
                 lambda_c_active=lambda_c_active,
                 rsl_method_code=rsl_code,
             )
@@ -5211,7 +5203,6 @@ class SiteProperties(DataModelBase):
     @field_serializer(
         "z0m_in",
         "zdm_in",
-        "narp_trans_site",
         "lambda_c",
         "pipecapacity",
         "runofftowater",
@@ -5541,7 +5532,6 @@ class SiteProperties(DataModelBase):
             "zdm_in",
             "pipecapacity",
             "runofftowater",
-            "narp_trans_site",
             "n_buildings",
             "h_std",
             "lambda_c",
@@ -5666,7 +5656,6 @@ class SiteProperties(DataModelBase):
                 _SPARTACUS_ACTIVE_CONTEXT.get(),
                 _VERTICAL_LAYERS_ACTIVE_CONTEXT.get(),
                 _ROUGHNESS_IN_ACTIVE_CONTEXT.get(),
-                _NARP_ACTIVE_CONTEXT.get(),
                 _LAMBDA_C_ACTIVE_CONTEXT.get(),
             )
         )
@@ -5675,8 +5664,6 @@ class SiteProperties(DataModelBase):
         if in_config_ctx:
             if _ROUGHNESS_IN_ACTIVE_CONTEXT.get() is False:
                 inactive_scalar_set.update(("z0m_in", "zdm_in"))
-            if _NARP_ACTIVE_CONTEXT.get() is False:
-                inactive_scalar_set.add("narp_trans_site")
             if _LAMBDA_C_ACTIVE_CONTEXT.get() is False:
                 inactive_scalar_set.add("lambda_c")
             if not site_non_water_active(land_cover_obj):
@@ -5699,7 +5686,6 @@ class SiteProperties(DataModelBase):
             "zdm_in",
             "pipecapacity",
             "runofftowater",
-            "narp_trans_site",
             "n_buildings",
             "h_std",
             "lambda_c",

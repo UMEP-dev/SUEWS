@@ -347,7 +347,6 @@
   "narp_emis_snow": {
     "SnowCode": "Emissivity"
   },
-  "narp_trans_site": "NARP_Trans",
   "ohm_coef": {
     "Code_Paved": {
       "OHMCode_SummerWet": [

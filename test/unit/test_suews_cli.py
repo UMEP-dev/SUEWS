@@ -1245,3 +1245,79 @@ def test_command_line_rst_uses_sphinx_click() -> None:
     assert ".. click:: supy.cmd.suews_cli:cli" in text
     assert ":prog: suews" in text
     assert ":nested: full" in text
+
+
+# ---------------------------------------------------------------------------
+# Output paths inside a missing parent directory (gh#2552)
+# ---------------------------------------------------------------------------
+
+_LEGACY_2025A_RUNCONTROL = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "legacy_format"
+    / "2025a"
+    / "RunControl.nml"
+)
+
+
+@pytest.mark.os_compat
+@pytest.mark.parametrize(
+    ("fmt", "filename", "loader"),
+    [
+        ("json", "schema.json", json.loads),
+        ("yaml", "schema.yaml", yaml.safe_load),
+    ],
+)
+def test_schema_export_creates_missing_parent_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: str, filename: str, loader
+) -> None:
+    """``suews schema export -o docs/<file>`` works where ``docs/`` does not exist."""
+    monkeypatch.chdir(tmp_path)
+    relative_output = Path("docs") / filename
+    assert not relative_output.parent.exists()
+
+    result = CliRunner().invoke(
+        suews_cli_root,
+        ["schema", "export", "--format", fmt, "-o", str(relative_output)],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "Export failed" not in result.output
+    schema = loader((tmp_path / relative_output).read_text(encoding="utf-8"))
+    assert "properties" in schema
+
+
+@pytest.mark.os_compat
+def test_convert_table_creates_missing_parent_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``suews convert -i RunControl.nml -o newdir/config.yml`` creates ``newdir/``."""
+    assert _LEGACY_2025A_RUNCONTROL.is_file(), _LEGACY_2025A_RUNCONTROL
+    monkeypatch.chdir(tmp_path)
+    relative_output = Path("newdir") / "config.yml"
+    assert not relative_output.parent.exists()
+
+    result = CliRunner().invoke(
+        suews_cli_root,
+        ["convert", "-i", str(_LEGACY_2025A_RUNCONTROL), "-o", str(relative_output)],
+    )
+
+    assert result.exit_code == 0, result.output
+    converted = yaml.safe_load((tmp_path / relative_output).read_text(encoding="utf-8"))
+    assert converted["sites"], "converted YAML has no sites"
+
+
+@pytest.mark.os_compat
+def test_config_to_yaml_creates_missing_parent_dir(tmp_path: Path) -> None:
+    """``SUEWSConfig.to_yaml`` owns the write, so it creates missing parents itself."""
+    from importlib.resources import as_file
+
+    from supy.data_model.core.config import SUEWSConfig
+
+    with as_file(files("supy").joinpath("sample_data", "sample_config.yml")) as sample:
+        config = SUEWSConfig.from_yaml(str(sample))
+    output = tmp_path / "a" / "b" / "config.yml"
+
+    config.to_yaml(output)
+
+    assert SUEWSConfig.from_yaml(str(output)).name == config.name

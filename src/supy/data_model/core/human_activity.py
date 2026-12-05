@@ -2,6 +2,7 @@ from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass
 import math
+import numbers
 from typing import Any, Optional, Union
 import warnings
 
@@ -556,6 +557,66 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
+_WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
+
+def daywat_flag_error(daywat: Any) -> str | None:
+    """Describe ``irrigation.daywat`` weekday flags other than 0 or 1 (gh#517).
+
+    Parameters
+    ----------
+    daywat : Any
+        The ``daywat`` weekly profile (or ``None``). Unset weekdays pass.
+
+    Returns
+    -------
+    str or None
+        The error message naming every offending weekday, or ``None`` when
+        each set flag is exactly 0 or 1.
+    """
+    if daywat is None:
+        return None
+    # A whole-profile replacement after loading can leave a plain mapping here.
+    if isinstance(daywat, Mapping):
+        daywat_get = daywat.get
+    else:
+
+        def daywat_get(day: str) -> Any:
+            return getattr(daywat, day, None)
+
+    bad = []
+    for day in _WEEKDAYS:
+        value = daywat_get(day)
+        if isinstance(value, RefValue):
+            value = value.value
+        if value is None:
+            continue
+        # numbers.Real also covers NumPy scalars (np.int64, np.float32), which
+        # a post-load assignment can leave in place.
+        if not (
+            isinstance(value, numbers.Real)
+            and math.isfinite(value)
+            and float(value) in {0.0, 1.0}
+        ):
+            bad.append(f"{day}={value!r}")
+    if not bad:
+        return None
+    return (
+        "irrigation.daywat flags must be 0 (no irrigation) or 1 "
+        f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
+        "Use irrigation.daywatper for the fraction of properties "
+        "irrigating on a given day."
+    )
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -709,6 +770,20 @@ class IrrigationParams(
             active=False, water_use_modelled=bool(water_use_ctx)
         )
         return inst
+
+    @field_validator("daywat", mode="after")
+    @classmethod
+    def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
+        """Require each ``daywat`` weekday flag to be exactly 0 or 1 (gh#517).
+
+        The kernel stores these flags as reals but treats them as on/off
+        switches, so any other value (a fraction, 2, NaN) has no defined
+        meaning. ``None`` (unset) is still accepted.
+        """
+        message = daywat_flag_error(v)
+        if message is not None:
+            raise ValueError(message)
+        return v
 
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
@@ -959,6 +1034,12 @@ class IrrigationParams(
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
         daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
+        # In df_state an unset weekday flag is NaN (a multi-grid frame turns a
+        # None into NaN), so read it back as unset rather than as a bad flag.
+        for day in _WEEKDAYS:
+            flag = getattr(daywat, day, None)
+            if isinstance(flag, (float, np.floating)) and math.isnan(flag):
+                setattr(daywat, day, None)
 
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active

@@ -16,12 +16,6 @@ mappings:
     classification: "accepted_exception"
   - selector:
       ledger: "S"
-      group: "debt_building_layer_soil"
-    contract: "C-VALID"
-    issue: 2575
-    classification: "defect"
-  - selector:
-      ledger: "S"
       group: "debt_anthro_co2"
     contract: "C-VALID"
     issue: 2309
@@ -152,13 +146,6 @@ mappings:
       owner_issue: "#2309"
     contract: "C-VALID"
     issue: 2309
-    classification: "defect"
-  - selector:
-      ledger: "M"
-      category: "active_gap"
-      owner_issue: "#2575"
-    contract: "C-VALID"
-    issue: 2575
     classification: "defect"
   - selector:
       ledger: "M"

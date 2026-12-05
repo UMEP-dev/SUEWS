@@ -270,6 +270,30 @@ def _check_columns_in_file(file_path, columns_to_check):
     return False
 
 
+def _locate_table(input_path, actual_input_dir, file):
+    """Return the path of table ``file`` that a run would read.
+
+    The loader reads tables from ``FileInputPath``, so that directory is
+    searched first; the directory holding ``RunControl.nml`` and its
+    ``Input/`` subdirectory are fallbacks for table sets whose
+    ``FileInputPath`` does not hold the file. Searching the root first
+    let a stray table beside ``RunControl.nml`` decide the release of
+    tables the loader never reads (gh#2553).
+
+    Returns
+    -------
+    Path
+        First existing candidate, or the last candidate when none exists.
+    """
+    candidates = [input_path / file, input_path / "Input" / file]
+    if actual_input_dir:
+        candidates.insert(0, actual_input_dir / file)
+    for path in candidates:
+        if path.exists():
+            return path
+    return candidates[-1]
+
+
 def _check_columns(input_path, check_columns):
     """Check if required columns exist in specified files."""
     # Try to read RunControl.nml to get actual input path
@@ -289,16 +313,7 @@ def _check_columns(input_path, check_columns):
             pass
 
     for file, columns in check_columns.items():
-        # Check root first
-        file_path = input_path / file
-
-        # Then check actual input directory from RunControl
-        if not file_path.exists() and actual_input_dir:
-            file_path = actual_input_dir / file
-
-        # Fallback to Input/ subdirectory
-        if not file_path.exists():
-            file_path = input_path / "Input" / file
+        file_path = _locate_table(input_path, actual_input_dir, file)
 
         if not _check_columns_in_file(file_path, columns):
             return False
@@ -325,16 +340,7 @@ def _check_negative_columns(input_path, negative_columns):
             pass
 
     for file, columns in negative_columns.items():
-        # Check root first
-        file_path = input_path / file
-
-        # Then check actual input directory from RunControl
-        if not file_path.exists() and actual_input_dir:
-            file_path = actual_input_dir / file
-
-        # Fallback to Input/ subdirectory
-        if not file_path.exists():
-            file_path = input_path / "Input" / file
+        file_path = _locate_table(input_path, actual_input_dir, file)
 
         if not file_path.exists():
             # If file doesn't exist, that's fine for negative check

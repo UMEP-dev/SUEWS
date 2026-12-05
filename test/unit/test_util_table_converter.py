@@ -344,6 +344,31 @@ class TestTableVersionDetectionAndHelpers:
         assert detected in expected_set
 
     @pytest.mark.parametrize(
+        ("tables_ver", "stray_ver"),
+        [
+            pytest.param("2025a", "2024a", id="stray-old-siteselect-beside-namelist"),
+            pytest.param("2024a", "2025a", id="stray-new-siteselect-beside-namelist"),
+        ],
+    )
+    def test_detect_table_version_reads_fileinputpath_tables_first(
+        self, tmp_path, tables_ver, stray_ver
+    ):
+        """A stray table beside RunControl.nml does not decide the release.
+
+        The loader reads ``FileInputPath``; detection must read the same
+        tables, or ``suews run`` could refuse a loadable set and
+        ``convert_to_yaml`` could skip a needed conversion (gh#2553).
+        """
+        run_dir = tmp_path / "site"
+        shutil.copytree(_LEGACY_FORMAT_ROOT / tables_ver, run_dir)
+        shutil.copyfile(
+            _LEGACY_FORMAT_ROOT / stray_ver / "Input" / "SUEWS_SiteSelect.txt",
+            run_dir / "SUEWS_SiteSelect.txt",
+        )
+
+        assert table_mod.detect_table_version(run_dir) == tables_ver
+
+    @pytest.mark.parametrize(
         ("nml_body", "gridlayout_name"),
         [
             pytest.param(

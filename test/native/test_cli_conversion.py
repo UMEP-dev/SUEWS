@@ -313,6 +313,134 @@ class TestCLIConversion:
         assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
 
 
+# ========== PUBLIC API: TABLE RELEASE DETECTION (gh#2553) ==========
+
+_LEGACY_FORMAT_DIR = Path(__file__).parent.parent / "fixtures/legacy_format"
+
+
+def _copy_current_tables_with_comment(dest: Path) -> Path:
+    """Copy the 2025a tables with a comment line above the SiteSelect header.
+
+    The loader skips ``!`` lines, so the copy still loads; release detection
+    reads the second line of ``SUEWS_SiteSelect.txt`` as the header and so
+    misreads it as an older release. Returns the copy's ``RunControl.nml``.
+    """
+    import shutil
+
+    shutil.copytree(_LEGACY_FORMAT_DIR / "2025a", dest)
+    path_siteselect = dest / "Input" / "SUEWS_SiteSelect.txt"
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines(keepends=True)
+    lines.insert(1, "! site notes kept with the table\n")
+    path_siteselect.write_text("".join(lines), encoding="utf-8")
+    return dest / "RunControl.nml"
+
+
+def _site_without_paths(path_yaml: Path) -> dict:
+    """Return the first site of a converted YAML, for content comparison."""
+    payload = yaml.safe_load(path_yaml.read_text(encoding="utf-8"))
+    return payload["sites"][0]
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_detects_legacy_release_without_from_ver(tmp_path):
+    """``convert_to_yaml`` without ``from_ver`` converts 2024a tables.
+
+    Before gh#2553 the tables were read as 2025a and loading failed with
+    ``Failed to load SUEWS tables: ('n_buildings', 'base', 'base')``. The
+    detected release must give the same site as naming it explicitly.
+    """
+    from supy.util.converter import convert_to_yaml
+
+    path_runcontrol = _LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"
+    path_detected = tmp_path / "detected" / "config.yml"
+    path_named = tmp_path / "named" / "config.yml"
+    path_detected.parent.mkdir()
+    path_named.parent.mkdir()
+
+    convert_to_yaml(str(path_runcontrol), str(path_detected))
+    convert_to_yaml(str(path_runcontrol), str(path_named), from_ver="2024a")
+
+    assert _site_without_paths(path_detected) == _site_without_paths(path_named)
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_undetected_release_names_from_ver(tmp_path, monkeypatch):
+    """A load failure on undetected tables tells the caller to pass ``from_ver``."""
+    import click
+
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
+
+    # raising=False: master has no detect_table_version in this module, and
+    # the test must still reach the message check there and fail on it
+    monkeypatch.setattr(
+        yaml_converter, "detect_table_version", lambda _: None, raising=False
+    )
+
+    with pytest.raises(click.ClickException) as excinfo:
+        convert_to_yaml(
+            str(_LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"),
+            str(tmp_path / "config.yml"),
+        )
+
+    message = excinfo.value.message
+    assert "n_buildings" in message
+    assert "from_ver" in message
+    assert "2024a" in message  # listed among the supported releases
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_load_failure_after_detection_names_both_releases(
+    tmp_path, monkeypatch
+):
+    """After a detected conversion, a load failure names source and target."""
+    import click
+
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
+
+    def _fail(_path):
+        raise KeyError("probe")
+
+    monkeypatch.setattr(yaml_converter, "load_InitialCond_grid_df", _fail)
+
+    with pytest.raises(click.ClickException) as excinfo:
+        convert_to_yaml(
+            str(_LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"),
+            str(tmp_path / "config.yml"),
+        )
+
+    message = excinfo.value.message
+    assert "detected as release 2024a and converted to 2025a" in message
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_commented_current_tables_load_directly(
+    tmp_path, monkeypatch
+):
+    """2025a tables that load are converted as they are, whatever detection says.
+
+    Detection misreads a SiteSelect table with a ``!`` line above its header
+    as an older release. Converting from that release would rewrite tables
+    the loader already reads, so detection is consulted only after a direct
+    load fails (gh#2553).
+    """
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
+    from supy.util.converter.table import detect_table_version
+
+    def _no_table_conversion(*args, **kwargs):
+        raise AssertionError("tables that load as 2025a were converted")
+
+    monkeypatch.setattr(yaml_converter, "convert_table", _no_table_conversion)
+
+    path_runcontrol = _copy_current_tables_with_comment(tmp_path / "tables")
+    # The case is meaningful only while detection misreads these tables
+    assert detect_table_version(path_runcontrol.parent) not in {None, "2025a"}
+    path_yaml = tmp_path / "config.yml"
+
+    convert_to_yaml(str(path_runcontrol), str(path_yaml))
+
+    assert path_yaml.is_file()
+
+
 # ========== CLI: DF_STATE FROM A RUN (gh#2554) ==========
 
 

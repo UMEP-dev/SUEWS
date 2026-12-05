@@ -15,7 +15,9 @@
 ###########################################################################
 
 import logging
+import os
 from pathlib import Path
+import shlex
 from typing import Mapping, Optional
 import warnings
 
@@ -71,6 +73,74 @@ def _warn_functional_deprecation(name: str) -> None:
     )
 
 
+def _quote_cli_arg(value: str) -> str:
+    """Quote ``value`` as one argument for the user's shell.
+
+    Parameters
+    ----------
+    value : str
+        Argument to quote, such as a file path.
+
+    Returns
+    -------
+    str
+        ``value`` in double quotes on Windows, where ``cmd.exe`` then takes
+        ``&``, ``|``, ``<``, ``>`` and ``^`` literally (a Windows file name
+        cannot contain ``"``; ``%`` can still expand a variable), and quoted
+        for a POSIX shell elsewhere, so a pasted command passes it unchanged.
+    """
+    if os.name == "nt":
+        return f'"{value}"'
+    return shlex.quote(value)
+
+
+def _explain_legacy_tables(path_runcontrol: Path, error: Exception) -> None:
+    """Explain a failed namelist load caused by tables from an older release.
+
+    The namelist loader reads 2025a tables only. Tables from an older release
+    fail deep inside it on the first column 2025a added (for example
+    ``KeyError: ('n_buildings', 'base', 'base')``). This is called only after
+    the load has failed, so detection never refuses tables the loader reads
+    (gh#2553); when it finds an older release, the failure is reported with
+    the conversion that upgrades the tables.
+
+    Release detection reads the ``RunControl.nml`` in the namelist's
+    directory, so a namelist under another name is left to the loader's own
+    error: detecting from a neighbouring ``RunControl.nml`` could judge tables
+    the run never reads.
+
+    Parameters
+    ----------
+    path_runcontrol : Path
+        Resolved path of the namelist that failed to load.
+    error : Exception
+        The loader's error, chained as the cause.
+
+    Raises
+    ------
+    ValueError
+        When the tables are detected as a release older than 2025a. Otherwise
+        the function returns and the caller re-raises ``error``.
+    """
+    # Deferred: the converter package imports from this module's dependencies
+    from .util.converter.table import detect_table_version
+
+    path_canonical = path_runcontrol.parent / "RunControl.nml"
+    if not path_canonical.is_file() or not path_canonical.samefile(path_runcontrol):
+        return
+    ver_detected = detect_table_version(path_runcontrol.parent)
+    if ver_detected is None or ver_detected == "2025a":
+        return
+    path_quoted = _quote_cli_arg(str(path_runcontrol))
+    raise ValueError(
+        f"{path_runcontrol} could not be loaded: it appears to use SUEWS "
+        f"{ver_detected} tables, but running a namelist directly supports "
+        f"2025a tables only. Convert it to YAML first: suews convert -i "
+        f"{path_quoted} -o config.yml, then suews run config.yml "
+        f"(loader error: {type(error).__name__}: {error})"
+    ) from error
+
+
 def _load_namelist_state(
     path_runcontrol: str,
     force_reload=True,
@@ -82,11 +152,14 @@ def _load_namelist_state(
         raise ValueError(
             "The legacy CLI state loader only accepts RunControl.nml files."
         )
-
-    df_state_init = load_InitialCond_grid_df(
-        path_runcontrol,
-        force_reload=force_reload,
-    )
+    try:
+        df_state_init = load_InitialCond_grid_df(
+            path_runcontrol,
+            force_reload=force_reload,
+        )
+    except Exception as e:
+        _explain_legacy_tables(path_runcontrol, e)
+        raise
     if check_input:
         list_issues = check_state(df_state_init)
         if isinstance(list_issues, list):

@@ -27,8 +27,9 @@ assignees: ''
 VERSION="YYYY.M.D"
 TITLE="Feature Name"
 git fetch origin master
-MERGE_SHA=$(gh pr list --state merged --search "Release $VERSION" \
+MERGE_SHA=$(gh pr list --state merged --base master --head "release/$VERSION" \
   --json mergeCommit --jq '.[0].mergeCommit.oid')
+git merge-base --is-ancestor "$MERGE_SHA" origin/master
 git tag -a "$VERSION" "$MERGE_SHA" -m "$TITLE
 
 Key changes:

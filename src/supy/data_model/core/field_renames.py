@@ -849,8 +849,9 @@ STEBBSPROPERTIES_DEV12_RENAMES: Dict[str, str] = {
 # emitting a spurious DeprecationWarning for a valid config (and failing where
 # `DeprecationWarning` is promoted to an error). The FULL DEV8 map is still used
 # for the bridge legacy-col chain (`_build_stebbs_dev_to_pascal`) and the
-# raw-YAML composed map (which prunes the 2-cycle itself), so only the Pydantic
-# application needs the pruned form.
+# raw-YAML composed map (which prunes the 2-cycle itself). The Pydantic
+# application and the schema migrator's dev10 -> dev11 step
+# (`yaml_upgrade._STEBBS_RENAMES_RULE2_TO_DEV11`, gh#2555) use the pruned form.
 STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC: Dict[str, str] = {
     old: new
     for old, new in STEBBSPROPERTIES_DEV8_RENAMES.items()

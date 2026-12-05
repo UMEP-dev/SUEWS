@@ -2270,3 +2270,76 @@ def test_dev22_to_dev23_advisory_preserves_lai_values_and_stays_silent_for_obser
     upgrade_yaml(in_yml, out_yml)
     loaded = SUEWSConfig.from_yaml(str(out_yml))
     assert loaded.schema_version == CURRENT_SCHEMA_VERSION
+
+
+class TestDaylightControlRenameLogging:
+    """A forward migration logs each rename once, in one direction (gh#2555).
+
+    The 2026.5 handler runs the dev10 -> dev11 rename layer
+    (``daylight_control`` -> ``control_daylight``) straight before the
+    dev11 -> dev12 layer that reverts it. Applying the reverted edge
+    renamed the field and renamed it back, so a migration from a
+    2026.5-labelled file logged two contradictory rename lines.
+    """
+
+    _FIXTURE = REPO_ROOT / "test" / "fixtures" / "release_configs" / "2026.6.5.yml"
+
+    @staticmethod
+    def _stebbs_blocks(payload: dict) -> list[dict]:
+        return [
+            site["properties"]["stebbs"]
+            for site in payload["sites"]
+            if isinstance(site.get("properties", {}).get("stebbs"), dict)
+        ]
+
+    def test_schema_migrate_cli_does_not_log_daylight_control_round_trip(
+        self, tmp_path: Path
+    ):
+        from supy.cmd.suews_cli import cli as suews_cli_root
+
+        source = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        assert source["schema_version"] == "2026.5"
+        source_values = [
+            block["daylight_control"] for block in self._stebbs_blocks(source)
+        ]
+        assert source_values, "fixture has no stebbs.daylight_control"
+        config = tmp_path / "config.yml"
+        config.write_text(self._FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+        out_dir = tmp_path / "migrated"
+
+        result = CliRunner().invoke(
+            suews_cli_root, ["schema", "migrate", str(config), "-o", str(out_dir)]
+        )
+
+        assert result.exit_code == 0, result.output
+        assert "control_daylight" not in result.stderr
+        migrated = yaml.safe_load(
+            (out_dir / "config.yml").read_text(encoding="utf-8")
+        )
+        assert [
+            block["daylight_control"] for block in self._stebbs_blocks(migrated)
+        ] == source_values
+        assert all(
+            "control_daylight" not in block for block in self._stebbs_blocks(migrated)
+        )
+
+    def test_dev9_spelling_is_renamed_once_to_daylight_control(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        for block in self._stebbs_blocks(cfg):
+            block["control_daylight"] = block.pop("daylight_control")
+
+        migrated = SchemaMigrator().migrate(cfg, from_version="2026.5")
+
+        log_lines = [
+            line
+            for line in capsys.readouterr().err.splitlines()
+            if "daylight" in line
+        ]
+        assert log_lines == [
+            "[yaml-upgrade]   renamed 'control_daylight' -> 'daylight_control'"
+        ] * len(self._stebbs_blocks(cfg))
+        for block in self._stebbs_blocks(migrated):
+            assert block["daylight_control"] == {"value": 1}
+            assert "control_daylight" not in block

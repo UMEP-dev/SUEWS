@@ -42,7 +42,7 @@ from ...data_model.core.field_renames import (
     ARCHETYPEPROPERTIES_DEV12_RENAMES,
     CO2PARAMS_RENAMES,
     STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES,
+    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
     STEBBSPROPERTIES_DEV12_RENAMES,
     STEBBSPROPERTIES_RENAMES,
     SURFACEPROPERTIES_RENAMES,
@@ -515,11 +515,18 @@ _ARCH_RENAMES_DEV6_TO_DEV7: tuple[tuple[str, str], ...] = tuple(
 # volume_hot_water_tank/profile_* HVAC) on the `building_archetype` container, and
 # StebbsProperties Rule-2 reorder (44 renames) on the `stebbs` container. Both
 # are pure key reorders sourced from the canonical dicts in field_renames.py.
+#
+# The StebbsProperties list leaves out the renames that the dev11 -> dev12
+# step reverts (today only `daylight_control` -> `control_daylight`). The two
+# steps always run back to back in `_migrate_2026_5_to_current`, so applying
+# the reverted edge only renamed a field and renamed it back, logging two
+# contradictory lines for one unchanged field (gh#2555). The Pydantic chain
+# and the composed raw-YAML map already leave the reverted edge out.
 _ARCH_RENAMES_TIER1_TO_DEV11: tuple[tuple[str, str], ...] = tuple(
     ARCHETYPEPROPERTIES_DEV7_RENAMES.items()
 )
 _STEBBS_RENAMES_RULE2_TO_DEV11: tuple[tuple[str, str], ...] = tuple(
-    STEBBSPROPERTIES_DEV8_RENAMES.items()
+    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC.items()
 )
 
 # Fields dropped at dev10 -> dev11 (D. Hertwig col D, 2026-05). Each drop carries

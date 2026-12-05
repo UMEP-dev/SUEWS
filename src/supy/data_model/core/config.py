@@ -9832,7 +9832,7 @@ class SUEWSConfig(DataModelBase):
         Parameters
         ----------
         path : str
-            Output YAML file path.
+            Output YAML file path. Missing parent directories are created.
         include_internal : bool
             If True, preserve internal-only fields for lossless round-tripping.
             Set to False to produce a clean user-facing YAML export.
@@ -10288,6 +10288,11 @@ class SUEWSConfig(DataModelBase):
         if not include_internal:
             _strip_internal_fields(config_dict, type(self))
 
+        # Create missing parent directories, as the YAML upgrade path and
+        # ``suews schema migrate --output-dir`` already do, so that
+        # ``suews convert -o newdir/config.yml`` works in an empty directory
+        # (gh#2552).
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
         with open(path, "w", encoding="utf-8") as file:
             yaml.dump(
                 config_dict,

@@ -295,8 +295,10 @@ def test_output_error_names_unrestored_outputs_in_both_cli_renderers(
         .read_text(encoding="utf-8"),
         encoding="utf-8",
     )
+    # The command publishes through publish_validation_outputs, which hands
+    # the final replacement to _publish_abc_outputs.
     monkeypatch.setattr(
-        orchestrator, "_run_abc_staged", _publication_failure_with_rollback_note
+        orchestrator, "_publish_abc_outputs", _publication_failure_with_rollback_note
     )
 
     result = CliRunner().invoke(

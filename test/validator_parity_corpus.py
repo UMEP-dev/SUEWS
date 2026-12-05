@@ -220,6 +220,9 @@ PROFILES: dict[str, dict[str, Any]] = {
 CLI_PROFILES: dict[str, list[str]] = {
     "cli": [],
     "cli_apply": ["--science-fixes", "apply"],
+    "cli_dev": ["--mode", "dev"],
+    "cli_forcing_off": ["--forcing", "off"],
+    "cli_collect": ["--continue-on-error"],
 }
 
 
@@ -240,6 +243,26 @@ CLI_CASES: tuple[str, ...] = (
     "unknown_model_key",
     "release_2026.6.5",
 )
+
+
+#: Command profiles that run on only some of ``CLI_CASES``. Each covers one
+#: option of the command, so it runs on the cases where that option can change
+#: the outcome; the rest run on every case in ``CLI_CASES``.
+CLI_PROFILE_CASES: dict[str, tuple[str, ...]] = {
+    "cli_dev": ("sample", "unknown_model_key"),
+    "cli_forcing_off": ("sample",),
+    "cli_collect": ("typo_and_sfr", "bad_enum_and_sfr"),
+}
+
+
+def cli_profiles_for(case: str) -> list[str]:
+    """Return the command profiles that run on *case*."""
+    if case not in CLI_CASES:
+        return []
+    return [
+        name for name in CLI_PROFILES
+        if case in CLI_PROFILE_CASES.get(name, CLI_CASES)
+    ]
 
 
 def case_names() -> list[str]:
@@ -581,8 +604,9 @@ def snapshot_case(
                 case_path = write_case(name, Path(tmp))
                 for prof_name, prof in PROFILES.items():
                     record[prof_name] = _run_one(case_path, prof)
-        if cli and name in CLI_CASES:
-            for prof_name, args in CLI_PROFILES.items():
+        if cli:
+            for prof_name in cli_profiles_for(name):
+                args = CLI_PROFILES[prof_name]
                 with tempfile.TemporaryDirectory(prefix="validator-parity-") as tmp:
                     case_path = write_case(name, Path(tmp))
                     record[prof_name] = _run_cli(case_path, args)

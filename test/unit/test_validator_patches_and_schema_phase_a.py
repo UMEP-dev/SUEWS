@@ -508,7 +508,7 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     assert applied_sum == pytest.approx(1.0, abs=1e-10)
 
     # 3. Error exit on missing critical physics: exit 1, critical placeholder present,
-    #    optional field stays omitted, evidence directory recorded in JSON envelope.
+    #    optional field stays omitted, and no workspace left beside the input.
     bad_cfg = tmp_path / "missing_crit.yml"
     bad_payload = deepcopy(payload)
     bad_payload["model"]["physics"].pop("net_radiation", None)
@@ -535,9 +535,8 @@ def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error
     assert fail_proc.returncode == 1, fail_proc.stdout + fail_proc.stderr
     fail_env = json.loads(fail_proc.stdout)
     assert fail_env["status"] == "error"
-    evidence_dir = Path(fail_env["data"]["evidence_dir"])
-    assert evidence_dir.is_dir()
-    assert list(tmp_path.glob(".suews-validate-*")) == [evidence_dir]
+    assert "evidence_dir" not in fail_env["data"]
+    assert not list(tmp_path.glob(".suews-validate-*"))
     updated_bad = safe_load_yaml(
         (tmp_path / "updated_missing_crit.yml").read_text(encoding="utf-8")
     )

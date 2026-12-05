@@ -462,6 +462,97 @@ sites:
         self.assertNotIn("model.physics.rsl_method", extra_paths)
         self.assertNotIn("model.physics.gs_model", extra_paths)
 
+    def test_legacy_key_beside_its_current_spelling_is_left_in_place(self):
+        """A legacy key is not renamed onto a sibling that already has the new name."""
+        content = (
+            "model:\n"
+            "  physics:\n"
+            "    net_radiation:\n"
+            "      value: 3\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+            "sites:\n"
+            "- name: a\n"
+            "  properties:\n"
+            "    lat: 1\n"
+            "- netradiationmethod: 2\n"
+            "  other: 0\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
+
+        renamed, replacements = handle_renamed_parameters(
+            content.replace("    net_radiation:\n      value: 3\n", "")
+        )
+        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
+        self.assertEqual(
+            yaml.safe_load(renamed)["model"]["physics"]["net_radiation"]["value"], 1
+        )
+
+    def test_quoted_current_key_blocks_the_rename_in_either_order(self):
+        """A quoted current key counts as present, before or after the legacy key."""
+        current = '    "net_radiation":\n      value: 3\n'
+        legacy = "    netradiationmethod:\n      value: 1\n"
+        escaped = '    "net\\u005fradiation":\n      value: 3\n'
+        for body in (
+            current + legacy,
+            legacy + current,
+            current.replace('"', "'") + legacy,
+            escaped + legacy,
+        ):
+            content = "model:\n  physics:\n" + body
+            updated_content, replacements = handle_renamed_parameters(content)
+            self.assertEqual(replacements, [], body)
+            self.assertEqual(updated_content, content)
+
+    def test_current_key_merged_in_blocks_the_rename(self):
+        """A current key supplied through a YAML merge counts as present."""
+        content = (
+            "defaults: &defaults\n"
+            "  net_radiation:\n"
+            "    value: 3\n"
+            "model:\n"
+            "  physics:\n"
+            "    <<: *defaults\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
+
+    def test_legacy_key_merged_in_beside_current_key_is_left_in_place(self):
+        """A legacy key supplied through a YAML merge is not renamed in its source."""
+        content = (
+            "model:\n"
+            "  physics:\n"
+            "    <<: &legacy\n"
+            "      netradiationmethod:\n"
+            "        value: 1\n"
+            "    net_radiation:\n"
+            "      value: 3\n"
+        )
+        updated_content, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [])
+        self.assertEqual(updated_content, content)
+
+    def test_self_referencing_merge_does_not_recurse(self):
+        """A mapping that merges itself is read once, not followed forever."""
+        content = (
+            "model: &model\n"
+            "  <<: *model\n"
+            "  physics:\n"
+            "    netradiationmethod:\n"
+            "      value: 1\n"
+        )
+        _, replacements = handle_renamed_parameters(content)
+
+        self.assertEqual(replacements, [("netradiationmethod", "net_radiation")])
+
     def test_gh1417_legacy_control_blocks_do_not_gain_null_current_blocks(self):
         """Legacy control keys should migrate before Phase A structure checks."""
         legacy_data = deepcopy(self.standard_data)

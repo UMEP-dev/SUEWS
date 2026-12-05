@@ -98,67 +98,14 @@ unsafe extern "C" {
     );
 
     // -----------------------------------------------------------------------
-    // Legacy scalar OHM API and `OHM_STATE` facade (`c_api/ohm.f95`)
-    // Note: the scalar helpers duplicate `module_phys_ohm` formulas; this is
-    // a recorded BR-01 deviation (see `dev-ref/RUST_BRIDGE_AUDIT.md`).
+    // `OHM_STATE` facade (`c_api/ohm.f95`)
     // -----------------------------------------------------------------------
-
-    pub fn suews_ohm_qs_calc(
-        qn1: c_double,
-        dqndt: c_double,
-        a1: c_double,
-        a2: c_double,
-        a3: c_double,
-        qs: *mut c_double,
-        err: *mut c_int,
-    );
-
-    pub fn suews_ohm_dqndt_step(
-        dt: c_int,
-        dt_since_start: c_int,
-        qn1_av_prev: c_double,
-        qn1: c_double,
-        dqndt_prev: c_double,
-        qn1_av_next: *mut c_double,
-        dqndt_next: *mut c_double,
-        err: *mut c_int,
-    );
-
-    pub fn suews_ohm_step(
-        dt: c_int,
-        dt_since_start: c_int,
-        qn1_av_prev: c_double,
-        dqndt_prev: c_double,
-        qn1: c_double,
-        a1: c_double,
-        a2: c_double,
-        a3: c_double,
-        qn1_av_next: *mut c_double,
-        dqndt_next: *mut c_double,
-        qs: *mut c_double,
-        err: *mut c_int,
-    );
 
     pub fn suews_ohm_state_len(n_flat: *mut c_int, nsurf_out: *mut c_int, err: *mut c_int);
 
     pub fn suews_ohm_state_schema_version(schema_version: *mut c_int, err: *mut c_int);
 
     pub fn suews_ohm_state_default(flat: *mut c_double, n_flat: c_int, err: *mut c_int);
-
-    pub fn suews_ohm_state_step(
-        flat_in: *const c_double,
-        n_flat_in: c_int,
-        dt: c_int,
-        dt_since_start: c_int,
-        qn1: c_double,
-        a1: c_double,
-        a2: c_double,
-        a3: c_double,
-        flat_out: *mut c_double,
-        n_flat_out: c_int,
-        qs: *mut c_double,
-        err: *mut c_int,
-    );
 
     // -----------------------------------------------------------------------
     // Core control, forcing, timer and subsystem state facades

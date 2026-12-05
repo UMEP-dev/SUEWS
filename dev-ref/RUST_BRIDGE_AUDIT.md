@@ -11,7 +11,9 @@ reviewed snapshot, not their future merge status. A proposed fix is not evidence
 that this revision is fixed.
 
 Since this baseline, #1997, #1998, #1999 and #2000 have been closed by #1992 to #1995,
-and #2004 by #2009; the findings below describe the baseline, not current master.
+and #2004 by #2009. The legacy OHM scalar API rows (BR-01, `c_api/ohm.f95`) are
+resolved by removing that API under #2635: its copied formulas had drifted from
+`module_phys_ohm`. The findings below describe the baseline, not current master.
 
 ## Method and limits
 

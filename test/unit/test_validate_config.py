@@ -258,7 +258,14 @@ def _resolved_sample_dict():
     return copy.deepcopy(_resolved_sample_dict_template())
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+@pytest.mark.parametrize(
+    "pipeline",
+    [
+        "C",
+        # CI measured the ABC case at about 22 CPU-s on the Linux reference runner.
+        pytest.param("ABC", marks=pytest.mark.medium),
+    ],
+)
 def test_site_longitude_source_compatibility(tmp_path, pipeline):
     """Run the public CLI with canonical, alias-only and duplicate input."""
     import jsonschema

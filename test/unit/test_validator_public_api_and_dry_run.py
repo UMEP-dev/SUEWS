@@ -578,6 +578,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "phases"}
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     tmp_path: Path,
 ) -> None:

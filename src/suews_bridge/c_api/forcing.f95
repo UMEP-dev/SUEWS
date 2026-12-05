@@ -4,8 +4,7 @@
 MODULE module_c_api_forcing
    USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double, c_char
    USE module_c_api_common, ONLY: &
-      SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-      copy_to_c_buffer, suews_capi_error_text
+      SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 
    IMPLICIT NONE
 
@@ -55,7 +54,6 @@ MODULE module_c_api_forcing
    PUBLIC :: suews_forcing_len
    PUBLIC :: suews_forcing_schema_version
    PUBLIC :: suews_forcing_default
-   PUBLIC :: suews_forcing_error_message
 
 CONTAINS
 
@@ -188,20 +186,6 @@ CONTAINS
 
    END SUBROUTINE suews_forcing_pack
 
-
-   SUBROUTINE suews_forcing_error_message(code, buffer, buffer_len) BIND(C, name='suews_forcing_error_message')
-      IMPLICIT NONE
-
-      INTEGER(c_int), VALUE, INTENT(in) :: code
-      CHARACTER(c_char), INTENT(out) :: buffer(*)
-      INTEGER(c_int), VALUE, INTENT(in) :: buffer_len
-
-      CHARACTER(LEN=128) :: msg
-
-      CALL suews_capi_error_text(code, msg)
-      CALL copy_to_c_buffer(msg, buffer, buffer_len)
-
-   END SUBROUTINE suews_forcing_error_message
 
 END MODULE module_c_api_forcing
 

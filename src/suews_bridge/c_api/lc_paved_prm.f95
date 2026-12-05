@@ -4,8 +4,7 @@
 module module_c_api_lc_paved_prm
 use, intrinsic :: iso_c_binding, only: c_int, c_double, c_char
 use module_c_api_common, only: &
-   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-   copy_to_c_buffer, suews_capi_error_text
+   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_type_landcover, only: LC_PAVED_PRM
 
 implicit none
@@ -67,7 +66,6 @@ end type lc_paved_prm_shadow
 public :: suews_lc_paved_prm_len
 public :: suews_lc_paved_prm_schema_version
 public :: suews_lc_paved_prm_default
-public :: suews_lc_paved_prm_error_message
 public :: lc_paved_prm_unpack
 
 contains
@@ -214,20 +212,6 @@ subroutine lc_paved_prm_unpack(flat, n_flat, state, err)
    err = SUEWS_CAPI_OK
 
 end subroutine lc_paved_prm_unpack
-
-subroutine suews_lc_paved_prm_error_message(code, buffer, buffer_len) bind(C, name='suews_lc_paved_prm_error_message')
-   implicit none
-
-   integer(c_int), value, intent(in) :: code
-   character(c_char), intent(out) :: buffer(*)
-   integer(c_int), value, intent(in) :: buffer_len
-
-   character(LEN=128) :: msg
-
-   call suews_capi_error_text(code, msg)
-   call copy_to_c_buffer(msg, buffer, buffer_len)
-
-end subroutine suews_lc_paved_prm_error_message
 
 end module module_c_api_lc_paved_prm
 

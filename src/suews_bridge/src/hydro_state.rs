@@ -1,5 +1,5 @@
 use crate::codec::{
-    dims_element_count, field_index, require_field_dims, validate_flat_len, PayloadDims,
+    dims_element_count, require_field_dims, validate_flat_len, PayloadDims,
     ValuesPayloadWithDims,
 };
 use crate::error::BridgeError;
@@ -400,51 +400,6 @@ pub fn hydro_state_schema() -> Result<(usize, [usize; 6]), BridgeError> {
     ))
 }
 
-pub fn hydro_state_schema_info() -> Result<HydroStateSchema, BridgeError> {
-    let (flat_len, alloc_lens) = hydro_state_schema()?;
-    let schema_version_runtime = hydro_state_schema_version_runtime()?;
-    let field_names = hydro_state_field_names_with_lens(alloc_lens);
-
-    let mut allocatable_dims = PayloadDims::new();
-    allocatable_dims.insert(
-        HYDRO_STATE_SOILSTORE_ROOF_FIELD.to_string(),
-        vec![alloc_lens[0]],
-    );
-    allocatable_dims.insert(
-        HYDRO_STATE_STATE_ROOF_FIELD.to_string(),
-        vec![alloc_lens[1]],
-    );
-    allocatable_dims.insert(
-        HYDRO_STATE_SOILSTORE_WALL_FIELD.to_string(),
-        vec![alloc_lens[2]],
-    );
-    allocatable_dims.insert(
-        HYDRO_STATE_STATE_WALL_FIELD.to_string(),
-        vec![alloc_lens[3]],
-    );
-    allocatable_dims.insert(HYDRO_STATE_EV_ROOF_FIELD.to_string(), vec![alloc_lens[4]]);
-    allocatable_dims.insert(HYDRO_STATE_EV_WALL_FIELD.to_string(), vec![alloc_lens[5]]);
-
-    let expected_len = HYDRO_STATE_BASE_FLAT_LEN
-        .checked_add(alloc_lens.iter().sum::<usize>())
-        .ok_or(BridgeError::BadState)?;
-
-    if schema_version_runtime != HYDRO_STATE_SCHEMA_VERSION
-        || flat_len != expected_len
-        || flat_len != field_names.len()
-    {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(HydroStateSchema {
-        schema_version: HYDRO_STATE_SCHEMA_VERSION,
-        flat_len,
-        base_flat_len: HYDRO_STATE_BASE_FLAT_LEN,
-        field_names,
-        allocatable_dims,
-    })
-}
-
 pub fn hydro_state_schema_version() -> u32 {
     HYDRO_STATE_SCHEMA_VERSION
 }
@@ -551,11 +506,6 @@ pub fn hydro_state_field_names_with_lens(alloc_lens: [usize; 6]) -> Vec<String> 
 pub fn hydro_state_field_names() -> Result<Vec<String>, BridgeError> {
     let (_, alloc_lens) = hydro_state_schema()?;
     Ok(hydro_state_field_names_with_lens(alloc_lens))
-}
-
-pub fn hydro_state_field_index(name: &str) -> Option<usize> {
-    let names = hydro_state_field_names().ok()?;
-    field_index(&names, name)
 }
 
 pub fn hydro_state_to_map(state: &HydroState) -> BTreeMap<String, f64> {

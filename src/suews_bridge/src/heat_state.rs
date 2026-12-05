@@ -610,31 +610,6 @@ pub fn heat_state_schema() -> Result<(usize, usize, usize), BridgeError> {
     Ok((n_flat as usize, nlayer as usize, ndepth as usize))
 }
 
-pub fn heat_state_schema_info() -> Result<HeatStateSchema, BridgeError> {
-    let (flat_len, nlayer, ndepth) = heat_state_schema()?;
-    let schema_version_runtime = heat_state_schema_version_runtime()?;
-    let expected_len = heat_state_expected_flat_len(nlayer, ndepth)?;
-    let field_names = heat_state_field_names_with_dims(nlayer, ndepth);
-    let allocatable_dims = heat_state_dims_map(nlayer, ndepth);
-
-    if schema_version_runtime != HEAT_STATE_SCHEMA_VERSION
-        || flat_len != expected_len
-        || flat_len != field_names.len()
-    {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(HeatStateSchema {
-        schema_version: HEAT_STATE_SCHEMA_VERSION,
-        flat_len,
-        base_flat_len: HEAT_STATE_BASE_FLAT_LEN,
-        nlayer,
-        ndepth,
-        field_names,
-        allocatable_dims,
-    })
-}
-
 pub fn heat_state_schema_version() -> u32 {
     HEAT_STATE_SCHEMA_VERSION
 }
@@ -761,19 +736,10 @@ pub fn heat_state_field_names() -> Result<Vec<String>, BridgeError> {
     Ok(heat_state_field_names_with_dims(nlayer, ndepth))
 }
 
-pub fn heat_state_field_index(name: &str) -> Result<Option<usize>, BridgeError> {
-    let names = heat_state_field_names()?;
-    Ok(field_index(&names, name))
-}
-
 pub fn heat_state_to_map(state: &HeatState) -> BTreeMap<String, f64> {
     let names = heat_state_field_names_with_dims(state.nlayer, state.ndepth);
     let values = state.to_flat();
     names.into_iter().zip(values).collect()
-}
-
-pub fn heat_state_to_ordered_values(state: &HeatState) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn heat_state_to_values_payload(state: &HeatState) -> HeatStateValuesPayload {
@@ -782,10 +748,6 @@ pub fn heat_state_to_values_payload(state: &HeatState) -> HeatStateValuesPayload
         values: state.to_flat(),
         dims: heat_state_dims_map(state.nlayer, state.ndepth),
     }
-}
-
-pub fn heat_state_from_ordered_values(values: &[f64]) -> Result<HeatState, BridgeError> {
-    HeatState::from_ordered_values(values)
 }
 
 pub fn heat_state_from_values_payload(

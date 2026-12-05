@@ -229,13 +229,6 @@ suews_fields! {
     // (tair_av_5d, 1, ["tair_av_5d"], InterpKind::Instantaneous),
 }
 
-pub fn field_by_name(name: &str) -> Option<SuewsField> {
-    FIELD_DESCRIPTORS
-        .iter()
-        .find(|d| d.field.name().eq_ignore_ascii_case(name))
-        .map(|d| d.field)
-}
-
 pub fn descriptor_by_name(name: &str) -> Result<&'static FieldDescriptor, BridgeError> {
     FIELD_DESCRIPTORS
         .iter()
@@ -253,14 +246,6 @@ fn parse_ts5mindata_ir_field_index(name: &str) -> Option<usize> {
     let suffix = name.strip_prefix("ts5mindata_ir_")?;
     let one_based = suffix.parse::<usize>().ok()?;
     one_based.checked_sub(1)
-}
-
-pub fn descriptor_by_csv_name(name: &str) -> Option<&'static FieldDescriptor> {
-    FIELD_DESCRIPTORS.iter().find(|d| {
-        d.csv_names
-            .iter()
-            .any(|n| n.eq_ignore_ascii_case(name))
-    })
 }
 
 pub fn suews_forcing_schema() -> Result<(usize, usize), BridgeError> {
@@ -337,13 +322,6 @@ pub fn suews_forcing_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn suews_forcing_field_names() -> Vec<String> {
-    FIELD_DESCRIPTORS
-        .iter()
-        .map(|d| d.field.name().to_string())
-        .collect()
-}
-
 pub fn suews_forcing_field_names_with_ts_len(ts5mindata_ir_len: usize) -> Vec<String> {
     let mut names: Vec<String> = FIELD_DESCRIPTORS
         .iter()
@@ -363,10 +341,6 @@ pub fn suews_forcing_to_map(state: &SuewsForcing) -> BTreeMap<String, f64> {
     names.into_iter().zip(values).collect()
 }
 
-pub fn suews_forcing_to_ordered_values(state: &SuewsForcing) -> Vec<f64> {
-    state.to_flat()
-}
-
 pub fn suews_forcing_to_values_payload(state: &SuewsForcing) -> SuewsForcingValuesPayload {
     let mut dims = PayloadDims::new();
     dims.insert(
@@ -379,10 +353,6 @@ pub fn suews_forcing_to_values_payload(state: &SuewsForcing) -> SuewsForcingValu
         values: state.to_flat(),
         dims,
     }
-}
-
-pub fn suews_forcing_from_ordered_values(values: &[f64]) -> Result<SuewsForcing, BridgeError> {
-    SuewsForcing::from_ordered_values(values)
 }
 
 pub fn suews_forcing_from_values_payload(

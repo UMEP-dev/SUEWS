@@ -116,10 +116,6 @@ pub fn error_entry_field_names() -> Vec<String> {
     ]
 }
 
-pub fn error_entry_schema_version() -> u32 {
-    ERROR_ENTRY_SCHEMA_VERSION
-}
-
 pub fn error_entry_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;

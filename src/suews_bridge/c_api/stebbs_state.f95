@@ -5,8 +5,7 @@ module module_c_api_stebbs_state
 use, intrinsic :: iso_c_binding, only: c_int, c_int64_t, c_double, c_char
 use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 use module_c_api_common, only: &
-   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-   copy_to_c_buffer, suews_capi_error_text
+   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_type_stebbs, only: STEBBS_STATE
 
 implicit none
@@ -72,7 +71,6 @@ public :: suews_stebbs_state_len
 public :: suews_stebbs_state_schema_version
 public :: suews_stebbs_state_default
 public :: suews_stebbs_state_roundtrip
-public :: suews_stebbs_state_error_message
 public :: stebbs_state_unpack
 public :: stebbs_state_pack_real
 
@@ -1008,20 +1006,6 @@ subroutine suews_stebbs_state_roundtrip( &
    err = local_err
 
 end subroutine suews_stebbs_state_roundtrip
-
-subroutine suews_stebbs_state_error_message(code, buffer, buffer_len) bind(C, name='suews_stebbs_state_error_message')
-   implicit none
-
-   integer(c_int), value, intent(in) :: code
-   character(c_char), intent(out) :: buffer(*)
-   integer(c_int), value, intent(in) :: buffer_len
-
-   character(LEN=128) :: msg
-
-   call suews_capi_error_text(code, msg)
-   call copy_to_c_buffer(msg, buffer, buffer_len)
-
-end subroutine suews_stebbs_state_error_message
 
 end module module_c_api_stebbs_state
 

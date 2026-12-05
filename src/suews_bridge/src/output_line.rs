@@ -9,7 +9,7 @@
 //! registry (`src/supy/data_model/output/`).
 
 use crate::codec::{
-    field_index, from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
+    from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
     StateCodec, TypeSchema, ValuesPayload,
 };
 use crate::error::BridgeError;
@@ -269,10 +269,6 @@ pub fn output_line_field_names() -> Vec<String> {
     names
 }
 
-pub fn output_line_schema_version() -> u32 {
-    OUTPUT_LINE_SCHEMA_VERSION
-}
-
 pub fn output_line_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -291,21 +287,8 @@ pub fn output_line_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn output_line_field_index(name: &str) -> Option<usize> {
-    let names = output_line_field_names();
-    field_index(&names, name)
-}
-
 pub fn output_line_to_map(state: &OutputLine) -> BTreeMap<String, f64> {
     to_map(state)
-}
-
-pub fn output_line_to_ordered_values(state: &OutputLine) -> Vec<f64> {
-    state.to_flat()
-}
-
-pub fn output_line_from_ordered_values(values: &[f64]) -> Result<OutputLine, BridgeError> {
-    OutputLine::from_flat(values)
 }
 
 pub fn output_line_to_values_payload(state: &OutputLine) -> OutputLineValuesPayload {

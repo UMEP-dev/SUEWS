@@ -15,7 +15,39 @@ from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
-from .table import convert_table
+from .table import convert_table, detect_table_version, list_ver_from
+
+# Table release that ``load_InitialCond_grid_df`` reads directly
+TABLE_VER_CURRENT = "2025a"
+
+
+def _resolve_table_version(table_dir: Path, from_ver: str | None) -> str | None:
+    """Return the table release to convert from, detecting it when not given.
+
+    ``from_ver`` wins when given. Otherwise the release is detected from the
+    tables in ``table_dir``: a legacy release is returned so the tables are
+    converted before loading, while the current release, or tables whose
+    release cannot be detected, give ``None`` so they are loaded directly.
+
+    Parameters
+    ----------
+    table_dir : Path
+        Directory holding ``RunControl.nml``.
+    from_ver : str or None
+        Release named by the caller.
+
+    Returns
+    -------
+    str or None
+        Release to convert from, or ``None`` to load the tables as they are.
+    """
+    if from_ver:
+        return from_ver
+    detected = detect_table_version(table_dir)
+    if detected is None or detected == TABLE_VER_CURRENT:
+        return None
+    click.echo(f"Detected table version: {detected}")
+    return detected
 
 
 def _prepare_processing_dir(
@@ -327,6 +359,11 @@ def convert_to_yaml(
             table_dir = input_path.parent
             click.echo(f"Processing table files from: {table_dir}")
 
+            # Without from_ver, legacy tables would be read as 2025a and fail
+            # on the first column that release added
+            from_ver_given = from_ver
+            from_ver = _resolve_table_version(table_dir, from_ver)
+
             # Prepare processing directory
             processing_dir, temp_dir_obj = _prepare_processing_dir(
                 table_dir, from_ver, debug_dir, validate_profiles
@@ -342,7 +379,14 @@ def convert_to_yaml(
             try:
                 df_state = load_InitialCond_grid_df(path_runcontrol)
             except Exception as e:
-                raise click.ClickException(f"Failed to load SUEWS tables: {e}") from e
+                message = f"Failed to load SUEWS tables: {e}"
+                if not from_ver_given:
+                    message += (
+                        f". The tables were read as release {from_ver or TABLE_VER_CURRENT}; "
+                        "if they come from another release, pass it as from_ver "
+                        f"(suews convert -f). Supported: {', '.join(list_ver_from)}"
+                    )
+                raise click.ClickException(message) from e
 
             click.echo("Creating YAML configuration...")
             try:

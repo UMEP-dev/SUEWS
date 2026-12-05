@@ -311,3 +311,57 @@ class TestCLIConversion:
         dectr = config.sites[0].properties.land_cover.dectr
         assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
         assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
+
+
+# ========== PUBLIC API: TABLE RELEASE DETECTION (gh#2553) ==========
+
+_LEGACY_FORMAT_DIR = Path(__file__).parent.parent / "fixtures/legacy_format"
+
+
+def _site_without_paths(path_yaml: Path) -> dict:
+    """Return the first site of a converted YAML, for content comparison."""
+    payload = yaml.safe_load(path_yaml.read_text(encoding="utf-8"))
+    return payload["sites"][0]
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_detects_legacy_release_without_from_ver(tmp_path):
+    """``convert_to_yaml`` without ``from_ver`` converts 2024a tables.
+
+    Before gh#2553 the tables were read as 2025a and loading failed with
+    ``Failed to load SUEWS tables: ('n_buildings', 'base', 'base')``. The
+    detected release must give the same site as naming it explicitly.
+    """
+    from supy.util.converter import convert_to_yaml
+
+    path_runcontrol = _LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"
+    path_detected = tmp_path / "detected" / "config.yml"
+    path_named = tmp_path / "named" / "config.yml"
+    path_detected.parent.mkdir()
+    path_named.parent.mkdir()
+
+    convert_to_yaml(str(path_runcontrol), str(path_detected))
+    convert_to_yaml(str(path_runcontrol), str(path_named), from_ver="2024a")
+
+    assert _site_without_paths(path_detected) == _site_without_paths(path_named)
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_undetected_release_names_from_ver(tmp_path, monkeypatch):
+    """A load failure on undetected tables tells the caller to pass ``from_ver``."""
+    import click
+
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
+
+    monkeypatch.setattr(yaml_converter, "detect_table_version", lambda _: None)
+
+    with pytest.raises(click.ClickException) as excinfo:
+        convert_to_yaml(
+            str(_LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"),
+            str(tmp_path / "config.yml"),
+        )
+
+    message = excinfo.value.message
+    assert "n_buildings" in message
+    assert "from_ver" in message
+    assert "2024a" in message  # listed among the supported releases

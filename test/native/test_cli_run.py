@@ -224,6 +224,29 @@ sites:
         assert "deprecated" in combined
         assert "positional argument" in combined
 
+    def test_namelist_pre_2025a_tables_report_conversion(self, cli_runner, tmp_path):
+        """Pre-2025a tables stop with the conversion to run, not a KeyError.
+
+        Before gh#2553 ``suews run RunControl.nml`` on 2024a tables failed with
+        ``Unexpected error (KeyError): ('n_buildings', 'base', 'base')``.
+        """
+        run_dir = tmp_path / "run_2024a"
+        shutil.copytree(
+            Path(__file__).parent.parent / "fixtures/legacy_format/2024a", run_dir
+        )
+
+        result = self.run_suews_run(
+            cli_runner, str(run_dir / "RunControl.nml"), check=False
+        )
+
+        combined = result.stderr + result.stdout
+        assert result.returncode == 1
+        assert "KeyError" not in combined
+        assert "uses SUEWS 2024a tables" in combined
+        assert "supports 2025a tables only" in combined
+        assert "suews convert -i" in combined
+        assert not (run_dir / "Output").exists()
+
     def test_migration_guide_in_warning(self, cli_runner, sample_nml):
         """Test that namelist deprecation includes migration guide."""
         result = self.run_suews_run(cli_runner, str(sample_nml), check=False)

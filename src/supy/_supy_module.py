@@ -71,6 +71,39 @@ def _warn_functional_deprecation(name: str) -> None:
     )
 
 
+def _require_current_tables(path_runcontrol: Path) -> None:
+    """Refuse table sets from a release older than the one the loader reads.
+
+    The namelist loader reads 2025a tables only. Tables from an older release
+    otherwise fail deep inside the loader on the first column 2025a added
+    (``KeyError: ('n_buildings', 'base', 'base')``), so a detected older
+    release is reported with the conversion that upgrades it. Tables whose
+    release cannot be detected are left to the loader.
+
+    Parameters
+    ----------
+    path_runcontrol : Path
+        Resolved path of ``RunControl.nml``.
+
+    Raises
+    ------
+    ValueError
+        When the tables are detected as a release older than 2025a.
+    """
+    # Deferred: the converter package imports from this module's dependencies
+    from .util.converter.table import detect_table_version
+
+    ver_detected = detect_table_version(path_runcontrol.parent)
+    if ver_detected is None or ver_detected == "2025a":
+        return
+    raise ValueError(
+        f"{path_runcontrol} uses SUEWS {ver_detected} tables, but running a "
+        "namelist directly supports 2025a tables only. Convert it to YAML "
+        f"first: suews convert -i {path_runcontrol} -o config.yml, then "
+        "suews run config.yml"
+    )
+
+
 def _load_namelist_state(
     path_runcontrol: str,
     force_reload=True,
@@ -82,6 +115,7 @@ def _load_namelist_state(
         raise ValueError(
             "The legacy CLI state loader only accepts RunControl.nml files."
         )
+    _require_current_tables(path_runcontrol)
 
     df_state_init = load_InitialCond_grid_df(
         path_runcontrol,

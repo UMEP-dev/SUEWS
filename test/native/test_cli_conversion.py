@@ -353,7 +353,11 @@ def test_convert_to_yaml_undetected_release_names_from_ver(tmp_path, monkeypatch
 
     from supy.util.converter import convert_to_yaml, yaml as yaml_converter
 
-    monkeypatch.setattr(yaml_converter, "detect_table_version", lambda _: None)
+    # raising=False: master has no detect_table_version in this module, and
+    # the test must still reach the message check there and fail on it
+    monkeypatch.setattr(
+        yaml_converter, "detect_table_version", lambda _: None, raising=False
+    )
 
     with pytest.raises(click.ClickException) as excinfo:
         convert_to_yaml(
@@ -365,3 +369,28 @@ def test_convert_to_yaml_undetected_release_names_from_ver(tmp_path, monkeypatch
     assert "n_buildings" in message
     assert "from_ver" in message
     assert "2024a" in message  # listed among the supported releases
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_convert_to_yaml_load_failure_after_detection_names_both_releases(
+    tmp_path, monkeypatch
+):
+    """After a detected conversion, a load failure names source and target."""
+    import click
+
+    from supy.util.converter import convert_to_yaml, yaml as yaml_converter
+
+    def _fail(_path):
+        raise KeyError("probe")
+
+    monkeypatch.setattr(yaml_converter, "load_InitialCond_grid_df", _fail)
+
+    with pytest.raises(click.ClickException) as excinfo:
+        convert_to_yaml(
+            str(_LEGACY_FORMAT_DIR / "2024a" / "RunControl.nml"),
+            str(tmp_path / "config.yml"),
+        )
+
+    assert "detected as release 2024a and converted to 2025a" in (
+        excinfo.value.message
+    )

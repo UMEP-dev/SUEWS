@@ -381,10 +381,17 @@ def convert_to_yaml(
             except Exception as e:
                 message = f"Failed to load SUEWS tables: {e}"
                 if not from_ver_given:
+                    if from_ver:
+                        how_read = (
+                            f"detected as release {from_ver} and converted to "
+                            f"{TABLE_VER_CURRENT} before loading"
+                        )
+                    else:
+                        how_read = f"read as release {TABLE_VER_CURRENT}"
                     message += (
-                        f". The tables were read as release {from_ver or TABLE_VER_CURRENT}; "
-                        "if they come from another release, pass it as from_ver "
-                        f"(suews convert -f). Supported: {', '.join(list_ver_from)}"
+                        f". The tables were {how_read}; if they come from "
+                        "another release, pass it as from_ver (suews convert "
+                        f"-f). Supported: {', '.join(list_ver_from)}"
                     )
                 raise click.ClickException(message) from e
 

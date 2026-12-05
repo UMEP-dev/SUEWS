@@ -230,7 +230,7 @@ sites:
         Before gh#2553 ``suews run RunControl.nml`` on 2024a tables failed with
         ``Unexpected error (KeyError): ('n_buildings', 'base', 'base')``.
         """
-        run_dir = tmp_path / "run_2024a"
+        run_dir = tmp_path / "run 2024a"  # a space: the command must be quoted
         shutil.copytree(
             Path(__file__).parent.parent / "fixtures/legacy_format/2024a", run_dir
         )
@@ -244,7 +244,8 @@ sites:
         assert "KeyError" not in combined
         assert "uses SUEWS 2024a tables" in combined
         assert "supports 2025a tables only" in combined
-        assert "suews convert -i" in combined
+        path_runcontrol = (run_dir / "RunControl.nml").resolve()
+        assert f'suews convert -i "{path_runcontrol}" -o config.yml' in combined
         assert not (run_dir / "Output").exists()
 
     def test_migration_guide_in_warning(self, cli_runner, sample_nml):

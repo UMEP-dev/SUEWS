@@ -96,10 +96,12 @@ def _require_current_tables(path_runcontrol: Path) -> None:
     ver_detected = detect_table_version(path_runcontrol.parent)
     if ver_detected is None or ver_detected == "2025a":
         return
+    # Quoted so the suggested command can be pasted for paths with spaces
+    path_quoted = f'"{path_runcontrol}"'
     raise ValueError(
         f"{path_runcontrol} uses SUEWS {ver_detected} tables, but running a "
         "namelist directly supports 2025a tables only. Convert it to YAML "
-        f"first: suews convert -i {path_runcontrol} -o config.yml, then "
+        f"first: suews convert -i {path_quoted} -o config.yml, then "
         "suews run config.yml"
     )
 

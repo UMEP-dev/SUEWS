@@ -591,6 +591,9 @@ def export(ctx, output, version, format):
         # Write to file or stdout
         if output:
             output_path = Path(output)
+            # Create missing parent directories, as the other file-writing
+            # subcommands do (gh#2552).
+            output_path.parent.mkdir(parents=True, exist_ok=True)
             output_path.write_text(output_content, encoding="utf-8")
             if not quiet:
                 console.print(f"[green]✓[/green] Schema exported to {output_path}")

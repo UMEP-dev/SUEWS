@@ -82,9 +82,6 @@ pub struct ValuesPayloadWithDims {
     pub dims: PayloadDims,
 }
 
-impl ValuesPayloadWithDims {
-}
-
 /// Conversion between a typed struct and its flat Fortran buffer.
 ///
 /// `from_flat` must read, `to_flat` must write, and the module's

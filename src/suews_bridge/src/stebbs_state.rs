@@ -1960,6 +1960,10 @@ mod tests {
             StebbsState::from_flat_with_bldg_nlayer(&flat, 3).expect("flat decode should work");
         assert_eq!(from_flat, state);
 
+        // `from_flat` infers the layer count from the buffer length.
+        let inferred = StebbsState::from_flat(&flat).expect("inferred decode should work");
+        assert_eq!(inferred, state);
+
         let payload = stebbs_state_to_values_payload(&state);
         assert_eq!(payload.schema_version, STEBBS_STATE_SCHEMA_VERSION);
         assert_eq!(payload.dims.get(DIM_BUILDINGS), Some(&vec![2]));

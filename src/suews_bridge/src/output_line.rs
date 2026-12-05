@@ -299,5 +299,4 @@ mod tests {
         let n_flat = output_line_schema().expect("schema call should succeed");
         assert_eq!(n_flat, OUTPUT_LINE_FLAT_LEN);
     }
-
 }

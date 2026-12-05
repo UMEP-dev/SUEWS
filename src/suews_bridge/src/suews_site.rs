@@ -483,6 +483,15 @@ mod tests {
     }
 
     #[test]
+    fn default_roundtrip_via_nested_payload() {
+        let default = suews_site_default_from_fortran().expect("default site should be available");
+        let payload = default.to_nested_payload();
+        let decoded =
+            SuewsSite::from_nested_payload(&payload).expect("nested payload decode should succeed");
+        assert_eq!(decoded, default);
+    }
+
+    #[test]
     fn field_names_are_prefixed_and_deterministic() {
         let names = suews_site_field_names().expect("field names should be available");
         assert!(!names.is_empty());
@@ -492,4 +501,15 @@ mod tests {
             .any(|name| name.starts_with("spartacus.") && name.ends_with("air_ext_lw")));
     }
 
+    #[test]
+    fn nested_payload_decode_rejects_unknown_member() {
+        let payload = serde_json::json!({
+            "schema_version": SUEWS_SITE_SCHEMA_VERSION,
+            "members": {
+                "unknown": { "x": 1.0 }
+            }
+        });
+        let err = SuewsSite::from_nested_payload(&payload).expect_err("unknown member should fail");
+        assert_eq!(err, BridgeError::BadState);
+    }
 }

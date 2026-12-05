@@ -1,6 +1,5 @@
 use crate::codec::{
-    dims_element_count, require_field_dims, validate_flat_len, PayloadDims,
-    ValuesPayloadWithDims,
+    dims_element_count, require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims,
 };
 use crate::error::BridgeError;
 use crate::ffi;
@@ -1017,4 +1016,24 @@ mod tests {
         assert_eq!(err, BridgeError::BadState);
     }
 
+    #[test]
+    fn values_payload_rejects_dims_length_mismatch() {
+        let state = build_allocated_state(1, 1);
+        let mut payload = heat_state_to_values_payload(&state);
+        payload.dims.insert("temp_roof".to_string(), vec![2, 1]);
+
+        let err =
+            heat_state_from_values_payload(&payload).expect_err("dims/values mismatch should fail");
+        assert_eq!(err, BridgeError::BadState);
+    }
+
+    #[test]
+    fn values_payload_rejects_rank_mismatch() {
+        let state = build_allocated_state(1, 1);
+        let mut payload = heat_state_to_values_payload(&state);
+        payload.dims.insert("temp_roof".to_string(), vec![1]);
+
+        let err = heat_state_from_values_payload(&payload).expect_err("rank mismatch should fail");
+        assert_eq!(err, BridgeError::BadState);
+    }
 }

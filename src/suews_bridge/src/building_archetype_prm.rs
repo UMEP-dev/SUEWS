@@ -685,5 +685,4 @@ mod tests {
         assert!((updated.lightingpowerdensity - 2.0).abs() < 1.0e-12);
         assert!(!updated.iter_safe);
     }
-
 }

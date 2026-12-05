@@ -4287,6 +4287,78 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
         _HANDLERS.setdefault(("2025.10", _target), _handler)
 
+_NARP_TRANS_SITE_DROP_REASON = (
+    "never read by the model: the kernel only used it for NARP longwave "
+    "options 4/5, which no net_radiation setting selects; removed in "
+    "schema 2026.6.dev26 (gh#2651)"
+)
+
+
+def _drop_narp_trans_site(cfg: dict) -> dict:
+    """Drop the unused ``sites[*].properties.narp_trans_site`` key (gh#2651).
+
+    The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
+    so dropping it changes no output; the log line tells the user it went.
+    """
+    sites = cfg.get("sites")
+    if not isinstance(sites, list):
+        return cfg
+    for site in sites:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            _drop_obsolete_field(props, "narp_trans_site", _NARP_TRANS_SITE_DROP_REASON)
+    return cfg
+
+
+def _with_narp_trans_site_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_narp_trans_site(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev25"] = _handler
+        _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
+_HANDLERS["2026.6.dev25", "2026.6.dev25"] = _with_day_night_profile_scale_delta(
+    _with_vertical_layer_split_delta(
+        _with_land_cover_and_dst_advisory_delta(
+            _with_ten_minute_profile_key_delta(
+                _with_integer_doy_delta(_with_senescence_check(_identity))
+            )
+        )
+    )
+)
+_HANDLERS["2026.6.dev25", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _with_day_night_profile_scale_delta(
+        _with_vertical_layer_split_delta(
+            _with_land_cover_and_dst_advisory_delta(
+                _with_ten_minute_profile_key_delta(
+                    _with_integer_doy_delta(_with_senescence_check(_identity))
+                )
+            )
+        )
+    )
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_narp_trans_site_drop_delta(
+        _with_day_night_profile_scale_delta(
+            _with_vertical_layer_split_delta(
+                _with_land_cover_and_dst_advisory_delta(
+                    _with_ten_minute_profile_key_delta(
+                        _with_integer_doy_delta(_with_senescence_check(_identity))
+                    )
+                )
+            )
+        )
+    )
+)
+
 # ---------------------------------------------------------------------------
 # Public API
 # ---------------------------------------------------------------------------

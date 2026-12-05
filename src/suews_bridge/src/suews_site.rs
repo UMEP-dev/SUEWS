@@ -501,6 +501,14 @@ pub fn suews_site_from_nested_payload(payload: &Value) -> Result<SuewsSite, Brid
 mod tests {
     use super::*;
 
+    // SUEWS_SITE has no Fortran schema version of its own; this keeps the
+    // schema built from the Fortran default site in the default test run.
+    #[test]
+    fn schema_info_builds_from_fortran_default() {
+        let schema = suews_site_schema_info().expect("schema info should build");
+        assert_eq!(schema.member_names.len(), schema.member_field_counts.len());
+    }
+
     #[test]
     fn default_roundtrip_via_map() {
         let default = suews_site_default_from_fortran().expect("default site should be available");

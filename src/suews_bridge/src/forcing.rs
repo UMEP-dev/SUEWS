@@ -434,6 +434,14 @@ pub fn suews_forcing_default_from_fortran() -> Result<SuewsForcing, BridgeError>
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        suews_forcing_schema_info()
+            .expect("Fortran schema version and length should match the Rust schema");
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let (flat_len, ts5mindata_ir_len) =

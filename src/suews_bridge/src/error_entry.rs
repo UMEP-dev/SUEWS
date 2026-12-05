@@ -218,6 +218,14 @@ pub fn error_entry_default_from_fortran() -> Result<ErrorEntry, BridgeError> {
 mod tests {
     use super::*;
 
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        error_entry_schema_info()
+            .expect("Fortran schema version and length should match the Rust schema");
+    }
+
     #[test]
     fn schema_matches_expected_dimensions() {
         let (timer_flat_len, message_len, location_len) =

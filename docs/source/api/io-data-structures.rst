@@ -37,8 +37,12 @@ checkpoint object for restart workflows:
 - ``df_state_final`` (``output.state_final``, also :attr:`~supy.SUEWSSimulation.state_final`): Legacy compatibility view (repeats the initial states; see below)
 - ``SUEWSCheckpoint`` (``output.checkpoint``): Typed runtime state for continuation runs
 
-The deprecated ``sim.results`` property returns the same DataFrame as
-``output.df``.
+The deprecated ``sim.results`` property returns the same data as
+``output.df``, handed out the same way: each access gives a new frame object
+that equals ``output.df`` but is not the same object (``sim.results is
+output.df`` is ``False``, as is ``output.df is output.df``), and writing to it
+never changes the stored output. ``sim.results`` will be removed in a future
+release; use ``output.df`` instead.
 
 
 Input

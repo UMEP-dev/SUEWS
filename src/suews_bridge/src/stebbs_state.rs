@@ -1,6 +1,4 @@
-use crate::codec::{
-    require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims,
-};
+use crate::codec::{require_field_dims, validate_flat_len, PayloadDims, ValuesPayloadWithDims};
 use crate::error::BridgeError;
 use crate::ffi;
 use std::collections::BTreeMap;
@@ -1955,6 +1953,14 @@ mod tests {
         );
         let names = stebbs_state_field_names_with_dims(2, 3);
         assert_eq!(names.len(), flat.len());
+
+        // Every name keys its own flat value, so no two layer or building
+        // names collide in the map encoder the YAML Jacobian test uses.
+        let mapped = stebbs_state_to_map(&state);
+        assert_eq!(mapped.len(), flat.len());
+        for (name, value) in names.iter().zip(&flat) {
+            assert_eq!(mapped.get(name), Some(value), "map value for {name}");
+        }
 
         let from_flat =
             StebbsState::from_flat_with_bldg_nlayer(&flat, 3).expect("flat decode should work");

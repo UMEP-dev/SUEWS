@@ -299,4 +299,36 @@ mod tests {
         let n_flat = output_line_schema().expect("schema call should succeed");
         assert_eq!(n_flat, OUTPUT_LINE_FLAT_LEN);
     }
+
+    #[test]
+    fn default_is_missing_value_sentinel() {
+        let flat = OutputLine::default().to_flat();
+        assert_eq!(flat.len(), OUTPUT_LINE_FLAT_LEN);
+        assert!(flat.iter().all(|value| *value == -999.0));
+    }
+
+    #[test]
+    fn field_names_address_the_matching_members() {
+        let mut state = OutputLine::default();
+        state.datetime_line[2] = 2026.0;
+        state.data_out_line_suews[11] = 42.0;
+        state.data_out_line_nhood[5] = 1.0;
+
+        let names = output_line_field_names();
+        let flat = state.to_flat();
+        assert_eq!(names.len(), flat.len());
+        let value_of = |name: &str| {
+            let idx = names
+                .iter()
+                .position(|candidate| candidate == name)
+                .unwrap_or_else(|| panic!("missing field name {name}"));
+            flat[idx]
+        };
+        assert_eq!(value_of("datetime_line.3"), 2026.0);
+        assert_eq!(value_of("data_out_line_suews.12"), 42.0);
+        assert_eq!(value_of("data_out_line_nhood.6"), 1.0);
+
+        let decoded = OutputLine::from_flat(&flat).expect("flat decode should succeed");
+        assert_eq!(decoded, state);
+    }
 }

@@ -334,5 +334,4 @@ mod tests {
             SuewsForcing::from_flat_with_ts_len(&flat, 0).expect("flat decode should succeed");
         assert_eq!(decoded, state);
     }
-
 }

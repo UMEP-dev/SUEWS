@@ -127,11 +127,8 @@ the branch must end up with:
   `test/unit/test_physics_options.py`, and the `("storage_heat", 4)`
   entry in `test/physics/test_option_sweep.py`.
 - Docs that currently say the option is disabled or not available:
-  `docs/source/inputs/tables/RunControl/csv-table/StorageHeatMethod.csv`,
-  `docs/source/inputs/tables/ESTM_input/ESTM_input.rst`,
   `docs/source/inputs/yaml/layer-conventions.rst`,
   `docs/source/inputs/transition_guide.rst`,
-  `docs/source/outputs/legacy_text_columns.rst`,
   `docs/source/outputs/text_format.rst`; the ESTM note in
   the output-variable row of `.claude/agents/docs-reviewer.md`; the code-106 comment
   in `suews_ctrl_error.f95`; and this page, which should then be deleted.

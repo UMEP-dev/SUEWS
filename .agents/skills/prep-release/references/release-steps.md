@@ -266,10 +266,10 @@ Monitor (~20 min):
 
 ## Step 11a: Publish Stable Docs (`release-docs-archive.yml` + `pages-deploy.yml`)
 
-Publishing the GitHub Release automatically triggers `release-docs-archive.yml` to build a clean, banner-free `suews-docs-${VERSION}.tar.gz` (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and attach it to the release. If you need to trigger it manually:
+Because `build-publish_to_pypi.yml` creates the GitHub Release using `${{ github.token }}`, GitHub Actions recursion protection prevents that event from triggering `release-docs-archive.yml` automatically (`release: published` fires only for releases published manually or with a separate token). Once the GitHub Release exists, dispatch `release-docs-archive.yml` explicitly to build a clean, banner-free `suews-docs-${VERSION}.tar.gz` (`SUEWS_DOCS_VERSION_REF=${VERSION}`) and attach it to the release:
 
 ```bash
-gh workflow run release-docs-archive.yml -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
+gh workflow run release-docs-archive.yml --ref master -f release_tag="$VERSION" --repo UMEP-dev/SUEWS
 ```
 
 Once `suews-docs-${VERSION}.tar.gz` is attached to the release, dispatch `pages-deploy.yml` to promote `${VERSION}` to `/docs/stable/`, refresh `/docs/switcher.json`, and update `https://suews.io/releases/`:

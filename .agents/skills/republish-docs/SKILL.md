@@ -1,26 +1,37 @@
 ---
 name: republish-docs
-description: Republish or revise the GitHub Pages documentation for an ALREADY-RELEASED SUEWS version without cutting a new code release. Use when /docs/stable/ (or a numbered /docs/X.Y.Z/) shows a "Development Version" banner, a stale .dev schema label, or any doc fix that must reach a published release. Rebuilds the frozen release archive with release-docs-archive.yml, redeploys with pages-deploy.yml, and verifies.
+description: Rebuild and republish the GitHub Pages documentation archive for an ALREADY-RELEASED SUEWS tag without cutting a new code release. Use when /docs/stable/ or /docs/X.Y.Z/ needs a fresh build of its tagged release archive via release-docs-archive.yml and pages-deploy.yml; note that revising doc content requires a separate release or docs-source backport mechanism because release-docs-archive.yml checks out refs/tags/<release_tag>.
 ---
 
-# Republish / revise released docs
+# Republish released docs
 
-Republish or refresh the frozen documentation archive (`suews-docs-<X.Y.Z>.tar.gz`)
-for an **already-released** SUEWS version on GitHub Pages (`/docs/stable/` and
+Rebuild and re-upload the frozen documentation archive (`suews-docs-<X.Y.Z>.tar.gz`)
+for an **already-released** SUEWS tag on GitHub Pages (`/docs/stable/` and
 `/docs/<X.Y.Z>/`) without cutting a new code release. PyPI, Zenodo, and git tags
 are untouched.
 
-A new release uses `prep-release` instead (`release-docs-archive.yml` runs
-automatically when the GitHub Release is published). Read
+A new release uses `prep-release` instead (where `release-docs-archive.yml` must
+be dispatched explicitly after `build-publish_to_pypi.yml` creates the GitHub
+Release with `${{ github.token }}`). Read
 `.claude/rules/docs/release-docs-sanity.md` first for the banner and
 schema-label sanity rules.
 
+## Scope limit: rebuilding vs revising content
+
+`release-docs-archive.yml` always checks out `refs/tags/<X.Y.Z>` (an immutable
+release tag). Running this workflow rebuilds the tagged sources as they existed
+at `<X.Y.Z>` -- it does **not** incorporate documentation edits merged later to
+`master`. If an already-released version requires content changes (for example,
+fixing a stray `.dev` label inside the tagged source), either cut a new release
+or add an explicit docs-source override/backport mechanism to
+`release-docs-archive.yml` first.
+
 ## Procedure
 
-### 1. Fix the docs on master (PR)
+### 1. Check `master` if also fixing future docs
 
-If the fix must also reach `latest` and future releases, merge it to `master`
-first. Run the stray-dev-label scan from `release-docs-sanity.md`:
+If the issue also affects `latest` and future releases, fix it on `master` via
+PR and run the stray-dev-label scan from `release-docs-sanity.md`:
 
 ```bash
 git grep -nE 'schema 20[0-9]{2}\.[0-9]*\.dev|v20[0-9]{2}\.[0-9]*\.dev[0-9]|"version": "20[0-9]{2}\.[0-9]*\.dev' \
@@ -31,7 +42,7 @@ git grep -nE 'schema 20[0-9]{2}\.[0-9]*\.dev|v20[0-9]{2}\.[0-9]*\.dev[0-9]|"vers
 ### 2. Rebuild and re-upload the release docs archive
 
 ```bash
-gh workflow run release-docs-archive.yml -f release_tag=<X.Y.Z> --repo UMEP-dev/SUEWS
+gh workflow run release-docs-archive.yml --ref master -f release_tag=<X.Y.Z> --repo UMEP-dev/SUEWS
 ```
 
 This checks out `refs/tags/<X.Y.Z>`, asserts `get_version_from_git("<X.Y.Z>")`

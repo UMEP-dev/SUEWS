@@ -22,11 +22,14 @@ assignees: ''
 ## Create Release
 
 - [ ] **Open Release PR & merge via merge queue**: `git add CHANGELOG.md changes/ src/supy/_model_registry/registry.yaml .github/releases/ && git commit -m "docs: prepare release YYYY.M.D"` on branch `release/YYYY.M.D`, open PR, and merge to `master`
-- [ ] **Tag & push**:
+- [ ] **Tag the merged release commit on `master` & push**:
 ```bash
 VERSION="YYYY.M.D"
 TITLE="Feature Name"
-git tag -a "$VERSION" -m "$TITLE
+git fetch origin master
+MERGE_SHA=$(gh pr list --state merged --search "Release $VERSION" \
+  --json mergeCommit --jq '.[0].mergeCommit.oid')
+git tag -a "$VERSION" "$MERGE_SHA" -m "$TITLE
 
 Key changes:
 - Change 1
@@ -35,7 +38,7 @@ Key changes:
 Breaking changes: None
 
 See CHANGELOG.md for details."
-git push origin $VERSION
+git push origin "$VERSION"
 ```
 
 ## Verify Deployment (~20 min)
@@ -44,7 +47,7 @@ git push origin $VERSION
 - [ ] **PyPI**: Verify [supy](https://pypi.org/project/supy/) shows new version
 - [ ] **GitHub Release**: Check [releases](https://github.com/UMEP-dev/SUEWS/releases) created automatically
 - [ ] **Zenodo** (~10 min): Check [dashboard](https://zenodo.org/me/uploads) for DOI
-- [ ] **Stable Docs**: Confirm `release-docs-archive.yml` uploaded `suews-docs-YYYY.M.D.tar.gz`, then run `gh workflow run pages-deploy.yml --ref master` and verify `https://docs.suews.io/stable/` and `https://suews.io/releases/`
+- [ ] **Stable Docs**: Once the GitHub Release exists, dispatch `gh workflow run release-docs-archive.yml --ref master -f release_tag=YYYY.M.D` (automated releases created with `${{ github.token }}` do not trigger `release: published` workflows), wait for `suews-docs-YYYY.M.D.tar.gz` to upload, then dispatch `gh workflow run pages-deploy.yml --ref master` and verify `https://docs.suews.io/stable/` and `https://suews.io/releases/`
 - [ ] **Test install**: `pip install --upgrade supy` in fresh environment
 
 ## Monitor (24h)

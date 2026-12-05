@@ -7,7 +7,8 @@ Developer and maintainer reference material (schema versioning internals, releas
 ## Directory Structure
 
 ### Build and Generation Scripts (`docs/`)
-- **`Makefile`** / **`make.bat`**: Build automation for Sphinx documentation (`html`, `livehtml`, `generate-rst`, `clean`, `help`)
+- **`Makefile`**: Build automation for Sphinx documentation (`html`, `livehtml`, `generate-rst`, `clean`, `help`)
+- **`make.bat`**: Windows Sphinx builder wrapper (forwards standard Sphinx builders such as `html`)
 - **`redirects.yaml`**: HTML redirect map for retired documentation paths (processed during site assembly by `scripts/suews/assemble_docs_site.py`)
 - **`generate_datamodel_rst.py`**: Generates untracked YAML configuration reference RST under `source/inputs/yaml/config-reference/` from Pydantic models
 - **`generate_output_variable_rst.py`**: Generates untracked output variable reference RST under `source/outputs/variables/` from `OUTPUT_REGISTRY`
@@ -18,15 +19,12 @@ Developer and maintainer reference material (schema versioning internals, releas
 
 ### Source Content (`source/`)
 - **`conf.py`**: Sphinx configuration (`sphinx_book_theme`, `sphinx-gallery`, `sphinxcontrib.bibtex`, custom `rst_prolog` unit macros, and `suews.io` brand styling)
-- **`index.rst`**: Main documentation entry point and three-section sidebar (`Get Started`, `Reference`, `Community`)
+- **`index.rst`**: Main documentation entry point and three-section sidebar (`For users`, `Scientific background`, `Community and contributions`)
 
-#### Get Started
+#### For users
 - **`installation.rst`**: Installing `supy` (PyPI, TestPyPI `.dev` builds, source builds)
 - **`workflow.rst`**: End-to-end simulation workflow, YAML configuration, validation, and output inspection
 - **`tutorials/`**: Executable Python scripts rendered via `sphinx-gallery` into untracked `source/auto_examples/`
-- **`troubleshooting.rst`**: Common errors, diagnostics, and fixes
-
-#### Reference
 - **`inputs/`**: Input configuration and meteorological forcing documentation
   - `index.rst`: Inputs overview
   - `forcing-data.rst`: Meteorological forcing variables and format
@@ -35,15 +33,20 @@ Developer and maintainer reference material (schema versioning internals, releas
   - `transition_guide.rst`: Legacy table-to-YAML migration and schema migrations
   - `yaml/`: YAML guide (`index.rst`, `layer-conventions.rst`, `rulebook.rst`, `temporal-profiles.rst`, `validation.rst`) plus generated `config-reference/`
 - **`outputs/`**: Output format documentation (`index.rst`, `parquet_format.rst`, `text_format.rst`) plus generated `variables/` reference
-- **`data-structures/df_forcing.rst`**: Generated forcing DataFrame column specification
+- **`data-structures/df_forcing.rst`**: Generated forcing DataFrame column specification (linked from `inputs/forcing-data.rst`)
 - **`api.rst`** and **`api/`**: Python and CLI reference (`simulation.rst`, `io-data-structures.rst`, `utility-functions.rst`, `command-line.rst`)
+- **`integration.rst`**: Integration with UMEP/QGIS and external tools
+- **`troubleshooting.rst`**: Common errors, diagnostics, and fixes
+- External sidebar links to `https://suews.io/benchmark/` and `https://suews.io/releases/`
+
+#### Scientific background
 - **`parameterisations-and-sub-models.rst`**: Physics schemes and sub-models
 - **`notation.rst`**: Mathematical symbols and units
-- **`integration.rst`**: Integration with UMEP/QGIS and external tools
-
-#### Community
-- **`contributing.rst`**: Contributing guide, developer links, and acknowledgements (linking to canonical pages on `suews.io`)
 - **`related_publications.rst`**, **`community_publications.rst`**, **`references.rst`**: SUEWS publications and bibliography
+
+#### Community and contributions
+- **`contributing.rst`**: Contributing guide, developer links, and acknowledgements (linking to canonical pages on `suews.io`)
+- External sidebar links to `https://community.suews.io`, the GitHub repository, and `dev-ref/`
 
 #### Assets, Extensions, and Styling
 - **`_ext/`**: Custom Sphinx extensions (`doc_source.py`, `input_domain.py`, `output_domain.py`, `publications_topic_annotate.py`, `suews_config_editor.py`)

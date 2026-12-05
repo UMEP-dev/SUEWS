@@ -356,11 +356,21 @@ def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
     return values
 
 
+_STEBBS_PUBLIC_NAMES = {v: k for k, v in STEBBS_PUBLIC_KEY_ALIASES.items()}
+_PHYSICS_PUBLIC_NAMES = {v: k for k, v in PHYSICS_PUBLIC_KEY_ALIASES.items()}
+
+
 def _physics_field_path(field_name: str) -> str:
-    """Dotted YAML path of a physics option, nested STEBBS options included."""
+    """Dotted YAML path of a physics option, as the user writes it.
+
+    Nested STEBBS options sit under ``model.physics.stebbs``, and an option
+    folded from a public spelling (``parameter_source``) is named by that
+    spelling rather than the internal field it folds to.
+    """
     if field_name in STEBBS_PHYSICS_ENUM_FIELDS:
-        return f"model.physics.stebbs.{field_name}"
-    return f"model.physics.{field_name}"
+        public = _STEBBS_PUBLIC_NAMES.get(field_name, field_name)
+        return f"model.physics.stebbs.{public}"
+    return f"model.physics.{_PHYSICS_PUBLIC_NAMES.get(field_name, field_name)}"
 
 
 def resolve_scalar_name(field_name: str, name: str) -> int:

@@ -160,6 +160,30 @@ def test_an_invalid_nested_stebbs_selector_is_named_at_its_own_path() -> None:
     assert blocked == {"model.physics.stebbs.capacitance"}
 
 
+def test_an_invalid_public_stebbs_spelling_is_named_as_written() -> None:
+    """``parameter_source`` is reported under that name, not its internal field."""
+    cfg = _config()
+    assert "parameter_source" in cfg["model"]["physics"]["stebbs"]
+    cfg["model"]["physics"]["stebbs"]["parameter_source"] = "not_a_scheme"
+
+    report = validate_config(cfg, pipeline="B")
+
+    path = "model.physics.stebbs.parameter_source"
+    paths = {
+        issue.yaml_path
+        for phase in report.phases
+        for issue in phase.issues
+        if issue.code == "VALIDATOR.INVALID_FIELD_VALUE"
+    }
+    assert paths == {path}
+    blocked = {
+        blocked_path
+        for record in _records(report)
+        for blocked_path in record.get("blocked_by") or ()
+    }
+    assert blocked == {path}
+
+
 def test_an_invalid_selector_does_not_hide_the_land_cover_findings() -> None:
     """The surface-fraction sum is still checked when ``soil_moisture`` names no scheme."""
     cfg = _config(sfr_off=True)
@@ -239,6 +263,22 @@ def test_reported_findings_are_dropped_line_by_line() -> None:
     assert _drop_reported_findings(message, ["first finding", "second finding"]) is None
     assert _drop_reported_findings(message, ["unrelated"]) == message
     assert _drop_reported_findings("sites[0]: sum is off", ["sum is off"]) is None
+
+    # Findings for several sites joined on one line are judged one by one.
+    joined = "site A: lambda_c must be positive; site B: lambda_c must be positive"
+    assert (
+        _drop_reported_findings(joined, ["site A: lambda_c must be positive"])
+        == "site B: lambda_c must be positive"
+    )
+    # A finding already reported inside a longer, multi-line message counts.
+    reported = "Critical validation failed:\nsites[0]: storage_drain_params is missing"
+    assert (
+        _drop_reported_findings(
+            "Critical validation failed:\nsites[0]: storage_drain_params is missing",
+            [reported],
+        )
+        is None
+    )
 
 
 def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
@@ -450,3 +490,58 @@ def test_dry_run_apply_stop_on_error_waits_for_the_structural_check(tmp_path) ->
     assert any(
         err.get("phase") is None for err in json.loads(collect.stdout)["errors"]
     )
+
+
+def test_dry_run_reports_a_missing_drainage_block_once(tmp_path) -> None:
+    """With the other checks clean, the drainage error is not repeated."""
+    import json
+
+    from click.testing import CliRunner
+
+    from supy.cmd.suews_cli import cli
+
+    path = tmp_path / "config.yml"
+    path.write_text(
+        yaml.safe_dump(_missing_drainage(_config()), sort_keys=False),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(
+        cli,
+        ["validate", str(path), "--forcing", "off", "--format", "json", "--dry-run"],
+    )
+
+    assert result.exit_code == 1, result.output
+    errors = json.loads(result.stdout)["errors"]
+    drainage = [err for err in errors if "storage_drain_params" in json.dumps(err)]
+    assert len(drainage) == 1, errors
+
+
+def test_stop_on_error_dry_run_runs_the_deferred_model_check(tmp_path) -> None:
+    """Once the structural and scientific checks pass, the model check runs."""
+    from pathlib import Path
+
+    from supy.cmd.validate_config import _append_dry_run_engine_errors
+
+    path = tmp_path / "config.yml"
+    path.write_text(yaml.safe_dump(_config(), sort_keys=False), encoding="utf-8")
+    calls: list[int] = []
+
+    def model_check() -> list:
+        calls.append(1)
+        return ["model check finding"]
+
+    errors: list = []
+    verdict = _append_dry_run_engine_errors(
+        Path(path),
+        pipeline="ABC",
+        mode="public",
+        forcing="off",
+        errors=errors,
+        target_is_current=True,
+        continue_on_error=False,
+        deferred_model_check=model_check,
+    )
+
+    assert calls == [1]
+    assert errors == ["model check finding"]
+    assert verdict == "cannot_run"

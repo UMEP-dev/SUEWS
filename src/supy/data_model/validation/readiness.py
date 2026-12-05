@@ -755,9 +755,9 @@ def engine_contract_issues_alongside_errors(
 
     ``validate_for_engine()`` stops at its first failing check, which is
     often one the other checks have already reported, and that check may list
-    several findings, one per line. A finding line that contains one of
-    ``reported_messages`` is dropped; the issue is kept with the findings that
-    remain, and dropped only when none remain.
+    several findings, one per line or joined with ``"; "``. A finding already
+    reported is dropped; the issue is kept with the findings that remain, and
+    dropped only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
     config_obj, _ = _resolve_config_model_with_error(cfg_data)
@@ -772,22 +772,45 @@ def engine_contract_issues_alongside_errors(
     return kept
 
 
-def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
-    """Remove finding lines already reported; ``None`` when nothing new is left.
+# A finding shorter than this is not matched inside a longer reported
+# message, so a fragment cannot be taken for a whole finding.
+_MIN_FINDING_MATCH = 20
 
-    A first line ending in ``:`` followed by further lines is a heading
-    (``Critical validation failed:``) and is kept above the remaining findings.
+
+def _finding_reported(finding: str, known: Sequence[str]) -> bool:
+    """True when *finding* repeats, or is contained in, a reported message."""
+    text = finding.strip()
+    return any(
+        msg in text or (len(text) >= _MIN_FINDING_MATCH and text in msg)
+        for msg in known
+    )
+
+
+def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
+    """Remove findings already reported; ``None`` when nothing new is left.
+
+    Findings are the lines of *message*, each split at ``"; "`` (how a check
+    joins findings for several sites). A first line ending in ``:`` followed
+    by further lines is a heading (``Critical validation failed:``) and is
+    kept above the remaining findings.
     """
     lines = [line for line in message.splitlines() if line.strip()]
     heading: list[str] = []
     if len(lines) > 1 and lines[0].rstrip().endswith(":"):
         heading, lines = lines[:1], lines[1:]
-    remaining = [line for line in lines if not any(msg in line for msg in known)]
-    if not remaining:
+    kept_lines: list[str] = []
+    changed = False
+    for line in lines:
+        parts = line.split("; ")
+        kept = [part for part in parts if not _finding_reported(part, known)]
+        changed = changed or len(kept) != len(parts)
+        if kept:
+            kept_lines.append("; ".join(kept))
+    if not kept_lines:
         return None
-    if len(remaining) == len(lines):
+    if not changed:
         return message
-    return "\n".join([*heading, *remaining])
+    return "\n".join([*heading, *kept_lines])
 
 
 def evaluate_runtime_readiness_for_config(

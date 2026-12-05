@@ -10,6 +10,8 @@ import shutil
 import yaml
 
 import supy as sp
+from supy.data_model.core import SUEWSConfig
+from supy.suews_sim import SUEWSSimulation
 from supy.util.converter import (
     detect_input_type,
     load_df_state_file,
@@ -162,8 +164,6 @@ class TestCsvFileConversion:
         converter writes the nearest bounds of the data model's [0.1, 0.9]
         and returns one warning per value it moved (gh#2627).
         """
-        from supy.data_model.core import SUEWSConfig
-
         df_state = load_df_state_file(old_csv_path)
         df_state["pormin_dec", "0"] = 0.0
         df_state["pormax_dec", "0"] = 1.0
@@ -190,6 +190,7 @@ class TestCsvFileConversion:
         [
             pytest.param(-999.0, np.inf, id="sentinel-and-infinity"),
             pytest.param(np.nan, 1.5, id="nan-and-above-one"),
+            pytest.param(-np.inf, 0.3, id="negative-infinity-and-in-range"),
             pytest.param(-0.2, 0.5, id="negative-and-in-range"),
         ],
     )
@@ -225,9 +226,43 @@ class TestCsvFileConversion:
             if np.isfinite(value_in):
                 assert value_out == pytest.approx(value_in)
             else:
-                # NaN and infinities are not written as a physical bound
-                assert value_out not in {0.1, 0.9}
+                # The YAML writer has no NaN or infinity: it writes either
+                # as a missing value, never as a physical bound
+                assert value_out is None
         assert list_warnings == []
+
+    @pytest.mark.filterwarnings(
+        "error:Setting an item of incompatible dtype:FutureWarning"
+    )
+    def test_integer_porosity_columns_convert_to_loadable_yaml(self, tmp_path):
+        """Whole-number bounds read as int64 are clamped without a dtype error.
+
+        A current-format df_state CSV holding ``0`` and ``1`` is read back
+        with int64 porosity columns and skips the old-format dtype
+        alignment. Writing 0.1 into an int64 column is an error on pandas 3
+        (a FutureWarning on pandas 2, raised here), so the clamp must
+        upcast rather than assign in place (gh#2627).
+        """
+        df_state = SUEWSSimulation.from_sample_data().state_init
+        df_state["pormin_dec", "0"] = 0
+        df_state["pormax_dec", "0"] = 1
+        input_csv = tmp_path / "df_state_current.csv"
+        df_state.to_csv(input_csv)
+        df_read = load_df_state_file(input_csv)
+        assert detect_df_state_version(df_read) == "current"
+        assert df_read["pormin_dec", "0"].dtype == np.int64
+        assert df_read["pormax_dec", "0"].dtype == np.int64
+        output_yaml = tmp_path / "config.yml"
+
+        list_warnings = convert_to_yaml(
+            input_file=str(input_csv), output_file=str(output_yaml)
+        )
+
+        assert len(list_warnings) == 2
+        config = SUEWSConfig.from_yaml(str(output_yaml))
+        dectr = config.sites[0].properties.land_cover.dectr
+        assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
+        assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
 
     def test_convert_maps_legacy_wuday_id_to_per_surface_budgets(self, old_csv_path):
         """Legacy wuday_id values move to wu_day_* slots, not dropped (gh#243)."""

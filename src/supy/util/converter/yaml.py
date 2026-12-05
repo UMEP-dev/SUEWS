@@ -237,7 +237,10 @@ def _clamp_porosity_to_model_bounds(df_state) -> list[str]:
             )
             click.echo(f"  [WARNING] {message}", err=True)
             list_messages.append(message)
-        df_state.loc[changed, col] = ser_after[changed]
+        if changed.any():
+            # where() upcasts an integer column (0/1 read from a CSV) to
+            # float; a .loc write of 0.1 into int64 raises on pandas 3
+            df_state[col] = df_state[col].where(~changed, ser_after)
     return list_messages
 
 

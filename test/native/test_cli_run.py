@@ -8,8 +8,11 @@ This is especially important for editable installs where each subprocess
 triggers a ninja rebuild check (10-20+ seconds).
 """
 
+import os
 from pathlib import Path
+import shlex
 import shutil
+import subprocess
 
 from conftest import run_cli_command
 import pandas as pd
@@ -230,7 +233,8 @@ sites:
         Before gh#2553 ``suews run RunControl.nml`` on 2024a tables failed with
         ``Unexpected error (KeyError): ('n_buildings', 'base', 'base')``.
         """
-        run_dir = tmp_path / "run 2024a"  # a space: the command must be quoted
+        # A space and a shell metacharacter: the command must quote the path
+        run_dir = tmp_path / "run $case 2024a"
         shutil.copytree(
             Path(__file__).parent.parent / "fixtures/legacy_format/2024a", run_dir
         )
@@ -244,8 +248,16 @@ sites:
         assert "KeyError" not in combined
         assert "uses SUEWS 2024a tables" in combined
         assert "supports 2025a tables only" in combined
-        path_runcontrol = (run_dir / "RunControl.nml").resolve()
-        assert f'suews convert -i "{path_runcontrol}" -o config.yml' in combined
+        path_runcontrol = str((run_dir / "RunControl.nml").resolve())
+        path_quoted = (
+            subprocess.list2cmdline([path_runcontrol])
+            if os.name == "nt"
+            else shlex.quote(path_runcontrol)
+        )
+        assert f"suews convert -i {path_quoted} -o config.yml" in combined
+        if os.name != "nt":
+            # The quoted path splits back into the one unchanged argument
+            assert shlex.split(path_quoted) == [path_runcontrol]
         assert not (run_dir / "Output").exists()
 
     def test_migration_guide_in_warning(self, cli_runner, sample_nml):
@@ -256,3 +268,36 @@ sites:
         combined = result.stderr + result.stdout
         assert "suews convert -i" in combined
         assert "config.yml" in combined
+
+
+@pytest.mark.parametrize(
+    ("run_ver", "neighbour_ver"),
+    [
+        pytest.param("2025a", "2024a", id="current-beside-old"),
+        pytest.param("2024a", "2025a", id="old-beside-current"),
+    ],
+)
+def test_namelist_under_another_name_is_not_judged_by_neighbour(
+    tmp_path, run_ver, neighbour_ver
+):
+    """A namelist not named RunControl.nml is not judged by a neighbour.
+
+    Release detection reads ``RunControl.nml``; a differently named namelist
+    beside one that points at other tables must be neither refused nor
+    passed on the neighbour's release (gh#2553). It is left to the loader,
+    as before the check existed.
+    """
+    from supy._supy_module import _require_current_tables
+
+    fixture_root = Path(__file__).parent.parent / "fixtures/legacy_format"
+    site_dir = tmp_path / "site"
+    site_dir.mkdir()
+    for ver in (run_ver, neighbour_ver):
+        shutil.copytree(fixture_root / ver / "Input", site_dir / f"Input_{ver}")
+    for name, ver in (("site.nml", run_ver), ("RunControl.nml", neighbour_ver)):
+        text = (fixture_root / ver / "RunControl.nml").read_text(encoding="utf-8")
+        (site_dir / name).write_text(
+            text.replace('"./Input/"', f'"./Input_{ver}/"'), encoding="utf-8"
+        )
+
+    _require_current_tables((site_dir / "site.nml").resolve())

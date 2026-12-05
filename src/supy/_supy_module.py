@@ -15,7 +15,10 @@
 ###########################################################################
 
 import logging
+import os
 from pathlib import Path
+import shlex
+import subprocess
 from typing import Mapping, Optional
 import warnings
 
@@ -71,6 +74,25 @@ def _warn_functional_deprecation(name: str) -> None:
     )
 
 
+def _quote_cli_arg(value: str) -> str:
+    """Quote ``value`` as one argument for the user's shell.
+
+    Parameters
+    ----------
+    value : str
+        Argument to quote, such as a file path.
+
+    Returns
+    -------
+    str
+        ``value`` quoted for ``cmd.exe`` on Windows and for a POSIX shell
+        elsewhere, so a pasted command passes it unchanged.
+    """
+    if os.name == "nt":
+        return subprocess.list2cmdline([value])
+    return shlex.quote(value)
+
+
 def _require_current_tables(path_runcontrol: Path) -> None:
     """Refuse table sets from a release older than the one the loader reads.
 
@@ -80,10 +102,15 @@ def _require_current_tables(path_runcontrol: Path) -> None:
     release is reported with the conversion that upgrades it. Tables whose
     release cannot be detected are left to the loader.
 
+    Release detection reads the ``RunControl.nml`` in the namelist's
+    directory, so a namelist under another name is left to the loader too:
+    detecting from a neighbouring ``RunControl.nml`` could judge tables the
+    run never reads.
+
     Parameters
     ----------
     path_runcontrol : Path
-        Resolved path of ``RunControl.nml``.
+        Resolved path of the namelist being run.
 
     Raises
     ------
@@ -93,11 +120,13 @@ def _require_current_tables(path_runcontrol: Path) -> None:
     # Deferred: the converter package imports from this module's dependencies
     from .util.converter.table import detect_table_version
 
+    path_canonical = path_runcontrol.parent / "RunControl.nml"
+    if not path_canonical.is_file() or not path_canonical.samefile(path_runcontrol):
+        return
     ver_detected = detect_table_version(path_runcontrol.parent)
     if ver_detected is None or ver_detected == "2025a":
         return
-    # Quoted so the suggested command can be pasted for paths with spaces
-    path_quoted = f'"{path_runcontrol}"'
+    path_quoted = _quote_cli_arg(str(path_runcontrol))
     raise ValueError(
         f"{path_runcontrol} uses SUEWS {ver_detected} tables, but running a "
         "namelist directly supports 2025a tables only. Convert it to YAML "

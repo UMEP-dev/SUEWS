@@ -161,7 +161,6 @@ or unit.
 | Family | Main files under `src/suews_bridge/` | Boundary to inspect |
 |---|---|---|
 | Public entry points | `src/lib.rs`, `src/main.rs` | Python buffers, engine arguments, returned exceptions/results |
-| Legacy OHM scalar helpers | `src/core.rs`, `c_api/ohm.f95` | Copied model formulas and the exposed scalar API; a BR-01 deviation |
 | Configuration | `src/yaml_config.rs`, `src/field_renames.rs`, `src/config.rs` | Resolved input, aliases, required paths and option conditions |
 | Parameter transport | `src/*_prm.rs`, `src/bioco2.rs`, `src/conductance.rs`, `src/soil.rs`, `src/lai.rs`, `src/water_dist.rs`, corresponding `c_api/` files | Field order, nested offsets and unpack destination |
 | Site and orchestration | `src/suews_site.rs`, `src/sim.rs`, `src/timer.rs`, `c_api/driver.f95` | Member table of contents, dimensions, call lifetime and diagnostics |

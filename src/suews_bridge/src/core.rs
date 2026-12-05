@@ -1,5 +1,5 @@
-//! Core surface constants, `OHM_STATE` codec, solar helper and legacy scalar
-//! OHM bindings (`c_api/ohm.f95` and `c_api/sunposition.f95`).
+//! Core surface constants, `OHM_STATE` codec and solar helper
+//! (`c_api/ohm.f95` and `c_api/sunposition.f95`).
 //!
 //! ## Contents
 //!
@@ -11,12 +11,6 @@
 //!   (`ANOHM_MAX_SAMPLES = 48`).
 //! - **Solar geometry (`sunposition_calc`, `physics`-gated)**: thin FFI wrapper
 //!   around `module_phys_narp::NARP_cal_SunPosition`.
-//! - **Legacy scalar OHM helpers (`qs_calc`, `dqndt_step`, `ohm_step`,
-//!   `ohm_state_step`, `OhmModel`)**: invoke scalar formulas copied inside
-//!   `c_api/ohm.f95` rather than `module_phys_ohm`. This is a recorded `BR-01`
-//!   deviation retained for existing API compatibility; do not use it as a
-//!   template for new facades (see `dev-ref/RUST_BRIDGE_DESIGN.md` and
-//!   `dev-ref/RUST_BRIDGE_AUDIT.md`).
 
 use crate::codec::{
     field_index, from_map, from_values_payload, to_map, to_values_payload, validate_flat_len,
@@ -50,13 +44,6 @@ pub struct OhmStateSchema {
 }
 
 pub type OhmStateValuesPayload = ValuesPayload;
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OhmStepResult {
-    pub qn1_av_next: f64,
-    pub dqndt_next: f64,
-    pub qs: f64,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OhmState {
@@ -324,169 +311,6 @@ impl StateCodec for OhmState {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OhmModelState {
-    pub dt_seconds: i32,
-    pub dt_since_start: i32,
-    pub qn1_av: f64,
-    pub dqndt: f64,
-    pub a1: f64,
-    pub a2: f64,
-    pub a3: f64,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct OhmModel {
-    state: OhmModelState,
-}
-
-impl OhmModel {
-    pub fn new(
-        a1: f64,
-        a2: f64,
-        a3: f64,
-        dt_seconds: i32,
-        qn1_av: f64,
-        dqndt: f64,
-        dt_since_start: i32,
-    ) -> Self {
-        Self {
-            state: OhmModelState {
-                dt_seconds,
-                dt_since_start,
-                qn1_av,
-                dqndt,
-                a1,
-                a2,
-                a3,
-            },
-        }
-    }
-
-    pub fn step(&mut self, qn1: f64) -> Result<f64, BridgeError> {
-        let result = ohm_step(
-            self.state.dt_seconds,
-            self.state.dt_since_start,
-            self.state.qn1_av,
-            self.state.dqndt,
-            qn1,
-            self.state.a1,
-            self.state.a2,
-            self.state.a3,
-        )?;
-
-        self.state.qn1_av = result.qn1_av_next;
-        self.state.dqndt = result.dqndt_next;
-        self.state.dt_since_start = self
-            .state
-            .dt_since_start
-            .saturating_add(self.state.dt_seconds);
-
-        Ok(result.qs)
-    }
-
-    pub fn state(&self) -> OhmModelState {
-        self.state
-    }
-}
-
-pub fn qs_calc(qn1: f64, dqndt: f64, a1: f64, a2: f64, a3: f64) -> Result<f64, BridgeError> {
-    let mut qs = -999.0_f64;
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_ohm_qs_calc(
-            qn1,
-            dqndt,
-            a1,
-            a2,
-            a3,
-            &mut qs as *mut f64,
-            &mut err as *mut i32,
-        );
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-
-    Ok(qs)
-}
-
-pub fn dqndt_step(
-    dt: i32,
-    dt_since_start: i32,
-    qn1_av_prev: f64,
-    qn1: f64,
-    dqndt_prev: f64,
-) -> Result<(f64, f64), BridgeError> {
-    let mut qn1_av_next = -999.0_f64;
-    let mut dqndt_next = -999.0_f64;
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_ohm_dqndt_step(
-            dt,
-            dt_since_start,
-            qn1_av_prev,
-            qn1,
-            dqndt_prev,
-            &mut qn1_av_next as *mut f64,
-            &mut dqndt_next as *mut f64,
-            &mut err as *mut i32,
-        );
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-
-    Ok((qn1_av_next, dqndt_next))
-}
-
-pub fn ohm_step(
-    dt: i32,
-    dt_since_start: i32,
-    qn1_av_prev: f64,
-    dqndt_prev: f64,
-    qn1: f64,
-    a1: f64,
-    a2: f64,
-    a3: f64,
-) -> Result<OhmStepResult, BridgeError> {
-    let mut qn1_av_next = -999.0_f64;
-    let mut dqndt_next = -999.0_f64;
-    let mut qs = -999.0_f64;
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_ohm_step(
-            dt,
-            dt_since_start,
-            qn1_av_prev,
-            dqndt_prev,
-            qn1,
-            a1,
-            a2,
-            a3,
-            &mut qn1_av_next as *mut f64,
-            &mut dqndt_next as *mut f64,
-            &mut qs as *mut f64,
-            &mut err as *mut i32,
-        );
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-
-    Ok(OhmStepResult {
-        qn1_av_next,
-        dqndt_next,
-        qs,
-    })
-}
-
 pub fn ohm_state_schema() -> Result<(usize, usize), BridgeError> {
     let mut n_flat = -1_i32;
     let mut nsurf_out = -1_i32;
@@ -669,45 +493,6 @@ pub fn ohm_state_default_from_fortran() -> Result<OhmState, BridgeError> {
     OhmState::from_flat(&flat)
 }
 
-pub fn ohm_state_step(
-    state: &mut OhmState,
-    dt: i32,
-    dt_since_start: i32,
-    qn1: f64,
-    a1: f64,
-    a2: f64,
-    a3: f64,
-) -> Result<f64, BridgeError> {
-    let flat_in = state.to_flat();
-    let mut flat_out = vec![0.0_f64; OHM_STATE_FLAT_LEN];
-    let mut qs = -999.0_f64;
-    let mut err = -1_i32;
-
-    unsafe {
-        ffi::suews_ohm_state_step(
-            flat_in.as_ptr(),
-            OHM_STATE_FLAT_LEN as i32,
-            dt,
-            dt_since_start,
-            qn1,
-            a1,
-            a2,
-            a3,
-            flat_out.as_mut_ptr(),
-            OHM_STATE_FLAT_LEN as i32,
-            &mut qs as *mut f64,
-            &mut err as *mut i32,
-        );
-    }
-
-    if err != ffi::SUEWS_CAPI_OK {
-        return Err(BridgeError::from_code(err));
-    }
-
-    *state = OhmState::from_flat(&flat_out)?;
-    Ok(qs)
-}
-
 /// Compute sun azimuth and zenith angles.
 ///
 /// Returns `(azimuth, zenith)` in degrees.
@@ -752,40 +537,6 @@ mod tests {
     use std::collections::BTreeMap;
 
     #[test]
-    fn qs_calc_matches_formula() {
-        let qn1 = 250.0;
-        let dqndt = 12.5;
-        let a1 = 0.35;
-        let a2 = 0.08;
-        let a3 = 10.0;
-
-        let qs = qs_calc(qn1, dqndt, a1, a2, a3).expect("qs_calc should succeed");
-        let expected = qn1 * a1 + dqndt * a2 + a3;
-
-        assert!((qs - expected).abs() < 1.0e-12);
-    }
-
-    #[test]
-    fn model_step_updates_state() {
-        let mut model = OhmModel::new(0.3, 0.1, 5.0, 300, 0.0, 0.0, 0);
-
-        let qs = model.step(200.0).expect("step should succeed");
-        let st = model.state();
-
-        assert!(qs.is_finite());
-        assert!(st.qn1_av.is_finite());
-        assert!(st.dqndt.is_finite());
-        assert_eq!(st.dt_since_start, 300);
-    }
-
-    #[test]
-    fn step_rejects_non_positive_dt() {
-        let err = ohm_step(0, 0, 0.0, 0.0, 120.0, 0.3, 0.05, 1.0)
-            .expect_err("step should fail for zero dt");
-        assert_eq!(err, BridgeError::BadDt);
-    }
-
-    #[test]
     fn state_schema_matches_expected_dimensions() {
         let (n_flat, nsurf_out) = ohm_state_schema().expect("schema call should succeed");
         assert_eq!(n_flat, OHM_STATE_FLAT_LEN);
@@ -807,26 +558,13 @@ mod tests {
     }
 
     #[test]
-    fn default_state_roundtrip_and_step() {
+    fn default_state_flat_roundtrip() {
         let mut state =
             ohm_state_default_from_fortran().expect("default state should be available");
         assert!(!state.iter_safe);
         state.anohm_a1_surf = [0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17];
         state.anohm_a2_surf = [0.21, 0.22, 0.23, 0.24, 0.25, 0.26, 0.27];
         state.anohm_a3_surf = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-        let expected_a1 = state.anohm_a1_surf;
-        let expected_a2 = state.anohm_a2_surf;
-        let expected_a3 = state.anohm_a3_surf;
-
-        let qs = ohm_state_step(&mut state, 300, 0, 200.0, 0.3, 0.1, 5.0)
-            .expect("state step should succeed");
-
-        assert!(qs.is_finite());
-        assert!(state.qn_av.is_finite());
-        assert!(state.dqndt.is_finite());
-        assert_eq!(state.anohm_a1_surf, expected_a1);
-        assert_eq!(state.anohm_a2_surf, expected_a2);
-        assert_eq!(state.anohm_a3_surf, expected_a3);
 
         let flat = state.to_flat();
         let state2 = OhmState::from_flat(&flat).expect("flat roundtrip should succeed");

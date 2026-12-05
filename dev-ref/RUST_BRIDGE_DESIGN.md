@@ -27,12 +27,6 @@ the codecs or YAML loader. A new capability must name its owner and establish
 why it belongs there, following the repository's
 [placement rule](../.claude/rules/code-design.md).
 
-There is also legacy duplication: `c_api/ohm.f95` implements scalar OHM
-formulas rather than calling the owning `module_phys_ohm` procedures. Rust's
-`core` helpers and Python/CLI scalar APIs expose them. This is a recorded
-BR-01 deviation, not a pattern for new facades; resolving it needs a focused
-follow-up that preserves or explicitly changes the existing API contract.
-
 ## Parameter and configuration flow
 
 ```text

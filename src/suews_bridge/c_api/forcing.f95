@@ -53,7 +53,6 @@ MODULE module_c_api_forcing
 
    PUBLIC :: suews_forcing_len
    PUBLIC :: suews_forcing_schema_version
-   PUBLIC :: suews_forcing_default
 
 CONTAINS
 
@@ -83,21 +82,6 @@ CONTAINS
    END SUBROUTINE suews_forcing_schema_version
 
 
-   SUBROUTINE suews_forcing_default(flat, n_flat, ts5mindata_ir_len, err) BIND(C, name='suews_forcing_default')
-      IMPLICIT NONE
-
-      REAL(c_double), INTENT(out) :: flat(*)
-      INTEGER(c_int), VALUE, INTENT(in) :: n_flat
-      INTEGER(c_int), INTENT(out) :: ts5mindata_ir_len
-      INTEGER(c_int), INTENT(out) :: err
-
-      TYPE(suews_forcing_shadow) :: state
-
-      CALL suews_forcing_pack(state, flat, n_flat, ts5mindata_ir_len, err)
-
-   END SUBROUTINE suews_forcing_default
-
-
    SUBROUTINE suews_forcing_layout(state, n_flat, ts5mindata_ir_len, err)
       IMPLICIT NONE
 
@@ -115,76 +99,6 @@ CONTAINS
       err = SUEWS_CAPI_OK
 
    END SUBROUTINE suews_forcing_layout
-
-
-   SUBROUTINE suews_forcing_pack(state, flat, n_flat, ts5mindata_ir_len, err)
-      IMPLICIT NONE
-
-      TYPE(suews_forcing_shadow), INTENT(in) :: state
-      REAL(c_double), INTENT(out) :: flat(*)
-      INTEGER(c_int), INTENT(in) :: n_flat
-      INTEGER(c_int), INTENT(out) :: ts5mindata_ir_len
-      INTEGER(c_int), INTENT(out) :: err
-
-      INTEGER(c_int) :: n_expected
-      REAL(c_double) :: base(SUEWS_CAPI_FORCING_BASE_LEN)
-      INTEGER :: idx
-      INTEGER :: i
-
-      CALL suews_forcing_layout(state, n_expected, ts5mindata_ir_len, err)
-      IF (err /= SUEWS_CAPI_OK) THEN
-         RETURN
-      END IF
-
-      IF (n_flat < n_expected) THEN
-         err = SUEWS_CAPI_BAD_BUFFER
-         RETURN
-      END IF
-
-      ! The constructor must have exactly SUEWS_CAPI_FORCING_BASE_LEN
-      ! elements; gfortran rejects a mismatch at compile time, so the
-      ! advertised length cannot drift from what is written into flat.
-      base = [state%qn1_obs, &
-              state%qh, &
-              state%qe, &
-              state%qs_obs, &
-              state%qf_obs, &
-              state%u, &
-              state%rh, &
-              state%temp_c, &
-              state%pres, &
-              state%rain, &
-              state%kdown, &
-              state%snowfrac, &
-              state%ldown, &
-              state%fcld, &
-              state%wu_mm, &
-              state%xsmd, &
-              state%lai_evetr, &
-              state%lai_dectr, &
-              state%lai_grass, &
-              state%wu_mm_paved, &
-              state%wu_mm_bldgs, &
-              state%wu_mm_evetr, &
-              state%wu_mm_dectr, &
-              state%wu_mm_grass, &
-              state%wu_mm_bsoil, &
-              state%wu_mm_water, &
-              state%kdiff, &
-              state%kdir]
-      flat(1:SUEWS_CAPI_FORCING_BASE_LEN) = base
-      idx = SUEWS_CAPI_FORCING_BASE_LEN + 1
-
-      IF (ts5mindata_ir_len > 0_c_int) THEN
-         DO i = 1, INT(ts5mindata_ir_len)
-            flat(idx) = state%ts5mindata_ir(i)
-            idx = idx + 1
-         END DO
-      END IF
-
-      err = SUEWS_CAPI_OK
-
-   END SUBROUTINE suews_forcing_pack
 
 
 END MODULE module_c_api_forcing

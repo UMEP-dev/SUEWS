@@ -2,7 +2,7 @@
 ! SUEWS Rust bridge C API facade for output_line.
 ! -----------------------------------------------------------------------------
 MODULE module_c_api_output_line
-   USE, INTRINSIC :: iso_c_binding, ONLY: c_int, c_double
+   USE, INTRINSIC :: iso_c_binding, ONLY: c_int
    USE module_c_api_common, ONLY: &
       SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
    USE module_ctrl_const_allocate, ONLY: &
@@ -52,24 +52,8 @@ MODULE module_c_api_output_line
 
    INTEGER(c_int), PARAMETER, PUBLIC :: SUEWS_CAPI_OUTPUT_LINE_SCHEMA_VERSION = 2_c_int
 
-   TYPE :: output_line_shadow
-      REAL(c_double), DIMENSION(5) :: datetime_line = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutSUEWS) :: data_out_line_suews = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutSnow) :: data_out_line_snow = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutESTM) :: data_out_line_estm = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutEHC) :: data_out_line_ehc = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutRSL) :: data_out_line_rsl = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutBEERS) :: data_out_line_beers = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutDebug) :: data_out_line_debug = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutSPARTACUS) :: data_out_line_spartacus = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutDailyState) :: data_out_line_daily_state = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutSTEBBS) :: data_out_line_stebbs = -999.0_c_double
-      REAL(c_double), DIMENSION(ncolumnsDataOutNHood) :: data_out_line_nhood = -999.0_c_double
-   END TYPE output_line_shadow
-
    PUBLIC :: suews_output_line_len
    PUBLIC :: suews_output_line_schema_version
-   PUBLIC :: suews_output_line_default
    PUBLIC :: suews_output_group_ncolumns
 
 CONTAINS
@@ -96,92 +80,6 @@ CONTAINS
       err = SUEWS_CAPI_OK
 
    END SUBROUTINE suews_output_line_schema_version
-
-
-   SUBROUTINE suews_output_line_default(flat, n_flat, err) BIND(C, name='suews_output_line_default')
-      IMPLICIT NONE
-
-      REAL(c_double), INTENT(out) :: flat(*)
-      INTEGER(c_int), VALUE, INTENT(in) :: n_flat
-      INTEGER(c_int), INTENT(out) :: err
-
-      TYPE(output_line_shadow) :: state
-
-      CALL output_line_pack(state, flat, n_flat, err)
-
-   END SUBROUTINE suews_output_line_default
-
-
-   SUBROUTINE output_line_pack(state, flat, n_flat, err)
-      IMPLICIT NONE
-
-      TYPE(output_line_shadow), INTENT(in) :: state
-      REAL(c_double), INTENT(out) :: flat(*)
-      INTEGER(c_int), INTENT(in) :: n_flat
-      INTEGER(c_int), INTENT(out) :: err
-
-      INTEGER(c_int) :: idx
-      INTEGER(c_int) :: i
-
-      IF (n_flat < SUEWS_CAPI_OUTPUT_LINE_LEN) THEN
-         err = SUEWS_CAPI_BAD_BUFFER
-         RETURN
-      END IF
-
-      idx = 1_c_int
-
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_DATETIME_LEN
-         flat(idx) = state%datetime_line(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_SUEWS_LEN
-         flat(idx) = state%data_out_line_suews(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_SNOW_LEN
-         flat(idx) = state%data_out_line_snow(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_ESTM_LEN
-         flat(idx) = state%data_out_line_estm(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_EHC_LEN
-         flat(idx) = state%data_out_line_ehc(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_RSL_LEN
-         flat(idx) = state%data_out_line_rsl(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_BEERS_LEN
-         flat(idx) = state%data_out_line_beers(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_DEBUG_LEN
-         flat(idx) = state%data_out_line_debug(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_SPARTACUS_LEN
-         flat(idx) = state%data_out_line_spartacus(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_DAILYSTATE_LEN
-         flat(idx) = state%data_out_line_daily_state(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_STEBBS_LEN
-         flat(idx) = state%data_out_line_stebbs(i)
-         idx = idx + 1_c_int
-      END DO
-      DO i = 1_c_int, SUEWS_CAPI_OUTPUT_LINE_NHOOD_LEN
-         flat(idx) = state%data_out_line_nhood(i)
-         idx = idx + 1_c_int
-      END DO
-
-      err = SUEWS_CAPI_OK
-
-   END SUBROUTINE output_line_pack
 
 
    SUBROUTINE suews_output_group_ncolumns(ncols_arr, n_groups, err) &

@@ -578,6 +578,14 @@ SUEWS-SS Characteristics
 
 -  SPARTACUS receives SUEWS heat-state surface-temperature arrays: ground temperature is calculated from the area-weighted non-building surface temperatures, while roof and wall temperatures are supplied from layer-resolved roof and wall surface-temperature arrays. These arrays depend on the selected storage-heat and temperature scheme, for example EHC, DyOHM, or STEBBS where enabled.
 
+-  Roof and wall albedo and emissivity come from the vertical layers (``vertical_layers.roofs[i]`` and ``vertical_layers.walls[i]``), except when STEBBS is the facet model (``storage_heat: stebbs``, method 7, with STEBBS enabled). SPARTACUS then takes them from the STEBBS building archetype, so that both schemes see the same building envelope, and the vertical-layer values are not used:
+
+   -  roof albedo is :math:`1 - a_{roof}` and roof emissivity is the external roof emissivity, where :math:`a` is the external absorptivity; STEBBS takes up no shortwave through opaque transmissivity, so that value does not enter;
+   -  the wall facet is the whole facade, so its albedo is :math:`(1 - f_w)(1 - a_{wall}) + f_w(1 - a_{win} - t_{win})`, where :math:`t_{win}` is the window transmissivity, and its emissivity is :math:`(1 - f_w)\varepsilon_{wall} + f_w\varepsilon_{win}`, where :math:`f_w` is ``ratio_window_to_wall``;
+   -  the roof direct-beam albedo multiplier (``roof_albedo_dir_mult_fact``) is not applied, because STEBBS uses one absorptivity for all roof shortwave;
+   -  the facade temperature passed to SPARTACUS is the radiative temperature that, with that emissivity, emits the same longwave as the opaque wall and the windows at their own STEBBS temperatures; SPARTACUS uses the STEBBS roof and facade temperatures of the previous timestep, and on the first timestep of a run the configured initial outdoor surface temperatures;
+   -  a run stops with an error if these optics fall outside [0, 1], for example when window absorptivity plus transmissivity exceeds 1.
+
 -  Vegetation (leaf) temperatures are currently set equal to the SPARTACUS vegetation-air temperature. When a valid RSL temperature profile is available, this temperature is interpolated to a representative vegetation height; otherwise it falls back to the forcing air temperature ``Temp_C``. The current implementation does not resolve separate leaf temperatures by canopy layer.
 
 

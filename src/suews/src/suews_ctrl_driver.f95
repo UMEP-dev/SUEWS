@@ -2013,6 +2013,7 @@ CONTAINS
       dataOutLineSPARTACUS) ! output
       USE module_phys_narp, ONLY: RadMethod, NARP
       USE module_phys_spartacus, ONLY: SPARTACUS, split_shortwave_perez, split_shortwave_forcing, split_shortwave_reindl
+      USE module_phys_stebbs, ONLY: stebbs_spartacus_envelope
       USE module_ctrl_type, ONLY: SUEWS_SITE, SUEWS_CLOCK, SUEWS_CONFIG, SUEWS_FORCING
       USE module_ctrl_type, ONLY: SUEWS_CONFIG, SUEWS_CLOCK, SNOW_STATE, SNOW_PRM, &
                                SUEWS_FORCING, SUEWS_SITE, &
@@ -2062,6 +2063,15 @@ CONTAINS
       REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: tsfc_roof_local, tsfc_wall_local
       REAL(KIND(1D0)), DIMENSION(nsurf) :: tsfc_surf_storage
 
+      ! Roof and facade optical properties passed to SPARTACUS: the vertical-layer
+      ! values, or the STEBBS envelope values when STEBBS is the facet model (gh#1101, gh#1102).
+      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: alb_roof_use, emis_roof_use, alb_wall_use, emis_wall_use
+      REAL(KIND(1D0)), DIMENSION(:, :), ALLOCATABLE :: roof_dir_mult_use
+      REAL(KIND(1D0)) :: alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs
+      REAL(KIND(1D0)) :: t_roof_stebbs, t_wall_stebbs ! STEBBS roof and facade temperatures [degC]
+      INTEGER :: envelope_status ! 0 if the STEBBS envelope passed to SPARTACUS is valid
+      LOGICAL :: stebbs_facets
+
       ASSOCIATE ( &
          solarState => modState%solarState, &
          atmState => modState%atmState, &
@@ -2108,6 +2118,12 @@ CONTAINS
             tsfc_roof_local = heatState%tsfc_roof
             tsfc_wall_local = heatState%tsfc_wall
          END IF
+         ! When STEBBS is the facet model, SPARTACUS takes the roof and facade
+         ! optics and temperatures from the STEBBS building (see the SPARTACUS
+         ! branch below), so both schemes see one envelope (gh#1101, gh#1102).
+         stebbs_facets = config%StorageHeatMethod == SHM_STEBBS &
+                         .AND. (config%stebbsmethod == STEBBS_DEFAULT .OR. config%stebbsmethod == STEBBS_PROVIDED)
+
          tsfc_surf_storage = heatState%tsfc_surf
          IF (config%StorageHeatMethod == SHM_DYOHM .OR. config%StorageHeatMethod == SHM_STEBBS) THEN
             tsfc_surf_storage = heatState%tsfc_surf_dyohm
@@ -2305,6 +2321,43 @@ CONTAINS
                         kdown_diffuse = MAX(0.0D0, kdown - kdown_direct)
                      END SELECT
 
+                     ! Roof and facade optics: the vertical-layer values, or the STEBBS
+                     ! envelope when STEBBS is the facet model (gh#1101, gh#1102). STEBBS
+                     ! applies one absorptivity to all roof shortwave, so the roof
+                     ! direct-beam albedo multiplier is neutral in that mode.
+                     IF (stebbs_facets) THEN
+                        CALL stebbs_spartacus_envelope( &
+                           modState%flagState%stebbs_bldg_init == 1, stebbsState, siteInfo%building_archtype, &
+                           alb_roof_stebbs, emis_roof_stebbs, alb_wall_stebbs, emis_wall_stebbs, &
+                           t_roof_stebbs, t_wall_stebbs, envelope_status)
+                        IF (envelope_status /= 0) THEN
+                           dataOutLineSPARTACUS = -999.0D0
+                           IF (envelope_status == 2) THEN
+                              CALL set_supy_error(122, &
+                                 'SUEWS_cal_Qn: STEBBS building flagged initialised but absent; '// &
+                                 'cannot pass its envelope to SPARTACUS')
+                           ELSE
+                              CALL set_supy_error(122, &
+                                 'SUEWS_cal_Qn: STEBBS envelope for SPARTACUS has a coefficient outside [0, 1]; '// &
+                                 'check that window absorptivity + transmissivity does not exceed 1')
+                           END IF
+                           RETURN
+                        END IF
+                        ALLOCATE (alb_roof_use(nlayer), source=alb_roof_stebbs)
+                        ALLOCATE (emis_roof_use(nlayer), source=emis_roof_stebbs)
+                        ALLOCATE (alb_wall_use(nlayer), source=alb_wall_stebbs)
+                        ALLOCATE (emis_wall_use(nlayer), source=emis_wall_stebbs)
+                        ALLOCATE (roof_dir_mult_use(nspec, nlayer), source=1.0D0)
+                        tsfc_roof = t_roof_stebbs
+                        tsfc_wall = t_wall_stebbs
+                     ELSE
+                        alb_roof_use = alb_roof
+                        emis_roof_use = emis_roof
+                        alb_wall_use = alb_wall
+                        emis_wall_use = emis_wall
+                        roof_dir_mult_use = roof_albedo_dir_mult_fact
+                     END IF
+
                      ! TODO: TS 14 Feb 2022, ESTM development: introduce facet surface temperatures
                      CALL SPARTACUS( &
                         Diagqn, & !input:
@@ -2321,8 +2374,8 @@ CONTAINS
                         height, bldgH, sfr_evetr, sfr_dectr, EveTreeH, DecTreeH, &
                         building_frac, veg_frac, sfr_roof, sfr_wall, &
                         building_scale, veg_scale, veg_ext_input, & !input:
-                        alb_roof, emis_roof, alb_wall, emis_wall, &
-                        roof_albedo_dir_mult_fact, wall_specular_frac, &
+                        alb_roof_use, emis_roof_use, alb_wall_use, emis_wall_use, &
+                        roof_dir_mult_use, wall_specular_frac, &
                         qn, kup, lup, qn_roof, qn_wall, qn_surf, & !output:
                         roof_in_sw_spc, roof_in_lw_spc, &
                         wall_in_sw_spc, wall_in_lw_spc, &

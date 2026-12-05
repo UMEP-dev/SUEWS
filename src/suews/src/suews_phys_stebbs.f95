@@ -566,6 +566,137 @@ MODULE module_phys_stebbs
 
 CONTAINS
 
+   PURE SUBROUTINE stebbs_spartacus_envelope( &
+      building_initialised, stebbsState, building_archtype, & ! input
+      alb_roof, emis_roof, alb_wall, emis_wall, t_roof_c, t_wall_c, & ! output
+      status) ! output
+      ! Roof and facade optics and temperatures that SPARTACUS uses when STEBBS
+      ! is the facet model, so that both schemes describe one building envelope
+      ! (gh#1101, gh#1102).
+      !
+      ! Shortwave: STEBBS absorbs `absorptivity * K_in` on opaque wall and roof
+      ! (it does not use an opaque transmissivity) and admits
+      ! `(absorptivity + transmissivity) * K_in` through windows, so the albedo
+      ! is one minus that uptake. With it, the shortwave SPARTACUS removes from
+      ! the canyon at a facet equals what STEBBS takes in at the exterior
+      ! boundary there, before any internal shading.
+      ! Longwave: the facade emits as opaque wall and windows, each at its own
+      ! STEBBS temperature and emissivity; SPARTACUS sees that as one facade with
+      ! the window-weighted emissivity and its radiative temperature.
+      !
+      ! Source: once the building is initialised, the coefficients and the
+      ! previous-timestep temperatures STEBBS itself carries (persisted in
+      ! checkpoints); before that, on the first timestep of a cold start, the
+      ! archetype and the configured initial outdoor surface temperatures.
+      !
+      ! status: 0 valid; 1 window absorptivity + transmissivity above 1 or a
+      ! coefficient outside [0, 1]; 2 building flagged initialised but absent.
+      USE module_ctrl_type, ONLY: BUILDING_ARCHETYPE_PRM, STEBBS_STATE
+      USE module_ctrl_const_physconst, ONLY: C2K
+      IMPLICIT NONE
+      LOGICAL, INTENT(IN) :: building_initialised ! STEBBS building state set up [-]
+      TYPE(STEBBS_STATE), INTENT(IN) :: stebbsState
+      TYPE(BUILDING_ARCHETYPE_PRM), INTENT(IN) :: building_archtype
+      REAL(KIND(1D0)), INTENT(OUT) :: alb_roof ! roof albedo [-]
+      REAL(KIND(1D0)), INTENT(OUT) :: emis_roof ! roof emissivity [-]
+      REAL(KIND(1D0)), INTENT(OUT) :: alb_wall ! facade albedo (opaque wall + windows) [-]
+      REAL(KIND(1D0)), INTENT(OUT) :: emis_wall ! facade emissivity (opaque wall + windows) [-]
+      REAL(KIND(1D0)), INTENT(OUT) :: t_roof_c ! roof external surface temperature [degC]
+      REAL(KIND(1D0)), INTENT(OUT) :: t_wall_c ! facade radiative temperature [degC]
+      INTEGER, INTENT(OUT) :: status
+
+      ! Tolerance on a coefficient sum, so that e.g. 0.8 + 0.2 is not rejected [-]
+      REAL(KIND(1D0)), PARAMETER :: UPTAKE_TOL = 1.0D-9
+
+      REAL(KIND(1D0)) :: frac_window ! window-to-wall ratio [-]
+      REAL(KIND(1D0)) :: uptake_roof, uptake_wall, uptake_window ! shortwave taken up [-]
+      REAL(KIND(1D0)) :: emis_opaque_wall, emis_window ! external emissivities [-]
+      REAL(KIND(1D0)) :: t_roof, t_opaque_wall, t_window ! external surface temperatures [K]
+      REAL(KIND(1D0)) :: coeffs(7)
+
+      alb_roof = -999.0D0
+      emis_roof = -999.0D0
+      alb_wall = -999.0D0
+      emis_wall = -999.0D0
+      t_roof_c = -999.0D0
+      t_wall_c = -999.0D0
+      status = 0
+
+      IF (building_initialised) THEN
+         IF (.NOT. ALLOCATED(stebbsState%buildings)) THEN
+            status = 2
+            RETURN
+         END IF
+         IF (SIZE(stebbsState%buildings) < 1) THEN
+            status = 2
+            RETURN
+         END IF
+         ASSOCIATE (bldg => stebbsState%buildings(1))
+            frac_window = bldg%ratio_window_wall
+            uptake_roof = bldg%roof_absorptivity
+            uptake_wall = bldg%wall_absorptivity
+            uptake_window = bldg%window_absorptivity + bldg%window_transmissivity
+            emis_roof = bldg%emissivity_extroof
+            emis_opaque_wall = bldg%emissivity_extwall
+            emis_window = bldg%emissivity_extwindow
+            t_roof = bldg%t_ext_roof
+            t_opaque_wall = bldg%t_ext_wall
+            t_window = bldg%t_ext_window
+         END ASSOCIATE
+      ELSE
+         frac_window = building_archtype%WWR
+         uptake_roof = building_archtype%roof_absorptivity
+         uptake_wall = building_archtype%wall_absorptivity
+         uptake_window = building_archtype%window_absorptivity + building_archtype%window_transmissivity
+         emis_roof = building_archtype%roof_external_emissivity
+         emis_opaque_wall = building_archtype%wall_external_emissivity
+         emis_window = building_archtype%window_external_emissivity
+         t_roof = stebbsState%roof_outdoor_surface_temperature + C2K
+         t_opaque_wall = stebbsState%wall_outdoor_surface_temperature + C2K
+         t_window = stebbsState%window_outdoor_surface_temperature + C2K
+      END IF
+
+      ! Each facet's own uptake must be physical before the facade averages it.
+      coeffs = (/frac_window, uptake_roof, uptake_wall, uptake_window, &
+                 emis_roof, emis_opaque_wall, emis_window/)
+      IF (ANY(coeffs /= coeffs) .OR. ANY(coeffs < 0.0D0) .OR. ANY(coeffs > 1.0D0 + UPTAKE_TOL)) THEN
+         status = 1
+         RETURN
+      END IF
+
+      alb_roof = MAX(0.0D0, 1.0D0 - uptake_roof)
+      alb_wall = (1.0D0 - frac_window)*MAX(0.0D0, 1.0D0 - uptake_wall) &
+                 + frac_window*MAX(0.0D0, 1.0D0 - uptake_window)
+      emis_wall = (1.0D0 - frac_window)*emis_opaque_wall + frac_window*emis_window
+      t_roof_c = t_roof - C2K
+      t_wall_c = stebbs_facade_radiative_temperature( &
+                 frac_window, emis_opaque_wall, emis_window, t_opaque_wall, t_window) - C2K
+   END SUBROUTINE stebbs_spartacus_envelope
+
+   PURE FUNCTION stebbs_facade_radiative_temperature( &
+      frac_window, emis_opaque_wall, emis_window, t_opaque_wall, t_window) RESULT(t_facade)
+      ! Facade temperature [K] that, with the window-weighted facade emissivity,
+      ! emits the same longwave as the opaque wall and the windows at their own
+      ! STEBBS temperatures (gh#1102).
+      IMPLICIT NONE
+      REAL(KIND(1D0)), INTENT(IN) :: frac_window ! window-to-wall ratio [-]
+      REAL(KIND(1D0)), INTENT(IN) :: emis_opaque_wall ! opaque wall external emissivity [-]
+      REAL(KIND(1D0)), INTENT(IN) :: emis_window ! window external emissivity [-]
+      REAL(KIND(1D0)), INTENT(IN) :: t_opaque_wall ! opaque wall external surface temperature [K]
+      REAL(KIND(1D0)), INTENT(IN) :: t_window ! window external surface temperature [K]
+      REAL(KIND(1D0)) :: t_facade ! facade radiative temperature [K]
+
+      REAL(KIND(1D0)) :: emis_facade ! window-weighted facade emissivity [-]
+
+      emis_facade = (1.0D0 - frac_window)*emis_opaque_wall + frac_window*emis_window
+      IF (emis_facade > 0.0D0) THEN
+         t_facade = (((1.0D0 - frac_window)*emis_opaque_wall*t_opaque_wall**4 &
+                      + frac_window*emis_window*t_window**4)/emis_facade)**0.25D0
+      ELSE
+         t_facade = (1.0D0 - frac_window)*t_opaque_wall + frac_window*t_window
+      END IF
+   END FUNCTION stebbs_facade_radiative_temperature
+
    SUBROUTINE stebbsonlinecouple( &
       clock, config, forcing, siteInfo, &
       modState, & ! Input/Output
@@ -961,7 +1092,7 @@ CONTAINS
 
             DO i_layer = 1, nlayer
                buildings(1)%textwall_c(i_layer) = Textwall - C2K
-               buildings(1)%textroof_c(i_layer) = Textroof - C2K               
+               buildings(1)%textroof_c(i_layer) = Textroof - C2K
             END DO
 
             stebbsState%QS_stebbs = QS_bldg_tstepFA 

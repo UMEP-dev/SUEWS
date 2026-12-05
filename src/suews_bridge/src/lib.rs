@@ -1395,8 +1395,9 @@ mod python_bindings {
     /// `(len_sim, MET_FORCING_COLS)`, and is copied once for the kernel.
     /// `out_data` and `out_datetime` are float64 arrays with `order="F"`,
     /// shaped `(len_sim, OUTPUT_DATA_COLS)` and `(len_sim, OUTPUT_DATETIME_COLS)`
-    /// (see `output_buffer_ncolumns`), or blocks of `len_sim` rows of taller
-    /// such arrays. With `state_json`, the run continues from that checkpoint.
+    /// (`supy._run_rust._alloc_output_buffers` allocates arrays of these
+    /// widths), or blocks of `len_sim` rows of taller such arrays. With
+    /// `state_json`, the run continues from that checkpoint.
     /// Returns `(state_json, len_sim, warnings)`.
     #[cfg(feature = "physics")]
     #[pyfunction(name = "run_suews_into")]

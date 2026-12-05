@@ -356,13 +356,13 @@ python scripts/suews/gen_capi_field_observer.py --check
 # Full SuPy development install via root meson-python (`build_rust_bridge.py` -> cargo)
 # Installs the extension as `supy.suews_bridge` (and CLI at `supy/bin/suews-engine`)
 make dev
-python -c "import supy.suews_bridge as sb; print(sb.output_buffer_ncolumns())"
+python -c "import supy.suews_bridge as sb; print(sb.output_group_ncolumns())"
 make test-smoke
 
 # Or separate standalone crate-only Python extension via maturin (`src/suews_bridge/pyproject.toml`)
 # Installs the extension as top-level `suews_bridge` (`supy._run_rust` tries `supy.suews_bridge` first, then `suews_bridge`)
 maturin develop --manifest-path src/suews_bridge/Cargo.toml --features python-extension,physics
-python -c "import suews_bridge as sb; print(sb.output_buffer_ncolumns())"
+python -c "import suews_bridge as sb; print(sb.output_group_ncolumns())"
 ```
 
 For CLI arguments, run `src/suews_bridge/target/release/suews-engine --help`.

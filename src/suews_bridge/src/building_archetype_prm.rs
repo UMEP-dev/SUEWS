@@ -11,8 +11,6 @@ pub const BUILDING_ARCHETYPE_PRM_PROFILE_GROUPS: usize = 2;
 pub const BUILDING_ARCHETYPE_PRM_FLAT_LEN: usize = 1217;
 pub const BUILDING_ARCHETYPE_PRM_SCHEMA_VERSION: u32 = 4;
 
-pub type BuildingArchetypePrmSchema = crate::codec::SimpleSchema;
-
 pub type BuildingArchetypePrmValuesPayload = ValuesPayload;
 
 #[derive(Debug, Clone, PartialEq)]

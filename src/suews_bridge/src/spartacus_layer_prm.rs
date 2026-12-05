@@ -22,16 +22,6 @@ const SPARTACUS_LAYER_VEC_FIELDS: [&str; 9] = [
 
 const SPARTACUS_LAYER_MAT_FIELDS: [&str; 2] = ["roof_albedo_dir_mult_fact", "wall_specular_frac"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpartacusLayerPrmSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub nlayer: usize,
-    pub nspec: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type SpartacusLayerPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -261,11 +251,6 @@ pub fn spartacus_layer_prm_compile_nspec() -> Result<usize, BridgeError> {
     }
 
     Ok(compile_nspec as usize)
-}
-
-pub fn spartacus_layer_prm_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, nlayer, nspec) = spartacus_layer_prm_schema()?;
-    Ok(spartacus_layer_prm_field_names_with_dims(nlayer, nspec))
 }
 
 pub fn spartacus_layer_prm_to_map(state: &SpartacusLayerPrm) -> BTreeMap<String, f64> {

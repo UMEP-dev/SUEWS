@@ -2067,8 +2067,39 @@ class TestDfStateEngineYamlParityRatchet:
         assert grass_lai.lai_max is None
 
     @staticmethod
+    @pytest.mark.parametrize("route", ["yaml", "df_state"])
+    def test_omitted_lai_max_on_inactive_surface_refused_by_both_run_routes(
+        sample_dict, short_sample_forcing, route
+    ):
+        """An omitted inactive ``lai_max`` fails both public run routes alike (gh#2575).
+
+        The df_state route used to run on the 10.0 stand-in that ``sim.run``
+        never saw; the sample with ``lai_max`` given runs on both routes.
+        """
+        # ARRANGE: evergreen trees are inactive in the sample (sfr = 0)
+        df_short = short_sample_forcing(SHORT_RUN_STEPS)
+        valid = copy.deepcopy(sample_dict)
+        missing = copy.deepcopy(sample_dict)
+        missing["sites"][0]["properties"]["land_cover"]["evetr"]["lai"].pop("lai_max")
+
+        def _run(config_dict):
+            cfg = SUEWSConfig.from_dict(config_dict)
+            if route == "yaml":
+                sim = SUEWSSimulation().update_config(cfg, auto_load_forcing=False)
+            else:
+                sim = SUEWSSimulation.from_state(cfg.to_df_state())
+            sim.update_forcing(df_short)
+            return sim.run(end_date=df_short.index[-1])
+
+        # ACT / ASSERT: the valid counterpart runs, so the refusal below is
+        # attributable to the omitted field
+        assert not _run(valid).df.empty
+        with pytest.raises(RuntimeError, match=r"evetr\.lai\.lai_max` is missing"):
+            _run(missing)
+
+    @staticmethod
     def test_retired_optional_shadow_defaults_preserve_missingness_and_block_activation(
-        sample_dict,
+        sample_dict, short_sample_forcing
     ):
         """Retired shadow-default fields export NaN, restore None, and still fail when activated.
 
@@ -2271,6 +2302,7 @@ class TestDfStateEngineYamlParityRatchet:
         ehc_vl["veg_scale"] = {"value": [0.1, 0.0, 0.0]}
         ehc_vl["veg_frac"] = {"value": [0.1, 0.0, 0.0]}
         ehc_facet_df = SUEWSConfig.from_dict(ehc_facet_dict).to_df_state()
+        df_short = short_sample_forcing(SHORT_RUN_STEPS)
         for facet_col, attr_list in (
             ("soilstorecap_roof", "roofs"),
             ("soilstorecap_wall", "walls"),
@@ -2291,6 +2323,19 @@ class TestDfStateEngineYamlParityRatchet:
                 match=rf"{attr_list}\[0\]\.soil_store_capacity is missing",
             ):
                 reloaded_cap.validate_for_engine()
+            # The public df_state route refuses it the same way when the run
+            # rebuilds the configuration, before anything reaches the bridge.
+            sim_cap = SUEWSSimulation.from_state(missing_cap_df)
+            sim_cap.update_forcing(df_short)
+            with pytest.raises(
+                ValueError,
+                match=rf"{attr_list}\[0\]\.soil_store_capacity is missing",
+            ):
+                sim_cap.run(end_date=df_short.index[-1])
+        # Valid counterpart: the same df_state with the values in place runs.
+        sim_ok = SUEWSSimulation.from_state(ehc_facet_df)
+        sim_ok.update_forcing(df_short)
+        assert not sim_ok.run(end_date=df_short.index[-1]).df.empty
 
     @staticmethod
     def test_standalone_vertical_layers_and_active_ehc_all_nan_thermal_roundtrip(

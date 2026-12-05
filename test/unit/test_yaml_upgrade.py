@@ -2369,3 +2369,32 @@ class TestDaylightControlRenameLogging:
         for block in self._stebbs_blocks(migrated):
             assert block["daylight_control"] == {"value": 1}
             assert "control_daylight" not in block
+
+    def test_block_with_both_spellings_keeps_daylight_control_value(
+        self, capsys: pytest.CaptureFixture[str]
+    ):
+        """The current spelling wins a collision, as ``_rename_field`` states.
+
+        Before gh#2555 the round trip renamed ``daylight_control`` away first,
+        so the stale ``control_daylight`` value won instead.
+        """
+        cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
+        for block in self._stebbs_blocks(cfg):
+            block["daylight_control"] = {"value": 1}
+            block["control_daylight"] = {"value": 0}
+
+        migrated = SchemaMigrator().migrate(cfg, from_version="2026.5")
+
+        log_lines = [
+            line
+            for line in capsys.readouterr().err.splitlines()
+            if "daylight" in line
+        ]
+        assert log_lines == [
+            "[yaml-upgrade]   rename 'control_daylight' -> 'daylight_control' "
+            "skipped (target already present, dropping stale 'control_daylight' "
+            "value)"
+        ] * len(self._stebbs_blocks(cfg))
+        for block in self._stebbs_blocks(migrated):
+            assert block["daylight_control"] == {"value": 1}
+            assert "control_daylight" not in block

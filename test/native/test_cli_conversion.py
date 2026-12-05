@@ -9,6 +9,7 @@ This is especially important for editable installs where each subprocess
 triggers a ninja rebuild check (10-20+ seconds).
 """
 
+import json
 import tempfile
 from pathlib import Path
 
@@ -270,3 +271,43 @@ class TestCLIConversion:
                 cli_runner, "-i", str(nml_files[0]), "-o", str(output_file)
             )
             assert result.returncode == 0
+
+    @pytest.mark.parametrize("output_format", ["text", "json"])
+    def test_legacy_porosity_bounds_convert_to_loadable_yaml(
+        self, cli_runner, legacy_format_dir, tmp_path, output_format
+    ):
+        """Legacy PorosityMin 0 / PorosityMax 1 convert to a YAML that loads.
+
+        The 2019a fixture, like the 2018a-2021a table sets, carries the
+        deciduous porosity bounds 0 and 1, outside the [0.1, 0.9] range the
+        data model accepts. ``suews convert`` must write the nearest bounds,
+        report each change (on stderr in text mode, as envelope warnings with
+        status ``warning`` in JSON mode) and produce a configuration that
+        loads (gh#2627).
+        """
+        from supy.data_model.core import SUEWSConfig
+
+        output_file = tmp_path / "2019a.yml"
+        result = self.run_suews_convert(
+            cli_runner,
+            "-i",
+            str(legacy_format_dir / "2019a" / "RunControl.nml"),
+            "-o",
+            str(output_file),
+            "--format",
+            output_format,
+        )
+        assert result.returncode == 0, result.stderr
+        if output_format == "json":
+            envelope = json.loads(result.stdout)
+            assert envelope["status"] == "warning"
+            reported = " ".join(envelope["warnings"])
+        else:
+            reported = result.stderr
+        assert "porosity_min_deciduous 0.0" in reported
+        assert "porosity_max_deciduous 1.0" in reported
+
+        config = SUEWSConfig.from_yaml(str(output_file))
+        dectr = config.sites[0].properties.land_cover.dectr
+        assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
+        assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)

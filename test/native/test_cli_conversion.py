@@ -311,3 +311,69 @@ class TestCLIConversion:
         dectr = config.sites[0].properties.land_cover.dectr
         assert dectr.porosity_min_deciduous.value == pytest.approx(0.1)
         assert dectr.porosity_max_deciduous.value == pytest.approx(0.9)
+
+
+# ========== CLI: DF_STATE FROM A RUN (gh#2554) ==========
+
+
+def _write_run_final_df_state(path_csv: Path) -> None:
+    """Write a state frame shaped like a run's final state.
+
+    A run's final state is the initial state plus the ``("version", "0")``
+    column the run adds, which is why the converter treats it as an older
+    format and passes it through ``convert_df_state_format``.
+    """
+    df_state = SUEWSSimulation.from_sample_data().state_init.copy()
+    df_state["version", "0"] = "0.0.0"
+    df_state.to_csv(path_csv)
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_cli_converts_run_final_df_state_without_warning(cli_runner, tmp_path):
+    """A valid df_state converts with exit 0 and nothing on stderr.
+
+    Before gh#2554 this printed ``[WARNING] Validation warning: 'Level var
+    not found'``.
+    """
+    from supy.data_model.core import SUEWSConfig
+
+    path_csv = tmp_path / "df_state.csv"
+    path_yaml = tmp_path / "config.yml"
+    _write_run_final_df_state(path_csv)
+
+    result = run_cli_command(
+        cli_runner,
+        convert_table_cmd,
+        ["-i", str(path_csv), "-o", str(path_yaml)],
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "Level var not found" not in result.stderr + result.stdout
+    assert "WARNING" not in result.stderr
+    SUEWSConfig.from_yaml(str(path_yaml))
+
+
+@pytest.mark.skipif(not SUPY_AVAILABLE, reason="SuPy not available")
+def test_cli_invalid_df_state_fails_with_reason(cli_runner, tmp_path):
+    """A df_state the data model refuses still stops with the reason."""
+    import pandas as pd
+
+    path_csv = tmp_path / "df_state.csv"
+    path_yaml = tmp_path / "config.yml"
+    _write_run_final_df_state(path_csv)
+    df_state = pd.read_csv(path_csv, header=[0, 1], index_col=0)
+    df_state["netradiationmethod", "0"] = 999
+    df_state.to_csv(path_csv)
+
+    result = run_cli_command(
+        cli_runner,
+        convert_table_cmd,
+        ["-i", str(path_csv), "-o", str(path_yaml)],
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "Conversion failed" in result.stderr
+    assert "999" in result.stderr
+    assert not path_yaml.exists()

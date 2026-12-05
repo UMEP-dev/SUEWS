@@ -155,6 +155,17 @@ class TestCsvFileConversion:
         assert "buildingname" in col_names
         # building_type dropped (gh#1392): no longer a df_state column
 
+    def test_convert_keeps_column_level_names(self, old_csv_path):
+        """The converted frame keeps the ``var`` and ``ind_dim`` level names.
+
+        Before gh#2554 the frame was rebuilt from a dict and lost them, so
+        anything selecting by level name failed with ``Level var not found``.
+        """
+        df_new = convert_df_state_format(load_df_state_file(old_csv_path))
+
+        assert list(df_new.columns.names) == ["var", "ind_dim"]
+        assert "tstep" in df_new.columns.get_level_values("var")
+
     def test_out_of_range_porosity_converts_to_loadable_yaml(
         self, old_csv_path, tmp_path
     ):

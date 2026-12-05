@@ -250,7 +250,7 @@ cargo test --manifest-path src/suews_bridge/Cargo.toml --features physics,capi-o
   `#[cfg(feature = "physics")]`. Shared schema/default facades also serve the
   non-physics mode and need their own complete native source closure (BR-09).
 - **build.rs source list** -- when adding Fortran C API files to `c_api/`, also add them to the compilation list in `build.rs`
-- **Test without Python** -- from the repository root, `cargo test --manifest-path src/suews_bridge/Cargo.toml` runs the codec tests; build the kernel first (`make -C src/suews all`) and add `--features physics` to include the bridged physics. `make bridge` builds `src/suews_bridge/target/release/suews-engine`, whose `run <config>` takes a resolved YAML config end to end [fact: git grep -n "cargo test --manifest-path src/suews_bridge/Cargo.toml --features physics" .github/workflows/rust-test.yml && git grep -n "cargo build --release --features physics,arrow-output" Makefile]
+- **Test without Python** -- follow `.github/workflows/rust-test.yml` from the repository root: `cargo test --manifest-path src/suews_bridge/Cargo.toml`, then `make -C src/suews all`, then the same `cargo test` with `--features physics` and with `--features physics,arrow-output`. Build the `suews-engine` binary as in "Building" above [fact: git grep -n -e "name: Run cargo test" -e "name: Build SUEWS Fortran libraries" .github/workflows/rust-test.yml]
 - **Standard Rust style** -- `cargo fmt` applies. `cargo clippy` is gated in CI
   (see "Clippy CI gate"); the only project-specific overrides are the justified
   crate-level allowances at the top of `lib.rs`

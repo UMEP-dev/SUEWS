@@ -176,7 +176,9 @@ def export_schema(
     if template_path:
         print(f"[OK] Using template: {template_path}")
     else:
-        logger.warning("No template found, using fallback HTML")
+        # No template ships with the package or the repository, so the
+        # built-in page is the normal result, not a degraded one (gh#2556).
+        logger.info("No index.html template found; writing the built-in index page")
 
     # Generate index.html using the registry
     index_html = output_dir / "index.html"

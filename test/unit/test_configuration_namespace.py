@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import logging
 from pathlib import Path
 import subprocess
 import sys
@@ -135,3 +136,57 @@ def test_legacy_updater_preserves_unsuccessful_exit_code(tmp_path: Path) -> None
 
     assert result.returncode == 1, result.stderr
     assert "No files to update" in result.stdout
+
+
+def test_export_schema_without_template_logs_no_warning(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Writing the built-in index page is the normal path, not a warning (gh#2556)."""
+    from supy.data_model.configuration import exporter
+
+    # The lookup also searches the checkout's site/ tree, which a local
+    # exporter run can populate; pin the no-template precondition.
+    monkeypatch.setattr(exporter, "_find_template", lambda output_dir: None)
+    output_dir = tmp_path / "schemas"
+    with caplog.at_level(logging.INFO, logger=exporter.__name__):
+        exporter.export_schema(output_dir=output_dir)
+
+    assert (output_dir / "latest.json").is_file()
+    assert "<html" in (output_dir / "index.html").read_text(encoding="utf-8")
+    records = [r for r in caplog.records if r.name == exporter.__name__]
+    assert not [r for r in records if r.levelno >= logging.WARNING], records
+    assert any("built-in index page" in r.getMessage() for r in records), records
+
+
+@pytest.mark.e2e
+@pytest.mark.os_compat
+def test_package_import_leaves_executable_modules_unloaded() -> None:
+    """Importing the package loads none of the runnable submodules (gh#2556).
+
+    ``python -m supy.data_model.configuration.<module>`` imports the package
+    first; ``runpy`` raises its "found in sys.modules" ``RuntimeWarning``
+    exactly when that import has already loaded ``<module>``. A fresh
+    interpreter is needed because the test session has imported them.
+    """
+    code = (
+        "import sys\n"
+        "import supy.data_model.configuration as c\n"
+        "names = ('exporter', 'publisher', 'updater')\n"
+        "loaded = [n for n in names if f'{c.__name__}.{n}' in sys.modules]\n"
+        "print(','.join(loaded))\n"
+        "c.export_schema\n"
+        "print(f'{c.__name__}.exporter' in sys.modules)\n"
+    )
+
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["", "True"]

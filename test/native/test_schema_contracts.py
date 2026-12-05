@@ -18,7 +18,7 @@ invariants in the fast PR ``api`` tier:
    inventing static defaults.
 4. Runtime-derived field contracts for vegetated ``alb_id`` (non-circular
    numerical checks verifying opposite tree vs grass LAI directions),
-   ``LAIParams.lai_max`` fallback behaviour, ``StorageDrainParams.store_cap``,
+   ``LAIParams.lai_max`` missing-value behaviour, ``StorageDrainParams.store_cap``,
    and ``OutputControl.freq`` (native hourly fallback vs fixed-frequency
    resampled held interval, matching
    ``test/io_tests/test_save_resampled_output.py::test_fixed_resample_saves_at_held_interval``).
@@ -38,6 +38,7 @@ import importlib
 from importlib.resources import files
 import importlib.util
 import json
+import math
 from pathlib import Path
 import re
 from typing import Any
@@ -51,7 +52,7 @@ from supy import SUEWSSimulation
 from supy.data_model.core import SUEWSConfig
 from supy.data_model.core.hydro import StorageDrainParams, WaterDistribution
 from supy.data_model.core.model import ForcingControl
-from supy.data_model.core.site import GrassProperties, LAIParams
+from supy.data_model.core.site import GrassProperties
 from supy.data_model.core.state import SurfaceInitialState
 from supy.data_model.core.type import RefValue, SurfaceType
 from supy.data_model.validation.derived_fields import (
@@ -989,6 +990,62 @@ def _make_snow_required_spec(field: str) -> RequiredRuleSpec:
     )
 
 
+def _make_facet_soil_spec(model_name: str, facet: str) -> RequiredRuleSpec:
+    """Build active/inactive/valid YAML cases for a roof or wall ``soil_store_capacity``.
+
+    The engine bridge reads the field from every building layer when EHC
+    resolves the facets (``storage_heat`` 5 with SPARTACUS); with EHC under
+    NARP, or OHM under NARP as in the sample, it is not read (gh#2575).
+    """
+
+    sample_props = _unwrap_refs(_raw_sample_dict())["sites"][0]["properties"]
+
+    def _with_physics(base: dict[str, Any], *, nrad: int | None, storage: int | None):
+        # The shared templates null the building layers; restore the sample's.
+        d = copy.deepcopy(base)
+        props = d["sites"][0]["properties"]
+        for key in ("building_archetype", "stebbs", "vertical_layers", "spartacus"):
+            props[key] = copy.deepcopy(sample_props[key])
+        physics = d["model"]["physics"]
+        if nrad is not None:
+            physics["net_radiation"] = {"value": nrad}
+        if storage is not None:
+            physics["storage_heat"] = {"value": storage}
+        return d
+
+    def _drop(d: dict[str, Any]) -> dict[str, Any]:
+        layers = d["sites"][0]["properties"]["vertical_layers"][facet]
+        layers[0].pop("soil_store_capacity", None)
+        return d
+
+    def active_missing(base: dict[str, Any]) -> dict[str, Any]:
+        return _drop(_with_physics(base, nrad=1003, storage=5))
+
+    def inactive_narp(base: dict[str, Any]) -> dict[str, Any]:
+        return _drop(_with_physics(base, nrad=3, storage=5))
+
+    def inactive_sample(base: dict[str, Any]) -> dict[str, Any]:
+        return _drop(_with_physics(base, nrad=None, storage=None))
+
+    def active_valid(base: dict[str, Any]) -> dict[str, Any]:
+        return _with_physics(base, nrad=1003, storage=5)
+
+    return RequiredRuleSpec(
+        case_id=f"{model_name}.soil_store_capacity",
+        model_name=model_name,
+        field_name="soil_store_capacity",
+        active_method="storage_heat=5 (EHC) and net_radiation=1003 (SPARTACUS)",
+        error_pattern=(
+            rf"vertical_layers\.{facet}\[0\]\.soil_store_capacity is missing"
+        ),
+        build_active_missing=active_missing,
+        build_inactive_missing=inactive_narp,
+        build_active_valid=active_valid,
+        build_alt_inactive_missing=inactive_sample,
+        use_full_sample=True,
+    )
+
+
 def _set_all_daywat(d: dict[str, Any], value: float) -> None:
     daywat = d["sites"][0]["properties"]["irrigation"]["daywat"]
     for day in (
@@ -1348,6 +1405,9 @@ ACTIVE_FROM_YAML_SPECS: tuple[RequiredRuleSpec, ...] = (
     *(_make_lai_power_spec(field) for field in LAI_POWER_REQUIRED),
     *(_make_snow_required_spec(field) for field in SNOW_ACTIVE_REQUIRED_FIELDS),
     *(_make_drainage_coef_spec(field) for field in DRAINAGE_COEFFICIENTS_REQUIRED),
+    _make_facet_soil_spec("BuildingLayer", "roofs"),
+    _make_facet_soil_spec("RoofLayer", "roofs"),
+    _make_facet_soil_spec("WallLayer", "walls"),
     *(_make_snow_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(_make_land_cover_ohm_coef_spec(term) for term in OHM_COEF_TERMS),
     *(
@@ -2821,15 +2881,16 @@ def test_derived_vegetation_alb_id_numerical_direction_and_doc_parity(
         assert "not checked by the validator" not in status.lower(), status
 
 
-def test_lai_max_fallback_contract_active_vs_inactive(
+def test_lai_max_missing_contract_active_vs_inactive(
     compact_sample_dict: dict[str, Any], tmp_path: Path
 ) -> None:
-    """Active vegetation rejects omitted ``lai_max``; inactive surfaces use ``LAIMAX_DF_DEFAULT``.
+    """Active vegetation rejects omitted ``lai_max``; inactive surfaces keep it missing.
 
-    Pins the known split between Python's ``LAIParams.LAIMAX_DF_DEFAULT``
-    (``10.0``, used by ``set_default_vegetation_albedo`` and ``to_df_state``)
-    and ``config_to_engine_yaml`` omitting ``lai_max`` (leaving
-    ``yaml_config.rs`` at its codec default when inactive; Refs #1991, #2002).
+    On an inactive surface an omitted ``lai_max`` loads, and every export
+    reports it as missing: ``to_df_state`` writes NaN, ``config_to_engine_yaml``
+    omits it, and no initial albedo is derived from it. It used to be filled
+    with a 10.0 stand-in in ``to_df_state`` and the albedo derivation
+    (gh#2575; Refs #1991, #2002).
     """
     # ARRANGE 1: active grass with omitted lai_max -> rejected at load time
     d_active = copy.deepcopy(compact_sample_dict)
@@ -2868,14 +2929,13 @@ def test_lai_max_fallback_contract_active_vs_inactive(
     ).config_to_engine_yaml
     engine_yaml = _load_yaml(config_to_engine_yaml(cfg))
 
-    # ASSERT: ratio = 2.5 / LAIMAX_DF_DEFAULT(10.0) = 0.25
-    assert float(LAIParams.LAIMAX_DF_DEFAULT) == pytest.approx(10.0)
-    assert _unwrap(cfg.sites[0].initial_states.evetr.alb_id) == pytest.approx(0.15)
-    assert _unwrap(cfg.sites[0].initial_states.grass.alb_id) == pytest.approx(0.25)
-    # to_df_state materialises LAIMAX_DF_DEFAULT (veg_idx: 0=evetr, 2=grass)
-    assert float(df_state.iloc[0]["laimax", "(0,)"]) == pytest.approx(10.0)
-    assert float(df_state.iloc[0]["laimax", "(2,)"]) == pytest.approx(10.0)
-    # config_to_engine_yaml omits None lai_max (so yaml_config.rs uses its default)
+    # ASSERT: no albedo derived from a stand-in maximum
+    assert cfg.sites[0].initial_states.evetr.alb_id is None
+    assert cfg.sites[0].initial_states.grass.alb_id is None
+    # to_df_state writes the omission as missing (veg_idx: 0=evetr, 2=grass)
+    assert math.isnan(float(df_state.iloc[0]["laimax", "(0,)"]))
+    assert math.isnan(float(df_state.iloc[0]["laimax", "(2,)"]))
+    # config_to_engine_yaml omits None lai_max (yaml_config.rs then refuses it)
     lc_engine = engine_yaml["sites"][0]["properties"]["land_cover"]
     assert "lai_max" not in lc_engine["grass"]["lai"]
     assert "laimax" not in lc_engine["grass"]["lai"]

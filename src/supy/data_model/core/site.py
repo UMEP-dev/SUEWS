@@ -581,10 +581,6 @@ class LAIPowerCoefficients(DataModelBase):
 class LAIParams(DataModelBase):
     model_config = ConfigDict(title="LAI")
 
-    # Default laimax for DataFrame serialisation when field value is None.
-    # Used by to_df_state() and config-level auto-albedo calculation.
-    LAIMAX_DF_DEFAULT: ClassVar[float] = 10.0
-
     # Physical bounds on lai_min and lai_max (one-sided leaf area per unit
     # ground area, m2 m-2), checked on every surface (gh#570). LAI cannot be
     # negative. The upper bound sits just above the largest field-measured LAI
@@ -772,7 +768,10 @@ class LAIParams(DataModelBase):
                     "gddfull": float("nan"),
                     "basete": float("nan"),
                     "sddfull": float("nan"),
-                    "laimax": self.LAIMAX_DF_DEFAULT,
+                    # An omitted lai_max is written as missing, never as a
+                    # stand-in value: the engine bridge requires a real one for
+                    # all three vegetated surfaces (gh#2575).
+                    "laimax": float("nan"),
                     "laitype": 0,
                 }
                 val = defaults.get(param, 0.0)
@@ -839,12 +838,13 @@ class LAIParams(DataModelBase):
                 lai_params[key] = get_df_value(key, (veg_idx,))
 
         # Convert scalar parameters to RefValue, preserving NaN as None for
-        # optional phenology fields.
+        # optional phenology fields and for an omitted lai_max (gh#2575).
         optional_lai_fields = {
             "base_temperature",
             "gdd_full",
             "base_temperature_senescence",
             "sdd_full",
+            "lai_max",
         }
         lai_params = {
             key: (

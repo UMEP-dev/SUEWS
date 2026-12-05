@@ -43,6 +43,9 @@ This module contains:
 - The thermal-layer and initial-temperature constants (``THERMAL_LAYER_*``,
   ``EHC_STORAGE_HEAT_METHOD``), mirroring the engine bridge (gh#2309),
   consumed by ``SUEWSConfig._iter_active_thermal_issues``.
+- ``FACET_SOIL_REQUIRED``, the roof and wall soil store capacity read when
+  EHC resolves the facets (gh#2575), consumed by
+  ``SUEWSConfig._iter_active_facet_soil_issues``.
 - The ``DAY_PROFILE_*`` tables, the anthropogenic ``DayProfile`` fields
   with the methods under which the engine bridge reads each (gh#2309),
   consumed by ``SUEWSConfig._iter_active_day_profile_null_issues``, and
@@ -517,6 +520,20 @@ THERMAL_LAYER_FIELDS: tuple[str, ...] = ("dz", "k", "rho_cp")
 THERMAL_LAYER_DIAGNOSTIC_FIELDS: tuple[str, ...] = ("k", "rho_cp")
 EHC_STORAGE_HEAT_METHOD: int = 5
 
+# Roof and wall ``soil_store_capacity``, which the engine bridge reads for every
+# building layer when EHC resolves the facets (EHC with SPARTACUS;
+# ``yaml_config.rs`` ``apply_ehc_overrides`` through ``require_numeric``). The
+# field has no default, so before this check an omitted or null value passed
+# validation and only the run refused it (gh#2575). Checked by
+# SUEWSConfig._iter_active_facet_soil_issues at load and at the engine handoff.
+FACET_SOIL_REQUIRED: RequirementTable = {
+    "soil_store_capacity": (
+        "Soil store capacity is required for each roof and wall layer when "
+        "EHC resolves the facets",
+        "Add the maximum water storage capacity of this layer in kg m-2",
+    ),
+}
+
 # Non-water land covers carry an active soil store in the water-balance kernel
 # (suews_phys_waterdist.f95 loops over 1..nsurf-1 and excludes WaterSurf).
 # Checked by SUEWSConfig._iter_critical_null_site_param_issues (gh#2077, gh#2001).
@@ -611,6 +628,11 @@ _DYOHM_BUILDING = _option(
     "model.physics.storage_heat", DYOHM_BUILDING_METHODS, ("DyOHM", "DyOHM_BUILDING")
 )
 _SNOW_ENABLED = _option("model.physics.snow_use", (1,), ("ENABLED",))
+_FACETS_RESOLVED = (
+    _option("model.physics.storage_heat", (EHC_STORAGE_HEAT_METHOD,), ("EHC",))
+    + " and ``model.physics.net_radiation`` selects SPARTACUS (a code above "
+    "``1000``), so EHC resolves the roof and wall facets"
+)
 _OHM_LAND_COVER_STORAGE_HEAT = _option(
     "model.physics.storage_heat",
     OHM_COEF_STORAGE_HEAT_METHODS,
@@ -850,6 +872,12 @@ DOC_REQUIRED_WHEN: dict[str, dict[str, str]] = {
         "used as the building layers (``land_cover.bldgs.thermal_layers``) "
         f"and {_DYOHM_BUILDING}",
     ),
+    # Roof and wall layers share the base model's field, so the condition is
+    # recorded on all three reference pages (gh#2575).
+    **{
+        model_name: dict.fromkeys(FACET_SOIL_REQUIRED, _FACETS_RESOLVED)
+        for model_name in ("BuildingLayer", "RoofLayer", "WallLayer")
+    },
     "OHMCoefficients": dict.fromkeys(OHM_COEF_TERMS, _OHM_COEF_CONDITION),
     "SnowParams": dict.fromkeys(SNOW_ACTIVE_REQUIRED_FIELDS, _SNOW_ENABLED),
     "StorageDrainParams": dict.fromkeys(

@@ -429,12 +429,18 @@ def test_site_longitude_normal_pipeline(
         # A fallback is evidence, not an accepted alternative configuration.
         with pytest.raises(ValueError):
             SUEWSConfig.from_yaml(str(updated_path))
-        if pipeline == "ABC":
+        if entry == "orchestrator-ABC":
+            # The staged pipeline keeps its per-phase evidence on rejection.
             evidence, = tmp_path.glob(".suews-validate-*")
             last_success = "A" if stops_at_b else "B"
             assert updated_path.read_bytes() == (
                 evidence / f"updated{last_success}_{path.name}"
             ).read_bytes()
+            assert phases[-1]["yaml_out"] is None
+        elif pipeline == "ABC":
+            # The command publishes once from the in-memory engine: the
+            # rejecting check names no YAML and no workspace is left behind.
+            assert not list(tmp_path.glob(".suews-validate-*"))
             assert phases[-1]["yaml_out"] is None
     else:
         assert "lon" not in annotated
@@ -1632,12 +1638,27 @@ def test_validate_abc_malformed_input_envelope(tmp_path, content, mode):
         assert not (tmp_path / "updated_malformed.yml").exists()
         return
     data = envelope["data"]
-    assert data["phases_run"] == ["A"]
-    phase = data["validation_report"]["phases"][0]
+    if "unterminated" in content:
+        assert data["phases_run"] == ["A"]
+        phase = data["validation_report"]["phases"][0]
+        assert phase["status"] == "FAILED"
+        assert phase["yaml_out"] is None
+        text = Path(data["report_file"]).read_text(encoding="utf-8")
+        assert "Validation stopped at: Completeness Check" in text
+        assert all(issue["message"] in text for issue in phase["issues"])
+        return
+    # A null model is well-formed YAML: the command runs the library's
+    # in-memory checks and rejects it at the model check with a typed error,
+    # not a pipeline exception from the structural step.
+    assert data["phases_run"] == ["A", "B", "C"]
+    phases = data["validation_report"]["phases"]
+    codes = [issue["code"] for phase in phases for issue in phase["issues"]]
+    assert "A.PIPELINE.EXCEPTION" not in codes
+    phase = phases[-1]
     assert phase["status"] == "FAILED"
     assert phase["yaml_out"] is None
+    assert any(issue["code"] == "C.PYDANTIC.MODEL_TYPE" for issue in phase["issues"])
     text = Path(data["report_file"]).read_text(encoding="utf-8")
-    assert "Validation stopped at: Completeness Check" in text
     assert all(issue["message"] in text for issue in phase["issues"])
 
 
@@ -2743,3 +2764,160 @@ def test_schema_info_recommended_dry_run_command_succeeds(
     envelope = json.loads(run_res.stdout)
     _assert_sample_geometry_warning_only(envelope)
     assert envelope["data"]["is_valid"] is True
+
+
+class _DuplicateKeyLoader(yaml.SafeLoader):
+    """Safe loader that rejects a mapping with a repeated key."""
+
+
+def _construct_unique_mapping(loader, node, deep=False):
+    keys = [loader.construct_object(k, deep=deep) for k, _ in node.value]
+    repeated = {k for k in keys if keys.count(k) > 1}
+    if repeated:
+        raise AssertionError(f"repeated keys {sorted(repeated)} at {node.start_mark}")
+    return loader.construct_mapping(node, deep=deep)
+
+
+_DuplicateKeyLoader.add_constructor(
+    yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG, _construct_unique_mapping
+)
+
+
+@pytest.mark.parametrize(
+    "current_key",
+    ["net_radiation", '"net_radiation"', '"net\\u005fradiation"'],
+    ids=["plain", "quoted", "escaped"],
+)
+def test_rejected_run_keeps_both_spellings_in_updated_yaml(
+    tmp_path: Path, current_key: str
+) -> None:
+    """Old and new spelling with a missing forcing file: no duplicate key is written.
+
+    The forcing error rejects the run before the later checks replace the
+    document, so the published YAML is the structural check's annotated copy;
+    it must keep the user's two values rather than rename one into the other.
+    """
+    from supy.cmd.validate_config import cli as validate_cli
+
+    data = _load_sample_dict()
+    physics = data["model"]["physics"]
+    current = physics["net_radiation"]
+    legacy = {"value": 1}
+    physics["netradiationmethod"] = legacy
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    cfg = tmp_path / "both.yml"
+    text = yaml.safe_dump(data, sort_keys=False)
+    assert text.count("    net_radiation:\n") == 1
+    text = text.replace("    net_radiation:\n", f"    {current_key}:\n")
+    cfg.write_text(text, encoding="utf-8")
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    updated = tmp_path / "updated_both.yml"
+    assert updated.is_file()
+    text = updated.read_text(encoding="utf-8")
+    published = yaml.load(text, Loader=_DuplicateKeyLoader)
+    published_physics = published["model"]["physics"]
+    assert published_physics["net_radiation"] == current
+    assert published_physics["netradiationmethod"] == legacy
+    assert 'changed into "net_radiation"' not in text
+
+
+def _write_sample_with_missing_forcing(tmp_path: Path, name: str, edit) -> Path:
+    """Write the sample with a missing forcing file after a text edit."""
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    text = yaml.safe_dump(data, sort_keys=False)
+    cfg = tmp_path / name
+    cfg.write_text(edit(text), encoding="utf-8")
+    return cfg
+
+
+def test_rejected_run_keeps_a_merged_in_legacy_key_in_updated_yaml(
+    tmp_path: Path,
+) -> None:
+    """A legacy key merged in with ``<<`` beside the current key is not renamed.
+
+    Renaming the merge source would let the explicit current key override
+    it, so the published YAML would lose the legacy value whose conflict
+    the checks reported.
+    """
+    from supy.cmd.validate_config import cli as validate_cli
+
+    def add_merged_legacy(text: str) -> str:
+        assert text.count("\n  physics:\n") == 1
+        return text.replace(
+            "\n  physics:\n",
+            "\n  physics:\n    <<: &legacy\n      netradiationmethod:\n        value: 1\n",
+        )
+
+    cfg = _write_sample_with_missing_forcing(tmp_path, "merged.yml", add_merged_legacy)
+    current = yaml.safe_load(cfg.read_text(encoding="utf-8"))["model"]["physics"][
+        "net_radiation"
+    ]
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    assert json.loads(result.stdout)["status"] == "error"
+    text = (tmp_path / "updated_merged.yml").read_text(encoding="utf-8")
+    published_physics = yaml.safe_load(text)["model"]["physics"]
+    assert published_physics["net_radiation"] == current
+    assert published_physics["netradiationmethod"] == {"value": 1}
+    assert 'changed into "net_radiation"' not in text
+
+
+def test_self_referencing_merge_does_not_break_the_command(tmp_path: Path) -> None:
+    """A mapping that merges itself (``<<: *self``) still yields a report and YAML."""
+    from supy.cmd.validate_config import cli as validate_cli
+
+    def add_self_merge(text: str) -> str:
+        assert text.count("\nmodel:\n") == 1
+        return text.replace("\nmodel:\n", "\nmodel: &model\n  <<: *model\n")
+
+    cfg = _write_sample_with_missing_forcing(tmp_path, "selfmerge.yml", add_self_merge)
+
+    result = CliRunner().invoke(validate_cli, ["--format", "json", str(cfg)])
+
+    assert result.exit_code == 1, result.output
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    assert "pipeline_execution_failed" not in result.stdout
+    assert (tmp_path / "updated_selfmerge.yml").is_file()
+
+
+def test_updated_yaml_is_rendered_from_the_checked_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file saved again while it is checked does not leak into the output.
+
+    The structural check's updated YAML must describe the text that was
+    checked, not whatever the file holds when the document is rendered.
+    """
+    from supy.data_model.validation import engine
+
+    data = _load_sample_dict()
+    data["model"]["control"]["forcing"]["file"]["value"] = "missing_forcing.txt"
+    cfg = tmp_path / "edited.yml"
+    cfg.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    checked = engine._run_phase_a_in_memory
+
+    def check_then_edit(*args, **kwargs):
+        result = checked(*args, **kwargs)
+        cfg.write_text("model: {}\n", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(engine, "_run_phase_a_in_memory", check_then_edit)
+    report, document = engine.validate_for_publication(cfg, forcing="on")
+
+    assert report.phases[0].has_errors
+    assert document is not None
+    published = yaml.safe_load(document.text)
+    assert published["model"]["control"]["forcing"]["file"]["value"] == (
+        "missing_forcing.txt"
+    )
+    assert published["sites"]

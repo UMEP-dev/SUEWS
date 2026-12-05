@@ -42,8 +42,8 @@ and in the generated configuration reference rather than duplicated here:
   constraints live in the generated
   :doc:`configuration reference </inputs/yaml/config-reference/index>`, built
   from the Pydantic models under ``src/supy/data_model/``.
-- **Column metadata and input/inout classification**: internal variable lists
-  (``list_var_input`` and ``list_var_inout``) are declared in
+- **Kernel input variables**: the internal list of ``df_state`` variables
+  passed to the kernel (``set_var_use``) is declared in
   ``src/supy/_var_metadata.py``, and legacy table-to-state column mappings in
   ``src/supy/var2siteselect.json``.
 

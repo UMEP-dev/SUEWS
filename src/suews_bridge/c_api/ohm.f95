@@ -1,24 +1,14 @@
 ! -----------------------------------------------------------------------------
-! SUEWS Rust bridge C API facade (OHM MVP).
+! SUEWS Rust bridge C API facade for `OHM_STATE`.
 !
-! Why this separate file exists:
-! 1. Keep original SUEWS physics modules untouched.
-! 2. Expose a stable C ABI entry-point for Rust/Python without f90wrap.
-! 3. Limit bridge scope to OHM-focused kernels during MVP.
-!
-! Design guardrails:
-! - No new physical parameterisation is introduced here.
-! - Scalar formulas mirror `module_phys_ohm` kernels (`OHM_dqndt_cal`, `OHM_QS_cal`).
-! - Physics changes must continue to be made in `module_phys_ohm` first.
-!
-! Bridge extension in this revision:
-! - Add flatten/unflatten for `OHM_STATE` so Rust/Python can handle class-like state.
+! Flattens and restores `OHM_STATE` so Rust and Python can carry it in
+! checkpoints and payloads. No physics lives here: OHM itself is computed in
+! `module_phys_ohm`.
 ! -----------------------------------------------------------------------------
 module module_c_api_ohm
 use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
-   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_DT, SUEWS_CAPI_BAD_TIME, &
-   SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
+   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_ctrl_const_allocate, only: nsurf
 use module_type_surface, only: OHM_STATE, ANOHM_MAX_SAMPLES
 
@@ -27,8 +17,6 @@ implicit none
 private
 
 public :: SUEWS_CAPI_OK
-public :: SUEWS_CAPI_BAD_DT
-public :: SUEWS_CAPI_BAD_TIME
 public :: SUEWS_CAPI_BAD_BUFFER
 public :: SUEWS_CAPI_BAD_STATE
 
@@ -56,105 +44,13 @@ integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_LEN = &
    14_c_int * int(ANOHM_MAX_SAMPLES, c_int) + 3_c_int * int(nsurf, c_int)
 integer(c_int), parameter, public :: SUEWS_CAPI_OHM_STATE_SCHEMA_VERSION = 3_c_int
 
-public :: suews_ohm_qs_calc
-public :: suews_ohm_dqndt_step
-public :: suews_ohm_step
 public :: suews_ohm_state_len
 public :: suews_ohm_state_schema_version
 public :: suews_ohm_state_default
-public :: suews_ohm_state_step
 public :: ohm_state_pack
 public :: ohm_state_unpack
 
 contains
-
-subroutine suews_ohm_qs_calc(qn1, dqndt, a1, a2, a3, qs, err) bind(C, name='suews_ohm_qs_calc')
-   implicit none
-
-   real(c_double), value, intent(in) :: qn1, dqndt, a1, a2, a3
-   real(c_double), intent(out) :: qs
-   integer(c_int), intent(out) :: err
-
-   qs = qn1 * a1 + dqndt * a2 + a3
-   err = SUEWS_CAPI_OK
-
-end subroutine suews_ohm_qs_calc
-
-subroutine suews_ohm_dqndt_step(dt, dt_since_start, qn1_av_prev, qn1, dqndt_prev, qn1_av_next, dqndt_next, err) &
-   bind(C, name='suews_ohm_dqndt_step')
-   implicit none
-
-   integer(c_int), value, intent(in) :: dt
-   integer(c_int), value, intent(in) :: dt_since_start
-   real(c_double), value, intent(in) :: qn1_av_prev
-   real(c_double), value, intent(in) :: qn1
-   real(c_double), value, intent(in) :: dqndt_prev
-   real(c_double), intent(out) :: qn1_av_next
-   real(c_double), intent(out) :: dqndt_next
-   integer(c_int), intent(out) :: err
-
-   real(c_double), parameter :: dt0_thresh = 3600.0_c_double
-   real(c_double), parameter :: window_hr = 2.0_c_double
-
-   integer(c_int) :: dt0
-   real(c_double) :: qn1_av_0
-
-   qn1_av_next = -999.0_c_double
-   dqndt_next = -999.0_c_double
-
-   if (dt<=0_c_int) then
-      err = SUEWS_CAPI_BAD_DT
-      return
-   end if
-
-   if (dt_since_start<0_c_int) then
-      err = SUEWS_CAPI_BAD_TIME
-      return
-   end if
-
-   if (real(dt_since_start, c_double)<dt0_thresh) then
-      dt0 = dt_since_start + dt
-   else
-      dt0 = int(dt0_thresh, c_int)
-   end if
-
-   qn1_av_0 = qn1_av_prev - dqndt_prev * (window_hr - real(dt, c_double) / 3600.0_c_double)
-   qn1_av_next = (qn1_av_prev * real(dt0 - dt, c_double) + qn1 * real(dt, c_double)) / real(dt0, c_double)
-   dqndt_next = (qn1_av_next - qn1_av_0) / window_hr
-
-   err = SUEWS_CAPI_OK
-
-end subroutine suews_ohm_dqndt_step
-
-subroutine suews_ohm_step(dt, dt_since_start, qn1_av_prev, dqndt_prev, qn1, a1, a2, a3, &
-                          qn1_av_next, dqndt_next, qs, err) bind(C, name='suews_ohm_step')
-   implicit none
-
-   integer(c_int), value, intent(in) :: dt
-   integer(c_int), value, intent(in) :: dt_since_start
-   real(c_double), value, intent(in) :: qn1_av_prev
-   real(c_double), value, intent(in) :: dqndt_prev
-   real(c_double), value, intent(in) :: qn1
-   real(c_double), value, intent(in) :: a1, a2, a3
-
-   real(c_double), intent(out) :: qn1_av_next
-   real(c_double), intent(out) :: dqndt_next
-   real(c_double), intent(out) :: qs
-   integer(c_int), intent(out) :: err
-
-   integer(c_int) :: err_local
-
-   call suews_ohm_dqndt_step(dt, dt_since_start, qn1_av_prev, qn1, dqndt_prev, qn1_av_next, dqndt_next, err_local)
-   if (err_local/=SUEWS_CAPI_OK) then
-      qs = -999.0_c_double
-      err = err_local
-      return
-   end if
-
-   call suews_ohm_qs_calc(qn1, dqndt_next, a1, a2, a3, qs, err_local)
-   err = err_local
-
-end subroutine suews_ohm_step
 
 subroutine suews_ohm_state_len(n_flat, nsurf_out, err) bind(C, name='suews_ohm_state_len')
    implicit none
@@ -192,47 +88,6 @@ subroutine suews_ohm_state_default(flat, n_flat, err) bind(C, name='suews_ohm_st
    call ohm_state_pack(state, flat, n_flat, err)
 
 end subroutine suews_ohm_state_default
-
-subroutine suews_ohm_state_step(flat_in, n_flat_in, dt, dt_since_start, qn1, a1, a2, a3, &
-                                flat_out, n_flat_out, qs, err) bind(C, name='suews_ohm_state_step')
-   implicit none
-
-   real(c_double), intent(in) :: flat_in(*)
-   integer(c_int), value, intent(in) :: n_flat_in
-   integer(c_int), value, intent(in) :: dt
-   integer(c_int), value, intent(in) :: dt_since_start
-   real(c_double), value, intent(in) :: qn1, a1, a2, a3
-
-   real(c_double), intent(out) :: flat_out(*)
-   integer(c_int), value, intent(in) :: n_flat_out
-   real(c_double), intent(out) :: qs
-   integer(c_int), intent(out) :: err
-
-   type(OHM_STATE) :: state
-   real(c_double) :: qn1_av_next
-   real(c_double) :: dqndt_next
-   integer(c_int) :: err_local
-
-   call ohm_state_unpack(flat_in, n_flat_in, state, err_local)
-   if (err_local/=SUEWS_CAPI_OK) then
-      qs = -999.0_c_double
-      err = err_local
-      return
-   end if
-
-   call suews_ohm_step(dt, dt_since_start, state%qn_av, state%dqndt, qn1, a1, a2, a3, qn1_av_next, dqndt_next, qs, err_local)
-   if (err_local/=SUEWS_CAPI_OK) then
-      err = err_local
-      return
-   end if
-
-   state%qn_av = qn1_av_next
-   state%dqndt = dqndt_next
-
-   call ohm_state_pack(state, flat_out, n_flat_out, err_local)
-   err = err_local
-
-end subroutine suews_ohm_state_step
 
 subroutine ohm_state_pack(state, flat, n_flat, err)
    implicit none

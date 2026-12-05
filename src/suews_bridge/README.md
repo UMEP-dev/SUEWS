@@ -194,7 +194,6 @@ Fortran facades under `c_api/`, and `47` bridged derived types in
 | `src/supy/cmd/rust_bridge.py` | Thin Python wrapper locating and invoking the bundled `supy/bin/suews-engine` binary. |
 | `src/supy/_run_rust.py` | Primary Python-to-Rust integration layer: validates output column layout parity against Fortran, serialises `SUEWSConfig` (single-grid YAML via `config_to_engine_yaml`, one-site-per-grid JSON via `_grid_config_jsons`), prepares `(len_sim, 32)` forcing blocks, allocates Fortran-ordered output stores, dispatches single/multi-grid/chunked/streamed runs, and wraps results into pandas DataFrames. |
 | `src/supy/suews_checkpoint.py` | Python `SUEWSCheckpoint` dataclass wrapping per-grid version-4 checkpoint JSON envelopes with schema validation and atomic file writes. |
-| `src/suews_bridge/examples/ohm_state_python_demo.py` | Minimal Python demonstration of constructing and inspecting `OhmState` via PyO3. |
 
 ### Rust entry points, orchestration and ABI (`src/suews_bridge/src/`)
 
@@ -241,7 +240,7 @@ field order with the module's own Fortran pack and unpack routines.
 | Land-cover parents (7) | `lc_paved_prm.rs`, `lc_bldg_prm.rs`, `lc_evetr_prm.rs` (annotated nested reference), `lc_dectr_prm.rs`, `lc_grass_prm.rs`, `lc_bsoil_prm.rs`, `lc_water_prm.rs` |
 | Nested land-cover blocks (6) | `ohm_prm.rs`, `ohm_coef_lc.rs`, `soil.rs`, `bioco2.rs`, `lai.rs`, `water_dist.rs` |
 | Subsystem parameters (13) | `anthro_emis_prm.rs`, `anthro_heat_prm.rs`, `building_archetype_prm.rs`, `conductance.rs`, `ehc_prm.rs`, `irrig_daywater.rs`, `irrigation_prm.rs`, `lumps.rs`, `snow_prm.rs`, `spartacus_layer_prm.rs`, `spartacus_prm.rs`, `stebbs_prm.rs` (annotated flat reference), `surf_store.rs` |
-| State and diagnostics (14) | `anthroemis.rs`, `atm.rs`, `core.rs` (`OhmState` v2 + `sunposition_calc` + legacy scalar OHM helpers -- documented BR-01 deviation mirrored in `c_api/ohm.f95`), `error_entry.rs`, `error_state.rs`, `flag.rs`, `heat_state.rs`, `hydro_state.rs`, `nhood.rs`, `phenology.rs`, `roughness.rs`, `snow.rs`, `solar.rs`, `stebbs_state.rs` |
+| State and diagnostics (14) | `anthroemis.rs`, `atm.rs`, `core.rs` (`OhmState` codec + `sunposition_calc`), `error_entry.rs`, `error_state.rs`, `flag.rs`, `heat_state.rs`, `hydro_state.rs`, `nhood.rs`, `phenology.rs`, `roughness.rs`, `snow.rs`, `solar.rs`, `stebbs_state.rs` |
 
 ### Fortran C-API facades (`src/suews_bridge/c_api/`, 47 files)
 
@@ -250,7 +249,7 @@ field order with the module's own Fortran pack and unpack routines.
 | `c_api/common.f95` | Shared `SUEWS_CAPI_*` error codes, error text lookup and null-terminated Fortran-to-C string copy (`copy_to_c_buffer`). |
 | `c_api/driver.f95` | Batch simulation C entry point `suews_cal_multitsteps_c` (`physics`-gated): validates lengths/TOCs, copies `intent(in)` `forcing_flat` into a local `metforcing_block`, unpacks timer/config/site scalars/18 site members/13 state members, calls `SUEWS_cal_multitsteps`, writes outputs/warnings and packs post-run state/timer. |
 | `c_api/sunposition.f95` | Thin `bind(c)` wrapper around `module_phys_narp::NARP_cal_SunPosition` (`physics`-gated). |
-| 44 per-type `c_api/<type>.f95` | Per-type Fortran C-API facades (`3` non-per-type files above + `44` per-type = `47` total): `30` provide direct `*_unpack` routines (including `c_api/stebbs_prm.f95` as the annotated reference facade and `c_api/ohm.f95`, which also carries the legacy scalar OHM helper routines recorded as a BR-01 duplication in `dev-ref/RUST_BRIDGE_AUDIT.md`), and `14` provide schema/default routines only (`8` nested parameter types unpacked inline by parent facades, `config.f95` and `timer.f95` unpacked inside `driver.f95`, plus `forcing.f95`, `output_line.f95`, `error_entry.f95` and `error_state.f95`). |
+| 44 per-type `c_api/<type>.f95` | Per-type Fortran C-API facades (`3` non-per-type files above + `44` per-type = `47` total): `30` provide direct `*_unpack` routines (including `c_api/stebbs_prm.f95` as the annotated reference facade and `c_api/ohm.f95`), and `14` provide schema/default routines only (`8` nested parameter types unpacked inline by parent facades, `config.f95` and `timer.f95` unpacked inside `driver.f95`, plus `forcing.f95`, `output_line.f95`, `error_entry.f95` and `error_state.f95`). |
 
 ### Verification harnesses, observers and repository scripts
 

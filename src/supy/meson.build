@@ -26,7 +26,6 @@ py.install_sources(
         'units.py',
         'code2file.json',
         'checker_rules_indiv.json',
-        'checker_rules_joint.json',
         'var2siteselect.json',
         [
             'cmd/__init__.py',

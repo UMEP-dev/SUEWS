@@ -522,9 +522,9 @@ def test_installed_cli_outer_boundary_json_exit_and_transactional_publication(
     fail_envelope = json.loads(fail_proc.stdout)
     assert fail_envelope["status"] == "error"
     assert len(fail_envelope["errors"]) >= 1
-    evidence_dir = Path(fail_envelope["data"]["evidence_dir"])
-    assert evidence_dir.is_dir()
-    assert list(tmp_path.glob(".suews-validate-*")) == [evidence_dir]
+    # One publication from the in-memory engine: no workspace is left behind.
+    assert "evidence_dir" not in fail_envelope["data"]
+    assert not list(tmp_path.glob(".suews-validate-*"))
 
     fail_report = (tmp_path / "report_failing_config.txt").read_text(encoding="utf-8")
     assert "Validation stopped at: Model Compatibility" in fail_report

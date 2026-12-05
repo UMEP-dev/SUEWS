@@ -13,8 +13,7 @@
 //!   (18 site parameter members), `suews_state` (13 state members),
 //!   `suews_debug`, `checkpoint`.
 //! - **Per-type parameter and state codecs**: 40 modules pairing 1:1 with
-//!   `c_api/<type>.f95` (including `core`, which also wraps the legacy scalar
-//!   OHM helpers -- a recorded BR-01 deviation).
+//!   `c_api/<type>.f95` (including `core`, which holds the `OhmState` codec).
 //! - **Forcing and outputs**: `forcing`, `forcing_io` (`physics`),
 //!   `forcing_time`, `run_period`, `output_line`, `output_io`
 //!   (`physics` + `arrow-output`).
@@ -392,47 +391,6 @@ mod python_bindings {
         PyBytes::new(py, bytes).unbind()
     }
 
-    #[pyclass(name = "OhmModel")]
-    pub struct PyOhmModel {
-        model: OhmModel,
-    }
-
-    #[pymethods]
-    impl PyOhmModel {
-        #[new]
-        #[pyo3(signature = (a1, a2, a3, dt_seconds, qn1_av=0.0, dqndt=0.0, dt_since_start=0))]
-        fn new(
-            a1: f64,
-            a2: f64,
-            a3: f64,
-            dt_seconds: i32,
-            qn1_av: f64,
-            dqndt: f64,
-            dt_since_start: i32,
-        ) -> Self {
-            Self {
-                model: OhmModel::new(a1, a2, a3, dt_seconds, qn1_av, dqndt, dt_since_start),
-            }
-        }
-
-        fn step(&mut self, qn1: f64) -> PyResult<f64> {
-            self.model.step(qn1).map_err(map_bridge_error)
-        }
-
-        fn state(&self) -> (f64, f64, i32, i32, f64, f64, f64) {
-            let st = self.model.state();
-            (
-                st.qn1_av,
-                st.dqndt,
-                st.dt_since_start,
-                st.dt_seconds,
-                st.a1,
-                st.a2,
-                st.a3,
-            )
-        }
-    }
-
     #[pyclass(name = "OhmState")]
     pub struct PyOhmState {
         state: OhmState,
@@ -726,19 +684,6 @@ mod python_bindings {
             self.state.dyn_a3.copy_from_slice(&values);
             Ok(())
         }
-
-        fn step(
-            &mut self,
-            dt: i32,
-            dt_since_start: i32,
-            qn1: f64,
-            a1: f64,
-            a2: f64,
-            a3: f64,
-        ) -> PyResult<f64> {
-            ohm_state_step(&mut self.state, dt, dt_since_start, qn1, a1, a2, a3)
-                .map_err(map_bridge_error)
-        }
     }
 
     #[pyclass(name = "HydroState")]
@@ -1010,23 +955,6 @@ mod python_bindings {
             self.state = SnowState::from_flat(&flat).map_err(map_bridge_error)?;
             Ok(())
         }
-    }
-
-    #[pyfunction(name = "ohm_step")]
-    fn ohm_step_py(
-        dt: i32,
-        dt_since_start: i32,
-        qn1_av_prev: f64,
-        dqndt_prev: f64,
-        qn1: f64,
-        a1: f64,
-        a2: f64,
-        a3: f64,
-    ) -> PyResult<(f64, f64, f64)> {
-        let out = ohm_step(dt, dt_since_start, qn1_av_prev, dqndt_prev, qn1, a1, a2, a3)
-            .map_err(map_bridge_error)?;
-
-        Ok((out.qn1_av_next, out.dqndt_next, out.qs))
     }
 
     // -----------------------------------------------------------------------
@@ -1672,7 +1600,6 @@ mod python_bindings {
     // for the whole run, so the module is not free-threaded (gh#1849).
     #[pymodule(gil_used = true)]
     fn suews_bridge(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
-        m.add_class::<PyOhmModel>()?;
         m.add_class::<PyOhmState>()?;
         m.add_class::<PyHydroState>()?;
         m.add_class::<PyPhenologyState>()?;
@@ -1693,7 +1620,6 @@ mod python_bindings {
         m.add_function(wrap_pyfunction!(run_suews_multi_into_py, m)?)?;
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(output_group_ncolumns_py, m)?)?;
-        m.add_function(wrap_pyfunction!(ohm_step_py, m)?)?;
         #[cfg(feature = "physics")]
         m.add_function(wrap_pyfunction!(sunposition_calc_py, m)?)?;
         m.add_function(wrap_pyfunction!(ohm_state_schema_version_py, m)?)?;

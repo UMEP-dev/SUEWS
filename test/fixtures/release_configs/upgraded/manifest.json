@@ -1,0 +1,26 @@
+{
+  "converter_commit": "1681c54339d189a5d1ba6c30c216595cc33a6937",
+  "converter_blob": "8bb18b7c5d2342f9bf7d6470c7fc8fdb2835993c",
+  "releases": {
+    "2025.10.15": {
+      "tag_commit": "ea7c5d5310e7f76548f3cab81053960f982aba40",
+      "sample_sha256": "9939b8aa3605326d9b6965dcb619d012e59b6dd7712da0f91ed58971dcf04899"
+    },
+    "2025.11.20": {
+      "tag_commit": "c4f28cb0a1335506fc960fb58483b8f293774272",
+      "sample_sha256": "19f05477f9f31e334f4850907e1b20e5130b8ba503148a5f7897b29192bc9c4d"
+    },
+    "2026.1.28": {
+      "tag_commit": "dea6041c8bf3b996a75ae877bca1c168124f2333",
+      "sample_sha256": "004b5c914d41417ab8039b6afb66c773b8062a523a43450fb7f03be6efafd5d6"
+    },
+    "2026.4.3": {
+      "tag_commit": "7af268799476359a0669e2dc89c7b97a5ea96bc4",
+      "sample_sha256": "4f14683465e22c79c9b8f4c6663970b73a138e0e225395f6421aae0f7b5d5dce"
+    },
+    "2026.6.5": {
+      "tag_commit": "4549d784f8871754079440d72bfec312a4edb55c",
+      "sample_sha256": "4f89a598d7c8f1472be88c5bfc0d598f434610d0b075cb64596d43c723d4cb26"
+    }
+  }
+}

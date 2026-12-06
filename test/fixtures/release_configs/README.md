@@ -48,3 +48,14 @@ registered handler in `src/supy/util/converter/yaml_upgrade.py`.
   (see [#1304](https://github.com/UMEP-dev/SUEWS/issues/1304)) or
   (b) refresh the fixture with an explanatory commit that documents the
   breaking change.
+
+## Upgraded outputs
+
+`upgraded/<tag>.yml` is what the YAML converter made of each fixture above
+before it switched to the field-name ledger (#2690), written by
+`scripts/data_model/upgrade_release_fixtures.py`. `upgraded/manifest.json`
+records each tag's commit, the SHA-256 of its sample (the fixture must match
+it) and the converter's commit and git blob id. `test/unit/test_field_names_converter.py`
+requires today's converter to reproduce these outputs byte for byte and the
+loader to accept them. Regenerate only when an upgrade's output is meant to
+change, and say why in the pull request.

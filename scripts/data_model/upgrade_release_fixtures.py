@@ -1,0 +1,100 @@
+"""Pin what the YAML converter makes of every released sample configuration.
+
+Every release tag whose tree holds the sample configuration is a released
+schema a user may still hold. For each one this script
+
+1. reads the sample configuration from the tag's own tree (``git show``), not
+   from a schema label, and checks that the committed copy under
+   ``test/fixtures/release_configs`` is byte-identical to it;
+2. upgrades that copy with the converter in this checkout
+   (``supy.util.converter.yaml_upgrade.upgrade_yaml``, ``from_ver`` = the tag)
+   and writes the result under ``test/fixtures/release_configs/upgraded``;
+3. records, in ``upgraded/manifest.json``, the tag's commit, the SHA-256 of
+   its sample, and the commit and git blob id of the converter that produced
+   the outputs (compare the blob with
+   ``git rev-parse <commit>:src/supy/util/converter/yaml_upgrade.py``).
+
+``test/unit/test_field_names_converter.py`` then requires the converter of any
+later checkout to reproduce these outputs exactly and the loader to accept
+them, so a change to how the converter renames fields is checked against the
+converter it replaced. Regenerate only when an upgrade's output is meant to
+change, and say why in the pull request.
+
+Run from the repository root of a clone that has the release tags::
+
+    python scripts/data_model/upgrade_release_fixtures.py
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+from supy.util.converter.yaml_upgrade import upgrade_yaml
+
+SAMPLE = "src/supy/sample_data/sample_config.yml"
+CONVERTER = "src/supy/util/converter/yaml_upgrade.py"
+RELEASES = Path("test/fixtures/release_configs")
+UPGRADED = RELEASES / "upgraded"
+_RELEASE_TAG = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
+
+
+def _git(*args: str) -> str:
+    """Run git and return its output; fail loudly on any error."""
+    return subprocess.run(
+        ["git", *args], capture_output=True, text=True, check=True
+    ).stdout
+
+
+def release_tags() -> list[str]:
+    """Return the release tags whose tree holds the sample configuration."""
+    tags = [tag for tag in _git("tag", "--list").split() if _RELEASE_TAG.match(tag)]
+    held = []
+    for tag in tags:
+        probe = subprocess.run(
+            ["git", "cat-file", "-e", f"{tag}:{SAMPLE}"],
+            capture_output=True,
+            check=False,
+        )
+        if probe.returncode == 0:
+            held.append(tag)
+    return sorted(held, key=lambda tag: tuple(int(part) for part in tag.split(".")))
+
+
+def main() -> None:
+    """Regenerate the upgraded release fixtures and their manifest."""
+    tags = release_tags()
+    if not tags:
+        sys.exit("no release tags found: fetch them first (git fetch --tags)")
+    UPGRADED.mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "converter_commit": _git("rev-parse", "HEAD").strip(),
+        "converter_blob": _git("hash-object", CONVERTER).strip(),
+        "releases": {},
+    }
+    for tag in tags:
+        released = subprocess.run(
+            ["git", "show", f"{tag}:{SAMPLE}"], capture_output=True, check=True
+        ).stdout
+        committed = (RELEASES / f"{tag}.yml").read_bytes()
+        if committed != released:
+            sys.exit(f"{RELEASES / f'{tag}.yml'} differs from {tag}:{SAMPLE}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            upgrade_yaml(RELEASES / f"{tag}.yml", UPGRADED / f"{tag}.yml", from_ver=tag)
+        manifest["releases"][tag] = {
+            "tag_commit": _git("rev-list", "-n", "1", tag).strip(),
+            "sample_sha256": hashlib.sha256(released).hexdigest(),
+        }
+    (UPGRADED / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+if __name__ == "__main__":
+    main()

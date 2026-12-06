@@ -1,4 +1,4 @@
-"""Pin what the YAML converter makes of every released sample configuration.
+"""Pin what a baseline YAML converter makes of every released sample configuration.
 
 Every release tag whose tree holds the sample configuration is a released
 schema a user may still hold. For each one this script
@@ -6,45 +6,46 @@ schema a user may still hold. For each one this script
 1. reads the sample configuration from the tag's own tree (``git show``), not
    from a schema label, and checks that the committed copy under
    ``test/fixtures/release_configs`` is byte-identical to it;
-2. upgrades that copy with the converter in this checkout
-   (``supy.util.converter.yaml_upgrade.upgrade_yaml``, ``from_ver`` = the tag)
-   and writes the result under ``test/fixtures/release_configs/upgraded``;
-3. records, in ``upgraded/manifest.json``, the tag's commit, the SHA-256 of
-   its sample, and the commit and git blob id of the converter that produced
-   the outputs (compare the blob with
-   ``git rev-parse <commit>:src/supy/util/converter/yaml_upgrade.py``).
+2. upgrades that copy with the converter of the *baseline* commit
+   (``--baseline``, normally the master commit the change under review
+   branches from) and writes the result under
+   ``test/fixtures/release_configs/upgraded``;
+3. records, in ``upgraded/manifest.json``, the tag's commit and the SHA-256 of
+   its sample, the baseline commit, and the git blob id of this script.
+
+The baseline converter runs from a clean, detached worktree of the baseline
+commit, in a child interpreter that imports ``supy`` only from that worktree's
+``src`` (an editable install's import hook is removed first), so the whole
+baseline tree, not one file, is what produced the outputs. Anyone can
+regenerate the same outputs from the recorded baseline commit and this
+script. The converter does not need the compiled extension.
 
 It also upgrades a few hand-made variants (``VARIANTS``) that exercise
-converter behaviour no release sample reaches, such as STEBBS controls spelled
-by their PascalCase bridge names; each variant's input and output are written
-under ``upgraded/variants``.
+converter behaviour no release sample reaches; each variant's input and output
+are written under ``upgraded/variants``.
 
 ``test/unit/test_field_names_converter.py`` then requires the converter of any
-later checkout to reproduce the same data (mapping key order aside) and the
-loader to accept it, so a change to how the converter renames fields is
-checked against the converter it replaced. Regenerate only when an upgrade's
-output is meant to change, and say why in the pull request.
+later checkout to reproduce the same data (mapping key order aside, and the
+changes it names) and the loader to accept it. Regenerate only when an
+upgrade's output is meant to change, and say why in the pull request.
 
 Run from the repository root of a clone that has the release tags::
 
-    python scripts/data_model/upgrade_release_fixtures.py
+    python scripts/data_model/upgrade_release_fixtures.py --baseline <commit>
 """
 
 from __future__ import annotations
 
-import contextlib
+import argparse
 import hashlib
-import inspect
-import io
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 import yaml
-
-from supy.util.converter.yaml_upgrade import upgrade_yaml
 
 SAMPLE = "src/supy/sample_data/sample_config.yml"
 CONVERTER = "src/supy/util/converter/yaml_upgrade.py"
@@ -148,28 +149,68 @@ def release_tags() -> list[str]:
     return sorted(held, key=lambda tag: tuple(int(part) for part in tag.split(".")))
 
 
+# Runs in the child interpreter: drop the editable install's import hook so
+# ``supy`` comes from the baseline worktree only, then run the upgrades.
+_CHILD = """
+import contextlib, io, json, sys
+sys.meta_path = [m for m in sys.meta_path if type(m).__name__ != "MesonpyMetaFinder"]
+src = sys.argv[1]
+sys.path.insert(0, src)
+from supy.util.converter.yaml_upgrade import upgrade_yaml
+import supy
+if not supy.__file__.startswith(src):
+    sys.exit(f"supy imported from {supy.__file__}, not {src}")
+for source, target, from_ver in json.loads(sys.stdin.read()):
+    with contextlib.redirect_stderr(io.StringIO()):
+        upgrade_yaml(source, target, from_ver=from_ver)
+"""
+
+
+def _run_baseline(baseline: str, jobs: list[tuple[Path, Path, str]]) -> None:
+    """Upgrade each (source, target, from_ver) job with the *baseline* converter."""
+    with tempfile.TemporaryDirectory() as scratch:
+        tree = Path(scratch) / "baseline"
+        _git("worktree", "add", "--detach", str(tree), baseline)
+        try:
+            if _git("-C", str(tree), "status", "--porcelain").strip():
+                sys.exit(f"the baseline worktree of {baseline} is not clean")
+            payload = json.dumps([
+                [str(s.resolve()), str(t.resolve()), v] for s, t, v in jobs
+            ])
+            subprocess.run(
+                [sys.executable, "-c", _CHILD, str(tree / "src")],
+                input=payload,
+                text=True,
+                check=True,
+                cwd=scratch,
+            )
+        finally:
+            _git("worktree", "remove", "--force", str(tree))
+
+
 def main() -> None:
     """Regenerate the upgraded release fixtures and their manifest."""
-    running = Path(inspect.getsourcefile(upgrade_yaml)).resolve()
-    if running != Path(CONVERTER).resolve():
-        sys.exit(
-            f"upgrade_yaml comes from {running}, not this checkout's {CONVERTER}: "
-            "put this checkout's src first on PYTHONPATH"
-        )
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--baseline",
+        required=True,
+        help="commit whose converter produces the pinned outputs",
+    )
+    baseline = _git(
+        "rev-parse", "--verify", parser.parse_args().baseline + "^{commit}"
+    ).strip()
     tags = release_tags()
     if not tags:
         sys.exit("no release tags found: fetch them first (git fetch --tags)")
     UPGRADED.mkdir(parents=True, exist_ok=True)
+    VARIANTS_DIR.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "converter_commit": _git("rev-parse", "HEAD").strip(),
-        "converter_blob": _git("hash-object", str(running)).strip(),
-        # False when the converter file differs from the one at that commit
-        # (an older converter checked out to pin its outputs); the blob is
-        # then the converter's only identity.
-        "converter_matches_commit": _git("hash-object", str(running)).strip()
-        == _git("rev-parse", f"HEAD:{CONVERTER}").strip(),
+        "baseline_commit": baseline,
+        "generator_blob": _git("hash-object", __file__).strip(),
         "releases": {},
+        "variants": {},
     }
+    jobs = []
     for tag in tags:
         released = subprocess.run(
             ["git", "show", f"{tag}:{SAMPLE}"], capture_output=True, check=True
@@ -177,20 +218,17 @@ def main() -> None:
         committed = (RELEASES / f"{tag}.yml").read_bytes()
         if committed != released:
             sys.exit(f"{RELEASES / f'{tag}.yml'} differs from {tag}:{SAMPLE}")
-        with contextlib.redirect_stderr(io.StringIO()):
-            upgrade_yaml(RELEASES / f"{tag}.yml", UPGRADED / f"{tag}.yml", from_ver=tag)
+        jobs.append((RELEASES / f"{tag}.yml", UPGRADED / f"{tag}.yml", tag))
         manifest["releases"][tag] = {
             "tag_commit": _git("rev-list", "-n", "1", tag).strip(),
             "sample_sha256": hashlib.sha256(released).hexdigest(),
         }
-    VARIANTS_DIR.mkdir(parents=True, exist_ok=True)
-    manifest["variants"] = {}
     for name, (from_ver, build) in VARIANTS.items():
         source = VARIANTS_DIR / f"{name}.input.yml"
         source.write_text(yaml.safe_dump(build(), sort_keys=False), encoding="utf-8")
-        with contextlib.redirect_stderr(io.StringIO()):
-            upgrade_yaml(source, VARIANTS_DIR / f"{name}.yml", from_ver=from_ver)
+        jobs.append((source, VARIANTS_DIR / f"{name}.yml", from_ver))
         manifest["variants"][name] = {"from_ver": from_ver}
+    _run_baseline(baseline, jobs)
     (UPGRADED / "manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )

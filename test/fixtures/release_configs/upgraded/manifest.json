@@ -1,7 +1,6 @@
 {
-  "converter_commit": "71939fc0ed2aeb0ebdd33bc8107665eb90b581f5",
-  "converter_blob": "8bb18b7c5d2342f9bf7d6470c7fc8fdb2835993c",
-  "converter_matches_commit": false,
+  "baseline_commit": "4aa6abaf72c5e9661da94acfa0926b1cea0a8f5e",
+  "generator_blob": "0efe3c1f7e59c09366e947e66db353346d8562b5",
   "releases": {
     "2025.10.15": {
       "tag_commit": "ea7c5d5310e7f76548f3cab81053960f982aba40",

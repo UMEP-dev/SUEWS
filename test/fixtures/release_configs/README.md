@@ -53,11 +53,14 @@ registered handler in `src/supy/util/converter/yaml_upgrade.py`.
 
 `upgraded/<tag>.yml` is what the YAML converter made of each fixture above
 before it switched to the field-name ledger (#2690), written by
-`scripts/data_model/upgrade_release_fixtures.py`. `upgraded/manifest.json`
-records each tag's commit, the SHA-256 of its sample (the fixture must match
-it) and the converter's commit and git blob id. `test/unit/test_field_names_converter.py`
-requires today's converter to reproduce the same data (mapping key order
-aside) and the loader to accept it. `upgraded/variants/` holds hand-made
-inputs that no release sample covers (STEBBS controls spelled by their
-PascalCase bridge names) with the old converter's outputs. Regenerate only when an upgrade's output is meant to
-change, and say why in the pull request.
+`scripts/data_model/upgrade_release_fixtures.py --baseline <commit>`, which
+runs the converter of the baseline commit from a clean worktree of that
+commit. `upgraded/manifest.json` records each tag's commit, the SHA-256 of its
+sample (the fixture must match it), the baseline commit and the blob id of the
+generator script, so the outputs can be regenerated from the record alone.
+`test/unit/test_field_names_converter.py` requires today's converter to
+reproduce the same data (mapping key order aside, and the changes it names)
+and the loader to accept it. `upgraded/variants/` holds hand-made inputs that
+no release sample covers, with the baseline converter's outputs. Regenerate
+only when an upgrade's output is meant to change, and say why in the pull
+request.

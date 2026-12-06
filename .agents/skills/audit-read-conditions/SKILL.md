@@ -15,9 +15,12 @@ it never edits a declaration, the source, a test or a fixture, and never posts.
 
 Origin: the source adjudication of the nine field families on which the
 validator engine and the Phase A pre-check disagreed (gap ledger of gh#2665,
-6 Dec 2026), and the review of this skill that found where that first
-adjudication was too coarse. Both are in `references/worked-example.md`.
-The skill was requested by the software maintainer for future maintenance.
+6 Dec 2026), and two cold reviews of this skill, which found that each of that
+adjudication's family-level verdicts could hide a disagreement on some path.
+The code patterns that misled it are in `references/traps.md`; the verdicts
+are not kept here, because a verdict about a field is a claim about one
+revision and belongs in the report that makes it. The skill was requested by
+the software maintainer for future maintenance.
 
 ## When to use
 
@@ -79,11 +82,20 @@ git fetch origin <ref> && git worktree add --detach /tmp/rc-<sha> <sha>
 A field can be loaded by more than one route. For the fields in scope, list
 the routes that reach them and say which ones the findings cover:
 
-- The Python run path: data model validation, `validate_for_engine()`
-  (`src/supy/data_model/core/config.py`), the YAML dump in
-  `src/supy/_run_rust.py::config_to_engine_yaml`, then the bridge.
+- The Python in-process run: data model validation, `validate_for_engine()`
+  (`src/supy/data_model/core/config.py`), then
+  `src/supy/_run_rust.py::_grid_config_jsons` (one JSON document per site,
+  native grid IDs) into the bridge.
+- File export for the engine: `src/supy/_run_rust.py::config_to_engine_yaml`,
+  which differs from the in-process route (it fills an omitted output
+  directory, for example).
 - The standalone engine CLI (`src/suews_bridge/src/main.rs`), which calls
   `load_run_config` on a YAML file with no Python validation in front.
+- The validator's own transformations, where a route uses them: Phase B's
+  planned adjustments
+  (`validation/pipeline/phase_b.py::adjust_model_dependent_nullification`)
+  can remove or replace values before anything downstream reads them. Record
+  what the planner keeps, replaces or removes for the fields in scope.
 - A run continued from a checkpoint (`src/suews_bridge/src/sim.rs`), which
   loads the YAML and then applies saved state; this matters for any
   `initial_states` field.
@@ -104,9 +116,10 @@ git ls-files src/supy/data_model/core/read_when.py \
 ```
 
 If the declarations exist, compile them (no kernel build needed; the data
-model needs `pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`). The format,
-how declarations compose and what an unreadable switch evaluates to are
-documented in the module docstrings of those two files; read them there.
+model needs `pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`). The format
+and how declarations compose are documented in the module docstring of
+`read_when.py`, and what an unreadable switch evaluates to in the docstring of
+`ActivationGraph.is_read`; read them there.
 
 ```bash
 PYTHONPATH=src python -c "
@@ -134,9 +147,11 @@ shape walker that calls them) and the Phase A pre-check
 - what that side does when the field is omitted.
 
 Do not summarise an Optional field as "the engine has no opinion" without
-these three facts. If the declarations do not exist at the pinned commit, the
-two predicates are the whole declared side. If the predicates have been
-removed, skip them.
+these three facts, and record reachability per setting: a walker that skips
+an ancestor block never asks about the leaves under it. If the declarations do
+not exist at the pinned commit, the predicates are the declared side; say that
+the comparison covers them and not the Phase B planner. If the predicates have
+been removed, skip them.
 
 ### 3. List every spelling
 
@@ -150,7 +165,7 @@ A field reaches the bridge and the kernel under more than one name. Collect:
   `stebbsmethod`);
 - the Rust struct field, and the Fortran TYPE component it is copied into
   (`src/suews_bridge/c_api/*.f95`, `src/suews/src/suews_type_*.f95`);
-- derived values: a field that feeds another value (in the worked example,
+- derived values: a field that feeds another value (for example,
   `temperature[0]` also supplies `tin_surf`).
 
 ### 4. Bridge: what omission does
@@ -218,9 +233,12 @@ verdict:
   another.
 - **unsettled**: a gate could not be traced to a conclusion; say which and why.
 
-Every verdict other than "agrees" carries a counterexample: a concrete
-setting and path where the side and source differ. A family summary covers
-only the paths that agree; list the rest separately.
+Witnesses: over-includes and under-includes each carry one counterexample
+(a concrete setting and path where the side and source differ); both
+directions carries two; unsettled names the evidence that is missing instead.
+A setting that upstream validation rejects is not a counterexample: record it
+as unreachable on that route. A family summary covers only the paths that
+agree; list the rest separately.
 
 Cite every consumer and gate as `path::symbol`, with the line at the pinned
 SHA. A claim that something is absent gives the exact grep command, the
@@ -229,16 +247,21 @@ directories searched and the SHA.
 ### 8. Evidence: inferred or observed, claim by claim
 
 A verdict from reading code is **inferred**. Evidence attaches to one claim,
-one path and one setting:
+one path and one setting, and observations are one-directional:
 
-- a paired run (two configurations differing only in the field's value, over a
-  period where the consumer's code runs, every output column diffed) observes
-  A, or its absence for that pair only, at that setting;
-- a load through the bridge with the field removed (a Rust test calling
-  `load_run_config_from_str`, or the Python binding with a hand-edited engine
-  YAML), after the same YAML with the field present loads, observes B for that
-  input;
-- one such observation can settle a "differs" claim as a counterexample.
+- A paired run (two configurations differing only in the field's value, over a
+  period where the consumer's code runs, every output column diffed) that
+  shows a difference observes A at that setting. One that shows no difference
+  observes nothing general: another admissible pair may differ. "Not A" stays
+  inferred.
+- A load with the field removed that fails, where the same input with the
+  field present loads, observes B for that input. A load that succeeds
+  observes "not B" for that input only. Use the loader of the route being
+  adjudicated: `load_run_config` (file, engine CLI) and
+  `load_run_config_from_str` (string) do not check the same things.
+- So an observation can witness an under-inclusion (the side says unread,
+  the field changed output or its omission failed), but not an
+  over-inclusion, which rests on "not A" and stays inferred.
 
 A claim that two conditions are equal over a domain stays inferred unless the
 observations cover that domain. Name the run that would settle each inferred
@@ -272,7 +295,8 @@ settles where source evidence is kept; citations stay out of the schema.
 SHA: <commit>    Entry points: <covered>    Run: fresh | restart | both
 Declared (read_when): <condition, or "none"> at <declaration site>
 Engine: <answer; reached by walker?; on omission>
-Phase A: <answer; on omission>
+Phase A: <answer; reached by walker?; on omission>
+Phase B planner: <keeps | replaces | removes | not on this route>
 Source, A (output): <condition>
 Source, B (presence): <condition, or "never required">
 Source, U (upstream): <what Python rejects, or "none">
@@ -300,8 +324,8 @@ verdict, what was not checked, and anything found outside the scope
 
 ## References
 
-- `references/worked-example.md` - the nine families adjudicated at
-  `c5ffa8b`, with the corrections a later review made; calibration cases.
+- `references/traps.md` - code patterns that have misled a reading, each
+  with a symbol or search that finds it; read before step 3.
 - `src/supy/data_model/core/read_when.py` - the declaration format (single
   source).
 - `src/supy/data_model/validation/read_conditions.py` - the compiler.

@@ -1132,18 +1132,77 @@ def _phase_a_read_view(user_data: object) -> object:
     Every source a read condition depends on (a physics switch, a land-cover
     fraction, an irrigation day) that the document omits takes the value the
     model fills in for it, so an omitted switch is answered as its default and
-    not as unknown. Nothing else is filled in, and *user_data* is not changed.
+    not as unknown. A source the document gives in a spelling the model
+    accepts but the read conditions do not compare as such (``0`` for
+    ``false``, ``"0.0"`` for ``0.0``) is first read as the model reads it.
+    Nothing else is filled in, and *user_data* is not changed.
     """
-    from ..read_conditions import compile_activation_graph  # ruff: ignore[import-outside-top-level]
+    from ...core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    from ..read_conditions import (  # ruff: ignore[import-outside-top-level]
+        _leaf_kind,
+        _schema_leaf,
+        compile_activation_graph,
+    )
 
     graph = compile_activation_graph()
     view = user_data
     for source in sorted(graph.sources):
         node = graph.nodes[source]
+        segments = source.split(".")
+        kind, _ = _leaf_kind(_schema_leaf(SUEWSConfig, source))
+        view = _coerce_present(view, segments, kind)
         default = _schema_default(node.owner, node.name)
         if default is not _NO_DEFAULT:
-            view = _fill_default(view, source.split("."), default)
+            view = _fill_default(view, segments, default)
     return view
+
+
+def _source_as_model_reads(kind: str, value: object) -> object:
+    """Return a source value in the type the model gives it, or None.
+
+    The model accepts spellings the read conditions do not compare as such:
+    ``stebbs.enabled`` written as ``0`` or ``"true"``, a fraction or a day
+    flag written as ``"0.0"``. They are read here with the converters the
+    model's own checks use. Switch names and codes need nothing: the read
+    conditions resolve them themselves. None leaves the value as written, so
+    a malformed one still answers unknown.
+    """
+    from ...core.type import resolve_stebbs_enabled_bool  # ruff: ignore[import-outside-top-level]
+    from ..rules.hard_invariants import coerce_land_cover_fraction  # ruff: ignore[import-outside-top-level]
+
+    if kind == "bool":
+        # ``model.physics.stebbs.enabled`` is the one boolean source.
+        return resolve_stebbs_enabled_bool(value)
+    if kind == "number":
+        return coerce_land_cover_fraction(value)
+    return None
+
+
+def _coerce_present(node: object, segments: list[str], kind: str) -> object:
+    """Return *node* with the value present at *segments* in the model's type.
+
+    Copy-on-write, as :func:`_fill_default`; an absent value stays absent and a
+    value that cannot be converted stays as written.
+    """
+    head, rest = segments[0], segments[1:]
+    if head == "*":
+        if not isinstance(node, list):
+            return node
+        return [_coerce_present(item, rest, kind) for item in node]
+    if not isinstance(node, dict) or head not in node:
+        return node
+    child = node[head]
+    if rest:
+        new_child = _coerce_present(child, rest, kind)
+    elif isinstance(child, dict) and "value" in child:
+        value = _source_as_model_reads(kind, child["value"])
+        new_child = child if value is None else {**child, "value": value}
+    else:
+        value = _source_as_model_reads(kind, child)
+        new_child = child if value is None else value
+    if new_child is child:
+        return node
+    return {**node, head: new_child}
 
 
 def _phase_a_field_unread(view: object, full_path: str) -> bool:

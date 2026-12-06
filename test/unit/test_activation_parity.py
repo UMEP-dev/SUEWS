@@ -19,7 +19,11 @@ Record-only spies wrap the predicates the walkers look up as module globals.
 Each spy calls the original, records (path, answer) and returns the answer
 unchanged; the engine walker is also wrapped, only to learn the path of the
 model each predicate call is about. The spies are installed for the
-evaluation only and removed before any test runs.
+evaluation only and removed before any test runs. Wrapping private module
+globals is an exception to the ban on monkeypatching the system under test
+(``.claude/rules/tests/patterns.md``), accepted by the software maintainer
+for this guard (gh#2665) because the wrappers change no answer and the guard
+is removed once one statement of activation replaces the two predicates.
 
 What is compared, per setting and per concrete path (list indices are folded
 into ``[*]`` only afterwards, accumulating sets, so opposite directions at two

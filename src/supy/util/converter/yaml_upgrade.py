@@ -3700,10 +3700,17 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
     ):
         return cfg
     cfg = deepcopy(cfg)
-    for site in cfg["sites"]:
+    for index, site in enumerate(cfg["sites"]):
         props = site.get("properties") if isinstance(site, dict) else None
         if isinstance(props, dict):
-            _drop_obsolete_field(props, "narp_trans_site", _NARP_TRANS_SITE_DROP_REASON)
+            # Detach first: sites sharing one YAML anchor share this mapping,
+            # and each site should log its own removal.
+            site["properties"] = props = dict(props)
+            _drop_obsolete_field(
+                props,
+                "narp_trans_site",
+                f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+            )
     return cfg
 
 

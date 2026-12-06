@@ -27,10 +27,9 @@ from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core.site import SiteProperties
 
 pytestmark = [
-    pytest.mark.native,
+    pytest.mark.unit,
     pytest.mark.cfg,
-    pytest.mark.core,
-    pytest.mark.contract("C-VALID", "C-MIGRATE"),
+    pytest.mark.contract("C-VALID", "C-MIGRATE", "C-SCHEMA"),
 ]
 
 
@@ -77,25 +76,46 @@ def test_dev24_to_current_migration_drops_narp_trans_site_with_log(capsys) -> No
     assert "narp_trans_site" not in capsys.readouterr().err
 
 
-def test_migration_to_dev24_keeps_narp_trans_site() -> None:
-    """Historical targets keep the field: only the dev25 step removes it."""
-    migrated = SchemaMigrator().migrate(
-        deepcopy(_dev24_with_narp_trans_site()), to_version="2026.6.dev24"
+def test_older_source_keeps_narp_trans_site_for_dev24_and_drops_it_for_dev25() -> None:
+    """Only the dev25 step removes the field; a dev24 target keeps it.
+
+    A dev23 source goes through the re-keyed ``(source, dev24)`` handler for
+    the dev24 target and through the wrapped ``(source, dev25)`` handler for
+    the current target, so both registrations are exercised.
+    """
+    cfg = _dev24_with_narp_trans_site()
+    cfg["schema_version"] = "2026.6.dev23"
+
+    to_dev24 = SchemaMigrator().migrate(deepcopy(cfg), to_version="2026.6.dev24")
+    to_current = SchemaMigrator().migrate(
+        deepcopy(cfg), to_version=CURRENT_SCHEMA_VERSION
     )
-    assert migrated["sites"][0]["properties"]["narp_trans_site"] == {"value": 1.0}
+
+    assert to_dev24["schema_version"] == "2026.6.dev24"
+    assert to_dev24["sites"][0]["properties"]["narp_trans_site"] == {"value": 1.0}
+    assert to_current["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert "narp_trans_site" not in to_current["sites"][0]["properties"]
 
 
-def test_migration_drops_narp_trans_site_from_every_site() -> None:
+def test_migration_drops_narp_trans_site_from_every_site(capsys) -> None:
     cfg = _dev24_with_narp_trans_site()
     second = deepcopy(cfg["sites"][0])
     second["gridiv"] = 2
     second["properties"]["narp_trans_site"] = {"value": 0.2}
     cfg["sites"].append(second)
+    # A third site shares the second site's mapping, as a YAML anchor would.
+    third = dict(second)
+    third["gridiv"] = 3
+    cfg["sites"].append(third)
+    capsys.readouterr()
 
     migrated = SchemaMigrator().migrate(cfg, to_version=CURRENT_SCHEMA_VERSION)
+    err = capsys.readouterr().err
 
     for site in migrated["sites"]:
         assert "narp_trans_site" not in site["properties"]
+    for index in range(3):
+        assert f"sites[{index}]: never read by the model" in err
 
 
 def test_loading_unmigrated_config_warns_and_drops_narp_trans_site() -> None:
@@ -155,9 +175,18 @@ def test_schema_exports_keep_narp_trans_site_before_dev25_only(
     assert "narp_trans_site" in dev24["$defs"]["SiteProperties"]["properties"]
     assert "narp_trans_site" not in current["$defs"]["SiteProperties"]["properties"]
 
-    # `suews schema validate` against the file's own (dev24) stamp raises
-    # nothing about the key. (The sample trips the exported JSON schema on
-    # unrelated structured physics options, so only this key is checked.)
+    # The restored dev24 field accepts both input forms on its own...
+    field_schema = {
+        "$defs": dev24["$defs"],
+        **dev24["$defs"]["SiteProperties"]["properties"]["narp_trans_site"],
+    }
+    for value in (0.2, {"value": 0.2}):
+        jsonschema.Draft202012Validator(field_schema).validate(value)
+
+    # ...and `suews schema validate` against the file's own (dev24) stamp
+    # reports nothing about the key. (The sample trips the exported JSON
+    # schema on unrelated structured physics options, so only this key is
+    # checked here.)
     source = tmp_path / "dev24.yml"
     dev24_cfg = _dev24_with_narp_trans_site()
     source.write_text(yaml.safe_dump(dev24_cfg, sort_keys=False), encoding="utf-8")

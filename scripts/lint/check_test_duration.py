@@ -1469,8 +1469,10 @@ def _build_lane_baseline(
     """Compute reference tests and median normalised total for one lane.
 
     Normalises each artefact or shard independently with ``_scale_artefact``
-    before aggregating across shards, matching the evaluation estimator so
-    mixed-speed shards cannot bias the committed lane total.
+    before aggregating across shards, matching the evaluation estimator, so
+    mixed-speed shards do not bias the committed lane total as long as each
+    shard holds ``min_reference_matches`` references in each band
+    (``band_factors``).
     """
     per_run_raw: list[dict[str, float]] = []
     for run_artefacts in run_artefacts_list:
@@ -1801,8 +1803,9 @@ def band_factors(
     overall median, as the single-median estimator before #2580 did, and reads
     high on a runner whose heavy tests lag its light ones. Its light band keeps
     its own median only if it has ``min_reference_matches`` light references
-    itself; otherwise both bands use the overall median. Pooling heavy references across shards would not help,
-    because shards run on different runners and the lag differs by runner type.
+    itself; otherwise both bands use the overall median. Heavy references are
+    not pooled across shards: shards run on different runners and the heavy
+    lag differs by runner type, so a pooled factor would be unreliable.
     Every test of ``PINNED_REFERENCE_SECONDS`` or more is a reference, which
     makes the heavy band of each shard much larger than the sample alone did;
     references in files a pull request changes are still left out of the
@@ -1831,8 +1834,8 @@ def _test_factor(
     ``reference_cpu`` is the baseline cost of the test's reference entry
     (matched by normalised node id), or ``None`` when it is not a reference.
     A matched reference is placed by its stored baseline cost, the band its
-    own ratio was counted in. Every test that cost ``PINNED_REFERENCE_SECONDS``
-    or more in every baseline source run is a reference
+    own ratio was counted in. Every test measured in every baseline source run
+    with a median cost of ``PINNED_REFERENCE_SECONDS`` or more is a reference
     (``_select_reference_nodes``).
 
     Any other test (new since the baseline, cheaper than that margin then, or

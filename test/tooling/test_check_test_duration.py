@@ -617,8 +617,9 @@ def test_unpinned_test_is_placed_by_measured_cost_over_the_larger_band_factor() 
     factor reaches 5 s. With the heavy band slower (light 1.0x, heavy 2.0x)
     that is at 10 s, so 5.1 s and 9.9 s stay light (dividing by the light
     factor alone would place 5.1 s as heavy). With the heavy band faster
-    (light 1.0x, heavy 0.8x) it is at 5 s, 28% above its baseline cost: the
-    least slowdown that moves a test cheaper than ``PINNED_REFERENCE_SECONDS``.
+    (light 1.0x, heavy 0.8x) it is at 5 s, 28% above this test's 3.9 s
+    baseline cost; the least such slowdown approaches 25% for a test just
+    under ``PINNED_REFERENCE_SECONDS``.
     """
     refs = {
         **{f"test/core/test_ub_l_{i}.py::test_l": 2.0 for i in range(5)},
@@ -655,61 +656,61 @@ def test_unpinned_test_is_placed_by_measured_cost_over_the_larger_band_factor() 
 
 
 def test_shard_short_of_heavy_references_loses_the_band_correction() -> None:
-    """Documented limit: a shard with too few heavy references loses the band correction.
+    """Documented limit: a shard with too few heavy references loses the heavy-band correction.
 
-    Both shards run light tests at 1.25x and heavy ones at 1.5x, but shard 2
-    holds only three heavy references, so its heavy tests are scaled by its
-    overall median (1.25x) as the single-median estimator did before #2580.
-    The lane then reads 3 x 8 x (1.5 / 1.25 - 1) = 4.8 s, +4.4%, high; the
-    unsharded lane reads +0%. Pooling heavy references across shards is not
-    used because shards run on different runners whose heavy tests lag by
-    different amounts (``band_factors``).
+    Light tests run at 1.25x on median and heavy ones at 1.5x. Shard 2 holds
+    only three heavy references, so its heavy tests are scaled by its overall
+    median as the single-median estimator did before #2580. Its light tests
+    are spread (seven at 1.2x, one at 1.25x, seven at 1.3x), so the overall
+    median (1.3x) differs from the light median (1.25x), which the light band
+    keeps because it has enough references of its own. The lane then reads
+    3 x 8 x (1.5 / 1.3 - 1) s high, about +3.4%; the unsharded lane reads
+    +0%. Pooling heavy references across shards is not used because it is
+    unreliable across runners whose heavy tests lag by different amounts
+    (``band_factors``).
     """
     baseline, refs = _banded_baseline()
     light = [nid for nid, cpu in refs.items() if cpu < guard.HEAVY_REFERENCE_SECONDS]
     heavy = [nid for nid, cpu in refs.items() if cpu >= guard.HEAVY_REFERENCE_SECONDS]
+    shard_1 = light[:15] + heavy[:5]
+    shard_2 = light[15:] + heavy[5:]
+    ratio = dict.fromkeys(light, 1.25) | dict.fromkeys(heavy, 1.5)
+    ratio |= dict.fromkeys(light[15:22], 1.2) | dict.fromkeys(light[23:30], 1.3)
 
-    def run(nids: list[str]) -> list[tuple[str, float, tuple[str, ...]]]:
-        return [
-            (
-                nid,
-                refs[nid] * (1.5 if nid in heavy else 1.25),
-                ("api",),
-            )
-            for nid in nids
-        ]
+    def run(name: str, nids: list[str]) -> guard.ArtefactTests:
+        return _artefact_from_costs(
+            name, "api", [(nid, refs[nid] * ratio[nid], ("api",)) for nid in nids]
+        )
 
+    shard_2_artefact = run("api-cp312-manylinux-x86_64-shard-2-of-2.json", shard_2)
     sharded = guard.check_durations(
         [
-            _artefact_from_costs(
-                "api-cp312-manylinux-x86_64-shard-1-of-2.json",
-                "api",
-                run(light[:15] + heavy[:5]),
-            ),
-            _artefact_from_costs(
-                "api-cp312-manylinux-x86_64-shard-2-of-2.json",
-                "api",
-                run(light[15:] + heavy[5:]),
-            ),
+            run("api-cp312-manylinux-x86_64-shard-1-of-2.json", shard_1),
+            shard_2_artefact,
         ],
         baseline,
         changed_test_files=[],
     )
     unsharded = guard.check_durations(
-        [
-            _artefact_from_costs(
-                "api-cp312-manylinux-x86_64.json", "api", run(list(refs))
-            )
-        ],
+        [run("api-cp312-manylinux-x86_64.json", list(refs))],
         baseline,
         changed_test_files=[],
     )
 
     assert unsharded.lanes["api"].delta_ratio == pytest.approx(0.0)
+    _scale, scaled, _ = guard._scale_artefact(
+        shard_2_artefact,
+        baseline.lanes["api"],
+        set(),
+        min_reference_matches=guard.DEFAULT_MIN_REFERENCE_MATCHES,
+    )
+    factors = {item.test.node_id: item.runner_factor for item in scaled}
+    assert [factors[nid] for nid in light[15:]] == pytest.approx([1.25] * 15)
+    assert [factors[nid] for nid in heavy[5:]] == pytest.approx([1.3] * 3)
+    excess = 3 * 8.0 * (1.5 / 1.3 - 1)
     lane = sharded.lanes["api"]
-    assert [art.runner_factor for art in lane.artefacts] == pytest.approx([1.25, 1.25])
-    assert lane.scaled_total_seconds == pytest.approx(109.0 + 4.8)
-    assert lane.delta_ratio == pytest.approx(4.8 / 109.0)
+    assert lane.scaled_total_seconds == pytest.approx(109.0 + excess)
+    assert lane.delta_ratio == pytest.approx(excess / 109.0)
 
 
 def test_band_with_too_few_references_falls_back_to_the_overall_median() -> None:

@@ -24,25 +24,14 @@ import yaml
 from ..._env import _user_warning_stacklevel
 from ...constants import SEC_PER_DAY
 from ..output.contract import PROVISIONAL_OUTPUT_GROUPS
-from .field_renames import (
-    MODELPHYSICS_RENAMES,
-    MODELPHYSICS_SUFFIX_RENAMES,
-    MODELPHYSICS_SOIL_RENAMES,
-    apply_field_renames,
-    fold_stebbs_physics,
-)
+from .field_renames import fold_model_physics_spellings
 from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
     STEBBS_PHYSICS_ENUM_FIELDS,
     coerce_nested_to_flat,
-    fold_public_physics_key_aliases,
     fold_stebbs_public_key_aliases,
 )
-from .physics_orthogonal import (
-    coerce_orthogonal_to_flat,
-    fold_kdown_split_constant_direct_fraction,
-    fold_storage_heat_ohm_inc_qf,
-)
+from .physics_orthogonal import coerce_orthogonal_to_flat
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -1409,29 +1398,11 @@ class ModelPhysics(DataModelBase):
     def _rename_physics_fields(cls, values):
         _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         if isinstance(values, dict):
-            values = fold_public_physics_key_aliases(values, cls.__name__)
-            # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
-            # (suffix drop + abbreviation expansion). Chaining lets a single
-            # YAML carrying either legacy shape land on the final name.
-            values = apply_field_renames(values, MODELPHYSICS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, MODELPHYSICS_SUFFIX_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(values, MODELPHYSICS_SOIL_RENAMES, cls.__name__)
-            # gh#1483: expose OHMIncQF under the storage_heat selector while
-            # preserving the flat field used by the internal/Fortran state.
-            values = fold_storage_heat_ohm_inc_qf(values, cls.__name__)
-            values = fold_kdown_split_constant_direct_fraction(values, cls.__name__)
-            # gh#1456: fold the legacy flat STEBBS switches into the nested
-            # `stebbs` object. Runs after the key renames so a YAML carrying
-            # either fused or snake_case legacy spellings lands here. The fold
-            # subsumes the dev12 `outer_cap_fraction`/`rcmethod` -> `capacitance`
-            # Column D rename by relocating it to `stebbs.capacitance`.
-            values = fold_stebbs_physics(values, cls.__name__)
+            # Public aliases, legacy names and legacy shapes, in the one
+            # order the validator also folds them in (gh#2671).
+            values = fold_model_physics_spellings(values, cls.__name__)
 
-            # Relax inactive OHM/EHC fields inside SUEWSConfig without adding
-            # a wrapper stack frame above fold_stebbs_physics (preserving
-            # stacklevel=4 deprecation warning attribution).
+            # Relax inactive OHM/EHC fields inside SUEWSConfig.
             ohm_ctx = _OHM_ACTIVE_CONTEXT.get()
             ehc_ctx = _EHC_ACTIVE_CONTEXT.get()
             ehc_imp_ctx = _EHC_IMPLICIT_CONTEXT.get()

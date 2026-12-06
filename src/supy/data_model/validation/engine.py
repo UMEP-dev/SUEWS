@@ -26,14 +26,19 @@ from typing import (
 from pydantic import BaseModel
 import yaml
 
-from ..core._yaml_io import safe_load_yaml
 from ..core.field_renames import read_physics_key
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
 )
 from .core.yaml_helpers import get_stebbsmethod_value
-from .normalise import normalise_config
+from .normalise import (
+    PreparedInput,
+    SpellingResolution,
+    parse_config_text,
+    prepare_validation_input,
+    read_config_text,
+)
 from .pipeline import phase_a, phase_b, phase_c
 from .pipeline.document import thaw_copy
 from .pipeline.orchestrator import (
@@ -945,7 +950,7 @@ def _load_source_in_memory(
     if isinstance(source, (str, Path)):
         path = Path(source).resolve()
         try:
-            text = path.read_text(encoding="utf-8")
+            text = read_config_text(path)
         except FileNotFoundError as exc:
             return (
                 None,
@@ -985,7 +990,7 @@ def _load_source_in_memory(
         if text_out is not None:
             text_out.append(text)
         try:
-            loaded = safe_load_yaml(text)
+            loaded = parse_config_text(text)
         except (yaml.YAMLError, ValueError) as exc:
             return (
                 None,
@@ -1095,13 +1100,18 @@ def _with_forcing_record(records: list[dict], forcing_record: dict) -> list[dict
 
 
 def _run_phase_a_in_memory(
-    raw_data: Any,
+    prepared: PreparedInput,
     *,
     source_path: Path | None,
     forcing: str,
     findings_out: dict[str, Any] | None = None,
 ) -> tuple[Any, PhaseReport]:
     """Run Phase A structural checks in memory without writing any files.
+
+    It reads the configuration as written (``prepared.data``) to detect
+    legacy forms and the forcing entry, and the structural view the entry
+    built (``prepared.structural``) for everything else; it normalises
+    nothing itself.
 
     When *findings_out* is given and the checks run to the end, it receives
     what :func:`_render_structure_document` needs to build the updated YAML.
@@ -1111,6 +1121,8 @@ def _run_phase_a_in_memory(
         _soil_contract_conflicts,
         _uses_legacy_observed_soil,
     )
+
+    raw_data = prepared.data
 
     if not isinstance(raw_data, Mapping):
         return (
@@ -1144,11 +1156,10 @@ def _run_phase_a_in_memory(
     legacy_soil = _uses_legacy_observed_soil(working)
     soil_conflicts = _soil_contract_conflicts(working)
 
-    try:
-        normalised = normalise_config(working, repair=True)
-        working = normalised.data
-        renamed_replacements = list(normalised.replacements)
-    except ValueError as exc:
+    if prepared.structural is not None:
+        working = thaw_copy(prepared.structural.data)
+        renamed_replacements = list(prepared.structural.replacements)
+    else:
         forcing_issues, forcing_record = _early_phase_a_forcing(
             working,
             source_path=source_path,
@@ -1165,7 +1176,7 @@ def _run_phase_a_in_memory(
                         phase="A",
                         severity=SEVERITY_ERROR,
                         code="A.PIPELINE.NORMALISATION_ERROR",
-                        message=str(exc),
+                        message=prepared.structural_error or "",
                         yaml_path="model.physics",
                         category="STRUCTURE",
                         verdict="needs_input",
@@ -1368,22 +1379,30 @@ def _render_structure_document(
     findings: Mapping[str, Any],
     *,
     mode: str,
+    as_written: bool = False,
 ) -> str | None:
     """Render the updated YAML the structure check (Phase A) publishes.
 
     The document is built from the user's own text, so that comments and
     layout survive wherever no rename or fold forces a re-serialisation.
-    Returns ``None`` when the checks stopped early or there is no source text.
+    With *as_written* (an option given under two spellings), no spelling is
+    renamed or folded: the user's text is published as written, so the
+    document never holds a value other than one the user gave for that
+    option. Returns ``None`` when the checks stopped early or there is no
+    source text.
     """
     if source_text is None or not findings:
         return None
-    skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
-    try:
-        text, _, _ = phase_a.prepare_structure_document(
-            source_text, thaw_copy(raw_data), rename_skip=skip
-        )
-    except (yaml.YAMLError, ValueError):
-        return None
+    if as_written:
+        text = source_text
+    else:
+        skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
+        try:
+            text, _, _ = phase_a.prepare_structure_document(
+                source_text, thaw_copy(raw_data), rename_skip=skip
+            )
+        except (yaml.YAMLError, ValueError):
+            return None
     return phase_a.render_structure_document(
         text,
         findings["data"],
@@ -1440,8 +1459,38 @@ def _run_phase_b_in_memory(
     mode: str = "public",
     base_dir: Path | None = None,
     typed_model: BaseModel | ReadOnlyModelProxy | None = None,
+    input_error: str | None = None,
+    input_error_reported: bool = False,
 ) -> tuple[Any, PhaseReport]:
-    """Run Phase B scientific checks and optional in-memory adjustments."""
+    """Run Phase B scientific checks and optional in-memory adjustments.
+
+    *working_data* is already normalised: the structural check's output, or
+    the plain view the entry built. When the entry could not normalise the
+    configuration, *input_error* says why and the checks do not run; the
+    error is reported here unless an earlier check has already reported it
+    (*input_error_reported*).
+    """
+    if input_error is not None:
+        return (
+            working_data,
+            PhaseReport(
+                phase="B",
+                issues=[]
+                if input_error_reported
+                else [
+                    ValidationResult(
+                        parameter="model.control",
+                        site_index=None,
+                        status="ERROR",
+                        message=f"Phase B initialization failed: {part.strip()}",
+                        severity="ERROR",
+                        category="INITIALIZATION",
+                    ).to_issue()
+                    for part in input_error.split("; ")
+                ],
+                yaml_in=str(source_path) if source_path is not None else None,
+            ),
+        )
     if not isinstance(working_data, Mapping):
         return (
             working_data,
@@ -1470,7 +1519,6 @@ def _run_phase_b_in_memory(
 
     eval_records = []
     try:
-        data = normalise_config(data).data
         resolved_base_dir = (
             base_dir
             if base_dir is not None
@@ -1622,6 +1670,7 @@ def _run_phase_c_in_memory(
     *,
     source_path: Path | None,
     check_missing_critical_physics: bool = False,
+    normalised: bool = True,
 ) -> PhaseReport:
     """Run single-pass Phase C Pydantic validation in memory."""
     result = phase_c.validate_phase_c(
@@ -1630,6 +1679,7 @@ def _run_phase_c_in_memory(
         if isinstance(working_data, dict)
         else working_data,
         check_missing_critical_physics=check_missing_critical_physics,
+        normalised=normalised,
     )
     return PhaseReport(
         phase="C",
@@ -1710,6 +1760,51 @@ def _build_policy_issues(
     return build_experimental_feature_issues(
         raw_data, mode=mode_norm, phase=first_phase
     )
+
+
+def spelling_clash_issues(
+    spelling: SpellingResolution, *, first_phase: str, later_checks_run: bool
+) -> list[Issue]:
+    """One error per spelling clash set aside, and one notice that says so.
+
+    The notice is added only when a check runs on the copy after the error
+    (*later_checks_run*). A clash the entry could not set aside is reported
+    as a validator fault.
+    """
+    issues = [
+        Issue(
+            phase=first_phase,
+            severity=SEVERITY_ERROR,
+            code="A.PIPELINE.NORMALISATION_ERROR",
+            message=clash.message,
+            yaml_path=clash.path or None,
+            category="STRUCTURE",
+            verdict="needs_input",
+        )
+        for clash in spelling.clashes
+    ]
+    if spelling.fault is not None:
+        issues.append(
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_ERROR,
+                code="A.PIPELINE.EXCEPTION",
+                message=spelling.fault,
+                category="PIPELINE",
+            )
+        )
+    if spelling.clashes and later_checks_run:
+        issues.append(
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_WARNING,
+                code="VALIDATOR.SPELLING_CLASH_SET_ASIDE",
+                message=spelling.notice() or "",
+                yaml_path=spelling.clashes[0].path or None,
+                category="STRUCTURE",
+            )
+        )
+    return issues
 
 
 def _prepend_phase_issues(
@@ -1978,12 +2073,21 @@ class ValidationEngine:
         """
         first_phase = pipeline_norm[0]
         source_text: list[str] = []
-        raw_data, source_path, load_error = _load_source_in_memory(
-            source,
-            first_phase=first_phase,
-            preserve_resolved_defaults=preserve_resolved_defaults,
-            text_out=source_text,
-        )
+        given: PreparedInput | None = None
+        if isinstance(source, PreparedInput):
+            # Read and normalised by the caller through the same entry.
+            given = source
+            source = given.path if given.path is not None else given.raw
+            raw_data, source_path, load_error = given.raw, given.path, None
+            if given.text is not None:
+                source_text.append(given.text)
+        else:
+            raw_data, source_path, load_error = _load_source_in_memory(
+                source,
+                first_phase=first_phase,
+                preserve_resolved_defaults=preserve_resolved_defaults,
+                text_out=source_text,
+            )
         if load_error is not None:
             return (
                 ValidationReport(
@@ -2000,8 +2104,25 @@ class ValidationEngine:
             else source
         )
 
+        # The configuration is normalised once, here; every check reads this
+        # result. An option given under two spellings is reported once, and
+        # the checks read a copy that keeps the spelling the error advises,
+        # so the clash does not stop the checks after it (gh#2671).
+        prepared = given or prepare_validation_input(
+            raw_data,
+            text=source_text[0] if source_text else None,
+            path=source_path,
+        )
+        spelling = prepared.spelling
+        spelling_issues = spelling_clash_issues(
+            spelling,
+            first_phase=first_phase,
+            later_checks_run="A" in pipeline_norm or continue_on_error,
+        )
+        checked_data = spelling.data
+
         policy_issues = _build_policy_issues(
-            raw_data, mode_norm=mode_norm, first_phase=first_phase
+            checked_data, mode_norm=mode_norm, first_phase=first_phase
         )
         policy_record = build_experimental_feature_record(
             policy_issues, mode=mode_norm
@@ -2030,13 +2151,18 @@ class ValidationEngine:
         phases: list[PhaseReport] = []
         document: str | None = None
         document_phases: list[str] = []
-        working_data = raw_data
-        has_errors = has_policy_errors
+        # The later checks read the plain view; when it could not be built,
+        # they read the configuration as written and report why.
+        working_data = prepared.plain if prepared.plain_error is None else checked_data
+        input_error = prepared.plain_error
+        has_errors = (
+            has_policy_errors or bool(spelling.clashes) or spelling.fault is not None
+        )
 
         if "A" in pipeline_norm:
             findings: dict[str, Any] = {}
             phase_a_out, phase_a_report = _run_phase_a_in_memory(
-                raw_data,
+                prepared,
                 source_path=source_path,
                 forcing=forcing_norm,
                 findings_out=findings,
@@ -2048,11 +2174,13 @@ class ValidationEngine:
                     raw_data,
                     findings,
                     mode=mode_norm,
+                    as_written=bool(spelling.clashes) or spelling.fault is not None,
                 )
                 if document is not None:
                     document_phases.append("A")
             if not phase_a_report.has_errors:
                 working_data = phase_a_out
+                input_error = None
             has_errors = has_errors or phase_a_report.has_errors
 
         bound_base_dir: Path | None = (
@@ -2081,6 +2209,12 @@ class ValidationEngine:
                 mode=mode_norm,
                 base_dir=bound_base_dir,
                 typed_model=phase_b_typed_source,
+                input_error=input_error,
+                input_error_reported=any(
+                    issue.message == input_error
+                    for phase in phases
+                    for issue in phase.issues
+                ),
             )
             phases.append(phase_b_report)
             if not phase_b_report.has_errors:
@@ -2097,6 +2231,7 @@ class ValidationEngine:
                 working_data,
                 source_path=source_path,
                 check_missing_critical_physics="A" not in pipeline_norm,
+                normalised=input_error is None,
             )
             phases.append(phase_c_report)
             if (
@@ -2108,10 +2243,10 @@ class ValidationEngine:
                 document = _render_consistency_document(document, working_data)
                 document_phases.append("C")
 
-        if policy_issues:
+        if policy_issues or spelling_issues:
             _prepend_phase_issues(
                 phases,
-                policy_issues,
+                [*spelling_issues, *policy_issues],
                 first_phase,
                 str(source_path) if source_path else None,
             )
@@ -2188,7 +2323,7 @@ class PublishedDocument:
 
 
 def validate_for_publication(
-    source: str | Path,
+    source: str | Path | PreparedInput,
     *,
     mode: str = "public",
     forcing: str = "on",

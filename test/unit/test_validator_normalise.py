@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 from importlib.resources import files
 import json
+from typing import Any
 
 from click.testing import CliRunner
 import pytest
@@ -18,7 +19,11 @@ import yaml
 
 from supy.cmd.suews_cli import cli
 from supy.data_model.validation import validate_config
-from supy.data_model.validation.normalise import normalise_config
+from supy.data_model.validation.normalise import (
+    normalise_config,
+    prepare_validation_input,
+    set_aside_spelling_clashes,
+)
 from supy.data_model.validation.pipeline.phase_a import (
     LEGACY_SOIL_SELECTORS,
     RENAMED_PARAMS,
@@ -141,12 +146,9 @@ def test_scientific_check_reports_ambiguous_stebbs(pipeline: str) -> None:
     )
     errors = [i for i in report.issues if str(i.severity).lower().endswith("error")]
     assert report.verdict == "cannot_run"
-    # With every check collected, BC also reaches the model check, which
-    # rejects the same ambiguity in its own terms.
-    expected = ["INITIALIZATION.MODEL_CONTROL"]
-    if "C" in pipeline:
-        expected.append("C.PYDANTIC.VALUE_ERROR")
-    assert [i.code for i in errors] == expected
+    # The ambiguity is a spelling clash: reported once, at the entry, and the
+    # later checks read the nested form the error says to keep (gh#2671).
+    assert [i.code for i in errors] == ["A.PIPELINE.NORMALISATION_ERROR"]
     assert all(_AMBIGUOUS_STEBBS in i.message for i in errors)
 
 
@@ -195,3 +197,196 @@ def test_model_check_after_the_scientific_check_sees_the_block_as_given() -> Non
     codes = {i.code for i in report.issues if i.phase == "C"}
     assert "C.PYDANTIC.EXTRA_FORBIDDEN" in codes
     assert report.verdict not in {"config_runnable", "run_ready"}
+
+
+def _codes_and_messages(report) -> list[tuple[str, str]]:
+    return [
+        (i.code, i.message)
+        for i in report.issues
+        if str(i.severity).lower().endswith("error")
+    ]
+
+
+def _with_snow_clash(cfg: dict) -> dict:
+    physics = cfg["model"]["physics"]
+    physics["snow_use"] = copy.deepcopy(physics["snow"])
+    return cfg
+
+
+def _with_deprecated_clash(cfg: dict) -> dict:
+    physics = cfg["model"]["physics"]
+    physics["netradiationmethod"] = copy.deepcopy(physics["net_radiation"])
+    return cfg
+
+
+def _with_stebbs_alias_clash(cfg: dict) -> dict:
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["parameters"] = {"value": 1}
+    return cfg
+
+
+def _with_three_snow_spellings(cfg: dict) -> dict:
+    physics = cfg["model"]["physics"]
+    physics["snowuse"] = copy.deepcopy(physics["snow"])
+    physics["snow_use"] = copy.deepcopy(physics["snow"])
+    return cfg
+
+
+def _with_flat_ohm_beside_nested(cfg: dict) -> dict:
+    cfg["model"]["physics"]["ohm_inc_qf"] = {"value": 0}
+    return cfg
+
+
+def _with_flat_kdown_beside_nested(cfg: dict) -> dict:
+    cfg["model"]["physics"]["sw_dn_direct_frac"] = {"value": 0.5}
+    return cfg
+
+
+@pytest.mark.parametrize(
+    ("make", "path", "kept", "set_aside"),
+    [
+        (_with_snow_clash, "model.physics", "snow", ("snow_use",)),
+        (
+            _with_deprecated_clash,
+            "model.physics",
+            "net_radiation",
+            ("netradiationmethod",),
+        ),
+        (
+            _with_stebbs_alias_clash,
+            "model.physics.stebbs",
+            None,
+            ("parameter_source", "parameters"),
+        ),
+        (
+            lambda cfg: _sample_with_nested_and_flat_setpoint(),
+            "model.physics",
+            "stebbs",
+            ("setpoint",),
+        ),
+        (
+            _with_three_snow_spellings,
+            "model.physics",
+            "snow",
+            ("snowuse", "snow_use"),
+        ),
+        (
+            _with_flat_ohm_beside_nested,
+            "model.physics",
+            "storage_heat.ohm.include_qf",
+            ("ohm_inc_qf",),
+        ),
+        (
+            _with_flat_kdown_beside_nested,
+            "model.physics",
+            "kdown_split_method.constant.sw_dn_direct_frac",
+            ("sw_dn_direct_frac",),
+        ),
+    ],
+    ids=[
+        "public-alias",
+        "deprecated",
+        "stebbs-alias",
+        "nested-and-flat",
+        "three-spellings",
+        "flat-ohm",
+        "flat-kdown",
+    ],
+)
+def test_a_spelling_clash_keeps_the_spelling_the_error_advises(
+    make, path: str, kept: str | None, set_aside: tuple[str, ...]
+) -> None:
+    """Each kind of clash is set aside the way its error tells the user to fix it."""
+    cfg = make(_sample())
+    before = copy.deepcopy(cfg)
+
+    resolution = set_aside_spelling_clashes(cfg)
+
+    assert cfg == before
+    assert [(c.path, c.kept, c.set_aside) for c in resolution.clashes] == [
+        (path, kept, set_aside)
+    ]
+    message = resolution.clashes[0].message
+    assert (
+        f"Use only '{kept}'" in message
+        or "Use only the nested" in message
+        or (kept is None and "Use only one spelling" in message)
+    )
+    for name in set_aside:
+        assert name not in _at(resolution.data, path)
+    # The copy normalises cleanly in both modes, as an unclashed one does.
+    normalise_config(resolution.data)
+    normalise_config(resolution.data, repair=True)
+
+
+def _with_two_legacy_spellings(cfg: dict, second: Any) -> dict:
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    stebbs["outer_cap_fraction"] = stebbs.pop("capacitance")
+    stebbs["rcmethod"] = second
+    return cfg
+
+
+def _at(data: dict, dotted: str) -> dict:
+    for key in dotted.split("."):
+        data = data[key]
+    return data
+
+
+def test_two_legacy_spellings_with_no_current_one_are_both_set_aside() -> None:
+    """With no spelling to keep, every spelling given is set aside and reported."""
+    cfg = _sample()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    cfg = _with_two_legacy_spellings(cfg, copy.deepcopy(stebbs["capacitance"]))
+
+    resolution = set_aside_spelling_clashes(cfg)
+
+    assert [(c.path, c.kept, c.set_aside) for c in resolution.clashes] == [
+        ("model.physics.stebbs", None, ("outer_cap_fraction", "rcmethod"))
+    ]
+    left = resolution.data["model"]["physics"]["stebbs"]
+    assert not {"outer_cap_fraction", "rcmethod", "capacitance"} & set(left)
+    assert "with none of them where it names none" in resolution.notice()
+
+
+def test_two_legacy_spellings_with_different_values_fail_validation_once() -> None:
+    """The public validator reports the legacy pair once and never picks a value."""
+    cfg = _sample()
+    stebbs = cfg["model"]["physics"]["stebbs"]
+    given = copy.deepcopy(stebbs["capacitance"])
+    other = {**given, "value": 2} if isinstance(given, dict) else 2
+    assert other != given
+
+    report = validate_config(_with_two_legacy_spellings(cfg, other), mode="dev")
+
+    errors = _codes_and_messages(report)
+    assert [code for code, _ in errors] == ["A.PIPELINE.NORMALISATION_ERROR"]
+    assert "'outer_cap_fraction'" in errors[0][1]
+    assert "'rcmethod'" in errors[0][1]
+    assert report.verdict not in {"config_runnable", "run_ready"}
+
+
+def test_the_entry_builds_each_view_once_from_one_read() -> None:
+    """The entry sets the clash aside before building both views."""
+    prepared = prepare_validation_input(_with_snow_clash(_sample()))
+
+    assert [c.kept for c in prepared.spelling.clashes] == ["snow"]
+    assert prepared.plain_error is None and prepared.structural_error is None
+    assert prepared.plain == normalise_config(_sample()).data
+    assert prepared.structural.data == normalise_config(_sample(), repair=True).data
+    assert "snow_use" in prepared.raw["model"]["physics"]
+
+
+@pytest.mark.parametrize(
+    "make", [_with_snow_clash, _with_deprecated_clash, _with_stebbs_alias_clash]
+)
+def test_a_spelling_clash_is_reported_once_with_one_notice(make) -> None:
+    """Collecting every issue, the clash is one error, and one warning says why."""
+    report = validate_config(make(_sample()), mode="dev")
+
+    errors = _codes_and_messages(report)
+    assert [code for code, _ in errors] == ["A.PIPELINE.NORMALISATION_ERROR"]
+    notices = [
+        i for i in report.issues if i.code == "VALIDATOR.SPELLING_CLASH_SET_ASIDE"
+    ]
+    assert len(notices) == 1
+    assert "left out" in notices[0].message

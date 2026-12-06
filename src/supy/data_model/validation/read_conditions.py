@@ -53,12 +53,17 @@ class Atom:
 
     ``paths`` holds one path, or several for a sum. ``op`` is ``in``,
     ``not_in``, ``gt`` or ``lt``. ``operand`` is a frozenset of resolved values
-    for ``in`` / ``not_in`` and a float for ``gt`` / ``lt``.
+    for ``in`` / ``not_in`` and a float for ``gt`` / ``lt``. For a switch,
+    ``domain`` holds every value it can take (enum codes, or both booleans)
+    and ``boolean`` says which kind it is; a value outside it is treated as
+    unreadable.
     """
 
     paths: tuple[str, ...]
     op: str
     operand: Any
+    domain: frozenset | None = None
+    boolean: bool = False
 
 
 # A condition in disjunctive normal form: any of the conjunctions holds, a
@@ -181,9 +186,9 @@ def _parse(raw: Any, where: str) -> tuple[tuple[tuple[str, ...], str, Any], ...]
 class ClassDeclarations:
     """What one data-model class declares, with relative paths still relative.
 
-    A field redefined by a subclass keeps the declaration of its base class
-    unless it declares its own; a class default applies to fields declaring
-    nothing at any level.
+    A field redefined by a subclass repeats its base class's declaration (the
+    compiler refuses one that drops it); a class default applies to fields
+    declaring nothing.
     """
 
     default: tuple | None
@@ -199,8 +204,9 @@ def _extra(info: Any) -> Mapping[str, Any]:
 def _base_declaration(cls: type[BaseModel], name: str) -> tuple | None:
     """Return the declaration a base class makes for a field *cls* redefines.
 
-    A subclass that redefines a field (for a narrower type or default) keeps
-    the read condition its base class declared, unless it declares its own.
+    Used only to refuse a redefinition that drops it: the exported JSON Schema
+    carries each concrete field's own metadata and no class hierarchy, so a
+    condition has to be written on every field that redefines it.
     """
     for base in cls.__mro__[1:]:
         if (
@@ -227,10 +233,11 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
         where = _where(cls, name)
         if READ_WHEN_KEY in extra:
             fields[name] = _parse(extra[READ_WHEN_KEY], where)
-        else:
-            inherited = _base_declaration(cls, name)
-            if inherited is not None:
-                fields[name] = inherited
+        elif _base_declaration(cls, name) is not None:
+            raise ReadConditionError(
+                f"{where}: redefines a field whose base class declares read_when; "
+                "declare it on this field too, so the exported schema carries it"
+            )
         if READ_WHEN_FIELDS_KEY in extra:
             held, _ = _held_model(info.annotation)
             per_child = extra[READ_WHEN_FIELDS_KEY]
@@ -342,7 +349,18 @@ def _resolve_atom(
         raise ReadConditionError(
             f"{where}: {resolved[0]!r} is not a switch (enum, boolean or number)"
         )
-    return Atom(resolved, op, _resolve_values(leaf, kind, enum_cls, operand, where))
+    domain = None
+    if kind == "enum":
+        domain = frozenset(m.value for m in enum_cls)
+    elif kind == "bool":
+        domain = frozenset({True, False})
+    return Atom(
+        resolved,
+        op,
+        _resolve_values(leaf, kind, enum_cls, operand, where),
+        domain,
+        kind == "bool",
+    )
 
 
 def _resolve(
@@ -579,11 +597,19 @@ def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | Non
     ]
     if any(v is None for v in values):
         return None
-    if atom.op == "in":
-        return values[0] in atom.operand
-    if atom.op == "not_in":
-        return values[0] not in atom.operand
-    total = float(sum(values))
+    if atom.op in {"in", "not_in"}:
+        value = values[0]
+        # {0, 1} == {False, True} in Python, so the kind is checked apart.
+        if atom.domain is not None and (
+            isinstance(value, bool) != atom.boolean or value not in atom.domain
+        ):
+            return None
+        return (value in atom.operand) == (atom.op == "in")
+    # Add from left to right in the declared order, as the engine does;
+    # ``sum`` would compensate rounding and can answer differently at a bound.
+    total = float(values[0])
+    for value in values[1:]:
+        total += float(value)
     return total > atom.operand if atom.op == "gt" else total < atom.operand
 
 

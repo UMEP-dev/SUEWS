@@ -23,7 +23,7 @@ removed.
 The settings. Every setting is the bundled sample (with a soil observation
 layer added, which observed soil moisture requires and modelled soil moisture
 ignores) with some values changed in the mapping, built through
-``SUEWSConfig(**mapping)``; a model is never edited after construction. The
+``SUEWSConfig(**mapping)``; a model is never edited after construction. Most
 values come from the compiled graph itself:
 
 - for each set of switches one compiled condition names together, every
@@ -35,15 +35,27 @@ values come from the compiled graph itself:
   of the model switches in that condition, starting once from the sample and
   once from zero for every data path of that condition.
 
+Because a declaration that loses a dependency would also drop it from those
+settings, witnesses written from the sample's data, not from the
+declarations, are added: each land-cover fraction alone, each ordered pair
+of surfaces (0.99 and 0.01), each irrigation day alone, and one setting at
+the variable-RSL bound with several non-zero fractions, each under the
+sample switches and under variable RSL with modelled water use.
+
 A combination the constructor refuses is recorded, not forced: the parity is
 checked on valid configurations only. An unreadable or missing switch (where
 the engine fails open) is a later step.
 
 What is compared: for every field the engine asks about in every accepted
 setting, whether the compiled graph says it is read equals the engine's
-answer; and where the engine's whole-model guard stops a descent, the graph
-says nothing inside is read. A changed declaration or a changed engine branch
-makes the test fail.
+answer; and below every field the engine skips, and every model its guard
+skips whole, the graph says unread (False) at every depth.
+
+Sensitivity is shown, not argued: every declaration is changed in each small
+way (drop an alternative or a test, flip a test, drop a value, move a bound
+by one step, drop a term of a sum) and each change must contradict a
+recorded engine answer; the few that no valid configuration can tell apart
+are listed with their reason.
 """
 
 from copy import deepcopy
@@ -60,7 +72,14 @@ from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import StorageHeatMethod
 from supy.data_model.core.physics_families import flatten_physics_in_config
-from supy.data_model.core.read_when import NON_WATER_SURFACES, is_in, read_when
+from supy.data_model.core.read_when import (
+    NON_WATER_SURFACES,
+    f32,
+    gt,
+    is_in,
+    not_in,
+    read_when,
+)
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation import engine, read_conditions as rc
 from supy.data_model.validation.read_conditions import (
@@ -220,6 +239,60 @@ def _settings(graph: rc.ActivationGraph) -> list[tuple[tuple, ...]]:
     return sorted(out, key=repr)
 
 
+# Witnesses written from the sample's data, not from the declarations. If a
+# declaration loses a dependency, the generated settings above stop varying
+# it; these still vary every land-cover fraction and every irrigation day on
+# its own, under the sample switches and under the switches that make those
+# values matter (variable RSL, modelled water use). One more sits at the RSL
+# bound with several non-zero fractions: the engine adds them from left to
+# right, so a tree fraction of half a float64 ulp at the bound is lost.
+_HALF_ULP_AT_RSL_BOUND = 2.0**-57
+
+
+def _witnesses(baseline: dict) -> list[tuple[tuple, ...]]:
+    properties = baseline["sites"][0]["properties"]
+    surfaces = [s for s in properties["land_cover"] if s != "ref"]
+    days = [d for d in properties["irrigation"]["daywat"] if d != "ref"]
+    sfr = "sites.*.properties.land_cover.{}.sfr".format
+    day = "sites.*.properties.irrigation.daywat.{}".format
+    data = [
+        {sfr(s): float(s == chosen) for s in surfaces} for chosen in [None, *surfaces]
+    ]
+    # Every ordered pair of surfaces, one nearly whole and one a sliver.
+    data += [
+        {sfr(s): {big: 0.99, small: 0.01}.get(s, 0.0) for s in surfaces}
+        for big in surfaces
+        for small in surfaces
+        if big != small
+    ]
+    data += [{day(d): float(d == chosen) for d in days} for chosen in [None, *days]]
+    bound = f32(0.1)
+    data.append({
+        **{sfr(s): 0.0 for s in surfaces},
+        sfr("bldgs"): bound,
+        sfr("evetr"): _HALF_ULP_AT_RSL_BOUND,
+        sfr("dectr"): _HALF_ULP_AT_RSL_BOUND,
+        sfr("grass"): 1.0 - bound - 2 * _HALF_ULP_AT_RSL_BOUND,
+    })
+    contexts = [
+        {},
+        {
+            "model.physics.roughness_sublayer": rc.resolve_scalar_name(
+                "roughness_sublayer", "variable"
+            ),
+            "model.physics.water_use": rc.resolve_scalar_name("water_use", "modelled"),
+        },
+    ]
+    return sorted(
+        {
+            tuple(sorted({**context, **values}.items()))
+            for context in contexts
+            for values in data
+        },
+        key=repr,
+    )
+
+
 # --- tracing the engine --------------------------------------------------
 
 
@@ -277,11 +350,13 @@ def evaluate() -> dict:
         "mismatches": [],
         "asked": {},  # pattern -> set of compiled answers seen
         "untraced": [],  # accepted settings where a spy recorded no call
+        # pattern -> [(config, concrete path, engine says read)], for the sweep
+        "answers": {},
     }
     recorder = _Recorder()
     with pytest.MonkeyPatch.context() as patcher:
         recorder.install(patcher)
-        for edits in _settings(graph):
+        for edits in _settings(graph) + _witnesses(baseline):
             mapping = deepcopy(baseline)
             for path, value in edits:
                 _set(mapping, path, value)
@@ -304,33 +379,51 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
     for path, inactive in recorder.field.items():
         compiled = graph.is_read(config, path)
         result["asked"].setdefault(rc.pattern_of(path), set()).add(compiled)
+        result["answers"].setdefault(rc.pattern_of(path), []).append((
+            config,
+            _dotted(path),
+            not inactive,
+        ))
         if compiled is not (not inactive):
             result["mismatches"].append((edits, path, not inactive, compiled))
-    # Where the guard stops a descent, nothing directly inside may be read.
-    for path, inactive in recorder.guard.items():
-        if not inactive:
-            continue
-        prefix = _dotted(path) + "."
-        for pattern in graph.nodes:
-            concrete = _bind_prefix(pattern, prefix)
-            if (
-                concrete
-                and concrete.count(".") == prefix.count(".")
-                and graph.is_read(config, concrete)
-            ):
-                result["mismatches"].append((edits, concrete, "unread (guard)", True))
+    # Below a field the engine skips, or a model its guard skips whole, the
+    # engine reads nothing: the graph must say unread (False, not None) for
+    # every position at any depth below it.
+    stops = [p for p, inactive in recorder.field.items() if inactive]
+    stops += [p for p, inactive in recorder.guard.items() if inactive and p]
+    for stop in stops:
+        for concrete in _descendants(graph, _dotted(stop)):
+            compiled = graph.is_read(config, concrete)
+            if compiled is not False:
+                result["mismatches"].append((
+                    edits,
+                    concrete,
+                    f"unread (below {stop})",
+                    compiled,
+                ))
 
 
-def _bind_prefix(pattern: str, prefix: str) -> str | None:
-    """Return *pattern* with its leading part bound to the concrete *prefix*."""
-    pat = pattern.split(".")
-    pre = prefix.rstrip(".").split(".")
-    if len(pat) <= len(pre):
-        return None
-    for p, c in zip(pat, pre):
-        if p != c and not (p == "*" and c.isdigit()):
-            return None
-    return ".".join(pre + pat[len(pre) :])
+_DESCENDANT_PATTERNS: dict[str, list[str]] = {}
+
+
+def _descendants(graph: rc.ActivationGraph, stop: str) -> list[str]:
+    """Every position below the concrete path *stop*, as a concrete path.
+
+    Leading segments are bound to *stop*; a list index further down becomes
+    0, which a condition never reads (conditions bind only the site index).
+    """
+    pattern = rc.pattern_of(stop)
+    if pattern not in _DESCENDANT_PATTERNS:
+        _DESCENDANT_PATTERNS[pattern] = [
+            p for p in graph.nodes if p.startswith(pattern + ".")
+        ]
+    head = stop.split(".")
+    return [
+        ".".join(
+            head + ["0" if seg == "*" else seg for seg in p.split(".")[len(head) :]]
+        )
+        for p in _DESCENDANT_PATTERNS[pattern]
+    ]
 
 
 @pytest.fixture(scope="module")
@@ -538,3 +631,209 @@ def test_sum_and_bounds_are_compared_as_declared():
     sums = [a for conj in cond for a in conj if len(a.paths) > 1]
     assert sums and sums[0].op == "gt"
     assert math.isclose(sums[0].operand, 0.1, rel_tol=1e-6)
+
+
+def test_a_sum_is_added_left_to_right_as_the_engine_adds():
+    """At a bound, compensated summation and left-to-right addition differ."""
+
+    class Root(BaseModel):
+        a: float = 0.0
+        b: float = 0.0
+        c: float = 0.0
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={"read_when": read_when(gt(["a", "b", "c"], f32(0.1)))},
+        )
+
+    tiny = _HALF_ULP_AT_RSL_BOUND
+    root = Root(a=f32(0.1), b=tiny, c=tiny)
+    assert (root.a + root.b + root.c > f32(0.1)) is False  # the engine's arithmetic
+    assert _compile(Root).is_read(root, "x") is False
+
+
+def test_a_switch_value_outside_its_domain_gives_no_answer():
+    class Physics(BaseModel):
+        storage_heat: int | StorageHeatMethod = StorageHeatMethod.EHC
+        enabled: bool | int = True
+
+    class Root(BaseModel):
+        physics: Physics = Physics()
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when(not_in("physics.storage_heat", "observed"))
+            },
+        )
+        y: float = Field(
+            default=0.0,
+            json_schema_extra={"read_when": read_when(is_in("physics.enabled", True))},
+        )
+
+    graph = _compile(Root)
+    assert graph.is_read(Root(), "x") is True
+    assert graph.is_read({"physics": {"storage_heat": 999}}, "x") is None
+    assert graph.is_read({"physics": {"enabled": 1}}, "y") is None
+
+
+def test_a_redefined_field_must_repeat_its_base_declaration():
+    """The exported schema has no class hierarchy, so each field carries its own."""
+
+    class Base(BaseModel):
+        on: bool = True
+        x: float = Field(
+            default=0.0, json_schema_extra={"read_when": read_when(is_in("on", True))}
+        )
+
+    class Child(Base):
+        x: float = Field(default=1.0)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.x: redefines"):
+        _compile(Child)
+
+
+def test_every_redefined_waterdist_carries_its_condition_in_the_exported_schema():
+    schema = SUEWSConfig.model_json_schema()
+    carriers = {
+        name: d["properties"]["waterdist"]
+        for name, d in schema["$defs"].items()
+        if "waterdist" in d.get("properties", {})
+    }
+    assert len(carriers) >= 4
+    missing = sorted(n for n, prop in carriers.items() if "read_when" not in prop)
+    assert not missing, f"waterdist without read_when in the exported schema: {missing}"
+
+
+# --- sensitivity, shown mechanically ------------------------------------
+
+
+def _mutants(raw: tuple) -> list[tuple[str, tuple]]:
+    """Small changes to one parsed declaration, each named."""
+    out: list[tuple[str, tuple]] = []
+
+    def with_conj(i: int, conj: tuple | None) -> tuple:
+        rest = list(raw)
+        if conj is None:
+            del rest[i]
+        else:
+            rest[i] = conj
+        return tuple(rest)
+
+    flip = {"in": "not_in", "not_in": "in", "gt": "lt", "lt": "gt"}
+    for i, conj in enumerate(raw):
+        if len(raw) > 1:
+            out.append((f"drop alternative {i}", with_conj(i, None)))
+        for j, (paths, op, operand) in enumerate(conj):
+            others = conj[:j] + conj[j + 1 :]
+            out.append((f"drop test {i}.{j}", with_conj(i, others)))
+            out.append((
+                f"{op} -> {flip[op]} {i}.{j}",
+                with_conj(i, (*others, (paths, flip[op], operand))),
+            ))
+            if op in {"in", "not_in"} and len(operand) > 1:
+                for value in operand:
+                    fewer = [v for v in operand if v != value]
+                    out.append((
+                        f"{op} without {value!r} {i}.{j}",
+                        with_conj(i, (*others, (paths, op, fewer))),
+                    ))
+            if op in {"gt", "lt"}:
+                moved = operand + _STEP if op == "gt" else operand - _STEP
+                out.append((
+                    f"{op} {operand:g} -> {moved:g} {i}.{j}",
+                    with_conj(i, (*others, (paths, op, moved))),
+                ))
+                if len(paths) > 1:
+                    for path in paths:
+                        shorter = tuple(p for p in paths if p != path)
+                        out.append((
+                            f"sum without {path} {i}.{j}",
+                            with_conj(i, (*others, (shorter, op, operand))),
+                        ))
+    return out
+
+
+def _declaration_sites(graph: rc.ActivationGraph):
+    """Yield (site name, raw declaration, [(node, parent condition, extra)])."""
+    sites: dict[tuple, list] = {}
+    for path, node in graph.nodes.items():
+        decl = rc.compile_class(node.owner)
+        own = node.name in decl.fields
+        raw = decl.fields[node.name] if own else decl.default
+        if raw is None or raw == ((),):
+            continue
+        owner_path = path.rsplit(".", 1)[0] if "." in path else ""
+        parent_key = owner_path[:-2] if owner_path.endswith(".*") else owner_path
+        parent = graph.nodes[parent_key].condition if parent_key else rc.ALWAYS
+        extra = rc.ALWAYS
+        if parent_key:
+            p_node = graph.nodes[parent_key]
+            override = (
+                rc
+                .compile_class(p_node.owner)
+                .child_overrides.get(p_node.name, {})
+                .get(node.name)
+            )
+            if override is not None:
+                extra = rc._resolve(SUEWSConfig, override, owner_path, path)
+        site = (node.owner.__name__, node.name if own else "(class default)")
+        sites.setdefault((site, repr(raw)), (raw, []))[1].append((
+            node,
+            owner_path,
+            parent,
+            extra,
+        ))
+    for (site, _), (raw, uses) in sites.items():
+        yield ".".join(site), raw, uses
+
+
+# Mutants no valid configuration can tell apart, with the reason. Each is
+# still a change to the declaration, so the list is checked both ways.
+_EQUIVALENT_MUTANTS = {
+    # STEBBS storage heat is accepted only with stebbs.enabled, which the
+    # first alternative already reads.
+    "SiteProperties.stebbs: in without 'stebbs' 2.0": "stebbs storage heat needs stebbs.enabled",
+    # The block above (site stebbs) already requires implicit EHC in this
+    # alternative, so dropping the coupling test changes nothing.
+    "StebbsProperties.temperature_air_indoor_initial: drop test 1.1": "repeated by the block",
+    "StebbsProperties.temperature_air_month_mean_diffmax: drop test 1.1": "repeated by the block",
+}
+
+
+def test_every_small_change_to_a_declaration_is_caught(evaluation):
+    """Each mutant of each declaration disagrees with the engine somewhere.
+
+    Instead of arguing that the parity test is sensitive, change each
+    declaration in every small way (drop an alternative or a test, flip a
+    test, drop a value, move a bound by one step, drop a term of a sum),
+    recompute the field's condition, and require at least one recorded
+    engine answer it contradicts.
+    """
+    graph = compile_activation_graph()
+    answers = evaluation["answers"]
+    survivors = []
+    total = 0
+    for site, raw, uses in _declaration_sites(graph):
+        for label, mutant in _mutants(raw):
+            total += 1
+            killed = False
+            for node, owner_path, parent, extra in uses:
+                own = rc._resolve(SUEWSConfig, mutant, owner_path, site)
+                condition = rc._and(rc._and(parent, own), extra)
+                for config, concrete, engine_read in answers.get(node.path, ()):
+                    if (
+                        rc._evaluate(condition, config, concrete.split("."))
+                        is not engine_read
+                    ):
+                        killed = True
+                        break
+                if killed:
+                    break
+            if not killed:
+                survivors.append(f"{site}: {label}")
+    assert total > 100
+    unexplained = sorted(set(survivors) - set(_EQUIVALENT_MUTANTS))
+    stale = sorted(set(_EQUIVALENT_MUTANTS) - set(survivors))
+    assert not stale, f"listed as equivalent but now caught, remove: {stale}"
+    assert not unexplained, (
+        f"{len(unexplained)} of {total} mutants not caught:\n" + "\n".join(unexplained)
+    )

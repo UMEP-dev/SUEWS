@@ -18,9 +18,9 @@ from .read_when import (
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
     always,
-    gt,
     is_in,
     read_when,
+    surface_present,
 )
 from .type import (
     DataModelBase,
@@ -526,7 +526,7 @@ class SurfaceProperties(DataModelBase):
             "load; non-zero or post-load edits fail)."
         ),
         # Read only for a surface that is present.
-        json_schema_extra={"read_when": read_when(gt(".sfr", 0.0))},
+        json_schema_extra={"read_when": surface_present()},
     )
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
@@ -935,7 +935,11 @@ class PavedProperties(
             "surfaces and to_runoff when sfr > 0; to_paved/to_soilstore "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1413,7 +1417,11 @@ class BldgsProperties(
             "other surfaces and to_runoff when sfr > 0; to_bldgs/to_soilstore "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1504,7 +1512,11 @@ class BsoilProperties(
             "surfaces and to_soilstore when sfr > 0; to_bsoil/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     def to_df_state(self, grid_id: int) -> pd.DataFrame:

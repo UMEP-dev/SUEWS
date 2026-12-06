@@ -872,6 +872,12 @@ class RSTGenerator:
             lines.append("      :class: note")
             lines.append("")
 
+            # Add the read condition if present
+            read_when = relationships.get("read_when")
+            if read_when:
+                lines.append(f"      **Read when:** {read_when}")
+                lines.append("")
+
             # Add note if present
             note = relationships.get("note")
             if note:

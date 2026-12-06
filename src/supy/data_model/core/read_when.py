@@ -148,3 +148,53 @@ def always() -> dict[str, Any]:
 def never() -> dict[str, Any]:
     """Return a fresh never-read declaration."""
     return {"any_of": []}
+
+
+def surface_present() -> dict[str, Any]:
+    """Read condition of a land-cover surface's own inputs: the surface is present.
+
+    Written on every field that redefines the same input in a subclass, so
+    each concrete field in the exported schema carries it.
+    """
+    return read_when(gt(".sfr", 0.0))
+
+
+def _short_path(path: str) -> str:
+    for prefix in ("model.physics.", "sites.*.properties.", "sites.*."):
+        if path.startswith(prefix):
+            return path[len(prefix) :]
+    return path.lstrip(".")
+
+
+def _describe_atom(atom: dict[str, Any]) -> str:
+    subject = (
+        " + ".join(_short_path(p) for p in atom["sum"])
+        if "sum" in atom
+        else _short_path(atom["path"])
+    )
+    for key, word in (("in", "is"), ("not_in", "is not")):
+        if key in atom:
+            values = " or ".join(
+                str(v).lower()
+                if isinstance(v, bool)
+                else f"{v:g}"
+                if isinstance(v, float)
+                else str(v)
+                for v in atom[key]
+            )
+            return f"{subject} {word} {values}"
+    key = "gt" if "gt" in atom else "lt"
+    return f"{subject} {'>' if key == 'gt' else '<'} {atom[key]:.6g}"
+
+
+def describe_read_when(declaration: dict[str, Any]) -> str:
+    """Return a ``read_when`` value as one line of text, for documentation."""
+    conjunctions = declaration.get("any_of", [])
+    if not conjunctions:
+        return "never"
+    if any(not conj for conj in conjunctions):
+        return "always"
+    parts = [" and ".join(_describe_atom(a) for a in conj) for conj in conjunctions]
+    if len(parts) == 1:
+        return parts[0]
+    return "; or ".join(f"({p})" if " and " in p else p for p in parts)

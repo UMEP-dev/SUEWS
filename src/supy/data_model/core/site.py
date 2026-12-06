@@ -101,6 +101,7 @@ from .read_when import (
     never,
     not_in,
     read_when,
+    surface_present,
 )
 from ..._env import logger_supy
 from ...constants import C2K
@@ -1107,7 +1108,11 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             "surfaces and to_soilstore when sfr > 0; to_evetr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1229,7 +1234,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "surfaces and to_soilstore when sfr > 0; to_dectr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1317,7 +1326,11 @@ class GrassProperties(VegetatedSurfaceProperties):
             "Water distribution for grass (pervious: routes to other surfaces "
             "and to_soilstore when sfr > 0; to_grass/to_runoff inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:

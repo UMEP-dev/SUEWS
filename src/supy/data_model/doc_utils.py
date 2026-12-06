@@ -38,6 +38,7 @@ from .core.field_renames import (
     SURFACEPROPERTIES_RENAMES,
     VEGETATEDSURFACEPROPERTIES_RENAMES,
 )
+from .core.read_when import READ_WHEN_KEY, describe_read_when
 
 from .parameter_examples import get_parameter_examples
 
@@ -319,9 +320,15 @@ class ModelDocExtractor:
 
             # Extract relationship metadata
             relationships = {}
-            for key in ["read_when", "depends_on", "provides_to", "note"]:
+            for key in ["depends_on", "provides_to", "note"]:
                 if key in field_info.json_schema_extra:
                     relationships[key] = field_info.json_schema_extra[key]
+            # The read condition, as text; "always" adds nothing to the box.
+            read_when = field_info.json_schema_extra.get(READ_WHEN_KEY)
+            if isinstance(read_when, dict):
+                text = describe_read_when(read_when)
+                if text != "always":
+                    relationships[READ_WHEN_KEY] = text
             if relationships:
                 field_doc["relationships"] = relationships
 

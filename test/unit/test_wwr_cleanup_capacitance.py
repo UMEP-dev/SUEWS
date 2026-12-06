@@ -29,6 +29,7 @@ from supy._env import trv_supy_module
 from supy.data_model.core._yaml_io import safe_load_yaml
 from supy.data_model.core.config import SUEWSConfig
 from supy.data_model.core.model import RCMethod
+from supy.data_model.core.type import RefValue
 from supy.data_model.validation.pipeline.phase_b import (
     apply_science_suggestions,
     collect_science_suggestions,
@@ -48,7 +49,8 @@ _KEPT_PATHS = frozenset(f"building_archetype.{name}" for name in _KEPT_FIELDS)
 # A wall field the cleanup clears at a ratio of 1 under either method below.
 _CLEARED_WALL_PATH = "building_archetype.conductivity_wall"
 
-# Every spelling of ``parameterise`` the configuration accepts.
+# Every spelling of ``parameterise`` the configuration accepts, as a mapping
+# value: plain, in a ``value`` mapping, and in a ``RefValue`` object.
 _PARAMETERISE_FORMS = {
     "name": "parameterise",
     "wrapped_name": {"value": "parameterise"},
@@ -57,6 +59,8 @@ _PARAMETERISE_FORMS = {
     "wrapped_code": {"value": 2},
     "enum": RCMethod.PARAMETERISE,
     "wrapped_enum": {"value": RCMethod.PARAMETERISE},
+    "ref_value_code": RefValue(value=2),
+    "ref_value_enum": RefValue[RCMethod](value=RCMethod.PARAMETERISE),
 }
 
 
@@ -130,9 +134,10 @@ def test_cleanup_keeps_the_wall_fields_for_a_yaml_file(tmp_path):
     })
 
 
-def test_applying_every_collected_suggestion_keeps_the_wall_fields():
+@pytest.mark.parametrize("form", ["name", "ref_value_enum"])
+def test_applying_every_collected_suggestion_keeps_the_wall_fields(form):
     """Selective application cannot clear a field the planner never proposed."""
-    config = _all_glass_config("parameterise")
+    config = _all_glass_config(_PARAMETERISE_FORMS[form])
     before = deepcopy(config["sites"][0]["properties"]["building_archetype"])
 
     suggestions = collect_science_suggestions(config, "2012-01-01", 2012)

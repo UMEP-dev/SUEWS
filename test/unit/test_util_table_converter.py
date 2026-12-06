@@ -938,11 +938,11 @@ class TestTableVersionDetectionAndHelpers:
         nonstr_nml.write_text("&RunControl\nFileInputPath = 123\n/\n", encoding="utf-8")
         assert table_mod._rewrite_external_fileinputpath(nonstr_nml, tmp_path) is False
 
-        # _build_file_list fallback when RunControl.nml is absent.
+        # _list_staged_files lists a flat folder with no RunControl.nml.
         norc_dir = tmp_path / "norc"
         norc_dir.mkdir()
         (norc_dir / "SUEWS_SiteSelect.txt").write_text("1\nCode\n", encoding="utf-8")
-        file_list = table_mod._build_file_list(str(norc_dir), "2020a")
+        file_list = table_mod._list_staged_files(str(norc_dir))
         assert norc_dir / "SUEWS_SiteSelect.txt" in file_list
 
         # _read_nml_value on missing/malformed and missing key.

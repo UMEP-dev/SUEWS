@@ -852,7 +852,7 @@ def test_select_source_files_takes_runcontrol_from_root(
     list_warnings: list[str] = []
 
     selected = table_mod._select_source_files(
-        input_dir, root, ("SUEWS_*.txt", "*.nml"), list_warnings
+        input_dir, root / "RunControl.nml", ("SUEWS_*.txt", "*.nml"), list_warnings
     )
 
     assert selected == [
@@ -964,32 +964,113 @@ def test_converter_single_step_reads_tables_from_fileinputpath(tmp_path, externa
     )
     lat_run = _add_stray_copies(src_dir, tables_dir)
 
-    table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
+    with pytest.warns(DeprecationWarning, match="convert_table"):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
 
     assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == lat_run
     # a table only FileInputPath holds is converted too
     assert (out_dir / "SUEWS_Veg.txt").is_file()
 
 
-def test_converter_single_step_rejects_output_in_source_input(tmp_path):
-    """A direct single step into the run's own FileInputPath writes nothing.
+_RUN_SPELLINGS = [
+    pytest.param("exact", id="exact"),
+    pytest.param("lower-case-control", id="lower-case-control"),
+    pytest.param("padded-fileinputpath", id="padded-fileinputpath"),
+]
 
-    ``RunControl.nml`` is copied first, so without the check it would replace
-    a control file in ``FileInputPath`` before the copy loop failed.
+
+def _build_spelled_run_dir(src_dir: Path, spelling: str) -> None:
+    """Build an ``Input/`` run whose control file or FileInputPath is spelt oddly.
+
+    ``lower-case-control`` names the control file ``runcontrol.nml``, which
+    the run's loader still opens; it needs a case-sensitive file system.
+    ``padded-fileinputpath`` puts spaces around ``FileInputPath``.
+    """
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path=" ./Input/ "
+        if spelling == "padded-fileinputpath"
+        else "./Input/",
+        file_output_path="./Output/",
+    )
+    if spelling == "lower-case-control":
+        if (src_dir / "runcontrol.nml").exists():
+            pytest.skip("case-insensitive file system: one spelling only")
+        (src_dir / "RunControl.nml").rename(src_dir / "runcontrol.nml")
+
+
+@pytest.mark.parametrize("spelling", _RUN_SPELLINGS)
+def test_convert_table_reads_oddly_spelt_runs_like_the_loader(tmp_path, spelling):
+    """Every entry point finds the control file and FileInputPath the same way.
+
+    The tables come from ``Input/`` over a stray root copy, and the converted
+    run has one control file, named ``RunControl.nml``.
     """
     src_dir = tmp_path / "run"
-    _build_input_run_dir(src_dir)
+    out_dir = tmp_path / "out"
+    _build_spelled_run_dir(src_dir, spelling)
+    lat_run = _add_stray_copies(src_dir)
+
+    convert_table(str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False)
+
+    assert _site_lat(out_dir / "Input" / "SUEWS_SiteSelect.txt") == lat_run
+    controls = [
+        p.name for p in out_dir.rglob("*") if p.name.lower() == "runcontrol.nml"
+    ]
+    assert controls == ["RunControl.nml"]
+
+
+@pytest.mark.parametrize("spelling", _RUN_SPELLINGS)
+def test_converter_single_step_rejects_output_in_source_input(tmp_path, spelling):
+    """A direct single step into the run's own FileInputPath writes nothing.
+
+    The check reads ``FileInputPath`` as conversion does, so an odd spelling
+    of the control file or of the path does not slip past it.
+    """
+    src_dir = tmp_path / "run"
+    _build_spelled_run_dir(src_dir, spelling)
     (src_dir / "Input" / "RunControl.nml").write_text(
         "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
     )
+    _add_stray_copies(src_dir)
     src_before = _snapshot_dir_bytes(src_dir)
 
-    with pytest.raises(ValueError, match="source input directory"):
+    with (
+        pytest.warns(DeprecationWarning, match="convert_table"),
+        pytest.raises(ValueError, match="source input directory"),
+    ):
         table_mod.SUEWS_Converter_single(
             str(src_dir), str(src_dir / "Input"), "2020a", "2021a"
         )
 
     assert _snapshot_dir_bytes(src_dir) == src_before
+
+
+def test_convert_table_stages_one_control_file_for_a_linked_alias(tmp_path):
+    """A second name linked to RunControl.nml is not staged as a second file."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    path_alias = src_dir / "runcontrol.nml"
+    if path_alias.exists():
+        pytest.skip("case-insensitive file system: one spelling only")
+    try:
+        os.link(src_dir / "RunControl.nml", path_alias)
+    except OSError:
+        pytest.skip("hard links not supported here")
+
+    list_warnings = convert_table(
+        str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+    )
+
+    controls = [
+        p.name for p in out_dir.rglob("*") if p.name.lower() == "runcontrol.nml"
+    ]
+    assert controls == ["RunControl.nml"]
+    # the alias holds the same bytes, so it is not worth a warning
+    assert [w for w in list_warnings if str(path_alias) in w] == []
 
 
 @pytest.mark.parametrize(
@@ -1022,11 +1103,8 @@ def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ve
     payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
     assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
     stray = src_dir / "SUEWS_SiteSelect.txt"
-    assert [w for w in list_warnings if str(stray) in w] == [
-        f"Ignoring {stray}: it differs from "
-        f"{src_dir.resolve() / 'Input' / 'SUEWS_SiteSelect.txt'}, which the "
-        "conversion reads instead."
-    ]
+    (msg,) = [w for w in list_warnings if w.startswith(f"Ignoring {stray}:")]
+    assert str(src_dir.resolve() / "Input" / "SUEWS_SiteSelect.txt") in msg
 
 
 def test_suews_convert_json_reports_ignored_stray_table(tmp_path):

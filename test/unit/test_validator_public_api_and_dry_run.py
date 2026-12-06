@@ -578,6 +578,7 @@ def test_in_memory_and_staged_parity_for_non_mapping_bc_continue_and_to_text(
     assert set(rep_dev.to_dict().keys()) == {"overall_status", "verdict", "phases"}
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     tmp_path: Path,
 ) -> None:
@@ -595,7 +596,10 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
 
     stop_res = CliRunner().invoke(
         validate_cli,
-        ["-p", "ABC", "--dry-run", "--forcing", "off", "--format", "json", str(bad_ab_path)],
+        [
+            "-p", "ABC", "--dry-run", "--forcing", "off", "--stop-on-error",
+            "--format", "json", str(bad_ab_path),
+        ],
     )
     cont_res = CliRunner().invoke(
         validate_cli,
@@ -613,10 +617,24 @@ def test_dry_run_respects_science_fixes_continue_on_error_and_two_site_identity(
     )
     assert stop_res.exit_code == 1, stop_res.output
     assert cont_res.exit_code == 1, cont_res.output
-    stop_phases = {err.get("phase") for err in json.loads(stop_res.stdout)["errors"]}
-    cont_phases = {err.get("phase") for err in json.loads(cont_res.stdout)["errors"]}
+    stop_errors = json.loads(stop_res.stdout)["errors"]
+    cont_errors = json.loads(cont_res.stdout)["errors"]
+    stop_phases = {err.get("phase") for err in stop_errors}
+    cont_phases = {err.get("phase") for err in cont_errors}
     assert "B" not in stop_phases, stop_phases
     assert "B" in cont_phases, cont_phases
+
+    # The model check comes after the structural and scientific checks, so
+    # --stop-on-error never reaches it once Phase A has failed.
+    def _model_check_errors(errs):
+        return [
+            err
+            for err in errs
+            if "validation error for SUEWSConfig" in str(err.get("message", ""))
+        ]
+
+    assert not _model_check_errors(stop_errors), stop_errors
+    assert _model_check_errors(cont_errors), cont_errors
 
     # 2. --science-fixes apply validates the in-memory transformed A->B->C document with zero writes.
     half_dls = _load_sample_dict()
@@ -1279,6 +1297,7 @@ def test_validate_config_rejects_null_non_optional_model_fields_and_malformed_ne
     assert cfg_bad_evetr.sites[0].initial_states.evetr == 7
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_dry_run_matches_conditional_inactive_irrigation_contract(
     tmp_path: Path,
 ) -> None:

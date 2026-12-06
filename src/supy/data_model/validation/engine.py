@@ -44,7 +44,10 @@ from .pipeline.orchestrator import (
     run_pipeline,
 )
 from .pipeline.renderers import warn_legacy_phase_deprecation
-from .readiness import evaluate_runtime_readiness_for_config
+from .readiness import (
+    engine_contract_issues_alongside_errors,
+    evaluate_runtime_readiness_for_config,
+)
 from .pipeline.phase_b_rules import (
     _DEFAULT_RUN_VALIDATION,
     CANONICAL_BLOCKING_TABLE,
@@ -1009,6 +1012,88 @@ def _load_source_in_memory(
     )
 
 
+def _phase_a_forcing_check(
+    working: Any,
+    *,
+    source_path: Path | None,
+    forcing: str,
+    forcing_snapshot: Any,
+    physics_known: bool = True,
+) -> tuple[bool, bool, list[str], list[str]]:
+    """Run Phase A's forcing check: ``(ran, deferred, errors, warnings)``.
+
+    It reads the forcing entry from the user's own data, so it runs even when
+    a structural check has stopped Phase A early.  When the physics block
+    could not be normalised (*physics_known* false), the file itself is still
+    checked but the column requirements of the physics options are not.
+    """
+    forcing_ran = forcing == "on" and source_path is not None
+    if not forcing_ran:
+        return False, False, [], []
+    physics_config = None
+    if physics_known and isinstance(working, dict):
+        model = working.get("model")
+        if isinstance(model, dict):
+            physics_config = model.get("physics")
+    forcing_errors, _ = phase_a.validate_forcing_data(
+        str(source_path),
+        physics=physics_config,
+        _preloaded_user_data=forcing_snapshot,
+    )
+    forcing_deferred = False
+    forcing_warnings: list[str] = []
+    if phase_a.forcing_file_is_runtime(working):
+        forcing_deferred = True
+        forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
+    return forcing_ran, forcing_deferred, list(forcing_errors), forcing_warnings
+
+
+def _early_phase_a_forcing(
+    working: Any,
+    *,
+    source_path: Path | None,
+    forcing: str,
+    forcing_snapshot: Any,
+    physics_known: bool = True,
+) -> tuple[list[Issue], dict]:
+    """Run the forcing check for an early Phase A stop: issues and its record."""
+    ran, deferred, errors, warnings = _phase_a_forcing_check(
+        working,
+        source_path=source_path,
+        forcing=forcing,
+        forcing_snapshot=forcing_snapshot,
+        physics_known=physics_known,
+    )
+    issues = phase_a._issues_from_phase_a_state(
+        missing_params=None,
+        renamed_replacements=None,
+        extra_params=None,
+        dimension_errors=None,
+        forcing_errors=errors,
+        nlayer_limit_errors=None,
+        forcing_warnings=warnings,
+    )
+    record = next(
+        rec
+        for rec in phase_a._build_phase_a_rule_evaluations(
+            forcing_ran=ran,
+            forcing_deferred=deferred,
+            forcing_errors=errors,
+            forcing_warnings=warnings,
+        )
+        if rec.get("rule_id") == "forcing_data"
+    )
+    return issues, record
+
+
+def _with_forcing_record(records: list[dict], forcing_record: dict) -> list[dict]:
+    """Replace the ``forcing_data`` record in *records* with *forcing_record*."""
+    return [
+        forcing_record if rec.get("rule_id") == "forcing_data" else rec
+        for rec in records
+    ]
+
+
 def _run_phase_a_in_memory(
     raw_data: Any,
     *,
@@ -1064,6 +1149,13 @@ def _run_phase_a_in_memory(
         working = normalised.data
         renamed_replacements = list(normalised.replacements)
     except ValueError as exc:
+        forcing_issues, forcing_record = _early_phase_a_forcing(
+            working,
+            source_path=source_path,
+            forcing=forcing,
+            forcing_snapshot=forcing_snapshot,
+            physics_known=False,
+        )
         return (
             working,
             PhaseReport(
@@ -1077,10 +1169,15 @@ def _run_phase_a_in_memory(
                         yaml_path="model.physics",
                         category="STRUCTURE",
                         verdict="needs_input",
-                    )
+                    ),
+                    *forcing_issues,
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
-                extra={"rule_evaluations": phase_a._build_phase_a_rule_evaluations()},
+                extra={
+                    "rule_evaluations": _with_forcing_record(
+                        phase_a._build_phase_a_rule_evaluations(), forcing_record
+                    )
+                },
             ),
         )
 
@@ -1092,6 +1189,12 @@ def _run_phase_a_in_memory(
             RuleEvaluationRecord,
         )
 
+        forcing_issues, forcing_record = _early_phase_a_forcing(
+            working,
+            source_path=source_path,
+            forcing=forcing,
+            forcing_snapshot=forcing_snapshot,
+        )
         return (
             working,
             PhaseReport(
@@ -1106,7 +1209,8 @@ def _run_phase_a_in_memory(
                         category="INTERNAL_ERROR",
                         verdict="incomplete",
                         rule_id="vertical_layer_dimensions",
-                    )
+                    ),
+                    *forcing_issues,
                 ],
                 yaml_in=str(source_path) if source_path is not None else None,
                 extra={
@@ -1119,9 +1223,7 @@ def _run_phase_a_in_memory(
                             status="incomplete",
                             error=f"{type(exc).__name__}: {exc}",
                         ).to_dict(),
-                        RuleEvaluationRecord(
-                            rule_id="forcing_data", status="skipped"
-                        ).to_dict(),
+                        forcing_record,
                     ]
                 },
             ),
@@ -1133,6 +1235,12 @@ def _run_phase_a_in_memory(
                 working, nlayer, per_site=True
             )
         except (AttributeError, TypeError, ValueError) as exc:
+            forcing_issues, forcing_record = _early_phase_a_forcing(
+                working,
+                source_path=source_path,
+                forcing=forcing,
+                forcing_snapshot=forcing_snapshot,
+            )
             return (
                 working,
                 PhaseReport(
@@ -1147,36 +1255,30 @@ def _run_phase_a_in_memory(
                             category="STRUCTURE",
                             verdict="incomplete",
                             rule_id="vertical_layer_dimensions",
-                        )
+                        ),
+                        *forcing_issues,
                     ],
                     yaml_in=str(source_path) if source_path is not None else None,
                     extra={
-                        "rule_evaluations": phase_a._build_phase_a_rule_evaluations(
-                            vl_active=vl_active,
-                            dimension_error_exc=exc,
+                        "rule_evaluations": _with_forcing_record(
+                            phase_a._build_phase_a_rule_evaluations(
+                                vl_active=vl_active,
+                                dimension_error_exc=exc,
+                            ),
+                            forcing_record,
                         )
                     },
                 ),
             )
 
-    forcing_ran = forcing == "on" and source_path is not None
-    forcing_deferred = False
-    forcing_errors: list[str] = []
-    forcing_warnings: list[str] = []
-    if forcing_ran:
-        physics_config = (
-            working.get("model", {}).get("physics")
-            if isinstance(working, dict) and isinstance(working.get("model"), dict)
-            else None
+    forcing_ran, forcing_deferred, forcing_errors, forcing_warnings = (
+        _phase_a_forcing_check(
+            working,
+            source_path=source_path,
+            forcing=forcing,
+            forcing_snapshot=forcing_snapshot,
         )
-        forcing_errors, _ = phase_a.validate_forcing_data(
-            str(source_path),
-            physics=physics_config,
-            _preloaded_user_data=forcing_snapshot,
-        )
-        if phase_a.forcing_file_is_runtime(working):
-            forcing_deferred = True
-            forcing_warnings.append(phase_a.RUNTIME_FORCING_WARNING)
+    )
 
     working_no_ref = phase_a._strip_ref_blocks(working)
     missing_params = phase_a.find_missing_parameters_from_schema(
@@ -1737,7 +1839,7 @@ class ValidationEngine:
                 _render_science_fixes=fixes_norm,
                 _run_ready_checked=False,
             )
-        if pipeline_norm == "ABC" and not continue_on_error:
+        if pipeline_norm == "ABC":
             # The unified run: checked in memory, published once.
             report, document = self._validate_in_memory(
                 path_str,
@@ -1745,7 +1847,7 @@ class ValidationEngine:
                 mode_norm=mode_norm,
                 forcing_norm=forcing_norm,
                 fixes_norm=fixes_norm,
-                continue_on_error=False,
+                continue_on_error=continue_on_error,
                 checkpoint=checkpoint,
                 want_document=True,
             )
@@ -1811,7 +1913,7 @@ class ValidationEngine:
         mode: str = "public",
         forcing: str = "off",
         science_fixes: str = "suggest",
-        continue_on_error: bool = False,
+        continue_on_error: bool = True,
         write_outputs: bool = False,
         checkpoint: Any = None,
         _internal: bool = False,
@@ -2015,10 +2117,11 @@ class ValidationEngine:
             )
         _prepend_rule_evaluations(phases, [policy_record.to_dict()])
 
+        checks_failed = any(p.has_errors for p in phases)
         if (
             pipeline_norm == "ABC"
             and phases
-            and (not any(p.has_errors for p in phases) or checkpoint is not None)
+            and (not checks_failed or checkpoint is not None)
         ):
             rt_issues, rt_records = evaluate_runtime_readiness_for_config(
                 working_data,
@@ -2035,6 +2138,24 @@ class ValidationEngine:
                     *(list(existing_evals) if isinstance(existing_evals, list) else []),
                     *(rec.to_dict() for rec in rt_records),
                 ]
+        if pipeline_norm == "ABC" and phases and checks_failed and continue_on_error:
+            # Collecting every issue: an error elsewhere must not hide an
+            # independent engine-contract error in the configuration itself.
+            # Runtime readiness checks the contract only on a clean
+            # configuration, so this never repeats its check, with or
+            # without a checkpoint.
+            phases[-1].issues.extend(
+                engine_contract_issues_alongside_errors(
+                    working_data,
+                    source_path=source_path,
+                    reported_messages=[
+                        issue.message
+                        for phase in phases
+                        for issue in phase.issues
+                        if issue.severity == SEVERITY_ERROR
+                    ],
+                )
+            )
 
         return (
             ValidationReport(
@@ -2072,6 +2193,7 @@ def validate_for_publication(
     mode: str = "public",
     forcing: str = "on",
     science_fixes: str = "suggest",
+    continue_on_error: bool = True,
 ) -> tuple[ValidationReport, PublishedDocument | None]:
     """Validate a YAML file in memory and render the updated YAML it publishes.
 
@@ -2087,7 +2209,7 @@ def validate_for_publication(
         mode_norm=_normalise_mode_arg(mode),
         forcing_norm=_normalise_forcing_arg(forcing),
         fixes_norm=_normalise_science_fixes_arg(science_fixes),
-        continue_on_error=False,
+        continue_on_error=continue_on_error,
         want_document=True,
     )
 
@@ -2099,7 +2221,7 @@ def validate_config(
     mode: str = "public",
     forcing: str = "off",
     science_fixes: str = "suggest",
-    continue_on_error: bool = False,
+    continue_on_error: bool = True,
     write_outputs: bool = False,
     checkpoint: Any = None,
     _internal: bool = False,
@@ -2133,9 +2255,14 @@ def validate_config(
     science_fixes : str, default "suggest"
         Phase B scientific transformation policy: ``"suggest"``, ``"apply"``,
         or ``"off"``.
-    continue_on_error : bool, default False
-        When ``True``, continue running downstream read-only phases after an
-        earlier phase reports blocking errors.
+    continue_on_error : bool, default True
+        Collect every issue: later checks still run after an earlier one
+        reports a blocking error, so one run lists everything to correct.
+        A check that depends on a field found invalid is recorded as skipped
+        (``blocked_by`` on its rule evaluation) rather than failing. Pass
+        ``False`` to stop once a stage (structural, scientific or model
+        check) has reported a blocking error; the rest of that stage still
+        runs.
     write_outputs : bool, default False
         When ``True``, run the staged disk publisher (requires a file path).
     checkpoint : str, pathlib.Path, or SUEWSCheckpoint, optional

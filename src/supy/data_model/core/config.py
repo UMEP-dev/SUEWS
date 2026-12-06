@@ -192,6 +192,7 @@ from ..validation.required_fields import (
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
+    STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
     STEBBS_SHADING_REQUIRED_MODES,
     THERMAL_LAYER_COUNT,
     THERMAL_LAYER_DIAGNOSTIC_FIELDS,
@@ -4233,9 +4234,7 @@ class SUEWSConfig(DataModelBase):
                 "conductivity_wall_outer",
                 "density_wall_outer",
                 "specific_heat_capacity_wall_outer",
-                "thickness_wall",
-                "density_wall",
-                "specific_heat_capacity_wall",
+                *STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
             ]
             archetype_required = [*archetype_required, *outer_params]
 

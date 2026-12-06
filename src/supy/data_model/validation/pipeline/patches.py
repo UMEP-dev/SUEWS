@@ -20,6 +20,7 @@ from datetime import datetime
 import math
 from typing import Any
 
+from ...core.model import RCMethod
 from ...core.type import (
     resolve_emissions_code,
     resolve_stebbs_shared_temp_fields,
@@ -32,11 +33,12 @@ from ..core.yaml_helpers import (
     get_value_safe,
     resolve_dst_schedule,
 )
+from ..required_fields import STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
 from ..rules.hard_invariants import (
     check_land_cover_fraction_sum,
     coerce_land_cover_fraction,
 )
-from ..rules.typed_view import as_float
+from ..rules.typed_view import as_float, method_code
 from .document import (
     ConfigDocument,
     ConfigPatch,
@@ -1747,11 +1749,29 @@ def detect_wwr_same_surface_contradictions(
 
 
 def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
-    """Plan WWR-dependent window/wall nullification patches when STEBBS is active."""
+    """Plan WWR-dependent window/wall nullification patches when STEBBS is active.
+
+    At a ratio of 1 the wall bulk-material fields in
+    ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED`` are left alone when
+    ``capacitance`` is ``parameterise``: the kernel still reads them there, and
+    the typed check requires them (gh#2661).
+    """
     plan = PatchPlan()
     physics = _read_physics_mapping(yaml_data)
     if get_stebbsmethod_value(physics) != 1:
         return plan
+    wall_arch_params = WALL_PARAMS_ARCHETYPE
+    # ``method_code`` reads every accepted spelling of the selector: its number,
+    # its name or alias, an enum member, and any of those in a value wrapper.
+    capacitance = method_code(
+        get_value_safe(get_stebbs_block(physics), "capacitance"), "capacitance"
+    )
+    if capacitance == RCMethod.PARAMETERISE.value:
+        wall_arch_params = tuple(
+            param
+            for param in WALL_PARAMS_ARCHETYPE
+            if param not in STEBBS_PARAMETERISED_WALL_BULK_REQUIRED
+        )
 
     for site_idx, site in enumerate(_iter_sites(yaml_data)):
         if not isinstance(site, Mapping):
@@ -1768,7 +1788,7 @@ def plan_stebbsmethod_wwr_patches(yaml_data: Mapping[str, Any]) -> PatchPlan:
             reason = "WWR == 0, window parameter nullified"
         elif wwr == 1.0:
             stebbs_params = WALL_PARAMS_STEBBS
-            arch_params = WALL_PARAMS_ARCHETYPE
+            arch_params = wall_arch_params
             reason = "WWR == 1, external wall parameter nullified"
         else:
             continue

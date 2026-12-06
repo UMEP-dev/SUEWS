@@ -41,16 +41,6 @@ const EHC_LAYER_MAT_GROUPS: [[&str; 2]; 3] = [
 
 const EHC_SURF_MAT_BY_GROUP: [&str; 3] = ["k_surf", "cp_surf", "dz_surf"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EhcPrmSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub nlayer: usize,
-    pub ndepth: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type EhcPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -328,11 +318,6 @@ pub fn ehc_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     }
 
     Ok(schema_version as u32)
-}
-
-pub fn ehc_prm_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, nlayer, ndepth) = ehc_prm_schema()?;
-    Ok(ehc_prm_field_names_with_dims(nlayer, ndepth))
 }
 
 pub fn ehc_prm_to_map(state: &EhcPrm) -> BTreeMap<String, f64> {

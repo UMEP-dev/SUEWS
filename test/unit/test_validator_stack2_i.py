@@ -418,7 +418,7 @@ def test_explicit_legacy_phase_usage_emits_deprecation_warning_and_preserves_com
 
     bad_data = _load_sample_dict()
     bad_data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"] = {"value": 0.99}
-    bad_rep = validate_config(bad_data)
+    bad_rep = validate_config(bad_data, continue_on_error=False)
     assert isinstance(bad_rep, ValidationReport)
     assert bad_rep.verdict == "cannot_run"
 
@@ -651,7 +651,8 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     exp_cfg = _write_yaml(tmp_path / "experimental_pub.yml", exp_data)
 
     res_exp_json = runner.invoke(
-        validate_cli, ["--mode", "public", "--format", "json", str(exp_cfg)]
+        validate_cli,
+        ["--mode", "public", "--format", "json", "--stop-on-error", str(exp_cfg)],
     )
     assert res_exp_json.exit_code == 1
     env_exp = json.loads(res_exp_json.stdout)
@@ -660,7 +661,9 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert env_exp["data"]["verdict"] == "cannot_run"
     assert env_exp["data"]["restrictions"]
 
-    res_exp_text = runner.invoke(validate_cli, ["--mode", "public", str(exp_cfg)])
+    res_exp_text = runner.invoke(
+        validate_cli, ["--mode", "public", "--stop-on-error", str(exp_cfg)]
+    )
     assert res_exp_text.exit_code == 1
     assert "Readiness: cannot_run" in res_exp_text.output
     assert "Options to resolve:" in res_exp_text.output
@@ -679,6 +682,7 @@ def test_staged_cli_startup_failures_emit_verdict_and_readiness_line(
     assert "Readiness: cannot_run" in res_missing_text.output
 
 
+@pytest.mark.medium  # CI measured about 21 CPU-s on the Linux reference runner.
 def test_file_based_readiness_enforces_validate_for_engine_omitted_drainage_block(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

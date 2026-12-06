@@ -2,7 +2,7 @@
 
 Whether a field is read under a given set of model switches is stated twice in
 the validator: by ``engine._is_live_model_field_inactive`` on the constructed
-model, and by ``phase_a._is_phase_a_field_inactive`` on the raw document. The
+model, and by ``phase_a._is_phase_a_field_inactive`` on the document. The
 two were written separately and do not agree everywhere (gh#2662). Until one
 statement replaces both, this module keeps the difference from moving
 unnoticed.
@@ -12,8 +12,14 @@ setting, the production walkers run unchanged on their own data:
 
 - the engine: ``engine._validate_live_model_shapes`` on the model built by
   ``SUEWSConfig(**mapping)``;
-- Phase A: ``phase_a.find_missing_parameters_from_schema`` on the raw mapping
-  (it strips ``ref`` blocks, normalises and flattens the document itself).
+- Phase A: ``phase_a.find_missing_parameters_from_schema`` on the mapping
+  the model was built from (it strips ``ref`` blocks and normalises the
+  document itself).
+
+The sample's physics block is flattened once (``flatten_physics_in_config``)
+before the settings are made, so both walkers start from the flat selector
+form. A disagreement that arises only from reading the readable or nested
+spelling of a selector is therefore not seen here.
 
 Record-only spies wrap the predicates the walkers look up as module globals.
 Each spy calls the original, records (path, answer) and returns the answer
@@ -25,9 +31,8 @@ globals is an exception to the ban on monkeypatching the system under test
 for this guard (gh#2665) because the wrappers change no answer and the guard
 is removed once one statement of activation replaces the two predicates.
 
-What is compared, per setting and per concrete path (list indices are folded
-into ``[*]`` only afterwards, accumulating sets, so opposite directions at two
-indices are both kept):
+What is compared, per setting and per concrete path (list indices are kept,
+so a difference on one element of a list is its own entry):
 
 - predicate gaps: paths both walkers ask about on which the two field
   predicates answer differently;
@@ -106,7 +111,6 @@ SECTIONS = {
 }
 
 _STEBBS_TOGGLE = "stebbs.enabled"
-_LIST_INDEX = re.compile(r"\[\d+\]")
 _TRAILING_STEP = re.compile(r"(\.[^.\[\]]+|\[\d+\])$")
 
 LEDGER_DESCRIPTION = (
@@ -116,7 +120,8 @@ LEDGER_DESCRIPTION = (
     "a setting is labelled 'switch=MEMBER'. The production engine walker "
     "(_validate_live_model_shapes) runs on the constructed model and the "
     "production Phase A walker (find_missing_parameters_from_schema) runs on "
-    "the raw mapping; record-only spies log each predicate call. "
+    "the mapping the model was built from (physics block flattened first); "
+    "record-only spies log each predicate call. "
     "'predicate_gaps': paths both walkers ask about where only the engine "
     "('engine_only_unread') or only Phase A ('precheck_only_unread') calls "
     "the field unread. 'engine_recursion_guard': paths where the engine's "
@@ -131,7 +136,7 @@ LEDGER_DESCRIPTION = (
     "settings with identical observations share a group; 'base' is the "
     "observation of the largest group, and each group lists what it adds to "
     "('added') and removes from ('removed') the base. Every evaluated setting "
-    "is in exactly one group per section. '[*]' stands for any list index. "
+    "is in exactly one group per section. Paths keep their list indices. "
     "Entries record "
     "observations, not which side is right. The test fails when a gap or any "
     "other observation appears or disappears: regenerate this file in the "
@@ -226,20 +231,22 @@ def _add_observed_soil(mapping: dict) -> None:
             land_cover[surface]["soil_field_capacity"] = _OBSERVED_SOIL_FIELD_CAPACITY
 
 
-def _companion(switch: str, label: str) -> tuple[str, object] | None:
-    """Return (label suffix, mapping editor) for a refused value, if it has one."""
+def _companion(switch: str, label: str) -> tuple[str, object, list] | None:
+    """Return (label suffix, mapping editor, switches it sets) for a refused value."""
     if (switch, label) == _OBSERVED_SOIL:
-        return "+soil_observation", _add_observed_soil
+        return "+soil_observation", _add_observed_soil, []
     others = _SWITCH_COMPANIONS.get((switch, label))
     if others is None:
         return None
 
+    requested = [(other, _raw_switch(other, label_)) for other, label_ in others]
+
     def edit(mapping: dict) -> None:
-        for other, other_label in others:
-            _set_switch(mapping, other, _raw_switch(other, other_label))
+        for other, raw_value in requested:
+            _set_switch(mapping, other, raw_value)
 
     suffix = "".join(f"+{other}={other_label}" for other, other_label in others)
-    return suffix, edit
+    return suffix, edit, requested
 
 
 def _built_value(config: SUEWSConfig, switch: str) -> object:
@@ -321,12 +328,8 @@ def _topmost(only: set[str]) -> set[str]:
     return {path for path in only if _parent(path) not in only}
 
 
-def _wild(path: str) -> str:
-    return _LIST_INDEX.sub("[*]", path)
-
-
 def _observe(recorder: _Recorder) -> tuple[Observation, int]:
-    """Classify one setting's trace on concrete paths, then fold indices."""
+    """Classify one setting's trace on concrete paths."""
     engine_paths = set(recorder.engine_field)
     precheck_paths = set(recorder.precheck_field)
     both = engine_paths & precheck_paths
@@ -338,21 +341,15 @@ def _observe(recorder: _Recorder) -> tuple[Observation, int]:
         engine_says = recorder.engine_field[path]
         precheck_says = recorder.precheck_field[path]
         if True in engine_says and False in precheck_says:
-            gaps[ENGINE_ONLY_UNREAD].add(_wild(path))
+            gaps[ENGINE_ONLY_UNREAD].add(path)
         if False in engine_says and True in precheck_says:
-            gaps[PRECHECK_ONLY_UNREAD].add(_wild(path))
+            gaps[PRECHECK_ONLY_UNREAD].add(path)
     obs["engine_recursion_guard"][GUARD_UNREAD] = {
-        _wild(path)
-        for path, answers in recorder.engine_guard.items()
-        if True in answers
+        path for path, answers in recorder.engine_guard.items() if True in answers
     }
     one = obs["visited_by_one_walker"]
-    one[ENGINE_ONLY_VISITED] = {
-        _wild(p) for p in _topmost(engine_paths - precheck_paths)
-    }
-    one[PRECHECK_ONLY_VISITED] = {
-        _wild(p) for p in _topmost(precheck_paths - engine_paths)
-    }
+    one[ENGINE_ONLY_VISITED] = _topmost(engine_paths - precheck_paths)
+    one[PRECHECK_ONLY_VISITED] = _topmost(precheck_paths - engine_paths)
     return obs, len(both)
 
 
@@ -365,7 +362,10 @@ def _build(mapping: dict) -> SUEWSConfig | None:
 
 
 def _constructed_settings(baseline: dict):
-    """Yield (switch, label, raw value, mapping, model or None) per setting.
+    """Yield (switch, label, requested, mapping, model or None) per setting.
+
+    *requested* lists every (switch, raw value) pair the setting names: the
+    varied switch first, then any companion switches.
 
     A refused value is yielded with no model, followed by its companion
     setting when it has one (the model is None again if that is refused too).
@@ -373,12 +373,13 @@ def _constructed_settings(baseline: dict):
     for switch, label, raw_value in _switch_grid():
         mapping = _setting_mapping(baseline, switch, raw_value)
         config = _build(mapping)
-        yield switch, label, raw_value, mapping, config
+        requested = [(switch, raw_value)]
+        yield switch, label, requested, mapping, config
         companion = _companion(switch, label) if config is None else None
         if companion is not None:
-            suffix, edit = companion
+            suffix, edit, others = companion
             edit(mapping)
-            yield switch, label + suffix, raw_value, mapping, _build(mapping)
+            yield switch, label + suffix, requested + others, mapping, _build(mapping)
 
 
 def evaluate() -> dict:
@@ -409,7 +410,7 @@ def evaluate() -> dict:
     recorder = _Recorder()
     with pytest.MonkeyPatch.context() as patcher:
         recorder.install(patcher)
-        for switch, label, raw_value, mapping, config in _constructed_settings(
+        for switch, label, requested, mapping, config in _constructed_settings(
             baseline
         ):
             if config is None:
@@ -417,7 +418,10 @@ def evaluate() -> dict:
                 continue
             setting = f"{switch}={label}"
             result["accepted"].setdefault(switch, []).append(label)
-            if _built_value(config, switch) != _plain(raw_value):
+            if any(
+                _built_value(config, name) != _plain(raw_value)
+                for name, raw_value in requested
+            ):
                 result["mismatched"].append(setting)
             recorder.reset()
             engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
@@ -434,7 +438,9 @@ def evaluate() -> dict:
                 precheck_paths - engine_paths
             )
             counts["engine_field_asked"][setting] = len(engine_paths)
-            counts["engine_guard_asked"][setting] = len(recorder.engine_guard)
+            counts["engine_guard_asked"][setting] = sum(
+                1 for path in recorder.engine_guard if path
+            )
             counts["precheck_field_asked"][setting] = len(precheck_paths)
     return result
 
@@ -579,7 +585,11 @@ def test_constructed_model_carries_each_setting(evaluation):
 
 
 def test_both_walkers_were_traced(evaluation):
-    """Every spy saw calls under every setting, and the walkers share paths."""
+    """Every spy saw calls under every setting, and the walkers share paths.
+
+    The guard count leaves out the root model, so the guard must have been
+    consulted on at least one nested model.
+    """
     counts = evaluation["counts"]
     silent = sorted(
         (name, setting)

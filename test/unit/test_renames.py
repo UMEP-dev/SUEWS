@@ -1138,7 +1138,10 @@ class TestLegacyAnohmNames:
         assert not {"chanohm", "cpanohm", "kkanohm"} & set(paved)
 
     def test_both_spellings_conflict(self):
-        with pytest.raises(ValueError, match="both 'chanohm'"):
+        with pytest.raises(
+            ValueError,
+            match="both 'ch_anohm' and 'chanohm' are present. Use only 'ch_anohm'",
+        ):
             SurfaceProperties(chanohm=1.0, ch_anohm=2.0)
 
 

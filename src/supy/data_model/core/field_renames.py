@@ -1392,6 +1392,95 @@ def apply_field_renames(
     return values
 
 
+# The rename tables each model applies, in order (see apply_field_rename_chain).
+SNOWPARAMS_RENAME_CHAIN = (SNOWPARAMS_RENAMES, SNOWPARAMS_INTERMEDIATE_RENAMES)
+ARCHETYPEPROPERTIES_RENAME_CHAIN = (
+    ARCHETYPEPROPERTIES_RENAMES,
+    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
+    ARCHETYPEPROPERTIES_DEV3_RENAMES,
+    ARCHETYPEPROPERTIES_DEV6_RENAMES,
+    ARCHETYPEPROPERTIES_DEV7_RENAMES,
+    ARCHETYPEPROPERTIES_DEV12_RENAMES,
+)
+STEBBSPROPERTIES_RENAME_CHAIN = (
+    STEBBSPROPERTIES_RENAMES,
+    STEBBSPROPERTIES_DEV3_RENAMES,
+    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
+    STEBBSPROPERTIES_DEV12_RENAMES,
+)
+SURFACEPROPERTIES_RENAME_CHAIN = (
+    SURFACEPROPERTIES_RENAMES,
+    SURFACEPROPERTIES_ANOHM_RENAMES,
+)
+#: Every rename chain a model applies to its own fields, by model.
+MODEL_RENAME_CHAINS: dict[str, tuple[Mapping[str, str], ...]] = {
+    "LAIParams": (LAIPARAMS_RENAMES,),
+    "VegetatedSurfaceProperties": (VEGETATEDSURFACEPROPERTIES_RENAMES,),
+    "EvetrProperties": (EVETRPROPERTIES_RENAMES,),
+    "DectrProperties": (DECTRPROPERTIES_RENAMES,),
+    "SnowParams": SNOWPARAMS_RENAME_CHAIN,
+    "ArchetypeProperties": ARCHETYPEPROPERTIES_RENAME_CHAIN,
+    "StebbsProperties": STEBBSPROPERTIES_RENAME_CHAIN,
+    "SurfaceProperties": SURFACEPROPERTIES_RENAME_CHAIN,
+    "BuildingLayer": (SURFACEPROPERTIES_RENAMES,),
+    "CO2Params": (CO2PARAMS_RENAMES,),
+}
+
+
+def rename_chain_clashes(
+    values: Mapping[str, Any], tables: tuple[Mapping[str, str], ...]
+) -> list[SpellingClash]:
+    """Every field of *values* given under more than one spelling.
+
+    *tables* are the rename tables a model applies in turn; a key's current
+    name is where the chain of them leads. The current name is kept where it
+    is given; of legacy names only, none is. This is the rule the raw-YAML
+    rename (``rename_keys_recursive`` in collect mode) applies, so a model
+    and the validator keep the same spelling.
+    """
+    chain = _compose_rename_chains(*tables)
+    spellings: dict[str, list[str]] = {}
+    for key in values:
+        if isinstance(key, str):
+            spellings.setdefault(chain.get(key, key), []).append(key)
+    found = []
+    for final, keys in spellings.items():
+        if len(keys) < 2:
+            continue
+        kept = final if final in keys else None
+        found.append(
+            SpellingClash(
+                option=(final,),
+                kept=None if kept is None else (kept,),
+                set_aside=tuple((key,) for key in keys if key != kept),
+            )
+        )
+    return found
+
+
+def apply_field_rename_chain(
+    values: dict, tables: tuple[Mapping[str, str], ...], class_name: str
+) -> dict:
+    """Apply *tables* in turn, as ``apply_field_renames`` each.
+
+    A field given under more than one spelling is judged first, over the
+    whole chain (:func:`rename_chain_clashes`), and raised from that record,
+    so the spelling kept never depends on which table meets the clash first.
+
+    Raises
+    ------
+    SpellingClashError
+        For the first field given under more than one spelling.
+    """
+    clashes = rename_chain_clashes(values, tables)
+    if clashes:
+        first = clashes[0]
+        raise spelling_clash_error(first, class_name, str(first.option[0]))
+    for table in tables:
+        values = apply_field_renames(values, table, class_name)
+    return values
+
+
 # gh#1456: STEBBS flat -> nested fold.
 #
 # The six STEBBS-scoped switches used to sit flat on `model.physics`. They now
@@ -2074,12 +2163,23 @@ def _dotted(path: KeyPath) -> str:
 
 def physics_spelling_clash_error(clash: SpellingClash, class_name: str) -> SpellingClashError:
     """Return the error ``ModelPhysics`` raises for *clash*."""
+    return spelling_clash_error(clash, class_name, _current_physics_spelling(clash.option))
+
+
+def spelling_clash_error(
+    clash: SpellingClash, class_name: str, current: str
+) -> SpellingClashError:
+    """Return the error a model raises for *clash*.
+
+    The message names every spelling given and the one to keep, or, where
+    none is kept, the *current* spelling to use instead.
+    """
     given = [*([clash.kept] if clash.kept is not None else []), *clash.set_aside]
     names = [f"'{_dotted(path)}'" for path in given]
     if len(names) == 1:
         message = (
             f"{class_name}: flat {names[0]} is present beside the nested 'stebbs' "
-            f"object. Use only '{_current_physics_spelling(clash.option)}'."
+            f"object. Use only '{current}'."
         )
     else:
         listed = (
@@ -2091,10 +2191,7 @@ def physics_spelling_clash_error(clash: SpellingClash, class_name: str) -> Spell
             advice = f"Use only '{_dotted(clash.kept)}'."
         else:
             none = "Neither is" if len(names) == 2 else "None of them is"
-            advice = (
-                f"{none} the current spelling. Use only "
-                f"'{_current_physics_spelling(clash.option)}'."
-            )
+            advice = f"{none} the current spelling. Use only '{current}'."
         message = f"{class_name}: {listed} present. {advice}"
     return SpellingClashError(
         message,

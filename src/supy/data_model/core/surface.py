@@ -75,10 +75,10 @@ from .type import SurfaceType
 from .hydro import WaterDistribution, StorageDrainParams
 from .field_renames import (
     ROOF_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    SURFACEPROPERTIES_ANOHM_RENAMES,
+    SURFACEPROPERTIES_RENAME_CHAIN,
     SURFACEPROPERTIES_RENAMES,
     WALL_LAYER_DEPRECATED_CROSS_FACET_KEYS,
-    apply_field_renames,
+    apply_field_rename_chain,
     strip_cross_facet_building_layer_keys,
 )
 
@@ -378,11 +378,8 @@ class SurfaceProperties(DataModelBase):
     @classmethod
     def _rename_surface_fields(cls, values):
         if isinstance(values, dict):
-            values = apply_field_renames(
-                values, SURFACEPROPERTIES_RENAMES, cls.__name__
-            )
-            return apply_field_renames(
-                values, SURFACEPROPERTIES_ANOHM_RENAMES, cls.__name__
+            return apply_field_rename_chain(
+                values, SURFACEPROPERTIES_RENAME_CHAIN, cls.__name__
             )
         return values
 
@@ -1118,8 +1115,8 @@ class BuildingLayer(
                 cls.__name__,
                 cls._deprecated_cross_facet_keys,
             )
-            values = apply_field_renames(
-                dict(values), SURFACEPROPERTIES_RENAMES, cls.__name__
+            values = apply_field_rename_chain(
+                dict(values), (SURFACEPROPERTIES_RENAMES,), cls.__name__
             )
             spartacus_ctx = _SPARTACUS_ACTIVE_CONTEXT.get()
             ehc_ctx = _EHC_ACTIVE_CONTEXT.get()

@@ -17,11 +17,17 @@ import pytest
 
 from supy.data_model.core.field_errors import SpellingClash, SpellingClashError
 from supy.data_model.core.field_renames import (
+    ARCHETYPEPROPERTIES_RENAME_CHAIN,
+    MODEL_RENAME_CHAINS,
     RAW_YAML_FIELD_RENAMES,
+    SNOWPARAMS_RENAME_CHAIN,
+    STEBBSPROPERTIES_RENAME_CHAIN,
     find_spelling_clashes,
+    rename_chain_clashes,
     rename_keys_recursive,
 )
 from supy.data_model.core.model import ModelPhysics
+from supy.data_model.core.site import ArchetypeProperties, SnowParams, StebbsProperties
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -329,3 +335,83 @@ def test_a_raw_rename_records_every_clash_in_one_pass() -> None:
 def test_without_a_list_the_raw_rename_still_raises() -> None:
     with pytest.raises(SpellingClashError):
         rename_keys_recursive({"irrfrac": 1, "irrigation_fraction": 2})
+
+
+# -- every model's rename chain follows the raw rename's rule ------------------
+
+
+def _chain_ids():
+    return list(MODEL_RENAME_CHAINS)
+
+
+def _finals(tables) -> dict[str, str]:
+    """Where each name leads when the tables are applied in turn."""
+    finals = {}
+    for key in {key for table in tables for key in table}:
+        name = key
+        for table in tables:
+            name = table.get(name, name)
+        finals[key] = name
+    return finals
+
+
+@pytest.mark.parametrize("model", _chain_ids())
+def test_a_model_chain_and_the_raw_rename_agree_on_every_name(model) -> None:
+    chain = _finals(MODEL_RENAME_CHAINS[model])
+    for key, final in chain.items():
+        assert RAW_YAML_FIELD_RENAMES.get(key, key) == final, key
+
+
+@pytest.mark.parametrize("model", _chain_ids())
+def test_a_model_chain_and_the_raw_rename_keep_the_same_spelling(model) -> None:
+    tables = MODEL_RENAME_CHAINS[model]
+    chain = _finals(tables)
+    spellings: dict[str, set[str]] = {}
+    for key, final in chain.items():
+        spellings.setdefault(final, {final}).add(key)
+    for final, keys in spellings.items():
+        for given in (keys, keys - {final}):
+            if len(given) < 2:
+                continue
+            values = dict.fromkeys(sorted(given), 1)
+            raw: list[SpellingClash] = []
+            rename_keys_recursive(values, RAW_YAML_FIELD_RENAMES, clashes=raw)
+            assert _as_sets(rename_chain_clashes(values, tables)) == _as_sets(raw)
+
+
+def _model_clash(model_class, values) -> SpellingClash:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        with pytest.raises(ValidationError) as info:
+            model_class(**values)
+    raised = info.value.errors()[0]["ctx"]["error"]
+    assert isinstance(raised, SpellingClashError)
+    return raised.clash
+
+
+@pytest.mark.parametrize(
+    ("model_class", "chain"),
+    [
+        (ArchetypeProperties, ARCHETYPEPROPERTIES_RENAME_CHAIN),
+        (StebbsProperties, STEBBSPROPERTIES_RENAME_CHAIN),
+        (SnowParams, SNOWPARAMS_RENAME_CHAIN),
+    ],
+    ids=["archetype", "STEBBS properties", "snow"],
+)
+def test_a_model_keeps_the_current_name_whichever_table_meets_it_first(
+    model_class, chain
+) -> None:
+    composed = _finals(chain)
+    spellings: dict[str, list[str]] = {}
+    for key, final in composed.items():
+        spellings.setdefault(final, []).append(key)
+    final, legacy = next(
+        (final, keys) for final, keys in sorted(spellings.items()) if len(keys) >= 2
+    )
+    given = [*legacy[:2], final]
+    for order in itertools.permutations(given):
+        clash = _model_clash(model_class, dict.fromkeys(order, 1))
+        assert clash.kept == (final,)
+        assert set(clash.set_aside) == {(key,) for key in legacy[:2]}
+    clash = _model_clash(model_class, dict.fromkeys(legacy[:2], 1))
+    assert clash.kept is None

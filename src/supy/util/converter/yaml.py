@@ -10,12 +10,12 @@ import f90nml
 import pandas as pd
 
 from ..._load import load_InitialCond_grid_df
-from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
 from .table import convert_table, detect_table_version, list_ver_from
+from .table.table import _find_runcontrol
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
 TABLE_VER_CURRENT = "2025a"
@@ -46,8 +46,8 @@ def _load_tables_as(
     processing_dir, temp_dir_obj = _prepare_processing_dir(
         table_dir, from_ver, debug_dir, validate_profiles, list_warnings
     )
-    path_runcontrol = Path(path_insensitive(str(processing_dir / "RunControl.nml")))
-    if not path_runcontrol.is_file():
+    path_runcontrol = _find_runcontrol(processing_dir)
+    if path_runcontrol is None:
         raise click.ClickException(f"RunControl.nml not found in {processing_dir}")
     click.echo("Loading SUEWS input tables...")
     try:
@@ -183,9 +183,9 @@ def _original_fileinputpath_dir(
     orig_rc = (
         original_runcontrol
         if original_runcontrol is not None
-        else Path(path_insensitive(input_dir / "RunControl.nml"))
+        else _find_runcontrol(input_dir)
     )
-    if not orig_rc.is_file():
+    if orig_rc is None or not orig_rc.is_file():
         return None
     orig_section = f90nml.read(str(orig_rc)).get("runcontrol")
     if orig_section is None:

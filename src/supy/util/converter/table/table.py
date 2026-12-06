@@ -1284,19 +1284,22 @@ def _check_output_dir_not_source_input(
         )
 
 
-def _prepare_output_dirs(
+def _plan_output_dirs(
+    staged_runcontrol: Path,
     path_to_dir: Path,
+    *,
     source_input_dir: Path | None = None,
     path_from_dir: Path | None = None,
-) -> tuple[pd.Series, Path]:
-    """Ensure ``FileInputPath`` sits inside ``path_to_dir`` and create output folders.
+) -> tuple[pd.Series, Path, Path | None]:
+    """Resolve output folders against ``path_to_dir`` without writing there yet.
 
-    ``FileOutputPath`` is left unchanged; its directory is created only when it
-    is relative and resolves inside ``path_to_dir``. When ``path_from_dir``
-    resolves to ``path_to_dir`` (in-place conversion), ``source_input_dir`` is
-    not treated as an overwrite collision.
+    Patches ``staged_runcontrol`` in place when ``FileInputPath`` would escape
+    ``path_to_dir`` or overwrite ``source_input_dir``. ``FileOutputPath`` is
+    left unchanged; its path is returned only when it is relative and resolves
+    inside ``path_to_dir``. When ``path_from_dir`` resolves to ``path_to_dir``
+    (in-place conversion), ``source_input_dir`` is not treated as an overwrite
+    collision.
     """
-    path_runcontrol = Path(path_insensitive(path_to_dir / "RunControl.nml"))
     base_resolved = path_to_dir.resolve()
     source_resolved: Path | None = None
     if source_input_dir is not None and (
@@ -1304,10 +1307,10 @@ def _prepare_output_dirs(
     ):
         source_resolved = source_input_dir.resolve()
     _rewrite_external_fileinputpath(
-        path_runcontrol, path_to_dir, source_input_dir=source_resolved
+        staged_runcontrol, path_to_dir, source_input_dir=source_resolved
     )
 
-    ser_nml = load_SUEWS_nml_simple(str(path_runcontrol)).runcontrol
+    ser_nml = load_SUEWS_nml_simple(str(staged_runcontrol)).runcontrol
     path_input = (base_resolved / ser_nml["fileinputpath"].strip()).resolve()
     if not path_input.is_relative_to(base_resolved):
         raise ValueError(
@@ -1317,23 +1320,92 @@ def _prepare_output_dirs(
         raise ValueError(
             f"Resolved FileInputPath {path_input} would overwrite source input directory"
         )
-    path_input.mkdir(parents=True, exist_ok=True)
 
+    path_output: Path | None = None
     raw_output = ser_nml.get("fileoutputpath")
     if isinstance(raw_output, str) and _is_relative_within_dir(
         raw_output, base_resolved
     ):
         path_output = (base_resolved / raw_output.strip()).resolve()
-        path_output.mkdir(parents=True, exist_ok=True)
 
-    return ser_nml, path_input
+    return ser_nml, path_input, path_output
+
+
+def _check_dir_slot(path_dir: Path) -> None:
+    """Refuse a non-directory entry (file or dangling symlink) at a directory path."""
+    if (path_dir.exists() or path_dir.is_symlink()) and not path_dir.is_dir():
+        raise NotADirectoryError(
+            f"Output directory path {path_dir} already exists and is not a directory."
+        )
+
+
+def _check_dir_tree(path_dir: Path, stop_at: Path) -> None:
+    """Ensure ``path_dir`` and its ancestors up to ``stop_at`` are not non-directory files."""
+    current = path_dir
+    while True:
+        _check_dir_slot(current)
+        if current in {stop_at, current.parent}:
+            break
+        current = current.parent
+
+
+def _check_file_slot(dst: Path) -> None:
+    """Refuse a real directory occupying a planned file destination."""
+    if not dst.is_symlink() and dst.is_dir():
+        raise IsADirectoryError(
+            f"Output path {dst} is an existing directory; cannot write a file there."
+        )
 
 
 def _place_output_file(src: Path, dst: Path) -> None:
-    """Move ``src`` to ``dst`` without following or moving any symlink at ``dst``."""
+    """Move ``src`` to ``dst`` without following symlinks or moving into a directory."""
+    _check_file_slot(dst)
     if dst.is_symlink():
         dst.unlink()
     move(str(src), str(dst))
+
+
+def _ensure_grid_layout(staged_dir: Path, ser_nml: pd.Series) -> None:
+    """Ensure ``GridLayout<filecode>.nml`` exists inside ``staged_dir``.
+
+    Operates strictly on the isolated staging folder before anything is
+    published to ``toDir``, so a stale layout file or dangling symlink in a
+    reused destination can neither suppress generation nor redirect the write
+    outside ``toDir``.
+    """
+    expected_grid = f"GridLayout{ser_nml['filecode']}.nml"
+    path_expected_grid = staged_dir / expected_grid
+    if path_expected_grid.exists():
+        return
+    grid_candidates = _iter_matching_files(staged_dir, "GridLayout*.nml")
+    normalized = expected_grid.lower()
+    matched_candidate = next(
+        (
+            candidate
+            for candidate in grid_candidates
+            if candidate.name.lower() == normalized
+        ),
+        None,
+    )
+
+    if matched_candidate is not None:
+        shutil.copy2(matched_candidate, path_expected_grid)
+        logger_supy.info(
+            f"Created {expected_grid} from {matched_candidate.name} to match RunControl filecode"
+        )
+    elif grid_candidates:
+        candidate_names = ", ".join(candidate.name for candidate in grid_candidates)
+        path_expected_grid.write_text(PLACEHOLDER_GRIDLAYOUT, encoding="utf-8")
+        logger_supy.warning(
+            f"Expected {expected_grid} but found non-matching GridLayout files ({candidate_names}); "
+            f"created placeholder {expected_grid} instead of copying unrelated layout."
+        )
+    else:
+        path_expected_grid.write_text(PLACEHOLDER_GRIDLAYOUT, encoding="utf-8")
+        logger_supy.info(
+            f"No GridLayout*.nml files found for filecode {ser_nml['filecode']}; "
+            f"created placeholder {expected_grid} with default geometry."
+        )
 
 
 def _write_run_output(
@@ -1343,22 +1415,27 @@ def _write_run_output(
     source_input_dir: Path,
     path_from_dir: Path,
     rename_initial_conditions: bool = False,
+    ensure_grid_layout: bool = False,
 ) -> tuple[pd.Series, Path]:
-    """Lay out the staged files of one conversion inside ``path_to_dir``.
+    """Commit the complete staged files of one conversion into ``path_to_dir``.
 
-    Reads only the files staged or generated in ``staged_dir`` for this call,
-    never enumerating pre-existing files in ``path_to_dir``, so reusing an
-    output directory neither imports stale tables nor moves external symlink
-    targets.
+    All preparation (patching ``FileInputPath``, generating any missing
+    ``GridLayout<filecode>.nml``, planning target paths and checking
+    destination slots) finishes inside ``staged_dir`` before any directory is
+    created or any file is written in ``path_to_dir``. Reusing an existing
+    output directory therefore neither imports stale files, nor follows or
+    moves external symlink targets, nor partially overwrites a previous run
+    when a destination path is occupied by a directory.
     """
-    path_to_dir.mkdir(parents=True, exist_ok=True)
-    _place_output_file(staged_dir / "RunControl.nml", path_to_dir / "RunControl.nml")
-
-    ser_nml, path_input = _prepare_output_dirs(
+    staged_rc = staged_dir / "RunControl.nml"
+    ser_nml, path_input, path_output = _plan_output_dirs(
+        staged_rc,
         path_to_dir,
         source_input_dir=source_input_dir,
         path_from_dir=path_from_dir,
     )
+    if ensure_grid_layout:
+        _ensure_grid_layout(staged_dir, ser_nml)
 
     list_table_input = sorted(
         _iter_matching_files(staged_dir, "SUEWS*.txt")
@@ -1369,6 +1446,10 @@ def _write_run_output(
         ]
     )
 
+    base_resolved = path_to_dir.resolve()
+    planned_moves: list[tuple[Path, Path]] = [
+        (staged_rc, base_resolved / "RunControl.nml")
+    ]
     for fileX in list_table_input:
         target_name = fileX.name
         if (
@@ -1385,8 +1466,22 @@ def _write_run_output(
                 logger_supy.debug(
                     f"Renaming {fileX.name} to {target_name} (multipleinitfiles=0)"
                 )
+        planned_moves.append((fileX, path_input / target_name))
 
-        _place_output_file(fileX, path_input / target_name)
+    # Preflight every destination directory and file slot before mutating path_to_dir.
+    _check_dir_slot(path_to_dir)
+    _check_dir_tree(path_input, base_resolved)
+    if path_output is not None:
+        _check_dir_tree(path_output, base_resolved)
+    for _, dst in planned_moves:
+        _check_file_slot(dst)
+
+    path_to_dir.mkdir(parents=True, exist_ok=True)
+    path_input.mkdir(parents=True, exist_ok=True)
+    if path_output is not None:
+        path_output.mkdir(parents=True, exist_ok=True)
+    for src, dst in planned_moves:
+        _place_output_file(src, dst)
 
     return ser_nml, path_input
 
@@ -1752,10 +1847,17 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
                 _stage_run_files(run_files, Path(dir_staged))
                 _convert_step(dir_staged, dir_out, fromVer, toVer)
         path_to = Path(toDir)
+        planned_moves = [
+            (path_out, path_to / path_out.name)
+            for path_out in sorted(Path(dir_out).iterdir())
+            if path_out.is_file()
+        ]
+        _check_dir_slot(path_to)
+        for _, dst in planned_moves:
+            _check_file_slot(dst)
         path_to.mkdir(parents=True, exist_ok=True)
-        for path_out in sorted(Path(dir_out).iterdir()):
-            if path_out.is_file():
-                _place_output_file(path_out, path_to / path_out.name)
+        for src, dst in planned_moves:
+            _place_output_file(src, dst)
 
 
 def _convert_step(dir_staged, toDir, fromVer, toVer):
@@ -2428,51 +2530,16 @@ def convert_table(
                 rmtree(tempDir_1, ignore_errors=True)
                 rmtree(tempDir_2, ignore_errors=True)
 
-            # Lay out RunControl.nml and converted input tables into toDir
-            ser_nml, path_input = _write_run_output(
+            # Commit RunControl.nml and converted input tables (including any
+            # required GridLayout file generated inside final_dir) into toDir.
+            _write_run_output(
                 final_dir,
                 Path(toDir),
                 source_input_dir=source_input_dir,
                 path_from_dir=Path(fromDir),
                 rename_initial_conditions=True,
+                ensure_grid_layout=_requires_grid_layout(toVer),
             )
-
-    # Ensure expected grid layout file exists (legacy datasets may ship with mismatched names)
-    if _requires_grid_layout(toVer):
-        expected_grid = f"GridLayout{ser_nml['filecode']}.nml"
-        path_expected_grid = path_input / expected_grid
-        if not path_expected_grid.exists():
-            grid_candidates = _iter_matching_files(path_input, "GridLayout*.nml")
-            normalized = expected_grid.lower()
-            matched_candidate = next(
-                (
-                    candidate
-                    for candidate in grid_candidates
-                    if candidate.name.lower() == normalized
-                ),
-                None,
-            )
-
-            if matched_candidate is not None:
-                shutil.copy2(matched_candidate, path_expected_grid)
-                logger_supy.info(
-                    f"Created {expected_grid} from {matched_candidate.name} to match RunControl filecode"
-                )
-            elif grid_candidates:
-                candidate_names = ", ".join(
-                    candidate.name for candidate in grid_candidates
-                )
-                path_expected_grid.write_text(PLACEHOLDER_GRIDLAYOUT, encoding="utf-8")
-                logger_supy.warning(
-                    f"Expected {expected_grid} but found non-matching GridLayout files ({candidate_names}); "
-                    f"created placeholder {expected_grid} instead of copying unrelated layout."
-                )
-            else:
-                path_expected_grid.write_text(PLACEHOLDER_GRIDLAYOUT, encoding="utf-8")
-                logger_supy.info(
-                    f"No GridLayout*.nml files found for filecode {ser_nml['filecode']}; "
-                    f"created placeholder {expected_grid} with default geometry."
-                )
 
     return list_warnings
 

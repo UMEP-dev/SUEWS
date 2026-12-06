@@ -21,7 +21,12 @@ import yaml
 
 from supy._load import load_SUEWS_dict_ModConfig
 from supy.cmd.suews_cli import cli
-from supy.util.converter import convert_table, convert_to_yaml, detect_input_type
+from supy.util.converter import (
+    convert_table,
+    convert_to_yaml,
+    detect_input_type,
+    load_df_state_file,
+)
 from supy.util.converter.table import table as table_mod
 
 pytestmark = [
@@ -1446,3 +1451,182 @@ def test_convert_table_same_release_tolerates_unreadable_stray_copy(tmp_path):
             )
     finally:
         selected_site.chmod(0o600)
+
+
+def test_convert_table_reused_output_dir_regenerates_grid_layout_and_avoids_dangling_symlink(
+    tmp_path,
+):
+    """``GridLayout<filecode>.nml`` is built in staging, not skipped for stale output or dangling links."""
+    src_dir = tmp_path / "run"
+    _build_input_run_dir(src_dir)
+    rc_path = src_dir / "RunControl.nml"
+    rc_text = rc_path.read_text(encoding="utf-8")
+    assert "FileCode='test'" in rc_text
+    rc_path.write_text(
+        rc_text.replace("FileCode='test'", "FileCode='TestSite'"), encoding="utf-8"
+    )
+
+    fresh_out = tmp_path / "fresh"
+    convert_table(
+        str(src_dir), str(fresh_out), "2020a", "2024a", validate_profiles=False
+    )
+    expected_layout = (fresh_out / "Input" / "GridLayoutTestSite.nml").read_bytes()
+    assert b"Placeholder GridLayout" in expected_layout
+
+    # Reused destination with a stale GridLayoutTestSite.nml gets the fresh layout.
+    reused_out = tmp_path / "reused"
+    (reused_out / "Input").mkdir(parents=True)
+    (reused_out / "Input" / "GridLayoutTestSite.nml").write_text(
+        "&geom\nheight = 999.\n/\n", encoding="utf-8"
+    )
+    convert_table(
+        str(src_dir), str(reused_out), "2020a", "2024a", validate_profiles=False
+    )
+    assert (
+        reused_out / "Input" / "GridLayoutTestSite.nml"
+    ).read_bytes() == expected_layout
+
+    # Dangling symlink at GridLayoutTestSite.nml must not create a file outside toDir.
+    outside_dir = tmp_path / "outside"
+    outside_dir.mkdir()
+    outside_target = outside_dir / "should_not_exist.nml"
+    symlink_out = tmp_path / "symlink_out"
+    (symlink_out / "Input").mkdir(parents=True)
+    try:
+        (symlink_out / "Input" / "GridLayoutTestSite.nml").symlink_to(outside_target)
+    except (NotImplementedError, OSError):
+        return
+
+    convert_table(
+        str(src_dir), str(symlink_out), "2020a", "2024a", validate_profiles=False
+    )
+    assert not outside_target.exists()
+    assert not (symlink_out / "Input" / "GridLayoutTestSite.nml").is_symlink()
+    assert (
+        symlink_out / "Input" / "GridLayoutTestSite.nml"
+    ).read_bytes() == expected_layout
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver"),
+    [
+        pytest.param("2020a", "2024a", id="chained-2020a-to-2024a"),
+        pytest.param("2020a", "2020a", id="same-version-2020a"),
+    ],
+)
+def test_convert_table_rejects_directory_collision_before_replacing_runcontrol(
+    tmp_path, from_ver, to_ver
+):
+    """An existing directory at a table destination fails before touching ``RunControl.nml``."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    (out_dir / "Input" / "SUEWS_SiteSelect.txt").mkdir(parents=True)
+    prior_rc = out_dir / "RunControl.nml"
+    prior_rc.write_text("&runcontrol\nfilecode='prior'\n/\n", encoding="utf-8")
+    out_before = _snapshot_dir_bytes(out_dir)
+
+    with pytest.raises(IsADirectoryError, match="existing directory"):
+        convert_table(
+            str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False
+        )
+
+    assert _snapshot_dir_bytes(out_dir) == out_before
+    assert list((out_dir / "Input" / "SUEWS_SiteSelect.txt").iterdir()) == []
+
+
+def test_converter_single_step_rejects_directory_collision_before_writing(tmp_path):
+    """``SUEWS_Converter_single`` refuses a directory collision before touching ``toDir``."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    (out_dir / "SUEWS_SiteSelect.txt").mkdir(parents=True)
+    prior_rc = out_dir / "RunControl.nml"
+    prior_rc.write_text("&runcontrol\nfilecode='prior'\n/\n", encoding="utf-8")
+    out_before = _snapshot_dir_bytes(out_dir)
+
+    with (
+        pytest.warns(FutureWarning, match="convert_table"),
+        pytest.raises(IsADirectoryError, match="existing directory"),
+    ):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
+
+    assert _snapshot_dir_bytes(out_dir) == out_before
+    assert list((out_dir / "SUEWS_SiteSelect.txt").iterdir()) == []
+
+
+def test_convert_to_yaml_accepts_relative_uppercase_runcontrol_basename(
+    tmp_path, monkeypatch
+):
+    """``convert_to_yaml("RUNCONTROL.NML", ...)`` works from inside a 2025a run directory."""
+    src_dir = tmp_path / "2025a_upper"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2025a",
+        src_dir,
+    )
+    tmp_rc = src_dir / "_tmp_rc.nml"
+    upper_rc = src_dir / "RUNCONTROL.NML"
+    (src_dir / "RunControl.nml").rename(tmp_rc)
+    tmp_rc.rename(upper_rc)
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    out_yml = tmp_path / "config.yml"
+
+    monkeypatch.chdir(src_dir)
+    convert_to_yaml("RUNCONTROL.NML", str(out_yml))
+
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
+
+
+def test_convert_to_yaml_accepts_uppercase_pickle_df_state(tmp_path):
+    """Uppercase ``.PKL`` inputs are read as pickle rather than falling through to CSV."""
+    old_csv = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures"
+        / "legacy_format"
+        / "old_df_state.csv"
+    )
+    df = load_df_state_file(old_csv)
+    pkl_path = tmp_path / "state.PKL"
+    df.to_pickle(pkl_path)
+    out_yml = tmp_path / "from_pkl.yml"
+
+    assert detect_input_type(pkl_path) == "df_state"
+    convert_to_yaml(str(pkl_path), str(out_yml))
+
+    assert out_yml.is_file()
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert "sites" in payload
+
+
+def test_suews_convert_json_autodetect_exception_emits_error_envelope(
+    tmp_path, monkeypatch
+):
+    """An exception raised during version auto-detection still emits a JSON error envelope."""
+    src_dir = tmp_path / "run"
+    src_dir.mkdir()
+    rc_path = src_dir / "RunControl.nml"
+    rc_path.write_text('&RunControl\nFileInputPath="./Input/"\n/\n', encoding="utf-8")
+    out_yml = tmp_path / "config.yml"
+
+    def _boom(_path):
+        raise PermissionError("cannot list input directory")
+
+    monkeypatch.setattr("supy.cmd.table_converter.detect_table_version", _boom)
+
+    result = _invoke_suews_convert_with_console_logger([
+        "--input",
+        str(rc_path),
+        "--output",
+        str(out_yml),
+        "--format",
+        "json",
+    ])
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+    assert any(
+        "cannot list input directory" in entry["message"]
+        for entry in envelope["errors"]
+    )

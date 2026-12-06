@@ -249,7 +249,7 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         sys.exit(1)
 
     # Validate output has correct extension
-    if output_path.suffix not in {".yml", ".yaml"}:
+    if output_path.suffix.lower() not in {".yml", ".yaml"}:
         message = "Output file should have .yml or .yaml extension"
         if json_mode:
             list_warnings.append(message)
@@ -338,11 +338,31 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         if not fromVer:
             if not json_mode:
                 click.echo("  Auto-detecting table version...")
-            with (
-                silent_supy_logger() if json_mode else nullcontext(),
-                redirect_stdout(StringIO()) if json_mode else nullcontext(),
-            ):
-                fromVer = detect_table_version(input_path.parent)
+            try:
+                with (
+                    silent_supy_logger() if json_mode else nullcontext(),
+                    redirect_stdout(StringIO()) if json_mode else nullcontext(),
+                ):
+                    fromVer = detect_table_version(input_path.parent)
+            except Exception as e:
+                message = f"Version auto-detection failed: {e}"
+                if json_mode:
+                    _emit_error(
+                        message,
+                        command=command,
+                        started_at=started_at,
+                        data=_result_data(
+                            input_path,
+                            output_path,
+                            input_type,
+                            fromVer,
+                            debug_dir,
+                            no_validate_profiles,
+                        ),
+                        warnings=list_warnings,
+                    )
+                click.secho(f"[ERROR] {message}", fg="red", err=True)
+                sys.exit(1)
             if fromVer:
                 if not json_mode:
                     click.echo(f"  Detected version: {fromVer}")

@@ -737,6 +737,51 @@ class IrrigationParams(
         )
         return inst
 
+    @field_validator("daywat", mode="after")
+    @classmethod
+    def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
+        """Refuse non-finite ``daywat`` weekday flags, and other non-0/1 ones on their own (gh#517).
+
+        The kernel stores these flags as reals but treats them as on/off
+        switches. Whether a flag other than 0 or 1 is refused depends on the
+        water-use method, which belongs to the configuration, so inside a
+        configuration that rule is checked once the configuration is built
+        (``SUEWSConfig._iter_daywat_flag_issues``), from the method it holds.
+        Here only a non-finite flag is refused, since no method reads it as a
+        placeholder. Built on its own, outside a configuration, the component
+        has no water-use method to consult and is checked as if the flags
+        were read. ``None`` is accepted here; under modelled water use an
+        explicit null flag is refused by the configuration's null check
+        (``SUEWSConfig._iter_active_day_profile_null_issues``), while an
+        omitted day takes its default.
+        """
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            daywat_flag_is_valid,
+            daywat_flag_message,
+        )
+
+        standalone = _IRRIGATION_MODELLED_CONTEXT.get() is None
+
+        def _refused(value: float) -> bool:
+            if not math.isfinite(value):
+                return True
+            return standalone and not daywat_flag_is_valid(value)
+
+        bad = [
+            f"{day}={value!r}"
+            for day in _IRRIGATION_WEEKDAYS
+            if (value := getattr(v, day, None)) is not None and _refused(value)
+        ]
+        if not bad:
+            return v
+        if standalone:
+            raise ValueError(daywat_flag_message(bad))
+        raise ValueError(
+            "irrigation.daywat flags must be finite numbers or null; got "
+            f"{', '.join(bad)}."
+        )
+
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
     def _validate_irrigation_doy(cls, v: Any, info: ValidationInfo) -> Any:
@@ -987,9 +1032,22 @@ class IrrigationParams(
 
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
-        daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
-
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
+        # A df_state holds an unset weekday flag as a missing cell: NaN in a
+        # float column (a multi-grid frame where another grid has 0), None in
+        # an object column, pd.NA in a nullable one. Where modelled water use
+        # reads the flags, it becomes NaN, which the 0/1 check refuses, rather
+        # than letting a later export drop the day. Otherwise it reads back as
+        # unset, as the constructor accepts: observed water use leaves the
+        # flags unread, and a component read on its own has no water-use
+        # method to say whether they are read.
+        daywat = WeeklyProfile.from_df_state(
+            df,
+            grid_id,
+            "daywat",
+            missing=float("nan") if water_use_ctx else None,
+        )
+
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active
 
         irr_inactive = water_use_ctx is not None and not (

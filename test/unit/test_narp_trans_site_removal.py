@@ -5,7 +5,8 @@ The kernel only read ``narp_trans_site`` in NARP longwave options 4/5, which no
 These tests pin the user-facing side: the data model no longer carries it,
 migrating a YAML removes it with a log line instead of silently (also when the
 file is already stamped with the current version), loading an unmigrated YAML
-warns, and schema exports for older versions still describe it.
+warns (the unchecked loader keeps it as given), and schema exports for older
+versions still describe it.
 """
 
 from __future__ import annotations
@@ -132,6 +133,18 @@ def test_loading_unmigrated_config_warns_and_drops_narp_trans_site() -> None:
     assert not hasattr(props, "narp_trans_site")
 
 
+def test_unchecked_load_keeps_the_raw_narp_trans_site_value(tmp_path: Path) -> None:
+    """The unchecked loader skips validation by design, so the key survives."""
+    cfg = _load_sample_raw()
+    cfg["sites"][0]["properties"]["narp_trans_site"] = {"value": 1.0}
+    source = tmp_path / "site.yml"
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+
+    config = SUEWSConfig.from_yaml(str(source), use_conditional_validation=False)
+
+    assert config.sites[0]["properties"]["narp_trans_site"] == {"value": 1.0}
+
+
 def test_same_version_migration_drops_narp_trans_site(capsys) -> None:
     """A file already stamped current but still carrying the key is cleaned too."""
     cfg = _load_sample_raw()
@@ -175,7 +188,7 @@ def test_schema_exports_keep_narp_trans_site_before_dev25_only(
     assert "narp_trans_site" in dev24["$defs"]["SiteProperties"]["properties"]
     assert "narp_trans_site" not in current["$defs"]["SiteProperties"]["properties"]
 
-    # The restored dev24 field accepts both input forms on its own...
+    # The restored dev24 field accepts both input forms on its own.
     field_schema = {
         "$defs": dev24["$defs"],
         **dev24["$defs"]["SiteProperties"]["properties"]["narp_trans_site"],
@@ -183,15 +196,21 @@ def test_schema_exports_keep_narp_trans_site_before_dev25_only(
     for value in (0.2, {"value": 0.2}):
         jsonschema.Draft202012Validator(field_schema).validate(value)
 
-    # ...and `suews schema validate` against the file's own (dev24) stamp
-    # reports nothing about the key. (The sample trips the exported JSON
-    # schema on unrelated structured physics options, so only this key is
-    # checked here.)
-    source = tmp_path / "dev24.yml"
+    # Validating a dev24 file against its own version gives the same
+    # diagnostics with and without the key. (The sample trips the exported
+    # JSON schema on unrelated structured physics options, so the lists are
+    # compared rather than required to be empty.)
     dev24_cfg = _dev24_with_narp_trans_site()
-    source.write_text(yaml.safe_dump(dev24_cfg, sort_keys=False), encoding="utf-8")
-    _, errors = validate_file_against_schema(source, schema_version="2026.6.dev24")
-    assert not [err for err in errors if "narp_trans_site" in err], errors
+    without_key = deepcopy(dev24_cfg)
+    del without_key["sites"][0]["properties"]["narp_trans_site"]
+    diagnostics = []
+    for name, payload in (("with.yml", dev24_cfg), ("without.yml", without_key)):
+        path = tmp_path / name
+        path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
+        diagnostics.append(
+            validate_file_against_schema(path, schema_version="2026.6.dev24")
+        )
+    assert diagnostics[0] == diagnostics[1]
 
     # The current export rejects the key (SiteProperties forbids extra keys).
     current_errors = list(

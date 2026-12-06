@@ -1665,6 +1665,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate
         )
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
+        # Removed in dev25; the dev25 step drops (and logs) it on the real
+        # result, so only this throwaway candidate is cleaned silently here.
+        _clear_narp_trans_site_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         SUEWSConfig.model_validate(candidate)
         logs.append(f"legacy xsmd conversion confirmed; original method {context.original_method}; "
@@ -3703,8 +3706,9 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
     for index, site in enumerate(cfg["sites"]):
         props = site.get("properties") if isinstance(site, dict) else None
         if isinstance(props, dict):
-            # Detach first: sites sharing one YAML anchor share this mapping,
-            # and each site should log its own removal.
+            # Detach first: YAML anchors can make sites, or their properties,
+            # share one mapping, and each site should log its own removal.
+            cfg["sites"][index] = site = dict(site)
             site["properties"] = props = dict(props)
             _drop_obsolete_field(
                 props,
@@ -3712,6 +3716,18 @@ def _drop_narp_trans_site(cfg: dict) -> dict:
                 f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
             )
     return cfg
+
+
+def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
+    """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
+
+    Used where an intermediate copy is validated against the current model
+    before the dev25 step has run on the real result, which logs the drop.
+    """
+    for site in candidate.get("sites") or []:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            props.pop("narp_trans_site", None)
 
 
 def _with_narp_trans_site_drop_delta(handler):

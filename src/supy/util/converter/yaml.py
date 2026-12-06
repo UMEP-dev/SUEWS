@@ -1,5 +1,8 @@
 """YAML conversion functionality for SUEWS configuration."""
 
+from collections.abc import Generator
+from contextlib import contextmanager
+import logging
 import os
 from pathlib import Path
 import tempfile
@@ -9,16 +12,50 @@ import click
 import f90nml
 import pandas as pd
 
+from ..._env import logger_supy
 from ..._load import load_InitialCond_grid_df
 from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
-from .table import convert_table, detect_table_version, list_ver_from
+from .table import (
+    IGNORED_SOURCE_TAG,
+    convert_table,
+    detect_table_version,
+    list_ver_from,
+)
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
 TABLE_VER_CURRENT = "2025a"
+
+
+class _IgnoredSourceCollector(logging.Handler):
+    """Keep the table converter's warnings about ignored source files."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if getattr(record, "supy_converter", None) == IGNORED_SOURCE_TAG:
+            self.messages.append(record.getMessage())
+
+
+@contextmanager
+def _collect_ignored_sources() -> Generator[list[str], None, None]:
+    """Collect the table converter's warnings about ignored source files.
+
+    ``suews convert --format json`` silences the console logger and reports
+    the warnings ``convert_to_yaml`` returns, so these warnings are gathered
+    here as well as logged.
+    """
+    handler = _IgnoredSourceCollector()
+    logger_supy.addHandler(handler)
+    try:
+        yield handler.messages
+    finally:
+        logger_supy.removeHandler(handler)
 
 
 class _TableLoadError(Exception):
@@ -427,9 +464,11 @@ def convert_to_yaml(
             table_dir = input_path.parent
             click.echo(f"Processing table files from: {table_dir}")
 
-            df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
-                table_dir, from_ver, debug_dir, validate_profiles
-            )
+            with _collect_ignored_sources() as ignored_sources:
+                df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
+                    table_dir, from_ver, debug_dir, validate_profiles
+                )
+            list_warnings.extend(ignored_sources)
 
             click.echo("Creating YAML configuration...")
             try:

@@ -943,7 +943,7 @@ class TestTableVersionDetectionAndHelpers:
         norc_dir.mkdir()
         (norc_dir / "SUEWS_SiteSelect.txt").write_text("1\nCode\n", encoding="utf-8")
         file_list = table_mod._build_file_list(str(norc_dir), "2020a")
-        assert ("", "SUEWS_SiteSelect.txt") in file_list
+        assert norc_dir / "SUEWS_SiteSelect.txt" in file_list
 
         # _read_nml_value on missing/malformed and missing key.
         assert table_mod._read_nml_value(tmp_path / "absent.nml", "k") is None

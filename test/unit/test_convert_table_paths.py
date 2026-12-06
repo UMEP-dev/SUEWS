@@ -7,13 +7,17 @@ parent-relative ``../``, or Windows drive/UNC path), while leaving
 preserve the user's configured output destination.
 """
 
+import json
+import logging
 from pathlib import Path
 import shutil
 
+from click.testing import CliRunner
 import f90nml
 import pytest
 import yaml
 
+from supy.cmd.table_converter import convert_table_cmd
 from supy.util.converter import convert_table, convert_to_yaml
 from supy.util.converter.table import table as table_mod
 
@@ -679,18 +683,28 @@ def _site_lat(path_siteselect: Path) -> float:
     return float(lines[2].split()[lines[1].split().index("lat")])
 
 
-def _record_warnings(monkeypatch) -> list[str]:
-    """Capture the converter's warnings about ignored source files."""
-    messages: list[str] = []
-    original = table_mod.logger_supy.warning
+class _WarningRecords(logging.Handler):
+    """Keep every WARNING-or-worse message the SuPy logger emits."""
 
-    def _warning(msg, *args, **kwargs):
-        if str(msg).startswith("Ignoring "):
-            messages.append(str(msg))
-        return original(msg, *args, **kwargs)
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
 
-    monkeypatch.setattr(table_mod.logger_supy, "warning", _warning)
-    return messages
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    def naming(self, path: Path) -> list[str]:
+        """Return the messages that name ``path``."""
+        return [msg for msg in self.messages if str(path) in msg]
+
+
+@pytest.fixture
+def supy_warnings():
+    """Capture the SuPy logger's warnings (it does not propagate to root)."""
+    handler = _WarningRecords()
+    table_mod.logger_supy.addHandler(handler)
+    yield handler
+    table_mod.logger_supy.removeHandler(handler)
 
 
 def _add_stray_copies(src_dir: Path) -> float:
@@ -713,6 +727,17 @@ def _add_stray_copies(src_dir: Path) -> float:
     return lat_run
 
 
+def _build_input_run_dir(src_dir: Path) -> None:
+    """Build a 2020a run directory whose tables sit in ``Input/``."""
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Output/",
+    )
+
+
 @pytest.mark.parametrize(
     ("from_ver", "to_ver", "stray_names"),
     [
@@ -727,25 +752,19 @@ def _add_stray_copies(src_dir: Path) -> float:
     ],
 )
 def test_convert_table_reads_tables_from_fileinputpath_over_root(
-    tmp_path, monkeypatch, from_ver, to_ver, stray_names
+    tmp_path, supy_warnings, from_ver, to_ver, stray_names
 ):
     """A stray copy beside RunControl.nml does not replace the FileInputPath one.
 
     The run reads tables and namelists from ``FileInputPath``, so conversion
-    uses those copies and reports each ignored root copy that differs
-    (gh#2649). A namelist only the root has is still used, without a warning.
+    uses those copies and warns once about each differing root copy, naming
+    both files (gh#2649). A namelist only the root has is still used, without
+    a warning.
     """
     src_dir = tmp_path / "run"
     out_dir = tmp_path / "out"
-    _build_run_dir(
-        "2020a",
-        src_dir,
-        tables_dir=src_dir / "Input",
-        file_input_path="./Input/",
-        file_output_path="./Output/",
-    )
+    _build_input_run_dir(src_dir)
     lat_run = _add_stray_copies(src_dir)
-    warnings = _record_warnings(monkeypatch)
 
     convert_table(str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False)
 
@@ -753,52 +772,52 @@ def test_convert_table_reads_tables_from_fileinputpath_over_root(
     estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
     assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
     assert (out_dir / "Input" / "CBLInput.nml").is_file()
-    expected = [
-        f"Ignoring {src_dir / name}: it differs from {src_dir / 'Input' / name}"
-        for name in sorted(stray_names)
-    ]
-    assert sorted(msg.split(", which is")[0] for msg in warnings) == expected
+    for name in stray_names:
+        (msg,) = supy_warnings.naming(src_dir / name)
+        assert str(src_dir / "Input" / name) in msg
+    assert supy_warnings.naming(src_dir / "CBLInput.nml") == []
 
 
-def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, monkeypatch):
+def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, supy_warnings):
     """A root copy with the same bytes as the FileInputPath one is not reported."""
     src_dir = tmp_path / "run"
-    _build_run_dir(
-        "2020a",
-        src_dir,
-        tables_dir=src_dir / "Input",
-        file_input_path="./Input/",
-        file_output_path="./Output/",
-    )
+    _build_input_run_dir(src_dir)
     shutil.copyfile(
         src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
     )
-    warnings = _record_warnings(monkeypatch)
 
     convert_table(
         str(src_dir), str(tmp_path / "out"), "2020a", "2024a", validate_profiles=False
     )
 
-    assert warnings == []
+    assert supy_warnings.naming(src_dir / "SUEWS_SiteSelect.txt") == []
 
 
-def _case_sensitive_fs(directory: Path) -> bool:
-    """Return True when ``directory`` can hold names differing only in case."""
-    probe_lower, probe_upper = directory / "case_probe", directory / "CASE_PROBE"
-    probe_lower.write_text("a", encoding="utf-8")
-    probe_upper.write_text("b", encoding="utf-8")
-    sensitive = probe_lower.read_text(encoding="utf-8") == "a"
-    for path in (probe_lower, probe_upper):
-        path.unlink(missing_ok=True)
-    return sensitive
+def test_convert_table_flat_layout_reports_nothing(tmp_path, supy_warnings):
+    """With ``FileInputPath`` at the root, each file is one source, not a duplicate."""
+    src_dir = tmp_path / "flat"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir,
+        file_input_path="./",
+        file_output_path="./Output/",
+    )
+    out_dir = tmp_path / "out"
+
+    convert_table(str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False)
+
+    assert supy_warnings.naming(src_dir) == []
+    assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == _site_lat(
+        src_dir / "SUEWS_SiteSelect.txt"
+    )
 
 
-def test_select_source_files_precedence_and_staged_names(tmp_path, monkeypatch):
-    """Precedence, rule-name staging and reporting in ``_select_source_files``.
+def test_select_source_files_takes_runcontrol_from_root(tmp_path, supy_warnings):
+    """``RunControl.nml`` comes from the root, even when FileInputPath has one.
 
-    FileInputPath wins for tables, the root ``RunControl.nml`` wins for the
-    control file, a root-only file is a fallback, and each file staged under
-    a name the conversion rules know is staged under the rules' spelling.
+    FileInputPath was read from the root control file, so that one is staged;
+    a differing ``RunControl.nml`` inside FileInputPath is reported.
     """
     root = tmp_path / "run"
     input_dir = root / "Input"
@@ -807,105 +826,34 @@ def test_select_source_files_precedence_and_staged_names(tmp_path, monkeypatch):
     (input_dir / "RunControl.nml").write_text(
         "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
     )
-    (input_dir / "suews_veg.txt").write_text("input\n", encoding="utf-8")
-    (root / "SUEWS_Veg.txt").write_text("root\n", encoding="utf-8")
+    (input_dir / "SUEWS_Veg.txt").write_text("input\n", encoding="utf-8")
     (root / "SUEWS_Water.txt").write_text("root only\n", encoding="utf-8")
-    warnings = _record_warnings(monkeypatch)
 
     selected = table_mod._select_source_files(input_dir, root, ("SUEWS_*.txt", "*.nml"))
 
-    assert [(p.resolve(), name) for p, name in selected] == [
-        ((root / "RunControl.nml").resolve(), "RunControl.nml"),
-        ((input_dir / "suews_veg.txt").resolve(), "SUEWS_Veg.txt"),
-        ((root / "SUEWS_Water.txt").resolve(), "SUEWS_Water.txt"),
+    assert selected == [
+        root / "RunControl.nml",
+        root / "SUEWS_Water.txt",
+        input_dir / "SUEWS_Veg.txt",
     ]
-    assert len(warnings) == 2
+    (msg,) = supy_warnings.naming(input_dir / "RunControl.nml")
+    assert str(root / "RunControl.nml") in msg
 
 
-def test_select_source_files_keeps_exact_root_runcontrol(tmp_path, monkeypatch):
-    """Of two root control-file spellings, the exact ``RunControl.nml`` is used.
+def test_converter_single_step_reads_tables_from_fileinputpath(tmp_path):
+    """``SUEWS_Converter_single`` on a structured run directory follows the same rule.
 
-    Conversion reads ``FileInputPath`` from ``RunControl.nml``, so the staged
-    control file must be that one, not another spelling sorting after it.
-    """
-    root = tmp_path / "run"
-    root.mkdir()
-    if not _case_sensitive_fs(root):
-        pytest.skip("file system cannot hold names differing only in case")
-    (root / "RunControl.nml").write_text("&runcontrol\n/\n", encoding="utf-8")
-    (root / "runcontrol.nml").write_text(
-        "&runcontrol\nfilecode='other'\n/\n", encoding="utf-8"
-    )
-    warnings = _record_warnings(monkeypatch)
-
-    selected = table_mod._select_source_files(root / "Input", root, ("*.nml",))
-
-    assert selected == [(root / "RunControl.nml", "RunControl.nml")]
-    assert [msg.split(":")[0] for msg in warnings] == [
-        f"Ignoring {root / 'runcontrol.nml'}"
-    ]
-
-
-def test_select_source_files_reports_case_only_duplicates_in_input(
-    tmp_path, monkeypatch
-):
-    """Two input tables whose names differ only in case: one used, one reported."""
-    root = tmp_path / "run"
-    input_dir = root / "Input"
-    input_dir.mkdir(parents=True)
-    if not _case_sensitive_fs(input_dir):
-        pytest.skip("file system cannot hold names differing only in case")
-    (input_dir / "SUEWS_Veg.txt").write_text("upper\n", encoding="utf-8")
-    (input_dir / "suews_veg.txt").write_text("lower\n", encoding="utf-8")
-    warnings = _record_warnings(monkeypatch)
-
-    selected = table_mod._select_source_files(input_dir, root, ("*.nml",))
-
-    assert selected == [(input_dir / "SUEWS_Veg.txt", "SUEWS_Veg.txt")]
-    assert len(warnings) == 1
-    assert warnings[0].startswith(f"Ignoring {input_dir / 'suews_veg.txt'}:")
-
-
-def test_convert_table_migrates_lowercase_input_table_shadowing_root_copy(
-    tmp_path, monkeypatch
-):
-    """A lower-case FileInputPath table beside a stray root copy is migrated.
-
-    The input bytes are staged under the rules' spelling, so the chained
-    conversion adds the new columns to them instead of to a placeholder.
+    A direct single-step call copies from ``FileInputPath`` and the root; the
+    stray root copy no longer overwrites the table the run reads.
     """
     src_dir = tmp_path / "run"
     out_dir = tmp_path / "out"
-    _build_run_dir(
-        "2020a",
-        src_dir,
-        tables_dir=src_dir / "Input",
-        file_input_path="./Input/",
-        file_output_path="./Output/",
-    )
-    if not _case_sensitive_fs(src_dir):
-        pytest.skip("file system cannot hold names differing only in case")
-    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
-    shutil.copyfile(
-        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
-    )
-    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
-    (src_dir / "Input" / "SUEWS_SiteSelect.txt").rename(
-        src_dir / "Input" / "suews_siteselect.txt"
-    )
-    _record_warnings(monkeypatch)
+    _build_input_run_dir(src_dir)
+    lat_run = _add_stray_copies(src_dir)
 
-    convert_table(str(src_dir), str(out_dir), "2020a", "2025a", validate_profiles=False)
+    table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
 
-    siteselect = [
-        p
-        for p in (out_dir / "Input").iterdir()
-        if p.name.lower() == "suews_siteselect.txt"
-    ]
-    assert [p.name for p in siteselect] == ["SUEWS_SiteSelect.txt"]
-    assert _site_lat(siteselect[0]) == lat_run
-    header = siteselect[0].read_text(encoding="utf-8").splitlines()[1].split()
-    assert "n_buildings" in header
+    assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == lat_run
 
 
 @pytest.mark.parametrize(
@@ -916,7 +864,8 @@ def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ve
     """The converted YAML carries the FileInputPath table, not a stray root copy.
 
     Reproduces gh#2649 through the public entry point, with the release given
-    and with it detected after a failed direct load.
+    and with it detected after a failed direct load. The ignored copy is in
+    the returned warnings, which ``suews convert --format json`` reports.
     """
     src_dir = tmp_path / "2024a"
     shutil.copytree(
@@ -930,7 +879,48 @@ def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ve
     _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
     out_yml = tmp_path / "config.yml"
 
-    convert_to_yaml(str(src_dir / "RunControl.nml"), str(out_yml), from_ver=from_ver)
+    list_warnings = convert_to_yaml(
+        str(src_dir / "RunControl.nml"), str(out_yml), from_ver=from_ver
+    )
 
     payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
     assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
+    stray = src_dir / "SUEWS_SiteSelect.txt"
+    assert [w for w in list_warnings if str(stray) in w] == [
+        f"Ignoring {stray}: it differs from "
+        f"{src_dir.resolve() / 'Input' / 'SUEWS_SiteSelect.txt'}, which the "
+        "conversion reads instead."
+    ]
+
+
+def test_suews_convert_json_reports_ignored_stray_table(tmp_path):
+    """``suews convert --format json`` lists the ignored stray table once."""
+    src_dir = tmp_path / "2024a"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
+        src_dir,
+    )
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    out_yml = tmp_path / "config.yml"
+
+    result = CliRunner().invoke(
+        convert_table_cmd,
+        [
+            "--input",
+            str(src_dir / "RunControl.nml"),
+            "--output",
+            str(out_yml),
+            "--from",
+            "2024a",
+            "--format",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    stray = str(src_dir / "SUEWS_SiteSelect.txt")
+    assert len([w for w in envelope["warnings"] if stray in w]) == 1

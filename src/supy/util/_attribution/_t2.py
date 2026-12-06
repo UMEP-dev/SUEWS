@@ -249,7 +249,7 @@ def diagnose_t2(
       flux_total     : +0.50 degC (17.9%)
       resistance     : +0.18 degC ( 6.4%)
       air_props      : +0.02 degC ( 0.7%)
-
+    <BLANKLINE>
     Closure residual: 1.23e-15 degC
 
     >>> result.plot()  # Visualise decomposition

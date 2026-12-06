@@ -220,7 +220,7 @@ def diagnose_q2(
       flux_total     : +0.18 g/kg (22.5%)
       resistance     : +0.06 g/kg ( 7.5%)
       air_props      : +0.01 g/kg ( 1.2%)
-
+    <BLANKLINE>
     Closure residual: 1.23e-15 g/kg
 
     >>> result.plot()  # Visualise decomposition

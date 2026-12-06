@@ -91,7 +91,7 @@ def cal_z0zd(
 
     Parameters
     ----------
-    ser_qh : pd.DataFrame
+    ser_qh : pd.Series
         sensible heat flux [W/m^2]
     ser_ustar : pd.Series
         friction velocity [m/s]

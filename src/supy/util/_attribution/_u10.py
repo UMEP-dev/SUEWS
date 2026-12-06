@@ -221,7 +221,7 @@ def diagnose_u10(
       forcing        : +0.92 m/s (49.7%)
       roughness      : +0.65 m/s (35.1%)
       stability      : +0.28 m/s (15.1%)
-
+    <BLANKLINE>
     Closure residual: 1.23e-15 m/s
 
     >>> result.plot()  # Visualise decomposition

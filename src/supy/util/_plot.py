@@ -44,20 +44,20 @@ def plot_day_clm(df_var, fig=None, ax=None, show_dif=False, col_ref="Obs"):
     ----------
     df_var : pd.DataFrame
         DataFrame containing variables to plot with datetime as index.
-    show_dif : bool
-        flag to determine if differences against `col_ref` should be plotted.
     fig : matplotlib.figure.Figure, optional
         Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
     ax : matplotlib.axes.Axes, optional
         Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
+    show_dif : bool
+        flag to determine if differences against `col_ref` should be plotted.
     col_ref : str
         name of column that is used as reference to show differences instead of original values.
 
-
     Returns
     -------
-    MPL.figure
-        figure showing median lines and IQR in shadings
+    tuple
+        `(fig, ax)` showing median lines and IQR in shadings; `(fig, ax, ax2)` when
+        `show_dif=True`, where `ax2` is the twin axes holding the differences.
 
     """
     import matplotlib.dates as mdates
@@ -140,25 +140,25 @@ def plot_comp(
     Parameters
     ----------
     df_var : pd.DataFrame
-        DataFrame containing variables to plot with datetime as index.
-        Two columns, 'Obs' and 'Sim' for observations and simulation results, respectively, must exist.
+        DataFrame with observations in column 'Obs' and simulation results in column 'Sim'.
+        If either column is missing, the first column is used as observations and the
+        second as simulation results. Rows with any missing value are dropped.
     scatter_kws : dict
         keyword arguments passed to `sns.regplot`. By default, `{"alpha": 0.1, "s": 0.3, "color": "k"}`.
-    show_pdf : bool
-        if a PDF overlay should be added. By default, `False`.
     kde_kws : dict | None, optional
         keyword arguments passed to `sns.kdeplot` when `show_pdf=True`.
         By default, `{"fill": True, "thresh": 0.05, "levels": 4}`.
+    show_pdf : bool
+        if a PDF overlay should be added. By default, `False`.
     fig : matplotlib.figure.Figure, optional
         Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
     ax : matplotlib.axes.Axes, optional
         Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
 
-
     Returns
     -------
-    MPL.figure
-        figure showing 1:1 line plot
+    tuple
+        `(fig, ax)` of the scatter plot with its 1:1 and regression lines.
 
     """
     # import when used for better performance in loading supy
@@ -386,19 +386,18 @@ def plot_rsl(
     var : str, optional
         Varible to plot; must be one of 'U', 'T', or 'q'; or use `None` to plot all; by default None
     fig : matplotlib.figure.Figure, optional
-        Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
+        Figure to draw on when `var` names one variable. If omitted, the figure of `ax`
+        is used, or a new one is created. Ignored when `var` is None.
     ax : matplotlib.axes.Axes, optional
-        Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
+        Axes to draw on when `var` names one variable. If omitted, the current axes of
+        `fig` are used, or new ones are created. Ignored when `var` is None.
 
     Returns
     -------
-    tuple
-        `(fig,ax)` of plot.
-
-    Raises
-    ------
-    issue
-        If an invalid variable is specified, an issue will be raised.
+    tuple or None
+        `(fig, ax)` when `var` names one variable; `(fig, axes)` with a new figure of
+        three subplots when `var` is None; None, after logging an error, when `var`
+        is any other value.
     """
 
     # import when used for better performance in loading supy

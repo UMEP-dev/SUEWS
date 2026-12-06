@@ -1,5 +1,5 @@
 {
-  "converter_commit": "1681c54339d189a5d1ba6c30c216595cc33a6937",
+  "converter_commit": "24ff640f178280196ef1270fb8f8ad2547b099a0",
   "converter_blob": "8bb18b7c5d2342f9bf7d6470c7fc8fdb2835993c",
   "releases": {
     "2025.10.15": {
@@ -21,6 +21,14 @@
     "2026.6.5": {
       "tag_commit": "4549d784f8871754079440d72bfec312a4edb55c",
       "sample_sha256": "4f89a598d7c8f1472be88c5bfc0d598f434610d0b075cb64596d43c723d4cb26"
+    }
+  },
+  "variants": {
+    "pascal_controls_2026.6.5": {
+      "from_ver": "2026.6.5"
+    },
+    "pascal_controls_2026.6.dev3": {
+      "from_ver": "2026.6.dev3"
     }
   }
 }

@@ -56,6 +56,8 @@ before it switched to the field-name ledger (#2690), written by
 `scripts/data_model/upgrade_release_fixtures.py`. `upgraded/manifest.json`
 records each tag's commit, the SHA-256 of its sample (the fixture must match
 it) and the converter's commit and git blob id. `test/unit/test_field_names_converter.py`
-requires today's converter to reproduce these outputs byte for byte and the
-loader to accept them. Regenerate only when an upgrade's output is meant to
+requires today's converter to reproduce the same data (mapping key order
+aside) and the loader to accept it. `upgraded/variants/` holds hand-made
+inputs that no release sample covers (STEBBS controls spelled by their
+PascalCase bridge names) with the old converter's outputs. Regenerate only when an upgrade's output is meant to
 change, and say why in the pull request.

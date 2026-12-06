@@ -14,11 +14,16 @@ schema a user may still hold. For each one this script
    the outputs (compare the blob with
    ``git rev-parse <commit>:src/supy/util/converter/yaml_upgrade.py``).
 
+It also upgrades a few hand-made variants (``VARIANTS``) that exercise
+converter behaviour no release sample reaches, such as STEBBS controls spelled
+by their PascalCase bridge names; each variant's input and output are written
+under ``upgraded/variants``.
+
 ``test/unit/test_field_names_converter.py`` then requires the converter of any
-later checkout to reproduce these outputs exactly and the loader to accept
-them, so a change to how the converter renames fields is checked against the
-converter it replaced. Regenerate only when an upgrade's output is meant to
-change, and say why in the pull request.
+later checkout to reproduce the same data (mapping key order aside) and the
+loader to accept it, so a change to how the converter renames fields is
+checked against the converter it replaced. Regenerate only when an upgrade's
+output is meant to change, and say why in the pull request.
 
 Run from the repository root of a clone that has the release tags::
 
@@ -36,13 +41,50 @@ import re
 import subprocess
 import sys
 
+import yaml
+
 from supy.util.converter.yaml_upgrade import upgrade_yaml
 
 SAMPLE = "src/supy/sample_data/sample_config.yml"
 CONVERTER = "src/supy/util/converter/yaml_upgrade.py"
 RELEASES = Path("test/fixtures/release_configs")
 UPGRADED = RELEASES / "upgraded"
+VARIANTS_DIR = UPGRADED / "variants"
 _RELEASE_TAG = re.compile(r"^\d{4}\.\d{1,2}\.\d{1,2}$")
+
+# The six STEBBS controls #1830 added at 2026.6.dev4, spelled by their
+# PascalCase bridge column names, which the loader and the converter also take.
+PASCAL_CONTROLS = {
+    "InternalShading": {"value": 1},
+    "ReductionFactorShading": {"value": 0.5},
+    "TemperatureThresholdShading": {"value": 26.0},
+    "RadiationThresholdShading": {"value": 250.0},
+    "DestinationWasteHeat": {"value": 1},
+    "FractionConvectiveHeating": {"value": 0.6},
+}
+
+
+def _with_pascal_controls(tag: str) -> dict:
+    """Return the *tag* release sample with the PascalCase controls in each STEBBS block."""
+    cfg = yaml.safe_load((RELEASES / f"{tag}.yml").read_text(encoding="utf-8"))
+    for site in cfg["sites"]:
+        site["properties"]["stebbs"].update(PASCAL_CONTROLS)
+    return cfg
+
+
+def _dev3_pascal_controls() -> dict:
+    """Return a minimal 2026.6.dev3 document holding the PascalCase controls."""
+    return {
+        "schema_version": "2026.6.dev3",
+        "sites": [{"name": "variant", "properties": {"stebbs": dict(PASCAL_CONTROLS)}}],
+    }
+
+
+# name -> (from_ver, builder): inputs no release sample covers.
+VARIANTS = {
+    "pascal_controls_2026.6.5": ("2026.6.5", lambda: _with_pascal_controls("2026.6.5")),
+    "pascal_controls_2026.6.dev3": ("2026.6.dev3", _dev3_pascal_controls),
+}
 
 
 def _git(*args: str) -> str:
@@ -91,6 +133,14 @@ def main() -> None:
             "tag_commit": _git("rev-list", "-n", "1", tag).strip(),
             "sample_sha256": hashlib.sha256(released).hexdigest(),
         }
+    VARIANTS_DIR.mkdir(parents=True, exist_ok=True)
+    manifest["variants"] = {}
+    for name, (from_ver, build) in VARIANTS.items():
+        source = VARIANTS_DIR / f"{name}.input.yml"
+        source.write_text(yaml.safe_dump(build(), sort_keys=False), encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()):
+            upgrade_yaml(source, VARIANTS_DIR / f"{name}.yml", from_ver=from_ver)
+        manifest["variants"][name] = {"from_ver": from_ver}
     (UPGRADED / "manifest.json").write_text(
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )

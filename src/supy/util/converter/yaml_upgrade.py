@@ -1156,7 +1156,10 @@ def _migrate_2026_6_dev3_to_2026_6_dev4(cfg: dict) -> dict:
     The new shading and heating inputs are optional. Model defaults retain
     disabled shading, indoor waste heat and entirely convective heating;
     explicitly supplied controls must also survive the upgrade unchanged.
+    A control spelled by its PascalCase bridge column name (``InternalShading``)
+    is rewritten to its YAML name, as the field-name ledger records.
     """
+    _apply_ledger_renames(cfg, "2026.6.dev3", "2026.6.dev4", _STEBBS)
     return cfg
 
 

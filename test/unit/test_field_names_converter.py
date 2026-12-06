@@ -46,6 +46,10 @@ def test_every_release_tag_with_a_sample_is_pinned():
     """The manifest covers the five formal releases that ship a YAML sample."""
     assert _TAGS == ("2025.10.15", "2025.11.20", "2026.1.28", "2026.4.3", "2026.6.5")
     assert {path.stem for path in _UPGRADED.glob("*.yml")} == set(_TAGS)
+    assert {path.stem for path in _VARIANTS.glob("*.yml")} == {
+        *_MANIFEST["variants"],
+        *(f"{name}.input" for name in _MANIFEST["variants"]),
+    }
 
 
 @pytest.mark.parametrize("tag", _TAGS)
@@ -127,6 +131,62 @@ def test_the_loader_accepts_the_pinned_upgrade(tag):
 def test_the_loader_accepts_the_new_upgrade(tag, upgraded):
     """What the converter in this checkout writes loads under the current schema."""
     SUEWSConfig.from_yaml(upgraded / f"{tag}.yml")
+
+
+_VARIANTS = _UPGRADED / "variants"
+_PASCAL_TO_SNAKE = {
+    "InternalShading": "internal_shading",
+    "ReductionFactorShading": "reduction_factor_shading",
+    "TemperatureThresholdShading": "temperature_threshold_shading",
+    "RadiationThresholdShading": "radiation_threshold_shading",
+    "DestinationWasteHeat": "destination_waste_heat",
+    "FractionConvectiveHeating": "fraction_convective_heating",
+}
+
+
+def _upgrade_variant(name: str, tmp_path: Path) -> Path:
+    out = tmp_path / f"{name}.yml"
+    upgrade_yaml(
+        _VARIANTS / f"{name}.input.yml",
+        out,
+        from_ver=_MANIFEST["variants"][name]["from_ver"],
+    )
+    return out
+
+
+def test_pascal_controls_in_a_released_file_upgrade_as_before(tmp_path):
+    """A 2026.6.5 file with the STEBBS controls in PascalCase upgrades as before.
+
+    No release sample holds these spellings, so the release oracle cannot see
+    them; the old converter rewrote them to snake_case, and so must this one.
+    """
+    name = "pascal_controls_2026.6.5"
+    fresh = _upgrade_variant(name, tmp_path)
+    assert _differences(_load(_VARIANTS / f"{name}.yml"), _load(fresh)) == []
+    stebbs = [site["properties"]["stebbs"] for site in _load(fresh)["sites"]]
+    assert all(set(_PASCAL_TO_SNAKE.values()) <= set(block) for block in stebbs)
+    SUEWSConfig.from_yaml(fresh)
+
+
+def test_pascal_controls_in_a_dev3_file_are_now_renamed(tmp_path):
+    """The one deliberate change: a file labelled before 2026.6.dev4 is rewritten too.
+
+    The old converter rewrote the PascalCase spellings only on its 2026.5
+    path, so a 2026.6.dev1 to dev3 file kept them. The ledger dates the
+    rename at 2026.6.dev4, when the fields arrived, so upgrading any earlier
+    file past it rewrites them. The pinned old output and the new output
+    differ by exactly those six keys.
+    """
+    name = "pascal_controls_2026.6.dev3"
+    pinned = _load(_VARIANTS / f"{name}.yml")
+    fresh = _load(_upgrade_variant(name, tmp_path))
+    old_block = pinned["sites"][0]["properties"]["stebbs"]
+    assert set(_PASCAL_TO_SNAKE) <= set(old_block)
+    expected = {
+        _PASCAL_TO_SNAKE.get(key, key): value for key, value in old_block.items()
+    }
+    pinned["sites"][0]["properties"]["stebbs"] = expected
+    assert _differences(pinned, fresh) == []
 
 
 # Renames the converter applies in handler code rather than by reading the

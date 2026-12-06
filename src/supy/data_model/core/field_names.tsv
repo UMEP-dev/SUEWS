@@ -498,12 +498,18 @@ CO2Params	2026.6.dev3	rename	trafficrate	traffic_rate			#1688	schema 2026.6.dev3
 CO2Params	2026.6.dev3	rename	trafficunits	type_traffic_rate			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	traffprof_24hr	profile_traffic_24hr			#1688	schema 2026.6.dev3	
 OutputControl	2026.6.dev3	add		timestamp_reference				schema 2026.6.dev3	
-StebbsProperties	2026.6.dev4	add		destination_waste_heat			#1830	schema 2026.6.dev4	#1830: STEBBS shading and heating controls (2026.6.dev4), added in snake_case; the (dev3 -> dev4) handler leaves documents unchanged. The loader also accepts their PascalCase bridge column names, which no YAML schema ever used; #2690 PR 2 settles that.
-StebbsProperties	2026.6.dev4	add		fraction_convective_heating			#1830	schema 2026.6.dev4	
-StebbsProperties	2026.6.dev4	add		internal_shading			#1830	schema 2026.6.dev4	
-StebbsProperties	2026.6.dev4	add		radiation_threshold_shading			#1830	schema 2026.6.dev4	
-StebbsProperties	2026.6.dev4	add		reduction_factor_shading			#1830	schema 2026.6.dev4	
-StebbsProperties	2026.6.dev4	add		temperature_threshold_shading			#1830	schema 2026.6.dev4	
+StebbsProperties	2026.6.dev4	add		DestinationWasteHeat			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	#1830 added these STEBBS shading and heating controls at 2026.6.dev4, spelled in snake_case in the schema. The loader and the converter also take their PascalCase bridge column names (field_renames.STEBBSPROPERTIES_RENAMES from 6aae28c5c on), and the converter rewrites them to snake_case. Recorded as the field arriving under that spelling and renamed in the same version: upgrading past 2026.6.dev4 rewrites it, and no earlier version knows either spelling.
+StebbsProperties	2026.6.dev4	rename	DestinationWasteHeat	destination_waste_heat			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		FractionConvectiveHeating			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	rename	FractionConvectiveHeating	fraction_convective_heating			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		InternalShading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	rename	InternalShading	internal_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		RadiationThresholdShading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	rename	RadiationThresholdShading	radiation_threshold_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		ReductionFactorShading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	rename	ReductionFactorShading	reduction_factor_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	add		TemperatureThresholdShading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
+StebbsProperties	2026.6.dev4	rename	TemperatureThresholdShading	temperature_threshold_shading			#1830	table field_renames:STEBBSPROPERTIES_RENAMES 6aae28c5c	
 OutputControl	2026.6.dev5	add		stream_chunk				schema 2026.6.dev5	
 ModelControl	2026.6.dev6	add		diag_qs				schema 2026.6.dev6	
 ModelControl	2026.6.dev6	add		flag_test				schema 2026.6.dev6	

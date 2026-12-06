@@ -1,0 +1,21 @@
+schema_version: 2026.6.dev24
+sites:
+- name: variant
+  properties:
+    stebbs:
+      InternalShading:
+        value: 1
+      ReductionFactorShading:
+        value: 0.5
+      TemperatureThresholdShading:
+        value: 26.0
+      RadiationThresholdShading:
+        value: 250.0
+      DestinationWasteHeat:
+        value: 1
+      FractionConvectiveHeating:
+        value: 0.6
+    anthropogenic_emissions:
+      co2:
+        emission_co2_point_source:
+          value: 0.0

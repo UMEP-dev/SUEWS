@@ -56,8 +56,9 @@ def plot_day_clm(df_var, fig=None, ax=None, show_dif=False, col_ref="Obs"):
     Returns
     -------
     tuple
-        `(fig, ax)` showing median lines and IQR in shadings; `(fig, ax, ax2)` when
-        `show_dif=True`, where `ax2` is the twin axes holding the differences.
+        `(fig, ax)` with median lines and IQR shading on `ax`. With `show_dif=True`,
+        `(fig, ax, ax2)`: `ax` holds the median differences from `col_ref`, the twin
+        axes `ax2` holds the median of `col_ref` itself, and no IQR shading is shown.
 
     """
     import matplotlib.dates as mdates
@@ -142,7 +143,9 @@ def plot_comp(
     df_var : pd.DataFrame
         DataFrame with observations in column 'Obs' and simulation results in column 'Sim'.
         If either column is missing, the first column is used as observations and the
-        second as simulation results. Rows with any missing value are dropped.
+        second as simulation results. Rows with a missing value in any column are
+        dropped for the scatter plot and regression; the optional PDF overlay uses
+        the observation and simulation columns as given.
     scatter_kws : dict
         keyword arguments passed to `sns.regplot`. By default, `{"alpha": 0.1, "s": 0.3, "color": "k"}`.
     kde_kws : dict | None, optional

@@ -608,7 +608,8 @@ def evaluate() -> dict:
         # family -> patterns where the source-following declaration was seen
         # to differ from the engine (see _SOURCE_DIFFERENCES)
         "source_differences": {},
-        # pattern -> [(config, concrete path, engine says read)], for the sweep
+        # pattern -> [(snapshot, concrete path, engine says read)], for the
+        # sweep; the snapshot holds only the values its conditions read
         "answers": {},
         "switches": switches,
         # (context index, axis, edits, accepted) of each context setting
@@ -662,7 +663,7 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
         compiled = graph.is_read(config, path)
         result["asked"].setdefault(rc.pattern_of(path), set()).add(compiled)
         result["answers"].setdefault(rc.pattern_of(path), []).append((
-            config,
+            _snapshot(graph, rc.pattern_of(path), _dotted(path), config),
             _dotted(path),
             not inactive,
         ))
@@ -689,6 +690,51 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
                     f"unread (below {stop})",
                     compiled,
                 ))
+
+
+_SWEEP_SOURCES: dict[str, set[str]] = {}
+
+
+def _sweep_sources(graph: rc.ActivationGraph, pattern: str) -> set[str]:
+    """Every source path a sweep mutant of *pattern*'s condition can read.
+
+    A mutant replaces one declaration the field carries (its own or a
+    per-child override) and keeps the parent's condition, so its sources are
+    among those of the parent condition and of each declaration resolved on
+    its own (resolved apart, so a ``never`` elsewhere cannot hide them).
+    """
+    if pattern not in _SWEEP_SOURCES:
+        node = graph.nodes[pattern]
+        sources = set()
+        if node.parent:
+            sources |= rc._sources_of(graph.nodes[node.parent].condition)
+        for site in (node.site, node.override):
+            if site is not None:
+                resolved = rc._resolve(
+                    SUEWSConfig, site.raw, node.owner_path, site.name
+                )
+                sources |= rc._sources_of(resolved)
+        _SWEEP_SOURCES[pattern] = sources
+    return _SWEEP_SOURCES[pattern]
+
+
+def _snapshot(graph: rc.ActivationGraph, pattern: str, concrete: str, config) -> dict:
+    """The values *config* holds at the sources of *pattern*, as a nested mapping.
+
+    The sweep evaluates thousands of mutant conditions against each recorded
+    answer; keeping these few values instead of the whole configuration keeps
+    the fixture small (holding every accepted SUEWSConfig took about 2 GB).
+    """
+    segments = concrete.split(".")
+    snapshot: dict = {}
+    for source in _sweep_sources(graph, pattern):
+        bound = rc._bind(source, segments)
+        value = rc._lookup(config, bound)
+        level = snapshot
+        for seg in bound[:-1]:
+            level = level.setdefault(seg, {})
+        level[bound[-1]] = value
+    return snapshot
 
 
 _DESCENDANT_PATTERNS: dict[str, list[str]] = {}
@@ -1211,16 +1257,18 @@ def _sweep(evaluation) -> tuple[int, list[str]]:
         for label, mutant in _mutants(site.raw):
             total += 1
             killed = any(
-                rc._evaluate(condition, config, concrete.split(".")) is not engine_read
+                rc._evaluate(condition, snapshot, concrete.split("."))
+                is not engine_read
                 for node in checked
                 for condition in [_condition_with(graph, node, site, mutant)]
-                for config, concrete, engine_read in answers.get(node.path, ())
+                for snapshot, concrete, engine_read in answers.get(node.path, ())
             )
             if not killed:
                 survivors.append(f"{site.name}: {label}")
     return total, survivors, source_only
 
 
+@pytest.mark.medium  # Sweep over every declaration: about 18-30 CPU-s on CI.
 def test_every_small_change_to_a_declaration_is_caught(evaluation):
     """Each mutant of each declaration disagrees with the engine somewhere.
 

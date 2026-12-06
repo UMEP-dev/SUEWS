@@ -84,7 +84,6 @@ macro_rules! suews_fields {
 
         impl SuewsField {
             /// Column of this field in the forcing block passed to the driver.
-            /// The flat codec below uses list position instead.
             pub const fn index(self) -> usize {
                 self as usize
             }
@@ -266,6 +265,10 @@ mod tests {
     fn schema_matches_expected_dimensions() {
         let (flat_len, ts5mindata_ir_len) =
             suews_forcing_schema().expect("schema call should succeed");
-        assert_eq!(flat_len, SUEWS_FORCING_BASE_FLAT_LEN + ts5mindata_ir_len);
+        // The base layout carries no 5-minute radiation series.
+        assert_eq!(
+            (flat_len, ts5mindata_ir_len),
+            (SUEWS_FORCING_BASE_FLAT_LEN, 0)
+        );
     }
 }

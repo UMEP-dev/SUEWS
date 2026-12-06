@@ -208,6 +208,12 @@ _CATEGORY1_OWNERS = _PHYSICS | frozenset({
 })
 
 
+@cache
+def _all_owners() -> frozenset[str]:
+    """Every model class the configuration tree holds."""
+    return frozenset(cls for _, cls in ledger.containers())
+
+
 def _nodes_at(
     node: object, path: tuple[str, ...], where: str = ""
 ) -> Iterable[tuple[str, dict]]:
@@ -265,13 +271,37 @@ def _apply_ledger_renames(
 
     The renames come from :func:`ledger.renames_between`, one hop at a
     time in the order the ledger records them, for every node of the model
-    classes named in *owners*. Each hop goes through ``_rename_field``: it is
-    logged, and when the document already holds the new spelling the stale
-    old value is dropped (the fresh value wins).
+    classes named in *owners*. A node that spells one field more than one way
+    is refused first (:func:`_reject_spelling_clashes`), so the converter
+    never picks between two values. Each hop goes through ``_rename_field``
+    and is logged.
     """
-    for cls, _, node in _ledger_containers(cfg, owners):
+    for cls, where, node in _ledger_containers(cfg, owners):
+        _reject_spelling_clashes(cls, where, node)
         for old, new in ledger.renames_between(cls, v_from, v_to):
             _rename_field(node, old, new)
+
+
+def _describe_spelling(spelling: ledger.Spelling) -> str:
+    if spelling.role == "current":
+        return f"'{spelling.spelling}' (current name)"
+    if spelling.role == "public":
+        return f"'{spelling.spelling}' (public spelling)"
+    since = f", replaced at schema {spelling.changed_at}" if spelling.changed_at else ""
+    return f"'{spelling.spelling}' (old spelling{since})"
+
+
+def _reject_spelling_clashes(cls: str, where: str, node: dict) -> None:
+    """Refuse a mapping that spells one field of *cls* more than one way.
+
+    A document should hold one spelling per field (Ting Sun, 6 Dec 2026): the
+    converter never picks between two values. The error carries the clashes
+    as data (:class:`SpellingClashError`), each spelling with its role in the
+    field-name ledger.
+    """
+    clashes = ledger.spelling_clashes(cls, node)
+    if clashes:
+        raise SpellingClashError(where, clashes)
 
 
 def _apply_first_ledger_renames_strict(
@@ -282,18 +312,14 @@ def _apply_first_ledger_renames_strict(
     The pairs come from :func:`ledger.first_renames`: a field the document
     spells by its *v_from* name takes one hop if *ref* made it, and every
     other hop is left to the handlers that follow. The new key takes the old key's place
-    in its mapping, and a document that holds both spellings is refused
-    rather than losing either value.
+    in its mapping. A mapping that holds two spellings of one field is refused
+    first (:func:`_reject_spelling_clashes`).
     """
     for cls, where, node in _ledger_containers(cfg, owners):
+        _reject_spelling_clashes(cls, where, node)
         for old, new in ledger.first_renames(cls, v_from, v_to, ref):
-            if old not in node:
+            if old not in node or new in node:
                 continue
-            if new in node:
-                raise YamlUpgradeError(
-                    f"Both '{old}' (deprecated) and '{new}' are present at "
-                    f"{where or '<root>'}. Use only '{new}'."
-                )
             items = list(node.items())
             node.clear()
             node.update((new if key == old else key, value) for key, value in items)
@@ -639,7 +665,8 @@ def _reject_stebbs_physics_alias_conflicts(cfg: dict) -> None:
 # gh#1456: dev12 -> dev13 STEBBS flat -> nested fold.
 #
 # The five non-master STEBBS switches move under model.physics.stebbs at the
-# leaf names the ledger gives (see _stebbs_physics_leaf_renames); the master toggle (`stebbs`, a tri-state integer) is
+# leaf names the ledger gives (see _stebbs_physics_leaf_renames); the master
+# toggle (`stebbs`, a tri-state integer) is
 # decomposed into stebbs.enabled + stebbs.parameters. Renames flow through
 # _rename_field so each move is logged (TestNoSilentFieldDrops enforces this).
 # When this fold runs after the dev11 -> dev12 Column D straggler renames the
@@ -655,22 +682,26 @@ def _stebbs_physics_leaf_renames() -> tuple[tuple[str, str], ...]:
     ``outer_cap_fraction`` and ``capacitance`` all reach
     ``stebbs.capacitance``). The tri-state master toggle (``stebbs.enabled``)
     is left out: splitting its value stays handler code. The fold also
-    accepts these spellings inside an already nested block.
+    accepts these spellings inside an already nested block. The ledger dates
+    the fold at 2026.5 (its development steps were collapsed there), and the
+    view is read at that version so a later fold cannot change this step.
     """
     return tuple(
         (spelling, path.split(".", 1)[1])
-        for spelling, path in ledger.folds_for("ModelPhysics").items()
+        for spelling, path in ledger.folds_for("ModelPhysics", "2026.5").items()
         if path.startswith("stebbs.") and path != "stebbs.enabled"
     )
 
 
 def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
     """Return flat STEBBS leaf keys present beside a nested ``stebbs`` block."""
-    return sorted({
-        old_key
-        for old_key, _leaf in _stebbs_physics_leaf_renames()
-        if old_key in physics
-    })
+    return sorted(
+        {
+            old_key
+            for old_key, _leaf in _stebbs_physics_leaf_renames()
+            if old_key in physics
+        }
+    )
 
 
 def _stebbs_leaf_alias_conflicts(physics: dict) -> list[tuple[str, list[str]]]:
@@ -690,7 +721,9 @@ def _format_stebbs_leaf_alias_conflicts(
     conflicts: list[tuple[str, list[str]]],
 ) -> str:
     """Format colliding flat STEBBS aliases for migration errors."""
-    return "; ".join(f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts)
+    return "; ".join(
+        f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
+    )
 
 
 def _decompose_stebbs_master_value(entry):
@@ -721,7 +754,9 @@ def _decompose_stebbs_master_value(entry):
     elif isinstance(raw, float) and raw.is_integer():
         code = int(raw)
     else:
-        raise ValueError("Legacy 'stebbs' master toggle expects integer 0, 1, or 2.")
+        raise ValueError(
+            "Legacy 'stebbs' master toggle expects integer 0, 1, or 2."
+        )
     if code == 0:
         return _wrapped(False, carry_ref=True), _wrapped(1)
     if code == 1:
@@ -827,7 +862,9 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
                 )
             else:
                 stebbs_block[nested_leaf] = physics.pop(old_flat)
-                _log(f"[yaml-upgrade]   moved {old_flat!r} -> 'stebbs.{nested_leaf}'")
+                _log(
+                    f"[yaml-upgrade]   moved {old_flat!r} -> 'stebbs.{nested_leaf}'"
+                )
 
     if stebbs_block:
         physics["stebbs"] = stebbs_block
@@ -1142,6 +1179,10 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_output_subobject_restructure(cfg)
     _apply_naming_completion_renames(cfg)
     _apply_stebbs_straggler_renames(cfg)
+    # The 2026.5 label stands for its whole collapsed development cycle, so a
+    # file carrying it takes every rename dated 2026.5, for every model class
+    # the tree holds, not only the classes the steps above name.
+    _apply_ledger_renames(cfg, "2026.4", "2026.5", _all_owners())
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
@@ -1275,7 +1316,6 @@ def _migrate_2026_6_dev7_to_2026_6_dev8(cfg: dict) -> dict:
     Null vegetation ``sdd_id`` and water ``flowchange`` instead receive their
     former effective 0.0 explicitly, retaining any reference metadata.
     """
-
     def restore_zero(block, name):
         if not isinstance(block, dict) or name not in block:
             return
@@ -1371,12 +1411,8 @@ def _soil_method(value):
     raw = _soil_raw(value)
     if isinstance(raw, str):
         raw = raw.strip().lower().rsplit(".", 1)[-1]
-        raw = {
-            "modelled": 0,
-            "observed_volumetric": 1,
-            "observed_gravimetric": 2,
-            "observed": "observed",
-        }.get(raw, raw)
+        raw = {"modelled": 0, "observed_volumetric": 1,
+               "observed_gravimetric": 2, "observed": "observed"}.get(raw, raw)
         if isinstance(raw, str) and raw in ("0", "1", "2"):
             raw = int(raw)
     if raw not in (0, 1, 2, "observed"):
@@ -1399,9 +1435,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
     aliases = ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
     present = [key for key in aliases if key in physics]
     if len(present) > 1:
-        raise YamlUpgradeError(
-            "Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion."
-        )
+        raise YamlUpgradeError("Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion.")
     key = present[0] if present else None
     method = _soil_method(physics[key]) if key else 0
     active = method != 0
@@ -1412,50 +1446,31 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             raise YamlUpgradeError(SOIL_MIGRATION_MESSAGE)
         manifest = context.forcing_manifest
         expected_unit = {1: "m3 m-3", 2: "kg kg-1"}.get(context.original_method)
-        if (
-            expected_unit is None
-            or (method != "observed" and method != context.original_method)
-            or manifest.get("completed") is not True
-            or manifest.get("original_method") != context.original_method
-            or manifest.get("source_unit") != expected_unit
-            or any(
-                not isinstance(manifest.get(k), str)
-                or len(manifest[k]) != 64
-                or any(c not in "0123456789abcdef" for c in manifest[k])
-                for k in ("input_sha256", "output_sha256")
-            )
-            or any(i not in context.layer_bounds for i in range(len(sites)))
-        ):
+        if (expected_unit is None or (method != "observed" and method != context.original_method)
+                or manifest.get("completed") is not True
+                or manifest.get("original_method") != context.original_method
+                or manifest.get("source_unit") != expected_unit
+                or any(not isinstance(manifest.get(k), str) or len(manifest[k]) != 64
+                       or any(c not in "0123456789abcdef" for c in manifest[k])
+                       for k in ("input_sha256", "output_sha256"))
+                or any(i not in context.layer_bounds for i in range(len(sites)))):
             raise YamlUpgradeError(SOIL_EVIDENCE_MESSAGE)
     logs = []
     for i, site in enumerate(sites):
         props = site.get("properties", {})
         old = props.get("soil_observation")
         if not active:
-            if old is not None and any(
-                k in old for k in ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")
-            ):
+            if old is not None and any(k in old for k in ("depth", "smcap", "obs_sm_depth", "obs_sm_smcap")):
                 if "smcap" in old:
-                    logs.append(
-                        "Sensor saturation capacity is retired; deficit now uses the configured model soil-store capacity"
-                    )
+                    logs.append("Sensor saturation capacity is retired; deficit now uses the configured model soil-store capacity")
                 props.pop("soil_observation")
-                logs.append(
-                    f"sites[{i}].soil_observation removed: inactive legacy sensor metadata cannot establish represented layer bounds"
-                )
+                logs.append(f"sites[{i}].soil_observation removed: inactive legacy sensor metadata cannot establish represented layer bounds")
             continue
         old = old or {}
         if any(k in old for k in ("layer_depth", "layer_top")):
-            raise YamlUpgradeError(
-                "Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion."
-            )
+            raise YamlUpgradeError("Both legacy and canonical soil-moisture inputs were supplied; select one contract before conversion.")
         top, depth = context.layer_bounds[i]
-        if (
-            not math.isfinite(top)
-            or not math.isfinite(depth)
-            or abs(top) > 1e-6
-            or depth <= 0
-        ):
+        if not math.isfinite(top) or not math.isfinite(depth) or abs(top) > 1e-6 or depth <= 0:
             raise YamlUpgradeError(
                 "Observed soil moisture represents the whole soil store: pass "
                 f"--layer-top 0 and a finite positive --layer-depth in m (got --layer-top {top:g}, "
@@ -1465,9 +1480,7 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         if "depth" in old:
             new["layer_depth"] = _scaled_soil_value(old["depth"], 0.001)
             legacy_depth = float(_soil_raw(new["layer_depth"]))
-            if context.legacy_depth_is_thickness and not math.isclose(
-                legacy_depth, depth, rel_tol=0, abs_tol=1e-6
-            ):
+            if context.legacy_depth_is_thickness and not math.isclose(legacy_depth, depth, rel_tol=0, abs_tol=1e-6):
                 raise YamlUpgradeError(
                     f"sites[{i}]: legacy soil_observation depth {legacy_depth:g} m "
                     f"({float(_soil_raw(old['depth'])):g} mm) disagrees with --layer-depth {depth:g} m. "
@@ -1495,14 +1508,10 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             new["bulk_density"] = _scaled_soil_value(old["bulk_density"], 1000)
             logs.append(f"sites[{i}].bulk_density: g cm-3 to kg m-3, scale 1000")
         if "smcap" in old:
-            logs.append(
-                "Sensor saturation capacity is retired; deficit now uses the configured model soil-store capacity"
-            )
+            logs.append("Sensor saturation capacity is retired; deficit now uses the configured model soil-store capacity")
         unknown = set(old) - {"depth", "smcap", "bulk_density", "soil_not_rocks", "ref"}
         if unknown:
-            raise YamlUpgradeError(
-                f"Unrecognised legacy soil observation fields: {sorted(unknown)}"
-            )
+            raise YamlUpgradeError(f"Unrecognised legacy soil observation fields: {sorted(unknown)}")
         props["soil_observation"] = new
     if key:
         entry = physics.pop(key)
@@ -1521,7 +1530,6 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         # returned dev9 mapping stays intact for later deltas and single-pass
         # logging.
         from ...data_model.core.config import SUEWSConfig
-
         candidate, _ = _drop_legacy_radiation_memory_zeros(result)
         candidate, _ = _drop_legacy_continuation_state_placeholders(candidate)
         _clear_nonfinite_sdd_for_dev9_candidate(candidate)
@@ -1533,11 +1541,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         SUEWSConfig.model_validate(candidate)
-        logs.append(
-            f"legacy xsmd conversion confirmed; original method {context.original_method}; "
-            f"input_sha256={context.forcing_manifest['input_sha256']}; "
-            f"output_sha256={context.forcing_manifest['output_sha256']}"
-        )
+        logs.append(f"legacy xsmd conversion confirmed; original method {context.original_method}; "
+                    f"input_sha256={context.forcing_manifest['input_sha256']}; "
+                    f"output_sha256={context.forcing_manifest['output_sha256']}")
     for message in logs:
         _log(f"[yaml-upgrade]   {message}")
     return result
@@ -1650,7 +1656,9 @@ def _positive_soil_capacity(surface: dict) -> float | None:
 
 def _active_surface_sfr(surface: dict) -> float | None:
     """Return finite positive surface fraction for *surface*, or None when inactive."""
-    raw_sfr = _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
+    raw_sfr = (
+        _unwrap_scalar(surface.get("sfr")) if "sfr" in surface else (1.0 / 7.0)
+    )
     if raw_sfr is None or isinstance(raw_sfr, bool):
         return None
     try:
@@ -1882,11 +1890,7 @@ def _migrate_2026_6_dev11_to_2026_6_dev12(cfg: dict) -> dict:
                         f"{path}: {exc}"
                     ) from exc
                 raw = _unwrap_scalar(dist[name])
-                if (
-                    isinstance(raw, numbers.Real)
-                    and not isinstance(raw, bool)
-                    and raw == 0
-                ):
+                if isinstance(raw, numbers.Real) and not isinstance(raw, bool) and raw == 0:
                     del dist[name]
                     pending_logs.append(
                         f"[yaml-upgrade]   drop '{path}' "
@@ -1940,10 +1944,7 @@ def _with_soil_delta(handler):
     @wraps(handler)
     def migrate(cfg, *, migration_context=None):
         cfg = handler(deepcopy(cfg))
-        return _migrate_2026_6_dev8_to_2026_6_dev9(
-            cfg, migration_context=migration_context
-        )
-
+        return _migrate_2026_6_dev8_to_2026_6_dev9(cfg, migration_context=migration_context)
     return migrate
 
 
@@ -1958,15 +1959,12 @@ _HANDLERS[("2026.6.dev8", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev8_to_202
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev9")] = _handler
-_HANDLERS[("2026.6.dev9", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev9_to_2026_6_dev10
-)
+_HANDLERS[("2026.6.dev9", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev9_to_2026_6_dev10
 
 
 def apply_migration_handler(handler, cfg, *, migration_context=None):
     """Pass private context only to handlers declaring that keyword."""
     from inspect import signature
-
     if "migration_context" in signature(handler, follow_wrapped=False).parameters:
         return handler(cfg, migration_context=migration_context)
     return handler(cfg)
@@ -1983,7 +1981,6 @@ def _with_soil_params_delta(handler):
             handler, deepcopy(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev10_to_2026_6_dev11(cfg)
-
     return migrate
 
 
@@ -1991,9 +1988,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev10")] = _handler
         _HANDLERS[(_source, _target)] = _with_soil_params_delta(_handler)
-_HANDLERS[("2026.6.dev10", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev10_to_2026_6_dev11
-)
+_HANDLERS[("2026.6.dev10", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev10_to_2026_6_dev11
 
 
 # Preserve every dev11 target, including private soil migration context, before
@@ -2005,7 +2000,6 @@ def _with_water_distribution_delta(handler):
             handler, deepcopy(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev11_to_2026_6_dev12(cfg)
-
     return migrate
 
 
@@ -2013,9 +2007,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev11")] = _handler
         _HANDLERS[(_source, _target)] = _with_water_distribution_delta(_handler)
-_HANDLERS[("2026.6.dev11", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev11_to_2026_6_dev12
-)
+_HANDLERS[("2026.6.dev11", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev11_to_2026_6_dev12
 
 
 def _drop_legacy_radiation_memory_zeros(cfg: dict) -> tuple[dict, list[str]]:
@@ -2039,12 +2031,9 @@ def _drop_legacy_radiation_memory_zeros(cfg: dict) -> tuple[dict, list[str]]:
             values = states[name]
             path = f"sites[{index}].initial_states.{name}"
             if not (
-                isinstance(values, list)
-                and len(values) == 7
-                and all(
-                    isinstance(v, numbers.Real) and not isinstance(v, bool) and v == 0
-                    for v in values
-                )
+                isinstance(values, list) and len(values) == 7
+                and all(isinstance(v, numbers.Real) and not isinstance(v, bool)
+                        and v == 0 for v in values)
             ):
                 raise YamlUpgradeError(
                     f"{path} cannot initialise radiation memory for a fresh run. "
@@ -2075,7 +2064,6 @@ def _with_radiation_memory_delta(handler):
             handler, deepcopy(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev12_to_2026_6_dev13(cfg)
-
     return migrate
 
 
@@ -2083,9 +2071,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev12")] = _handler
         _HANDLERS[(_source, _target)] = _with_radiation_memory_delta(_handler)
-_HANDLERS[("2026.6.dev12", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev12_to_2026_6_dev13
-)
+_HANDLERS[("2026.6.dev12", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev12_to_2026_6_dev13
 
 
 def _is_bool_like(value: object) -> bool:
@@ -2204,9 +2190,7 @@ def _drop_legacy_continuation_state_placeholders(cfg: dict) -> tuple[dict, list[
         if "tstep_prev" in states:
             path = f"sites[{index}].initial_states.tstep_prev"
             val = states["tstep_prev"]
-            allowed_tstep = control_tstep is not None and _is_real_equal(
-                val, control_tstep
-            )
+            allowed_tstep = control_tstep is not None and _is_real_equal(val, control_tstep)
             if not (_is_real_zero(val) or allowed_tstep):
                 raise YamlUpgradeError(
                     f"{path} cannot initialise continuation state for a fresh run. "
@@ -2254,7 +2238,6 @@ def _with_continuation_state_delta(handler):
             handler, deepcopy(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev13_to_2026_6_dev14(cfg)
-
     return migrate
 
 
@@ -2262,9 +2245,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev13")] = _handler
         _HANDLERS[(_source, _target)] = _with_continuation_state_delta(_handler)
-_HANDLERS[("2026.6.dev13", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev13_to_2026_6_dev14
-)
+_HANDLERS[("2026.6.dev13", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev13_to_2026_6_dev14
 
 
 def _migrate_2026_6_dev14_to_2026_6_dev15(cfg: dict) -> dict:
@@ -2290,9 +2271,10 @@ def _migrate_2026_6_dev14_to_2026_6_dev15(cfg: dict) -> dict:
                 # Migration also serves partial configuration/annotation work.
                 # Preserve omission; engine validation requires the block later.
                 continue
-            if not isinstance(params, dict) or _unwrap_scalar(
-                params.get("drain_eq")
-            ) not in (1, 2, 3):
+            if (
+                not isinstance(params, dict)
+                or _unwrap_scalar(params.get("drain_eq")) not in (1, 2, 3)
+            ):
                 continue
             for coef in ("drain_coef_1", "drain_coef_2"):
                 if _unwrap_scalar(params.get(coef)) is None:
@@ -2316,7 +2298,6 @@ def _with_drainage_delta(handler):
             handler, deepcopy(cfg), migration_context=migration_context
         )
         return _migrate_2026_6_dev14_to_2026_6_dev15(cfg)
-
     return migrate
 
 
@@ -2324,9 +2305,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev14")] = _handler
         _HANDLERS[(_source, _target)] = _with_drainage_delta(_handler)
-_HANDLERS[("2026.6.dev14", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev14_to_2026_6_dev15
-)
+_HANDLERS[("2026.6.dev14", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev14_to_2026_6_dev15
 
 
 def _clear_nonfinite_sdd_for_dev9_candidate(candidate: dict) -> None:
@@ -2423,11 +2402,7 @@ def _clear_noninteger_doy_for_dev9_candidate(candidate: dict) -> None:
                 with suppress(TypeError, ValueError, OverflowError):
                     fval = float(raw)
                     if has_pre_dev17_bounds:
-                        if (
-                            math.isfinite(fval)
-                            and 1.0 <= fval <= max_dls_doy
-                            and not fval.is_integer()
-                        ):
+                        if math.isfinite(fval) and 1.0 <= fval <= max_dls_doy and not fval.is_integer():
                             section[field_name] = 1
                     elif (
                         not math.isfinite(fval)
@@ -2452,14 +2427,10 @@ def validate_vegetation_sdd_raw(cfg: dict) -> None:
         return
     problems = []
     for index, site in enumerate(sites):
-        if not isinstance(site, dict) or not isinstance(
-            site.get("initial_states"), dict
-        ):
+        if not isinstance(site, dict) or not isinstance(site.get("initial_states"), dict):
             continue
         grid = site.get("gridiv")
-        location = (
-            f"sites[{index}]" if grid is None else f"sites[{index}] (gridiv={grid})"
-        )
+        location = f"sites[{index}]" if grid is None else f"sites[{index}] (gridiv={grid})"
         for name in ("evetr", "dectr", "grass"):
             surface = site["initial_states"].get(name)
             if not isinstance(surface, dict) or "sdd_id" not in surface:
@@ -2491,7 +2462,6 @@ def _with_senescence_check(handler):
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
         validate_vegetation_sdd_raw(cfg)
         return cfg
-
     return migrate
 
 
@@ -2504,12 +2474,8 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev15")] = _handler
         _HANDLERS[(_source, _target)] = _with_senescence_check(_handler)
-_HANDLERS[("2026.6.dev15", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev15_to_2026_6_dev16
-)
-_HANDLERS[(CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)] = _with_senescence_check(
-    _identity
-)
+_HANDLERS[("2026.6.dev15", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev15_to_2026_6_dev16
+_HANDLERS[(CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION)] = _with_senescence_check(_identity)
 
 
 def _check_and_normalise_integer_doys(cfg: dict) -> dict:
@@ -2606,7 +2572,6 @@ def _with_integer_doy_delta(handler):
     def migrate(cfg, *, migration_context=None):
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
         return _check_and_normalise_integer_doys(cfg)
-
     return migrate
 
 
@@ -2614,9 +2579,7 @@ for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[(_source, "2026.6.dev16")] = _handler
         _HANDLERS[(_source, _target)] = _with_integer_doy_delta(_handler)
-_HANDLERS[("2026.6.dev16", CURRENT_SCHEMA_VERSION)] = (
-    _migrate_2026_6_dev16_to_2026_6_dev17
-)
+_HANDLERS[("2026.6.dev16", CURRENT_SCHEMA_VERSION)] = _migrate_2026_6_dev16_to_2026_6_dev17
 
 
 def _migrate_2026_6_dev17_to_2026_6_dev18(cfg: dict) -> dict:
@@ -2771,11 +2734,9 @@ def _clear_noncanonical_ten_minute_keys_for_dev9_candidate(candidate: dict) -> N
         props = site.get("properties") if isinstance(site, dict) else None
         if not isinstance(props, dict):
             continue
-        for (
-            section_name,
-            _canonical_field,
-            candidate_names,
-        ) in _TEN_MINUTE_PROFILE_ALIAS_GROUPS:
+        for section_name, _canonical_field, candidate_names in (
+            _TEN_MINUTE_PROFILE_ALIAS_GROUPS
+        ):
             section = props.get(section_name)
             if not isinstance(section, dict):
                 continue
@@ -2822,11 +2783,9 @@ def _check_and_normalise_ten_minute_profile_keys(cfg: dict) -> dict:
         props = site.get("properties") if isinstance(site, dict) else None
         if not isinstance(props, dict):
             continue
-        for (
-            section_name,
-            canonical_field,
-            candidate_names,
-        ) in _TEN_MINUTE_PROFILE_ALIAS_GROUPS:
+        for section_name, canonical_field, candidate_names in (
+            _TEN_MINUTE_PROFILE_ALIAS_GROUPS
+        ):
             section = props.get(section_name)
             if not isinstance(section, dict):
                 continue
@@ -3205,160 +3164,34 @@ def _with_lai_daily_increment_advisory_delta(handler):
 
 
 _LEGACY_SHIPPED_661: tuple[float, ...] = (
-    0.57,
-    0.45,
-    0.43,
-    0.4,
-    0.4,
-    0.45,
-    0.71,
-    1.2,
-    1.44,
-    1.29,
-    1.28,
-    1.31,
-    1.3,
-    1.32,
-    1.35,
-    1.44,
-    1.51,
-    1.41,
-    1.14,
-    0.99,
-    0.86,
-    0.85,
-    0.8,
-    0.7,
+    0.57, 0.45, 0.43, 0.4, 0.4, 0.45, 0.71, 1.2,
+    1.44, 1.29, 1.28, 1.31, 1.3, 1.32, 1.35, 1.44,
+    1.51, 1.41, 1.14, 0.99, 0.86, 0.85, 0.8, 0.7,
 )
 _LEGACY_SHIPPED_662: tuple[float, ...] = (
-    0.65,
-    0.49,
-    0.46,
-    0.47,
-    0.47,
-    0.53,
-    0.7,
-    1.13,
-    1.37,
-    1.37,
-    1.3,
-    1.37,
-    1.33,
-    1.3,
-    1.27,
-    1.36,
-    1.44,
-    1.3,
-    1.1,
-    0.98,
-    0.84,
-    0.9,
-    0.87,
-    0.74,
+    0.65, 0.49, 0.46, 0.47, 0.47, 0.53, 0.7, 1.13,
+    1.37, 1.37, 1.3, 1.37, 1.33, 1.3, 1.27, 1.36,
+    1.44, 1.3, 1.1, 0.98, 0.84, 0.9, 0.87, 0.74,
 )
 _CANONICAL_POPPROF_801: tuple[float, ...] = (
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.5,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    1.5,
-    1.0,
-    1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.5, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 1.0, 1.0,
 )
 _CANONICAL_POPPROF_802: tuple[float, ...] = (
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.5,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    1.5,
-    1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    1.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 1.0,
 )
 _CANONICAL_ACTIVITY_55663: tuple[float, ...] = (
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.5,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    1.5,
-    1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.5,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 1.0,
 )
 _CANONICAL_ACTIVITY_55664: tuple[float, ...] = (
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.0,
-    1.5,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    2.0,
-    1.5,
-    1.0,
+    1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0,
+    1.5, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 2.0,
+    2.0, 2.0, 2.0, 2.0, 2.0, 2.0, 1.5, 1.0,
 )
 
 
@@ -3693,11 +3526,13 @@ _HANDLERS["2026.6.dev23", "2026.6.dev23"] = _with_vertical_layer_split_delta(
         )
     )
 )
-_HANDLERS["2026.6.dev23", CURRENT_SCHEMA_VERSION] = _with_day_night_profile_scale_delta(
-    _with_vertical_layer_split_delta(
-        _with_land_cover_and_dst_advisory_delta(
-            _with_ten_minute_profile_key_delta(
-                _with_integer_doy_delta(_with_senescence_check(_identity))
+_HANDLERS["2026.6.dev23", CURRENT_SCHEMA_VERSION] = (
+    _with_day_night_profile_scale_delta(
+        _with_vertical_layer_split_delta(
+            _with_land_cover_and_dst_advisory_delta(
+                _with_ten_minute_profile_key_delta(
+                    _with_integer_doy_delta(_with_senescence_check(_identity))
+                )
             )
         )
     )
@@ -3721,6 +3556,32 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
 
 class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
+
+
+class SpellingClashError(YamlUpgradeError):
+    """A mapping spells one field more than one way.
+
+    ``location`` is where the mapping sits in the document and ``clashes``
+    holds one :class:`~supy.data_model.core.field_names.SpellingClash` per
+    field, each spelling with its ledger role (``current``, ``public`` or
+    ``old``, with the schema version an old spelling was replaced at).
+    """
+
+    def __init__(self, location: str, clashes: tuple) -> None:
+        self.location = location or "<root>"
+        self.clashes = clashes
+        lines = [
+            f"{' and '.join(_describe_spelling(s) for s in clash.spellings)} "
+            f"{'both' if len(clash.spellings) == 2 else 'all'} name '{clash.field}'"
+            for clash in clashes
+        ]
+        super().__init__(
+            f"Two spellings of one field at {self.location}: "
+            + "; ".join(lines)
+            + ". Keep only "
+            + ", ".join(f"'{clash.field}'" for clash in clashes)
+            + " and remove the other spelling."
+        )
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -3793,10 +3654,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Detected schema version from file: {signature}")
     else:
         source_schema = _resolve_package_to_schema(from_ver)
-        if (
-            signature is not None
-            and _resolve_package_to_schema(signature) != source_schema
-        ):
+        if signature is not None and _resolve_package_to_schema(signature) != source_schema:
             _log(
                 f"[yaml-upgrade] WARNING: user-supplied --from={from_ver} "
                 f"(schema {source_schema}) disagrees with file signature "
@@ -3807,7 +3665,8 @@ def upgrade_yaml(
 
     target_schema = CURRENT_SCHEMA_VERSION
     _log(
-        f"[yaml-upgrade] Source schema: {source_schema}  Target schema: {target_schema}"
+        f"[yaml-upgrade] Source schema: {source_schema}  "
+        f"Target schema: {target_schema}"
     )
 
     if source_schema == target_schema:
@@ -3817,7 +3676,9 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    for (from_s, to_s), handler in _resolve_handler_chain(source_schema, target_schema):
+    for (from_s, to_s), handler in _resolve_handler_chain(
+        source_schema, target_schema
+    ):
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
@@ -3831,43 +3692,29 @@ def upgrade_yaml(
 
 
 def upgrade_soil_observation(
-    input_path: Union[str, Path],
-    forcing_path: Union[str, Path],
-    output_path: Union[str, Path],
-    forcing_output: Union[str, Path],
-    manifest_path: Union[str, Path],
-    *,
-    from_ver: Optional[str] = None,
-    source_contract: Optional[str] = None,
-    source_unit: Optional[str] = None,
-    layer_top: Optional[float] = None,
-    layer_depth: Optional[float] = None,
-    legacy_depth_is_thickness: bool = False,
-    drop_legacy: bool = False,
+    input_path: Union[str, Path], forcing_path: Union[str, Path],
+    output_path: Union[str, Path], forcing_output: Union[str, Path],
+    manifest_path: Union[str, Path], *, from_ver: Optional[str] = None,
+    source_contract: Optional[str] = None, source_unit: Optional[str] = None,
+    layer_top: Optional[float] = None, layer_depth: Optional[float] = None,
+    legacy_depth_is_thickness: bool = False, drop_legacy: bool = False,
     dry_run: bool = False,
 ) -> dict:
     """Upgrade a coordinated YAML/forcing pair; see the file converter API."""
     from .soil_forcing import convert_soil_observation_files
 
     return convert_soil_observation_files(
-        input_path,
-        forcing_path,
-        output_path,
-        forcing_output,
-        manifest_path,
-        from_ver=from_ver,
-        source_contract=source_contract,
-        source_unit=source_unit,
-        layer_top=layer_top,
-        layer_depth=layer_depth,
+        input_path, forcing_path, output_path, forcing_output, manifest_path,
+        from_ver=from_ver, source_contract=source_contract, source_unit=source_unit,
+        layer_top=layer_top, layer_depth=layer_depth,
         legacy_depth_is_thickness=legacy_depth_is_thickness,
-        drop_legacy=drop_legacy,
-        dry_run=dry_run,
+        drop_legacy=drop_legacy, dry_run=dry_run,
     )
 
 
 __all__ = [
     "SoilMigrationContext",
+    "SpellingClashError",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

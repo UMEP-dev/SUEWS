@@ -1,0 +1,9 @@
+schema_version: '2026.5'
+sites:
+- name: variant
+  properties:
+    snow:
+      crwmax:
+        value: 0.2
+      water_holding_capacity_max:
+        value: 0.25

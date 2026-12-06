@@ -117,6 +117,25 @@ def _fused_physics_in_2026_5() -> dict:
     }
 
 
+def _tank_volume_spellings() -> dict:
+    """Return the 2026.6.5 sample spelling the hot-water tank volume two old ways."""
+    cfg = _load_release("2026.6.5")
+    for site in cfg["sites"]:
+        archetype = site["properties"]["building_archetype"]
+        archetype.pop("volume_hot_water_tank", None)
+        archetype["WaterTankWaterVolume"] = {"value": 10}
+        archetype["water_tank_water_volume"] = {"value": 20}
+    return cfg
+
+
+def _snow(block: dict) -> dict:
+    """Return a minimal 2026.5 document whose site snow block is *block*."""
+    return {
+        "schema_version": "2026.5",
+        "sites": [{"name": "variant", "properties": {"snow": block}}],
+    }
+
+
 # name -> (from_ver, builder): inputs no release sample covers.
 VARIANTS = {
     "pascal_controls_2026.6.5": ("2026.6.5", lambda: _with_pascal_controls("2026.6.5")),
@@ -124,6 +143,15 @@ VARIANTS = {
     "daylight_spellings_2026.6.5": ("2026.6.5", _daylight_spellings),
     "snow_tau_spellings_2026.4.3": ("2026.4.3", _snow_tau_spellings),
     "fused_physics_2026.5": ("2026.5", _fused_physics_in_2026_5),
+    "tank_volume_spellings_2026.6.5": ("2026.6.5", _tank_volume_spellings),
+    "fused_snow_2026.5": ("2026.5", lambda: _snow({"crwmax": {"value": 0.2}})),
+    "snow_crwmax_spellings_2026.5": (
+        "2026.5",
+        lambda: _snow({
+            "crwmax": {"value": 0.2},
+            "water_holding_capacity_max": {"value": 0.25},
+        }),
+    ),
 }
 
 

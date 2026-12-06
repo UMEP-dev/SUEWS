@@ -1,6 +1,6 @@
 {
   "baseline_commit": "4aa6abaf72c5e9661da94acfa0926b1cea0a8f5e",
-  "generator_blob": "0efe3c1f7e59c09366e947e66db353346d8562b5",
+  "generator_blob": "886d80e6cc93acdd2ae69f7b81e424b17d5637c7",
   "releases": {
     "2025.10.15": {
       "tag_commit": "ea7c5d5310e7f76548f3cab81053960f982aba40",
@@ -37,6 +37,15 @@
       "from_ver": "2026.4.3"
     },
     "fused_physics_2026.5": {
+      "from_ver": "2026.5"
+    },
+    "tank_volume_spellings_2026.6.5": {
+      "from_ver": "2026.6.5"
+    },
+    "fused_snow_2026.5": {
+      "from_ver": "2026.5"
+    },
+    "snow_crwmax_spellings_2026.5": {
       "from_ver": "2026.5"
     }
   }

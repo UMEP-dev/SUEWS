@@ -1,0 +1,11 @@
+schema_version: 2026.6.dev24
+sites:
+- name: variant
+  properties:
+    snow:
+      crwmax:
+        value: 0.2
+    anthropogenic_emissions:
+      co2:
+        emission_co2_point_source:
+          value: 0.0

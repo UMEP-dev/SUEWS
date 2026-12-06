@@ -571,12 +571,13 @@ def _model_of(cls, name):
 
 def _fold_outcome(new, key, target):
     """``matched`` if the dotted *target* leaf is in *new* and the flat *key*
-    is not, ``gone`` if neither the leaf, its block nor *key* is, else
-    ``contradiction`` (an old flat key surviving beside its leaf included)."""
+    is not (unless *key* is the block itself, as ``stebbs`` -> ``stebbs.enabled``),
+    ``gone`` if neither the leaf, its block nor *key* is, else ``contradiction``
+    (an old flat key surviving beside its leaf included)."""
     node = new
     for part in target.split("."):
         node = node.get(part, _ABSENT) if isinstance(node, dict) else _ABSENT
-    if node is not _ABSENT and key not in new:
+    if node is not _ABSENT and (key not in new or key == target.split(".")[0]):
         return "matched"
     if target.split(".")[0] in new or key in new:
         return "contradiction"
@@ -900,6 +901,20 @@ def test_fixture_walk_rejects_a_kept_spelling_and_a_missing_fold_leaf():
         "Wallx1",
         "rcmethod",
     ]
+
+
+def test_fixture_walk_accepts_a_switch_folded_into_its_own_block():
+    """``stebbs: 1`` becoming ``stebbs: {enabled: ...}`` is the fold, not a leftover."""
+    found = {"contradictions": [], "unmatched": {}}
+    _compare(
+        ModelPhysics,
+        {"stebbs": 1},
+        {"stebbs": {"enabled": True}},
+        "2026.5",
+        "",
+        found,
+    )
+    assert found == {"contradictions": [], "unmatched": {}}
 
 
 def test_continuation_and_cross_facet_retirements_are_dated():

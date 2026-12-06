@@ -32,7 +32,8 @@ from supy.data_model.configuration.version import (
 )
 from supy.data_model.core import field_names
 from supy.data_model.core.config import SUEWSConfig
-from supy.util.converter.yaml_upgrade import upgrade_yaml
+from supy.util.converter import yaml_upgrade
+from supy.util.converter.yaml_upgrade import SpellingClashError, upgrade_yaml
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-MIGRATE")]
 
@@ -189,12 +190,51 @@ _CHANGED_VARIANTS = {
     ),
     "fused_physics_2026.5": (
         "the old converter's suffix step skipped the Category 1 hop for a "
-        "2026.5 file; reading the whole 2026.4 -> 2026.5 window, the fused "
-        "spelling is carried to its current name",
+        "2026.5 file; a file labelled X takes every later rename and, for a "
+        "release label that a development cycle collapsed into, the renames "
+        "dated at it, so the fused spelling is carried to its current name",
         _renamed_in(
             lambda cfg: [cfg["model"]["physics"]],
             {"netradiationmethod": "net_radiation"},
         ),
+    ),
+    "fused_snow_2026.5": (
+        "as for fused_physics_2026.5: the old converter's 2026.5 snow step "
+        "left crwmax, which the loader then ignored",
+        _renamed_in(
+            lambda cfg: [site["properties"]["snow"] for site in cfg["sites"]],
+            {"crwmax": "water_holding_capacity_max"},
+        ),
+    ),
+}
+
+# Variants the converter now refuses (Ting Sun, 6 Dec 2026: a document holds
+# one spelling per field, and the error says which spelling is old): name ->
+# (location, field, ((spelling, role, schema it was replaced at), ...)). The
+# old converter kept one of the values silently.
+_REFUSED_VARIANTS = {
+    "daylight_spellings_2026.6.5": (
+        "sites[0].properties.stebbs",
+        "daylight_control",
+        (("DaylightControl", "old", "2026.5"), ("control_daylight", "old", "2026.5")),
+    ),
+    "snow_tau_spellings_2026.4.3": (
+        "sites[0].properties.snow",
+        "tau_cold_snow",
+        (("tau_a", "old", "2026.5"), ("tau_cold_snow", "current", None)),
+    ),
+    "tank_volume_spellings_2026.6.5": (
+        "sites[0].properties.building_archetype",
+        "volume_hot_water_tank",
+        (
+            ("WaterTankWaterVolume", "old", "2026.5"),
+            ("water_tank_water_volume", "old", "2026.5"),
+        ),
+    ),
+    "snow_crwmax_spellings_2026.5": (
+        "sites[0].properties.snow",
+        "water_holding_capacity_max",
+        (("crwmax", "old", "2026.5"), ("water_holding_capacity_max", "current", None)),
     ),
 }
 
@@ -206,6 +246,8 @@ def test_a_variant_upgrades_as_before_or_as_stated(name, tmp_path):
     Each upgrades to the old converter's data, or, for a variant named in
     ``_CHANGED_VARIANTS``, to that data with exactly the stated change.
     """
+    if name in _REFUSED_VARIANTS:
+        pytest.skip("refused instead: test_a_variant_with_two_spellings_is_refused")
     pinned = _load(_VARIANTS / f"{name}.yml")
     fresh = _load(_upgrade_variant(name, tmp_path))
     if name in _CHANGED_VARIANTS:
@@ -213,6 +255,27 @@ def test_a_variant_upgrades_as_before_or_as_stated(name, tmp_path):
         assert _differences(pinned, fresh), f"{name}: the stated change is gone"
         pinned = change(pinned)
     assert _differences(pinned, fresh) == []
+
+
+@pytest.mark.parametrize("name", sorted(_REFUSED_VARIANTS))
+def test_a_variant_with_two_spellings_is_refused(name, tmp_path):
+    """Two spellings of one field stop the upgrade, saying which one is old.
+
+    The clash is checked as data: where it is, which field, and each
+    spelling's role in the ledger with the schema an old spelling was
+    replaced at.
+    """
+    with pytest.raises(SpellingClashError) as caught:
+        _upgrade_variant(name, tmp_path)
+    location, field, spellings = _REFUSED_VARIANTS[name]
+    assert caught.value.location == location
+    assert [
+        (
+            clash.field,
+            tuple((s.spelling, s.role, s.changed_at) for s in clash.spellings),
+        )
+        for clash in caught.value.clashes
+    ] == [(field, spellings)]
 
 
 def test_the_old_converter_kept_the_values_the_variants_probe():
@@ -226,6 +289,16 @@ def test_the_old_converter_kept_the_values_the_variants_probe():
     assert {
         site["properties"]["snow"]["tau_cold_snow"]["value"] for site in snow["sites"]
     } == {0.02}
+    tank = _load(_VARIANTS / "tank_volume_spellings_2026.6.5.yml")
+    assert {
+        site["properties"]["building_archetype"]["volume_hot_water_tank"]["value"]
+        for site in tank["sites"]
+    } == {10}
+    assert all(
+        "crwmax" in site["properties"]["snow"]
+        for name in ("fused_snow_2026.5", "snow_crwmax_spellings_2026.5")
+        for site in _load(_VARIANTS / f"{name}.yml")["sites"]
+    )
     pascal = _load(_VARIANTS / "pascal_controls_2026.6.5.yml")
     assert all(
         set(_PASCAL_TO_SNAKE.values()) <= set(site["properties"]["stebbs"])
@@ -235,8 +308,7 @@ def test_the_old_converter_kept_the_values_the_variants_probe():
 
 def test_the_full_variants_load(tmp_path):
     """A variant built from a release sample still loads once upgraded."""
-    for name in ("pascal_controls_2026.6.5", "daylight_spellings_2026.6.5"):
-        SUEWSConfig.from_yaml(_upgrade_variant(name, tmp_path))
+    SUEWSConfig.from_yaml(_upgrade_variant("pascal_controls_2026.6.5", tmp_path))
 
 
 # Renames the converter applies in handler code rather than by reading the
@@ -255,45 +327,64 @@ _ROUND_TRIPS = {
 }
 
 
-def test_every_ledger_rename_is_read_by_the_converter(monkeypatch, tmp_path):
-    """Upgrading the oldest release applies every unguarded rename the ledger holds.
+_LINEAGE = tuple(SCHEMA_VERSIONS)
+# Labels whose development cycle was collapsed into them at release: a file
+# carrying one may hold any spelling of that cycle.
+_COLLAPSED_LABELS = {"2026.5"}
+_START_LABELS = tuple(
+    label
+    for label in _LINEAGE
+    if (label, CURRENT_SCHEMA_VERSION) in yaml_upgrade._HANDLERS
+)
 
-    The converter's handlers ask :func:`field_names.renames_between` and, for
-    Category 1, :func:`field_names.first_renames` for the renames of each
-    model class they own. Spying on what those calls return while the oldest
-    release sample (which passes through every handler) is upgraded gives
-    the renames the converter was handed; every unguarded rename the ledger
-    records for a class the configuration can hold must be among them, or be
-    named in ``_APPLIED_BY_HANDLER_CODE`` or ``_ROUND_TRIPS``. Every owner of
-    a rename must also be a class the configuration holds, or a base of one.
+
+@pytest.mark.parametrize("label", _START_LABELS)
+def test_a_file_takes_every_later_rename(label, monkeypatch, tmp_path):
+    """Whatever its label, a file is carried through every later ledger rename.
+
+    The handlers hand each ledger read a window of versions and the model
+    classes it covers. Spying on those arguments while a document labelled
+    *label* is upgraded gives, per class, the renames the converter applies
+    to such a file whatever it holds; every unguarded ``rename`` and
+    ``accept`` dated after *label* (and, for a collapsed release label, dated
+    at it) for a class the configuration holds must be among them, or be
+    named in ``_APPLIED_BY_HANDLER_CODE`` or ``_ROUND_TRIPS``.
     """
-    handed: set[tuple[str, str, str]] = set()
+    calls = []
+    plain, first = (
+        yaml_upgrade._apply_ledger_renames,
+        yaml_upgrade._apply_first_ledger_renames_strict,
+    )
 
-    def spy(view):
-        def read(owner, *args):
-            pairs = view(owner, *args)
-            handed.update((owner, old, new) for old, new in pairs)
-            return pairs
+    def spy_plain(cfg, v_from, v_to, owners):
+        calls.append((field_names.renames_between, v_from, v_to, owners, ()))
+        return plain(cfg, v_from, v_to, owners)
 
-        return read
+    def spy_first(cfg, v_from, v_to, owners, ref):
+        calls.append((field_names.first_renames, v_from, v_to, owners, (ref,)))
+        return first(cfg, v_from, v_to, owners, ref)
 
-    for name in ("renames_between", "first_renames"):
-        monkeypatch.setattr(field_names, name, spy(getattr(field_names, name)))
-    upgrade_yaml(_RELEASES / f"{_TAGS[0]}.yml", tmp_path / "out.yml", from_ver=_TAGS[0])
+    monkeypatch.setattr(yaml_upgrade, "_apply_ledger_renames", spy_plain)
+    monkeypatch.setattr(yaml_upgrade, "_apply_first_ledger_renames_strict", spy_first)
+    source = tmp_path / "in.yml"
+    source.write_text(yaml.safe_dump({"schema_version": label}), encoding="utf-8")
+    upgrade_yaml(source, tmp_path / "out.yml", from_ver=label)
 
-    first = next(iter(SCHEMA_VERSIONS))
     classes = {cls for _, cls in field_names.containers()}
-    covered = set().union(*(field_names._scope(cls) for cls in classes))
-    renames = [
-        event
-        for event in field_names.step(first, CURRENT_SCHEMA_VERSION)
-        if event.kind == "rename" and event.guard is None
-    ]
-    assert {event.owner for event in renames} <= covered
+    handed = {
+        (cls, old, new)
+        for view, v_from, v_to, owners, extra in calls
+        for cls in classes & set(owners)
+        for old, new in view(cls, v_from, v_to, *extra)
+    }
+    start = _LINEAGE.index(label)
     unread = set()
     for cls in classes:
-        for event in field_names.step(first, CURRENT_SCHEMA_VERSION, cls):
-            if event.kind != "rename" or event.guard is not None:
+        for event in field_names.step(_LINEAGE[0], CURRENT_SCHEMA_VERSION, cls):
+            if event.kind not in {"rename", "accept"} or event.guard is not None:
+                continue
+            at = _LINEAGE.index(event.at)
+            if at < start or (at == start and label not in _COLLAPSED_LABELS):
                 continue
             key = (cls, event.old, event.new)
             if key in handed or key in _APPLIED_BY_HANDLER_CODE:
@@ -302,3 +393,14 @@ def test_every_ledger_rename_is_read_by_the_converter(monkeypatch, tmp_path):
                 continue
             unread.add((cls, event.old, event.new, event.at))
     assert unread == set()
+
+
+def test_every_rename_owner_is_held_by_the_configuration():
+    """Every class the ledger renames in is held by the tree, or is a base of one."""
+    classes = {cls for _, cls in field_names.containers()}
+    covered = set().union(*(field_names._scope(cls) for cls in classes))
+    assert {
+        event.owner
+        for event in field_names.EVENTS
+        if event.kind in {"rename", "accept"} and event.guard is None
+    } <= covered

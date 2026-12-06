@@ -639,3 +639,73 @@ def history(owner: str, spelling: str) -> tuple[Event, ...]:
         if event.owner in _scope(owner)
         and fields.get(event.new if event.old is None else event.old) == field
     )
+
+
+@dataclass(frozen=True)
+class Spelling:
+    """One spelling of a field found in a document, with its ledger role.
+
+    ``role`` is ``"current"`` for the field's name, ``"public"`` for a public
+    alias and ``"old"`` for any other spelling the ledger records (a renamed,
+    folded or accepted one). ``changed_at`` is the schema version at which an
+    old spelling stopped naming the field, or ``None``.
+    """
+
+    spelling: str
+    role: str
+    changed_at: str | None
+
+
+@dataclass(frozen=True)
+class SpellingClash:
+    """Several spellings in one mapping that name the same field of *owner*."""
+
+    owner: str
+    field: str
+    spellings: tuple[Spelling, ...]
+
+
+def _spelling(owner: str, spelling: str, version: str) -> Spelling:
+    role = rank(owner, spelling, version)[1]
+    if role == ROLE_CURRENT:
+        return Spelling(spelling, "current", None)
+    if role == ROLE_PUBLIC:
+        return Spelling(spelling, "public", None)
+    changed = next(
+        (
+            event.at
+            for event in history(owner, spelling)
+            if event.old == spelling and event.kind != "retire"
+        ),
+        None,
+    )
+    return Spelling(spelling, "old", changed)
+
+
+def spelling_clashes(
+    owner: str, keys: typing.Iterable[str], version: str = CURRENT_SCHEMA_VERSION
+) -> tuple[SpellingClash, ...]:
+    """Return each field of *owner* that more than one of *keys* names.
+
+    Two keys clash when the ledger resolves both to the same name at
+    *version* (renames, accepted spellings, public aliases and folds
+    included). Keys of retired fields and keys the ledger does not know are
+    never grouped with another key. Each clash lists its spellings in the
+    order of *keys*, with their roles.
+    """
+    groups: dict[str, list[str]] = {}
+    for key in keys:
+        if not isinstance(key, str):
+            continue
+        name = name_at(owner, key, version)
+        if name is not None:
+            groups.setdefault(name, []).append(key)
+    return tuple(
+        SpellingClash(
+            owner,
+            name,
+            tuple(_spelling(owner, key, version) for key in spellings),
+        )
+        for name, spellings in groups.items()
+        if len(spellings) > 1
+    )

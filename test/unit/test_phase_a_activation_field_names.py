@@ -14,16 +14,23 @@ Verifies:
   reports it as well, at the field's own path;
 - a quoted number, which the typed check coerces and the schema check rejects,
   is therefore accepted in those fields with biogenic CO2 off and rejected with
-  it on, again as for a correctly listed field.
+  it on, again as for a correctly listed field;
+- the two commands that run that path, ``suews validate --dry-run`` and
+  ``suews validate -p C --dry-run``, give the same outcome for the formerly
+  misspelt fields as for a correctly listed one.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+from click.testing import CliRunner
 import pytest
 
 from supy._env import trv_supy_module
+from supy.cmd.json_output import ErrorCode
+from supy.cmd.suews_cli import cli
 from supy.cmd.validate_config import validate_single_file
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
@@ -106,17 +113,8 @@ def json_schema() -> dict:
     return generate_json_schema()
 
 
-def _dry_run(
-    tmp_path: Path, schema: dict, *, emissions: int, field: str, value: str
-) -> tuple[bool, list[tuple[str, str]], list[tuple[str, str]]]:
-    """Return (is_valid, schema-check errors, typed-check errors) of a dry run.
-
-    Writes the bundled sample with ``emissions`` set to the given code and
-    ``value`` in ``grass.<field>``, then runs the dry-run library path. A
-    schema-check error carries the path of the offending node in its ``field``
-    and is returned as (code, path); the typed check reports one
-    ``VALIDATION_FAILED`` without a path, returned as (code, message).
-    """
+def _write_sample(tmp_path: Path, *, emissions: int, field: str, value: str) -> Path:
+    """Write the bundled sample with one emissions code and one altered field."""
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
     config = safe_load_yaml(sample.read_text(encoding="utf-8"))
     config["model"]["physics"]["emissions"] = {"value": emissions}
@@ -125,29 +123,48 @@ def _dry_run(
     grass[field] = {"value": value}
     path = tmp_path / f"{field}_{emissions}.yml"
     path.write_text(safe_dump_yaml(config), encoding="utf-8")
+    return path
+
+
+def _dry_run(tmp_path: Path, schema: dict, *, emissions: int, field: str, value: str):
+    """Return (is_valid, schema-check errors, typed-check errors) of a dry run.
+
+    Runs the library path both dry-run commands call. The two checks are told
+    apart by what they report: the schema check an ``INVALID_VALUE``, the typed
+    check a ``VALIDATION_FAILED`` whose details name pydantic. Any other error
+    fails the helper, so neither list can hide an unrelated failure.
+    """
+    path = _write_sample(tmp_path, emissions=emissions, field=field, value=value)
 
     is_valid, errors = validate_single_file(path, schema, show_details=False)
 
-    schema_errors, typed_errors = [], []
+    schema_errors, typed_errors, other = [], [], []
     for error in errors:
-        if error.field:
-            schema_errors.append((error.code.name, error.field))
+        details = error.details or {}
+        if error.code is ErrorCode.INVALID_VALUE:
+            schema_errors.append(error)
+        elif (
+            error.code is ErrorCode.VALIDATION_FAILED
+            and details.get("validation_type") == "pydantic"
+        ):
+            typed_errors.append(error)
         else:
-            typed_errors.append((error.code.name, error.message))
+            other.append(error)
+    assert not other, [(error.code.name, error.message) for error in other]
     return is_valid, schema_errors, typed_errors
 
 
 def _assert_one_schema_error_at(field: str, schema_errors) -> None:
     """The schema check reports the value once, at the field's own path."""
-    assert [code for code, _ in schema_errors] == ["INVALID_VALUE"], schema_errors
-    reported_path = schema_errors[0][1]
+    assert len(schema_errors) == 1, [error.message for error in schema_errors]
+    reported_path = schema_errors[0].field or ""
     assert reported_path.endswith(f"land_cover -> grass -> {field}"), reported_path
 
 
 def _assert_one_typed_error_naming(field: str, typed_errors) -> None:
     """The typed check reports the malformed value once, by its path."""
-    assert [code for code, _ in typed_errors] == ["VALIDATION_FAILED"], typed_errors
-    message = typed_errors[0][1]
+    assert len(typed_errors) == 1, [error.message for error in typed_errors]
+    message = typed_errors[0].message
     assert f"land_cover.grass.{field}." in message, message
     assert "float_parsing" in message, message
 
@@ -201,7 +218,9 @@ def test_dry_run_accepts_quoted_number_in_biogenic_field_when_biogenic_is_off(
         value=_QUOTED_NUMBER,
     )
 
-    assert is_valid, (schema_errors, typed_errors)
+    assert is_valid
+    assert schema_errors == []
+    assert typed_errors == []
 
 
 @pytest.mark.parametrize("field", _BIOGENIC_FIELDS)
@@ -220,3 +239,58 @@ def test_dry_run_rejects_quoted_number_in_biogenic_field_when_biogenic_is_on(
     assert not is_valid
     _assert_one_schema_error_at(field, schema_errors)
     assert typed_errors == []
+
+
+def _validate_command(tmp_path: Path, pipeline_args, *, field: str, value: str):
+    """Run ``suews validate --dry-run`` on the sample with biogenic CO2 off.
+
+    Returns the exit code and the JSON envelope the command prints.
+    """
+    path = _write_sample(
+        tmp_path, emissions=_EMISSIONS_BIOGENIC_OFF, field=field, value=value
+    )
+    args = ["validate", str(path), *pipeline_args, "--dry-run"]
+    args += ["--forcing", "off", "--format", "json"]
+
+    result = CliRunner().invoke(cli, args)
+
+    assert "Traceback" not in result.output, result.output
+    return result.exit_code, json.loads(result.stdout)
+
+
+# The default pipeline, and the configuration-only pipeline: the two commands
+# whose dry run strips unused fields before the schema check.
+_DRY_RUN_COMMANDS = [
+    pytest.param((), id="default"),
+    pytest.param(("-p", "C"), id="pipeline-C"),
+]
+
+
+@pytest.mark.parametrize("pipeline_args", _DRY_RUN_COMMANDS)
+@pytest.mark.parametrize("field", _BIOGENIC_FIELDS)
+def test_validate_command_accepts_quoted_number_when_biogenic_is_off(
+    tmp_path, pipeline_args, field
+):
+    """Both dry-run commands accept the file, for every biogenic field alike."""
+    exit_code, envelope = _validate_command(
+        tmp_path, pipeline_args, field=field, value=_QUOTED_NUMBER
+    )
+
+    assert exit_code == 0, envelope["errors"]
+    assert envelope["errors"] == []
+
+
+@pytest.mark.parametrize("pipeline_args", _DRY_RUN_COMMANDS)
+@pytest.mark.parametrize("field", _BIOGENIC_FIELDS)
+def test_validate_command_reports_malformed_value_once_when_biogenic_is_off(
+    tmp_path, pipeline_args, field
+):
+    """Both dry-run commands report the one mistake once, and fail."""
+    exit_code, envelope = _validate_command(
+        tmp_path, pipeline_args, field=field, value=_MALFORMED
+    )
+
+    assert exit_code == 1, envelope
+    messages = [error.get("message", "") for error in envelope["errors"]]
+    assert len(messages) == 1, messages
+    assert f"land_cover.grass.{field}." in messages[0], messages

@@ -23,45 +23,50 @@ removed.
 The settings. Every setting is the bundled sample (with a soil observation
 layer added, which observed soil moisture requires and modelled soil moisture
 ignores) with some values changed in the mapping, built through
-``SUEWSConfig(**mapping)``; a model is never edited after construction. Most
-values come from the compiled graph itself:
+``SUEWSConfig(**mapping)``; a model is never edited after construction. A
+combination the constructor refuses is recorded, not forced: parity is
+checked on valid configurations only.
 
-- for each set of switches one compiled condition names together, every
-  combination of their values (model switches take each value of their enum
-  or both booleans);
-- for site data a condition names (land-cover fractions, irrigation day
-  flags), each such path set in turn to each threshold the declarations
-  compare it with, just below and just above it, on top of each combination
-  of the model switches in that condition, starting once from the sample and
-  once from zero for every data path of that condition.
+What is claimed is parity on these enumerated axes, and nothing beyond them:
 
-Because a declaration that loses a dependency would also drop it from those
-settings, witnesses written from the sample's data, not from the
-declarations, are added: each land-cover fraction alone, each ordered pair
-of surfaces (0.99 and 0.01), each irrigation day alone, and one setting at
-the variable-RSL bound with several non-zero fractions, each under the
-sample switches and under variable RSL with modelled water use.
+- Generated from the graph: for each set of switches one compiled condition
+  names together, every combination of their values; for the site data it
+  names, each threshold, just below and just above it.
+- Derived by machine, not from the declarations (see "Axes" below):
+  contexts chosen from the engine's own recorded answers so that every field
+  whose engine answer varies is asked in one of them; inside each context
+  every switch under ``model.physics`` (from the schema) takes each value of
+  its domain, and every land-cover fraction and irrigation day of the sample
+  is varied on its own; and a second site whose answers are the opposite of
+  the first's.
 
-A combination the constructor refuses is recorded, not forced: the parity is
-checked on valid configurations only. An unreadable or missing switch (where
-the engine fails open) is a later step.
+Not covered: unreadable or missing values (the engine fails open; a later
+step); switch combinations outside the chosen contexts beyond those the
+graph generates; sites beyond two; positions the engine never asks about.
 
 What is compared: for every field the engine asks about in every accepted
 setting, whether the compiled graph says it is read equals the engine's
 answer; and below every field the engine skips, and every model its guard
 skips whole, the graph says unread (False) at every depth.
 
-Sensitivity is shown, not argued: every declaration is changed in each small
-way (drop an alternative or a test, flip a test, drop a value, move a bound
-by one step, drop a term of a sum) and each change must contradict a
-recorded engine answer; the few that no valid configuration can tell apart
-are listed with their reason.
+Sensitivity is shown, not argued: every declaration the compiler read (its
+inventory, which a test holds equal to the exported JSON Schema) is changed
+in each small way (replaced by always or never, an alternative or a test
+dropped, a test flipped, a value dropped, a bound moved by one step, a term
+of a sum dropped) and each change must contradict a recorded engine answer;
+the few that no valid configuration can tell apart are listed with their
+reason.
+
+Cost: the settings are evaluated once, in a module fixture (about 45 CPU-s);
+each test body is under two seconds, so by the cost rule in
+``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
 """
 
 from copy import deepcopy
 from enum import Enum
 import itertools
 import math
+import pickle
 import re
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -161,6 +166,8 @@ def _set(mapping: dict, path: str, value) -> None:
         for target in targets:
             if seg == "*":
                 nxt.extend(target)
+            elif isinstance(target, list):
+                nxt.append(target[int(seg)])
             else:
                 nxt.append(target.setdefault(seg, {}))
         targets = nxt
@@ -240,58 +247,153 @@ def _settings(graph: rc.ActivationGraph) -> list[tuple[tuple, ...]]:
     return sorted(out, key=repr)
 
 
-# Witnesses written from the sample's data, not from the declarations. If a
-# declaration loses a dependency, the generated settings above stop varying
-# it; these still vary every land-cover fraction and every irrigation day on
-# its own, under the sample switches and under the switches that make those
-# values matter (variable RSL, modelled water use). One more sits at the RSL
-# bound with several non-zero fractions: the engine adds them from left to
-# right, so a tree fraction of half a float64 ulp at the bound is lost.
+# Axes. Beyond the generated settings above, the engine is compared on axes
+# derived by machine from the schema, the sample and the engine's own recorded
+# answers, never from the declarations, so a declaration that omits a
+# dependency still meets a setting that varies it.
+#
+# - Sources: every switch under ``model.physics`` (each enum or boolean leaf
+#   of the schema), every land-cover fraction and every irrigation day flag
+#   of the sample. This is a superset of the sources the declarations name.
+# - Contexts: the engine asks about a field only where the blocks above it
+#   are read. The candidates are the switch settings of the generated
+#   settings; which of them become contexts is decided by the engine answers
+#   recorded there, greedily: the sample's own switches first, then, while
+#   some field whose engine answer varies is not yet asked in a chosen
+#   context, the recorded switch setting that asks the most such fields
+#   (ties broken by the order of the setting's text).
+# - Inside each context, each source is varied on its own: each switch takes
+#   each value of its domain (with the companions the constructor requires),
+#   and the site data take the data rows below.
+# - Sites: in each context, a second site is added, and each surface alone at
+#   the first site meets the next surface alone at the second, so that a
+#   condition bound to the wrong site answers wrongly at one of them.
 _HALF_ULP_AT_RSL_BOUND = 2.0**-57
+_SECOND_SITE = "__second_site__"
 
 
-def _witnesses(baseline: dict) -> list[tuple[tuple, ...]]:
+def _physics_switches() -> list[str]:
+    """Every enum or boolean leaf under ``model.physics``, from the schema."""
+    physics = rc._held_model(SUEWSConfig.model_fields["model"].annotation)[0]
+    physics = rc._held_model(physics.model_fields["physics"].annotation)[0]
+    found: list[str] = []
+
+    def walk(cls, prefix: str) -> None:
+        for name, info in cls.model_fields.items():
+            held, _ = rc._held_model(info.annotation)
+            if held is not None:
+                walk(held, f"{prefix}{name}.")
+            elif rc._leaf_kind(info.annotation)[0] in {"enum", "bool"}:
+                found.append(f"{prefix}{name}")
+
+    walk(physics, "model.physics.")
+    return found
+
+
+def _site_data(baseline: dict) -> tuple[list[str], list[str]]:
+    """The sample's land-cover surfaces and irrigation days."""
     properties = baseline["sites"][0]["properties"]
     surfaces = [s for s in properties["land_cover"] if s != "ref"]
     days = [d for d in properties["irrigation"]["daywat"] if d != "ref"]
-    sfr = "sites.*.properties.land_cover.{}.sfr".format
+    return surfaces, days
+
+
+def _sfr(surface: str, site: str = "*") -> str:
+    return f"sites.{site}.properties.land_cover.{surface}.sfr"
+
+
+def _data_rows(baseline: dict) -> list[dict]:
+    """Site data varied one source at a time, written from the sample's data."""
+    surfaces, days = _site_data(baseline)
     day = "sites.*.properties.irrigation.daywat.{}".format
-    data = [
-        {sfr(s): float(s == chosen) for s in surfaces} for chosen in [None, *surfaces]
+    rows = [
+        {_sfr(s): float(s == chosen) for s in surfaces} for chosen in [None, *surfaces]
     ]
     # Every ordered pair of surfaces, one nearly whole and one a sliver.
-    data += [
-        {sfr(s): {big: 0.99, small: 0.01}.get(s, 0.0) for s in surfaces}
+    rows += [
+        {_sfr(s): {big: 0.99, small: 0.01}.get(s, 0.0) for s in surfaces}
         for big in surfaces
         for small in surfaces
         if big != small
     ]
-    data += [{day(d): float(d == chosen) for d in days} for chosen in [None, *days]]
+    rows += [{day(d): float(d == chosen) for d in days} for chosen in [None, *days]]
+    # The variable-RSL bound with several non-zero fractions: the engine adds
+    # from left to right, so a fraction of half a float64 ulp there is lost.
     bound = f32(0.1)
-    data.append({
-        **{sfr(s): 0.0 for s in surfaces},
-        sfr("bldgs"): bound,
-        sfr("evetr"): _HALF_ULP_AT_RSL_BOUND,
-        sfr("dectr"): _HALF_ULP_AT_RSL_BOUND,
-        sfr("grass"): 1.0 - bound - 2 * _HALF_ULP_AT_RSL_BOUND,
+    rows.append({
+        **{_sfr(s): 0.0 for s in surfaces},
+        _sfr("bldgs"): bound,
+        _sfr("evetr"): _HALF_ULP_AT_RSL_BOUND,
+        _sfr("dectr"): _HALF_ULP_AT_RSL_BOUND,
+        _sfr("grass"): 1.0 - bound - 2 * _HALF_ULP_AT_RSL_BOUND,
     })
-    contexts = [
-        {},
-        {
-            "model.physics.roughness_sublayer": rc.resolve_scalar_name(
-                "roughness_sublayer", "variable"
-            ),
-            "model.physics.water_use": rc.resolve_scalar_name("water_use", "modelled"),
-        },
-    ]
-    return sorted(
-        {
-            tuple(sorted({**context, **values}.items()))
-            for context in contexts
-            for values in data
-        },
-        key=repr,
+    return rows
+
+
+def _two_site_rows(baseline: dict) -> list[dict]:
+    """Each surface alone at the first site, the next surface alone at the second."""
+    surfaces, _ = _site_data(baseline)
+    rows = []
+    for i, first in enumerate(surfaces):
+        second = surfaces[(i + 1) % len(surfaces)]
+        row = {_SECOND_SITE: True}
+        row.update({_sfr(s, "0"): float(s == first) for s in surfaces})
+        row.update({_sfr(s, "1"): float(s == second) for s in surfaces})
+        rows.append(row)
+    return rows
+
+
+def _switch_setting(config, switches: list[str]) -> tuple:
+    """The switch values of a constructed configuration, as edits."""
+    return tuple(
+        (path, rc._plain(rc._lookup(config, path.split(".")), path.rsplit(".", 1)[-1]))
+        for path in switches
     )
+
+
+def _choose_contexts(
+    records: list[tuple[tuple, set[str]]], gated: set[str], sample: tuple
+) -> list[tuple]:
+    """Greedy cover of the engine-gated fields by recorded switch settings."""
+    asked: dict[tuple, set[str]] = {}
+    for setting, fields in records:
+        asked.setdefault(setting, set()).update(fields & gated)
+    chosen = [sample]
+    covered = set(asked.get(sample, set()))
+    while covered != gated:
+        best = max(sorted(asked, key=repr), key=lambda s: len(asked[s] - covered))
+        if not asked[best] - covered:
+            break
+        chosen.append(best)
+        covered |= asked[best]
+    return chosen
+
+
+def _context_settings(
+    contexts: list[tuple], switches: list[str], baseline: dict
+) -> list[tuple[tuple, list[tuple[int, str]]]]:
+    """(edits, [(context index, axis), ...]) for every source varied in each context.
+
+    A setting two contexts reach (a switch set back to another context's
+    value) is evaluated once and counted for each.
+    """
+    out: dict[tuple, list[tuple[int, str]]] = {}
+    data = [("data", row) for row in _data_rows(baseline)]
+    data += [("two sites", row) for row in _two_site_rows(baseline)]
+    for index, context in enumerate(contexts):
+        base = dict(context)
+        for path in switches:
+            for value in _switch_domain(path):
+                edits = {**base, path: value}
+                for (key, required), companions in _COMPANIONS.items():
+                    if edits.get(key) == required:
+                        edits.update(companions)
+                key = tuple(sorted(edits.items(), key=repr))
+                out.setdefault(key, []).append((index, path))
+        for axis, row in data:
+            key = tuple(sorted({**base, **row}.items(), key=repr))
+            out.setdefault(key, []).append((index, axis))
+    return sorted(out.items(), key=repr)
 
 
 # --- tracing the engine --------------------------------------------------
@@ -341,10 +443,32 @@ def _dotted(path: str) -> str:
     return _INDEX.sub(r".\1", path)
 
 
+def _mapping(baseline: bytes, edits: tuple) -> dict:
+    # The baseline travels pickled: unpickling plain YAML data is several
+    # times faster than deepcopy, and each setting needs a fresh mapping.
+    mapping = pickle.loads(baseline)
+    edits = dict(edits)
+    if edits.pop(_SECOND_SITE, False):
+        second = deepcopy(mapping["sites"][0])
+        second["name"] = f"{second['name']}_second"
+        second["gridiv"] += 1
+        mapping["sites"].append(second)
+    for path, value in edits.items():
+        _set(mapping, path, value)
+    return mapping
+
+
 def evaluate() -> dict:
-    """Trace the engine over every setting and compare with the compiled graph."""
+    """Trace the engine over every setting and compare with the compiled graph.
+
+    First over the settings generated from the graph; then, from the engine
+    answers recorded there, the contexts are chosen and the settings that vary
+    every source inside each context are evaluated.
+    """
     graph = compile_activation_graph()
     baseline = _baseline()
+    frozen = pickle.dumps(baseline)
+    switches = _physics_switches()
     result: dict = {
         "accepted": 0,
         "refused": [],
@@ -353,25 +477,49 @@ def evaluate() -> dict:
         "untraced": [],  # accepted settings where a spy recorded no call
         # pattern -> [(config, concrete path, engine says read)], for the sweep
         "answers": {},
+        "switches": switches,
+        # (context index, axis, edits, accepted) of each context setting
+        "in_context": [],
+        "context_asked": set(),  # patterns the engine asked in context settings
     }
     recorder = _Recorder()
+    records: list[tuple[tuple, set[str]]] = []
+
+    def run(edits: tuple):
+        try:
+            config = SUEWSConfig(**_mapping(frozen, edits))
+        except ValidationError:
+            result["refused"].append(edits)
+            return None
+        result["accepted"] += 1
+        recorder.field, recorder.guard = {}, {}
+        engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
+        if not recorder.field or not recorder.guard:
+            result["untraced"].append(edits)
+        _compare(graph, config, recorder, edits, result)
+        records.append((
+            _switch_setting(config, switches),
+            {rc.pattern_of(p) for p in recorder.field},
+        ))
+        return config
+
     with pytest.MonkeyPatch.context() as patcher:
         recorder.install(patcher)
-        for edits in _settings(graph) + _witnesses(baseline):
-            mapping = deepcopy(baseline)
-            for path, value in edits:
-                _set(mapping, path, value)
-            try:
-                config = SUEWSConfig(**mapping)
-            except ValidationError:
-                result["refused"].append(edits)
-                continue
-            result["accepted"] += 1
-            recorder.field, recorder.guard = {}, {}
-            engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
-            if not recorder.field or not recorder.guard:
-                result["untraced"].append(edits)
-            _compare(graph, config, recorder, edits, result)
+        for edits in _settings(graph):
+            run(edits)
+        engine_answers: dict[str, set[bool]] = {}
+        for pattern, seen in result["answers"].items():
+            engine_answers[pattern] = {read for _, _, read in seen}
+        gated = {p for p, seen in engine_answers.items() if seen == {True, False}}
+        sample = _switch_setting(SUEWSConfig(**baseline), switches)
+        contexts = _choose_contexts(records, gated, sample)
+        result["gated"], result["contexts"] = gated, contexts
+        for edits, tags in _context_settings(contexts, switches, baseline):
+            config = run(edits)
+            for index, axis in tags:
+                result["in_context"].append((index, axis, edits, config is not None))
+            if config is not None:
+                result["context_asked"] |= records[-1][1]
     return result
 
 
@@ -506,6 +654,49 @@ def test_every_switch_value_is_accepted_somewhere(evaluation):
     assert missing == _UNAVAILABLE, (
         f"switch values never accepted by the constructor: {missing}"
     )
+
+
+# --- the coverage contract ----------------------------------------------
+
+
+def test_the_contexts_ask_every_field_the_engine_gates(evaluation):
+    """Every field whose engine answer varies is asked inside the chosen contexts."""
+    missing = sorted(evaluation["gated"] - evaluation["context_asked"])
+    assert evaluation["gated"], "no field with a varying engine answer was recorded"
+    assert not missing, f"engine-gated fields no context asks about: {missing}"
+
+
+def test_site_data_and_second_site_are_varied_in_every_context(evaluation):
+    """Each data row and each two-site row is a valid setting in every context."""
+    refused = sorted(
+        (index, axis)
+        for index, axis, _, accepted in evaluation["in_context"]
+        if axis in {"data", "two sites"} and not accepted
+    )
+    assert not refused, f"site-data settings the constructor refused: {refused[:10]}"
+    per_context = {
+        index
+        for index, axis, _, accepted in evaluation["in_context"]
+        if axis == "two sites" and accepted
+    }
+    assert per_context == set(range(len(evaluation["contexts"])))
+
+
+def test_every_switch_is_varied_inside_every_context(evaluation):
+    """In each context each switch takes another accepted value, or the constructor refuses them all."""
+    tried: dict[tuple[int, str], list[bool]] = {}
+    for index, axis, _, accepted in evaluation["in_context"]:
+        if axis.startswith("model.physics."):
+            tried.setdefault((index, axis), []).append(accepted)
+    expected = {
+        (i, path)
+        for i in range(len(evaluation["contexts"]))
+        for path in evaluation["switches"]
+    }
+    assert set(tried) <= expected
+    # A switch value equal to the context's own is the context setting itself.
+    never_varied = sorted(key for key in expected if key not in tried)
+    assert not never_varied, f"switches never varied in a context: {never_varied}"
 
 
 # --- the compiler --------------------------------------------------------
@@ -708,8 +899,16 @@ def test_every_redefined_waterdist_carries_its_condition_in_the_exported_schema(
 
 
 def _mutants(raw: tuple) -> list[tuple[str, tuple]]:
-    """Small changes to one parsed declaration, each named."""
+    """Small changes to one parsed declaration, each named.
+
+    Every declaration is also replaced whole by "always" and by "never",
+    which are the only changes an "always" or "never" declaration has.
+    """
     out: list[tuple[str, tuple]] = []
+    if raw != rc.ALWAYS:
+        out.append(("-> always", rc.ALWAYS))
+    if raw != rc.NEVER:
+        out.append(("-> never", rc.NEVER))
 
     def with_conj(i: int, conj: tuple | None) -> tuple:
         rest = list(raw)
@@ -753,38 +952,41 @@ def _mutants(raw: tuple) -> list[tuple[str, tuple]]:
     return out
 
 
-def _declaration_sites(graph: rc.ActivationGraph):
-    """Yield (site name, raw declaration, [(node, parent condition, extra)])."""
-    sites: dict[tuple, list] = {}
-    for path, node in graph.nodes.items():
-        decl = rc.compile_class(node.owner)
-        own = node.name in decl.fields
-        raw = decl.fields[node.name] if own else decl.default
-        if raw is None or raw == ((),):
-            continue
-        owner_path = path.rsplit(".", 1)[0] if "." in path else ""
-        parent_key = owner_path[:-2] if owner_path.endswith(".*") else owner_path
-        parent = graph.nodes[parent_key].condition if parent_key else rc.ALWAYS
-        extra = rc.ALWAYS
-        if parent_key:
-            p_node = graph.nodes[parent_key]
-            override = (
-                rc
-                .compile_class(p_node.owner)
-                .child_overrides.get(p_node.name, {})
-                .get(node.name)
-            )
-            if override is not None:
-                extra = rc._resolve(SUEWSConfig, override, owner_path, path)
-        site = (node.owner.__name__, node.name if own else "(class default)")
-        sites.setdefault((site, repr(raw)), (raw, []))[1].append((
-            node,
-            owner_path,
-            parent,
-            extra,
-        ))
-    for (site, _), (raw, uses) in sites.items():
-        yield ".".join(site), raw, uses
+def _condition_with(graph: rc.ActivationGraph, node, site, raw: tuple) -> rc.Condition:
+    """The node's condition with the declaration at *site* replaced by *raw*."""
+    parent = graph.nodes[node.parent].condition if node.parent else rc.ALWAYS
+
+    def resolved(declared_site):
+        if declared_site is None:
+            return rc.ALWAYS
+        written = raw if declared_site == site else declared_site.raw
+        return rc._resolve(SUEWSConfig, written, node.owner_path, site.name)
+
+    return rc._and(rc._and(parent, resolved(node.site)), resolved(node.override))
+
+
+def _schema_sites() -> set[tuple[str, str | None, str | None]]:
+    """Every read condition the exported JSON Schema carries, by class name."""
+    schema = SUEWSConfig.model_json_schema()
+    found = set()
+    models = {**schema.get("$defs", {}), SUEWSConfig.__name__: schema}
+    for name, definition in models.items():
+        if rc.READ_WHEN_KEY in definition:
+            found.add((name, None, None))
+        for fld, prop in definition.get("properties", {}).items():
+            if rc.READ_WHEN_KEY in prop:
+                found.add((name, fld, None))
+            for child in prop.get(rc.READ_WHEN_FIELDS_KEY, {}):
+                found.add((name, fld, child))
+    return found
+
+
+def test_the_compiler_reads_every_declaration_the_schema_carries():
+    """The sweep's inventory is the compiler's, and equals the exported schema's."""
+    inventory = {
+        (s.owner.__name__, s.field, s.child) for s in compile_activation_graph().sites
+    }
+    assert inventory == _schema_sites()
 
 
 # Mutants no valid configuration can tell apart, with the reason. Each is
@@ -800,37 +1002,41 @@ _EQUIVALENT_MUTANTS = {
 }
 
 
+def _sweep(evaluation) -> tuple[int, list[str]]:
+    graph = compile_activation_graph()
+    answers = evaluation["answers"]
+    uses: dict = {}
+    for node in graph.nodes.values():
+        for site in (node.site, node.override):
+            if site is not None:
+                uses.setdefault(site, []).append(node)
+    survivors, total = [], 0
+    for site in graph.sites:
+        for label, mutant in _mutants(site.raw):
+            total += 1
+            killed = any(
+                rc._evaluate(condition, config, concrete.split(".")) is not engine_read
+                for node in uses[site]
+                for condition in [_condition_with(graph, node, site, mutant)]
+                for config, concrete, engine_read in answers.get(node.path, ())
+            )
+            if not killed:
+                survivors.append(f"{site.name}: {label}")
+    return total, survivors
+
+
 def test_every_small_change_to_a_declaration_is_caught(evaluation):
     """Each mutant of each declaration disagrees with the engine somewhere.
 
     Instead of arguing that the parity test is sensitive, change each
-    declaration in every small way (drop an alternative or a test, flip a
-    test, drop a value, move a bound by one step, drop a term of a sum),
-    recompute the field's condition, and require at least one recorded
-    engine answer it contradicts.
+    declaration the compiler read (fields, class defaults, per-child
+    overrides, "always" and "never" included) in every small way: replace it
+    by always or never, drop an alternative or a test, flip a test, drop a
+    value, move a bound by one step, drop a term of a sum. Recompute the
+    affected fields' conditions and require at least one recorded engine
+    answer each contradicts.
     """
-    graph = compile_activation_graph()
-    answers = evaluation["answers"]
-    survivors = []
-    total = 0
-    for site, raw, uses in _declaration_sites(graph):
-        for label, mutant in _mutants(raw):
-            total += 1
-            killed = False
-            for node, owner_path, parent, extra in uses:
-                own = rc._resolve(SUEWSConfig, mutant, owner_path, site)
-                condition = rc._and(rc._and(parent, own), extra)
-                for config, concrete, engine_read in answers.get(node.path, ()):
-                    if (
-                        rc._evaluate(condition, config, concrete.split("."))
-                        is not engine_read
-                    ):
-                        killed = True
-                        break
-                if killed:
-                    break
-            if not killed:
-                survivors.append(f"{site}: {label}")
+    total, survivors = _sweep(evaluation)
     assert total > 100
     unexplained = sorted(set(survivors) - set(_EQUIVALENT_MUTANTS))
     stale = sorted(set(_EQUIVALENT_MUTANTS) - set(survivors))
@@ -838,3 +1044,26 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     assert not unexplained, (
         f"{len(unexplained)} of {total} mutants not caught:\n" + "\n".join(unexplained)
     )
+
+
+def test_a_malformed_number_gives_no_answer():
+    class Root(BaseModel):
+        a: float = 0.0
+        x: float = Field(
+            default=0.0, json_schema_extra={"read_when": read_when(gt("a", 0.0))}
+        )
+
+    graph = _compile(Root)
+    assert graph.is_read({"a": 1.0}, "x") is True
+    assert graph.is_read({"a": True}, "x") is None
+    assert graph.is_read({"a": float("nan")}, "x") is None
+
+
+def test_a_sibling_path_resolves_at_the_root():
+    class Root(BaseModel):
+        on: bool = True
+        x: float = Field(
+            default=0.0, json_schema_extra={"read_when": read_when(is_in(".on", True))}
+        )
+
+    assert _compile(Root).is_read(Root(on=False), "x") is False

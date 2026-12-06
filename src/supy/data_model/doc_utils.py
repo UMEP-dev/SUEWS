@@ -323,14 +323,21 @@ class ModelDocExtractor:
             for key in ["depends_on", "provides_to", "note"]:
                 if key in field_info.json_schema_extra:
                     relationships[key] = field_info.json_schema_extra[key]
-            # The read condition, as text; "always" adds nothing to the box.
-            read_when = field_info.json_schema_extra.get(READ_WHEN_KEY)
-            if isinstance(read_when, dict):
-                text = describe_read_when(read_when)
-                if text != "always":
-                    relationships[READ_WHEN_KEY] = text
             if relationships:
                 field_doc["relationships"] = relationships
+
+        # The field's own read condition, or its class default, as text;
+        # "always" adds nothing. The blocks that hold the field add their own
+        # conditions, which the generated page says.
+        extra = field_info.json_schema_extra
+        read_when = extra.get(READ_WHEN_KEY) if isinstance(extra, dict) else None
+        if read_when is None:
+            class_extra = model_class.model_config.get("json_schema_extra")
+            if isinstance(class_extra, dict):
+                read_when = class_extra.get(READ_WHEN_KEY)
+        text = describe_read_when(read_when) if isinstance(read_when, dict) else None
+        if text and text != "always":
+            field_doc.setdefault("relationships", {})[READ_WHEN_KEY] = text
 
         # Extract enum options
         enum_class = self._get_enum_class(field_info, field_type)

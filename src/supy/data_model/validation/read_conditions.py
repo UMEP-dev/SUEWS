@@ -20,6 +20,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import cache
+import math
 import re
 import types
 from typing import Annotated, Any, Union, get_args, get_origin
@@ -33,6 +34,7 @@ from ..core.type import RefValue
 __all__ = [
     "ActivationGraph",
     "Atom",
+    "DeclarationSite",
     "ReadConditionError",
     "compile_activation_graph",
     "compile_class",
@@ -326,7 +328,10 @@ def _resolve_atom(
     where: str,
 ) -> Atom:
     paths, op, operand = raw
-    resolved = tuple(f"{owner_pattern}{p}" if p.startswith(".") else p for p in paths)
+    resolved = tuple(
+        (f"{owner_pattern}{p}" if owner_pattern else p[1:]) if p.startswith(".") else p
+        for p in paths
+    )
     kinds = []
     for pattern in resolved:
         try:
@@ -376,13 +381,45 @@ def _resolve(
 
 
 @dataclass(frozen=True)
+class DeclarationSite:
+    """One place a read condition is written in the schema.
+
+    ``field`` is None for a class default (``model_config``); ``child`` is set
+    for a per-child override written under ``read_when_fields`` on ``field``.
+    ``raw`` is the parsed declaration, paths still as written.
+    """
+
+    owner: type[BaseModel]
+    field: str | None
+    child: str | None
+    raw: tuple = field(compare=False, hash=False)
+
+    @property
+    def name(self) -> str:
+        """Readable name, e.g. ``InitialStates.roofs[temperature]``."""
+        base = _where(self.owner, self.field)
+        return f"{base}[{self.child}]" if self.child else base
+
+
+@dataclass(frozen=True)
 class FieldNode:
-    """One field position in the schema and its effective read condition."""
+    """One field position in the schema and its effective read condition.
+
+    ``parent`` is the path of the field holding this one ("" at the root),
+    ``owner_path`` the pattern relative paths resolve against, ``site`` the
+    declaration that supplied this field's own condition (None when it
+    declares nothing and its class has no default) and ``override`` the
+    per-child override applied at this position, if any.
+    """
 
     path: str
     owner: type[BaseModel]
     name: str
     condition: Condition
+    parent: str = ""
+    owner_path: str = ""
+    site: DeclarationSite | None = None
+    override: DeclarationSite | None = None
 
 
 @dataclass
@@ -392,6 +429,8 @@ class ActivationGraph:
     nodes: dict[str, FieldNode]
     sources: frozenset[str] = field(default_factory=frozenset)
     edges: dict[str, frozenset[str]] = field(default_factory=dict)
+    # Every declaration the compiler read, once each, in walk order.
+    sites: tuple[DeclarationSite, ...] = ()
 
     @property
     def gated(self) -> dict[str, Condition]:
@@ -437,31 +476,55 @@ def _positions(
                 stack.append((child_path, held, (*lineage, held)))
 
 
-def _walk(root: type[BaseModel]) -> dict[str, FieldNode]:
-    """Compute every field position's effective condition, top down."""
+def _walk(
+    root: type[BaseModel],
+) -> tuple[dict[str, FieldNode], tuple[DeclarationSite, ...]]:
+    """Compute every field position's effective condition, top down.
+
+    Also returns every declaration site read on the way, once each.
+    """
     nodes: dict[str, FieldNode] = {}
+    sites: dict[tuple, DeclarationSite] = {}
+
+    def site_of(cls: type[BaseModel], fld: str | None, child: str | None, raw: tuple):
+        return sites.setdefault(
+            (cls, fld, child), DeclarationSite(cls, fld, child, raw)
+        )
+
     # inherited[owner path] = condition contributed by everything above it;
-    # extra[(owner path, child)] = read_when_fields additions for that child.
+    # additions[(owner path, child)] = read_when_fields override for that child.
     inherited: dict[str, Condition] = {"": ALWAYS}
-    additions: dict[tuple[str, str], Condition] = {}
+    additions: dict[tuple[str, str], tuple[Condition, DeclarationSite]] = {}
     for owner_path, cls, name, _info, held, is_list in _positions(root):
         decl = compile_class(cls)
         where = _where(cls, name)
-        own_raw = decl.fields.get(name, decl.default)
-        own = ALWAYS if own_raw is None else _resolve(root, own_raw, owner_path, where)
+        site = None
+        if name in decl.fields:
+            site = site_of(cls, name, None, decl.fields[name])
+        elif decl.default is not None:
+            site = site_of(cls, None, None, decl.default)
+        own = ALWAYS if site is None else _resolve(root, site.raw, owner_path, where)
         cond = _and(inherited[owner_path], own)
+        override = None
         if (owner_path, name) in additions:
-            cond = _and(cond, additions[owner_path, name])
+            extra, override = additions[owner_path, name]
+            cond = _and(cond, extra)
         path = f"{owner_path}{'.' if owner_path else ''}{name}"
-        nodes[path] = FieldNode(path, cls, name, cond)
+        parent = owner_path.removesuffix(".*")
+        nodes[path] = FieldNode(
+            path, cls, name, cond, parent, owner_path, site, override
+        )
         if held is not None:
             child_owner = f"{path}.*" if is_list else path
             inherited.setdefault(child_owner, cond)
             for child, raw in decl.child_overrides.get(name, {}).items():
-                additions[child_owner, child] = _resolve(
-                    root, raw, child_owner, f"{where}.read_when_fields.{child}"
+                additions[child_owner, child] = (
+                    _resolve(
+                        root, raw, child_owner, f"{where}.read_when_fields.{child}"
+                    ),
+                    site_of(cls, name, child, raw),
                 )
-    return nodes
+    return nodes, tuple(sites.values())
 
 
 def _sources_of(condition: Condition) -> set[str]:
@@ -525,7 +588,7 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
         root = SUEWSConfig
-    nodes = _walk(root)
+    nodes, sites = _walk(root)
     _check_wildcards(nodes)
     edges: dict[str, set[str]] = {}
     for node in nodes.values():
@@ -537,6 +600,7 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         nodes=nodes,
         sources=sources,
         edges={s: frozenset(t) for s, t in edges.items()},
+        sites=sites,
     )
 
 
@@ -597,6 +661,10 @@ def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | Non
     ]
     if any(v is None for v in values):
         return None
+    if atom.domain is None and any(
+        isinstance(v, bool) or not math.isfinite(v) for v in values
+    ):
+        return None  # a boolean or non-finite number where a number is read
     if atom.op in {"in", "not_in"}:
         value = values[0]
         # {0, 1} == {False, True} in Python, so the kind is checked apart.

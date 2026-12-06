@@ -875,7 +875,10 @@ class RSTGenerator:
             # Add the read condition if present
             read_when = relationships.get("read_when")
             if read_when:
-                lines.append(f"      **Read when:** {read_when}")
+                lines.append(
+                    f"      **Read when:** {read_when} (this field's own condition;"
+                    " the blocks that hold it add theirs)"
+                )
                 lines.append("")
 
             # Add note if present

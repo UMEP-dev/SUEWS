@@ -17,7 +17,12 @@ cohort.  Because heavy tests slow down more than light ones on a slower
 runner, each test is scaled by the median ratio of the reference tests in its
 own band (``HEAVY_REFERENCE_SECONDS``, ``band_factors``, ``_test_factor``).
 A slowdown shared by a band's reference tests is absorbed into that band's
-factor.  After scaling, shards of the same lane are
+factor.  A test's band comes from its baseline cost, so every test near or
+above the band edge when the baseline is built is stored as a reference
+(``PINNED_REFERENCE_SECONDS``); only tests new since then are placed by their
+measured cost.  An artefact with too few heavy references falls back to one
+median for both bands and loses that correction (see ``band_factors``).
+After scaling, shards of the same lane are
 aggregated so each test is judged once, whichever shard ran it.
 
 Two conditions fail the check (exit 1), as does a lane that cannot be
@@ -110,6 +115,13 @@ DEFAULT_MAX_REFERENCES_PER_LANE = 200
 DEFAULT_MIN_REFERENCE_MATCHES = 5
 DEFAULT_MIN_COVERAGE_RATIO = 0.90
 HEAVY_REFERENCE_SECONDS = 5.0
+# Every test at or above this median baseline cost is a reference, on top of
+# the ``max_references_per_lane`` sample, so its band is read from the baseline
+# rather than from one run's measurement (#2598). The margin below
+# ``HEAVY_REFERENCE_SECONDS`` keeps a light test measured a little slow from
+# crossing the band edge; one cheaper than this at baseline must run 25%
+# slower than its band to be placed as heavy.
+PINNED_REFERENCE_SECONDS = 4.0
 MAX_SHARD_TOTAL = 64
 MAX_REPORTED_MISSING_SHARDS = 10
 MAX_MEASURED_TEST_COUNT = 1_000_000_000
@@ -1262,10 +1274,16 @@ def _select_reference_nodes(
     min_reference_seconds: float,
     max_references_per_lane: int,
 ) -> list[str]:
-    """Select a compact, shard-balanced set of reference tests deterministically.
+    """Select a shard-balanced set of reference tests deterministically.
 
-    Ordering eligible tests by SHA-256 of the node id spreads references
-    uniformly across test files and across SHA-256 shards so every shard
+    Every eligible test costing at least ``PINNED_REFERENCE_SECONDS`` is a
+    reference, so the band of each test near or above the heavy edge is fixed
+    by its baseline cost (``_test_factor``); otherwise a heavy test left out of
+    the sample is placed by one run's measurement, and a run whose heavy band is
+    faster than its light band would scale it as light and understate the lane
+    (#2598). Up to ``max_references_per_lane`` of the remaining eligible tests
+    are added as a sample. Ordering by SHA-256 of the node id spreads that
+    sample uniformly across test files and across SHA-256 shards so every shard
     retains enough reference tests even when a PR edits a large test file.
     """
     eligible = [
@@ -1277,11 +1295,17 @@ def _select_reference_nodes(
         raise ValueError(
             f"no tests met min_reference_seconds={min_reference_seconds:g}"
         )
+    pinned = [
+        node_id
+        for node_id in eligible
+        if median_costs[node_id] >= PINNED_REFERENCE_SECONDS
+    ]
+    pinned_set = set(pinned)
     hashed = sorted(
-        eligible,
+        (node_id for node_id in eligible if node_id not in pinned_set),
         key=lambda node_id: hashlib.sha256(node_id.encode("utf-8")).hexdigest(),
     )
-    return sorted(hashed[:max_references_per_lane])
+    return sorted(pinned + hashed[:max_references_per_lane])
 
 
 def _check_measurement_validity(
@@ -1766,6 +1790,15 @@ def band_factors(
     kind; one heavy test that slows down shifts its band's median by at most
     one order statistic instead of dragging the factor with it as a weighted
     mean would.
+
+    The fallback loses that correction: an artefact (typically one shard of a
+    sharded lane) holding fewer than ``min_reference_matches`` heavy references
+    scales its heavy tests by the overall median, as the single-median
+    estimator before #2580 did, and reads high on a runner whose heavy tests lag
+    its light ones. Pooling heavy references across shards would not help,
+    because shards run on different runners and the lag differs by runner type.
+    Making every test of ``PINNED_REFERENCE_SECONDS`` or more a reference keeps
+    the heavy band of each shard well above the minimum on the current lanes.
     """
     overall = statistics.median(ratio for ratio, _ in ratios)
     light = [ratio for ratio, base in ratios if base < HEAVY_REFERENCE_SECONDS]
@@ -1790,12 +1823,18 @@ def _test_factor(
     ``reference_cpu`` is the baseline cost of the test's reference entry
     (matched across test layouts), or ``None`` when it is not a reference.
     A reference test is placed by its baseline cost, the band its own ratio
-    was counted in. Any other test has no recorded cost, so it is placed by its
-    measured cost divided by the larger band factor: a light test then always
-    stays light, and a heavy test is placed correctly whenever the heavy band
-    runs no faster than the light one. When it runs faster, a heavy test just
-    above the edge may be scaled as light, which understates its cost rather
-    than inventing a regression.
+    was counted in. Every test that cost ``PINNED_REFERENCE_SECONDS`` or more
+    when the baseline was built is a reference (``_select_reference_nodes``),
+    so this covers each test whose band is in doubt. Any other test is either
+    new since the baseline or was cheaper than that margin; it has no recorded
+    cost, so it is placed by its measured cost divided by the larger band
+    factor. A light test then always stays light, and a new heavy test is
+    placed correctly whenever the heavy band runs no faster than the light one.
+    When it runs faster, a new heavy test just above the edge may be scaled as
+    light, which understates its cost rather than inventing a regression.
+    Baselines built before #2598 sampled heavy tests like any other, so until
+    the baseline is regenerated a heavy test left out of that sample is still
+    placed by measurement.
     """
     base_cpu = reference_cpu
     if base_cpu is None:
@@ -2632,7 +2671,9 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         type=int,
         default=DEFAULT_MAX_REFERENCES_PER_LANE,
         help=(
-            "maximum reference tests stored per lane in the baseline "
+            "maximum sampled reference tests stored per lane in the baseline, "
+            "on top of every test of at least "
+            f"{PINNED_REFERENCE_SECONDS:g} CPU-s, which is always a reference "
             f"(default {DEFAULT_MAX_REFERENCES_PER_LANE})"
         ),
     )

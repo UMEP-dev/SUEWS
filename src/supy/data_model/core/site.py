@@ -917,8 +917,27 @@ def _bioco2_read_when(*alternatives: str) -> dict:
     return read_when(*(terms[name] for name in alternatives))
 
 
-# The enhanced light-response pair is read on the evergreen surface only.
-_EVERGREEN_ONLY_BIOCO2 = {"alpha_enh_bioco2": never(), "beta_enh_bioco2": never()}
+# The enhanced light-response pair is required on the evergreen surface only.
+# The kernel's fallback for a site with evergreen trees absent takes the pair
+# from the first present vegetated surface (``iv_first`` in
+# ``suews_phys_biogenco2.f95``), so on deciduous trees and grass it is read,
+# never required, when every vegetated surface before it is absent. The
+# kernel skips that fallback when every coefficient on the absent surfaces is
+# a valid number; a read condition over switches and fractions cannot see
+# that, so it says read for both cases.
+_ENHANCED_BIOCO2 = ("alpha_enh_bioco2", "beta_enh_bioco2")
+
+
+def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
+    """Per-child entries for the enhanced pair on a non-evergreen surface."""
+    condition = read_when([
+        *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
+        gt(land_cover_sfr(surface), 0.0),
+    ])
+    return {
+        "read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition),
+        "required_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, never()),
+    }
 
 
 def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
@@ -2044,12 +2063,12 @@ class LandCover(DataModelBase):
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
-        json_schema_extra={"read_when_fields": _EVERGREEN_ONLY_BIOCO2},
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", surface="dectr"),
     )
     grass: GrassProperties = Field(
         default_factory=GrassProperties,
         description="Properties for grass surfaces",
-        json_schema_extra={"read_when_fields": _EVERGREEN_ONLY_BIOCO2},
+        json_schema_extra=_enhanced_bioco2_fallback("evetr", "dectr", surface="grass"),
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties, description="Properties for bare soil surfaces"

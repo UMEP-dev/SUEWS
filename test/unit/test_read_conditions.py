@@ -103,6 +103,7 @@ from supy.data_model.core.read_when import (
     f32,
     gt,
     is_in,
+    never,
     not_in,
     read_when,
 )
@@ -1291,6 +1292,212 @@ def test_a_redefined_field_must_repeat_its_base_presence():
         _compile(Root)
 
 
+def test_a_redefined_field_must_repeat_its_base_per_child_conditions():
+    class Held(BaseModel):
+        k: float = 0.0
+
+    class Base(BaseModel):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": never()}},
+        )
+
+    class Child(Base):
+        layers: Held = Field(default_factory=Held)
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.layers: .*read_when_fields"):
+        _compile(Root)
+
+
+# Expected answers taken from the model source for concrete settings of the
+# sample (flattened physics), one row per claim the declarations make where
+# they differ from the engine predicate: (path, edits, read, required). The
+# parity test only checks the direction of a difference; these rows pin the
+# answer itself. Sources are cited in the pull request that added each row.
+_SOURCE_WITNESSES = [
+    # STEBBS block: parameters never read (no presence statement);
+    # capacitance read and required with STEBBS on.
+    (
+        "model.physics.stebbs.parameters",
+        {"model.physics.stebbs.enabled": True},
+        False,
+        None,
+    ),
+    (
+        "model.physics.stebbs.capacitance",
+        {"model.physics.stebbs.enabled": True},
+        True,
+        True,
+    ),
+    (
+        "model.physics.stebbs.capacitance",
+        {"model.physics.stebbs.enabled": False},
+        False,
+        False,
+    ),
+    # Roof states: SPARTACUS only; tin only under explicit EHC coupling, never required.
+    (
+        "sites[0].initial_states.roofs[0].tsfc",
+        {"model.physics.net_radiation": 3},
+        False,
+        False,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tsfc",
+        {"model.physics.net_radiation": 1003},
+        True,
+        True,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 1,
+        },
+        False,
+        False,
+    ),
+    # Enhanced biogenic pair: required on evergreen trees; read on the first
+    # present vegetated surface when evergreen trees are absent.
+    (
+        "sites[0].properties.land_cover.evetr.alpha_enh_bioco2",
+        {"model.physics.emissions": 31},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {"model.physics.emissions": 31, _sfr("evetr", "0"): 0.1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.0,
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+        },
+        False,
+        False,
+    ),
+    # OHM: the wet/dry threshold never on paved; read on grass with a soil store.
+    (
+        "sites[0].properties.land_cover.paved.ohm_threshold_wet_dry",
+        {"model.physics.storage_heat": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.ohm_threshold_wet_dry",
+        {"model.physics.storage_heat": 1},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.ohm_coef",
+        {"model.physics.storage_heat": 6},
+        False,
+        False,
+    ),
+    # Snow and observed soil moisture.
+    (
+        "sites[0].properties.land_cover.grass.snowpack_limit",
+        {"model.physics.snow_use": 0},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.snowpack_limit",
+        {"model.physics.snow_use": 1},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.water.soil_field_capacity",
+        {"model.physics.soil_moisture": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.soil_field_capacity",
+        {"model.physics.soil_moisture": 1},
+        True,
+        True,
+    ),
+    # Material layers: k read outside the storage schemes (the diagnostic
+    # DyOHM surface temperature), required only under them.
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 1},
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 5},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 8},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.k",
+        {"model.physics.storage_heat": 7},
+        False,
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "edits", "read", "required"), _SOURCE_WITNESSES)
+def test_declarations_give_the_answer_the_source_gives(path, edits, read, required):
+    mapping = _baseline()
+    for at, value in edits.items():
+        _set(mapping, at, value)
+    graph = compile_activation_graph()
+    assert graph.is_read(mapping, path) is read
+    assert graph.is_required(mapping, path) is required
+
+
 def test_a_malformed_number_gives_no_answer():
     class Root(BaseModel):
         a: float = 0.0
@@ -1321,7 +1528,7 @@ def test_a_malformed_sum_is_refused_naming_the_field(operand):
 
 
 def test_a_mapping_is_read_in_the_shape_the_model_is_built_from():
-    """Flattened physics answers as the model does; nested families give no answer."""
+    """Flattened physics answers as the model does; a condition on a nested switch gives no answer."""
     flat = _baseline()  # the sample with its physics block flattened
     nested = safe_load_yaml(
         (trv_supy_module / "sample_data" / "sample_config.yml").read_text(

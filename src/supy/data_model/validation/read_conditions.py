@@ -200,7 +200,7 @@ class ClassDeclarations:
     """What one data-model class declares, with relative paths still relative.
 
     A field redefined by a subclass repeats its base class's declarations
-    (the compiler refuses one that drops either); a class default applies to
+    (the compiler refuses one that drops any of them); a class default applies to
     fields declaring nothing. ``required`` and ``required_overrides`` hold the
     presence declarations (``required_when``, ``required_when_fields``),
     which have no class default.
@@ -235,7 +235,13 @@ def _base_declaration(
             and name in base.model_fields
         ):
             decl = compile_class(base)
-            return (decl.fields if key == READ_WHEN_KEY else decl.required).get(name)
+            found = {
+                READ_WHEN_KEY: decl.fields,
+                REQUIRED_WHEN_KEY: decl.required,
+                READ_WHEN_FIELDS_KEY: decl.child_overrides,
+                REQUIRED_WHEN_FIELDS_KEY: decl.required_overrides,
+            }[key]
+            return found.get(name)
     return None
 
 
@@ -262,6 +268,14 @@ def _child_overrides(
     }
 
 
+_DECLARATION_KEYS = (
+    READ_WHEN_KEY,
+    REQUIRED_WHEN_KEY,
+    READ_WHEN_FIELDS_KEY,
+    REQUIRED_WHEN_FIELDS_KEY,
+)
+
+
 @cache
 def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
     """Parse the declarations one class carries (cached per class)."""
@@ -286,11 +300,6 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
         for key, found in ((READ_WHEN_KEY, fields), (REQUIRED_WHEN_KEY, required)):
             if key in extra:
                 found[name] = _parse(extra[key], where)
-            elif _base_declaration(cls, name, key) is not None:
-                raise ReadConditionError(
-                    f"{where}: redefines a field whose base class declares {key}; "
-                    "declare it on this field too, so the exported schema carries it"
-                )
         for key, found in (
             (READ_WHEN_FIELDS_KEY, overrides),
             (REQUIRED_WHEN_FIELDS_KEY, required_overrides),
@@ -298,6 +307,12 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
             parsed = _child_overrides(info, extra, key, where)
             if parsed is not None:
                 found[name] = parsed
+        for key in _DECLARATION_KEYS:
+            if key not in extra and _base_declaration(cls, name, key) is not None:
+                raise ReadConditionError(
+                    f"{where}: redefines a field whose base class declares {key}; "
+                    "declare it on this field too, so the exported schema carries it"
+                )
     return ClassDeclarations(default, fields, overrides, required, required_overrides)
 
 
@@ -508,7 +523,10 @@ class ActivationGraph:
         bare or under ``value``), legacy spellings already renamed. A mapping
         that still holds the nested physics families of the public YAML
         (``storage_heat: {ohm: ...}``) has no single value at a declared
-        switch path, so a condition that depends on one answers None.
+        switch path, so a condition that depends on one answers None. A
+        mapping also holds values as written, before the model coerces them: a
+        boolean switch written as ``1`` (which the model and the bridge accept
+        as on) is not a boolean here, so a condition on it answers None.
         """
         concrete = _INDEX.sub(r".\1", path)
         node = self.nodes[pattern_of(concrete)]

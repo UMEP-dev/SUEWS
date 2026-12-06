@@ -36,6 +36,7 @@ from .type import (
     SurfaceType,
 )
 from .read_when import (
+    EHC_SURFACE_COUPLING,
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
@@ -1294,26 +1295,35 @@ def _facet_states_read_when() -> dict:
 def _facet_state_fields() -> dict:
     """Return what a roof or wall initial state reads, by field, within the list.
 
-    The surface temperature seeds SPARTACUS; the layer temperatures, the
-    water stores and the inner boundary temperature are read only by
-    facet-resolved EHC; the snow states are never read for a facet.
+    The surface temperature seeds SPARTACUS; the layer temperatures and the
+    water stores are read only by facet-resolved EHC; the inner boundary
+    temperature only by its explicit coupling, because the implicit solver
+    replaces it with the indoor temperature (``suews_phys_ehc.f95``); the snow
+    states are never read for a facet.
     """
     ehc = read_when(is_in(STORAGE_HEAT, "ehc"))
     return {
         "soilstore": ehc,
         "state": ehc,
-        "tin": ehc,
+        "tin": read_when([
+            is_in(STORAGE_HEAT, "ehc"),
+            is_in(EHC_SURFACE_COUPLING, "explicit"),
+        ]),
         **{name: never() for name in _FACET_UNREAD_SNOW_STATES},
     }
 
 
 def _facet_state_presence() -> dict:
-    """Return the facet initial states that stop the run when left out."""
+    """Return the facet initial states that stop the run when left out.
+
+    An omitted ``tin`` falls back to the first layer temperature.
+    """
     return {
         "tsfc": always(),
         "temperature": always(),
         "soilstore": always(),
         "state": always(),
+        "tin": never(),
     }
 
 

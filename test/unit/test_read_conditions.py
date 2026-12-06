@@ -1,12 +1,16 @@
-"""Hold the read conditions declared on the schema equal to the engine (gh#2672).
+"""Compare the read conditions declared on the schema with the engine (gh#2672).
 
 The ``read_when`` declarations on the data-model classes are compiled into the
 activation graph by ``validation/read_conditions.py``. At this step the
 validator does not use the graph; the engine keeps its own predicates
 (``engine._is_live_model_field_inactive`` and
-``engine._is_live_model_entirely_inactive``). This module checks that the two
-give the same answer, so that a later step can replace the predicates by the
-graph.
+``engine._is_live_model_entirely_inactive``). The declarations state what the
+running model reads, and the engine's predicates were written for validation,
+so the two agree except where the model source reads less than the engine
+assumes. This module checks that they give the same answer everywhere else,
+and that each such place is listed with the source that decides it
+(``_SOURCE_DIFFERENCES``), so that a later step can replace the predicates by
+the graph.
 
 How the engine is traced. Its walker (``engine._validate_live_model_shapes``)
 runs unchanged on each constructed model; record-only spies wrap the walker
@@ -57,8 +61,11 @@ across sites); positions the engine never asks about.
 
 What is compared: for every field the engine asks about in every accepted
 setting, whether the compiled graph says it is read equals the engine's
-answer; and below every field the engine skips, and every model its guard
-skips whole, the graph says unread (False) at every depth.
+answer, except at the listed source differences, where the graph may say
+unread (False) when the engine says read, and nothing else; and below every
+field the engine skips, and every model its guard skips whole, the graph says
+unread (False) at every depth. The presence declarations (``required_when``)
+have no counterpart in the engine and are not compared here.
 
 Sensitivity is shown, not argued: every declaration the compiler read (its
 inventory, which a test holds equal to the exported JSON Schema) is changed
@@ -66,7 +73,9 @@ in each small way (replaced by always or never, an alternative or a test
 dropped, a test flipped, a value dropped, a bound moved by one step, a term
 of a sum dropped) and each change must contradict a recorded engine answer;
 the few that no valid configuration can tell apart are listed with their
-reason.
+reason. Engine answers at the listed source differences do not count, and a
+declaration used only there is not swept: the engine cannot confirm it, and
+its evidence is the source lines cited in the pull request.
 
 Cost: the settings are evaluated once, in a module fixture (about 45 CPU-s);
 each test body is under two seconds, so by the cost rule in
@@ -90,9 +99,11 @@ from supy.data_model.core.model import StorageHeatMethod
 from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import (
     NON_WATER_SURFACES,
+    always,
     f32,
     gt,
     is_in,
+    never,
     not_in,
     read_when,
 )
@@ -410,6 +421,111 @@ def _context_settings(
     return sorted(out.items(), key=repr)
 
 
+# --- where the declarations follow the model source ---------------------
+#
+# The declarations state what the running model reads (``core/read_when.py``),
+# and on the families below that is narrower than the engine's predicate: the
+# engine treats the field as read, the model source does not read it. Each
+# entry names the positions, why they differ, and the source that decides.
+# The comparison accepts exactly that disagreement there (engine read, graph
+# unread, never the reverse and never "no answer"); every entry must be
+# observed, so an entry the declarations no longer need fails as stale. The
+# engine cannot confirm these declarations, so the mutation sweep does not
+# count answers at these positions; the source lines, given in full in the
+# pull request that adds the entries, are their evidence.
+_LC = "sites.*.properties.land_cover"
+_ALL = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+_VEG = ("evetr", "dectr", "grass")
+_BIOCO2 = (
+    "alpha_bio_co2",
+    "alpha_enh_bioco2",
+    "beta_bio_co2",
+    "beta_enh_bioco2",
+    "min_res_bioco2",
+    "resp_a",
+    "resp_b",
+    "theta_bio_co2",
+)
+_SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
+    "stebbs parameter source": (
+        ("model.physics.stebbs.parameters",),
+        "the bridge composes stebbsmethod = 0 when STEBBS is off, else the "
+        "source code; bridge and kernel test only 'default or provided', so "
+        "the two values run the same (field_renames.rs, stebbs flatten; "
+        "suews_ctrl_driver.f95, STEBBS call)",
+    ),
+    "stebbs same_* switches": (
+        tuple(
+            f"model.physics.stebbs.{name}"
+            for name in (
+                "same_albedo_wall",
+                "same_albedo_roof",
+                "same_emissivity_wall",
+                "same_emissivity_roof",
+            )
+        ),
+        "the bridge moves them to flat keys that nothing reads "
+        "(field_renames.rs, stebbs flatten; yaml_config.rs has no reader)",
+    ),
+    "roof and wall initial states": (
+        ("sites.*.initial_states.roofs", "sites.*.initial_states.walls"),
+        "the lists are required and read only with SPARTACUS facets (lumped "
+        "EHC only checks a supplied list's length); within them soilstore, "
+        "state and tin are read only by facet-resolved EHC and the snow "
+        "states never (yaml_config.rs, initial-state and EHC facet parsing)",
+    ),
+    "biogenic CO2": (
+        tuple(f"{_LC}.{s}.{f}" for s in _VEG for f in _BIOCO2),
+        "read only for emissions methods 11 and above, by family and "
+        "vegetation fraction; the enhanced pair on evergreen trees only "
+        "(yaml_config.rs, biogenic CO2 parsing; suews_phys_biogenco2.f95)",
+    ),
+    "OHM coefficients and thresholds": (
+        tuple(
+            f"{_LC}.{s}.{f}"
+            for s in _ALL
+            for f in (
+                "ohm_coef",
+                "ohm_threshold_summer_winter",
+                "ohm_threshold_wet_dry",
+            )
+        ),
+        "OHM runs for storage heat 1, 3, 6, 7, 8; static coefficients are "
+        "read for 1, 3, 8; the wet/dry threshold only on pervious land with "
+        "a soil store (yaml_config.rs, apply_ohm_overrides; "
+        "suews_phys_ohm.f95, OHM_coef_surface)",
+    ),
+    "snowpack limit": (
+        tuple(f"{_LC}.{s}.snowpack_limit" for s in _ALL),
+        "read only with snow on, on present non-water surfaces "
+        "(yaml_config.rs, apply_snow_overrides; suews_phys_snow.f95)",
+    ),
+    "soil field capacity": (
+        tuple(f"{_LC}.{s}.soil_field_capacity" for s in _ALL),
+        "read only by the observed soil-moisture conversion, on present "
+        "non-water surfaces (supy/util/_forcing.py)",
+    ),
+    "land-cover material layers": (
+        tuple(
+            f"{_LC}.{s}.thermal_layers.{f}" for s in _ALL for f in ("dz", "k", "rho_cp")
+        ),
+        "dz only under the storage schemes that conduct through the layers; "
+        "k and rho_cp also by the diagnostic DyOHM surface temperature, "
+        "except where the scheme reads no layer for the surface "
+        "(yaml_config.rs, surface thermal layers; suews_ctrl_driver.f95, "
+        "DyOHM surface temperature)",
+    ),
+}
+
+
+def _source_difference(pattern: str) -> str | None:
+    """The family whose positions include *pattern* (itself or below), if any."""
+    for family, (paths, _) in _SOURCE_DIFFERENCES.items():
+        if any(pattern == p or pattern.startswith(p + ".") for p in paths):
+            return family
+    return None
+
+
 # --- tracing the engine --------------------------------------------------
 
 
@@ -489,7 +605,11 @@ def evaluate() -> dict:
         "mismatches": [],
         "asked": {},  # pattern -> set of compiled answers seen
         "untraced": [],  # accepted settings where a spy recorded no call
-        # pattern -> [(config, concrete path, engine says read)], for the sweep
+        # family -> patterns where the source-following declaration was seen
+        # to differ from the engine (see _SOURCE_DIFFERENCES)
+        "source_differences": {},
+        # pattern -> [(snapshot, concrete path, engine says read)], for the
+        # sweep; the snapshot holds only the values its conditions read
         "answers": {},
         "switches": switches,
         # (context index, axis, edits, accepted) of each context setting
@@ -543,12 +663,18 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
         compiled = graph.is_read(config, path)
         result["asked"].setdefault(rc.pattern_of(path), set()).add(compiled)
         result["answers"].setdefault(rc.pattern_of(path), []).append((
-            config,
+            _snapshot(graph, rc.pattern_of(path), _dotted(path), config),
             _dotted(path),
             not inactive,
         ))
         if compiled is not (not inactive):
-            result["mismatches"].append((edits, path, not inactive, compiled))
+            family = _source_difference(rc.pattern_of(path))
+            if family is not None and not inactive and compiled is False:
+                result["source_differences"].setdefault(family, set()).add(
+                    rc.pattern_of(path)
+                )
+            else:
+                result["mismatches"].append((edits, path, not inactive, compiled))
     # Below a field the engine skips, or a model its guard skips whole, the
     # engine reads nothing: the graph must say unread (False, not None) for
     # every position at any depth below it.
@@ -564,6 +690,51 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
                     f"unread (below {stop})",
                     compiled,
                 ))
+
+
+_SWEEP_SOURCES: dict[str, set[str]] = {}
+
+
+def _sweep_sources(graph: rc.ActivationGraph, pattern: str) -> set[str]:
+    """Every source path a sweep mutant of *pattern*'s condition can read.
+
+    A mutant replaces one declaration the field carries (its own or a
+    per-child override) and keeps the parent's condition, so its sources are
+    among those of the parent condition and of each declaration resolved on
+    its own (resolved apart, so a ``never`` elsewhere cannot hide them).
+    """
+    if pattern not in _SWEEP_SOURCES:
+        node = graph.nodes[pattern]
+        sources = set()
+        if node.parent:
+            sources |= rc._sources_of(graph.nodes[node.parent].condition)
+        for site in (node.site, node.override):
+            if site is not None:
+                resolved = rc._resolve(
+                    SUEWSConfig, site.raw, node.owner_path, site.name
+                )
+                sources |= rc._sources_of(resolved)
+        _SWEEP_SOURCES[pattern] = sources
+    return _SWEEP_SOURCES[pattern]
+
+
+def _snapshot(graph: rc.ActivationGraph, pattern: str, concrete: str, config) -> dict:
+    """The values *config* holds at the sources of *pattern*, as a nested mapping.
+
+    The sweep evaluates thousands of mutant conditions against each recorded
+    answer; keeping these few values instead of the whole configuration keeps
+    the fixture small (holding every accepted SUEWSConfig took about 2 GB).
+    """
+    segments = concrete.split(".")
+    snapshot: dict = {}
+    for source in _sweep_sources(graph, pattern):
+        bound = rc._bind(source, segments)
+        value = rc._lookup(config, bound)
+        level = snapshot
+        for seg in bound[:-1]:
+            level = level.setdefault(seg, {})
+        level[bound[-1]] = value
+    return snapshot
 
 
 _DESCENDANT_PATTERNS: dict[str, list[str]] = {}
@@ -611,7 +782,12 @@ def test_every_spy_recorded_calls_in_every_setting(evaluation):
 
 
 def test_compiled_graph_equals_engine(evaluation):
-    """For every field the engine asks about, the graph gives the engine's answer."""
+    """For every field the engine asks about, the graph gives the engine's answer.
+
+    Except on the positions listed in ``_SOURCE_DIFFERENCES``, where the
+    declarations follow the model source: there only "engine read, graph
+    unread" is accepted.
+    """
     mismatches = evaluation["mismatches"]
     assert evaluation["accepted"] > 0, "no setting was accepted by the constructor"
     shown = [
@@ -622,6 +798,20 @@ def test_compiled_graph_equals_engine(evaluation):
         f"{len(mismatches)} disagreements between the read_when declarations and "
         "the engine predicates; first ones:\n" + "\n".join(shown)
     )
+
+
+def test_every_source_difference_is_observed(evaluation):
+    """Each listed difference from the engine occurs, at every family."""
+    seen = evaluation["source_differences"]
+    stale = sorted(set(_SOURCE_DIFFERENCES) - set(seen))
+    assert not stale, f"listed source differences never observed, remove: {stale}"
+    for family, (paths, _) in _SOURCE_DIFFERENCES.items():
+        unseen = sorted(
+            p
+            for p in paths
+            if not any(q == p or q.startswith(p + ".") for q in seen[family])
+        )
+        assert not unseen, f"{family}: positions never seen to differ: {unseen}"
 
 
 def test_every_declaration_is_exercised(evaluation):
@@ -812,6 +1002,21 @@ def test_cycle_among_gates_is_refused_naming_a_field():
         _compile(Root)
 
 
+def test_cycle_through_presence_is_refused_naming_a_field():
+    class Root(BaseModel):
+        a: float = Field(
+            default=1.0, json_schema_extra={"required_when": read_when(gt("b", 0.0))}
+        )
+        b: float = Field(
+            default=1.0, json_schema_extra={"required_when": read_when(gt("a", 0.0))}
+        )
+
+    with pytest.raises(
+        ReadConditionError, match=r"Root\.[ab]: read conditions form a cycle"
+    ):
+        _compile(Root)
+
+
 def test_class_default_is_replaced_by_a_field_declaration():
     class Block(BaseModel):
         model_config = ConfigDict(
@@ -990,28 +1195,34 @@ def _condition_with(graph: rc.ActivationGraph, node, site, raw: tuple) -> rc.Con
     return rc._and(rc._and(parent, resolved(node.site)), resolved(node.override))
 
 
-def _schema_sites() -> set[tuple[str, str | None, str | None]]:
-    """Every read condition the exported JSON Schema carries, by class name."""
+def _schema_sites(
+    key: str = rc.READ_WHEN_KEY, fields_key: str = rc.READ_WHEN_FIELDS_KEY
+) -> set[tuple[str, str | None, str | None]]:
+    """Every condition under *key* the exported JSON Schema carries, by class name."""
     schema = SUEWSConfig.model_json_schema()
     found = set()
     models = {**schema.get("$defs", {}), SUEWSConfig.__name__: schema}
     for name, definition in models.items():
-        if rc.READ_WHEN_KEY in definition:
+        if key in definition:
             found.add((name, None, None))
         for fld, prop in definition.get("properties", {}).items():
-            if rc.READ_WHEN_KEY in prop:
+            if key in prop:
                 found.add((name, fld, None))
-            for child in prop.get(rc.READ_WHEN_FIELDS_KEY, {}):
+            for child in prop.get(fields_key, {}):
                 found.add((name, fld, child))
     return found
 
 
 def test_the_compiler_reads_every_declaration_the_schema_carries():
-    """The sweep's inventory is the compiler's, and equals the exported schema's."""
-    inventory = {
-        (s.owner.__name__, s.field, s.child) for s in compile_activation_graph().sites
-    }
+    """The sweep's inventory is the compiler's, and equals the exported schema's.
+
+    The same holds for the presence declarations.
+    """
+    graph = compile_activation_graph()
+    inventory = {(s.owner.__name__, s.field, s.child) for s in graph.sites}
     assert inventory == _schema_sites()
+    presence = {(s.owner.__name__, s.field, s.child) for s in graph.presence_sites}
+    assert presence == _schema_sites(rc.REQUIRED_WHEN_KEY, rc.REQUIRED_WHEN_FIELDS_KEY)
 
 
 # Mutants no valid configuration can tell apart, with the reason. Each is
@@ -1035,21 +1246,29 @@ def _sweep(evaluation) -> tuple[int, list[str]]:
         for site in (node.site, node.override):
             if site is not None:
                 uses.setdefault(site, []).append(node)
-    survivors, total = [], 0
+    survivors, total, source_only = [], 0, []
     for site in graph.sites:
+        # Positions where the declarations follow the model source give the
+        # engine no say (see _SOURCE_DIFFERENCES).
+        checked = [n for n in uses[site] if _source_difference(n.path) is None]
+        if not checked:
+            source_only.append(site)
+            continue
         for label, mutant in _mutants(site.raw):
             total += 1
             killed = any(
-                rc._evaluate(condition, config, concrete.split(".")) is not engine_read
-                for node in uses[site]
+                rc._evaluate(condition, snapshot, concrete.split("."))
+                is not engine_read
+                for node in checked
                 for condition in [_condition_with(graph, node, site, mutant)]
-                for config, concrete, engine_read in answers.get(node.path, ())
+                for snapshot, concrete, engine_read in answers.get(node.path, ())
             )
             if not killed:
                 survivors.append(f"{site.name}: {label}")
-    return total, survivors
+    return total, survivors, source_only
 
 
+@pytest.mark.medium  # Sweep over every declaration: about 18-30 CPU-s on CI.
 def test_every_small_change_to_a_declaration_is_caught(evaluation):
     """Each mutant of each declaration disagrees with the engine somewhere.
 
@@ -1061,7 +1280,7 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     affected fields' conditions and require at least one recorded engine
     answer each contradicts.
     """
-    total, survivors = _sweep(evaluation)
+    total, survivors, _ = _sweep(evaluation)
     assert total > 100
     unexplained = sorted(set(survivors) - set(_EQUIVALENT_MUTANTS))
     stale = sorted(set(_EQUIVALENT_MUTANTS) - set(survivors))
@@ -1069,6 +1288,430 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     assert not unexplained, (
         f"{len(unexplained)} of {total} mutants not caught:\n" + "\n".join(unexplained)
     )
+
+
+def test_presence_is_anded_with_the_read_condition():
+    """A field is never required where it is not read; no declaration, no statement."""
+
+    class Inner(BaseModel):
+        a: float = 0.0
+        b: float = 0.0
+
+    class Root(BaseModel):
+        on: bool = True
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when(is_in("on", True)),
+                "required_when": always(),
+            },
+        )
+        y: float = Field(
+            default=0.0, json_schema_extra={"read_when": read_when(is_in("on", True))}
+        )
+        inner: Inner = Field(
+            default_factory=Inner,
+            json_schema_extra={
+                "read_when": read_when(is_in("on", True)),
+                "required_when_fields": {"a": always()},
+            },
+        )
+
+    graph = _compile(Root)
+    assert graph.is_required({"on": True}, "x") is True
+    assert graph.is_required({"on": False}, "x") is False
+    assert graph.is_required({"on": True}, "y") is None
+    assert graph.is_required({"on": True}, "inner.a") is True
+    assert graph.is_required({"on": False}, "inner.a") is False
+    assert graph.is_required({"on": True}, "inner.b") is None
+    assert {s.name for s in graph.presence_sites} == {
+        "Root.x (required)",
+        "Root.inner[a] (required)",
+    }
+
+
+def test_presence_has_no_class_default():
+    class Root(BaseModel):
+        model_config = ConfigDict(json_schema_extra={"required_when": always()})
+        x: float = 0.0
+
+    with pytest.raises(
+        ReadConditionError, match=r"Root: required_when has no class default"
+    ):
+        _compile(Root)
+
+
+def test_a_redefined_field_must_repeat_its_base_presence():
+    class Base(BaseModel):
+        x: float = Field(default=0.0, json_schema_extra={"required_when": always()})
+
+    class Child(Base):
+        x: float = Field(default=1.0)
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.x: .*required_when"):
+        _compile(Root)
+
+
+def test_a_redefined_field_must_repeat_its_base_per_child_conditions():
+    class Held(BaseModel):
+        k: float = 0.0
+
+    class Base(BaseModel):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": never()}},
+        )
+
+    class Child(Base):
+        layers: Held = Field(default_factory=Held)
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.layers: .*read_when_fields"):
+        _compile(Root)
+
+
+def test_a_redefined_field_must_repeat_each_inherited_per_child_entry():
+    class Held(BaseModel):
+        k: float = 0.0
+        dz: float = 0.0
+
+    class Base(BaseModel):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": never(), "dz": never()}},
+        )
+
+    class Child(Base):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": always()}},
+        )
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.layers: .*\['dz'\]"):
+        _compile(Root)
+
+
+_EVETR_ALPHA = "sites.0.properties.land_cover.evetr.alpha_bio_co2"
+
+# Expected answers taken from the model source for concrete settings of the
+# sample (flattened physics), one row per claim the declarations make where
+# they differ from the engine predicate: (path, edits, read, required). The
+# parity test only checks the direction of a difference; these rows pin the
+# answer itself. Sources are cited in the pull request that added each row.
+_SOURCE_WITNESSES = [
+    # STEBBS block: parameters never read (no presence statement);
+    # capacitance read and required with STEBBS on.
+    (
+        "model.physics.stebbs.parameters",
+        {"model.physics.stebbs.enabled": True},
+        False,
+        None,
+    ),
+    (
+        "model.physics.stebbs.capacitance",
+        {"model.physics.stebbs.enabled": True},
+        True,
+        True,
+    ),
+    (
+        "model.physics.stebbs.capacitance",
+        {"model.physics.stebbs.enabled": False},
+        False,
+        False,
+    ),
+    (
+        "model.physics.stebbs.same_albedo_wall",
+        {"model.physics.stebbs.enabled": True},
+        False,
+        None,
+    ),
+    # Roof states: SPARTACUS only; tin only under explicit EHC coupling, never required.
+    (
+        "sites[0].initial_states.roofs[0].tsfc",
+        {"model.physics.net_radiation": 3},
+        False,
+        False,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tsfc",
+        {"model.physics.net_radiation": 1003},
+        True,
+        True,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 1,
+        },
+        False,
+        False,
+    ),
+    # Enhanced biogenic pair: required on evergreen trees; read on the first
+    # present vegetated surface when evergreen trees are absent.
+    (
+        "sites[0].properties.land_cover.evetr.alpha_enh_bioco2",
+        {"model.physics.emissions": 31},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+            _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {"model.physics.emissions": 31, _sfr("evetr", "0"): 0.1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.0,
+            _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
+        },
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+        },
+        False,
+        False,
+    ),
+    # The other biogenic fields: by emissions family and fractions.
+    (
+        "sites[0].properties.land_cover.grass.beta_bio_co2",
+        {"model.physics.emissions": 41},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.resp_a",
+        {"model.physics.emissions": 11},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.resp_a",
+        {"model.physics.emissions": 2},
+        False,
+        False,
+    ),
+    # OHM: the wet/dry threshold never on paved; read on grass with a soil store.
+    (
+        "sites[0].properties.land_cover.paved.ohm_threshold_wet_dry",
+        {"model.physics.storage_heat": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.ohm_threshold_wet_dry",
+        {"model.physics.storage_heat": 1},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.ohm_coef",
+        {"model.physics.storage_heat": 6},
+        False,
+        False,
+    ),
+    # Snow and observed soil moisture.
+    (
+        "sites[0].properties.land_cover.grass.snowpack_limit",
+        {"model.physics.snow_use": 0},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.snowpack_limit",
+        {"model.physics.snow_use": 1},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.water.soil_field_capacity",
+        {"model.physics.soil_moisture": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.soil_field_capacity",
+        {"model.physics.soil_moisture": 1},
+        True,
+        True,
+    ),
+    # Material layers: dz only under EHC, DyOHM and the surface's own scheme
+    # (STEBBS off the buildings, DyOHM-building on them).
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 5},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 7},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+        {"model.physics.storage_heat": 7},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+        {"model.physics.storage_heat": 8},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 8},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
+        {"model.physics.storage_heat": 1},
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
+        {"model.physics.storage_heat": 8},
+        True,
+        True,
+    ),
+    # Material layers: k read outside the storage schemes (the diagnostic
+    # DyOHM surface temperature), required only under them.
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 1},
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 5},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        {"model.physics.storage_heat": 8},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.k",
+        {"model.physics.storage_heat": 7},
+        False,
+        False,
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "edits", "read", "required"), _SOURCE_WITNESSES)
+def test_declarations_give_the_answer_the_source_gives(path, edits, read, required):
+    mapping = _baseline()
+    for at, value in edits.items():
+        _set(mapping, at, value)
+    graph = compile_activation_graph()
+    assert graph.is_read(mapping, path) is read
+    assert graph.is_required(mapping, path) is required
+
+
+# Declared over-inclusions: settings where the source does not read the field
+# but the declaration says read, because the source decides on a value the
+# condition vocabulary (switches and site data) cannot name. Over-including a
+# read is the safe direction (see ``core/read_when.py``). Each row is
+# (path, edits, why); the test fails when the declaration stops saying read
+# there, so a narrowed declaration moves the row to ``_SOURCE_WITNESSES``.
+_DECLARED_OVER_INCLUSIONS = [
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+        },
+        "the absent evergreen surface's coefficients are valid numbers, so the "
+        "kernel uses the evergreen pair and skips its first-present fallback",
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.0,
+        },
+        "as above, for grass when evergreen and deciduous trees are absent",
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+            "sites.0.properties.vertical_layers.roofs.0.thermal_layers.dz": [-999.0]
+            * 5,
+        },
+        "every layer thickness of the roof column is the -999 sentinel, so "
+        "explicit EHC skips the conduction that uses tin as its inner boundary",
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "edits", "why"), _DECLARED_OVER_INCLUSIONS)
+def test_declared_over_inclusions_still_say_read(path, edits, why):
+    mapping = _baseline()
+    for at, value in edits.items():
+        _set(mapping, at, value)
+    graph = compile_activation_graph()
+    assert graph.is_read(mapping, path) is True, why
 
 
 def test_a_malformed_number_gives_no_answer():
@@ -1082,6 +1725,37 @@ def test_a_malformed_number_gives_no_answer():
     assert graph.is_read({"a": 1.0}, "x") is True
     assert graph.is_read({"a": True}, "x") is None
     assert graph.is_read({"a": float("nan")}, "x") is None
+    assert graph.is_read({"a": 10**400}, "x") is None  # too large for a float
+
+
+@pytest.mark.parametrize("operand", ["a", None, ("a",)])
+def test_a_malformed_sum_is_refused_naming_the_field(operand):
+    class Root(BaseModel):
+        a: float = 0.0
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": {"any_of": [[{"sum": operand, "gt": 0.0}]]}
+            },
+        )
+
+    with pytest.raises(ReadConditionError, match=r"Root\.x: read_when 'sum'"):
+        _compile(Root)
+
+
+def test_a_mapping_is_read_in_the_shape_the_model_is_built_from():
+    """Flattened physics answers as the model does; a condition on a nested switch gives no answer."""
+    flat = _baseline()  # the sample with its physics block flattened
+    nested = safe_load_yaml(
+        (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    config = SUEWSConfig(**deepcopy(flat))
+    graph = compile_activation_graph()
+    path = "sites[0].properties.land_cover.paved.ohm_coef"
+    assert graph.is_read(flat, path) is graph.is_read(config, path) is True
+    assert graph.is_read(nested, path) is None
 
 
 def test_a_sibling_path_resolves_at_the_root():

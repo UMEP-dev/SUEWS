@@ -88,3 +88,47 @@ def test_from_df_state_rejects_invalid_daywat() -> None:
     df_state.loc[1, ("daywat", "(1,)")] = 0.5  # (1,) is Monday
     with pytest.raises(ValidationError, match=r"monday=0\.5"):
         IrrigationParams.from_df_state(df_state, grid_id=1)
+
+
+def _multi_grid_with_unset_monday(template: dict) -> dict:
+    """Two grids under observed water use; the second leaves monday unset."""
+    cfg = _with_daywat(template, 0.0, 1)
+    site_two = copy.deepcopy(cfg["sites"][0])
+    site_two["name"] = "site_two"
+    site_two["gridiv"] = 2
+    site_two["properties"]["irrigation"]["daywat"]["monday"] = None
+    cfg["sites"].append(site_two)
+    return cfg
+
+
+@pytest.mark.cfg
+def test_multi_grid_df_state_round_trip_keeps_unset_flag(
+    _sample_config_template: dict,
+) -> None:
+    """An unset flag becomes NaN in a multi-grid ``df_state`` and must reload.
+
+    Under observed water use ``daywat`` is not read, so ``None`` is accepted;
+    combining it with the other grid's ``0.0`` gives a float column holding NaN.
+    """
+    df_state = SUEWSConfig(
+        **_multi_grid_with_unset_monday(_sample_config_template)
+    ).to_df_state()
+
+    reloaded = SUEWSConfig.from_df_state(df_state)
+
+    assert reloaded.sites[1].properties.irrigation.daywat.monday is None
+    assert reloaded.sites[0].properties.irrigation.daywat.monday == 0.0
+
+
+@pytest.mark.cfg
+def test_df_state_nan_flag_refused_under_modelled_water_use(
+    _sample_config_template: dict,
+) -> None:
+    """Where modelled water use reads the flags, a NaN flag is not read as unset."""
+    df_state = SUEWSConfig(
+        **_multi_grid_with_unset_monday(_sample_config_template)
+    ).to_df_state()
+    df_state["waterusemethod", "0"] = 0
+
+    with pytest.raises(ValidationError, match=r"got monday=nan"):
+        SUEWSConfig.from_df_state(df_state)

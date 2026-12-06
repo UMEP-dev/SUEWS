@@ -257,3 +257,12 @@ mappings:
     contract: "C-ROUNDTRIP"
     issue: 2083
     classification: "accepted_exception"
+  # Fault-matrix pairs where collecting every issue still loses a fault.
+  # The side items #2670 (engine contract) and #2671 (spelling clash) of
+  # this umbrella fix them; each fix removes its KNOWN_GAPS entries.
+  - selector:
+      ledger: "X"
+      id: "test/unit/test_validator_fault_matrix.py::test_each_pair_of_faults::1"
+    contract: "C-VALID"
+    issue: 2618
+    classification: "defect"

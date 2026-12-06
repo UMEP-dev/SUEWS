@@ -95,12 +95,14 @@ from dataclasses import dataclass
 from functools import cache, lru_cache
 from importlib import import_module
 from pathlib import Path
+import typing
 
 from pydantic import BaseModel
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 KINDS: tuple[str, ...] = ("add", "rename", "alias", "fold", "retire")
+_VALUE_WRAPPERS = "supy.data_model.core.type"  # RefValue and friends
 
 # ``rank`` components. A nested spelling outranks a flat one; within a shape a
 # public alias outranks the current name, which outranks a legacy spelling.
@@ -473,6 +475,103 @@ def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
         for event in _ordered()
         if (scope is None or event.owner in scope) and start < _index(event.at) <= stop
     )
+
+
+def renames_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
+    """Return the renames that take *owner*'s spellings in the window to *v_to*.
+
+    Each spelling that an unguarded rename of the window moves away from is
+    paired with the name its chain of renames reaches by *v_to*; a chain that
+    comes back to where it started (a rename reverted later in the window)
+    gives no pair. The pairs are ordered freshest spelling first, so a
+    consumer applying them one by one, keeping the value already held under
+    the target, lets a newer spelling's value win over an older one. Only
+    renames are composed: retirements and folds stay with their handlers, as
+    :func:`step` explains. The renames of the classes *owner* inherits from
+    are included, as in :func:`step`; a rename that names a ``guard`` is left
+    to its handler.
+    """
+    hops = [
+        (event.old, event.new)
+        for event in step(v_from, v_to, owner)
+        if event.kind == "rename" and event.guard is None
+    ]
+    last_left: dict[str, int] = {}
+    for index, (old, _) in enumerate(hops):
+        last_left[old] = index
+    pairs = []
+    for spelling in sorted(last_left, key=last_left.__getitem__, reverse=True):
+        name = spelling
+        for old, new in hops[last_left[spelling] :]:
+            if name == old:
+                name = new
+        if name != spelling:
+            pairs.append((spelling, name))
+    return tuple(pairs)
+
+
+def first_renames(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
+    """Return the first unguarded rename after *v_from* of each *v_from* name.
+
+    One pair per field of *owner* that *v_from* knows and that is renamed in
+    the window: its *v_from* name and the next name it takes. Later hops are
+    left out.
+    """
+    known = _replay(owner, v_from, True).names
+    pairs: dict[str, str] = {}
+    for event in step(v_from, v_to, owner):
+        if (
+            event.kind == "rename"
+            and event.guard is None
+            and event.old not in pairs
+            and known.get(event.old) == event.old
+        ):
+            pairs[event.old] = event.new
+    return tuple(pairs.items())
+
+
+def _held_models(annotation: object) -> list[tuple[type, tuple[str, ...]]]:
+    """Return the data-model classes *annotation* holds, with their list/dict hops."""
+    found = []
+    pending = [(annotation, ())]
+    while pending:
+        current, hops = pending.pop()
+        origin = typing.get_origin(current)
+        if isinstance(current, type) and issubclass(current, BaseModel):
+            found.append((current, hops))
+        elif origin in {list, tuple}:
+            pending.extend(
+                (arg, (*hops, "[]"))
+                for arg in typing.get_args(current)
+                if arg is not ...
+            )
+        elif origin is dict:
+            pending.append((typing.get_args(current)[1], (*hops, "{}")))
+        else:
+            pending.extend((arg, hops) for arg in typing.get_args(current))
+    return found
+
+
+@cache
+def containers() -> tuple[tuple[tuple[str, ...], str], ...]:
+    """Return where each data-model class sits in a current YAML document.
+
+    Each entry is ``(path, class name)``. A path is the tuple of keys from the
+    document root, with ``"[]"`` for every item of a list and ``"{}"`` for
+    every value of a mapping; it is generated from ``SUEWSConfig``, never
+    written by hand. Value wrappers (``RefValue``) are not containers.
+    """
+    root = _model_classes()["SUEWSConfig"]
+    found = []
+    pending = [((), root)]
+    while pending:
+        path, cls = pending.pop()
+        found.append((path, cls.__name__))
+        for name, field in cls.model_fields.items():
+            for held, hops in _held_models(field.annotation):
+                if held.__module__ != _VALUE_WRAPPERS:
+                    pending.append(((*path, name, *hops), held))
+    return tuple(sorted(found))
 
 
 def rank(

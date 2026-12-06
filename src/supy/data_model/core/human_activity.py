@@ -992,18 +992,19 @@ class IrrigationParams(
 
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
-        daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
-        # A multi-grid df_state turns an unset weekday flag into NaN. Read it
-        # back as unset only where observed water use leaves the flags unread
-        # (the one case in which unset is valid); anywhere else the NaN stays
-        # and the 0/1 check refuses it, rather than letting a later export
-        # drop the day.
-        if water_use_ctx is False:
-            for day in _DAYWAT_WEEKDAYS:
-                flag = getattr(daywat, day, None)
-                if isinstance(flag, (float, np.floating)) and math.isnan(flag):
-                    setattr(daywat, day, None)
+        # A df_state holds an unset weekday flag as a missing cell: NaN in a
+        # float column (a multi-grid frame where another grid has 0), None in
+        # an object column, pd.NA in a nullable one. Read it back as unset
+        # only where observed water use leaves the flags unread (the one case
+        # in which unset is valid); anywhere else it becomes NaN, which the
+        # 0/1 check refuses, rather than letting a later export drop the day.
+        daywat = WeeklyProfile.from_df_state(
+            df,
+            grid_id,
+            "daywat",
+            missing=None if water_use_ctx is False else float("nan"),
+        )
 
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active
 

@@ -11,6 +11,7 @@ import copy
 from importlib.resources import files
 from pathlib import Path
 
+import pandas as pd
 from pydantic import ValidationError
 import pytest
 import yaml
@@ -20,7 +21,7 @@ from supy.data_model.core.human_activity import IrrigationParams
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
 
-_INVALID_FLAGS = [0.5, 2.0, -1.0, 1.0000001, float("nan"), float("inf")]
+_INVALID_FLAGS = [0.5, 2.0, -1.0, -999.0, 1.0000001, float("nan"), float("inf")]
 
 
 @pytest.fixture(scope="module")
@@ -63,11 +64,14 @@ def test_daywatper_fractions_still_accepted() -> None:
 def test_suews_config_rejects_invalid_daywat(
     _sample_config_template: dict, tmp_path: Path, water_use: int
 ) -> None:
-    """Rejected through mapping and YAML loads, whether or not irrigation is modelled."""
+    """Rejected through mapping, from_dict and YAML loads, under either water use."""
     bad_cfg = _with_daywat(_sample_config_template, 0.5, water_use)
 
     with pytest.raises(ValidationError, match=r"wednesday=0\.5"):
         SUEWSConfig(**copy.deepcopy(bad_cfg))
+
+    with pytest.raises(ValueError, match=r"wednesday=0\.5"):
+        SUEWSConfig.from_dict(copy.deepcopy(bad_cfg))
 
     path_yaml = tmp_path / "bad_daywat.yml"
     path_yaml.write_text(yaml.safe_dump(bad_cfg), encoding="utf-8")
@@ -132,3 +136,55 @@ def test_df_state_nan_flag_refused_under_modelled_water_use(
 
     with pytest.raises(ValidationError, match=r"got monday=nan"):
         SUEWSConfig.from_df_state(df_state)
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("water_use", [0, 1], ids=["modelled", "observed"])
+def test_from_dict_rejects_sentinel_daywat(
+    _sample_config_template: dict, water_use: int
+) -> None:
+    """The ``-999`` missing-value sentinel is not a flag either."""
+    with pytest.raises(ValueError, match=r"wednesday=-999"):
+        SUEWSConfig.from_dict(_with_daywat(_sample_config_template, -999.0, water_use))
+
+
+def _df_state_with_monday(template: dict, water_use: int, cell, dtype: str):
+    """Export the sample, then store Monday's flag as ``cell`` in a ``dtype`` column."""
+    df_state = SUEWSConfig(**_with_daywat(template, 0.0, water_use)).to_df_state()
+    column = ("daywat", "(1,)")  # (1,) is Monday
+    df_state[column] = df_state[column].astype(dtype)
+    df_state.loc[df_state.index[0], column] = cell
+    return df_state
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize(
+    ("cell", "dtype"),
+    [(None, "object"), (float("nan"), "float64"), (pd.NA, "Float64")],
+    ids=["object-none", "float-nan", "nullable-na"],
+)
+def test_df_state_missing_flag_refused_under_modelled_water_use(
+    _sample_config_template: dict, cell, dtype: str
+) -> None:
+    """Modelled water use reads every flag, so no missing form is read as unset."""
+    df_state = _df_state_with_monday(_sample_config_template, 0, cell, dtype)
+
+    with pytest.raises(ValidationError, match=r"got monday=nan"):
+        SUEWSConfig.from_df_state(df_state)
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize(
+    ("cell", "dtype"),
+    [(None, "object"), (float("nan"), "float64"), (pd.NA, "Float64")],
+    ids=["object-none", "float-nan", "nullable-na"],
+)
+def test_df_state_missing_flag_unset_under_observed_water_use(
+    _sample_config_template: dict, cell, dtype: str
+) -> None:
+    """Observed water use does not read the flags, so any missing form is unset."""
+    df_state = _df_state_with_monday(_sample_config_template, 1, cell, dtype)
+
+    reloaded = SUEWSConfig.from_df_state(df_state)
+
+    assert reloaded.sites[0].properties.irrigation.daywat.monday is None

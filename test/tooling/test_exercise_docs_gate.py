@@ -299,6 +299,64 @@ def test_fails_when_label_is_not_an_independent_maintainer_sign_off(
     assert message in result.failures[0]
 
 
+def test_software_maintainer_may_sign_off_own_pull_request(pr) -> None:
+    """The software maintainer is exempt from the not-the-author condition."""
+    repo, head = pr
+    snapshot = _snapshot(
+        "label_by_software_maintainer_author", _signed_report(repo, head)
+    )
+    result = _evaluate(repo, head, snapshot)
+    assert result.passed, result.failures
+    assert any("software maintainer" in n for n in result.notes)
+
+
+def test_self_sign_off_must_post_date_the_report_edit(pr) -> None:
+    """The exemption does not skip the label-after-report condition."""
+    repo, head = pr
+    snapshot = _snapshot(
+        "label_by_software_maintainer_author", _signed_report(repo, head)
+    )
+    snapshot["comments"][-1]["updated_at"] = "2026-11-22T09:00:00Z"
+    result = _evaluate(repo, head, snapshot)
+    assert len(result.failures) == 1
+    assert "applied before the report comment" in result.failures[0]
+
+
+def test_author_exemption_needs_the_software_maintainer_line(git_env, tmp_path) -> None:
+    """Without a Software maintainer line at the base, nobody is exempt."""
+    repo = _make_repo(tmp_path)
+    repo.write(
+        "MAINTAINERS.md",
+        (FIXTURES / "MAINTAINERS.md")
+        .read_text(encoding="utf-8")
+        .replace("**Software maintainer**", "**Maintainer**"),
+    )
+    repo.base = repo.commit("base without the role line")
+    repo.write(GUIDE, GUIDE_TEXT + "\nRun ``suews validate`` first.\n")
+    head = repo.commit("edit guide")
+    snapshot = _snapshot(
+        "label_by_software_maintainer_author", _signed_report(repo, head)
+    )
+    result = _evaluate(repo, head, snapshot)
+    assert result_has(result, "applied by the pull request's author")
+
+
+def test_software_maintainer_role_is_read_at_base_not_head(pr) -> None:
+    """A PR cannot move the Software maintainer role to its own author."""
+    repo, head = pr
+    report_head = head
+    repo.write(
+        "MAINTAINERS.md",
+        (FIXTURES / "MAINTAINERS.md")
+        .read_text(encoding="utf-8")
+        .replace("Software Lead (`@Software-Lead`)", "Science Lead (`@science-lead`)"),
+    )
+    head = repo.commit("move the software role")
+    snapshot = _snapshot("label_by_author", _signed_report(repo, report_head))
+    result = _evaluate(repo, head, snapshot)
+    assert result_has(result, "applied by the pull request's author")
+
+
 def test_passes_when_all_three_conditions_hold(pr) -> None:
     repo, head = pr
     result = _evaluate(repo, head, _snapshot("signed_off", _signed_report(repo, head)))
@@ -643,6 +701,64 @@ def test_duplicate_json_keys_are_rejected(pr) -> None:
 def test_maintainers_are_read_from_the_maintainers_section_only() -> None:
     text = (FIXTURES / "MAINTAINERS.md").read_text(encoding="utf-8")
     assert gate.parse_maintainers(text) == {"science-lead", "software-lead"}
+
+
+def test_software_maintainer_is_read_from_the_role_line() -> None:
+    text = (FIXTURES / "MAINTAINERS.md").read_text(encoding="utf-8")
+    assert gate.parse_software_maintainer(text) == "software-lead"
+    outside = text.replace("## Maintainers\n", "## Maintainers\n\n## Elsewhere\n", 1)
+    assert gate.parse_software_maintainer(outside) is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "- **Software maintainer**: Software Lead (`@Software-Lead`).",
+            "software-lead",
+        ),
+        (
+            "- **Software maintainer**: Software Lead (`@Software-Lead`)",
+            "software-lead",
+        ),
+        (
+            "- **Software maintainer**: Lead <lead@example-org.ac.uk> (`@Software-Lead`).",
+            None,
+        ),
+        ("- **Software maintainer**: Software Lead (@Software-Lead).", None),
+        ("- **Software maintainer**: A (`@one-lead`), B (`@two-lead`).", None),
+        (
+            "- **Software maintainer**: vacant (formerly Old Lead (`@old-lead`)).",
+            None,
+        ),
+        (
+            "- **Software maintainer**: vacant; contact Old Lead (`@old-lead`).",
+            None,
+        ),
+        ("- **Software maintainer**: (`@old-lead`).", None),
+    ],
+)
+def test_software_maintainer_needs_the_whole_role_entry(line, expected) -> None:
+    """Only a complete ``Name (`@login`)`` entry assigns the role."""
+    text = f"## Maintainers\n\n{line}\n- **Science maintainer**: S (`@science-lead`).\n"
+    assert gate.parse_software_maintainer(text) == expected
+
+
+def test_software_maintainer_role_must_be_assigned_once() -> None:
+    text = (
+        "## Maintainers\n\n"
+        "- **Software maintainer**: A (`@one-lead`).\n"
+        "- **Software maintainer**: B (`@two-lead`).\n"
+    )
+    assert gate.parse_software_maintainer(text) is None
+
+
+def test_repository_software_maintainer_is_a_maintainer() -> None:
+    """The real MAINTAINERS.md names a software maintainer among the maintainers."""
+    text = (REPO_ROOT / "MAINTAINERS.md").read_text(encoding="utf-8")
+    handle = gate.parse_software_maintainer(text)
+    assert handle is not None
+    assert handle in gate.parse_maintainers(text)
 
 
 def test_repository_maintainers_file_parses() -> None:

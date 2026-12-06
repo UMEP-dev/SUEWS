@@ -17,7 +17,10 @@ merge base or at the head. With none, it passes. Otherwise it passes only when:
 3. the label ``0-docs:exercised`` is present, its effective ``labeled`` event
    was made by a maintainer listed under "## Maintainers" in ``MAINTAINERS.md``
    at the base commit who is not the pull request's author, and that event is
-   no older than the report comment's last edit.
+   no older than the report comment's last edit. The one exception to "not the
+   author" is the maintainer named as **Software maintainer** in that section,
+   who may sign off a pull request they authored (software maintainer,
+   6 Dec 2026).
 
 The report's verdict (``new-findings``, ``incomplete``) does not fail the
 check: the maintainer's label is the sign-off for those. Trusted inputs
@@ -62,6 +65,13 @@ _COMMIT = re.compile(r"[0-9a-f]{40}")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _FENCE = re.compile(r"\s*```json[ \t]*\r?\n(.*?)\r?\n```\s*", re.DOTALL)
 _HANDLE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
+_SOFTWARE_ROLE = re.compile(r"\s*[-*]\s+\*\*Software maintainer\*\*")
+# The whole role entry: "- **Software maintainer**: Name (`@login`)." with a
+# personal name (letters, spaces, ".", "'", "-") and nothing after the login.
+_SOFTWARE_ASSIGNMENT = re.compile(
+    r"\s*[-*]\s+\*\*Software maintainer\*\*:\s+[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_]+)*\.?\s+"
+    r"\(`@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))`\)\.?\s*"
+)
 
 
 class InputError(Exception):
@@ -172,8 +182,8 @@ def baseline_path(page: str) -> str:
     return f"{BASELINE_DIR}/{page}.json"
 
 
-def parse_maintainers(text: str) -> set[str]:
-    """Return lower-case GitHub logins listed in the ``## Maintainers`` section."""
+def _maintainers_section(text: str) -> list[str]:
+    """Return the lines of the ``## Maintainers`` section."""
     section: list[str] = []
     inside = False
     for line in text.splitlines():
@@ -184,10 +194,35 @@ def parse_maintainers(text: str) -> set[str]:
             continue
         if inside:
             section.append(line)
-    handles = {h.lower() for h in _HANDLE.findall("\n".join(section))}
+    return section
+
+
+def parse_maintainers(text: str) -> set[str]:
+    """Return lower-case GitHub logins listed in the ``## Maintainers`` section."""
+    handles = {
+        h.lower() for h in _HANDLE.findall("\n".join(_maintainers_section(text)))
+    }
     if not handles:
         raise InputError("no maintainer handles found under '## Maintainers'")
     return handles
+
+
+def parse_software_maintainer(text: str) -> str | None:
+    """Return the lower-case login assigned the ``**Software maintainer**`` role.
+
+    Only the ``## Maintainers`` section is read. The role must appear on
+    exactly one line, and that whole line must be the entry
+    ``- **Software maintainer**: Name (`@login`).``: a personal name (letters,
+    spaces, ``.``, ``'`` and ``-``), one login, nothing after it. Any other
+    wording (a vacancy note, a former holder, an e-mail address, a second
+    login) does not match, and then nobody is exempt from the not-the-author
+    condition. A vacant role is recorded by leaving the login out.
+    """
+    lines = [line for line in _maintainers_section(text) if _SOFTWARE_ROLE.match(line)]
+    if len(lines) != 1:
+        return None
+    match = _SOFTWARE_ASSIGNMENT.fullmatch(lines[0])
+    return match.group(1).lower() if match else None
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -1093,12 +1128,20 @@ def _check_label(
     text = git.show(base, MAINTAINERS_FILE)
     if text is None:
         raise InputError(f"{MAINTAINERS_FILE} not found at the base commit")
-    maintainers = parse_maintainers(text.decode("utf-8"))
+    maintainers_text = text.decode("utf-8")
+    maintainers = parse_maintainers(maintainers_text)
+    software_maintainer = parse_software_maintainer(maintainers_text)
     actor = str(event.get("actor") or "").lower()
     if actor not in maintainers:
         result.failures.append(
             f"{LABEL!r} was applied by @{actor or 'unknown'}, who is not a maintainer "
             f"in {MAINTAINERS_FILE}"
+        )
+    elif actor == author and actor == software_maintainer:
+        result.notes.append(
+            f"{LABEL!r} was applied by the pull request's author @{actor}, the "
+            f"software maintainer in {MAINTAINERS_FILE}, who may sign off their own "
+            "pull request"
         )
     elif actor == author:
         result.failures.append(

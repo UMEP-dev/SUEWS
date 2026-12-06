@@ -1,9 +1,9 @@
 owner	at	kind	old	new	guard	reason	ref	source	note
-SurfaceProperties	2025.12	rename	chanohm	ch_anohm			#1723	table phase_a:RENAMED_PARAMS 6ba0615bb	AnOHM spellings (gh#1723 added the loader shim). DATE NOT SETTLED: the rename predates the first formal schema -- the 2025.10.15 release fixture already spells ch_anohm / rho_cp_anohm / k_anohm, and the fused forms come from the pre-YAML table era -- so it is recorded at the lineage root.
+SurfaceProperties	2025.12	rename	chanohm	ch_anohm			#1723	table phase_a:RENAMED_PARAMS 6ba0615bb	AnOHM spellings (gh#1723 added the loader shim). Dated from git: commit 00b46c82 (12 Jun 2025) renamed them and is an ancestor of the 2025.10.15 release, the lineage root; the release fixture already spells ch_anohm / rho_cp_anohm / k_anohm. The fused forms come from the pre-YAML table era, so the rename is recorded at the root.
 SurfaceProperties	2025.12	rename	cpanohm	rho_cp_anohm			#1723	table phase_a_parameter_update:RENAMED_PARAMS 606644415	
 SurfaceProperties	2025.12	rename	kkanohm	k_anohm			#1723	table phase_a_parameter_update:RENAMED_PARAMS 606644415	
-ThermalLayers	2025.12	rename	cp	rho_cp				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Thermal-layer heat capacity. DATE NOT SETTLED: every release fixture from 2025.10.15 on already spells rho_cp, so the rename predates the first formal schema. Only the Phase A validator accepts cp today, and it does so at any depth; scoping it to thermal layers is settled in #2690 PR 2 (Ting Sun, 6 Dec 2026).
-ModelPhysics	2025.12	rename	diagmethod	rslmethod				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Roughness-sublayer selectors. DATE NOT SETTLED: no release fixture spells diagmethod or localclimatemethod; the Phase A validator and its notes (PHASE_A_DETAILED.md) map them to rslmethod and rsllevel, which every release up to 2026.4.3 uses, so the renames predate the lineage root.
+ThermalLayers	2025.12	rename	cp	rho_cp				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Thermal-layer heat capacity. Dated from git: the table entry (7a132d9f, 1 Aug 2025) is an ancestor of the 2025.10.15 release, and every release fixture from 2025.10.15 on spells rho_cp, so the rename is recorded at the lineage root. Only the Phase A validator accepts cp today, and it does so at any depth; scoping it to thermal layers is settled in #2690 PR 2 (Ting Sun, 6 Dec 2026).
+ModelPhysics	2025.12	rename	diagmethod	rslmethod				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	Roughness-sublayer selectors. Dated from git: commit aac48daf (26 Jun 2025) renamed them and is an ancestor of the 2025.10.15 release, the lineage root; no release fixture spells diagmethod or localclimatemethod; the Phase A validator and its notes (PHASE_A_DETAILED.md) map them to rslmethod and rsllevel, which every release up to 2026.4.3 uses.
 ModelPhysics	2025.12	rename	localclimatemethod	rsllevel				table uptodate_yaml:DEPRECATED_PARAMS 2a7788cdc	
 ArchetypeProperties	2025.12	add		RoofAbsorbtivity				schema 2025.11.20	
 ArchetypeProperties	2025.12	add		RoofCp				schema 2025.11.20	
@@ -472,6 +472,10 @@ ModelPhysics	2026.5	fold	stebbs	stebbs.enabled	stebbs_master_toggle		#1456	code 
 ModelPhysics	2026.5	alias	leaf_area_index	laimethod			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	#1483 public spellings (CHANGELOG, 1 Jun 2026, before the 5 Jun 2026 collapse into 2026.5).
 ModelPhysics	2026.5	alias	snow	snow_use			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	
 StebbsPhysics	2026.5	alias	parameter_source	parameters			#1483	table physics_families:STEBBS_PUBLIC_KEY_ALIASES 341d58d01	
+StebbsPhysics	2026.5	alias	rcmethod	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	#1456: the fold reader also accepts these older flat spellings inside model.physics.stebbs (field_renames.fold_stebbs_physics pops them from the block), so they are read in current files. Found by the independent harvest; the spelling-only coverage check missed them because the same spellings are recorded for ModelPhysics.
+StebbsPhysics	2026.5	alias	rc_method	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
+StebbsPhysics	2026.5	alias	outer_cap_fraction	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
+StebbsPhysics	2026.5	alias	setpointmethod	setpoint			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
 SUEWSConfig	2026.5	add		strict_initial_state_bounds				schema 2026.5	
 SnowParams	2026.5	add		ohm_coef				schema 2026.5	
 SnowParams	2026.5	add		ohm_threshold_summer_winter				schema 2026.5	

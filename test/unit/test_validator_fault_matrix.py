@@ -18,8 +18,8 @@ here until its entry is removed.
 
 from __future__ import annotations
 
-import copy
 from collections.abc import Callable
+import copy
 from functools import lru_cache
 from importlib.resources import files
 import itertools
@@ -46,7 +46,9 @@ _FORCING_NAME = "Kc_2012_data_60.txt"
 
 @lru_cache(maxsize=1)
 def _sample() -> dict[str, Any]:
-    return yaml.safe_load((_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8"))
+    return yaml.safe_load(
+        (_SAMPLE_DIR / "sample_config.yml").read_text(encoding="utf-8")
+    )
 
 
 def _paved(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -76,7 +78,9 @@ def _spelling_clash(cfg: dict[str, Any]) -> None:
 
 # Each fault: how to inject it, and how to recognise it in a report entry
 # given as (code, text), where text holds the entry's message and path.
-FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[str, str], bool]]] = {
+FAULTS: dict[
+    str, tuple[Callable[[dict[str, Any]], None], Callable[[str, str], bool]]
+] = {
     "missing_forcing": (
         _missing_forcing,
         lambda code, text: "FORCING" in code or "no_such_forcing.txt" in text,
@@ -84,8 +88,9 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[str, str], b
     "unknown_scheme": (_unknown_scheme, lambda code, text: "not_a_scheme" in text),
     "fraction_sum": (
         _fraction_sum,
-        lambda code, text: "SURFACE_FRACTIONS" in code
-        or "Surface fractions sum" in text,
+        lambda code, text: (
+            "SURFACE_FRACTIONS" in code or "Surface fractions sum" in text
+        ),
     ),
     "missing_drainage": (
         _missing_drainage,
@@ -93,8 +98,9 @@ FAULTS: dict[str, tuple[Callable[[dict[str, Any]], None], Callable[[str, str], b
     ),
     "spelling_clash": (
         _spelling_clash,
-        lambda code, text: "NORMALISATION" in code
-        or ("'snow'" in text and "'snow_use'" in text),
+        lambda code, text: (
+            "NORMALISATION" in code or ("'snow'" in text and "'snow_use'" in text)
+        ),
     ),
 }
 
@@ -105,19 +111,20 @@ PAIRS = list(itertools.combinations(FAULTS, 2))
 # Pairs where collecting every issue still loses a fault, with the reason.
 KNOWN_GAPS: dict[tuple[str, str], str] = {
     ("unknown_scheme", "missing_drainage"): (
-        "the engine contract cannot build the model when a scheme name is invalid"
+        "#2670: the engine contract cannot build the model when a scheme name "
+        "is invalid"
     ),
     ("fraction_sum", "missing_drainage"): (
-        "validate_for_engine stops at its first failing check"
+        "#2670: validate_for_engine stops at its first failing check"
     ),
     ("missing_drainage", "spelling_clash"): (
-        "a normalisation error stops every check after the structural stage"
+        "#2671: a normalisation error stops every check after the structural stage"
     ),
     ("unknown_scheme", "spelling_clash"): (
-        "a normalisation error stops every check after the structural stage"
+        "#2671: a normalisation error stops every check after the structural stage"
     ),
     ("fraction_sum", "spelling_clash"): (
-        "a normalisation error stops every check after the structural stage"
+        "#2671: a normalisation error stops every check after the structural stage"
     ),
 }
 

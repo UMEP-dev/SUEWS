@@ -43,6 +43,15 @@ from .physics_orthogonal import (
     fold_kdown_split_constant_direct_fraction,
     fold_storage_heat_ohm_inc_qf,
 )
+from .read_when import (
+    EHC_SURFACE_COUPLING,
+    STEBBS_ENABLED,
+    STORAGE_HEAT,
+    always,
+    is_in,
+    not_in,
+    read_when,
+)
 from .type import (
     DataModelBase,
     FlexibleRefValue,
@@ -857,6 +866,13 @@ for enum_class in [
     yaml.add_representer(enum_class, yaml_equivalent_of_default)
 
 
+def _implicit_ehc_read_when() -> dict:
+    """Read condition of the implicit-EHC controls: EHC storage heat, implicit coupling."""
+    return read_when(
+        [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")]
+    )
+
+
 class StebbsPhysics(DataModelBase):
     """
     STEBBS (Surface Temperature Energy Balance Based Scheme) physics switches.
@@ -869,7 +885,12 @@ class StebbsPhysics(DataModelBase):
     DataFrame / Fortran column names are unchanged.
     """
 
-    model_config = ConfigDict(title="STEBBS Physics Methods")
+    # Every STEBBS switch is read only when STEBBS is enabled, except the
+    # toggle itself and the parameter source, which declare their own.
+    model_config = ConfigDict(
+        title="STEBBS Physics Methods",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+    )
 
     enabled: FlexibleRefValue(bool) = Field(
         default=False,
@@ -879,6 +900,7 @@ class StebbsPhysics(DataModelBase):
         ),
         json_schema_extra={
             "unit": None,
+            "read_when": always(),
             "provides_to": ["stebbs.capacitance"],
             "note": "Enables the STEBBS branch; capacitance/RC options are only meaningful when STEBBS is enabled.",
         },
@@ -886,14 +908,13 @@ class StebbsPhysics(DataModelBase):
     parameters: FlexibleRefValue(StebbsParameterSource) = Field(
         default=StebbsParameterSource.DEFAULT,
         description=_enum_description(StebbsParameterSource),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"unit": None, "read_when": always()},
     )
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
         description=_enum_description(RCMethod),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["stebbs.enabled"],
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
@@ -1615,7 +1636,8 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(OhmIncQf),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["emissions", "storage_heat"],
+            "read_when": read_when(not_in(STORAGE_HEAT, "observed", "ehc")),
+            "depends_on": ["emissions"],
             "provides_to": ["storage_heat"],
             "note": "Controls whether QF from emissions is added to Q* in OHM-based storage heat calculations.",
         },
@@ -1625,7 +1647,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(EHCSurfaceCoupling),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["storage_heat"],
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
             "note": "Only used when storage_heat is EHC (5). Implicit is the default; "
             "select explicit to retain the legacy surface coupling and boundary treatment.",
         },
@@ -1635,7 +1657,7 @@ class ModelPhysics(DataModelBase):
         description=_enum_description(EHCStabilityControl),
         json_schema_extra={
             "unit": None,
-            "depends_on": ["ehc_surface_coupling"],
+            "read_when": _implicit_ehc_read_when(),
             "note": "Implicit EHC only. A repaired solution must pass an undamped verification pass. "
             "The heat ledger, stability functions and convergence tolerances are unchanged.",
         },
@@ -1650,7 +1672,7 @@ class ModelPhysics(DataModelBase):
             "saved model states are preserved. Ignored by explicit coupling and "
             "by the shared plan-area slab, which has no separate envelope columns."
         ),
-        json_schema_extra={"unit": None, "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={"unit": None, "read_when": _implicit_ehc_read_when()},
     )
     resistance_ehc_indoor_roof: FlexibleRefValue(float) = Field(
         default=0.10,
@@ -1662,7 +1684,10 @@ class ModelPhysics(DataModelBase):
             "0.10 m2 K W-1 (h_in = 10 W m-2 K-1). Zero recovers the bare "
             "Dirichlet boundary; explicit coupling ignores this value."
         ),
-        json_schema_extra={"unit": "m2 K W-1", "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={
+            "unit": "m2 K W-1",
+            "read_when": _implicit_ehc_read_when(),
+        },
     )
     resistance_ehc_indoor_wall: FlexibleRefValue(float) = Field(
         default=0.13,
@@ -1674,7 +1699,10 @@ class ModelPhysics(DataModelBase):
             "7.7 W m-2 K-1). Zero recovers the bare Dirichlet boundary; "
             "explicit coupling ignores this value."
         ),
-        json_schema_extra={"unit": "m2 K W-1", "depends_on": ["ehc_surface_coupling"]},
+        json_schema_extra={
+            "unit": "m2 K W-1",
+            "read_when": _implicit_ehc_read_when(),
+        },
     )
 
     @field_validator(

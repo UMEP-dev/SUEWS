@@ -15,7 +15,8 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+import dataclasses
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -734,6 +735,110 @@ def _evaluate_config_restart_readiness(
         issue_count=len(restart_issues),
     )
     return restart_issues, rec
+
+
+def engine_contract_issues_alongside_errors(
+    raw_data: Any,
+    *,
+    source_path: Path | None,
+    reported_messages: Iterable[str] = (),
+) -> list[Issue]:
+    """Check the configuration-only engine contract when other checks failed.
+
+    Used when validation collects every issue: an error elsewhere (a missing
+    forcing file, say) must not hide an independent configuration error that
+    ``SUEWSConfig.validate_for_engine()`` would report. The check needs the
+    configuration model, so it runs only when the model builds; when it does
+    not, the model check has already reported why. Run-period, restart and
+    backend readiness are not judged here, since they presuppose a clean
+    configuration.
+
+    ``validate_for_engine()`` stops at its first failing check, which is
+    often one the other checks have already reported, and that check may list
+    several findings, one per line or joined with ``"; "``. A finding already
+    reported is dropped; the issue is kept with the findings that remain, and
+    dropped only when none remain.
+    """
+    cfg_data = _resolve_raw_mapping(raw_data, source_path)
+    config_obj, _ = _resolve_config_model_with_error(cfg_data)
+    if config_obj is None:
+        return []
+    known = [msg for msg in reported_messages if msg]
+    kept: list[Issue] = []
+    for issue in _check_config_engine_contract(config_obj, None):
+        message = _drop_reported_findings(issue.message, known)
+        if message is not None:
+            kept.append(dataclasses.replace(issue, message=message))
+    return kept
+
+
+# A finding shorter than this is not matched inside a longer reported
+# message, so a fragment cannot be taken for a whole finding.
+_MIN_FINDING_MATCH = 20
+
+
+def _finding_reported(finding: str, known: Sequence[str]) -> bool:
+    """True when *finding* repeats, or is contained in, a reported message."""
+    text = finding.strip()
+    return any(
+        msg in text or (len(text) >= _MIN_FINDING_MATCH and text in msg)
+        for msg in known
+    )
+
+
+def _split_findings(line: str) -> list[str]:
+    """Split *line* at each ``"; "`` outside brackets.
+
+    A check joins the findings for several sites with ``"; "`` and names each
+    site in brackets (``sites[0] (North): ...``), so a separator inside a
+    bracketed site name is part of that name, not a boundary.
+    """
+    parts: list[str] = []
+    depth = 0
+    start = 0
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if char in "([{":
+            depth += 1
+        elif char in ")]}" and depth:
+            depth -= 1
+        elif depth == 0 and line.startswith("; ", i):
+            parts.append(line[start:i])
+            start = i + 2
+            i += 2
+            continue
+        i += 1
+    parts.append(line[start:])
+    return parts
+
+
+def _drop_reported_findings(message: str, known: Sequence[str]) -> str | None:
+    """Remove findings already reported; ``None`` when nothing new is left.
+
+    Findings are the lines of *message*, each split at ``"; "`` outside
+    brackets (how a check joins findings for several sites; see
+    :func:`_split_findings`). A first line ending in ``:`` followed by
+    further lines is a heading (``Critical validation failed:``) and is kept
+    above the remaining findings.
+    """
+    lines = [line for line in message.splitlines() if line.strip()]
+    heading: list[str] = []
+    if len(lines) > 1 and lines[0].rstrip().endswith(":"):
+        heading, lines = lines[:1], lines[1:]
+    kept_lines: list[str] = []
+    changed = False
+    for line in lines:
+        parts = _split_findings(line)
+        kept = [part for part in parts if not _finding_reported(part, known)]
+        changed = changed or len(kept) != len(parts)
+        if kept:
+            kept_lines.append("; ".join(kept))
+    if not kept_lines:
+        return None
+    if not changed:
+        return message
+    return "\n".join([*heading, *kept_lines])
 
 
 def evaluate_runtime_readiness_for_config(

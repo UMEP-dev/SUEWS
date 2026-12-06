@@ -35,6 +35,13 @@ from .type import (
     resolve_storage_heat_code,
     SurfaceType,
 )
+from .read_when import (
+    NET_RADIATION,
+    SPARTACUS_NET_RADIATION,
+    STORAGE_HEAT,
+    is_in,
+    read_when,
+)
 from ..._env import logger_supy
 from ...constants import C2K
 
@@ -124,7 +131,13 @@ class SurfaceInitialState(DataModelBase):
     )
     temperature: FlexibleRefValue(List[float]) = Field(
         description="Initial temperature for each thermal layer",
-        json_schema_extra={"unit": "degC", "display_name": "Temperature"},
+        # Read under EHC; roof and wall facets also need SPARTACUS (declared
+        # on InitialStates.roofs / walls).
+        json_schema_extra={
+            "unit": "degC",
+            "display_name": "Temperature",
+            "read_when": read_when(is_in(STORAGE_HEAT, "ehc")),
+        },
         default=[15.0, 15.0, 15.0, 15.0, 15.0],
     )  # We need to check/undestand what model are these temperatures related to. ESTM? What surface type (wall and roof) of building?
     tsfc: Optional[Union[FlexibleRefValue(float), None]] = Field(
@@ -1267,6 +1280,19 @@ class HDD_ID(DataModelBase):
         )
 
 
+def _facet_states_read_when() -> dict:
+    """Read condition of the roof and wall initial states: EHC or SPARTACUS."""
+    return read_when(
+        is_in(STORAGE_HEAT, "ehc"),
+        is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+    )
+
+
+def _facet_temperature_read_when() -> dict:
+    """Facet layer temperatures additionally need SPARTACUS (facets exist only there)."""
+    return read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
+
+
 class InitialStates(DataModelBase):
     """Initial conditions for fresh SUEWS runs.
 
@@ -1361,7 +1387,11 @@ class InitialStates(DataModelBase):
             ),
         ],
         description="Initial states for roof layers",
-        json_schema_extra={"display_name": "Roofs"},
+        json_schema_extra={
+            "display_name": "Roofs",
+            "read_when": _facet_states_read_when(),
+            "read_when_fields": {"temperature": _facet_temperature_read_when()},
+        },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
         default=[
@@ -1379,7 +1409,11 @@ class InitialStates(DataModelBase):
             ),
         ],
         description="Initial states for wall layers",
-        json_schema_extra={"display_name": "Walls"},
+        json_schema_extra={
+            "display_name": "Walls",
+            "read_when": _facet_states_read_when(),
+            "read_when_fields": {"temperature": _facet_temperature_read_when()},
+        },
     )
 
     @model_validator(mode="wrap")

@@ -193,7 +193,10 @@ def test_abc_failure_stopping_phase_and_exit_code(
     runner = CliRunner()
     result = runner.invoke(
         suews_cli,
-        ["validate", "-p", "ABC", "--forcing", "off", "--format", "json", str(config_path)],
+        [
+            "validate", "-p", "ABC", "--forcing", "off", "--format", "json",
+            "--stop-on-error", str(config_path),
+        ],
     )
 
     assert result.exit_code == 1, result.output

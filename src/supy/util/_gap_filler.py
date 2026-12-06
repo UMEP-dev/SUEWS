@@ -474,11 +474,13 @@ def fill_gap_all(
         ``NaN``. Callers requiring a completely gap-free series should check
         ``not result.isna().any()``.
 
-    Patterns
-    --------
-    010: missing data in division between others with no missing data
-    01:  missing data in division after one with no missing data
-    10:  division with missing data before one with no missing data
+    Notes
+    -----
+    Gap patterns, by division:
+
+    - ``010``: missing data in division between others with no missing data
+    - ``01``: missing data in division after one with no missing data
+    - ``10``: division with missing data before one with no missing data
     """
     ratio_info = cal_ratio_info(ser_to_fill, freq=freq)
     if ratio_info < thresh_ratio:

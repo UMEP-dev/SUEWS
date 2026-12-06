@@ -91,7 +91,7 @@ def attribute_t2(
     T2 Attribution Results
     ========================================
     Mean delta_T2: -1.47 degC
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       flux_total     : -0.89 degC (60.5%)
@@ -242,14 +242,14 @@ def diagnose_t2(
     T2 Attribution Results
     ========================================
     Mean delta_T2: +2.80 degC
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       T_ref          : +2.10 degC (75.0%)
       flux_total     : +0.50 degC (17.9%)
       resistance     : +0.18 degC ( 6.4%)
       air_props      : +0.02 degC ( 0.7%)
-
+    <BLANKLINE>
     Closure residual: 1.23e-15 degC
 
     >>> result.plot()  # Visualise decomposition

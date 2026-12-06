@@ -78,8 +78,9 @@ Basic Usage
     # Read-only validation including the forcing-file checks
     suews validate --dry-run --forcing on config.yml
 
-    # Continue running downstream read-only stages after an upstream failure
-    suews validate --continue-on-error config.yml
+    # Stop once a stage (structural, scientific or model check) reports a
+    # blocking error (by default every stage runs, so one report lists every issue)
+    suews validate --stop-on-error config.yml
 
 A dry run takes exactly one file and skips forcing checks unless
 ``--forcing on`` is passed, so its verdict is at most ``config_runnable``
@@ -247,7 +248,8 @@ For scripting and CI/CD:
   suggestions
 - ``1`` - blocking validation errors were found, or validation could not
   start on the input (for example unreadable YAML, experimental features in
-  public mode or, for a run that writes files, a file without a ``.yml`` or
+  public mode with ``--stop-on-error`` or, for a run that writes files, a
+  file without a ``.yml`` or
   ``.yaml`` extension; ``--dry-run`` reads the file whatever its extension)
 - ``2`` - command usage errors, such as a path that does not exist, an
   unknown option, or more than one file
@@ -270,7 +272,9 @@ parseable. The content of ``data`` depends on the run:
 - Without ``--dry-run``, when validation cannot start or stops before it can
   return a report (for example a file without a ``.yml`` or ``.yaml``
   extension, YAML that cannot be read under ``--mode public``, a
-  restricted experimental feature, or a failure to write the output files;
+  restricted experimental feature with ``--stop-on-error``, or a failure to
+  write the output files; without ``--stop-on-error`` a restricted feature
+  is one finding in a full report;
   under ``--mode dev`` unreadable YAML instead returns a full report):
   ``status`` is ``error``, the reason and an error ``code`` are in
   ``errors``, and ``data`` holds only ``verdict`` (``cannot_run`` or

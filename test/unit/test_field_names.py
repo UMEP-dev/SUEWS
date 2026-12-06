@@ -12,9 +12,11 @@ that, and the comparison moves to #2690 PR 2, where each reader switches to
 the views and its own tests run against them.
 """
 
+import ast
 from collections import Counter
 import csv
 import functools
+import importlib
 import importlib.util
 from itertools import pairwise
 import json
@@ -347,6 +349,80 @@ def test_every_spelling_the_harvest_found_is_recorded_or_excluded():
     }
     assert missing == {}
     assert set(_NOT_YAML_SPELLINGS) <= set(found)
+
+
+# A model class that applies a rename table written for another class, and
+# so reads entries whose targets it never had: (owner, table) -> reason.
+_BORROWED_TABLES = {
+    ("BuildingLayer", "SURFACEPROPERTIES_RENAMES"): (
+        "roof and wall layers reuse the surface table; only entries whose "
+        "target is a layer field are layer spellings (reader scope, #2690 PR 2)"
+    ),
+}
+
+
+def _class_applied_tables():
+    """Map each rename table a model class reads in its own body to its classes.
+
+    Found from today's source: a table name referenced inside a class of
+    ``supy.data_model.core``. Tables applied by module-level functions (the
+    STEBBS fold, Phase A, the converter) have no owner this can read, so they
+    are covered by spelling only.
+    """
+    renames = importlib.import_module("supy.data_model.core.field_renames")
+    tables = {
+        name
+        for name, value in vars(renames).items()
+        if isinstance(value, dict)
+        and value
+        and all(isinstance(k, str) and isinstance(v, str) for k, v in value.items())
+    }
+    applied = {}
+    for path in sorted((_ROOT / "src/supy/data_model/core").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for cls in (n for n in ast.walk(tree) if isinstance(n, ast.ClassDef)):
+            for node in ast.walk(cls):
+                if isinstance(node, ast.Name) and node.id in tables:
+                    applied.setdefault(node.id, set()).add(cls.name)
+    return renames, applied
+
+
+def test_every_table_a_class_applies_is_recorded_for_that_class():
+    """Coverage by owner, where the source names the owner.
+
+    For each table a model class applies in its own body, every entry whose
+    target the class (or a class it inherits from) has held at some point of
+    the history must name a spelling the ledger records for that class.
+    """
+    harvest = _harvest()
+    held = {}
+    for _at, _label, _change, cls, name, *_ in harvest["schema_changes"]:
+        held.setdefault(cls, set()).add(name)
+    for fields in (harvest["first_fields"], harvest["last_fields"]):
+        for cls, names in fields.items():
+            held.setdefault(cls, set()).update(names)
+    recorded = {}
+    for event in fn.EVENTS:
+        for spelling in (event.old, event.new):
+            if spelling:
+                recorded.setdefault(event.owner, set()).add(spelling.split(".")[0])
+    renames, applied = _class_applied_tables()
+    assert {table for _, table in _BORROWED_TABLES} <= set(applied)
+    missing = []
+    for table, owners in sorted(applied.items()):
+        if f"field_renames:{table}" in _NOT_FIELD_NAMES:
+            continue
+        for owner in sorted(owners):
+            scope = fn._scope(owner)
+            had = set().union(*(held.get(cls, set()) for cls in scope))
+            known = set().union(*(recorded.get(cls, set()) for cls in scope))
+            for old, new in getattr(renames, table).items():
+                if old in known or old in _NOT_YAML_SPELLINGS:
+                    continue
+                if (owner, table) in _BORROWED_TABLES and new not in had:
+                    continue
+                missing.append((table, owner, old, new))
+    assert missing == []
 
 
 def test_the_inventory_is_the_harvest_proposal_with_named_settlements():

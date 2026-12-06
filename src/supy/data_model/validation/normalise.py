@@ -22,10 +22,13 @@ The stage does not upgrade a configuration across schema versions; that stays
 with ``suews convert`` (``supy.util.converter.yaml_upgrade``).
 
 An option given under two spellings at once (a *spelling clash*) is an error
-the stage cannot settle on its own. When every issue is collected, the checks
-after it need not stop there: :func:`set_aside_spelling_clashes` makes a copy
-that keeps the spelling the error tells the user to keep, so the later checks
-can run on that copy and report their own findings.
+the stage cannot settle on its own. The functions that own each fold of
+spellings raise it as a ``SpellingClashError`` naming the path, the spelling
+to keep (if any) and the spellings to set aside. The validator's entry
+(:func:`prepare_validation_input`) runs those same folds once through
+:func:`set_aside_spelling_clashes`, which makes a copy without the spellings
+each error sets aside, so that every later check reads that copy and reports
+its own findings, and the clash itself is reported once.
 """
 
 from __future__ import annotations
@@ -34,20 +37,18 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+import warnings
 
 from ..core._yaml_io import safe_load_yaml
+from ..core.field_errors import SpellingClashError
 from ..core.field_renames import (
-    _STEBBS_NESTED_KEYS,
+    ALL_FIELD_RENAMES,
     RAW_YAML_FIELD_RENAMES,
-    STEBBS_PHYSICS_LEAF_RENAMES,
-    _is_stebbs_refvalue_scalar,
+    fold_model_physics_spellings,
     normalise_yaml_renames,
+    rename_keys_recursive,
 )
-from ..core.physics_families import (
-    PHYSICS_PUBLIC_KEY_ALIASES,
-    STEBBS_PUBLIC_KEY_ALIASES,
-    flatten_physics_in_config,
-)
+from ..core.physics_families import flatten_physics_in_config
 from ..core.profile import (
     normalise_hourly_profile_keys_in_raw_config,
     normalise_ten_minute_profile_keys_in_raw_config,
@@ -158,30 +159,42 @@ def normalise_config(raw_data: Any, *, repair: bool = False) -> NormalisedConfig
 
 @dataclass(frozen=True)
 class SpellingClash:
-    """One option given under more than one spelling, and the spelling kept.
+    """One option given under more than one spelling, and what was kept.
+
+    Built from the :class:`~supy.data_model.core.field_errors.SpellingClashError`
+    raised by the function that folds that option's spellings, so the
+    decision about which spelling wins is that function's.
 
     Attributes
     ----------
     path : str
-        Dotted YAML path of the mapping that holds the spellings (``"<root>"``
-        for the top level).
-    kept : str
-        The spelling kept: the one the error tells the user to keep.
+        Dotted YAML path of the mapping that holds the spellings (``""`` for
+        the top level).
+    kept : str or None
+        The spelling kept, relative to *path*: the one the error tells the
+        user to keep. ``None`` when the error names none of those given (two
+        legacy spellings and no current one, say); then every spelling given
+        is set aside.
     set_aside : tuple of str
-        The other spellings, left out of the copy the later checks read.
+        The spellings left out of the copy the later checks read, relative to
+        *path*.
     message : str
-        The error, in the words the model loader uses for the same clash.
+        The error for the user.
     """
 
     path: str
-    kept: str
+    kept: str | None
     set_aside: tuple[str, ...]
     message: str
+
+    def dotted(self, name: str) -> str:
+        """Return the full YAML path of *name*, a spelling of this clash."""
+        return f"{self.path}.{name}" if self.path else name
 
 
 @dataclass(frozen=True)
 class SpellingResolution:
-    """A configuration with each spelling clash it could settle set aside.
+    """A configuration with each spelling clash set aside.
 
     Attributes
     ----------
@@ -189,56 +202,57 @@ class SpellingResolution:
         A private copy of the input without the spellings set aside, or the
         input itself when there was nothing to set aside.
     clashes : tuple of SpellingClash
-        Each clash settled, in the order found. A clash with no spelling to
-        keep (two legacy spellings of one option, say) is left in ``data``
-        and not listed, so the checks report it as they would anyway.
+        Each clash set aside, one per option, in the order found.
+    fault : str or None
+        Why a clash could not be set aside, when the folds reported one the
+        stage could not act on (a validator fault, not a configuration
+        error). The clashes before it are still set aside.
     """
 
     data: Any
     clashes: tuple[SpellingClash, ...] = ()
+    fault: str | None = None
 
     def notice(self) -> str | None:
-        """Say, in one sentence, that the later checks used the kept spellings."""
+        """Say, in one sentence, which spellings the later checks read."""
         if not self.clashes:
             return None
-        kept = "; ".join(
-            f"{_dotted(clash.path, clash.kept)} kept, "
-            + ", ".join(f"'{name}'" for name in clash.set_aside)
-            + " left out"
-            for clash in self.clashes
-        )
+        parts = []
+        for clash in self.clashes:
+            left_out = ", ".join(f"'{name}'" for name in clash.set_aside)
+            if clash.kept is None:
+                parts.append(f"{left_out} at {clash.path or 'the top level'} left out")
+            else:
+                parts.append(f"{clash.dotted(clash.kept)} kept, {left_out} left out")
         return (
             "An option is given under more than one spelling, so the checks "
             "after that error read the configuration with the spelling the "
-            f"error says to keep ({kept}). Their findings may change once the "
+            "error says to keep, or with none of them where it names none "
+            f"({'; '.join(parts)}). Their findings may change once the "
             "configuration gives each option once."
         )
-
-
-def _dotted(path: str, key: str) -> str:
-    return key if path == "<root>" else f"{path}.{key}"
 
 
 def set_aside_spelling_clashes(raw_data: Any) -> SpellingResolution:
     """Copy *raw_data*, keeping one spelling of each option given under several.
 
-    The model loader rejects a configuration that gives one option under two
-    spellings and names the spelling to keep. This settles each such clash
-    the way the error advises, so checks that come after the error can still
-    run:
+    The functions that fold an option's spellings into one (the any-depth
+    rename of deprecated names, and the ``model.physics`` folds the model
+    loader runs) report a clash as a ``SpellingClashError`` naming the
+    spelling to keep and the spellings to set aside. This runs them on the
+    copy, removes the spellings each clash sets aside, and runs them again,
+    until none reports a clash, so later checks can run on what is left:
 
-    - a deprecated spelling beside its current name, at any depth (the
-      loader's rename map): the current name is kept;
-    - a public physics spelling beside the internal one (``snow`` and
-      ``snow_use``, in ``model.physics``) or a public STEBBS spelling beside
-      the internal one (``parameter_source`` and ``parameters``, in a nested
-      ``model.physics.stebbs``): the public spelling is kept;
-    - a nested ``model.physics.stebbs`` beside flat STEBBS switches in
-      ``model.physics``: the nested form is kept.
+    - when the error names a spelling to keep, the others are set aside;
+    - when it names none (two legacy spellings of one option and no current
+      one), every spelling given is set aside, since none can be chosen;
+    - when two clashes concern one option (a deprecated, an internal and a
+      public spelling, say), they are reported as one, naming every spelling
+      and the one finally kept.
 
-    Two legacy spellings of one option with no current spelling beside them
-    have no spelling to keep, so they are left as given. The input is never
-    modified.
+    The input is never modified. A clash the stage cannot act on (its
+    spellings are not where the error says) stops the stage, and is
+    returned as a ``fault`` rather than looping.
 
     Parameters
     ----------
@@ -248,137 +262,171 @@ def set_aside_spelling_clashes(raw_data: Any) -> SpellingResolution:
     Returns
     -------
     SpellingResolution
-        The copy, and each clash settled.
+        The copy, each clash set aside, and any fault.
     """
     if not isinstance(raw_data, Mapping):
         return SpellingResolution(data=raw_data)
     working = thaw_copy(raw_data)
     clashes: list[SpellingClash] = []
-    _set_aside_renamed(working, "<root>", clashes)
-    model = working.get("model")
-    physics = model.get("physics") if isinstance(model, dict) else None
-    if isinstance(physics, dict):
-        _set_aside_public_aliases(
-            physics,
-            "model.physics",
-            PHYSICS_PUBLIC_KEY_ALIASES,
-            "ModelPhysics",
-            clashes,
-        )
-        stebbs = physics.get("stebbs")
-        if _is_nested_stebbs(stebbs):
-            _set_aside_public_aliases(
-                stebbs,
-                "model.physics.stebbs",
-                STEBBS_PUBLIC_KEY_ALIASES,
-                "StebbsPhysics",
-                clashes,
+    fault: str | None = None
+    # Each round removes at least one key, so the keys bound the rounds.
+    for _ in range(_count_keys(working) + 1):
+        error = _first_spelling_clash(working)
+        if error is None:
+            break
+        clash = _clash_from_error(error)
+        removed = _remove_spellings(working, clash)
+        if not removed:
+            fault = (
+                f"A spelling clash at {clash.path or 'the top level'} could not "
+                f"be set aside: {clash.message}"
             )
-            _set_aside_flat_stebbs(physics, clashes)
-    if not clashes:
+            break
+        clashes.append(clash)
+    else:  # pragma: no cover - every round removes a key
+        fault = "Spelling clashes did not settle."
+    if not clashes and fault is None:
         return SpellingResolution(data=raw_data)
-    return SpellingResolution(data=working, clashes=tuple(clashes))
-
-
-def _is_nested_stebbs(entry: Any) -> bool:
-    """Whether *entry* is a nested ``stebbs`` block (the loader's own test)."""
-    return (
-        isinstance(entry, dict)
-        and not _is_stebbs_refvalue_scalar(entry)
-        and any(key in entry for key in _STEBBS_NESTED_KEYS)
+    return SpellingResolution(
+        data=working, clashes=_merge_chained(clashes), fault=fault
     )
 
 
-def _set_aside_renamed(node: Any, path: str, clashes: list[SpellingClash]) -> None:
-    """Drop deprecated spellings given beside their current name, at any depth."""
+def _count_keys(node: Any) -> int:
+    if isinstance(node, Mapping):
+        return len(node) + sum(_count_keys(value) for value in node.values())
     if isinstance(node, list):
-        for index, item in enumerate(node):
-            _set_aside_renamed(item, f"{path}[{index}]", clashes)
-        return
-    if not isinstance(node, dict):
-        return
-    by_name: dict[str, list[str]] = {}
-    for key in node:
-        if isinstance(key, str):
-            by_name.setdefault(RAW_YAML_FIELD_RENAMES.get(key, key), []).append(key)
-    for name, keys in by_name.items():
-        if len(keys) < 2 or name not in keys:
-            continue
-        for key in keys:
-            if key == name:
-                continue
-            node.pop(key)
-            clashes.append(
-                SpellingClash(
-                    path=path,
-                    kept=name,
-                    set_aside=(key,),
-                    message=(
-                        f"Both '{key}' (deprecated) and '{name}' are present at "
-                        f"{path}. Use only '{name}'."
-                    ),
-                )
-            )
-    for key, value in node.items():
-        child = key if path == "<root>" else f"{path}.{key}"
-        _set_aside_renamed(value, child, clashes)
+        return sum(_count_keys(item) for item in node)
+    return 0
 
 
-def _set_aside_public_aliases(
-    node: dict,
-    path: str,
-    aliases: Mapping[str, str],
-    class_name: str,
-    clashes: list[SpellingClash],
-) -> None:
-    """Drop internal spellings given beside their public one."""
-    for public, internal in aliases.items():
-        if public not in node:
-            continue
-        others = [
-            key
-            for key in node
-            if key != public and RAW_YAML_FIELD_RENAMES.get(key, key) == internal
-        ]
-        for key in others:
-            node.pop(key)
-            clashes.append(
-                SpellingClash(
-                    path=path,
-                    kept=public,
-                    set_aside=(key,),
-                    message=(
-                        f"{class_name}: both '{public}' and '{key}' are present. "
-                        f"Use only '{public}'."
-                    ),
-                )
-            )
+def _first_spelling_clash(working: dict) -> SpellingClashError | None:
+    """Run the spelling folds on copies of *working*; return the first clash.
+
+    Paths in the error returned are made absolute.
+    """
+    try:
+        rename_keys_recursive(working, RAW_YAML_FIELD_RENAMES)
+    except SpellingClashError as error:
+        return error
+    model = working.get("model")
+    physics = model.get("physics") if isinstance(model, Mapping) else None
+    if not isinstance(physics, Mapping):
+        return None
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            fold_model_physics_spellings(thaw_copy(physics), "ModelPhysics")
+    except SpellingClashError as error:
+        return SpellingClashError(
+            str(error),
+            path=".".join(part for part in ("model.physics", error.path) if part),
+            kept=error.kept,
+            set_aside=error.set_aside,
+        )
+    except ValueError:
+        # A shape the folds reject is not a spelling clash; the checks
+        # report it as they would anyway.
+        return None
+    return None
 
 
-def _set_aside_flat_stebbs(physics: dict, clashes: list[SpellingClash]) -> None:
-    """Drop flat STEBBS switches given beside a nested ``stebbs`` block."""
-    flat = sorted(
-        key
-        for key in physics
-        if RAW_YAML_FIELD_RENAMES.get(key, key) in STEBBS_PHYSICS_LEAF_RENAMES
-        or key in STEBBS_PHYSICS_LEAF_RENAMES
+def _clash_from_error(error: SpellingClashError) -> SpellingClash:
+    set_aside = error.set_aside
+    if error.kept is not None:
+        set_aside = tuple(name for name in set_aside if name != error.kept)
+    return SpellingClash(
+        path=error.path, kept=error.kept, set_aside=set_aside, message=str(error)
     )
-    if not flat:
-        return
-    for key in flat:
-        physics.pop(key)
-    clashes.append(
-        SpellingClash(
-            path="model.physics",
-            kept="stebbs",
-            set_aside=tuple(flat),
+
+
+def _spellings_of(name: str) -> set[str]:
+    """Every key that the folds read as *name*."""
+    return {name} | {
+        old
+        for renames in (RAW_YAML_FIELD_RENAMES, ALL_FIELD_RENAMES)
+        for old, new in renames.items()
+        if new == name
+    }
+
+
+def _remove_spellings(working: dict, clash: SpellingClash) -> bool:
+    """Remove each spelling *clash* sets aside from *working*.
+
+    The folds name a spelling after any rename they applied first, so a key
+    is matched by every spelling the folds read under that name. Returns
+    whether every spelling was found and removed.
+    """
+    container: Any = working
+    for part in [p for p in clash.path.split(".") if p]:
+        if not isinstance(container, Mapping) or part not in container:
+            return False
+        container = container[part]
+    found = True
+    for name in clash.set_aside:
+        *parents, leaf = name.split(".")
+        node: Any = container
+        for part in parents:
+            matches = (
+                [k for k in node if k in _spellings_of(part)]
+                if isinstance(node, Mapping)
+                else []
+            )
+            if len(matches) != 1:
+                node = None
+                break
+            node = node[matches[0]]
+        keys = (
+            [k for k in node if k in _spellings_of(leaf)]
+            if isinstance(node, Mapping)
+            else []
+        )
+        if len(keys) != 1:
+            found = False
+            continue
+        del node[keys[0]]
+    return found
+
+
+def _merge_chained(clashes: list[SpellingClash]) -> tuple[SpellingClash, ...]:
+    """Report clashes over one option as one.
+
+    A later clash at the same path that keeps the spelling an earlier clash
+    kept, or sets that spelling aside, is about the same option: one error
+    names every spelling given and the one finally kept.
+    """
+    merged: list[SpellingClash] = []
+    for clash in clashes:
+        earlier = next(
+            (
+                index
+                for index, previous in enumerate(merged)
+                if previous.path == clash.path
+                and previous.kept is not None
+                and (
+                    previous.kept == clash.kept
+                    or previous.kept in clash.set_aside
+                )
+            ),
+            None,
+        )
+        if earlier is None:
+            merged.append(clash)
+            continue
+        previous = merged[earlier]
+        set_aside = tuple(dict.fromkeys((*previous.set_aside, *clash.set_aside)))
+        given = ", ".join(f"'{name}'" for name in (*set_aside, clash.kept) if name)
+        advice = f"Use only '{clash.kept}'." if clash.kept else "Use only one spelling."
+        merged[earlier] = SpellingClash(
+            path=clash.path,
+            kept=clash.kept,
+            set_aside=set_aside,
             message=(
-                "ModelPhysics: both nested 'stebbs' and flat STEBBS physics "
-                f"switches ({', '.join(flat)}) are present. Use only the nested "
-                "'stebbs' form."
+                f"One option is given under several spellings ({given}) at "
+                f"{clash.path or 'the top level'}. {advice}"
             ),
         )
-    )
+    return tuple(merged)
 
 
 @dataclass(frozen=True)

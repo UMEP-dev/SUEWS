@@ -1379,22 +1379,30 @@ def _render_structure_document(
     findings: Mapping[str, Any],
     *,
     mode: str,
+    as_written: bool = False,
 ) -> str | None:
     """Render the updated YAML the structure check (Phase A) publishes.
 
     The document is built from the user's own text, so that comments and
     layout survive wherever no rename or fold forces a re-serialisation.
-    Returns ``None`` when the checks stopped early or there is no source text.
+    With *as_written* (an option given under two spellings), no spelling is
+    renamed or folded: the user's text is published as written, so the
+    document never holds a value other than one the user gave for that
+    option. Returns ``None`` when the checks stopped early or there is no
+    source text.
     """
     if source_text is None or not findings:
         return None
-    skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
-    try:
-        text, _, _ = phase_a.prepare_structure_document(
-            source_text, thaw_copy(raw_data), rename_skip=skip
-        )
-    except (yaml.YAMLError, ValueError):
-        return None
+    if as_written:
+        text = source_text
+    else:
+        skip = phase_a.LEGACY_SOIL_SELECTORS if findings["legacy_soil"] else ()
+        try:
+            text, _, _ = phase_a.prepare_structure_document(
+                source_text, thaw_copy(raw_data), rename_skip=skip
+            )
+        except (yaml.YAMLError, ValueError):
+            return None
     return phase_a.render_structure_document(
         text,
         findings["data"],
@@ -1754,36 +1762,48 @@ def _build_policy_issues(
     )
 
 
-def _spelling_clash_issues(
-    spelling: SpellingResolution, *, first_phase: str
+def spelling_clash_issues(
+    spelling: SpellingResolution, *, first_phase: str, later_checks_run: bool
 ) -> list[Issue]:
-    """One error per spelling clash set aside, and one notice that says so."""
-    if not spelling.clashes:
-        return []
+    """One error per spelling clash set aside, and one notice that says so.
+
+    The notice is added only when a check runs on the copy after the error
+    (*later_checks_run*). A clash the entry could not set aside is reported
+    as a validator fault.
+    """
     issues = [
         Issue(
             phase=first_phase,
             severity=SEVERITY_ERROR,
             code="A.PIPELINE.NORMALISATION_ERROR",
             message=clash.message,
-            yaml_path=clash.path if clash.path != "<root>" else None,
+            yaml_path=clash.path or None,
             category="STRUCTURE",
             verdict="needs_input",
         )
         for clash in spelling.clashes
     ]
-    issues.append(
-        Issue(
-            phase=first_phase,
-            severity=SEVERITY_WARNING,
-            code="VALIDATOR.SPELLING_CLASH_SET_ASIDE",
-            message=spelling.notice() or "",
-            yaml_path=spelling.clashes[0].path
-            if spelling.clashes[0].path != "<root>"
-            else None,
-            category="STRUCTURE",
+    if spelling.fault is not None:
+        issues.append(
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_ERROR,
+                code="A.PIPELINE.EXCEPTION",
+                message=spelling.fault,
+                category="PIPELINE",
+            )
         )
-    )
+    if spelling.clashes and later_checks_run:
+        issues.append(
+            Issue(
+                phase=first_phase,
+                severity=SEVERITY_WARNING,
+                code="VALIDATOR.SPELLING_CLASH_SET_ASIDE",
+                message=spelling.notice() or "",
+                yaml_path=spelling.clashes[0].path or None,
+                category="STRUCTURE",
+            )
+        )
     return issues
 
 
@@ -2094,7 +2114,11 @@ class ValidationEngine:
             path=source_path,
         )
         spelling = prepared.spelling
-        spelling_issues = _spelling_clash_issues(spelling, first_phase=first_phase)
+        spelling_issues = spelling_clash_issues(
+            spelling,
+            first_phase=first_phase,
+            later_checks_run="A" in pipeline_norm or continue_on_error,
+        )
         checked_data = spelling.data
 
         policy_issues = _build_policy_issues(
@@ -2131,7 +2155,9 @@ class ValidationEngine:
         # they read the configuration as written and report why.
         working_data = prepared.plain if prepared.plain_error is None else checked_data
         input_error = prepared.plain_error
-        has_errors = has_policy_errors or bool(spelling.clashes)
+        has_errors = (
+            has_policy_errors or bool(spelling.clashes) or spelling.fault is not None
+        )
 
         if "A" in pipeline_norm:
             findings: dict[str, Any] = {}
@@ -2148,6 +2174,7 @@ class ValidationEngine:
                     raw_data,
                     findings,
                     mode=mode_norm,
+                    as_written=bool(spelling.clashes) or spelling.fault is not None,
                 )
                 if document is not None:
                     document_phases.append("A")

@@ -257,3 +257,13 @@ mappings:
     contract: "C-ROUNDTRIP"
     issue: 2083
     classification: "accepted_exception"
+  # The spelling-clash route test: the dry run's own schema check still reads
+  # the file as written, so a flat OHMIncQF switch beside its nested form fails
+  # it with an unrelated message. The next PR for #2671 makes the dry run read
+  # the configuration through the validator's entry and removes the xfail.
+  - selector:
+      ledger: "X"
+      id: "test/unit/test_validator_spelling_clash_routes.py::<module>::1"
+    contract: "C-VALID"
+    issue: 2671
+    classification: "defect"

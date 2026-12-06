@@ -17,6 +17,7 @@ from .physics_families import (
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
     flatten_physics_in_config,
+    fold_public_physics_key_aliases,
 )
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
@@ -1574,7 +1575,9 @@ def _stebbs_flat_leaf_siblings(values: Mapping[str, Any]) -> list[str]:
     return sorted({key for key in STEBBS_PHYSICS_LEAF_RENAMES if key in values})
 
 
-def fold_stebbs_physics(values: dict, class_name: str, *, warn: bool = True) -> dict:
+def fold_stebbs_physics(
+    values: dict, class_name: str, *, warn: bool = True, _stacklevel: int = 4
+) -> dict:
     """Fold legacy flat STEBBS switches under a nested ``stebbs`` object.
 
     Called from ``ModelPhysics._rename_physics_fields`` after the key renames.
@@ -1676,10 +1679,46 @@ def fold_stebbs_physics(values: dict, class_name: str, *, warn: bool = True) -> 
             f"under the nested 'stebbs' object (e.g. "
             f"'stebbs.enabled', 'stebbs.capacitance'). See gh#1456.",
             DeprecationWarning,
-            stacklevel=4,
+            stacklevel=_stacklevel,
         )
 
     return values
+
+
+def fold_model_physics_spellings(values: dict, class_name: str) -> dict:
+    """Fold every accepted spelling of the ``model.physics`` options into one.
+
+    The one order in which the model loader folds public aliases, legacy
+    names and legacy shapes (``ModelPhysics`` reads its input through this),
+    so anything that must agree with the loader about which spelling an
+    option has, or which spelling wins when two are given, calls this too.
+
+    Raises
+    ------
+    SpellingClashError
+        When one option is given under two spellings: the first clash found,
+        with its path relative to *values*.
+    ValueError
+        When a legacy shape cannot be folded.
+    """
+    values = fold_public_physics_key_aliases(values, class_name)
+    # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
+    # (suffix drop + abbreviation expansion). Chaining lets a single YAML
+    # carrying either legacy shape land on the final name.
+    values = apply_field_renames(values, MODELPHYSICS_RENAMES, class_name)
+    values = apply_field_renames(values, MODELPHYSICS_SUFFIX_RENAMES, class_name)
+    values = apply_field_renames(values, MODELPHYSICS_SOIL_RENAMES, class_name)
+    # gh#1483: expose OHMIncQF under the storage_heat selector while
+    # preserving the flat field used by the internal/Fortran state.
+    values = fold_storage_heat_ohm_inc_qf(values, class_name)
+    values = fold_kdown_split_constant_direct_fraction(values, class_name)
+    # gh#1456: fold the legacy flat STEBBS switches into the nested `stebbs`
+    # object, after the key renames so either fused or snake_case legacy
+    # spellings land here. The fold subsumes the dev12
+    # `outer_cap_fraction`/`rcmethod` -> `capacitance` rename by relocating
+    # it to `stebbs.capacitance`. One frame deeper than the model validator
+    # that calls this, so the deprecation warning keeps pointing at the user.
+    return fold_stebbs_physics(values, class_name, _stacklevel=5)
 
 
 def read_physics_key(

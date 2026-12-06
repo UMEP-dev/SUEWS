@@ -1920,8 +1920,10 @@ def _execute_pipeline(
         read_error,
         prepared,
     ) = _read_and_check_policy(user_yaml_file, mode)
+    # The staged structure check reads the configuration with any spelling
+    # clash set aside, as the in-memory checks do (gh#2671).
     preloaded_user_data = (
-        prepared.raw if prepared is not None else _PRELOADED_YAML_UNSET
+        prepared.data if prepared is not None else _PRELOADED_YAML_UNSET
     )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
@@ -1988,6 +1990,22 @@ def _execute_pipeline(
 
         policy_rule_evaluations = [
             build_experimental_feature_record([], mode=mode).to_dict()
+        ]
+
+    if pipeline != "ABC" and "A" in pipeline and prepared is not None:
+        # The staged structure check reads the copy with the clash set aside,
+        # so the clash is reported here; staged B and C read files and
+        # report a clash in their own words (the staged selectors go at the
+        # next formal release).
+        from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+            spelling_clash_issues,
+        )
+
+        policy_issues = [
+            *spelling_clash_issues(
+                prepared.spelling, first_phase="A", later_checks_run=True
+            ),
+            *policy_issues,
         ]
 
     phase_a_preload_kwargs = (

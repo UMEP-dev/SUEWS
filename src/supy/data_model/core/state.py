@@ -36,10 +36,12 @@ from .type import (
     SurfaceType,
 )
 from .read_when import (
+    EHC_SURFACE_COUPLING,
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
     is_in,
+    never,
     read_when,
 )
 from ..._env import logger_supy
@@ -1281,16 +1283,36 @@ class HDD_ID(DataModelBase):
 
 
 def _facet_states_read_when() -> dict:
-    """Read condition of the roof and wall initial states: EHC or SPARTACUS."""
-    return read_when(
-        is_in(STORAGE_HEAT, "ehc"),
-        is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
-    )
+    """Read condition of the roof and wall initial states: SPARTACUS facets.
 
-
-def _facet_temperature_read_when() -> dict:
-    """Facet layer temperatures additionally need SPARTACUS (facets exist only there)."""
+    Without SPARTACUS there are no facets; lumped EHC only checks the list
+    length of a supplied list.
+    """
     return read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
+
+
+def _facet_state_fields() -> dict:
+    """Return what a roof or wall initial state reads, by field, within the list.
+
+    The surface temperature seeds SPARTACUS; the layer temperatures and the
+    water stores are read only by facet-resolved EHC; the inner boundary
+    temperature only by its explicit coupling, because the implicit solver
+    replaces it with the indoor temperature (``suews_phys_ehc.f95``); the snow
+    states are never read for a facet.
+    """
+    ehc = read_when(is_in(STORAGE_HEAT, "ehc"))
+    return {
+        "soilstore": ehc,
+        "state": ehc,
+        "tin": read_when([
+            is_in(STORAGE_HEAT, "ehc"),
+            is_in(EHC_SURFACE_COUPLING, "explicit"),
+        ]),
+        **{name: never() for name in _FACET_UNREAD_SNOW_STATES},
+    }
+
+
+_FACET_UNREAD_SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
 
 
 class InitialStates(DataModelBase):
@@ -1390,7 +1412,7 @@ class InitialStates(DataModelBase):
         json_schema_extra={
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
-            "read_when_fields": {"temperature": _facet_temperature_read_when()},
+            "read_when_fields": _facet_state_fields(),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
@@ -1412,7 +1434,7 @@ class InitialStates(DataModelBase):
         json_schema_extra={
             "display_name": "Walls",
             "read_when": _facet_states_read_when(),
-            "read_when_fields": {"temperature": _facet_temperature_read_when()},
+            "read_when_fields": _facet_state_fields(),
         },
     )
 

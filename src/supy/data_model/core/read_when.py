@@ -9,12 +9,42 @@ statement of it and no separate graph to maintain (gh#2672). The validator's
 activation graph is compiled from these declarations by
 ``supy.data_model.validation.read_conditions``; it is never stored.
 
-What "read" means at this step: a field is *read* when the validator's
-in-memory engine treats it as active (``validation/engine.py``,
-``_is_live_model_field_inactive`` and ``_is_live_model_entirely_inactive``).
-The declarations mirror those predicates and a test holds them equal. They do
-not yet state what the model kernel reads; checking them against the kernel is
-a later step.
+What "read" means: a field is *read* in a configuration when the running
+model reads it there, that is, when a value supplied for it changes what the
+model computes, or leaving it out stops the run. A value the model only checks
+for form (type, range, list length) and otherwise ignores is not read, and
+neither is a value only carried through unchanged to an output or a saved
+state. "The running model" is the YAML route: the configuration as dumped by
+``SUEWSConfig``, the Rust bridge that parses it, the Fortran kernel, and the
+Python steps that prepare kernel inputs from it (for example the observed
+soil-moisture conversion in ``supy.util._forcing``). The legacy table route
+is not described.
+
+Direction. A condition is written over switches and site data, but the
+source sometimes decides on something that vocabulary cannot name: whether a
+coefficient holds a valid number or a sentinel, whether a layer thickness is
+the -999 sentinel, a list position, a default the bridge fills in. A
+declaration then errs one way only: ``read_when`` says where the model *may*
+read the field. It never says unread where the source reads it, and may say
+read where the source decides on such a value. A validator that trusts it
+loses at most a note that a supplied value goes unused.
+
+This is stated for the positions the model uses: entries of a list beyond the
+length the model reads (roof and wall entries beyond ``nlayer``) are a
+question of shape for the reader, not of these conditions. Each place found
+where a declaration says read and the source does not is listed, with the
+source line it rests on, in ``test/unit/test_read_conditions.py``
+(``_DECLARED_OVER_INCLUSIONS``); the list is what review has found, not a
+proof that there are no others.
+
+Where leaving a value out certainly stops the run (a presence layer) is not declared
+here; it is designed with its first reader, the Phase A pre-check (gh#2686).
+
+The reference is the model source, not the validator. The
+validator's in-memory engine and its Phase A pre-check keep predicates of
+their own; ``test/unit/test_read_conditions.py`` compares the declarations
+with the engine's and names each place where the source and the engine
+differ, with the source lines.
 
 Stored form (plain data, no callables)::
 
@@ -67,6 +97,8 @@ from typing import Any
 
 import numpy as np
 
+from .physics_families import canonical_physics_name
+
 READ_WHEN_KEY = "read_when"
 READ_WHEN_FIELDS_KEY = "read_when_fields"
 
@@ -84,6 +116,22 @@ ROUGHNESS_SUBLAYER = "model.physics.roughness_sublayer"
 
 # Net radiation methods that run SPARTACUS (codes above 1000).
 SPARTACUS_NET_RADIATION = ("ldown_ss_observed", "ldown_ss_cloud", "ldown_ss_air")
+
+
+def emissions_family(*families: int) -> tuple[str, ...]:
+    """Names of the emissions methods whose code is in one of *families* (code // 10).
+
+    Family 1 is the rectangular-hyperbola biogenic CO2 methods (11-16), 2 and
+    3 the local and general Bellucco methods, 4 the conductance methods.
+    Taken from the switch's own name table, so a code added there is included.
+    """
+    names = []
+    for code in range(10, 100):
+        name = canonical_physics_name("emissions", code)
+        if name is not None and code // 10 in families:
+            names.append(name)
+    return tuple(names)
+
 
 NON_WATER_SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
 IRRIGATION_WEEKDAYS = (
@@ -184,16 +232,27 @@ def _describe_atom(atom: dict[str, Any]) -> str:
             )
             return f"{subject} {word} {values}"
     key = "gt" if "gt" in atom else "lt"
-    return f"{subject} {'>' if key == 'gt' else '<'} {atom[key]:.6g}"
+    return f"{subject} {'>' if key == 'gt' else '<'} {_exact_number(atom[key])}"
+
+
+def _exact_number(value: float) -> str:
+    """Return *value* as written, or to every digit it needs to round-trip.
+
+    A threshold held in single precision (``f32(0.005)``) is printed as the
+    number actually compared, so a boundary value reads the way it behaves.
+    """
+    value = float(value)
+    return str(int(value)) if value.is_integer() else repr(value)
 
 
 def describe_read_when(declaration: dict[str, Any]) -> str:
     """Return a ``read_when`` value as one line of text, for documentation.
 
-    Thresholds are printed to six significant digits. The stored bound is the
-    single-precision value the engine compares against (``0.68`` is
-    ``float32(0.68)``, slightly above 0.68), so exactly at a bound the printed
-    text can answer differently from the declaration.
+    Thresholds are printed exactly: a whole number in full, any other value
+    to every digit it needs to round-trip. A bound held in single precision
+    is printed as the number compared (``float32(0.68)`` prints as
+    ``0.6800000071525574``), so the text answers as the declaration does,
+    including exactly at a bound.
     """
     conjunctions = declaration.get("any_of", [])
     if not conjunctions:

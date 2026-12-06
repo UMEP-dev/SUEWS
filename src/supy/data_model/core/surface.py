@@ -15,13 +15,19 @@ import pandas as pd
 import warnings
 from .read_when import (
     NET_RADIATION,
+    SNOW_USE,
+    SOIL_MOISTURE,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
     always,
+    gt,
     is_in,
+    not_in,
     read_when,
     surface_present,
 )
+
+
 from .type import (
     DataModelBase,
     RefValue,
@@ -90,6 +96,32 @@ from .field_renames import (
     apply_field_renames,
     strip_cross_facet_building_layer_keys,
 )
+
+
+# Storage heat methods that run OHM: OHM, AnOHM (its spin-up), DyOHM, STEBBS
+# and DyOHM-building. The static OHM coefficients are read by OHM, AnOHM and
+# DyOHM-building; DyOHM and STEBBS compute their own.
+OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm", "stebbs", "dyohm_building")
+STATIC_OHM_STORAGE_HEAT = ("ohm", "anohm", "dyohm_building")
+
+
+def _thermal_layer_fields(material_scheme: str, no_layers: str) -> dict:
+    """Read conditions of a land-cover surface's material layers.
+
+    *material_scheme* is the storage heat method that reads this surface's
+    layers besides EHC and DyOHM (``stebbs`` outside the buildings,
+    ``dyohm_building`` on them); *no_layers* the one that reads none of them.
+    ``dz`` is read only by those storage schemes. ``k`` and ``rho_cp`` are
+    also read under every other method, by the diagnostic DyOHM surface
+    temperature (first layer), so they are unread only under *no_layers*.
+    """
+    schemes = is_in(STORAGE_HEAT, "ehc", "dyohm", material_scheme)
+    diagnostic = not_in(STORAGE_HEAT, no_layers)
+    return {
+        "dz": read_when(schemes),
+        "k": read_when(diagnostic),
+        "rho_cp": read_when(diagnostic),
+    }
 
 
 class ThermalLayers(DataModelBase):
@@ -458,7 +490,11 @@ class SurfaceProperties(DataModelBase):
     ohm_threshold_summer_winter: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
         description="Summer/winter threshold based on temperature for OHM calculation",
-        json_schema_extra={"unit": "degC", "display_name": "OHM Summer Wet Threshold"},
+        json_schema_extra={
+            "unit": "degC",
+            "display_name": "OHM Summer Wet Threshold",
+            "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
+        },
     )
     ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -466,10 +502,21 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "OHM Winter Dry Threshold",
+            # Soil-moisture blending: pervious land surfaces with a soil
+            # store (never read for paved, buildings or water; see LandCover).
+            "read_when": read_when(
+                [
+                    is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT),
+                    gt(".soil_store_capacity", 0.0),
+                ]
+            ),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
-        default_factory=OHM_Coefficient_season_wetness
+        default_factory=OHM_Coefficient_season_wetness,
+        json_schema_extra={
+            "read_when": read_when(is_in(STORAGE_HEAT, *STATIC_OHM_STORAGE_HEAT)),
+        },
     )
     soil_depth: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -479,7 +526,13 @@ class SurfaceProperties(DataModelBase):
     soil_field_capacity: Optional[FlexibleRefValue(float)] = Field(
         default=None, gt=0, le=1,
         description="Volumetric liquid-water content at field capacity",
-        json_schema_extra={"unit": "m3 m-3", "display_name": "Soil Field Capacity"},
+        json_schema_extra={
+            "unit": "m3 m-3",
+            "display_name": "Soil Field Capacity",
+            # Read by the observed soil-moisture conversion before the run
+            # (never for water; see LandCover).
+            "read_when": read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
+        },
     )
     soil_store_capacity: Optional[FlexibleRefValue(float)] = Field(
         default=None,
@@ -543,6 +596,8 @@ class SurfaceProperties(DataModelBase):
         json_schema_extra={
             "unit": "kg m-2",
             "display_name": "Snow Depletion Threshold",
+            # Never read for water; see LandCover.
+            "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
         },
     )
     thermal_layers: ThermalLayers = Field(
@@ -551,6 +606,10 @@ class SurfaceProperties(DataModelBase):
             "Five material layers for the surface, ordered from the exposed "
             "surface inward"
         ),
+        # Every surface but the buildings; BldgsProperties redefines it.
+        json_schema_extra={
+            "read_when_fields": _thermal_layer_fields("stebbs", "dyohm_building"),
+        },
     )
     irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
         default=0.0,
@@ -1421,6 +1480,18 @@ class BldgsProperties(
         json_schema_extra={
             "display_name": "Water Distribution",
             "read_when": surface_present(),
+        },
+    )
+    thermal_layers: ThermalLayers = Field(
+        default_factory=ThermalLayers,
+        description=(
+            "Five material layers for the surface, ordered from the exposed "
+            "surface inward"
+        ),
+        # The buildings' layers are read by DyOHM-building and not by STEBBS,
+        # the reverse of the other surfaces.
+        json_schema_extra={
+            "read_when_fields": _thermal_layer_fields("dyohm_building", "stebbs"),
         },
     )
 

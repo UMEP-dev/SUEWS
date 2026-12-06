@@ -10,8 +10,9 @@ whether a field is read (gh#2672).
 The graph is a build product of the schema and is never stored. Nothing in
 the validator consults it yet: the engine, the Phase A pre-check and the
 planners keep their own statements of the same conditions, and
-``test/unit/test_read_conditions.py`` holds the compiled answer equal to the
-engine's predicates.
+``test/unit/test_read_conditions.py`` compares the compiled answer with the
+engine's predicates, naming each place where the declarations follow the
+model source and the engine does not.
 """
 
 from __future__ import annotations
@@ -157,6 +158,10 @@ def _parse_atom(raw: Any, where: str) -> tuple[tuple[str, ...], str, Any]:
     if "path" in raw and "sum" not in raw:
         paths = (raw["path"],)
     elif "sum" in raw and "path" not in raw and op in _COMPARE_OPS:
+        if not isinstance(raw["sum"], list):
+            raise ReadConditionError(
+                f"{where}: read_when 'sum' must be a list of paths, got {raw['sum']!r}"
+            )
         paths = tuple(raw["sum"])
     else:
         raise ReadConditionError(
@@ -188,9 +193,9 @@ def _parse(raw: Any, where: str) -> tuple[tuple[tuple[str, ...], str, Any], ...]
 class ClassDeclarations:
     """What one data-model class declares, with relative paths still relative.
 
-    A field redefined by a subclass repeats its base class's declaration (the
-    compiler refuses one that drops it); a class default applies to fields
-    declaring nothing.
+    A field redefined by a subclass repeats its base class's declarations
+    (the compiler refuses one that drops any of them); a class default applies to
+    fields declaring nothing.
     """
 
     default: tuple | None
@@ -203,8 +208,10 @@ def _extra(info: Any) -> Mapping[str, Any]:
     return extra if isinstance(extra, Mapping) else {}
 
 
-def _base_declaration(cls: type[BaseModel], name: str) -> tuple | None:
-    """Return the declaration a base class makes for a field *cls* redefines.
+def _base_declaration(
+    cls: type[BaseModel], name: str, key: str = READ_WHEN_KEY
+) -> tuple | None:
+    """Return the declaration (*key*) a base class makes for a field *cls* redefines.
 
     Used only to refuse a redefinition that drops it: the exported JSON Schema
     carries each concrete field's own metadata and no class hierarchy, so a
@@ -217,8 +224,39 @@ def _base_declaration(cls: type[BaseModel], name: str) -> tuple | None:
             and base is not BaseModel
             and name in base.model_fields
         ):
-            return compile_class(base).fields.get(name)
+            decl = compile_class(base)
+            found = {
+                READ_WHEN_KEY: decl.fields,
+                READ_WHEN_FIELDS_KEY: decl.child_overrides,
+            }[key]
+            return found.get(name)
     return None
+
+
+def _child_overrides(
+    info: Any, extra: Mapping[str, Any], key: str, where: str
+) -> dict[str, tuple] | None:
+    """Parse a per-child override (``read_when_fields``)."""
+    if key not in extra:
+        return None
+    held, _ = _held_model(info.annotation)
+    per_child = extra[key]
+    if held is None or not isinstance(per_child, Mapping):
+        raise ReadConditionError(
+            f"{where}: {key} needs a field holding a model and a mapping"
+        )
+    unknown = sorted(set(per_child) - set(held.model_fields))
+    if unknown:
+        raise ReadConditionError(
+            f"{where}: {key} names fields {held.__name__} does not have: {unknown}"
+        )
+    return {
+        child: _parse(cond, f"{where}.{key}.{child}")
+        for child, cond in per_child.items()
+    }
+
+
+_DECLARATION_KEYS = (READ_WHEN_KEY, READ_WHEN_FIELDS_KEY)
 
 
 @cache
@@ -235,27 +273,25 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
         where = _where(cls, name)
         if READ_WHEN_KEY in extra:
             fields[name] = _parse(extra[READ_WHEN_KEY], where)
-        elif _base_declaration(cls, name) is not None:
-            raise ReadConditionError(
-                f"{where}: redefines a field whose base class declares read_when; "
-                "declare it on this field too, so the exported schema carries it"
-            )
-        if READ_WHEN_FIELDS_KEY in extra:
-            held, _ = _held_model(info.annotation)
-            per_child = extra[READ_WHEN_FIELDS_KEY]
-            if held is None or not isinstance(per_child, Mapping):
+        parsed = _child_overrides(info, extra, READ_WHEN_FIELDS_KEY, where)
+        if parsed is not None:
+            overrides[name] = parsed
+        for key in _DECLARATION_KEYS:
+            base = _base_declaration(cls, name, key)
+            if base is None:
+                continue
+            if key not in extra:
                 raise ReadConditionError(
-                    f"{where}: read_when_fields needs a field holding a model and a mapping"
+                    f"{where}: redefines a field whose base class declares {key}; "
+                    "declare it on this field too, so the exported schema carries it"
                 )
-            unknown = sorted(set(per_child) - set(held.model_fields))
-            if unknown:
-                raise ReadConditionError(
-                    f"{where}: read_when_fields names fields {held.__name__} does not have: {unknown}"
-                )
-            overrides[name] = {
-                child: _parse(cond, f"{where}.read_when_fields.{child}")
-                for child, cond in per_child.items()
-            }
+            if key == READ_WHEN_FIELDS_KEY:
+                dropped = sorted(set(base) - set(overrides.get(name, {})))
+                if dropped:
+                    raise ReadConditionError(
+                        f"{where}: redefines a field whose base class declares {key} "
+                        f"for {dropped}; declare those entries on this field too"
+                    )
     return ClassDeclarations(default, fields, overrides)
 
 
@@ -448,6 +484,17 @@ class ActivationGraph:
         dots (``sites.0.x``). The answer is None when a switch it depends on
         cannot be read as a valid value (missing, malformed): what to do then
         is a later step, and this step compares valid configurations only.
+
+        *config* is a ``SUEWSConfig``, or a mapping in the shape the model is
+        built from: ``model.physics`` flattened by
+        ``physics_families.flatten_physics_in_config`` (one value per switch,
+        bare or under ``value``), legacy spellings already renamed. A mapping
+        that still holds the nested physics families of the public YAML
+        (``storage_heat: {ohm: ...}``) has no single value at a declared
+        switch path, so a condition that depends on one answers None. A
+        mapping also holds values as written, before the model coerces them: a
+        boolean switch written as ``1`` (which the model and the bridge accept
+        as on) is not a boolean here, so a condition on it answers None.
         """
         concrete = _INDEX.sub(r".\1", path)
         node = self.nodes[pattern_of(concrete)]
@@ -654,6 +701,16 @@ def _plain(value: Any, leaf: str) -> Any:
     return None
 
 
+def _finite_number(value: Any) -> bool:
+    """True for a number that converts to a finite float (not a boolean)."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
 def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | None:
     values = [
         _plain(_lookup(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
@@ -661,10 +718,8 @@ def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | Non
     ]
     if any(v is None for v in values):
         return None
-    if atom.domain is None and any(
-        isinstance(v, bool) or not math.isfinite(v) for v in values
-    ):
-        return None  # a boolean or non-finite number where a number is read
+    if atom.domain is None and not all(_finite_number(v) for v in values):
+        return None  # a boolean, non-finite or unrepresentable number
     if atom.op in {"in", "not_in"}:
         value = values[0]
         # {0, 1} == {False, True} in Python, so the kind is checked apart.

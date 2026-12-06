@@ -104,6 +104,19 @@ SOURCE_HEADER = (
 )
 
 
+def _condition_lines(relationships: dict) -> list[str]:
+    """Return the "Read when" line for a field, if it has one."""
+    lines: list[str] = []
+    read_when = relationships.get("read_when")
+    if read_when:
+        lines.append(
+            f"      **Read when:** {read_when} (where the model may read it:"
+            " this field's own condition; the blocks that hold it add theirs)"
+        )
+        lines.append("")
+    return lines
+
+
 class RSTGenerator:
     """Generate RST documentation from extracted model documentation."""
 
@@ -872,14 +885,7 @@ class RSTGenerator:
             lines.append("      :class: note")
             lines.append("")
 
-            # Add the read condition if present
-            read_when = relationships.get("read_when")
-            if read_when:
-                lines.append(
-                    f"      **Read when:** {read_when} (this field's own condition;"
-                    " the blocks that hold it add theirs)"
-                )
-                lines.append("")
+            lines.extend(_condition_lines(relationships))
 
             # Add note if present
             note = relationships.get("note")

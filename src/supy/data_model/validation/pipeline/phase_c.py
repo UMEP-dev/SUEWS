@@ -379,8 +379,13 @@ def validate_phase_c(
     *,
     raw_data: dict[str, Any] | None = None,
     check_missing_critical_physics: bool = False,
+    normalised: bool = False,
 ) -> PhaseCResult:
     """Run a single-pass Phase C Pydantic validation and collect structured issues.
+
+    With *normalised*, *raw_data* is the normalised view the validator's
+    entry built, and is read as it is; otherwise it is normalised here for
+    the comparison with model defaults.
 
     Calls ``SUEWSConfig._prepare_raw_input`` and ``SUEWSConfig._validate_raw_mapping``
     once so site-completeness checks (``_yaml_raw``) and structured
@@ -691,7 +696,9 @@ def validate_phase_c(
             normalise_config,
         )
 
-        normalised_for_defaults = normalise_config(loaded).data
+        normalised_for_defaults = (
+            loaded if normalised else normalise_config(loaded).data
+        )
         issues.extend(
             _collect_model_defaults(
                 config,

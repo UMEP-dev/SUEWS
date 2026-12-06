@@ -691,7 +691,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "380f84996e",
+   "envelope_digest": "b939ed9208",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -715,12 +715,13 @@
     "warnings"
    ],
    "errors": [
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|6c96d1151a"
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics|e083f3378c"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|A.EXTRA_PARAM|model.physics.netradiationmethod|||schema_completeness|notice|||40a3567fb2",
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics||||needs_input|||e083f3378c",
+    "A|WARNING|VALIDATOR.SPELLING_CLASH_SET_ASIDE|model.physics|||||||1ea1688f54",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -742,7 +743,28 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|INFO|C.DEFAULT_APPLIED.AGE_0_4|sites.1.properties.building_archetype.age_0_4||||||38f6d7875e|bca74c3d24",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_12_18|sites.1.properties.building_archetype.age_12_18||||||38f6d7875e|132f364f8e",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_19_64|sites.1.properties.building_archetype.age_19_64||||||38f6d7875e|beb4312a79",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_5_11|sites.1.properties.building_archetype.age_5_11||||||38f6d7875e|ccac1f792f",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_65PLUS|sites.1.properties.building_archetype.age_65plus||||||38f6d7875e|c6424595b4",
+    "C|INFO|C.DEFAULT_APPLIED.DIAGNOSE|model.control.diagnose||||||b6589fc6ab|2c4d4a6911",
+    "C|INFO|C.DEFAULT_APPLIED.DIAG_QS|model.control.diag_qs||||||b6589fc6ab|be378b26b3",
+    "C|INFO|C.DEFAULT_APPLIED.DQNDT|sites.1.initial_states.dqndt||||||b6589fc6ab|0ff09e2539",
+    "C|INFO|C.DEFAULT_APPLIED.DQNSDT|sites.1.initial_states.dqnsdt||||||b6589fc6ab|261793d18c",
+    "C|INFO|C.DEFAULT_APPLIED.EVAPMETHOD|model.physics.evapmethod||||||da4b9237ba|03d8388a21",
+    "C|INFO|C.DEFAULT_APPLIED.FLAG_TEST|model.control.flag_test||||||b6589fc6ab|37690068ce",
+    "C|INFO|C.DEFAULT_APPLIED.HHS0|sites.1.properties.building_archetype.hhs0||||||38f6d7875e|66d6f8a565",
+    "C|INFO|C.DEFAULT_APPLIED.LENDAY_ID|sites.1.initial_states.lenday_id||||||b6589fc6ab|98fe1167e6",
+    "C|INFO|C.DEFAULT_APPLIED.NDEPTH|sites.1.properties.vertical_layers.ndepth||||||ac3478d69a|b443b080f4",
+    "C|INFO|C.DEFAULT_APPLIED.QN_AV|sites.1.initial_states.qn_av||||||b6589fc6ab|d54b013142",
+    "C|INFO|C.DEFAULT_APPLIED.QN_S_AV|sites.1.initial_states.qn_s_av||||||b6589fc6ab|7fefe72996",
+    "C|INFO|C.DEFAULT_APPLIED.SNOWFALLCUM|sites.1.initial_states.snowfallcum||||||b6589fc6ab|859ce21c45",
+    "C|INFO|C.DEFAULT_APPLIED.STRICT_INITIAL_STATE_BOUNDS|strict_initial_state_bounds||||||5ffe533b83|c08d6e8509",
+    "C|INFO|C.DEFAULT_APPLIED.TMAX_ID|sites.1.initial_states.tmax_id||||||b6589fc6ab|33eb80ce8e",
+    "C|INFO|C.DEFAULT_APPLIED.TMIN_ID|sites.1.initial_states.tmin_id||||||b6589fc6ab|67228691d8",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||10e9306066",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||ca0d9a87ad"
    ],
    "phases_run": [
     "A",
@@ -755,9 +777,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "832ca9aa08",
-    "report_legacy_and_current.txt": "f3b3e528ea",
-    "updated_legacy_and_current.yml": "81f31cc30f"
+    "report_legacy_and_current.json": "ee3af04e56",
+    "report_legacy_and_current.txt": "3b57ee6840",
+    "updated_legacy_and_current.yml": "1a14ce34c1"
    }
   },
   "cli_apply": {
@@ -771,7 +793,7 @@
     "updated_yaml": "<tmp>/updated_legacy_and_current.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "46fd4704c2",
+   "envelope_digest": "73ed814de5",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -795,34 +817,38 @@
     "warnings"
    ],
    "errors": [
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|6c96d1151a"
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics|e083f3378c"
    ],
    "exit_code": 1,
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|A.EXTRA_PARAM|model.physics.netradiationmethod|||schema_completeness|notice|||40a3567fb2",
-    "B|APPLIED_FIX|B.APPLIED_FIX.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|f36000bcdb",
-    "B|APPLIED_FIX|B.APPLIED_FIX.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|c981aee0c9",
-    "B|APPLIED_FIX|B.APPLIED_FIX.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest|fixed|33dd9d40f0|ba2b7ab2a8",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_BLDGS|initial_states.bldgs|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_BSOIL|initial_states.bsoil|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_DECTR|initial_states.dectr|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_EVETR|initial_states.evetr|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_GRASS|initial_states.grass|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_PAVED|initial_states.paved|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[0]|initial_states.roofs[0]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[1]|initial_states.roofs[1]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[2]|initial_states.roofs[2]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[0]|initial_states.walls[0]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[1]|initial_states.walls[1]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[2]|initial_states.walls[2]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WATER|initial_states.water|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.LAND_COVER_DECTR_BIOGENIC_PARAMS|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|510fcea150",
-    "B|APPLIED_FIX|B.APPLIED_FIX.STEBBS|stebbs|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|8922ff6c9d",
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics||||needs_input|||e083f3378c",
+    "A|WARNING|VALIDATOR.SPELLING_CLASH_SET_ASIDE|model.physics|||||||1ea1688f54",
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|INFO|C.DEFAULT_APPLIED.AGE_0_4|sites.1.properties.building_archetype.age_0_4||||||38f6d7875e|bca74c3d24",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_12_18|sites.1.properties.building_archetype.age_12_18||||||38f6d7875e|132f364f8e",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_19_64|sites.1.properties.building_archetype.age_19_64||||||38f6d7875e|beb4312a79",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_5_11|sites.1.properties.building_archetype.age_5_11||||||38f6d7875e|ccac1f792f",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_65PLUS|sites.1.properties.building_archetype.age_65plus||||||38f6d7875e|c6424595b4",
+    "C|INFO|C.DEFAULT_APPLIED.DIAGNOSE|model.control.diagnose||||||b6589fc6ab|2c4d4a6911",
+    "C|INFO|C.DEFAULT_APPLIED.DIAG_QS|model.control.diag_qs||||||b6589fc6ab|be378b26b3",
+    "C|INFO|C.DEFAULT_APPLIED.DQNDT|sites.1.initial_states.dqndt||||||b6589fc6ab|0ff09e2539",
+    "C|INFO|C.DEFAULT_APPLIED.DQNSDT|sites.1.initial_states.dqnsdt||||||b6589fc6ab|261793d18c",
+    "C|INFO|C.DEFAULT_APPLIED.EVAPMETHOD|model.physics.evapmethod||||||da4b9237ba|03d8388a21",
+    "C|INFO|C.DEFAULT_APPLIED.FLAG_TEST|model.control.flag_test||||||b6589fc6ab|37690068ce",
+    "C|INFO|C.DEFAULT_APPLIED.HHS0|sites.1.properties.building_archetype.hhs0||||||38f6d7875e|66d6f8a565",
+    "C|INFO|C.DEFAULT_APPLIED.LENDAY_ID|sites.1.initial_states.lenday_id||||||b6589fc6ab|98fe1167e6",
+    "C|INFO|C.DEFAULT_APPLIED.NDEPTH|sites.1.properties.vertical_layers.ndepth||||||ac3478d69a|b443b080f4",
+    "C|INFO|C.DEFAULT_APPLIED.QN_AV|sites.1.initial_states.qn_av||||||b6589fc6ab|d54b013142",
+    "C|INFO|C.DEFAULT_APPLIED.QN_S_AV|sites.1.initial_states.qn_s_av||||||b6589fc6ab|7fefe72996",
+    "C|INFO|C.DEFAULT_APPLIED.SNOWFALLCUM|sites.1.initial_states.snowfallcum||||||b6589fc6ab|859ce21c45",
+    "C|INFO|C.DEFAULT_APPLIED.STRICT_INITIAL_STATE_BOUNDS|strict_initial_state_bounds||||||5ffe533b83|c08d6e8509",
+    "C|INFO|C.DEFAULT_APPLIED.TMAX_ID|sites.1.initial_states.tmax_id||||||b6589fc6ab|33eb80ce8e",
+    "C|INFO|C.DEFAULT_APPLIED.TMIN_ID|sites.1.initial_states.tmin_id||||||b6589fc6ab|67228691d8",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||10e9306066",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||ca0d9a87ad"
    ],
    "phases_run": [
     "A",
@@ -835,15 +861,16 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_legacy_and_current.json": "0e21d19587",
-    "report_legacy_and_current.txt": "adf79e6a9b",
-    "updated_legacy_and_current.yml": "b011212b96"
+    "report_legacy_and_current.json": "703b90faff",
+    "report_legacy_and_current.txt": "cee9906e41",
+    "updated_legacy_and_current.yml": "1a14ce34c1"
    }
   },
   "engine": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|A.EXTRA_PARAM|model.physics.netradiationmethod|||schema_completeness|notice|||40a3567fb2",
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics||||needs_input|||e083f3378c",
+    "A|WARNING|VALIDATOR.SPELLING_CLASH_SET_ASIDE|model.physics|||||||1ea1688f54",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -865,57 +892,83 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|INFO|C.DEFAULT_APPLIED.AGE_0_4|sites.1.properties.building_archetype.age_0_4||||||38f6d7875e|bca74c3d24",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_12_18|sites.1.properties.building_archetype.age_12_18||||||38f6d7875e|132f364f8e",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_19_64|sites.1.properties.building_archetype.age_19_64||||||38f6d7875e|beb4312a79",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_5_11|sites.1.properties.building_archetype.age_5_11||||||38f6d7875e|ccac1f792f",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_65PLUS|sites.1.properties.building_archetype.age_65plus||||||38f6d7875e|c6424595b4",
+    "C|INFO|C.DEFAULT_APPLIED.DIAGNOSE|model.control.diagnose||||||b6589fc6ab|2c4d4a6911",
+    "C|INFO|C.DEFAULT_APPLIED.DIAG_QS|model.control.diag_qs||||||b6589fc6ab|be378b26b3",
+    "C|INFO|C.DEFAULT_APPLIED.DQNDT|sites.1.initial_states.dqndt||||||b6589fc6ab|0ff09e2539",
+    "C|INFO|C.DEFAULT_APPLIED.DQNSDT|sites.1.initial_states.dqnsdt||||||b6589fc6ab|261793d18c",
+    "C|INFO|C.DEFAULT_APPLIED.EVAPMETHOD|model.physics.evapmethod||||||da4b9237ba|03d8388a21",
+    "C|INFO|C.DEFAULT_APPLIED.FLAG_TEST|model.control.flag_test||||||b6589fc6ab|37690068ce",
+    "C|INFO|C.DEFAULT_APPLIED.HHS0|sites.1.properties.building_archetype.hhs0||||||38f6d7875e|66d6f8a565",
+    "C|INFO|C.DEFAULT_APPLIED.LENDAY_ID|sites.1.initial_states.lenday_id||||||b6589fc6ab|98fe1167e6",
+    "C|INFO|C.DEFAULT_APPLIED.NDEPTH|sites.1.properties.vertical_layers.ndepth||||||ac3478d69a|b443b080f4",
+    "C|INFO|C.DEFAULT_APPLIED.QN_AV|sites.1.initial_states.qn_av||||||b6589fc6ab|d54b013142",
+    "C|INFO|C.DEFAULT_APPLIED.QN_S_AV|sites.1.initial_states.qn_s_av||||||b6589fc6ab|7fefe72996",
+    "C|INFO|C.DEFAULT_APPLIED.SNOWFALLCUM|sites.1.initial_states.snowfallcum||||||b6589fc6ab|859ce21c45",
+    "C|INFO|C.DEFAULT_APPLIED.STRICT_INITIAL_STATE_BOUNDS|strict_initial_state_bounds||||||5ffe533b83|c08d6e8509",
+    "C|INFO|C.DEFAULT_APPLIED.TMAX_ID|sites.1.initial_states.tmax_id||||||b6589fc6ab|33eb80ce8e",
+    "C|INFO|C.DEFAULT_APPLIED.TMIN_ID|sites.1.initial_states.tmin_id||||||b6589fc6ab|67228691d8",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||10e9306066",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||ca0d9a87ad"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "412e524fad",
+   "report_digest": "1cc5c1ba80",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_apply": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|A.EXTRA_PARAM|model.physics.netradiationmethod|||schema_completeness|notice|||40a3567fb2",
-    "B|APPLIED_FIX|B.APPLIED_FIX.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|f36000bcdb",
-    "B|APPLIED_FIX|B.APPLIED_FIX.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|c981aee0c9",
-    "B|APPLIED_FIX|B.APPLIED_FIX.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest|fixed|33dd9d40f0|ba2b7ab2a8",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_BLDGS|initial_states.bldgs|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_BSOIL|initial_states.bsoil|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_DECTR|initial_states.dectr|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_EVETR|initial_states.evetr|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_GRASS|initial_states.grass|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_PAVED|initial_states.paved|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[0]|initial_states.roofs[0]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[1]|initial_states.roofs[1]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_ROOFS[2]|initial_states.roofs[2]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[0]|initial_states.walls[0]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[1]|initial_states.walls[1]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WALLS[2]|initial_states.walls[2]|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.INITIAL_STATES_WATER|initial_states.water|0|1|initial_state_temperatures|suggest|fixed|2e77d93b54|d53187ce94",
-    "B|APPLIED_FIX|B.APPLIED_FIX.LAND_COVER_DECTR_BIOGENIC_PARAMS|land_cover.dectr.biogenic_params|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|510fcea150",
-    "B|APPLIED_FIX|B.APPLIED_FIX.STEBBS|stebbs|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|8922ff6c9d",
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics||||needs_input|||e083f3378c",
+    "A|WARNING|VALIDATOR.SPELLING_CLASH_SET_ASIDE|model.physics|||||||1ea1688f54",
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|INFO|C.DEFAULT_APPLIED.AGE_0_4|sites.1.properties.building_archetype.age_0_4||||||38f6d7875e|bca74c3d24",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_12_18|sites.1.properties.building_archetype.age_12_18||||||38f6d7875e|132f364f8e",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_19_64|sites.1.properties.building_archetype.age_19_64||||||38f6d7875e|beb4312a79",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_5_11|sites.1.properties.building_archetype.age_5_11||||||38f6d7875e|ccac1f792f",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_65PLUS|sites.1.properties.building_archetype.age_65plus||||||38f6d7875e|c6424595b4",
+    "C|INFO|C.DEFAULT_APPLIED.DIAGNOSE|model.control.diagnose||||||b6589fc6ab|2c4d4a6911",
+    "C|INFO|C.DEFAULT_APPLIED.DIAG_QS|model.control.diag_qs||||||b6589fc6ab|be378b26b3",
+    "C|INFO|C.DEFAULT_APPLIED.DQNDT|sites.1.initial_states.dqndt||||||b6589fc6ab|0ff09e2539",
+    "C|INFO|C.DEFAULT_APPLIED.DQNSDT|sites.1.initial_states.dqnsdt||||||b6589fc6ab|261793d18c",
+    "C|INFO|C.DEFAULT_APPLIED.EVAPMETHOD|model.physics.evapmethod||||||da4b9237ba|03d8388a21",
+    "C|INFO|C.DEFAULT_APPLIED.FLAG_TEST|model.control.flag_test||||||b6589fc6ab|37690068ce",
+    "C|INFO|C.DEFAULT_APPLIED.HHS0|sites.1.properties.building_archetype.hhs0||||||38f6d7875e|66d6f8a565",
+    "C|INFO|C.DEFAULT_APPLIED.LENDAY_ID|sites.1.initial_states.lenday_id||||||b6589fc6ab|98fe1167e6",
+    "C|INFO|C.DEFAULT_APPLIED.NDEPTH|sites.1.properties.vertical_layers.ndepth||||||ac3478d69a|b443b080f4",
+    "C|INFO|C.DEFAULT_APPLIED.QN_AV|sites.1.initial_states.qn_av||||||b6589fc6ab|d54b013142",
+    "C|INFO|C.DEFAULT_APPLIED.QN_S_AV|sites.1.initial_states.qn_s_av||||||b6589fc6ab|7fefe72996",
+    "C|INFO|C.DEFAULT_APPLIED.SNOWFALLCUM|sites.1.initial_states.snowfallcum||||||b6589fc6ab|859ce21c45",
+    "C|INFO|C.DEFAULT_APPLIED.STRICT_INITIAL_STATE_BOUNDS|strict_initial_state_bounds||||||5ffe533b83|c08d6e8509",
+    "C|INFO|C.DEFAULT_APPLIED.TMAX_ID|sites.1.initial_states.tmax_id||||||b6589fc6ab|33eb80ce8e",
+    "C|INFO|C.DEFAULT_APPLIED.TMIN_ID|sites.1.initial_states.tmin_id||||||b6589fc6ab|67228691d8",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||10e9306066",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||ca0d9a87ad"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "0292370c2a",
+   "report_digest": "92ea3f9fc0",
    "verdict": "cannot_run",
    "written": {}
   },
   "engine_dev": {
    "input_unchanged": true,
    "issues": [
-    "A|WARNING|A.EXTRA_PARAM|model.physics.netradiationmethod|||schema_completeness|notice|||40a3567fb2",
+    "A|ERROR|A.PIPELINE.NORMALISATION_ERROR|model.physics||||needs_input|||e083f3378c",
+    "A|WARNING|VALIDATOR.SPELLING_CLASH_SET_ASIDE|model.physics|||||||1ea1688f54",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -937,14 +990,35 @@
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
-    "C|ERROR|C.PYDANTIC.VALUE_ERROR|model.physics|||pydantic_model|needs_input|||6c96d1151a"
+    "C|INFO|C.DEFAULT_APPLIED.AGE_0_4|sites.1.properties.building_archetype.age_0_4||||||38f6d7875e|bca74c3d24",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_12_18|sites.1.properties.building_archetype.age_12_18||||||38f6d7875e|132f364f8e",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_19_64|sites.1.properties.building_archetype.age_19_64||||||38f6d7875e|beb4312a79",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_5_11|sites.1.properties.building_archetype.age_5_11||||||38f6d7875e|ccac1f792f",
+    "C|INFO|C.DEFAULT_APPLIED.AGE_65PLUS|sites.1.properties.building_archetype.age_65plus||||||38f6d7875e|c6424595b4",
+    "C|INFO|C.DEFAULT_APPLIED.DIAGNOSE|model.control.diagnose||||||b6589fc6ab|2c4d4a6911",
+    "C|INFO|C.DEFAULT_APPLIED.DIAG_QS|model.control.diag_qs||||||b6589fc6ab|be378b26b3",
+    "C|INFO|C.DEFAULT_APPLIED.DQNDT|sites.1.initial_states.dqndt||||||b6589fc6ab|0ff09e2539",
+    "C|INFO|C.DEFAULT_APPLIED.DQNSDT|sites.1.initial_states.dqnsdt||||||b6589fc6ab|261793d18c",
+    "C|INFO|C.DEFAULT_APPLIED.EVAPMETHOD|model.physics.evapmethod||||||da4b9237ba|03d8388a21",
+    "C|INFO|C.DEFAULT_APPLIED.FLAG_TEST|model.control.flag_test||||||b6589fc6ab|37690068ce",
+    "C|INFO|C.DEFAULT_APPLIED.HHS0|sites.1.properties.building_archetype.hhs0||||||38f6d7875e|66d6f8a565",
+    "C|INFO|C.DEFAULT_APPLIED.LENDAY_ID|sites.1.initial_states.lenday_id||||||b6589fc6ab|98fe1167e6",
+    "C|INFO|C.DEFAULT_APPLIED.NDEPTH|sites.1.properties.vertical_layers.ndepth||||||ac3478d69a|b443b080f4",
+    "C|INFO|C.DEFAULT_APPLIED.QN_AV|sites.1.initial_states.qn_av||||||b6589fc6ab|d54b013142",
+    "C|INFO|C.DEFAULT_APPLIED.QN_S_AV|sites.1.initial_states.qn_s_av||||||b6589fc6ab|7fefe72996",
+    "C|INFO|C.DEFAULT_APPLIED.SNOWFALLCUM|sites.1.initial_states.snowfallcum||||||b6589fc6ab|859ce21c45",
+    "C|INFO|C.DEFAULT_APPLIED.STRICT_INITIAL_STATE_BOUNDS|strict_initial_state_bounds||||||5ffe533b83|c08d6e8509",
+    "C|INFO|C.DEFAULT_APPLIED.TMAX_ID|sites.1.initial_states.tmax_id||||||b6589fc6ab|33eb80ce8e",
+    "C|INFO|C.DEFAULT_APPLIED.TMIN_ID|sites.1.initial_states.tmin_id||||||b6589fc6ab|67228691d8",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||10e9306066",
+    "C|INFO|C.VALIDATION_SUMMARY||||||||ca0d9a87ad"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "412e524fad",
+   "report_digest": "1cc5c1ba80",
    "verdict": "cannot_run",
    "written": {}
   }

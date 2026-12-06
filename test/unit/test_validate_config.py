@@ -1769,10 +1769,17 @@ def test_public_mode_restriction_honours_legacy_stebbs_aliases(
 
 
 @pytest.mark.parametrize("legacy_key", ["stebbsmethod", "stebbs_method"])
-def test_public_mode_restriction_rejects_mixed_stebbs_master_aliases(
+def test_public_mode_policy_reads_the_kept_stebbs_master_spelling(
     tmp_path: Path,
     legacy_key: str,
 ) -> None:
+    """A nested-and-flat STEBBS clash is a spelling error, not a policy breach.
+
+    The entry sets the flat switch aside (the nested ``stebbs`` form is the
+    one the error says to keep), so the policy pre-check reads the kept
+    spelling. The clash itself is reported once by the validator; see
+    ``test_public_mode_reports_a_stebbs_spelling_clash_once``.
+    """
     from supy.cmd.validate_config import _experimental_features_restriction
 
     payload = {
@@ -1790,9 +1797,8 @@ def test_public_mode_restriction_rejects_mixed_stebbs_master_aliases(
         str(config_path), "public"
     )
 
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert legacy_key in restrictions[0]
+    assert ok is True
+    assert restrictions == []
     assert read_error is None
 
 
@@ -1823,9 +1829,10 @@ def test_public_mode_restriction_rejects_duplicate_legacy_stebbs_aliases(
     assert read_error is None
 
 
-def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
+def test_public_mode_policy_reads_the_kept_nested_stebbs_spelling(
     tmp_path: Path,
 ) -> None:
+    """A deprecated-and-current nested STEBBS key is a spelling error only."""
     from supy.cmd.validate_config import _experimental_features_restriction
 
     payload = {
@@ -1846,11 +1853,65 @@ def test_public_mode_restriction_rejects_duplicate_nested_stebbs_aliases(
         str(config_path), "public"
     )
 
-    assert ok is False
-    assert "Invalid STEBBS physics configuration" in restrictions[0]
-    assert "outer_cap_fraction" in restrictions[0]
-    assert "capacitance" in restrictions[0]
+    assert ok is True
+    assert restrictions == []
     assert read_error is None
+
+
+@pytest.mark.parametrize(
+    "mutate, kept, set_aside",
+    [
+        (
+            lambda physics: physics.update({"stebbsmethod": {"value": 1}}),
+            "stebbs",
+            "stebbsmethod",
+        ),
+        (
+            lambda physics: physics["stebbs"].update(
+                {"outer_cap_fraction": physics["stebbs"]["capacitance"]}
+            ),
+            "capacitance",
+            "outer_cap_fraction",
+        ),
+    ],
+    ids=["nested_and_flat", "deprecated_and_current"],
+)
+def test_public_mode_reports_a_stebbs_spelling_clash_once(
+    tmp_path: Path,
+    mutate: Callable[[Dict[str, Any]], None],
+    kept: str,
+    set_aside: str,
+) -> None:
+    """``suews validate`` reports a STEBBS clash once, naming both spellings."""
+    from supy.cmd.validate_config import cli as validate_cli
+
+    payload = _load_sample_dict()
+    mutate(payload["model"]["physics"])
+    config_path = tmp_path / "public-stebbs-clash.yml"
+    _write_yaml(config_path, payload)
+
+    result = _make_cli_runner().invoke(
+        validate_cli, ["--mode", "public", "--format", "json", str(config_path)]
+    )
+
+    assert result.exit_code == 1, result.output
+    errors = json.loads(result.stdout)["errors"]
+    clashes = [
+        error
+        for error in errors
+        if isinstance(error, dict)
+        and error.get("code") == "A.PIPELINE.NORMALISATION_ERROR"
+    ]
+    assert len(clashes) == 1, errors
+    assert f"'{kept}'" in clashes[0]["message"], clashes[0]
+    assert f"'{set_aside}'" in clashes[0]["message"], clashes[0]
+    restricted = [
+        error
+        for error in errors
+        if isinstance(error, dict)
+        and error.get("code") == "MODE.PUBLIC.RESTRICTED_FEATURE"
+    ]
+    assert restricted == [], restricted
 
 
 def test_emit_pipeline_result_warning_status_matches_inner_report(

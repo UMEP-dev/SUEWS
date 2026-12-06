@@ -1477,25 +1477,50 @@ def _experimental_features_restriction_with_data(user_yaml_file, mode):
         ``_PRELOADED_YAML_UNSET`` when experimental features do not block in
         *mode*.
     """
-    from ..data_model.validation.engine import (
+    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
         blocking_for_profile,
-        check_public_mode_restrictions,
     )
 
     if not blocking_for_profile("experimental_feature", mode):
         return True, [], None, _PRELOADED_YAML_UNSET
+    ok, restrictions, read_error, prepared = _read_and_check_policy(
+        user_yaml_file, mode
+    )
+    return (
+        ok,
+        restrictions,
+        read_error,
+        prepared.raw if prepared is not None else _PRELOADED_YAML_UNSET,
+    )
+
+
+def _read_and_check_policy(user_yaml_file, mode):
+    """Read *user_yaml_file* once through the validator's entry and check policy.
+
+    Returns ``(ok, restrictions, read_error, prepared)``: ``prepared`` is the
+    configuration read and normalised once, which the run then hands on, or
+    ``None`` when the file could not be read. Restrictions are checked on the
+    configuration with any spelling clash set aside, as the engine checks
+    them, and block only when experimental features block in *mode*.
+    """
+    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+        blocking_for_profile,
+        check_public_mode_restrictions,
+    )
+    from ..data_model.validation.normalise import (  # ruff: ignore[import-outside-top-level]
+        read_validation_input,
+    )
 
     try:
-        with open(user_yaml_file, "r", encoding="utf-8") as f:
-            user_yaml_data = safe_load_yaml(f)
+        prepared = read_validation_input(user_yaml_file)
     except Exception as e:
-        return False, [], f"Error reading YAML file: {e}", _PRELOADED_YAML_UNSET
-
-    restrictions_violated = check_public_mode_restrictions(user_yaml_data)
+        return False, [], f"Error reading YAML file: {e}", None
+    if not blocking_for_profile("experimental_feature", mode):
+        return True, [], None, prepared
+    restrictions_violated = check_public_mode_restrictions(prepared.data)
     if restrictions_violated:
-        return False, restrictions_violated, None, user_yaml_data
-
-    return True, [], None, user_yaml_data
+        return False, restrictions_violated, None, prepared
+    return True, [], None, prepared
 
 
 def _experimental_features_restriction(user_yaml_file, mode):
@@ -1883,14 +1908,27 @@ def _execute_pipeline(
             data={"file": str(file)},
         )
 
+    # The file is read and normalised once, here; the policy check and the
+    # in-memory run both read this result.
+    from ..data_model.validation.engine import (  # ruff: ignore[import-outside-top-level]
+        blocking_for_profile,
+    )
+
     (
         ok_experimental,
         restrictions_violated,
         read_error,
-        preloaded_user_data,
-    ) = _experimental_features_restriction_with_data(user_yaml_file, mode)
+        prepared,
+    ) = _read_and_check_policy(user_yaml_file, mode)
+    preloaded_user_data = (
+        prepared.raw if prepared is not None else _PRELOADED_YAML_UNSET
+    )
     policy_issues = []
     policy_rule_evaluations: list[dict] = []
+    if read_error and not blocking_for_profile("experimental_feature", mode):
+        # Malformed YAML in a mode where nothing blocks falls through, so the
+        # structural check reports it in the report.
+        ok_experimental = True
     if not ok_experimental:
         if read_error:
             return _emit_pipeline_startup_error(
@@ -1908,7 +1946,7 @@ def _execute_pipeline(
             )
 
             policy_issues = build_experimental_feature_issues(
-                preloaded_user_data, mode=mode, phase=pipeline[0]
+                prepared.data, mode=mode, phase=pipeline[0]
             )
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
@@ -1929,24 +1967,18 @@ def _execute_pipeline(
                 )
             _print_experimental_features_restriction(restrictions_violated)
             return 1
-    elif preloaded_user_data is _PRELOADED_YAML_UNSET:
-        # Non-blocking profile (e.g. --mode dev): parse once to emit canonical
-        # dev-mode experimental-feature warnings and share the parsed mapping
-        # with Phase A. Malformed YAML falls through to Phase A untouched.
-        try:
-            with open(user_yaml_file, "r", encoding="utf-8") as f:
-                dev_parsed = safe_load_yaml(f)
-        except Exception:
-            dev_parsed = _PRELOADED_YAML_UNSET
-        if dev_parsed is not _PRELOADED_YAML_UNSET:
+    elif not blocking_for_profile("experimental_feature", mode):
+        # Non-blocking profile (e.g. --mode dev): emit canonical dev-mode
+        # experimental-feature warnings. Malformed YAML falls through to
+        # Phase A untouched.
+        if prepared is not None:
             from ..data_model.validation.engine import (
                 build_experimental_feature_issues,
                 build_experimental_feature_record,
             )
 
-            preloaded_user_data = dev_parsed
             policy_issues = build_experimental_feature_issues(
-                dev_parsed, mode=mode, phase=pipeline[0]
+                prepared.data, mode=mode, phase=pipeline[0]
             )
             policy_rule_evaluations = [
                 build_experimental_feature_record(policy_issues, mode=mode).to_dict()
@@ -1991,7 +2023,7 @@ def _execute_pipeline(
                 # One in-memory run; the outputs are written once, at the
                 # end. Policy findings come from the engine's own check.
                 report, document = validate_for_publication(
-                    user_yaml_file,
+                    prepared if prepared is not None else user_yaml_file,
                     mode=mode,
                     forcing=forcing,
                     science_fixes=science_fixes,

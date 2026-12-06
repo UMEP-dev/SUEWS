@@ -245,17 +245,23 @@ def _validate_streaming_output_preflight(
 
 
 def _resolve_raw_mapping(raw_data: Any, source_path: Path | None) -> Any:
-    """Return *raw_data* if already a mapping, otherwise load *source_path* YAML."""
+    """Return *raw_data* if already a mapping, otherwise read *source_path*.
+
+    A file is read through the validator's entry, so these checks see the
+    normalised view every other check reads, with any spelling clash set
+    aside.
+    """
     if isinstance(raw_data, Mapping):
         return raw_data
     if source_path is None:
         return None
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
+    from .normalise import read_validation_input  # noqa: PLC0415
 
     try:
-        return safe_load_yaml(source_path.read_text(encoding="utf-8"))
+        prepared = read_validation_input(source_path)
     except Exception:
         return None
+    return prepared.plain if prepared.plain_error is None else prepared.data
 
 
 def _check_checkpoint_tstep_json(ckpt: Any, expected_tstep: int | None) -> None:
@@ -443,12 +449,9 @@ def _load_effective_config_forcing(
 ) -> tuple[Any, int, Mapping[str, Any]]:
     """Load the effective combined forcing DataFrame for *raw_data* as runtime does."""
     from ...suews_sim import SUEWSSimulation  # noqa: PLC0415
-    from ..core._yaml_io import safe_load_yaml  # noqa: PLC0415
     from .pipeline import phase_a  # noqa: PLC0415
 
-    cfg_data = raw_data
-    if not isinstance(cfg_data, Mapping):
-        cfg_data = safe_load_yaml(source_path.read_text(encoding="utf-8"))
+    cfg_data = _resolve_raw_mapping(raw_data, source_path)
     if not isinstance(cfg_data, Mapping):
         raise ValueError("Configuration data is unavailable for forcing load.")
     model = cfg_data.get("model")

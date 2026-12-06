@@ -1,7 +1,7 @@
 """One ledger of YAML field names, keyed by the schema version lineage (#2690).
 
-Every YAML field addition, rename, public alias, flat-to-nested fold and
-retirement is recorded once, as a dated :class:`Event`, in the inventory
+Every YAML field addition, rename, public alias, accepted spelling,
+flat-to-nested fold and retirement is recorded once, as a dated :class:`Event`, in the inventory
 ``field_names.tsv`` beside this module. ``at`` is a key of
 :data:`~supy.data_model.configuration.version.SCHEMA_VERSIONS`; the lineage
 order of that mapping, then the row order of the inventory, orders the events.
@@ -42,6 +42,11 @@ Event kinds
 ``alias``
     A public spelling for an attribute that keeps its internal name
     (``snow`` -> ``snow_use``); also accepted in current-version documents.
+``accept``
+    Another spelling the loader takes for a field without it ever being the
+    field's name in a schema (the PascalCase bridge column names of the
+    STEBBS controls added at 2026.6.dev4). It ranks as a legacy spelling, and
+    upgrading a document past ``at`` writes it as ``new``.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
@@ -110,7 +115,7 @@ from pydantic import BaseModel
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
-KINDS: tuple[str, ...] = ("add", "rename", "alias", "fold", "retire")
+KINDS: tuple[str, ...] = ("add", "rename", "alias", "accept", "fold", "retire")
 _VALUE_WRAPPERS = "supy.data_model.core.type"  # RefValue and friends
 
 # ``rank`` components. A nested spelling outranks a flat one; within a shape a
@@ -337,7 +342,7 @@ def _origins(
         if event.kind == "add":
             seen.add(event.new)
             continue
-        first = event.new if event.kind == "alias" else event.old
+        first = event.new if event.kind in {"alias", "accept"} else event.old
         if first not in seen:
             origins.append(first)
         seen.update(spelling for spelling in (event.old, event.new) if spelling)
@@ -375,14 +380,14 @@ def _replay_events(
             names[event.new] = event.new
             fields[event.new] = len(fields)
             continue
-        if event.kind == "alias":
+        if event.kind in {"alias", "accept"}:
             if not _live(names, event.new) or event.old in names:
-                raise LedgerError(f"{event}: alias clashes with an existing spelling")
+                raise LedgerError(f"{event}: {event.kind} clashes with a spelling")
             names.setdefault(event.new, event.new)
             field = fields.setdefault(event.new, len(fields))
             names[event.old] = event.new
             fields[event.old] = field
-            public.add(event.old)
+            public.update([event.old] if event.kind == "alias" else [])
             continue
         if not _live(names, event.old):
             raise LedgerError(f"{event}: {event.old!r} no longer names a field")
@@ -501,6 +506,9 @@ def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
 def renames_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
     """Return the unguarded renames of *owner* after *v_from* up to *v_to*.
 
+    An ``accept`` dated in the window counts as a rename: the upgrade writes
+    the accepted spelling as the field's name.
+
     The pairs come one hop each, in the order they apply, so applying them
     one by one (keeping the value already held under a hop's target) takes a
     *v_from* spelling to its *v_to* name and decides a collision the way the
@@ -514,7 +522,7 @@ def renames_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str]
     hops = [
         (event.old, event.new)
         for event in step(v_from, v_to, owner)
-        if event.kind == "rename" and event.guard is None
+        if event.kind in {"rename", "accept"} and event.guard is None
     ]
     reverted = set()
     for index, (old, new) in enumerate(hops):

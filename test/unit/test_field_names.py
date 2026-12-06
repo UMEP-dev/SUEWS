@@ -217,22 +217,7 @@ _TWO_HOPS = (
     "spelling, so the inventory records two hops"
 )
 _CONTROL = "#1372 moves the key as code; recorded as the move, not a drop"
-_PASCAL_CONTROLS = (
-    "#1830: the loader and the converter also take the PascalCase bridge "
-    "column name, so the field is recorded as arriving under it and renamed"
-)
 _REPLACED = {
-    **{
-        ("StebbsProperties", "2026.6.dev4", "add", "", new): _PASCAL_CONTROLS
-        for new in (
-            "destination_waste_heat",
-            "fraction_convective_heating",
-            "internal_shading",
-            "radiation_threshold_shading",
-            "reduction_factor_shading",
-            "temperature_threshold_shading",
-        )
-    },
     **{
         (owner, "2026.5", "rename", old, new): _TWO_HOPS
         for owner, old, new in (
@@ -460,12 +445,7 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
         source = row["source"]
         if source.startswith("schema "):
             continue
-        if source.startswith("table ") and row["kind"] == "add":
-            # A spelling that arrives with its field: the table at that commit
-            # renames it.
-            table, sha = source.split()[1:3]
-            ok = any((table, row["new"], sha) == (t, o, h) for t, o, _, h in pairs)
-        elif source.startswith("table "):
+        if source.startswith("table "):
             table, sha = source.split()[1:3]
             ok = (table, row["old"], row["new"], sha) in pairs
         elif source.startswith("code move: "):
@@ -809,11 +789,13 @@ def test_inherited_owners_accept_their_bases_names():
     assert fn._scope("Demo") == frozenset({"Demo"})
 
 
-def test_the_dev4_controls_arrive_with_their_bridge_spelling():
-    """The dev4 STEBBS controls exist from dev4 on, and their PascalCase is legacy.
+def test_the_dev4_controls_are_added_and_accept_their_bridge_spelling():
+    """The dev4 STEBBS controls arrive in snake_case; PascalCase is only accepted.
 
-    No earlier version knows either spelling; upgrading past dev4 rewrites the
-    PascalCase bridge column name the loader also takes.
+    #1830 (6aae28c5c) declared the fields in snake_case and let the loader take
+    their PascalCase bridge column names. No earlier version knows either
+    spelling; the PascalCase ranks as legacy, and an upgrade past dev4 writes
+    it in snake_case.
     """
     snake = {
         "InternalShading": "internal_shading",
@@ -824,12 +806,20 @@ def test_the_dev4_controls_arrive_with_their_bridge_spelling():
         "FractionConvectiveHeating": "fraction_convective_heating",
     }
     owner = "StebbsProperties"
+    kinds = {
+        (e.kind, e.old, e.new) for e in fn.step("2026.6.dev3", "2026.6.dev4", owner)
+    }
+    assert kinds == {
+        *(("add", None, name) for name in snake.values()),
+        *(("accept", pascal, name) for pascal, name in snake.items()),
+    }
     assert dict(fn.renames_between(owner, "2026.6.dev3", "2026.6.dev4")) == snake
     for pascal, name in snake.items():
         assert fn.rank(owner, pascal, "2026.6.dev3")[1] == fn.ROLE_UNKNOWN
         assert fn.rank(owner, name, "2026.6.dev3")[1] == fn.ROLE_UNKNOWN
         assert fn.rank(owner, pascal, "2026.6.dev4")[1] == fn.ROLE_LEGACY
         assert fn.rank(owner, name)[1] == fn.ROLE_CURRENT
+        assert fn.history(owner, pascal)[0].kind == "add"
 
 
 def test_an_add_must_introduce_a_new_flat_spelling():

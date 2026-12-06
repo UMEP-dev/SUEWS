@@ -68,6 +68,12 @@ the PR author. That sign-off confirms no new findings or acceptance/filing of
 each new one. The skill neither posts nor creates/applies labels. The check is
 switched on only after #2188 covers every hand-written page on master.
 [decision: software maintainer, 2026-11-21] (#2187, #2188)
+The software maintainer named in `MAINTAINERS.md` is the one exception to
+"other than the PR author": they may apply the label to a PR they authored.
+Every PR opened through the software maintainer's agent tooling is authored
+under their login, so without the exception no other maintainer with the
+software remit could sign those PRs off. Other authors still need a different
+maintainer. [decision: software maintainer, 2026-12-06]
 
 A baseline entry with `status: blocked` counts towards #2187 switch-on coverage
 only after a maintainer accepts it through the baseline `sign_off` record.

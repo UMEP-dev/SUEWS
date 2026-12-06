@@ -12,7 +12,12 @@ that, and the comparison moves to #2690 PR 2, where each reader switches to
 the views and its own tests run against them.
 """
 
+from collections import Counter
+import csv
+import functools
+import importlib.util
 from itertools import pairwise
+import json
 from pathlib import Path
 import typing
 
@@ -27,6 +32,8 @@ from supy.data_model.configuration.version import (
 )
 from supy.data_model.core.config import SUEWSConfig
 import supy.data_model.core.field_names as fn
+from supy.data_model.core.model import ModelPhysics
+from supy.data_model.core.site import ArchetypeProperties
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-MIGRATE")]
 
@@ -97,22 +104,370 @@ def test_every_chain_terminates(owner):
         assert set(nested.values()).isdisjoint(nested)
 
 
+# -- The ledger against the repository's history --------------------------------
+#
+# ``scripts/data_model/harvest_field_names.py`` reads the git history of the
+# rename tables, the converter, the schema history (the data-model classes at
+# each release and each schema version) and the sample configurations, and
+# writes ``test/fixtures/field_names/harvest.json``. The tests below check the
+# ledger against that harvest without needing git: every spelling the harvest
+# found is in the ledger or excluded by name here, every ledger row is a
+# proposal the script derives from the harvest or cites a harvested source,
+# and the harvest still matches today's tree.
+
+_ROOT = Path(__file__).parents[2]
+_HARVEST = _ROOT / "test" / "fixtures" / "field_names" / "harvest.json"
+_REGENERATE = (
+    "the harvest is stale: run "
+    "`python scripts/data_model/harvest_field_names.py > "
+    "test/fixtures/field_names/harvest.json` with full git history, then "
+    "record what it proposes in src/supy/data_model/core/field_names.tsv"
+)
+
+
+@functools.cache
+def _script():
+    path = _ROOT / "scripts" / "data_model" / "harvest_field_names.py"
+    spec = importlib.util.spec_from_file_location("harvest_field_names", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@functools.cache
+def _harvest():
+    return json.loads(_HARVEST.read_text(encoding="utf-8"))
+
+
+@functools.cache
+def _inventory():
+    with fn.INVENTORY.open(encoding="utf-8", newline="") as handle:
+        return tuple(csv.DictReader(handle, delimiter="\t", quoting=csv.QUOTE_NONE))
+
+
+def _key(row):
+    return (row["owner"], row["at"], row["kind"], row["old"], row["new"])
+
+
+_FORTRAN_INTERNAL = "Fortran-internal TYPE member names, out of scope"
+# Harvested tables that are not YAML field renames: table -> reason. A table
+# is named by its module as it was called when the table existed.
+_NOT_FIELD_NAMES = {
+    **{
+        f"field_renames:{name}": _FORTRAN_INTERNAL
+        for name in (
+            "ANTHRO_RENAMES",
+            "ATMOSPHERE_RENAMES",
+            "EHC_RENAMES",
+            "HEATSTATE_RENAMES",
+            "HYDROSTATE_RENAMES",
+            "LANDCOVER_RENAMES",
+            "PHENOLOGYSTATE_RENAMES",
+            "SNOWSTATE_RENAMES",
+            "STEBBSSTATE_RENAMES",
+            "SURFACE_RENAMES",
+            "WATERDIST_RENAMES",
+        )
+    },
+    "field_renames:ROOF_LAYER_DEPRECATED_CROSS_FACET_KEYS": "values are messages",
+    "field_renames:WALL_LAYER_DEPRECATED_CROSS_FACET_KEYS": "values are messages",
+    "field_renames:_VERTICAL_LAYER_OWNING_OPTICAL_KEYS": "key -> owning block",
+    "phase_a:_PUBLIC_PHYSICS_DISPLAY_NAMES": "display names of nested forms",
+    "phase_a:validate_nlayer_dimensions.nlayer_arrays": "array -> dimension field",
+    "phase_a:validate_nlayer_dimensions.nested_nlayer_arrays": "array -> block",
+    "phase_a_parameter_update:create_analysis_report.phase_titles": "report titles",
+    "uptodate_yaml:create_analysis_report.phase_titles": "report titles",
+    "physics_families:_PHYSICS_NAME_SPECS": "accepted values, not field names",
+    "yaml_upgrade:_FAI_ALIAS_CANONICAL": "accepted values, not field names",
+    "yaml_upgrade:_soil_method.raw": "accepted values, not field names",
+    "yaml_upgrade:_HANDLERS": "schema version -> handler",
+    "yaml_upgrade:_PACKAGE_TO_SCHEMA": "release tag -> schema version",
+    "yaml_upgrade:_PACKAGE_TO_SCHEMA_FALLBACK": "release tag -> schema version",
+    "yaml_upgrade:__all__": "exported names",
+}
+# Harvested tables whose values are reasons: only the keys are spellings.
+_KEYS_ONLY = {
+    "yaml_upgrade:_ARCH_DROPS_2026_1_TO_CURRENT",
+    "yaml_upgrade:_ARCH_DROPS_TO_DEV11",
+    "yaml_upgrade:_STEBBS_DROPS_2025_12_TO_2026_1",
+    "yaml_upgrade:_STEBBS_DROPS_2026_1_TO_CURRENT",
+    "yaml_upgrade:_STEBBS_DROPS_TO_DEV11",
+}
+# Spellings found that are not YAML field names: spelling -> reason.
+_NOT_YAML_SPELLINGS = {
+    **dict.fromkeys(
+        (
+            "DestinationWasteHeat",
+            "FractionConvectiveHeating",
+            "InternalShading",
+            "RadiationThresholdShading",
+            "ReductionFactorShading",
+            "TemperatureThresholdShading",
+        ),
+        "bridge column name of a 2026.6.dev4 addition (bridge spellings are out of scope)",
+    ),
+    **dict.fromkeys(
+        ("_auto_generate_annotated", "_yaml_path"),
+        "loader bookkeeping key the converter strips, not a field",
+    ),
+    **dict.fromkeys(
+        ("sdd_id", "snowalb"),
+        "the converter drops an invalid value; the field keeps its name",
+    ),
+    **dict.fromkeys(
+        ("narp", "ohm"),
+        "nested physics-family value form (net_radiation.narp, storage_heat.ohm)",
+    ),
+}
+# Proposals the inventory records differently, each settled from its source:
+# (owner, at, kind, old, new) -> how it was settled.
+_TWO_HOPS = (
+    "SCHEMA_VERSIONS declares 2026.5.dev3 (#1337) with an intermediate "
+    "spelling, so the inventory records two hops"
+)
+_CONTROL = "#1372 moves the key as code; recorded as the move, not a drop"
+_REPLACED = {
+    **{
+        (owner, "2026.5", "rename", old, new): _TWO_HOPS
+        for owner, old, new in (
+            ("ArchetypeProperties", "WaterTankWaterVolume", "hot_water_tank_volume"),
+            ("StebbsProperties", "DHWDensity", "hot_water_density"),
+            (
+                "StebbsProperties",
+                "DHWSpecificHeatCapacity",
+                "hot_water_specific_heat_capacity",
+            ),
+            ("StebbsProperties", "DHWSurfaceArea", "hot_water_surface_area"),
+            ("StebbsProperties", "DHWVesselDensity", "hot_water_vessel_density"),
+            (
+                "StebbsProperties",
+                "DHWVesselExternalWallConvectionCoefficient",
+                "hot_water_vessel_external_wall_convection_coefficient",
+            ),
+            (
+                "StebbsProperties",
+                "DHWVesselInternalWallConvectionCoefficient",
+                "hot_water_vessel_internal_wall_convection_coefficient",
+            ),
+            (
+                "StebbsProperties",
+                "DHWVesselSpecificHeatCapacity",
+                "hot_water_vessel_specific_heat_capacity",
+            ),
+            (
+                "StebbsProperties",
+                "DHWVesselWallConductivity",
+                "hot_water_vessel_wall_conductivity",
+            ),
+            (
+                "StebbsProperties",
+                "DHWVesselWallEmissivity",
+                "hot_water_vessel_wall_emissivity",
+            ),
+            (
+                "StebbsProperties",
+                "DHWVesselWallThickness",
+                "hot_water_vessel_wall_thickness",
+            ),
+            ("StebbsProperties", "DHWWaterVolume", "hot_water_volume"),
+            ("StebbsProperties", "WaterTankSurfaceArea", "hot_water_tank_surface_area"),
+            (
+                "StebbsProperties",
+                "WaterTankWallThickness",
+                "hot_water_tank_wall_thickness",
+            ),
+        )
+    },
+    ("ModelControl", "2026.5", "retire", "forcing_file", ""): _CONTROL,
+    ("ForcingControl", "2026.5", "add", "", "file"): _CONTROL,
+    ("ModelControl", "2026.5", "retire", "output_file", ""): _CONTROL,
+    ("ModelControl", "2026.5", "add", "", "output"): _CONTROL,
+    ("OutputControl", "2026.5", "retire", "path", ""): _CONTROL,
+    ("OutputControl", "2026.5", "add", "", "dir"): _CONTROL,
+    ("StebbsPhysics", "2026.5", "add", "", "enabled"): (
+        "the tri-state stebbs switch folds into stebbs.enabled (field_renames.fold_stebbs_physics)"
+    ),
+    ("SoilObservationConfig", "2026.6.dev9", "retire", "depth", ""): (
+        "#1422: the guarded handler moves depth to layer_depth (mm to m)"
+    ),
+    ("SoilObservationConfig", "2026.6.dev9", "add", "", "layer_depth"): (
+        "#1422: the guarded handler moves depth to layer_depth (mm to m)"
+    ),
+}
+
+
+def _known_spellings():
+    known = set()
+    for event in fn.EVENTS:
+        known.update(x for x in (event.old, event.new) if x)
+        if event.new:
+            known.update(event.new.split("."))
+    return known
+
+
+def _found_spellings():
+    """Every spelling the harvest found, with the place it was found."""
+    harvest = _harvest()
+    found = {}
+    for table, old, new, *_ in harvest["table_pairs"]:
+        if table in _NOT_FIELD_NAMES:
+            continue
+        found.setdefault(old, f"table {table}")
+        if table not in _KEYS_ONLY:
+            found.setdefault(new, f"table {table}")
+    for key, *_ in harvest["code_moves"]:
+        found.setdefault(key, "converter code")
+    for _, label, _, cls, name, *_ in harvest["schema_changes"]:
+        found.setdefault(name, f"schema {label} {cls}")
+    for _, label, _, path in harvest["sample_changes"]:
+        found.setdefault(
+            path.rsplit(".", 1)[-1].removesuffix("[]"), f"sample {label} {path}"
+        )
+    return found
+
+
+def test_every_spelling_the_harvest_found_is_recorded_or_excluded():
+    """Coverage over the whole history, by spelling.
+
+    A spelling present at the first point of the schema history needs no
+    event (that release is its origin); any other spelling must occur in an
+    event, as a whole name or a part of a dotted path, or be named above.
+    """
+    harvest = _harvest()
+    assert set(_NOT_FIELD_NAMES) | _KEYS_ONLY <= {
+        row[0] for row in harvest["table_pairs"]
+    }
+    origins = {name for names in harvest["first_fields"].values() for name in names}
+    known = _known_spellings()
+    found = _found_spellings()
+    missing = {
+        spelling: where
+        for spelling, where in found.items()
+        if spelling not in known | origins and spelling not in _NOT_YAML_SPELLINGS
+    }
+    assert missing == {}
+    assert set(_NOT_YAML_SPELLINGS) <= set(found)
+
+
+def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
+    """Every row comes from the harvest, or from a source the harvest holds.
+
+    Rows citing ``schema <point>`` are exactly what the script proposes for
+    that point, apart from the proposals named in ``_REPLACED``; every other
+    row cites a harvested table pair, a key the converter moves as code, or
+    the declared ``2026.5.dev3`` spelling.
+    """
+    harvest = _harvest()
+    proposals = _script().propose(harvest)
+    proposed = Counter(
+        (*_key(row), row["point"]) for row in proposals if _key(row) not in _REPLACED
+    )
+    from_schema = Counter(
+        (*_key(row), row["source"].removeprefix("schema "))
+        for row in _inventory()
+        if row["source"].startswith("schema ")
+    )
+    assert set(_REPLACED) <= {_key(row) for row in proposals}
+    assert from_schema == proposed
+    rows = _inventory()
+    pairs = {
+        (table, old, new, sha) for table, old, new, sha, *_ in harvest["table_pairs"]
+    }
+    moved = {key for key, *_ in harvest["code_moves"]}
+    declared = {old for table, old, *_ in harvest["table_pairs"] if "_DEV3_" in table}
+    unsupported = []
+    for row in rows:
+        source = row["source"]
+        if source.startswith("schema "):
+            continue
+        if source.startswith("table "):
+            table, sha = source.split()[1:3]
+            ok = (table, row["old"], row["new"], sha) in pairs
+        elif source.startswith("code move: "):
+            module = source.removeprefix("code move: ").split(".", 1)[0]
+            ok = row["old"] in moved or any(
+                f'"{row["old"]}"' in path.read_text(encoding="utf-8")
+                for path in _ROOT.glob(f"src/supy/**/{module}.py")
+            )
+        elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
+            ok = row["new"] in declared
+        else:
+            ok = False
+        if not ok:
+            unsupported.append(_key(row))
+    assert unsupported == []
+
+
+def test_the_harvest_matches_todays_tree():
+    """The committed harvest still describes the working tree."""
+    script = _script()
+    harvest = _harvest()
+    tables = set()
+    for module in script.TABLE_MODULES:
+        source = (_ROOT / module).read_text(encoding="utf-8")
+        tables |= script.table_pairs(source, Path(module).stem)
+    at_head = {tuple(row[:3]) for row in harvest["table_pairs"] if row[-1]}
+    assert tables == at_head, _REGENERATE
+    moves = set()
+    for module in script.CODE_MOVES:
+        moves |= script.code_moves((_ROOT / module).read_text(encoding="utf-8"))
+    assert moves == {row[0] for row in harvest["code_moves"] if row[-1]}, _REGENERATE
+    sources = {
+        str(path): path.read_text(encoding="utf-8")
+        for path in sorted((_ROOT / script.MODEL_DIR).glob("*.py"))
+    }
+    fields = {
+        cls: sorted(names) for cls, (names, *_) in script.model_fields(sources).items()
+    }
+    assert fields == harvest["last_fields"], _REGENERATE
+    assert harvest["points"][-1][1] == CURRENT_SCHEMA_VERSION, _REGENERATE
+
+
+def test_every_field_has_an_origin_in_the_schema_history():
+    """Each field of today's schema exists at the first point or is created by an event.
+
+    A field whose class arrived later counts from its class's first point.
+    """
+    harvest = _harvest()
+    first = harvest["first_fields"]
+    created = {}
+    for event in fn.EVENTS:
+        if event.kind == "retire":
+            continue
+        target = event.new.split(".")
+        created.setdefault(event.owner, set()).add(target[0])
+        created.setdefault("*", set()).add(target[-1])
+    orphans = []
+    for cls, names in harvest["last_fields"].items():
+        if cls not in first:
+            continue  # the class arrived later; it is its fields' origin
+        scope = fn._scope(cls)
+        for name in names:
+            if name in first[cls]:
+                continue
+            if any(name in created.get(owner, ()) for owner in scope):
+                continue
+            if name in created["*"]:
+                continue
+            orphans.append((cls, name))
+    assert orphans == []
+
+
 # -- Released sample configurations ------------------------------------------
 
 # Keys that leave a node of one release fixture while new keys appear in the
 # same node of the next, and that the ledger does not record by design.
 # (schema version of the newer fixture, node path) -> (keys, reason)
 _NOT_RECORDED = {
-    ("2026.5", ".model.control"): (
-        {"forcing_file", "output_file"},
-        "model.control file keys are out of the ledger's scope",
-    ),
     ("2026.5", ".model.physics"): (
         {"ohmincqf"},
         "the sample switched to the nested physics-family form "
         "storage_heat.ohm.include_qf, a value form outside the ledger",
     ),
 }
+
+
+_ABSENT = object()
 
 
 def _model_of(cls, name):
@@ -125,6 +480,19 @@ def _model_of(cls, name):
             return annotation
         pending.extend(typing.get_args(annotation))
     return None
+
+
+def _fold_outcome(new, key, target):
+    """``matched`` if the dotted *target* leaf is in *new*, ``gone`` if neither
+    it nor its block nor *key* is, else ``contradiction``."""
+    node = new
+    for part in target.split("."):
+        node = node.get(part, _ABSENT) if isinstance(node, dict) else _ABSENT
+    if node is not _ABSENT:
+        return "matched"
+    if target.split(".")[0] in new or key in new:
+        return "contradiction"
+    return "gone"
 
 
 def _compare(cls, old, new, version, path, found):
@@ -147,7 +515,6 @@ def _compare(cls, old, new, version, path, found):
     def name(spelling):
         return fn.name_at(owner, spelling, version)
 
-    new_names = {name(key): key for key in new}
     gone, matched = set(), set()
     for key, value in old.items():
         target = name(key)
@@ -155,22 +522,33 @@ def _compare(cls, old, new, version, path, found):
             if key in new:
                 found["contradictions"].append((path, owner, key, "retired"))
             continue
-        head = target.split(".")[0]
-        if target in new_names:
-            matched.add(new_names[target])
-            if "." not in target:
-                current = fn.name_at(owner, key)
-                _compare(
-                    _model_of(cls, current),
-                    value,
-                    new[new_names[target]],
-                    version,
-                    f"{path}.{target}",
-                    found,
-                )
-        elif head in new:
-            matched.add(head)
-        elif key in new:
+        if "." in target:
+            outcome = _fold_outcome(new, key, target)
+            if outcome == "matched":
+                matched.add(target.split(".")[0])
+            elif outcome == "gone":
+                gone.add(key)
+            else:
+                found["contradictions"].append((path, owner, key, target))
+            continue
+        spellings = [k for k in new if name(k) == target]
+        kept = [
+            k
+            for k in spellings
+            if k == target or fn.rank(owner, k, version)[1] == fn.ROLE_PUBLIC
+        ]
+        if kept:
+            matched.add(kept[0])
+            _compare(
+                _model_of(cls, fn.name_at(owner, key)),
+                value,
+                new[kept[0]],
+                version,
+                f"{path}.{target}",
+                found,
+            )
+        elif spellings:
+            matched.update(spellings)
             found["contradictions"].append((path, owner, key, target))
         else:
             gone.add(key)
@@ -240,6 +618,7 @@ def test_daylight_control_reversal_ends_at_the_later_name():
     assert fn.rank(owner, "daylight_control") == (fn.SHAPE_FLAT, fn.ROLE_CURRENT)
     assert fn.rank(owner, "control_daylight") == (fn.SHAPE_FLAT, fn.ROLE_LEGACY)
     assert [(e.old, e.new) for e in fn.history(owner, "control_daylight")] == [
+        (None, "DaylightControl"),
         ("DaylightControl", "daylight_control"),
         ("daylight_control", "control_daylight"),
         ("control_daylight", "daylight_control"),
@@ -350,19 +729,43 @@ def test_views_reject_an_unknown_version():
         fn.step(CURRENT_SCHEMA_VERSION, "2026.4")
 
 
-def test_rank_knows_a_spelling_before_its_first_recorded_change():
-    """``Wallx1`` is the archetype's name until 2026.1 renames it."""
-    owner = "ArchetypeProperties"
-    assert fn.rank(owner, "Wallx1", "2025.12") == (fn.SHAPE_FLAT, fn.ROLE_CURRENT)
-    assert fn.rank(owner, "Wallx1", "2026.1") == (fn.SHAPE_FLAT, fn.ROLE_LEGACY)
-    assert fn.rank("SurfaceProperties", "soildepth", "2026.4") == (
-        fn.SHAPE_FLAT,
-        fn.ROLE_CURRENT,
+def test_every_field_has_an_explicit_origin():
+    """Before a field's first change only its origin spelling names it.
+
+    ``Wallx1`` is the archetype's name until 2026.1 renames it; the later
+    spellings do not exist yet. ``laimethod`` does not exist before 2026.5
+    adds it (the 2026.4.3 release has no such field) together with its public
+    alias ``leaf_area_index``.
+    """
+    arch = "ArchetypeProperties"
+    later = ("WallOuterCapFrac", "wall_outer_heat_capacity_fraction")
+    assert fn.rank(arch, "Wallx1", "2025.12") == (fn.SHAPE_FLAT, fn.ROLE_CURRENT)
+    assert [fn.rank(arch, s, "2025.12")[1] for s in later] == [fn.ROLE_UNKNOWN] * 2
+    assert fn.rank(arch, "Wallx1", "2026.1") == (fn.SHAPE_FLAT, fn.ROLE_LEGACY)
+    assert fn.rank(arch, "WallOuterCapFrac", "2026.1")[1] == fn.ROLE_CURRENT
+    assert fn.rank("SurfaceProperties", "soildepth", "2026.4")[1] == fn.ROLE_CURRENT
+    mp = "ModelPhysics"
+    assert fn.rank(mp, "laimethod", "2026.4")[1] == fn.ROLE_UNKNOWN
+    assert fn.rank(mp, "laimethod", "2026.5")[1] == fn.ROLE_CURRENT
+    assert fn.rank(mp, "leaf_area_index", "2026.4")[1] == fn.ROLE_UNKNOWN
+    assert fn.rank(mp, "leaf_area_index", "2026.5")[1] == fn.ROLE_PUBLIC
+    assert fn.rank(mp, "internal_shading", "2026.6.dev3")[1] == fn.ROLE_UNKNOWN
+    assert fn.rank(arch, "no_such_field", "2025.12")[1] == fn.ROLE_UNKNOWN
+
+
+def test_fixture_walk_rejects_a_kept_spelling_and_a_missing_fold_leaf():
+    """The release walk is itself checked on two contradictions it must see."""
+    found = {"contradictions": [], "unmatched": {}}
+    _compare(ArchetypeProperties, {"Wallx1": 1}, {"Wallx1": 1}, "2026.1", "", found)
+    _compare(
+        ModelPhysics,
+        {"rcmethod": 1},
+        {"stebbs": {"enabled": True}},
+        "2026.5",
+        "",
+        found,
     )
-    assert fn.rank(owner, "no_such_field", "2025.12") == (
-        fn.SHAPE_FLAT,
-        fn.ROLE_UNKNOWN,
-    )
+    assert [c[2] for c in found["contradictions"]] == ["Wallx1", "rcmethod"]
 
 
 def test_continuation_and_cross_facet_retirements_are_dated():

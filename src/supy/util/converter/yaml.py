@@ -46,8 +46,8 @@ def _load_tables_as(
     processing_dir, temp_dir_obj = _prepare_processing_dir(
         table_dir, from_ver, debug_dir, validate_profiles, list_warnings
     )
-    path_runcontrol = processing_dir / "RunControl.nml"
-    if not path_runcontrol.exists():
+    path_runcontrol = Path(path_insensitive(str(processing_dir / "RunControl.nml")))
+    if not path_runcontrol.is_file():
         raise click.ClickException(f"RunControl.nml not found in {processing_dir}")
     click.echo("Loading SUEWS input tables...")
     try:

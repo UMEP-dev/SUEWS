@@ -338,7 +338,11 @@ def convert_table_cmd(  # noqa: PLR0912, PLR0915
         if not fromVer:
             if not json_mode:
                 click.echo("  Auto-detecting table version...")
-            fromVer = detect_table_version(input_path.parent)
+            with (
+                silent_supy_logger() if json_mode else nullcontext(),
+                redirect_stdout(StringIO()) if json_mode else nullcontext(),
+            ):
+                fromVer = detect_table_version(input_path.parent)
             if fromVer:
                 if not json_mode:
                     click.echo(f"  Detected version: {fromVer}")

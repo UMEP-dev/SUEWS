@@ -12,6 +12,7 @@ import logging
 import os
 from pathlib import Path
 import shutil
+import sys
 
 from click.testing import CliRunner
 import f90nml
@@ -19,8 +20,8 @@ import pytest
 import yaml
 
 from supy._load import load_SUEWS_dict_ModConfig
-from supy.cmd.table_converter import convert_table_cmd
-from supy.util.converter import convert_table, convert_to_yaml
+from supy.cmd.suews_cli import cli
+from supy.util.converter import convert_table, convert_to_yaml, detect_input_type
 from supy.util.converter.table import table as table_mod
 
 pytestmark = [
@@ -705,7 +706,7 @@ class _WarningRecords(logging.Handler):
             msg
             for msg in self.messages
             if msg.startswith("Ignoring ")
-            and Path(msg.removeprefix("Ignoring ").split(": it differs")[0]).parent
+            and Path(msg.removeprefix("Ignoring ").split(": ", 1)[0]).parent
             == directory
         ]
 
@@ -1173,34 +1174,275 @@ def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ve
     assert str(src_dir.resolve() / "Input" / "SUEWS_SiteSelect.txt") in msg
 
 
-def test_suews_convert_json_reports_ignored_stray_table(tmp_path):
-    """``suews convert --format json`` lists the ignored stray table once."""
+class _CurrentStdoutHandler(logging.StreamHandler):
+    """Console handler bound dynamically to ``sys.stdout`` (like SuPy's default)."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stream = sys.stdout
+        super().emit(record)
+
+
+def _invoke_suews_convert_with_console_logger(args: list[str]):
+    """Run ``suews convert`` while SuPy's console logger writes INFO+ to stdout."""
+    logger = table_mod.logger_supy
+    orig_handlers = list(logger.handlers)
+    orig_level = logger.level
+    handler = _CurrentStdoutHandler()
+    try:
+        logger.handlers = [handler]
+        logger.setLevel(logging.INFO)
+        return CliRunner().invoke(cli, ["convert", *args])
+    finally:
+        logger.handlers = orig_handlers
+        logger.setLevel(orig_level)
+
+
+@pytest.mark.parametrize(
+    "from_args",
+    [
+        pytest.param(["--from", "2024a"], id="explicit-from"),
+        pytest.param([], id="auto-detected"),
+    ],
+)
+def test_suews_convert_json_reports_ignored_stray_table(tmp_path, from_args):
+    """``suews convert --format json`` emits pure JSON and lists the stray table once."""
     src_dir = tmp_path / "2024a"
     shutil.copytree(
         Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
         src_dir,
     )
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
     shutil.copyfile(
         src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
     )
     _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
     out_yml = tmp_path / "config.yml"
 
-    result = CliRunner().invoke(
-        convert_table_cmd,
-        [
-            "--input",
-            str(src_dir / "RunControl.nml"),
-            "--output",
-            str(out_yml),
-            "--from",
-            "2024a",
-            "--format",
-            "json",
-        ],
-    )
+    result = _invoke_suews_convert_with_console_logger([
+        "--input",
+        str(src_dir / "RunControl.nml"),
+        "--output",
+        str(out_yml),
+        *from_args,
+        "--format",
+        "json",
+    ])
 
     assert result.exit_code == 0, result.output
     envelope = json.loads(result.stdout)
+    assert envelope["status"] == "warning"
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
     stray = str(src_dir / "SUEWS_SiteSelect.txt")
     assert len([w for w in envelope["warnings"] if stray in w]) == 1
+
+
+def test_suews_convert_json_failed_autodetect_emits_pure_json(tmp_path):
+    """Failed auto-detection in ``--format json`` emits a parseable error envelope."""
+    src_dir = tmp_path / "empty_run"
+    src_dir.mkdir()
+    rc_path = src_dir / "RunControl.nml"
+    rc_path.write_text('&RunControl\nFileInputPath="./Input/"\n/\n', encoding="utf-8")
+    out_yml = tmp_path / "config.yml"
+
+    result = _invoke_suews_convert_with_console_logger([
+        "--input",
+        str(rc_path),
+        "--output",
+        str(out_yml),
+        "--format",
+        "json",
+    ])
+
+    assert result.exit_code == 1
+    envelope = json.loads(result.stdout)
+    assert envelope["status"] == "error"
+
+
+def test_convert_to_yaml_and_cli_accept_uppercase_runcontrol_nml(tmp_path):
+    """``RUNCONTROL.NML`` is accepted by input classification, Python API and CLI."""
+    src_dir = tmp_path / "2024a_upper"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
+        src_dir,
+    )
+    # Two-step rename ensures the uppercase spelling is recorded even on
+    # case-insensitive file systems.
+    tmp_rc = src_dir / "_tmp_rc.nml"
+    upper_rc = src_dir / "RUNCONTROL.NML"
+    (src_dir / "RunControl.nml").rename(tmp_rc)
+    tmp_rc.rename(upper_rc)
+
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    stray = src_dir / "SUEWS_SiteSelect.txt"
+
+    assert detect_input_type(upper_rc) == "nml"
+
+    out_py = tmp_path / "py_config.yml"
+    list_warnings = convert_to_yaml(str(upper_rc), str(out_py), from_ver="2024a")
+    payload_py = yaml.safe_load(out_py.read_text(encoding="utf-8"))
+    assert payload_py["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
+    assert len([w for w in list_warnings if w.startswith(f"Ignoring {stray}:")]) == 1
+
+    out_cli = tmp_path / "cli_config.yml"
+    result = _invoke_suews_convert_with_console_logger([
+        "--input",
+        str(upper_rc),
+        "--output",
+        str(out_cli),
+        "--from",
+        "2024a",
+        "--format",
+        "json",
+    ])
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    assert len([w for w in envelope["warnings"] if str(stray) in w]) == 1
+    payload_cli = yaml.safe_load(out_cli.read_text(encoding="utf-8"))
+    assert payload_cli["sites"][0]["properties"]["lat"]["value"] == pytest.approx(
+        lat_run
+    )
+
+
+@pytest.mark.parametrize(
+    "has_control",
+    [
+        pytest.param(True, id="structured-run"),
+        pytest.param(False, id="flat-no-control"),
+    ],
+)
+def test_converter_single_step_rejects_same_root_dir(tmp_path, has_control):
+    """A direct single step with ``fromDir == toDir`` is refused before writing."""
+    src_dir = tmp_path / "run"
+    if has_control:
+        _build_input_run_dir(src_dir)
+    else:
+        src_dir.mkdir()
+        fixture_src = _FIXTURE_ROOT / "2020a"
+        if not (fixture_src / "SUEWS_SiteSelect.txt").exists():
+            pytest.skip(f"legacy table fixture 2020a not vendored under {_FIXTURE_ROOT}")
+        shutil.copyfile(
+            fixture_src / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+        )
+    src_before = _snapshot_dir_bytes(src_dir)
+
+    with (
+        pytest.warns(FutureWarning, match="convert_table"),
+        pytest.raises(ValueError, match="resolves to source directory"),
+    ):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(src_dir), "2020a", "2021a")
+
+    assert _snapshot_dir_bytes(src_dir) == src_before
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver"),
+    [
+        pytest.param("2020a", "2024a", id="chained-2020a-to-2024a"),
+        pytest.param("2020a", "2020a", id="same-version-2020a"),
+    ],
+)
+def test_convert_table_reused_output_dir_ignores_stale_files_and_symlinks(
+    tmp_path, from_ver, to_ver
+):
+    """Reusing an existing ``toDir`` neither imports stale files nor moves symlink targets."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    outside_dir = tmp_path / "outside"
+    _build_input_run_dir(src_dir)
+    # Remove CBLInput.nml from the source run so it is absent from all source dirs.
+    (src_dir / "Input" / "CBLInput.nml").unlink()
+
+    out_dir.mkdir()
+    (out_dir / "Input").mkdir()
+    outside_dir.mkdir()
+    (out_dir / "SUEWS_Stale.txt").write_text("stale table\n", encoding="utf-8")
+    (out_dir / "StaleOnly.nml").write_text("&stale\n/\n", encoding="utf-8")
+
+    ext_cbl = outside_dir / "external_cbl.nml"
+    ext_estm = outside_dir / "external_estm.nml"
+    ext_estm_in = outside_dir / "external_estm_in.nml"
+    ext_rc = outside_dir / "external_rc.nml"
+    ext_cbl.write_text("&cbl\nkeep=1\n/\n", encoding="utf-8")
+    ext_estm.write_text("&estminput\nTHEAT_FIX=99.\n/\n", encoding="utf-8")
+    ext_estm_in.write_text("&estminput\nTHEAT_FIX=88.\n/\n", encoding="utf-8")
+    ext_rc.write_text("&runcontrol\nfilecode='ext'\n/\n", encoding="utf-8")
+
+    symlinks_created = False
+    try:
+        (out_dir / "CBLInput.nml").symlink_to(ext_cbl)
+        (out_dir / "ESTMinput.nml").symlink_to(ext_estm)
+        (out_dir / "Input" / "ESTMinput.nml").symlink_to(ext_estm_in)
+        (out_dir / "RunControl.nml").symlink_to(ext_rc)
+        symlinks_created = True
+    except (NotImplementedError, OSError):
+        pass
+    outside_before = _snapshot_dir_bytes(outside_dir)
+
+    convert_table(str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False)
+
+    assert _snapshot_dir_bytes(outside_dir) == outside_before
+    assert not (out_dir / "Input" / "SUEWS_Stale.txt").exists()
+    assert not (out_dir / "Input" / "StaleOnly.nml").exists()
+    assert not (out_dir / "Input" / "CBLInput.nml").exists()
+    assert not (out_dir / "RunControl.nml").is_symlink()
+    assert not (out_dir / "Input" / "ESTMinput.nml").is_symlink()
+    assert (out_dir / "Input" / "ESTMinput.nml").is_file()
+    estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
+    assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
+    if symlinks_created:
+        assert ext_cbl.is_file()
+        assert ext_estm.is_file()
+        assert ext_estm_in.is_file()
+        assert ext_rc.is_file()
+
+
+def test_convert_table_same_release_tolerates_unreadable_stray_copy(tmp_path):
+    """An unreadable stray root copy warns instead of aborting; unreadable selected source fails."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    selected_site = src_dir / "Input" / "SUEWS_SiteSelect.txt"
+    stray_site = src_dir / "SUEWS_SiteSelect.txt"
+    lat_run = _site_lat(selected_site)
+    # Same byte size as the selected source so byte comparison must open it.
+    shutil.copyfile(selected_site, stray_site)
+    stray_site.chmod(0o000)
+    try:
+        try:
+            with stray_site.open("rb"):
+                pass
+        except PermissionError:
+            enforced = True
+        else:
+            enforced = False
+        if not enforced:
+            pytest.skip("file permissions not enforced in this environment")
+
+        list_warnings = convert_table(
+            str(src_dir), str(out_dir), "2020a", "2020a", validate_profiles=False
+        )
+        assert _site_lat(out_dir / "Input" / "SUEWS_SiteSelect.txt") == lat_run
+        (msg,) = [w for w in list_warnings if w.startswith(f"Ignoring {stray_site}:")]
+        assert "could not compare" in msg
+        assert str(selected_site) in msg
+    finally:
+        stray_site.chmod(0o600)
+
+    # Read errors on the selected FileInputPath source remain fatal.
+    selected_site.chmod(0o000)
+    try:
+        with pytest.raises(PermissionError):
+            convert_table(
+                str(src_dir),
+                str(tmp_path / "out_fail"),
+                "2020a",
+                "2020a",
+                validate_profiles=False,
+            )
+    finally:
+        selected_site.chmod(0o600)

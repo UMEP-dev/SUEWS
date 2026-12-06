@@ -410,21 +410,38 @@ def _select_source_files(
     return sorted(selected, key=lambda p: (p.parent.resolve() != key_root, p.name))
 
 
-def _same_bytes(path: Path, other: Path) -> bool:
-    """Return True when two files hold the same bytes.
+def _compare_ignored_bytes(used: Path, ignored: Path) -> bool | OSError:
+    """Compare ``used`` and ``ignored`` byte for byte.
 
     Unlike ``filecmp.cmp``, nothing is cached: a file rewritten with the same
-    size and modification time is read again.
+    size and modification time is read again. Read failures on ``used`` are
+    not caught because conversion still needs to read the selected source;
+    read failures on ``ignored`` are returned so an unreadable stray copy can
+    be reported without aborting a valid conversion.
     """
-    if path.stat().st_size != other.stat().st_size:
+    used_size = used.stat().st_size
+    try:
+        ignored_size = ignored.stat().st_size
+    except OSError as exc:
+        return exc
+    if used_size != ignored_size:
         return False
-    with path.open("rb") as file_a, other.open("rb") as file_b:
-        while True:
-            chunk_a = file_a.read(1 << 16)
-            if chunk_a != file_b.read(1 << 16):
-                return False
-            if not chunk_a:
-                return True
+    with used.open("rb") as file_used:
+        try:
+            file_ignored = ignored.open("rb")
+        except OSError as exc:
+            return exc
+        with file_ignored:
+            while True:
+                chunk_used = file_used.read(1 << 16)
+                try:
+                    chunk_ignored = file_ignored.read(1 << 16)
+                except OSError as exc:
+                    return exc
+                if chunk_used != chunk_ignored:
+                    return False
+                if not chunk_used:
+                    return True
 
 
 def _report_ignored_source(
@@ -433,17 +450,25 @@ def _report_ignored_source(
     """Report a source file that conversion skips in favour of ``used``.
 
     A copy with the same bytes is harmless and only logged at debug level. A
-    copy that differs could have changed the converted values, so it is
-    logged as a warning and added to ``list_warnings`` when one is given,
-    for callers that return warnings rather than rely on the log.
+    copy that differs, or cannot be read for comparison, could hide a stray
+    edit, so it is logged as a warning and added to ``list_warnings`` when
+    one is given, for callers that return warnings rather than rely on the
+    log.
     """
-    if _same_bytes(ignored, used):
+    comparison = _compare_ignored_bytes(used, ignored)
+    if comparison is True:
         logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
         return
-    message = (
-        f"Ignoring {ignored}: it differs from {used}, which the conversion "
-        "reads instead."
-    )
+    if isinstance(comparison, OSError):
+        message = (
+            f"Ignoring {ignored}: could not compare it with {used}, which the "
+            f"conversion reads instead ({comparison})."
+        )
+    else:
+        message = (
+            f"Ignoring {ignored}: it differs from {used}, which the conversion "
+            "reads instead."
+        )
     logger_supy.warning(message)
     if list_warnings is not None:
         list_warnings.append(message)
@@ -1304,6 +1329,68 @@ def _prepare_output_dirs(
     return ser_nml, path_input
 
 
+def _place_output_file(src: Path, dst: Path) -> None:
+    """Move ``src`` to ``dst`` without following or moving any symlink at ``dst``."""
+    if dst.is_symlink():
+        dst.unlink()
+    move(str(src), str(dst))
+
+
+def _write_run_output(
+    staged_dir: Path,
+    path_to_dir: Path,
+    *,
+    source_input_dir: Path,
+    path_from_dir: Path,
+    rename_initial_conditions: bool = False,
+) -> tuple[pd.Series, Path]:
+    """Lay out the staged files of one conversion inside ``path_to_dir``.
+
+    Reads only the files staged or generated in ``staged_dir`` for this call,
+    never enumerating pre-existing files in ``path_to_dir``, so reusing an
+    output directory neither imports stale tables nor moves external symlink
+    targets.
+    """
+    path_to_dir.mkdir(parents=True, exist_ok=True)
+    _place_output_file(staged_dir / "RunControl.nml", path_to_dir / "RunControl.nml")
+
+    ser_nml, path_input = _prepare_output_dirs(
+        path_to_dir,
+        source_input_dir=source_input_dir,
+        path_from_dir=path_from_dir,
+    )
+
+    list_table_input = sorted(
+        _iter_matching_files(staged_dir, "SUEWS*.txt")
+        + [
+            x
+            for x in _iter_matching_files(staged_dir, "*.nml")
+            if x.name.lower() != "runcontrol.nml"
+        ]
+    )
+
+    for fileX in list_table_input:
+        target_name = fileX.name
+        if (
+            rename_initial_conditions
+            and "InitialConditions" in fileX.name
+            and ser_nml.get("multipleinitfiles", 0) == 0
+        ):
+            # Remove grid number from filename (e.g., InitialConditionsKc1_2011.nml -> InitialConditionsKc_2011.nml)
+            # Pattern to match InitialConditionsXXX#_YYYY.nml where XXX is filecode, # is grid number, YYYY is year
+            pattern = r"(InitialConditions[A-Za-z]+)\d+(_\d{4}\.nml)"
+            new_name = re.sub(pattern, r"\1\2", fileX.name)
+            if new_name != fileX.name:
+                target_name = new_name
+                logger_supy.debug(
+                    f"Renaming {fileX.name} to {target_name} (multipleinitfiles=0)"
+                )
+
+        _place_output_file(fileX, path_input / target_name)
+
+    return ser_nml, path_input
+
+
 def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
     """Handle the special case where source and target versions are the same."""
     logger_supy.info(
@@ -1315,26 +1402,19 @@ def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
     run_files = _read_run_files(fromDir, ("*.nml",), list_warnings)
     input_dir = run_files.input_dir
     _check_output_dir_not_source_input(Path(fromDir), Path(toDir), input_dir)
-    for path_dst in _stage_run_files(run_files, Path(toDir)):
-        if path_dst.suffix.lower() == ".txt":
-            clean_legacy_table(path_dst)
+    with TemporaryDirectory() as dir_staged:
+        staged_dir = Path(dir_staged)
+        for path_dst in _stage_run_files(run_files, staged_dir):
+            if path_dst.suffix.lower() == ".txt":
+                clean_legacy_table(path_dst)
 
-    # Create the standard directory structure
-    _, path_input = _prepare_output_dirs(
-        Path(toDir), source_input_dir=input_dir, path_from_dir=Path(fromDir)
-    )
-
-    # Move table files to Input directory
-    list_table_input = sorted(
-        _iter_matching_files(Path(toDir), "SUEWS*.txt")
-        + [
-            x
-            for x in _iter_matching_files(Path(toDir), "*.nml")
-            if x.name.lower() != "runcontrol.nml"
-        ]
-    )
-    for fileX in list_table_input:
-        move(fileX.resolve(), path_input / fileX.name)
+        _write_run_output(
+            staged_dir,
+            Path(toDir),
+            source_input_dir=input_dir,
+            path_from_dir=Path(fromDir),
+            rename_initial_conditions=False,
+        )
 
     logger_supy.info(f"Files cleaned and copied to {toDir}")
 
@@ -1607,15 +1687,20 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
     """Convert legacy tables in ``fromDir`` by one release step into ``toDir``.
 
     .. deprecated:: 2026.12.6
-        Use :func:`convert_table`, which handles any pair of releases and
-        lays out ``toDir`` as a run directory.
+        Use :func:`convert_table`, which supports forward conversions along
+        the available release rules (and same-release copies), requires a run
+        directory with a control file, and lays out ``toDir`` as a run
+        directory. Callers passing a flat folder without a control file cannot
+        migrate by renaming the call alone.
 
     Between two releases, every converted file is written flat into
     ``toDir``. A run directory (one holding a control file) is read the way
     ``convert_table`` reads it: its files are chosen by ``_read_run_files``
     and staged in a temporary folder first, so the conversion step never
     looks at the run directory itself. A folder without a control file is
-    taken as already flat.
+    taken as already flat. Writing into ``fromDir`` itself is refused because
+    flat output beside a structured run directory would overwrite the control
+    file while leaving the old tables in ``FileInputPath``.
 
     When ``fromVer`` equals ``toVer`` this is ``convert_table``'s same-release
     copy instead: ``fromDir`` must hold a control file, and the tables are
@@ -1625,13 +1710,17 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
     ------
     FileNotFoundError
         When ``fromDir`` is not a directory.
+    ValueError
+        When ``fromVer != toVer`` and ``toDir`` resolves to ``fromDir`` or to
+        the run's ``FileInputPath``.
     """
     # FutureWarning, as for supy's other deprecated functions, so the notice
     # reaches end users (DeprecationWarning is hidden outside __main__)
     warnings.warn(
         "`supy.util.converter.table.SUEWS_Converter_single` is deprecated and "
-        "will be removed in a future release. Please migrate to "
-        "`supy.util.converter.convert_table(fromDir, toDir, fromVer, toVer)`.",
+        "will be removed in a future release. For run directories, migrate to "
+        "`supy.util.converter.convert_table(fromDir, toDir, fromVer, toVer)` "
+        "(forward conversions along available rules; run-directory output).",
         FutureWarning,
         stacklevel=2,
     )
@@ -1640,17 +1729,33 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
     if fromVer == toVer:
         _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
         return
-    if _find_runcontrol(fromDir) is None:
-        logger_supy.warning(
-            f"RunControl.nml not found in {fromDir}; converting its files as they are"
+    from_resolved = Path(fromDir).resolve()
+    to_resolved = Path(toDir).resolve()
+    if from_resolved == to_resolved:
+        raise ValueError(
+            f"Output directory {to_resolved} resolves to source directory "
+            f"{from_resolved}; choose a different toDir for a single-step "
+            "conversion."
         )
-        _convert_step(fromDir, toDir, fromVer, toVer)
-        return
-    run_files = _read_run_files(fromDir, ("*.nml", "*.txt"), list_warnings)
-    _check_output_dir_not_source_input(Path(fromDir), Path(toDir), run_files.input_dir)
-    with TemporaryDirectory() as dir_staged:
-        _stage_run_files(run_files, Path(dir_staged))
-        _convert_step(dir_staged, toDir, fromVer, toVer)
+    with TemporaryDirectory() as dir_out:
+        if _find_runcontrol(fromDir) is None:
+            logger_supy.warning(
+                f"RunControl.nml not found in {fromDir}; converting its files as they are"
+            )
+            _convert_step(fromDir, dir_out, fromVer, toVer)
+        else:
+            run_files = _read_run_files(fromDir, ("*.nml", "*.txt"), list_warnings)
+            _check_output_dir_not_source_input(
+                Path(fromDir), Path(toDir), run_files.input_dir
+            )
+            with TemporaryDirectory() as dir_staged:
+                _stage_run_files(run_files, Path(dir_staged))
+                _convert_step(dir_staged, dir_out, fromVer, toVer)
+        path_to = Path(toDir)
+        path_to.mkdir(parents=True, exist_ok=True)
+        for path_out in sorted(Path(dir_out).iterdir()):
+            if path_out.is_file():
+                _place_output_file(path_out, path_to / path_out.name)
 
 
 def _convert_step(dir_staged, toDir, fromVer, toVer):
@@ -1665,8 +1770,10 @@ def _convert_step(dir_staged, toDir, fromVer, toVer):
         os.mkdir(toDir)
 
     for file_src in _list_staged_files(dir_staged):
-        file_dst = os.path.join(toDir, file_src.name)
+        file_dst = Path(toDir) / file_src.name
         logger_supy.debug(f"Copying {file_src} to {file_dst}")
+        if file_dst.is_symlink():
+            file_dst.unlink()
         copyfile(file_src, file_dst)
         convert_utf8(file_dst)
 
@@ -2173,7 +2280,7 @@ def convert_table(
         # later step reads only staged folders, never fromDir
         for path_dst in _stage_run_files(run_files, Path(tempDir_1)):
             # Clean legacy table files once at the beginning
-            if path_dst.suffix == ".txt":
+            if path_dst.suffix.lower() == ".txt":
                 logger_supy.debug(f"Cleaning original file: {path_dst.name}")
                 clean_legacy_table(path_dst)
 
@@ -2285,83 +2392,50 @@ def convert_table(
             # Odd number of steps means files are in tempDir_2
             final_source = tempDir_2
 
-        _convert_step(final_source, toDir, chain_ver[2], chain_ver[1])
+        with TemporaryDirectory() as dir_final:
+            final_dir = Path(dir_final)
+            _convert_step(final_source, final_dir, chain_ver[2], chain_ver[1])
 
-        # Final profile validation
-        if validate_profiles:
-            try:
-                profile_manager = ProfileManager(
-                    Path(toDir) / "input" / "SUEWS_Profiles.txt"
-                )
-                profile_manager.ensure_required_profiles(Path(toDir) / "input")
-                if profile_manager.missing_profiles:
-                    logger_supy.info(
-                        f"Final profile validation: Fixed {len(profile_manager.missing_profiles)} missing profiles"
-                    )
-                    logger_supy.info(
-                        f"Missing profile codes: {sorted(profile_manager.missing_profiles)}"
-                    )
-            except Exception:
-                # Try the toDir directly if input dir doesn't exist yet
+            # Final profile validation
+            if validate_profiles:
                 try:
-                    profile_manager = ProfileManager(Path(toDir) / "SUEWS_Profiles.txt")
-                    profile_manager.ensure_required_profiles(Path(toDir))
+                    profile_manager = ProfileManager(final_dir / "SUEWS_Profiles.txt")
+                    profile_manager.ensure_required_profiles(final_dir)
                     if profile_manager.missing_profiles:
                         logger_supy.info(
                             f"Final profile validation: Fixed {len(profile_manager.missing_profiles)} missing profiles"
                         )
+                        logger_supy.info(
+                            f"Missing profile codes: {sorted(profile_manager.missing_profiles)}"
+                        )
                 except Exception as e2:
                     logger_supy.warning(f"Final profile validation skipped: {e2}")
 
-        # Save final snapshot in debug mode
-        if debug_dir is not None:
-            snapshot_dir = (
-                Path(dir_temp) / f"step_{chain_ver[2]}_to_{chain_ver[1]}_final"
-            )
-            snapshot_dir.mkdir(exist_ok=True)
-            for file in sorted(Path(toDir).glob("*")):
-                if file.is_file():
-                    copyfile(file, snapshot_dir / file.name)
-            logger_supy.info(f"Debug: Saved final snapshot in {snapshot_dir}")
-        logger_supy.info("**************************************************")
-
-        # Remove temporary folders unless in debug mode
-        if debug_dir is None:
-            rmtree(tempDir_1, ignore_errors=True)
-            rmtree(tempDir_2, ignore_errors=True)
-
-    # cleaning and move input tables into the `input` folder
-    ser_nml, path_input = _prepare_output_dirs(
-        Path(toDir), source_input_dir=source_input_dir, path_from_dir=Path(fromDir)
-    )
-
-    list_table_input = sorted(
-        _iter_matching_files(Path(toDir), "SUEWS*.txt")
-        + [
-            x
-            for x in _iter_matching_files(Path(toDir), "*.nml")
-            if x.name.lower() != "runcontrol.nml"
-        ]
-    )
-
-    for fileX in list_table_input:
-        # Check if we need to rename InitialConditions files when multipleinitfiles == 0
-        target_name = fileX.name
-        if (
-            "InitialConditions" in fileX.name
-            and ser_nml.get("multipleinitfiles", 0) == 0
-        ):
-            # Remove grid number from filename (e.g., InitialConditionsKc1_2011.nml -> InitialConditionsKc_2011.nml)
-            # Pattern to match InitialConditionsXXX#_YYYY.nml where XXX is filecode, # is grid number, YYYY is year
-            pattern = r"(InitialConditions[A-Za-z]+)\d+(_\d{4}\.nml)"
-            new_name = re.sub(pattern, r"\1\2", fileX.name)
-            if new_name != fileX.name:
-                target_name = new_name
-                logger_supy.debug(
-                    f"Renaming {fileX.name} to {target_name} (multipleinitfiles=0)"
+            # Save final snapshot in debug mode
+            if debug_dir is not None:
+                snapshot_dir = (
+                    Path(dir_temp) / f"step_{chain_ver[2]}_to_{chain_ver[1]}_final"
                 )
+                snapshot_dir.mkdir(exist_ok=True)
+                for file in sorted(final_dir.glob("*")):
+                    if file.is_file():
+                        copyfile(file, snapshot_dir / file.name)
+                logger_supy.info(f"Debug: Saved final snapshot in {snapshot_dir}")
+            logger_supy.info("**************************************************")
 
-        move(fileX.resolve(), path_input / target_name)
+            # Remove temporary folders unless in debug mode
+            if debug_dir is None:
+                rmtree(tempDir_1, ignore_errors=True)
+                rmtree(tempDir_2, ignore_errors=True)
+
+            # Lay out RunControl.nml and converted input tables into toDir
+            ser_nml, path_input = _write_run_output(
+                final_dir,
+                Path(toDir),
+                source_input_dir=source_input_dir,
+                path_from_dir=Path(fromDir),
+                rename_initial_conditions=True,
+            )
 
     # Ensure expected grid layout file exists (legacy datasets may ship with mismatched names)
     if _requires_grid_layout(toVer):

@@ -46,11 +46,12 @@ def detect_input_type(input_file: Union[str, Path]) -> str:
         )
 
     # Check file type
-    if input_path.name == "RunControl.nml" or input_path.suffix == ".nml":
+    suffix_lower = input_path.suffix.lower()
+    if input_path.name.lower() == "runcontrol.nml" or suffix_lower == ".nml":
         return "nml"
-    elif input_path.suffix in [".csv", ".pkl", ".pickle"]:
+    elif suffix_lower in {".csv", ".pkl", ".pickle"}:
         return "df_state"
-    elif input_path.suffix in [".yml", ".yaml"]:
+    elif suffix_lower in {".yml", ".yaml"}:
         return "yaml"
     else:
         raise ValueError(

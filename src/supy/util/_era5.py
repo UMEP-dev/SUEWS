@@ -500,14 +500,14 @@ def gen_forcing_era5(
     3. Point location only (no spatial grids)
     4. Use supy.util.read_forcing() to import generated files
 
+    References
+    ----------
+    .. [1] ECMWF, S. P. (2016). In IFS documentation CY41R2 Part IV: Physical Processes.
+       ECMWF: Reading, UK, 111-113. https://www.ecmwf.int/en/elibrary/16648-part-iv-physical-processes
+
     Examples
     --------
     >>> list_fn = gen_forcing_era5(50.86, 4.35, "2020-01-01", "2020-01-31")
-
-    References
-    ----------
-    ECMWF, S. P. (2016). In IFS documentation CY41R2 Part IV: Physical Processes.
-    ECMWF: Reading, UK, 111-113. https://www.ecmwf.int/en/elibrary/16648-part-iv-physical-processes
     """
     # adjust logging level
     logger_supy.setLevel(logging_level)

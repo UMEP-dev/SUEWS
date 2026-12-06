@@ -57,8 +57,9 @@ def plot_day_clm(df_var, fig=None, ax=None, show_dif=False, col_ref="Obs"):
     -------
     tuple
         `(fig, ax)` with median lines and IQR shading on `ax`. With `show_dif=True`,
-        `(fig, ax, ax2)`: `ax` holds the median differences from `col_ref`, the twin
-        axes `ax2` holds the median of `col_ref` itself, and no IQR shading is shown.
+        `(fig, ax, ax2)`: `ax` holds, for each time of day, the difference between each
+        variable's median and the median of `col_ref`; the twin axes `ax2` holds the
+        median of `col_ref` itself; and no IQR shading is shown.
 
     """
     import matplotlib.dates as mdates

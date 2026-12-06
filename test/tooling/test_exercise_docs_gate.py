@@ -725,6 +725,10 @@ def test_software_maintainer_is_read_from_the_role_line() -> None:
             "- **Software maintainer**: Lead <lead@example-org.ac.uk> (`@Software-Lead`).",
             None,
         ),
+        (
+            "- **Software maintainer**: Siobh\u00e1n O\u2019Connor (`@Software-Lead`).",
+            "software-lead",
+        ),
         ("- **Software maintainer**: Software Lead (@Software-Lead).", None),
         ("- **Software maintainer**: A (`@one-lead`), B (`@two-lead`).", None),
         ("- **Software maintainer**: vacant.", None),
@@ -748,14 +752,26 @@ def test_software_maintainer_role_must_be_assigned_once() -> None:
 
 
 def test_repository_software_maintainer_is_a_maintainer() -> None:
-    """The real MAINTAINERS.md assigns the role to a maintainer, or to nobody.
+    """The real MAINTAINERS.md role entry resolves to its own login, or to nobody.
 
-    A vacancy recorded as the contract prescribes (no login) is valid data and
-    yields ``None``; the populated case is pinned on the fixture instead.
+    When the real entry carries a ``(`@login`)``, the parser must return that
+    login and it must be a maintainer; a vacancy recorded as the contract
+    prescribes (no login) must yield ``None``.
     """
     text = (REPO_ROOT / "MAINTAINERS.md").read_text(encoding="utf-8")
+    role_lines = [
+        line
+        for line in gate._maintainers_section(text)
+        if gate._SOFTWARE_ROLE.match(line)
+    ]
+    assert len(role_lines) == 1
+    declared = re.findall(r"\(`@([A-Za-z0-9-]+)`\)", role_lines[0])
     handle = gate.parse_software_maintainer(text)
-    assert handle is None or handle in gate.parse_maintainers(text)
+    if declared:
+        assert handle == declared[0].lower()
+        assert handle in gate.parse_maintainers(text)
+    else:
+        assert handle is None
 
 
 def test_repository_maintainers_file_parses() -> None:

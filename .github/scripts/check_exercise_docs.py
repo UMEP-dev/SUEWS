@@ -67,10 +67,11 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _FENCE = re.compile(r"\s*```json[ \t]*\r?\n(.*?)\r?\n```\s*", re.DOTALL)
 _HANDLE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
 _SOFTWARE_ROLE = re.compile(r"\s*[-*]\s+\*\*Software maintainer\*\*")
-# The canonical role entry: "- **Software maintainer**: Name (`@login`)." with a
-# personal name (letters, spaces, ".", "'", "-") and nothing after the login.
+# The canonical role entry: "- **Software maintainer**: Name (`@login`)." The
+# name is opaque text without "@", backticks or parentheses; nothing may follow
+# the login.
 _SOFTWARE_ASSIGNMENT = re.compile(
-    r"\s*[-*]\s+\*\*Software maintainer\*\*:\s+[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_]+)*\.?\s+"
+    r"\s*[-*]\s+\*\*Software maintainer\*\*:\s+[^\s@`()][^@`()\n]*?\s+"
     r"\(`@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))`\)\.?\s*"
 )
 
@@ -214,13 +215,16 @@ def parse_software_maintainer(text: str) -> str | None:
     The contract (software maintainer, 6 Dec 2026): the canonical entry
     ``- **Software maintainer**: Name (`@login`).`` in the ``## Maintainers``
     section *is* the assignment. Its login holds the role, whatever the name
-    text says; the parser does not interpret prose. A vacancy is recorded by
+    text says (the name is opaque: no "@", backticks or parentheses); the
+    parser does not interpret prose. A vacancy is recorded by
     removing the login from the entry. Anything that is not exactly one
     canonical entry (no role line, two role lines, a line with no login, a
     second login, an e-mail address, text after the login) assigns nobody, so
     nobody is exempt from the not-the-author condition. ``MAINTAINERS.md`` is
     read at the base commit, so only a change already on the base branch can
-    alter the assignment.
+    alter the assignment. Like ``parse_maintainers``, it reads lines inside
+    HTML comments or code fences as well; a retired entry is removed, not
+    commented out.
     """
     lines = [line for line in _maintainers_section(text) if _SOFTWARE_ROLE.match(line)]
     if len(lines) != 1:

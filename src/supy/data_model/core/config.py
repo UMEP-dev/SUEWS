@@ -83,6 +83,7 @@ from .surface import (
     VerticalLayers,
     WallLayer,
 )
+from . import exit_gate
 from .type import (
     DataModelBase,
     RefValue,
@@ -1607,7 +1608,12 @@ class SUEWSConfig(DataModelBase):
             # template alongside the error message (gh#1333).
             yaml_path = getattr(self, "_yaml_path", None)
             auto_generate = getattr(self, "_auto_generate_annotated", False)
-            if auto_generate and yaml_path and Path(yaml_path).exists():
+            if (
+                auto_generate
+                and yaml_path
+                and Path(yaml_path).exists()
+                and not exit_gate.REVALIDATING.get()
+            ):
                 try:
                     generated_path = self.generate_annotated_yaml(yaml_path)
                     logger_supy.info(
@@ -1623,7 +1629,10 @@ class SUEWSConfig(DataModelBase):
             raise ValueError(f"Critical validation failed:\n{error_message}")
 
         ### 4) If there were any warnings, show the summary (only for non-conditional issues)
-        if self._validation_summary["total_warnings"] > 0:
+        if (
+            self._validation_summary["total_warnings"] > 0
+            and not exit_gate.REVALIDATING.get()
+        ):
             self._show_validation_summary()
 
         return self
@@ -5992,6 +6001,41 @@ class SUEWSConfig(DataModelBase):
             require_land_cover=require_land_cover,
             require_drainage=require_drainage,
         )
+        # Last, so the checks above keep their specific messages: re-run the
+        # loader's validation on a snapshot to catch any other post-load
+        # change the loader would refuse (``exit_gate``).
+        self.revalidate()
+
+    def revalidate(self) -> None:
+        """Re-run the loader's validation on a snapshot of this configuration.
+
+        A loaded configuration can be changed in place into a state the
+        loader would refuse (most sub-models do not validate on assignment).
+        Every export (``validate_for_engine``, ``to_df_state``, ``to_yaml``)
+        therefore calls this method, which validates a snapshot that keeps the
+        record of which fields were given, exactly as ``from_dict`` would. It
+        does not change ``self``. Objects admitted through a named bypass
+        (``use_conditional_validation=False``, legacy ``from_df_state``) are
+        not re-validated, and an unchanged configuration that passed before is
+        not validated again.
+
+        Raises
+        ------
+        pydantic.ValidationError
+            With the loader's message, if the loader would refuse the
+            configuration as it now stands.
+        """
+        exit_gate.revalidate(self, type(self)._validate_snapshot)
+
+    @classmethod
+    def _validate_snapshot(cls, data: dict) -> "SUEWSConfig":
+        """Validate a ``revalidate`` snapshot through the loader's own path."""
+        try:
+            return cls._validate_raw_mapping(data)
+        except ValidationError as error:
+            raise cls._transform_validation_error(
+                error, data, had_signature=True
+            ) from None
 
     def _validate_building_dyohm_lambda_c(self) -> None:
         """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.
@@ -9657,6 +9701,7 @@ class SUEWSConfig(DataModelBase):
 
         return pd.MultiIndex.from_tuples(tuples)
 
+    @exit_gate.whole_export
     def to_df_state(
         self, use_conditional_validation: bool = False, strict: bool = False
     ) -> pd.DataFrame:
@@ -9826,6 +9871,10 @@ class SUEWSConfig(DataModelBase):
         """
         # Initialize with default values
         config = cls()
+        # The legacy assembly below accepts raw values that cross-field
+        # validators would refuse (``suews convert`` writes them out for
+        # validation to report), so exports do not re-validate it.
+        exit_gate.set_admission(config, exit_gate.ADMISSION_LEGACY_DF_STATE)
 
         # Get grid IDs from DataFrame index
         grid_ids = df.index.tolist()
@@ -9953,6 +10002,12 @@ class SUEWSConfig(DataModelBase):
                         raise ValueError("; ".join(stebbs_export_issues))
 
         self._validate_senescence_states()
+        if (
+            isinstance(self.sites, list)
+            and all(isinstance(site, Site) for site in self.sites)
+            and not isinstance(self.model, dict)
+        ):
+            self.revalidate()
         # Use mode='json' to serialize enums as their values. round_trip
         # leaves out computed fields (stebbs.deep_soil_temperature): they are
         # derived, so a stale copy in the YAML would fail the next load once

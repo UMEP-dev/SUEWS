@@ -32,6 +32,8 @@ from pydantic import (
     model_serializer,
 )
 
+from . import exit_gate
+
 _REF_VALUE_UNSET = object()
 
 
@@ -441,11 +443,25 @@ class DataModelBase(BaseModel):
     """
 
     _non_optional_ref_fields: ClassVar[dict[str, str]] = {}
+    # How this object was admitted: "validated" (default), or the named bypass
+    # that built it ("unchecked", "legacy_df_state"); see ``exit_gate``.
+    _admission: str = PrivateAttr(default=exit_gate.ADMISSION_VALIDATED)
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:  # noqa: PLW3201
-        """Record non-optional RefValue fields and register defaulted ones."""
+        """Record non-optional RefValue fields, register defaulted ones, gate exports.
+
+        A ``to_df_state`` defined on the class is wrapped so that a direct
+        call re-runs the class's validation on a snapshot first
+        (``exit_gate.gated_export``); a call made inside a whole-config
+        export is not re-checked.
+        """
         super().__pydantic_init_subclass__(**kwargs)
+        to_df_state = cls.__dict__.get("to_df_state")
+        if callable(to_df_state) and not getattr(
+            to_df_state, "__supy_export_gate__", False
+        ):
+            cls.to_df_state = exit_gate.gated_export(to_df_state)
         non_opt: dict[str, str] = {}
         for field_name, field_info in cls.model_fields.items():
             kind = _classify_non_optional_ref_field(field_info.annotation)
@@ -455,6 +471,17 @@ class DataModelBase(BaseModel):
             if not field_info.is_required():
                 NULL_REJECTED_FIELDS.add(field_name)
         cls._non_optional_ref_fields = non_opt
+
+    @classmethod
+    def model_construct(cls, _fields_set: set[str] | None = None, **values: Any):
+        """Build without validation and record the object as ``unchecked``.
+
+        Exports do not re-validate an ``unchecked`` object (see ``exit_gate``),
+        so code that builds one on purpose keeps today's behaviour.
+        """
+        instance = super().model_construct(_fields_set, **values)
+        exit_gate.set_admission(instance, exit_gate.ADMISSION_UNCHECKED)
+        return instance
 
     @field_validator("*", mode="after")
     @classmethod

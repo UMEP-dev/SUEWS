@@ -23,11 +23,15 @@ is how the rows were found, not a claim that history holds nothing it missed.
 
 The converter's upgrade step (``util/converter/yaml_upgrade.py``) reads its
 renames from here (:func:`renames_between`, :func:`first_renames`,
-:func:`containers`); its output on every released sample is pinned by
+:func:`containers`) and applies each one through :func:`rename_key`, which
+never overwrites a held key: a document that spells one field twice raises
+:class:`SpellingClashError` (Ting Sun, 6 Dec 2026), found up front by
+:func:`rename_collisions`; its output on every released sample is pinned by
 ``test/unit/test_field_names_converter.py``. The other rename tables
-(``field_renames.py``, ``physics_families.py`` and the Phase A validator) are
-meant to become views of these events in later steps of #2690. This module
-imports nothing from them.
+(``field_renames.py``, ``physics_families.py`` and the key pre-check in
+``validation/pipeline/phase_a.py``) are meant to become views of these events
+in later steps of #2690; the loader's ``apply_field_renames`` is to move onto
+:func:`rename_key`. This module imports nothing from them.
 
 Event kinds
 -----------
@@ -85,8 +89,8 @@ Recorded: additions, renames, public aliases, folds and retirements of YAML
 field names inside the model tree, from the lineage root to the current
 schema, each with the schema version whose handler or release introduced it.
 Every spelling the harvest finds (in the history of the rename tables of
-``field_renames``, ``physics_families``, ``df_column_renames``, the Phase A
-validator and ``yaml_upgrade``, in the keys the converter moves as code, in
+``field_renames``, ``physics_families``, ``df_column_renames``, the key
+pre-check (``validation/pipeline/phase_a.py``) and ``yaml_upgrade``, in the keys the converter moves as code, in
 the data-model classes and in the sample configurations) is either recorded
 here or named by ``test/unit/test_field_names.py`` as out of scope. Not
 recorded:
@@ -249,6 +253,13 @@ def _index(version: str) -> int:
         return _LINEAGE.index(version)
     except ValueError:
         raise LedgerError(f"unknown schema version {version!r}") from None
+
+
+def precedes(v_from: str, v_to: str) -> bool:
+    """Return whether *v_from* comes before *v_to*; ``False`` for an unknown label."""
+    if v_from not in _LINEAGE or v_to not in _LINEAGE:
+        return False
+    return _index(v_from) < _index(v_to)
 
 
 @lru_cache(maxsize=1)
@@ -645,10 +656,11 @@ def history(owner: str, spelling: str) -> tuple[Event, ...]:
 class Spelling:
     """One spelling of a field found in a document, with its ledger role.
 
-    ``role`` is ``"current"`` for the field's name, ``"public"`` for a public
-    alias and ``"old"`` for any other spelling the ledger records (a renamed,
-    folded or accepted one). ``changed_at`` is the schema version at which an
-    old spelling stopped naming the field, or ``None``.
+    ``role`` is ``"newer"`` for the newest of the spellings found (the one to
+    keep), ``"old"`` for a spelling the ledger renamed or folded away earlier
+    and ``"accepted"`` for a spelling the loader took without it ever being the
+    field's name. ``changed_at`` is the schema version of that rename, fold or
+    acceptance, or ``None`` for the newer spelling.
     """
 
     spelling: str
@@ -658,54 +670,156 @@ class Spelling:
 
 @dataclass(frozen=True)
 class SpellingClash:
-    """Several spellings in one mapping that name the same field of *owner*."""
+    """Spellings in one mapping that a rename brought onto the same name.
+
+    ``field`` is the name the rename was writing when the spellings met;
+    ``spellings`` starts with the newer spelling.
+    """
 
     owner: str
     field: str
     spellings: tuple[Spelling, ...]
 
 
-def _spelling(owner: str, spelling: str, version: str) -> Spelling:
-    role = rank(owner, spelling, version)[1]
-    if role == ROLE_CURRENT:
-        return Spelling(spelling, "current", None)
-    if role == ROLE_PUBLIC:
-        return Spelling(spelling, "public", None)
-    changed = next(
-        (
-            event.at
-            for event in history(owner, spelling)
-            if event.old == spelling and event.kind != "retire"
-        ),
-        None,
-    )
-    return Spelling(spelling, "old", changed)
+def _leaving(owner: str, spelling: str) -> tuple[int, Event | None]:
+    """Return the event that last left *spelling* behind, with its position.
 
-
-def spelling_clashes(
-    owner: str, keys: typing.Iterable[str], version: str = CURRENT_SCHEMA_VERSION
-) -> tuple[SpellingClash, ...]:
-    """Return each field of *owner* that more than one of *keys* names.
-
-    Two keys clash when the ledger resolves both to the same name at
-    *version* (renames, accepted spellings, public aliases and folds
-    included). Keys of retired fields and keys the ledger does not know are
-    never grouped with another key. Each clash lists its spellings in the
-    order of *keys*, with their roles.
+    That is the last ``rename``, ``fold`` or ``accept`` whose old spelling is
+    *spelling* (a field renamed away and back, like ``daylight_control``, left
+    a spelling more than once). The field's name today, and the last name of
+    a field retired later, were never left behind and sort after every other.
     """
-    groups: dict[str, list[str]] = {}
-    for key in keys:
-        if not isinstance(key, str):
+    ordered = _ordered()
+    if name_at(owner, spelling, _LINEAGE[-1]) == spelling:
+        return len(ordered), None
+    left = [
+        event
+        for event in history(owner, spelling)
+        if event.old == spelling and event.kind in {"rename", "fold", "accept"}
+    ]
+    if not left:
+        return len(ordered), None
+    return ordered.index(left[-1]), left[-1]
+
+
+def spellings_by_age(
+    owner: str, spellings: typing.Iterable[str]
+) -> tuple[Spelling, ...]:
+    """Describe *spellings* of one field of *owner*, the newest first.
+
+    The newest is the spelling the ledger left behind last (or never): its
+    role is ``"newer"``. Every other spelling is ``"old"``, or ``"accepted"``
+    if an ``accept`` event left it, with the schema version of that event.
+    """
+    aged = sorted(
+        ((_leaving(owner, spelling), spelling) for spelling in spellings),
+        key=lambda item: item[0][0],
+        reverse=True,
+    )
+    described = []
+    for index, ((_, event), spelling) in enumerate(aged):
+        if index == 0:
+            described.append(Spelling(spelling, "newer", None))
+        elif event is None:
+            described.append(Spelling(spelling, "old", None))
+        else:
+            role = "accepted" if event.kind == "accept" else "old"
+            described.append(Spelling(spelling, role, event.at))
+    return tuple(described)
+
+
+def rename_collisions(
+    owner: str, keys: typing.Iterable[str], v_from: str, v_to: str
+) -> tuple[SpellingClash, ...]:
+    """Return where renaming *keys* from *v_from* to *v_to* would meet a key.
+
+    The hops of :func:`renames_between` are replayed, in order, on the string
+    keys of one mapping: a hop whose target is already held there meets the
+    spelling that holds it. Each clash names the spellings as they appear in
+    *keys*, so a key renamed earlier in the window is still reported by the
+    spelling the document uses, ordered by :func:`spellings_by_age`. This is the same replay the converter applies, so a clash here is
+    exactly a rename that would otherwise have to drop a value.
+    """
+    held = {key: key for key in keys if isinstance(key, str)}
+    met: dict[str, tuple[str, list[str]]] = {}
+    for old, new in renames_between(owner, v_from, v_to):
+        if old not in held:
             continue
-        name = name_at(owner, key, version)
-        if name is not None:
-            groups.setdefault(name, []).append(key)
+        origin = held.pop(old)
+        if new in held:
+            met.setdefault(held[new], (new, []))[1].append(origin)
+        else:
+            held[new] = origin
     return tuple(
         SpellingClash(
             owner,
-            name,
-            tuple(_spelling(owner, key, version) for key in spellings),
+            field,
+            spellings_by_age(owner, (holder, *older)),
         )
-        for name, spellings in groups.items()
-        if len(spellings) > 1
+        for holder, (field, older) in met.items()
     )
+
+
+def _describe_spelling(spelling: Spelling) -> str:
+    if spelling.role == "newer":
+        return f"'{spelling.spelling}' (newer spelling)"
+    at = f" at schema {spelling.changed_at}" if spelling.changed_at else ""
+    if spelling.role == "accepted":
+        return (
+            f"'{spelling.spelling}' (old spelling, accepted{at} "
+            "but never the field's name)"
+        )
+    return f"'{spelling.spelling}' (old spelling, replaced{at})"
+
+
+def _describe_clash(clash: SpellingClash) -> str:
+    named = " and ".join(_describe_spelling(s) for s in clash.spellings)
+    older = [s.spelling for s in clash.spellings if s.role != "newer"]
+    if len(older) < len(clash.spellings):
+        advice = "remove " + " and ".join(f"'{name}'" for name in older)
+    else:
+        advice = "keep only one of them"
+    return f"{named} name the same field ({advice})"
+
+
+class SpellingClashError(LedgerError):
+    """A mapping spells one field more than one way.
+
+    ``location`` is where the mapping sits in the document and ``clashes``
+    holds one :class:`SpellingClash` per field, the newer spelling first and
+    each older spelling with the schema version at which it was renamed,
+    folded or accepted. A document must hold one spelling per field (Ting
+    Sun, 6 Dec 2026): a reader never picks between two values.
+    """
+
+    def __init__(self, location: str, clashes: tuple[SpellingClash, ...]) -> None:
+        self.location = location or "<root>"
+        self.clashes = clashes
+        super().__init__(
+            f"Two spellings of one field at {self.location}: "
+            + "; ".join(_describe_clash(clash) for clash in clashes)
+            + "."
+        )
+
+
+def rename_key(node: dict, owner: str, old: str, new: str, where: str = "") -> bool:
+    """Rename key *old* to *new* in *node*, a mapping of *owner*, in place.
+
+    The one way a reader applies a ledger rename. The new key takes the old
+    key's place in the mapping. A rename never overwrites or drops a value:
+    when *new* is already held, the mapping spells one field twice and
+    :class:`SpellingClashError` names both spellings, the held one as the
+    newer. Returns whether a rename happened (``False`` when *old* is
+    absent).
+    """
+    if old not in node:
+        return False
+    if new in node:
+        raise SpellingClashError(
+            where,
+            (SpellingClash(owner, new, spellings_by_age(owner, (new, old))),),
+        )
+    items = list(node.items())
+    node.clear()
+    node.update((new if key == old else key, value) for key, value in items)
+    return True

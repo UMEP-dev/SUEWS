@@ -296,7 +296,7 @@ class TestYamlUpgradeModule:
             (c.field, [(s.spelling, s.role, s.changed_at) for s in c.spellings])
             for c in caught.value.clashes
         ] == [
-            ("snow_use", [("snowuse", "old", "2026.5"), ("snow_use", "current", None)])
+            ("snow_use", [("snow_use", "newer", None), ("snowuse", "old", "2026.5")])
         ]
 
     @pytest.mark.parametrize(
@@ -419,8 +419,12 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match="same nested leaf"):
+        with pytest.raises(SpellingClashError) as caught:
             upgrade_yaml(input_path=source, output_path=target)
+        assert caught.value.location == "model.physics"
+        [clash] = caught.value.clashes
+        assert {s.spelling for s in clash.spellings} == {left, right}
+        assert clash.spellings[0].role == "newer"
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
     def test_raises_on_duplicate_stebbs_master_aliases(
@@ -445,11 +449,13 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(
-            YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
-        ):
+        with pytest.raises(SpellingClashError) as caught:
             upgrade_yaml(input_path=source, output_path=target)
+        assert caught.value.location == "model.physics"
+        assert [
+            [(s.spelling, s.role, s.changed_at) for s in clash.spellings]
+            for clash in caught.value.clashes
+        ] == [[("stebbs_method", "newer", None), ("stebbsmethod", "old", "2026.5")]]
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
     def test_raises_on_stebbs_master_alias_beside_canonical_key(
@@ -474,11 +480,13 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(
-            YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
-        ):
+        with pytest.raises(SpellingClashError) as caught:
             upgrade_yaml(input_path=source, output_path=target)
+        assert caught.value.location == "model.physics"
+        assert [
+            [(s.spelling, s.role, s.changed_at) for s in clash.spellings]
+            for clash in caught.value.clashes
+        ] == [[("stebbs", "newer", None), ("stebbs_method", "old", "2026.5")]]
 
     @pytest.mark.parametrize(
         "schema_version,master_key",
@@ -2383,8 +2391,8 @@ class TestDaylightControlRenameLogging:
 
         Before gh#2555 the stale ``control_daylight`` value won; after it the
         current spelling won. Neither is the user's choice to have made
-        silently, so the loader's migration now refuses the block, naming the
-        current and the old spelling.
+        silently, so the migration now refuses the block, naming the newer
+        and the old spelling.
         """
         cfg = yaml.safe_load(self._FIXTURE.read_text(encoding="utf-8"))
         for block in self._stebbs_blocks(cfg):
@@ -2401,7 +2409,7 @@ class TestDaylightControlRenameLogging:
             (
                 "daylight_control",
                 [
-                    ("daylight_control", "current", None),
+                    ("daylight_control", "newer", None),
                     ("control_daylight", "old", "2026.5"),
                 ],
             )

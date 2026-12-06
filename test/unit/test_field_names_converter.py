@@ -12,8 +12,8 @@ loader must accept it.
 "The same data" is exact except for one thing: the order of keys inside a
 mapping. The old helpers renamed by popping a key and appending the new
 spelling, table by table, so the order of keys in an upgraded mapping recorded
-the order of the old tables' rows. The ledger applies its hops in its own row
-order, so renamed keys can land in a different position. Key order in a YAML
+the order of the old tables' rows. The ledger's rename keeps a renamed key in
+its place, so renamed keys can land in a different position. Key order in a YAML
 mapping carries no meaning for the loader, so it is the only thing normalised
 here; key sets, nesting, list order, scalar values and scalar types are all
 compared exactly.
@@ -23,9 +23,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd.table_converter import convert_table_cmd
+from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.configuration.version import (
     CURRENT_SCHEMA_VERSION,
     SCHEMA_VERSIONS,
@@ -210,31 +213,33 @@ _CHANGED_VARIANTS = {
 
 # Variants the converter now refuses (Ting Sun, 6 Dec 2026: a document holds
 # one spelling per field, and the error says which spelling is old): name ->
-# (location, field, ((spelling, role, schema it was replaced at), ...)). The
-# old converter kept one of the values silently.
+# (location, field, ((spelling, role, schema it was replaced at), ...)), the
+# newer spelling first. The old converter kept one value silently for the
+# daylight, tau and tank variants, and left both snow keys in place for the
+# crwmax variant (pinned below).
 _REFUSED_VARIANTS = {
     "daylight_spellings_2026.6.5": (
         "sites[0].properties.stebbs",
         "daylight_control",
-        (("DaylightControl", "old", "2026.5"), ("control_daylight", "old", "2026.5")),
+        (("control_daylight", "newer", None), ("DaylightControl", "old", "2026.5")),
     ),
     "snow_tau_spellings_2026.4.3": (
         "sites[0].properties.snow",
         "tau_cold_snow",
-        (("tau_a", "old", "2026.5"), ("tau_cold_snow", "current", None)),
+        (("tau_cold_snow", "newer", None), ("tau_a", "old", "2026.5")),
     ),
     "tank_volume_spellings_2026.6.5": (
         "sites[0].properties.building_archetype",
-        "volume_hot_water_tank",
+        "water_tank_water_volume",
         (
+            ("water_tank_water_volume", "newer", None),
             ("WaterTankWaterVolume", "old", "2026.5"),
-            ("water_tank_water_volume", "old", "2026.5"),
         ),
     ),
     "snow_crwmax_spellings_2026.5": (
         "sites[0].properties.snow",
         "water_holding_capacity_max",
-        (("crwmax", "old", "2026.5"), ("water_holding_capacity_max", "current", None)),
+        (("water_holding_capacity_max", "newer", None), ("crwmax", "old", "2026.5")),
     ),
 }
 
@@ -296,14 +301,214 @@ def test_the_old_converter_kept_the_values_the_variants_probe():
     } == {10}
     assert all(
         "crwmax" in site["properties"]["snow"]
-        for name in ("fused_snow_2026.5", "snow_crwmax_spellings_2026.5")
-        for site in _load(_VARIANTS / f"{name}.yml")["sites"]
+        for site in _load(_VARIANTS / "fused_snow_2026.5.yml")["sites"]
     )
+    both = _load(_VARIANTS / "snow_crwmax_spellings_2026.5.yml")
+    assert [
+        (snow["crwmax"]["value"], snow["water_holding_capacity_max"]["value"])
+        for snow in (site["properties"]["snow"] for site in both["sites"])
+    ] == [(0.2, 0.25)] * len(both["sites"])
     pascal = _load(_VARIANTS / "pascal_controls_2026.6.5.yml")
     assert all(
         set(_PASCAL_TO_SNAKE.values()) <= set(site["properties"]["stebbs"])
         for site in pascal["sites"]
     )
+
+
+def _clash_data(error):
+    return [
+        (clash.field, [(s.spelling, s.role, s.changed_at) for s in clash.spellings])
+        for clash in error.clashes
+    ]
+
+
+def _write(tmp_path, cfg):
+    source = tmp_path / "input.yml"
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return source
+
+
+def test_a_later_retired_field_spelt_twice_is_refused(tmp_path):
+    """Two spellings of a field retired later are refused, not dropped.
+
+    ``building_type`` is renamed from ``BuildingType`` and retired in the same
+    collapsed 2026.5 window; the rename meets the newer key before the
+    retirement drops anything.
+    """
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": "2026.5",
+            "sites": [
+                {
+                    "properties": {
+                        "building_archetype": {
+                            "BuildingType": {"value": "A"},
+                            "building_type": {"value": "B"},
+                        }
+                    }
+                }
+            ],
+        },
+    )
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(source, tmp_path / "out.yml")
+    assert caught.value.location == "sites[0].properties.building_archetype"
+    assert _clash_data(caught.value) == [
+        (
+            "building_type",
+            [("building_type", "newer", None), ("BuildingType", "old", "2026.5")],
+        )
+    ]
+
+
+def test_an_intermediate_target_names_only_the_documents_spellings():
+    """Migrating 2026.1 -> 2026.4 names the two spellings the file holds.
+
+    The error must not recommend a name from a later schema: it says which of
+    the file's own spellings is old.
+    """
+    cfg = {
+        "schema_version": "2026.1",
+        "sites": [
+            {
+                "properties": {
+                    "stebbs": {
+                        "DeepSoilTemperature": {"value": 10.0},
+                        "AnnualMeanAirTemperature": {"value": 11.0},
+                    }
+                }
+            }
+        ],
+    }
+    with pytest.raises(SpellingClashError) as caught:
+        SchemaMigrator().migrate(cfg, from_version="2026.1", to_version="2026.4")
+    assert caught.value.location == "sites[0].properties.stebbs"
+    assert _clash_data(caught.value) == [
+        (
+            "AnnualMeanAirTemperature",
+            [
+                ("AnnualMeanAirTemperature", "newer", None),
+                ("DeepSoilTemperature", "old", "2026.4"),
+            ],
+        )
+    ]
+    assert "temperature_air_annual_mean" not in str(caught.value)
+
+
+def test_a_spelling_renamed_earlier_in_the_upgrade_is_reported_as_written(tmp_path):
+    """Across several renames the error names the file's spelling, not a hop's."""
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": "2026.1",
+            "sites": [
+                {
+                    "properties": {
+                        "stebbs": {
+                            "DeepSoilTemperature": {"value": 10.0},
+                            "temperature_air_annual_mean": {"value": 11.0},
+                        }
+                    }
+                }
+            ],
+        },
+    )
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(source, tmp_path / "out.yml")
+    [(_, spellings)] = _clash_data(caught.value)
+    assert [spelling for spelling, _, _ in spellings] == [
+        "temperature_air_annual_mean",
+        "DeepSoilTemperature",
+    ]
+
+
+def test_two_flat_stebbs_spellings_raise_the_structured_error(tmp_path):
+    """``rcmethod`` beside ``rc_method`` gives the clash data, like any field."""
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": "2026.4",
+            "model": {"physics": {"rcmethod": {"value": 1}, "rc_method": {"value": 2}}},
+        },
+    )
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(source, tmp_path / "out.yml")
+    assert caught.value.location == "model.physics"
+    assert _clash_data(caught.value) == [
+        ("rc_method", [("rc_method", "newer", None), ("rcmethod", "old", "2026.5")])
+    ]
+
+
+@pytest.mark.parametrize("output_format", ["text", "json"])
+def test_suews_convert_reports_two_spellings(output_format, tmp_path):
+    """The refusal reaches the user through ``suews convert`` intact.
+
+    The command exits with a user error and its output names the location,
+    both spellings, which one is old and since when, and what to remove.
+    """
+    name = "tank_volume_spellings_2026.6.5"
+    result = CliRunner().invoke(
+        convert_table_cmd,
+        [
+            "-i",
+            str(_VARIANTS / f"{name}.input.yml"),
+            "-o",
+            str(tmp_path / "out.yml"),
+            "-f",
+            _MANIFEST["variants"][name]["from_ver"],
+            "--format",
+            output_format,
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    if output_format == "json":
+        [error] = json.loads(result.stdout)["errors"]
+        message = error["message"]
+    else:
+        message = result.stderr
+    for part in (
+        "sites[0].properties.building_archetype",
+        "'water_tank_water_volume' (newer spelling)",
+        "'WaterTankWaterVolume' (old spelling, replaced at schema 2026.5)",
+        "remove 'WaterTankWaterVolume'",
+    ):
+        assert part in message
+    assert not (tmp_path / "out.yml").exists()
+
+
+def test_the_layer_renames_reach_roofs_and_walls_only(tmp_path):
+    """A fused surface key is renamed in roof and wall layers, not elsewhere.
+
+    The roof and wall layers carry three surface fields of their own; the
+    converter reaches them through the model tree. The same key in a mapping
+    no class holding it sits in stays as written.
+    """
+    layer = {"wetthresh": {"value": 0.5}}
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": "2026.4",
+            "sites": [
+                {
+                    "properties": {
+                        "vertical_layers": {
+                            "roofs": [dict(layer)],
+                            "walls": [dict(layer)],
+                        },
+                        "snow": dict(layer),
+                    }
+                }
+            ],
+        },
+    )
+    out = tmp_path / "out.yml"
+    upgrade_yaml(source, out)
+    props = _load(out)["sites"][0]["properties"]
+    for kind in ("roofs", "walls"):
+        assert props["vertical_layers"][kind] == [{"wet_threshold": {"value": 0.5}}]
+    assert "wetthresh" in props["snow"]
+    assert "wet_threshold" not in props["snow"]
 
 
 def test_the_full_variants_load(tmp_path):

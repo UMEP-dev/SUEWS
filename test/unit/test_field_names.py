@@ -355,7 +355,7 @@ def _class_applied_tables():
 
     Found from today's source: a table name referenced inside a class of
     ``supy.data_model.core``. Tables applied by module-level functions (the
-    STEBBS fold, Phase A, the converter) have no owner this can read, so they
+    STEBBS fold, the key pre-check, the converter) have no owner this can read, so they
     are covered by spelling only.
     """
     renames = importlib.import_module("supy.data_model.core.field_renames")
@@ -946,3 +946,68 @@ def test_building_layers_carry_the_surface_renames():
     for owner in ("RoofLayer", "WallLayer"):
         assert fn.name_at(owner, "wetthresh", "2026.4") == "wetthresh"
         assert fn.name_at(owner, "wetthresh", "2026.5") == "wet_threshold"
+
+
+# -- One spelling per field ---------------------------------------------------
+
+
+def test_rename_key_keeps_the_place_and_never_overwrites():
+    """The one rename step keeps a key's place and refuses a held target."""
+    node = {"a": 1, "soilstorecap": 2, "z": 3}
+    assert fn.rename_key(node, "RoofLayer", "soilstorecap", "soil_store_capacity")
+    assert list(node) == ["a", "soil_store_capacity", "z"]
+    assert not fn.rename_key(node, "RoofLayer", "soilstorecap", "soil_store_capacity")
+
+    held = {"soilstorecap": 2, "soil_store_capacity": 5}
+    with pytest.raises(fn.SpellingClashError) as caught:
+        fn.rename_key(held, "RoofLayer", "soilstorecap", "soil_store_capacity", "roof")
+    assert held == {"soilstorecap": 2, "soil_store_capacity": 5}
+    assert caught.value.location == "roof"
+    [clash] = caught.value.clashes
+    assert [(s.spelling, s.role, s.changed_at) for s in clash.spellings] == [
+        ("soil_store_capacity", "newer", None),
+        ("soilstorecap", "old", "2026.5"),
+    ]
+
+
+def test_spellings_by_age_follow_the_last_time_a_spelling_was_left():
+    """A round trip leaves the name it returned to as the newest spelling."""
+    aged = fn.spellings_by_age(
+        "StebbsProperties", ("DaylightControl", "control_daylight", "daylight_control")
+    )
+    assert [(s.spelling, s.role) for s in aged] == [
+        ("daylight_control", "newer"),
+        ("control_daylight", "old"),
+        ("DaylightControl", "old"),
+    ]
+
+
+def test_an_accepted_spelling_is_described_as_accepted():
+    """A bridge spelling the loader took is never reported as a replaced name."""
+    aged = fn.spellings_by_age(
+        "StebbsProperties", ("DestinationWasteHeat", "destination_waste_heat")
+    )
+    assert [(s.spelling, s.role, s.changed_at) for s in aged] == [
+        ("destination_waste_heat", "newer", None),
+        ("DestinationWasteHeat", "accepted", "2026.6.dev4"),
+    ]
+    message = str(
+        fn.SpellingClashError(
+            "stebbs", (fn.SpellingClash("StebbsProperties", "x", aged),)
+        )
+    )
+    assert "accepted at schema 2026.6.dev4 but never the field's name" in message
+    assert "replaced" not in message
+
+
+def test_rename_collisions_replay_the_window_on_the_documents_keys():
+    """A collision is found by the same hops, named by the keys as written."""
+    keys = ["DeepSoilTemperature", "temperature_air_annual_mean", "other"]
+    [clash] = fn.rename_collisions(
+        "StebbsProperties", keys, "2026.1", CURRENT_SCHEMA_VERSION
+    )
+    assert [s.spelling for s in clash.spellings] == [
+        "temperature_air_annual_mean",
+        "DeepSoilTemperature",
+    ]
+    assert fn.rename_collisions("StebbsProperties", keys[1:], "2026.1", "2026.4") == ()

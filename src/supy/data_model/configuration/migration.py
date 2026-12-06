@@ -181,14 +181,21 @@ class SchemaMigrator:
                 f"No migration path available from schema {from_version} to {to_version}"
             )
 
+        # A document that spells one field twice is refused before any step
+        # runs, by the spellings it uses (Ting Sun, 6 Dec 2026).
+        from ...util.converter.yaml_upgrade import (
+            apply_migration_handler,
+            reject_rename_collisions,
+        )
+
+        reject_rename_collisions(config, from_version, to_version)
+
         # Apply migrations in sequence
         current_version = from_version
         for next_version in migration_path:
             handler_key = (current_version, next_version)
             if handler_key in self.migration_handlers:
                 logger.info(f"Migrating from {current_version} to {next_version}")
-                from ...util.converter.yaml_upgrade import apply_migration_handler
-
                 config = apply_migration_handler(
                     self.migration_handlers[handler_key],
                     config,

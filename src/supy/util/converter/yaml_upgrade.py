@@ -155,26 +155,23 @@ def _walk_site_container(cfg: dict, name: str) -> Iterable[dict]:
             yield container
 
 
-def _rename_field(arch: dict, old_name: str, new_name: str) -> bool:
-    """Rename `old_name` to `new_name` in-place on `arch`.
+def _rename_field(
+    arch: dict, old_name: str, new_name: str, cls: str, where: str
+) -> bool:
+    """Apply one ledger rename through :func:`ledger.rename_key` and log it.
 
-    Logs the rename when it fires (so the user sees their value followed
-    the rename instead of disappearing). Returns True iff a rename happened.
-    No-op when `old_name` is absent. If `new_name` already exists, the
-    user-supplied `new_name` wins (fresh value preserved over stale one).
+    A rename never overwrites or drops a value: a held target raises
+    :class:`SpellingClashError`. :func:`reject_rename_collisions` reports such
+    a document before any handler runs, by the spellings the document uses;
+    this refusal is the guarantee behind it.
     """
-    if old_name not in arch:
-        return False
-    value = arch.pop(old_name)
-    if new_name in arch:
-        _log(
-            f"[yaml-upgrade]   rename {old_name!r} -> {new_name!r} skipped "
-            f"(target already present, dropping stale {old_name!r} value)"
-        )
-        return False
-    arch[new_name] = value
-    _log(f"[yaml-upgrade]   renamed {old_name!r} -> {new_name!r}")
-    return True
+    try:
+        renamed = ledger.rename_key(arch, cls, old_name, new_name, where)
+    except ledger.SpellingClashError as clash:
+        raise SpellingClashError(clash.location, clash.clashes) from None
+    if renamed:
+        _log(f"[yaml-upgrade]   renamed {old_name!r} -> {new_name!r}")
+    return renamed
 
 
 def _apply_co2params_renames(cfg: dict) -> None:
@@ -271,37 +268,34 @@ def _apply_ledger_renames(
 
     The renames come from :func:`ledger.renames_between`, one hop at a
     time in the order the ledger records them, for every node of the model
-    classes named in *owners*. A node that spells one field more than one way
-    is refused first (:func:`_reject_spelling_clashes`), so the converter
-    never picks between two values. Each hop goes through ``_rename_field``
-    and is logged.
+    classes named in *owners*. Each hop goes through ``_rename_field``, which
+    is logged and refuses a hop whose target is already held.
     """
     for cls, where, node in _ledger_containers(cfg, owners):
-        _reject_spelling_clashes(cls, where, node)
         for old, new in ledger.renames_between(cls, v_from, v_to):
-            _rename_field(node, old, new)
+            _rename_field(node, old, new, cls, where)
 
 
-def _describe_spelling(spelling: ledger.Spelling) -> str:
-    if spelling.role == "current":
-        return f"'{spelling.spelling}' (current name)"
-    if spelling.role == "public":
-        return f"'{spelling.spelling}' (public spelling)"
-    since = f", replaced at schema {spelling.changed_at}" if spelling.changed_at else ""
-    return f"'{spelling.spelling}' (old spelling{since})"
+def reject_rename_collisions(cfg: dict, v_from: str, v_to: str) -> None:
+    """Refuse a document whose upgrade would rename a key onto another key.
 
-
-def _reject_spelling_clashes(cls: str, where: str, node: dict) -> None:
-    """Refuse a mapping that spells one field of *cls* more than one way.
-
-    A document should hold one spelling per field (Ting Sun, 6 Dec 2026): the
-    converter never picks between two values. The error carries the clashes
-    as data (:class:`SpellingClashError`), each spelling with its role in the
-    field-name ledger.
+    Replays, for every mapping the model tree holds, the ledger's renames
+    from *v_from* to *v_to* on its keys (:func:`ledger.rename_collisions`),
+    before any handler runs, so the error names the spellings the document
+    uses. A document must hold one spelling per field (Ting Sun,
+    6 Dec 2026): the converter never picks between two values. Labels the
+    ledger does not order are left to ``_rename_field``'s own refusal.
     """
-    clashes = ledger.spelling_clashes(cls, node)
-    if clashes:
-        raise SpellingClashError(where, clashes)
+    if v_from == "2026.5":
+        # A file labelled 2026.5 takes every rename dated 2026.5 (that release
+        # collapsed its development cycle; see ``_migrate_2026_5_to_current``).
+        v_from = "2026.4"
+    if not ledger.precedes(v_from, v_to):
+        return
+    for cls, where, node in _ledger_containers(cfg, _all_owners()):
+        clashes = ledger.rename_collisions(cls, node, v_from, v_to)
+        if clashes:
+            raise SpellingClashError(where, clashes)
 
 
 def _apply_first_ledger_renames_strict(
@@ -311,18 +305,13 @@ def _apply_first_ledger_renames_strict(
 
     The pairs come from :func:`ledger.first_renames`: a field the document
     spells by its *v_from* name takes one hop if *ref* made it, and every
-    other hop is left to the handlers that follow. The new key takes the old key's place
-    in its mapping. A mapping that holds two spellings of one field is refused
-    first (:func:`_reject_spelling_clashes`).
+    other hop is left to the handlers that follow. The new key takes the old
+    key's place in its mapping. A hop whose target is already held is refused,
+    as in ``_rename_field``.
     """
     for cls, where, node in _ledger_containers(cfg, owners):
-        _reject_spelling_clashes(cls, where, node)
         for old, new in ledger.first_renames(cls, v_from, v_to, ref):
-            if old not in node or new in node:
-                continue
-            items = list(node.items())
-            node.clear()
-            node.update((new if key == old else key, value) for key, value in items)
+            _rename_field(node, old, new, cls, where)
 
 
 def _drop_obsolete_field(arch: dict, name: str, reason: str) -> bool:
@@ -3558,30 +3547,13 @@ class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
 
 
-class SpellingClashError(YamlUpgradeError):
-    """A mapping spells one field more than one way.
+class SpellingClashError(ledger.SpellingClashError, YamlUpgradeError):
+    """A mapping spells one field more than one way (see the ledger's error).
 
-    ``location`` is where the mapping sits in the document and ``clashes``
-    holds one :class:`~supy.data_model.core.field_names.SpellingClash` per
-    field, each spelling with its ledger role (``current``, ``public`` or
-    ``old``, with the schema version an old spelling was replaced at).
+    Raised by the converter so ``suews convert`` reports it as an upgrade
+    error; ``location`` and ``clashes`` are as in
+    :class:`supy.data_model.core.field_names.SpellingClashError`.
     """
-
-    def __init__(self, location: str, clashes: tuple) -> None:
-        self.location = location or "<root>"
-        self.clashes = clashes
-        lines = [
-            f"{' and '.join(_describe_spelling(s) for s in clash.spellings)} "
-            f"{'both' if len(clash.spellings) == 2 else 'all'} name '{clash.field}'"
-            for clash in clashes
-        ]
-        super().__init__(
-            f"Two spellings of one field at {self.location}: "
-            + "; ".join(lines)
-            + ". Keep only "
-            + ", ".join(f"'{clash.field}'" for clash in clashes)
-            + " and remove the other spelling."
-        )
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -3676,6 +3648,7 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
+    reject_rename_collisions(cfg, source_schema, target_schema)
     for (from_s, to_s), handler in _resolve_handler_chain(
         source_schema, target_schema
     ):
@@ -3715,6 +3688,7 @@ def upgrade_soil_observation(
 __all__ = [
     "SoilMigrationContext",
     "SpellingClashError",
+    "reject_rename_collisions",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

@@ -68,8 +68,7 @@ This module contains:
 - ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
   which share shading requirements across parameter models, full
   configurations and raw YAML diagnostics.
-- ``STEBBS_CAPACITANCE_PARAMETERISE`` and
-  ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED``, the wall bulk-material fields
+- ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED``, the wall bulk-material fields
   the kernel reads whenever ``capacitance`` is ``parameterise`` (gh#2661),
   consumed by ``SUEWSConfig`` and by the window-to-wall cleanup planner
   (``pipeline.patches.plan_stebbsmethod_wwr_patches``) so the planner never
@@ -128,9 +127,9 @@ def stebbs_shading_requirements(mode: int | None) -> dict[str, str]:
 
 
 # Wall bulk-material fields ``gen_building`` passes to ``calculate_x1`` whenever
-# ``capacitance`` is ``parameterise`` (code 2), at every window-to-wall ratio
-# including 1 (``suews_phys_stebbs.f95``, ``RC_PARAMETERISE`` branch).
-STEBBS_CAPACITANCE_PARAMETERISE: int = 2
+# ``capacitance`` is ``parameterise`` (``RCMethod.PARAMETERISE``), at every
+# window-to-wall ratio including 1 (``suews_phys_stebbs.f95``,
+# ``RC_PARAMETERISE`` branch).
 STEBBS_PARAMETERISED_WALL_BULK_REQUIRED: tuple[str, ...] = (
     "thickness_wall",
     "density_wall",

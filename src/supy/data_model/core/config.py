@@ -194,7 +194,6 @@ from ..validation.required_fields import (
     SOIL_REQUIRED,
     SPARTACUS_BUILDING_STORAGE_METHODS,
     SPARTACUS_OBSERVED_STORAGE_METHOD,
-    STEBBS_CAPACITANCE_PARAMETERISE,
     STEBBS_PARAMETERISED_WALL_BULK_REQUIRED,
     STEBBS_SHADING_REQUIRED_MODES,
     THERMAL_LAYER_COUNT,
@@ -4234,7 +4233,7 @@ class SUEWSConfig(DataModelBase):
                 *archetype_required,
                 "fraction_heat_capacity_roof_external",
             ]
-        elif rcmethod_val == STEBBS_CAPACITANCE_PARAMETERISE:
+        elif rcmethod_val == 2:
             # gen_building() calls calculate_x1 unconditionally for BOTH wall and
             # roof when rcmethod == 2 (suews_phys_stebbs.f95:2692-2697), even
             # when ratio_window_to_wall == 1.0.

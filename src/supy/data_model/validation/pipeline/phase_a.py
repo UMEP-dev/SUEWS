@@ -1,11 +1,11 @@
 from copy import deepcopy
-from functools import lru_cache
+from functools import cache, lru_cache
 import hashlib
 import io
 import os
 from pathlib import Path
 import re
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 import pandas as pd
 import yaml
 
@@ -877,18 +877,6 @@ _SCHEMA_SKIP_OPTIONAL_FIELDS = frozenset(
 # incomplete top-level YAML document (even though Pydantic supplies factories).
 _REQUIRED_STRUCTURAL_ROOT_KEYS = frozenset({"model", "sites"})
 
-# Critical STEBBS leaf keys that must be declared explicitly when stebbs is
-# omitted from ``model.physics``. ``enabled`` and ``parameters`` are omitted
-# because they are default-backed toggles (gh#1456).
-_STEBBS_CRITICAL_PLACEHOLDER = {
-    "capacitance": {"value": None},
-    "setpoint": {"value": None},
-    "same_albedo_wall": {"value": None},
-    "same_albedo_roof": {"value": None},
-    "same_emissivity_wall": {"value": None},
-    "same_emissivity_roof": {"value": None},
-}
-
 
 def _is_refvalue_model(model_cls) -> bool:
     """Return True when *model_cls* is ``RefValue`` or a parametrised ``RefValue[T]``."""
@@ -939,10 +927,8 @@ def _field_has_non_none_default(field_info) -> bool:
     return val is not None
 
 
-def _critical_physics_placeholder(full_path: str, field_info):
+def _critical_physics_placeholder(field_info):
     """Build the null placeholder structure written for a missing critical physics key."""
-    if full_path == "model.physics.stebbs":
-        return deepcopy(_STEBBS_CRITICAL_PLACEHOLDER)
     nested = _extract_nested_model_type(field_info.annotation)
     if _is_refvalue_model(nested):
         return {"value": None}
@@ -1107,7 +1093,7 @@ def _fill_default(node: object, segments: list[str], default: object) -> object:
     Containers on the way are copied, never changed in place; an absent
     container is created, as the model builds an omitted block from its
     defaults. A value that is present (null and malformed values included) is
-    left as it is.
+    left as it is, and so is a block written as a scalar.
     """
     head, rest = segments[0], segments[1:]
     if head == "*":
@@ -1122,8 +1108,18 @@ def _fill_default(node: object, segments: list[str], default: object) -> object:
         return out
     if head not in out:
         out[head] = {}
+    elif _is_value_wrapper(out[head]):
+        # A scalar where a block belongs (a legacy ``stebbs: {value: 99}``
+        # the normaliser could not read) is malformed: filling a default
+        # into it would answer a switch the document never gave.
+        return node
     out[head] = _fill_default(out[head], rest, default)
     return out
+
+
+def _is_value_wrapper(node: object) -> bool:
+    """Return True when *node* is a ``{"value": ...}`` scalar wrapper."""
+    return isinstance(node, dict) and "value" in node and set(node) <= {"value", "ref"}
 
 
 def _phase_a_read_view(user_data: object) -> object:
@@ -1150,22 +1146,29 @@ def _phase_a_read_view(user_data: object) -> object:
         node = graph.nodes[source]
         segments = source.split(".")
         kind, _ = _leaf_kind(_schema_leaf(SUEWSConfig, source))
-        view = _coerce_present(view, segments, kind)
+
+        def convert(value, kind=kind, node=node):
+            return _source_as_model_reads(kind, node.owner, node.name, value)
+
+        view = _coerce_present(view, segments, convert)
         default = _schema_default(node.owner, node.name)
         if default is not _NO_DEFAULT:
             view = _fill_default(view, segments, default)
     return view
 
 
-def _source_as_model_reads(kind: str, value: object) -> object:
+def _source_as_model_reads(kind: str, owner: type, name: str, value: object) -> object:
     """Return a source value in the type the model gives it, or None.
 
     The model accepts spellings the read conditions do not compare as such:
-    ``stebbs.enabled`` written as ``0`` or ``"true"``, a fraction or a day
-    flag written as ``"0.0"``. They are read here with the converters the
-    model's own checks use. Switch names and codes need nothing: the read
-    conditions resolve them themselves. None leaves the value as written, so
-    a malformed one still answers unknown.
+    ``stebbs.enabled`` written as ``0`` or ``"true"``, an irrigation day
+    written as ``false`` or ``"0.0"``, a fraction written as ``"0.0"``. They
+    are read here as the model reads them: ``stebbs.enabled`` and land-cover
+    fractions with the converters the model's own checks use (which refuse a
+    boolean fraction), any other number with the field's own type. Switch
+    names and codes need nothing: the read conditions resolve them
+    themselves. None leaves the value as written, so a malformed one still
+    answers unknown.
     """
     from ...core.type import resolve_stebbs_enabled_bool  # ruff: ignore[import-outside-top-level]
     from ..rules.hard_invariants import coerce_land_cover_fraction  # ruff: ignore[import-outside-top-level]
@@ -1173,12 +1176,41 @@ def _source_as_model_reads(kind: str, value: object) -> object:
     if kind == "bool":
         # ``model.physics.stebbs.enabled`` is the one boolean source.
         return resolve_stebbs_enabled_bool(value)
-    if kind == "number":
+    if kind != "number":
+        return None
+    if name == "sfr":
         return coerce_land_cover_fraction(value)
-    return None
+    return _as_field_type(owner, name, value)
 
 
-def _coerce_present(node: object, segments: list[str], kind: str) -> object:
+def _as_field_type(owner: type, name: str, value: object) -> object:
+    """Return *value* parsed by the type of field *name* on *owner*, or None.
+
+    The field's own annotation and bounds decide, so this answers what the
+    model would hold; a value the model refuses gives None.
+    """
+    from pydantic import ValidationError  # ruff: ignore[import-outside-top-level]
+
+    from ...core.type import RefValue  # ruff: ignore[import-outside-top-level]
+
+    try:
+        parsed = _field_adapter(owner, name).validate_python(value)
+    except ValidationError:
+        return None
+    return parsed.value if isinstance(parsed, RefValue) else parsed
+
+
+@cache
+def _field_adapter(owner: type, name: str):
+    from pydantic import TypeAdapter  # ruff: ignore[import-outside-top-level]
+
+    info = owner.model_fields[name]
+    if not info.metadata:
+        return TypeAdapter(info.annotation)
+    return TypeAdapter(Annotated[info.annotation, *info.metadata])
+
+
+def _coerce_present(node: object, segments: list[str], convert) -> object:
     """Return *node* with the value present at *segments* in the model's type.
 
     Copy-on-write, as :func:`_fill_default`; an absent value stays absent and a
@@ -1188,17 +1220,17 @@ def _coerce_present(node: object, segments: list[str], kind: str) -> object:
     if head == "*":
         if not isinstance(node, list):
             return node
-        return [_coerce_present(item, rest, kind) for item in node]
+        return [_coerce_present(item, rest, convert) for item in node]
     if not isinstance(node, dict) or head not in node:
         return node
     child = node[head]
     if rest:
-        new_child = _coerce_present(child, rest, kind)
+        new_child = _coerce_present(child, rest, convert)
     elif isinstance(child, dict) and "value" in child:
-        value = _source_as_model_reads(kind, child["value"])
+        value = convert(child["value"])
         new_child = child if value is None else {**child, "value": value}
     else:
-        value = _source_as_model_reads(kind, child)
+        value = convert(child)
         new_child = child if value is None else value
     if new_child is child:
         return node
@@ -1229,7 +1261,24 @@ def _read_positions(full_path: str, user_data: object, length: int) -> int:
     idx = int(match.group(1))
     if not isinstance(sites, list) or idx >= len(sites):
         return length
-    return min(length, max(detect_site_nlayer(sites[idx]), 0))
+    nlayer = _site_nlayer_as_model_reads(sites[idx])
+    return length if nlayer is None else min(length, nlayer)
+
+
+def _site_nlayer_as_model_reads(site: object) -> int | None:
+    """Return the ``nlayer`` the model gives *site*, or None when it refuses it.
+
+    An omitted count takes the model's default. A count the model refuses
+    (``2.5``, ``0``, ``-1``, null) gives None, so no position is skipped on
+    its account and the refusal is reported where it is checked.
+    """
+    from ...core.surface import VerticalLayers  # ruff: ignore[import-outside-top-level]
+
+    properties = site.get("properties") if isinstance(site, dict) else None
+    layers = properties.get("vertical_layers") if isinstance(properties, dict) else None
+    if not isinstance(layers, dict) or "nlayer" not in layers:
+        return _schema_default(VerticalLayers, "nlayer")
+    return _as_field_type(VerticalLayers, "nlayer", layers["nlayer"])
 
 
 def find_missing_parameters_from_schema(
@@ -1316,7 +1365,7 @@ def find_missing_parameters_from_schema(
                     missing.append(
                         (
                             full_path,
-                            _critical_physics_placeholder(full_path, field_info),
+                            _critical_physics_placeholder(field_info),
                             True,
                         )
                     )

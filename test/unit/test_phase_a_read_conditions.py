@@ -10,17 +10,25 @@ beside it, so a test passes only while the gate holds in both directions:
   zero (also written ``"0.0"``) is not reported; on the same surface with a
   positive fraction it is;
 - with STEBBS off, in any spelling the model accepts (``false``, ``0``,
-  ``"false"``), its switches are not required;
+  ``"false"``), its switches are not required; a legacy ``stebbs`` toggle the
+  model cannot read leaves them required, as an omitted block does not;
+- with STEBBS on, the four ``same_*`` switches the model never reads are not
+  reported when omitted, while ``capacitance`` is;
+- an irrigation day written as ``false``, ``0.0`` or ``"0"`` is read as no
+  irrigation that day, as the model reads it, and ``1`` or ``true`` as
+  irrigation;
 - a snow parameter omitted while ``snow_use`` is omitted (its default is off)
   is not reported; with ``snow_use`` on it is;
 - a roof or wall entry beyond its site's ``nlayer`` is a list-length error
   only: a field omitted there is not reported, while the same field omitted
-  inside ``nlayer`` is (two sites with different ``nlayer``).
+  inside ``nlayer`` is (two sites with different ``nlayer``); an ``nlayer``
+  the model refuses bounds nothing.
 """
 
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 import pytest
 
@@ -36,14 +44,28 @@ pytestmark = [
 ]
 
 _SAMPLE = trv_supy_module / "sample_data" / "sample_config.yml"
+_STEBBS_SAMPLE = (
+    Path(__file__).parents[1] / "fixtures/data_test/stebbs_test/sample_config.yml"
+)
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
 _MISSING_CODES = ("A.MISSING_PARAM", "A.MISSING_PARAM.CRITICAL")
+
+
+def _load(path: Path) -> dict:
+    mapping = safe_load_yaml(path.read_text(encoding="utf-8"))
+    flatten_physics_in_config(mapping)
+    return mapping
 
 
 @pytest.fixture(scope="module")
 def sample() -> dict:
-    mapping = safe_load_yaml(_SAMPLE.read_text(encoding="utf-8"))
-    flatten_physics_in_config(mapping)
-    return mapping
+    return _load(_SAMPLE)
+
+
+@pytest.fixture(scope="module")
+def stebbs_sample() -> dict:
+    """A setting with STEBBS on that the model accepts."""
+    return _load(_STEBBS_SAMPLE)
 
 
 def _set(node: dict, key: str, value) -> None:
@@ -106,6 +128,72 @@ def test_stebbs_switches_not_required_when_stebbs_is_off(sample, enabled):
     assert "model.physics.stebbs.capacitance" not in missing
     assert "model.physics.stebbs.setpoint" not in missing
     assert report.is_config_runnable, [i.message for i in report.errors]
+
+
+@pytest.mark.parametrize(
+    ("stebbs", "reported"),
+    [({"value": 99}, True), ({"value": 0}, False), (None, False)],
+)
+def test_unreadable_legacy_stebbs_toggle_keeps_its_switches_required(
+    sample, stebbs, reported
+):
+    """A legacy ``stebbs`` toggle the model cannot read answers unknown, so the
+    switches stay required; a valid legacy ``0`` and an omitted block (off by
+    default) do not require them."""
+    mapping = copy.deepcopy(sample)
+    if stebbs is None:
+        del mapping["model"]["physics"]["stebbs"]
+    else:
+        mapping["model"]["physics"]["stebbs"] = stebbs
+
+    missing = _missing(_report(mapping))
+
+    assert ("model.physics.stebbs.capacitance" in missing) is reported
+    assert ("model.physics.stebbs.setpoint" in missing) is reported
+
+
+@pytest.mark.parametrize(
+    ("field", "reported"),
+    [
+        ("same_albedo_roof", False),
+        ("same_albedo_wall", False),
+        ("same_emissivity_roof", False),
+        ("same_emissivity_wall", False),
+        ("capacitance", True),
+    ],
+)
+def test_stebbs_on_reports_only_switches_the_model_reads(
+    stebbs_sample, field, reported
+):
+    mapping = copy.deepcopy(stebbs_sample)
+    assert mapping["model"]["physics"]["stebbs"]["enabled"] in (True, {"value": True})
+    del mapping["model"]["physics"]["stebbs"][field]
+
+    missing = _missing(_report(mapping))
+
+    assert (f"model.physics.stebbs.{field}" in missing) is reported
+
+
+@pytest.mark.parametrize(
+    ("monday", "reported"),
+    [(False, False), (0.0, False), ("0", False), (1, True), (True, True)],
+)
+def test_irrigation_day_read_as_the_model_reads_it(sample, monday, reported):
+    """With water use modelled, the irrigation start is read only when some day
+    irrigates; every other day is written ``0.0``."""
+    mapping = copy.deepcopy(sample)
+    _set(mapping["model"]["physics"], "water_use", 0)
+    irrigation = _properties(mapping)["irrigation"]
+    for day in _DAYS:
+        _set(irrigation["daywat"], day, 0.0)
+    _set(irrigation["daywat"], "monday", monday)
+    del irrigation["ie_start"]
+
+    report = _report(mapping)
+
+    assert ("sites[0].properties.irrigation.ie_start" in _missing(report)) is reported
+    if not reported:
+        assert report.is_config_runnable, [i.message for i in report.errors]
 
 
 @pytest.mark.parametrize(("snow_use", "reported"), [(None, False), (1, True)])
@@ -176,3 +264,20 @@ def test_layer_field_reported_only_below_its_site_nlayer(sample, facet, site, re
             if issue.code == "A.DIMENSION_MISMATCH"
         }
         assert dimension == {facet_path}
+
+
+@pytest.mark.parametrize("nlayer", [2.5, -1, 0])
+def test_refused_nlayer_bounds_no_layer(sample, nlayer):
+    """An ``nlayer`` the model refuses does not hide an entry: the omission at
+    index 2 is reported as it is under ``nlayer`` 3."""
+    mapping = copy.deepcopy(sample)
+    physics = mapping["model"]["physics"]
+    _set(physics, "net_radiation", 1003)
+    _set(physics, "storage_heat", 5)
+    layers = _properties(mapping)["vertical_layers"]
+    _set(layers, "nlayer", nlayer)
+    del layers["roofs"][2]["soil_store_capacity"]
+
+    missing = _missing(_report(mapping))
+
+    assert "sites[0].properties.vertical_layers.roofs[2].soil_store_capacity" in missing

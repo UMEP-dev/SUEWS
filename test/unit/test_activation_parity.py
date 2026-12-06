@@ -54,6 +54,14 @@ observed soil moisture needs an observation layer), the value is evaluated
 once more with exactly that companion change, labelled
 ``switch=MEMBER+other=MEMBER`` (or ``+soil_observation``).
 
+What is not compared. Only the answers on paths both walkers ask about are
+compared; on a path only one walker asks about, the visit is recorded but the
+answer is not, so a change of answer there (for example below
+``model.physics.stebbs``, where the pre-check stops and the engine descends)
+is not seen. The settings vary switches only: a branch of either predicate
+that depends on land-cover fractions or on other data the sample holds fixed
+is exercised at the sample's values alone.
+
 The observations must equal ``known_activation_parity_gaps.json`` exactly. A
 test fails when a gap (or any other recorded observation) appears or
 disappears; update the ledger in the same change and say why in that change.
@@ -143,7 +151,7 @@ LEDGER_DESCRIPTION = (
     "same change and say why."
 )
 
-# One setting's observations: {section: {key: {wildcarded path, ...}}}.
+# One setting's observations: {section: {key: {concrete path, ...}}}.
 Observation = dict[str, dict[str, set[str]]]
 
 

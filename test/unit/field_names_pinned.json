@@ -157,7 +157,70 @@
     "power_water_heating_max",
     "max_power_heating_system_water"
    ]
-  }
+  },
+  "keys": [
+   "BuildingCount",
+   "BuildingName",
+   "CoolingSetpointTemperature",
+   "CoolingSetpointTemperatureProfile",
+   "FloorThickness",
+   "FootprintArea",
+   "GroundFloorCp",
+   "GroundFloorDensity",
+   "GroundFloorEffectiveConductivity",
+   "HeatingSetpointTemperature",
+   "HeatingSetpointTemperatureProfile",
+   "InternalMassArea",
+   "InternalMassCp",
+   "InternalMassDensity",
+   "InternalMassEmissivity",
+   "MaxHeatingPower",
+   "MaximumHotWaterHeatingPower",
+   "MetabolismProfile",
+   "Occupants",
+   "RatioInternalVolume",
+   "RoofAbsorbtivity",
+   "RoofCp",
+   "RoofDensity",
+   "RoofEffectiveConductivity",
+   "RoofExternalEmissivity",
+   "RoofInternalEmissivity",
+   "RoofOuterCapFrac",
+   "RoofReflectivity",
+   "RoofThickness",
+   "RoofTransmissivity",
+   "RoofextCp",
+   "RoofextDensity",
+   "RoofextEffectiveConductivity",
+   "RoofextThickness",
+   "WWR",
+   "WallAbsorbtivity",
+   "WallCp",
+   "WallDensity",
+   "WallEffectiveConductivity",
+   "WallExternalArea",
+   "WallExternalEmissivity",
+   "WallInternalEmissivity",
+   "WallOuterCapFrac",
+   "WallReflectivity",
+   "WallThickness",
+   "WallTransmissivity",
+   "WallextCp",
+   "WallextDensity",
+   "WallextEffectiveConductivity",
+   "WallextThickness",
+   "WaterTankWaterVolume",
+   "WindowAbsorbtivity",
+   "WindowCp",
+   "WindowDensity",
+   "WindowEffectiveConductivity",
+   "WindowExternalEmissivity",
+   "WindowInternalEmissivity",
+   "WindowReflectivity",
+   "WindowThickness",
+   "WindowTransmissivity",
+   "stebbs_Height"
+  ]
  },
  "ArchetypeProperties loader": {
   "differences": {
@@ -171,78 +234,6 @@
    ]
   }
  },
- "ArchetypeProperties._ARCHETYPE_LEGACY_COL_NAMES": {
-  "differences": {},
-  "keys": [
-   "absorptivity_roof_external",
-   "absorptivity_wall_external",
-   "absorptivity_window_external",
-   "archetype_building_count",
-   "archetype_height",
-   "archetype_name",
-   "area_footprint",
-   "area_internal_mass",
-   "area_wall_external",
-   "conductivity_ground_floor",
-   "conductivity_roof",
-   "conductivity_roof_outer",
-   "conductivity_wall",
-   "conductivity_wall_outer",
-   "conductivity_window",
-   "density_ground_floor",
-   "density_internal_mass",
-   "density_roof",
-   "density_roof_outer",
-   "density_wall",
-   "density_wall_outer",
-   "density_window",
-   "emissivity_internal_mass",
-   "emissivity_roof_external",
-   "emissivity_roof_internal",
-   "emissivity_wall_external",
-   "emissivity_wall_internal",
-   "emissivity_window_external",
-   "emissivity_window_internal",
-   "fraction_heat_capacity_roof_external",
-   "fraction_heat_capacity_wall_external",
-   "max_power_heating_system_air",
-   "max_power_heating_system_water",
-   "occupants",
-   "power_air_heating_max",
-   "power_water_heating_max",
-   "profile_metabolism",
-   "profile_setpoint_temperature_cooling_air",
-   "profile_setpoint_temperature_heating_air",
-   "profile_temperature_air_cooling_setpoint",
-   "profile_temperature_air_heating_setpoint",
-   "ratio_internal_mass_volume",
-   "ratio_window_to_wall",
-   "reflectivity_roof_external",
-   "reflectivity_wall_external",
-   "reflectivity_window_external",
-   "setpoint_temperature_cooling_air",
-   "setpoint_temperature_heating_air",
-   "specific_heat_capacity_ground_floor",
-   "specific_heat_capacity_internal_mass",
-   "specific_heat_capacity_roof",
-   "specific_heat_capacity_roof_outer",
-   "specific_heat_capacity_wall",
-   "specific_heat_capacity_wall_outer",
-   "specific_heat_capacity_window",
-   "temperature_air_cooling_setpoint",
-   "temperature_air_heating_setpoint",
-   "thickness_ground_floor",
-   "thickness_roof",
-   "thickness_roof_outer",
-   "thickness_wall",
-   "thickness_wall_outer",
-   "thickness_window",
-   "transmissivity_roof_external",
-   "transmissivity_wall_external",
-   "transmissivity_window_external",
-   "volume_hot_water_tank"
-  ]
- },
  "BldgsProperties loader": {
   "differences": {}
  },
@@ -250,19 +241,47 @@
   "differences": {}
  },
  "CO2PARAMS_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "co2pointsource",
+   "ef_umolco2perj",
+   "enef_v_jkm",
+   "fcef_v_kgkm",
+   "frfossilfuel_heat",
+   "frfossilfuel_nonheat",
+   "humactivity_24hr",
+   "maxfcmetab",
+   "maxqfmetab",
+   "minfcmetab",
+   "minqfmetab",
+   "trafficrate",
+   "trafficunits",
+   "traffprof_24hr"
+  ]
  },
  "CO2Params loader": {
   "differences": {}
  },
  "DECTRPROPERTIES_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "capmax_dec",
+   "capmin_dec",
+   "dectreeh",
+   "faidectree",
+   "pormax_dec",
+   "pormin_dec"
+  ]
  },
  "DectrProperties loader": {
   "differences": {}
  },
  "EVETRPROPERTIES_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "evetreeh",
+   "faievetree"
+  ]
  },
  "EvetrProperties loader": {
   "differences": {}
@@ -271,7 +290,17 @@
   "differences": {}
  },
  "LAIPARAMS_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "baset",
+   "basete",
+   "gddfull",
+   "laimax",
+   "laimin",
+   "laipower",
+   "laitype",
+   "sddfull"
+  ]
  },
  "LAIParams loader": {
   "differences": {}
@@ -283,7 +312,26 @@
   ]
  },
  "MODELPHYSICS_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "emissionsmethod",
+   "faimethod",
+   "gsmodel",
+   "netradiationmethod",
+   "ohmincqf",
+   "rcmethod",
+   "roughlenheatmethod",
+   "roughlenmommethod",
+   "rsllevel",
+   "rslmethod",
+   "setpointmethod",
+   "smdmethod",
+   "snowuse",
+   "stabilitymethod",
+   "stebbsmethod",
+   "storageheatmethod",
+   "waterusemethod"
+  ]
  },
  "MODELPHYSICS_SOIL_RENAMES": {
   "differences": {},
@@ -330,17 +378,41 @@
     "<absent>",
     "temperature_air_annual_mean"
    ],
+   "DestinationWasteHeat": [
+    "destination_waste_heat",
+    "<absent>"
+   ],
+   "FractionConvectiveHeating": [
+    "fraction_convective_heating",
+    "<absent>"
+   ],
    "IndoorAirStartTemperature": [
     "<absent>",
     "temperature_air_indoor_initial"
+   ],
+   "InternalShading": [
+    "internal_shading",
+    "<absent>"
    ],
    "OutdoorAirStartTemperature": [
     "<absent>",
     "temperature_air_outdoor_initial"
    ],
+   "RadiationThresholdShading": [
+    "radiation_threshold_shading",
+    "<absent>"
+   ],
+   "ReductionFactorShading": [
+    "reduction_factor_shading",
+    "<absent>"
+   ],
    "Roofx1": [
     "<absent>",
     "fraction_heat_capacity_roof_external"
+   ],
+   "TemperatureThresholdShading": [
+    "temperature_threshold_shading",
+    "<absent>"
    ],
    "Wallx1": [
     "<absent>",
@@ -376,7 +448,26 @@
   ]
  },
  "SNOWPARAMS_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "crwmax",
+   "crwmin",
+   "narp_emis_snow",
+   "preciplimit",
+   "preciplimitalb",
+   "radmeltfact",
+   "snowalbmax",
+   "snowalbmin",
+   "snowdensmax",
+   "snowdensmin",
+   "snowlimbldg",
+   "snowlimpaved",
+   "snowprof_24hr",
+   "tau_a",
+   "tau_f",
+   "tau_r",
+   "tempmeltfact"
+  ]
  },
  "STEBBSPROPERTIES_DEV12_RENAMES": {
   "differences": {},
@@ -701,6 +792,10 @@
     "hot_water_volume",
     "volume_hot_water"
    ],
+   "DestinationWasteHeat": [
+    "destination_waste_heat",
+    "<absent>"
+   ],
    "ExternalGroundConductivity": [
     "external_ground_conductivity",
     "thermal_conductivity_ground"
@@ -708,6 +803,10 @@
    "FloorInternalConvectionCoefficient": [
     "floor_internal_convection_coefficient",
     "convection_coefficient_ground_floor_internal"
+   ],
+   "FractionConvectiveHeating": [
+    "fraction_convective_heating",
+    "<absent>"
    ],
    "GroundDepth": [
     "ground_depth",
@@ -769,6 +868,10 @@
     "internal_mass_convection_coefficient",
     "convection_coefficient_internal_mass"
    ],
+   "InternalShading": [
+    "internal_shading",
+    "<absent>"
+   ],
    "LatentSensibleRatio": [
     "latent_sensible_ratio",
     "ratio_latent_sensible"
@@ -797,6 +900,14 @@
     "month_mean_air_temperature_diffmax",
     "temperature_air_month_mean_diffmax"
    ],
+   "RadiationThresholdShading": [
+    "radiation_threshold_shading",
+    "<absent>"
+   ],
+   "ReductionFactorShading": [
+    "reduction_factor_shading",
+    "<absent>"
+   ],
    "RoofExternalConvectionCoefficient": [
     "roof_external_convection_coefficient",
     "convection_coefficient_roof_external"
@@ -804,6 +915,10 @@
    "RoofInternalConvectionCoefficient": [
     "roof_internal_convection_coefficient",
     "convection_coefficient_roof_internal"
+   ],
+   "TemperatureThresholdShading": [
+    "temperature_threshold_shading",
+    "<absent>"
    ],
    "VentilationRate": [
     "ventilation_rate",
@@ -833,7 +948,63 @@
     "window_internal_convection_coefficient",
     "convection_coefficient_window_internal"
    ]
-  }
+  },
+  "keys": [
+   "AnnualMeanAirTemperature",
+   "ApplianceProfile",
+   "CoolingSystemCOP",
+   "DHWDensity",
+   "DHWSpecificHeatCapacity",
+   "DHWSurfaceArea",
+   "DHWVesselDensity",
+   "DHWVesselExternalWallConvectionCoefficient",
+   "DHWVesselInternalWallConvectionCoefficient",
+   "DHWVesselSpecificHeatCapacity",
+   "DHWVesselWallConductivity",
+   "DHWVesselWallEmissivity",
+   "DHWVesselWallThickness",
+   "DHWWaterVolume",
+   "DaylightControl",
+   "DestinationWasteHeat",
+   "ExternalGroundConductivity",
+   "FloorInternalConvectionCoefficient",
+   "FractionConvectiveHeating",
+   "GroundDepth",
+   "HeatingSystemEfficiency",
+   "HotWaterFlowProfile",
+   "HotWaterFlowRate",
+   "HotWaterHeatingEfficiency",
+   "HotWaterHeatingSetpointTemperature",
+   "HotWaterTankExternalWallConvectionCoefficient",
+   "HotWaterTankInternalWallConvectionCoefficient",
+   "HotWaterTankSpecificHeatCapacity",
+   "HotWaterTankWallConductivity",
+   "HotWaterTankWallDensity",
+   "HotWaterTankWallEmissivity",
+   "InitialIndoorTemperature",
+   "InitialOutdoorTemperature",
+   "InternalMassConvectionCoefficient",
+   "InternalShading",
+   "LatentSensibleRatio",
+   "LightingIlluminanceThreshold",
+   "LightingPowerDensity",
+   "MainsWaterTemperature",
+   "MaxCoolingPower",
+   "MetabolismThreshold",
+   "MonthMeanAirTemperature_diffmax",
+   "RadiationThresholdShading",
+   "ReductionFactorShading",
+   "RoofExternalConvectionCoefficient",
+   "RoofInternalConvectionCoefficient",
+   "TemperatureThresholdShading",
+   "VentilationRate",
+   "WallExternalConvectionCoefficient",
+   "WallInternalConvectionCoefficient",
+   "WaterTankSurfaceArea",
+   "WaterTankWallThickness",
+   "WindowExternalConvectionCoefficient",
+   "WindowInternalConvectionCoefficient"
+  ]
  },
  "STEBBS_PHYSICS_LEAF_RENAMES": {
   "differences": {
@@ -863,7 +1034,20 @@
   ]
  },
  "SURFACEPROPERTIES_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "irrfrac",
+   "ohm_threshsw",
+   "ohm_threshwd",
+   "sathydraulicconduct",
+   "snowpacklimit",
+   "soildensity",
+   "soildepth",
+   "soilstorecap",
+   "statelimit",
+   "storedrainprm",
+   "wetthresh"
+  ]
  },
  "SnowParams loader": {
   "differences": {}
@@ -877,137 +1061,51 @@
     "<absent>",
     "temperature_air_annual_mean"
    ],
+   "DestinationWasteHeat": [
+    "destination_waste_heat",
+    "<absent>"
+   ],
+   "FractionConvectiveHeating": [
+    "fraction_convective_heating",
+    "<absent>"
+   ],
    "IndoorAirStartTemperature": [
     "<absent>",
     "temperature_air_indoor_initial"
    ],
+   "InternalShading": [
+    "internal_shading",
+    "<absent>"
+   ],
    "OutdoorAirStartTemperature": [
     "<absent>",
     "temperature_air_outdoor_initial"
+   ],
+   "RadiationThresholdShading": [
+    "radiation_threshold_shading",
+    "<absent>"
+   ],
+   "ReductionFactorShading": [
+    "reduction_factor_shading",
+    "<absent>"
+   ],
+   "TemperatureThresholdShading": [
+    "temperature_threshold_shading",
+    "<absent>"
    ]
   }
- },
- "StebbsProperties._STEBBS_LEGACY_COL_NAMES": {
-  "differences": {},
-  "keys": [
-   "annual_mean_air_temperature",
-   "appliance_profile",
-   "area_hot_water_surface",
-   "area_hot_water_tank_surface",
-   "conductivity_hot_water_tank_wall",
-   "conductivity_hot_water_vessel_wall",
-   "control_daylight",
-   "convection_coefficient_ground_floor_internal",
-   "convection_coefficient_hot_water_tank_vessel_external",
-   "convection_coefficient_hot_water_tank_vessel_internal",
-   "convection_coefficient_hot_water_tank_wall_external",
-   "convection_coefficient_hot_water_tank_wall_internal",
-   "convection_coefficient_hot_water_vessel_wall_external",
-   "convection_coefficient_hot_water_vessel_wall_internal",
-   "convection_coefficient_internal_mass",
-   "convection_coefficient_roof_external",
-   "convection_coefficient_roof_internal",
-   "convection_coefficient_wall_external",
-   "convection_coefficient_wall_internal",
-   "convection_coefficient_window_external",
-   "convection_coefficient_window_internal",
-   "cooling_system_cop",
-   "daylight_control",
-   "density_hot_water",
-   "density_hot_water_tank_wall",
-   "density_hot_water_vessel_wall",
-   "depth_ground",
-   "destination_waste_heat",
-   "efficiency_cooling_system_air",
-   "efficiency_heating_system_air",
-   "efficiency_heating_system_water",
-   "emissivity_hot_water_tank_wall",
-   "emissivity_hot_water_vessel_wall",
-   "external_ground_conductivity",
-   "floor_internal_convection_coefficient",
-   "fraction_convective_heating",
-   "ground_depth",
-   "heating_system_efficiency",
-   "hot_water_density",
-   "hot_water_flow_profile",
-   "hot_water_flow_rate",
-   "hot_water_heating_efficiency",
-   "hot_water_heating_setpoint_temperature",
-   "hot_water_specific_heat_capacity",
-   "hot_water_surface_area",
-   "hot_water_tank_external_wall_convection_coefficient",
-   "hot_water_tank_internal_wall_convection_coefficient",
-   "hot_water_tank_specific_heat_capacity",
-   "hot_water_tank_surface_area",
-   "hot_water_tank_wall_conductivity",
-   "hot_water_tank_wall_density",
-   "hot_water_tank_wall_emissivity",
-   "hot_water_tank_wall_thickness",
-   "hot_water_vessel_density",
-   "hot_water_vessel_external_wall_convection_coefficient",
-   "hot_water_vessel_internal_wall_convection_coefficient",
-   "hot_water_vessel_specific_heat_capacity",
-   "hot_water_vessel_wall_conductivity",
-   "hot_water_vessel_wall_emissivity",
-   "hot_water_vessel_wall_thickness",
-   "hot_water_volume",
-   "initial_indoor_temperature",
-   "initial_outdoor_temperature",
-   "internal_mass_convection_coefficient",
-   "internal_shading",
-   "latent_sensible_ratio",
-   "lighting_illuminance_threshold",
-   "lighting_power_density",
-   "mains_water_temperature",
-   "max_cooling_power",
-   "max_power_cooling_system_air",
-   "metabolism_threshold",
-   "month_mean_air_temperature_diffmax",
-   "power_air_cooling_max",
-   "power_density_lighting",
-   "profile_appliance",
-   "profile_flow_hot_water",
-   "profile_hot_water_flow",
-   "radiation_threshold_shading",
-   "rate_flow_hot_water",
-   "rate_hot_water_flow",
-   "rate_ventilation",
-   "ratio_latent_sensible",
-   "reduction_factor_shading",
-   "roof_external_convection_coefficient",
-   "roof_internal_convection_coefficient",
-   "setpoint_temperature_heating_water",
-   "specific_heat_capacity_hot_water",
-   "specific_heat_capacity_hot_water_tank_wall",
-   "specific_heat_capacity_hot_water_vessel_wall",
-   "surface_area_hot_water",
-   "surface_area_hot_water_tank",
-   "temperature_air_annual_mean",
-   "temperature_air_indoor_initial",
-   "temperature_air_month_mean_diffmax",
-   "temperature_air_outdoor_initial",
-   "temperature_mains_water",
-   "temperature_threshold_shading",
-   "temperature_water_heating_setpoint",
-   "temperature_water_mains",
-   "thermal_conductivity_ground",
-   "thickness_hot_water_tank_wall",
-   "thickness_hot_water_vessel_wall",
-   "threshold_lighting_illuminance",
-   "threshold_metabolism",
-   "ventilation_rate",
-   "volume_hot_water",
-   "wall_external_convection_coefficient",
-   "wall_internal_convection_coefficient",
-   "window_external_convection_coefficient",
-   "window_internal_convection_coefficient"
-  ]
  },
  "SurfaceProperties loader": {
   "differences": {}
  },
  "VEGETATEDSURFACEPROPERTIES_RENAMES": {
-  "differences": {}
+  "differences": {},
+  "keys": [
+   "alpha_bioco2",
+   "beta_bioco2",
+   "maxconductance",
+   "theta_bioco2"
+  ]
  },
  "VegetatedSurfaceProperties loader": {
   "differences": {}
@@ -1021,17 +1119,41 @@
     "<absent>",
     "temperature_air_annual_mean"
    ],
+   "DestinationWasteHeat": [
+    "destination_waste_heat",
+    "<absent>"
+   ],
+   "FractionConvectiveHeating": [
+    "fraction_convective_heating",
+    "<absent>"
+   ],
    "IndoorAirStartTemperature": [
     "<absent>",
     "temperature_air_indoor_initial"
+   ],
+   "InternalShading": [
+    "internal_shading",
+    "<absent>"
    ],
    "OutdoorAirStartTemperature": [
     "<absent>",
     "temperature_air_outdoor_initial"
    ],
+   "RadiationThresholdShading": [
+    "radiation_threshold_shading",
+    "<absent>"
+   ],
+   "ReductionFactorShading": [
+    "reduction_factor_shading",
+    "<absent>"
+   ],
    "Roofx1": [
     "<absent>",
     "fraction_heat_capacity_roof_external"
+   ],
+   "TemperatureThresholdShading": [
+    "temperature_threshold_shading",
+    "<absent>"
    ],
    "Wallx1": [
     "<absent>",

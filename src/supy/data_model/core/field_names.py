@@ -16,11 +16,21 @@ Phase A validator) are meant to become views computed from these events
 
 Event kinds
 -----------
+``add``
+    The field first appears at ``at``, spelled ``new``; ``old`` is ``None``.
+    Upgrading past ``at`` changes nothing in a document.
 ``rename``
-    The field's name changes at ``at``; old spellings stay accepted as legacy.
+    The field's name changes at ``at``; upgrading a document past ``at``
+    applies it.
 ``alias``
     A public spelling for an attribute that keeps its internal name
-    (``snow`` -> ``snow_use``).
+    (``snow`` -> ``snow_use``); also accepted in current-version documents.
+
+The kind and the version decide who acts on an event; no event carries a
+per-reader switch. Where today's readers accept spellings that this rule
+does not give them (an old spelling the loader still takes, a bridge column
+name), the difference is listed by name in ``test/unit/test_field_names.py``
+for #2690 PR 2 to settle.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
@@ -42,6 +52,8 @@ whose handler or release introduced it. Not recorded:
 
 - Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``); they
   never reach the YAML surface.
+- The spellings the Fortran/Rust bridge keys state on (legacy column names
+  such as ``cpanohm``); they belong with the bridge consumer, not here.
 - Changes to accepted *values* (selector strings such as the retired
   ``frontal_area_index`` synonyms at ``2026.6.dev14``, profile key forms);
   those stay in the handlers.
@@ -58,12 +70,7 @@ from pydantic import BaseModel
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
-KINDS: tuple[str, ...] = ("rename", "alias", "fold", "retire")
-
-# The Fortran/Rust bridge still keys state on the spellings of schema 2026.4,
-# the last schema before the #1256 naming sweep. ``bridge_name`` walks back
-# through events after this version only.
-BRIDGE_EPOCH = "2026.4"
+KINDS: tuple[str, ...] = ("add", "rename", "alias", "fold", "retire")
 
 # ``rank`` components. A nested spelling outranks a flat one; within a shape a
 # public alias outranks the current name, which outranks a legacy spelling.
@@ -92,9 +99,10 @@ class Event:
     at : str
         Key of ``SCHEMA_VERSIONS`` at which the change takes effect.
     kind : str
-        One of ``rename``, ``alias``, ``fold``, ``retire``.
-    old : str
-        Spelling before the change (the public spelling for ``alias``).
+        One of ``add``, ``rename``, ``alias``, ``fold``, ``retire``.
+    old : str or None
+        Spelling before the change (the public spelling for ``alias``);
+        ``None`` for ``add``.
     new : str or None
         Spelling after the change (the internal name for ``alias``, a dotted
         path for ``fold``); ``None`` for ``retire``.
@@ -109,7 +117,7 @@ class Event:
     owner: str
     at: str
     kind: str
-    old: str
+    old: str | None
     new: str | None
     guard: str | None = None
     reason: str | None = None
@@ -119,6 +127,12 @@ class Event:
         """Reject an event whose fields do not fit its kind."""
         if self.kind not in KINDS:
             raise LedgerError(f"{self}: kind must be one of {KINDS}")
+        if self.kind == "add":
+            if self.old is not None or not self.new or "." in self.new:
+                raise LedgerError(f"{self}: an add has no old name and a flat new one")
+            return
+        if not self.old:
+            raise LedgerError(f"{self}: needs an old name")
         if self.kind == "retire":
             if self.new is not None or not self.reason:
                 raise LedgerError(
@@ -129,6 +143,10 @@ class Event:
             raise LedgerError(f"{self}: needs a new name that differs from old")
         if (self.kind == "fold") != ("." in self.new):
             raise LedgerError(f"{self}: only a fold targets a dotted nested path")
+
+
+def _adds(owner, at, ref, names):
+    return tuple(Event(owner, at, "add", None, new, ref=ref) for new in names)
 
 
 def _renames(owner, at, ref, pairs, *, guard=None):
@@ -1085,20 +1103,21 @@ EVENTS: tuple[Event, ...] = (
             ("humactivity_24hr", "profile_human_activity_24hr"),
         ),
     ),
-    # #1830: STEBBS shading and heating controls (2026.6.dev4). The fields were
-    # added in snake_case; the PascalCase spellings are the bridge column names,
-    # never written in a released YAML but accepted as legacy keys since then.
-    *_renames(
+    # #1830: STEBBS shading and heating controls (2026.6.dev4), added in
+    # snake_case; the (dev3 -> dev4) handler leaves documents unchanged. The
+    # loader also accepts their PascalCase bridge column names, which no YAML
+    # schema ever used; that is listed as a difference for #2690 PR 2.
+    *_adds(
         "StebbsProperties",
         "2026.6.dev4",
         "#1830",
         (
-            ("InternalShading", "internal_shading"),
-            ("ReductionFactorShading", "reduction_factor_shading"),
-            ("TemperatureThresholdShading", "temperature_threshold_shading"),
-            ("RadiationThresholdShading", "radiation_threshold_shading"),
-            ("DestinationWasteHeat", "destination_waste_heat"),
-            ("FractionConvectiveHeating", "fraction_convective_heating"),
+            "internal_shading",
+            "reduction_factor_shading",
+            "temperature_threshold_shading",
+            "radiation_threshold_shading",
+            "destination_waste_heat",
+            "fraction_convective_heating",
         ),
     ),
     # #1422: observed soil-water contract (2026.6.dev9). Value 2 is retired and
@@ -1257,6 +1276,12 @@ def _replay_events(
             continue
         if event.kind == "fold" and not folds:
             continue
+        if event.kind == "add":
+            if event.new in names:
+                raise LedgerError(f"{event}: {event.new!r} already names a field")
+            names[event.new] = event.new
+            fields[event.new] = len(fields)
+            continue
         if event.kind == "alias":
             if not _live(names, event.new) or event.old in names:
                 raise LedgerError(f"{event}: alias clashes with an existing spelling")
@@ -1303,7 +1328,7 @@ def owners() -> tuple[str, ...]:
 def renames_for(
     owner: str | None = None, version: str = CURRENT_SCHEMA_VERSION
 ) -> dict[str, str]:
-    """Map every accepted older or public spelling to its name at *version*.
+    """Map every older or public spelling to its name at *version*.
 
     Renames and public aliases are followed; folds are not (see
     :func:`folds_for`), so a folded key maps to its flat name. Retired
@@ -1405,24 +1430,6 @@ def rank(
     return shape, role
 
 
-def bridge_name(owner: str, current: str) -> str:
-    """Return the spelling the Fortran/Rust bridge keys *current* on.
-
-    Walks back through renames and folds after :data:`BRIDGE_EPOCH`; aliases
-    leave the internal name unchanged. A field born after the epoch takes the
-    oldest spelling recorded for it.
-    """
-    epoch = _index(BRIDGE_EPOCH)
-    scope = _scope(owner)
-    name = current
-    for event in reversed(_ordered()):
-        if event.owner not in scope or event.kind not in {"rename", "fold"}:
-            continue
-        if _index(event.at) > epoch and event.new == name:
-            name = event.old
-    return name
-
-
 def history(owner: str, spelling: str) -> tuple[Event, ...]:
     """Return, in lineage order, every event of the field *spelling* names."""
     fields = _replay(owner, _LINEAGE[-1], True).fields
@@ -1432,5 +1439,6 @@ def history(owner: str, spelling: str) -> tuple[Event, ...]:
     return tuple(
         event
         for event in _ordered()
-        if event.owner in _scope(owner) and fields.get(event.old) == field
+        if event.owner in _scope(owner)
+        and fields.get(event.new if event.old is None else event.old) == field
     )

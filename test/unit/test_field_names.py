@@ -26,7 +26,6 @@ from supy.data_model.core import (
     field_renames as fr,
     physics_families as pf,
 )
-from supy.data_model.core.site import ArchetypeProperties, StebbsProperties
 from supy.data_model.validation.pipeline import phase_a
 from supy.util.converter import yaml_upgrade as yu
 
@@ -201,9 +200,25 @@ _PRE_2026_4 = (
     "Wallx1",
 )
 _MASTER_SPELLINGS = ("stebbs", "stebbs_method", "stebbsmethod")
+_DEV4_PASCAL = (
+    "DestinationWasteHeat",
+    "FractionConvectiveHeating",
+    "InternalShading",
+    "RadiationThresholdShading",
+    "ReductionFactorShading",
+    "TemperatureThresholdShading",
+)
+_ADDED_PASCAL = (
+    "bridge column name of a field added in snake_case at 2026.6.dev4; "
+    "accepted although no YAML schema used it"
+)
 
 # (table, key) -> (reason, pull request that settles it).
 LISTED_DIFFERENCES: dict[tuple[str, str], tuple[str, str]] = {
+    **_listed("STEBBSPROPERTIES_RENAMES", _DEV4_PASCAL, _ADDED_PASCAL),
+    **_listed("StebbsProperties loader", _DEV4_PASCAL, _ADDED_PASCAL),
+    **_listed("RAW_YAML_FIELD_RENAMES", _DEV4_PASCAL, _ADDED_PASCAL),
+    **_listed("phase_a.RENAMED_PARAMS", _DEV4_PASCAL, _ADDED_PASCAL),
     **_listed("ARCHETYPEPROPERTIES_RENAMES", _ARCH_COLUMN_D_PASCAL, _COLUMN_D_STOP),
     **_listed("ARCHETYPEPROPERTIES_DEV7_RENAMES", _ARCH_COLUMN_D_SNAKE, _COLUMN_D_STOP),
     **_listed(
@@ -279,40 +294,6 @@ LISTED_DIFFERENCES: dict[tuple[str, str], tuple[str, str]] = {
 # -- Views used by the comparisons --------------------------------------------
 
 
-def _bridge_inverse(owner):
-    """Bridge spelling -> current flat name, for every renamed field."""
-    names = set(fn.renames_for(owner).values())
-    return {
-        fn.bridge_name(owner, name): name
-        for name in names
-        if fn.bridge_name(owner, name) != name
-    }
-
-
-def _bridge_by_spelling(owner):
-    """Every accepted spelling -> the bridge spelling of its field."""
-    accepted = fn.renames_for(owner)
-    spellings = set(accepted) | set(accepted.values())
-    view = {}
-    for spelling in spellings:
-        bridge = fn.bridge_name(owner, accepted.get(spelling, spelling))
-        if bridge != spelling:
-            view[spelling] = bridge
-    return view
-
-
-def _own_view(view, owner):
-    """The entries of *owner*'s view that its base classes do not already give.
-
-    A per-class table holds only that class's own names; the loader applies
-    the base classes' tables too (see the per-owner loaders below).
-    """
-    inherited = {}
-    for base in fn._scope(owner) - {owner}:
-        inherited.update(view(base))
-    return {k: v for k, v in view(owner).items() if inherited.get(k, _MISSING) != v}
-
-
 def _public(owner):
     """Public alias spelling -> internal name."""
     return {
@@ -367,7 +348,7 @@ def _specs():
     leaf_dev12 = {k: f"stebbs.{v}" for k, v in yu._STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12}
     specs = {
         # field_renames.py
-        "MODELPHYSICS_RENAMES": (fr.MODELPHYSICS_RENAMES, _bridge_inverse(mp), True),
+        "MODELPHYSICS_RENAMES": (fr.MODELPHYSICS_RENAMES, accepted(mp), False),
         "MODELPHYSICS_SUFFIX_RENAMES": (
             fr.MODELPHYSICS_SUFFIX_RENAMES,
             accepted(mp),
@@ -385,8 +366,8 @@ def _specs():
         ),
         "SURFACEPROPERTIES_RENAMES": (
             fr.SURFACEPROPERTIES_RENAMES,
-            _bridge_inverse("SurfaceProperties"),
-            True,
+            accepted("SurfaceProperties"),
+            False,
         ),
         "SURFACEPROPERTIES_ANOHM_RENAMES": (
             fr.SURFACEPROPERTIES_ANOHM_RENAMES,
@@ -395,28 +376,28 @@ def _specs():
         ),
         "LAIPARAMS_RENAMES": (
             fr.LAIPARAMS_RENAMES,
-            _bridge_inverse("LAIParams"),
-            True,
+            accepted("LAIParams"),
+            False,
         ),
         "VEGETATEDSURFACEPROPERTIES_RENAMES": (
             fr.VEGETATEDSURFACEPROPERTIES_RENAMES,
-            _own_view(_bridge_inverse, "VegetatedSurfaceProperties"),
-            True,
+            accepted("VegetatedSurfaceProperties"),
+            False,
         ),
         "EVETRPROPERTIES_RENAMES": (
             fr.EVETRPROPERTIES_RENAMES,
-            _own_view(_bridge_inverse, "EvetrProperties"),
-            True,
+            accepted("EvetrProperties"),
+            False,
         ),
         "DECTRPROPERTIES_RENAMES": (
             fr.DECTRPROPERTIES_RENAMES,
-            _own_view(_bridge_inverse, "DectrProperties"),
-            True,
+            accepted("DectrProperties"),
+            False,
         ),
         "ARCHETYPEPROPERTIES_RENAMES": (
             fr.ARCHETYPEPROPERTIES_RENAMES,
-            _bridge_inverse(arch),
-            True,
+            accepted(arch),
+            False,
         ),
         "ARCHETYPEPROPERTIES_PASCAL_RENAMES": (
             fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
@@ -443,15 +424,10 @@ def _specs():
             accepted(arch),
             False,
         ),
-        "ArchetypeProperties._ARCHETYPE_LEGACY_COL_NAMES": (
-            ArchetypeProperties._ARCHETYPE_LEGACY_COL_NAMES,
-            _bridge_by_spelling(arch),
-            False,
-        ),
         "STEBBSPROPERTIES_RENAMES": (
             fr.STEBBSPROPERTIES_RENAMES,
-            _bridge_inverse(stebbs),
-            True,
+            accepted(stebbs),
+            False,
         ),
         "STEBBSPROPERTIES_DEV3_RENAMES": (
             fr.STEBBSPROPERTIES_DEV3_RENAMES,
@@ -473,15 +449,10 @@ def _specs():
             accepted(stebbs),
             False,
         ),
-        "StebbsProperties._STEBBS_LEGACY_COL_NAMES": (
-            StebbsProperties._STEBBS_LEGACY_COL_NAMES,
-            _bridge_by_spelling(stebbs),
-            False,
-        ),
         "SNOWPARAMS_RENAMES": (
             fr.SNOWPARAMS_RENAMES,
-            _bridge_inverse("SnowParams"),
-            True,
+            accepted("SnowParams"),
+            False,
         ),
         "SNOWPARAMS_INTERMEDIATE_RENAMES": (
             fr.SNOWPARAMS_INTERMEDIATE_RENAMES,
@@ -490,8 +461,8 @@ def _specs():
         ),
         "CO2PARAMS_RENAMES": (
             fr.CO2PARAMS_RENAMES,
-            _bridge_inverse("CO2Params"),
-            True,
+            accepted("CO2Params"),
+            False,
         ),
         "STEBBS_PHYSICS_LEAF_RENAMES": (leaf, fn.folds_for(mp), True),
         "RAW_YAML_FIELD_RENAMES": (fr.RAW_YAML_FIELD_RENAMES, accepted(), True),
@@ -732,16 +703,6 @@ def test_every_chain_terminates(owner):
         assert set(nested.values()).isdisjoint(nested)
 
 
-@pytest.mark.parametrize("owner", fn.owners())
-def test_bridge_name_is_one_to_one(owner):
-    """(iv) No two current names share a bridge spelling."""
-    names = set(fn.renames_for(owner).values())
-    names |= set(fn.folds_for(owner).values())
-    names -= set(fn.folds_for(owner))
-    bridges = [fn.bridge_name(owner, name) for name in names]
-    assert len(bridges) == len(set(bridges))
-
-
 # -- Equivalence with today's tables --------------------------------------------
 
 
@@ -802,7 +763,6 @@ def test_soil_selector_chain():
         "soil_moisture",
         "soil_observed_contract",
     )
-    assert fn.bridge_name("ModelPhysics", "soil_moisture") == "smdmethod"
 
 
 def test_daylight_control_reversal_ends_at_the_later_name():
@@ -818,7 +778,6 @@ def test_daylight_control_reversal_ends_at_the_later_name():
         ("daylight_control", "control_daylight"),
         ("control_daylight", "daylight_control"),
     ]
-    assert fn.bridge_name(owner, "daylight_control") == "DaylightControl"
 
 
 def test_rank_orders_shape_then_role():
@@ -838,7 +797,6 @@ def test_rank_orders_shape_then_role():
 def test_fold_and_retire_views():
     assert fn.name_at("ModelPhysics", "rcmethod") == "stebbs.capacitance"
     assert fn.name_at("ModelPhysics", "rcmethod", "2026.4") == "rcmethod"
-    assert fn.bridge_name("ModelPhysics", "stebbs.capacitance") == "rcmethod"
     assert fn.name_at("ArchetypeProperties", "BuildingType") is None
     assert fn.name_at("ArchetypeProperties", "BuildingType", "2026.4") == (
         "BuildingType"
@@ -885,6 +843,38 @@ def test_inherited_owners_accept_their_bases_names():
     assert fn.renames_for("GrassProperties")["soildepth"] == "soil_depth"
     assert fn.renames_for("DectrProperties")["soildepth"] == "soil_depth"
     assert fn._scope("Demo") == frozenset({"Demo"})
+
+
+def test_additions_are_not_renames():
+    """The dev4 STEBBS controls were added, so upgrading to dev4 renames nothing."""
+    events = fn.step("2026.6.dev3", "2026.6.dev4", "StebbsProperties")
+    assert {e.kind for e in events} == {"add"}
+    assert {e.new for e in events} == {
+        "internal_shading",
+        "reduction_factor_shading",
+        "temperature_threshold_shading",
+        "radiation_threshold_shading",
+        "destination_waste_heat",
+        "fraction_convective_heating",
+    }
+    assert "InternalShading" not in fn.renames_for("StebbsProperties")
+    assert fn.rank("StebbsProperties", "internal_shading") == (
+        fn.SHAPE_FLAT,
+        fn.ROLE_CURRENT,
+    )
+
+
+def test_an_add_must_introduce_a_new_flat_spelling():
+    with pytest.raises(fn.LedgerError, match="no old name"):
+        fn.Event("Demo", "2026.1", "add", "a", "b")
+    with pytest.raises(fn.LedgerError, match="no old name"):
+        fn.Event("Demo", "2026.1", "add", None, "x.y")
+    events = (
+        fn.Event("Demo", "2026.1", "rename", "a", "b"),
+        fn.Event("Demo", "2026.4", "add", None, "a"),
+    )
+    with pytest.raises(fn.LedgerError, match="already names a field"):
+        fn._replay_events(events, "Demo", "2026.4", folds=True)
 
 
 def test_views_reject_an_unknown_version():

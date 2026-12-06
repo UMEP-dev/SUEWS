@@ -661,3 +661,172 @@ def test_convert_to_yaml_finds_forcing_in_external_fileinputpath(
         forcing_entry["value"] if isinstance(forcing_entry, dict) else forcing_entry
     )
     assert (out_yml.parent / recorded_forcing).resolve() == dummy_forcing.resolve()
+
+
+def _set_site_lat(path_siteselect: Path, lat: str) -> None:
+    """Rewrite ``lat`` in the first data row of a ``SUEWS_SiteSelect.txt``."""
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines()
+    col = lines[1].split().index("lat")
+    row = lines[2].split()
+    row[col] = lat
+    lines[2] = " ".join(row)
+    path_siteselect.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _site_lat(path_siteselect: Path) -> float:
+    """Return ``lat`` from the first data row of a ``SUEWS_SiteSelect.txt``."""
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines()
+    return float(lines[2].split()[lines[1].split().index("lat")])
+
+
+def _record_warnings(monkeypatch) -> list[str]:
+    """Capture the converter's warnings about ignored source files."""
+    messages: list[str] = []
+    original = table_mod.logger_supy.warning
+
+    def _warning(msg, *args, **kwargs):
+        if str(msg).startswith("Ignoring "):
+            messages.append(str(msg))
+        return original(msg, *args, **kwargs)
+
+    monkeypatch.setattr(table_mod.logger_supy, "warning", _warning)
+    return messages
+
+
+def _add_stray_copies(src_dir: Path) -> float:
+    """Put differing copies of a table and a namelist beside RunControl.nml.
+
+    Also moves ``CBLInput.nml`` out of ``Input/`` so the root holds the only
+    copy. Returns the ``lat`` the run reads.
+    """
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    estm = (src_dir / "Input" / "ESTMinput.nml").read_text(encoding="utf-8")
+    assert "THEAT_FIX  = 19." in estm
+    (src_dir / "ESTMinput.nml").write_text(
+        estm.replace("THEAT_FIX  = 19.", "THEAT_FIX  = 5."), encoding="utf-8"
+    )
+    (src_dir / "Input" / "CBLInput.nml").rename(src_dir / "CBLInput.nml")
+    return lat_run
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver", "stray_names"),
+    [
+        pytest.param(
+            "2020a",
+            "2024a",
+            ("SUEWS_SiteSelect.txt", "ESTMinput.nml"),
+            id="chained-2020a-to-2024a",
+        ),
+        # The same-release copy takes only namelists from the root.
+        pytest.param("2020a", "2020a", ("ESTMinput.nml",), id="same-version-2020a"),
+    ],
+)
+def test_convert_table_reads_tables_from_fileinputpath_over_root(
+    tmp_path, monkeypatch, from_ver, to_ver, stray_names
+):
+    """A stray copy beside RunControl.nml does not replace the FileInputPath one.
+
+    The run reads tables and namelists from ``FileInputPath``, so conversion
+    uses those copies and reports each ignored root copy that differs
+    (gh#2649). A namelist only the root has is still used, without a warning.
+    """
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Output/",
+    )
+    lat_run = _add_stray_copies(src_dir)
+    warnings = _record_warnings(monkeypatch)
+
+    convert_table(str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False)
+
+    assert _site_lat(out_dir / "Input" / "SUEWS_SiteSelect.txt") == lat_run
+    estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
+    assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
+    assert (out_dir / "Input" / "CBLInput.nml").is_file()
+    assert sorted(
+        Path(msg.split(":")[0].removeprefix("Ignoring ")).name for msg in warnings
+    ) == sorted(stray_names)
+
+
+def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, monkeypatch):
+    """A root copy with the same bytes as the FileInputPath one is not reported."""
+    src_dir = tmp_path / "run"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Output/",
+    )
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    warnings = _record_warnings(monkeypatch)
+
+    convert_table(
+        str(src_dir), str(tmp_path / "out"), "2020a", "2024a", validate_profiles=False
+    )
+
+    assert warnings == []
+
+
+def test_select_source_files_keeps_root_runcontrol(tmp_path, monkeypatch):
+    """RunControl.nml comes from the root even when FileInputPath has one."""
+    root = tmp_path / "run"
+    input_dir = root / "Input"
+    input_dir.mkdir(parents=True)
+    (root / "RunControl.nml").write_text("&runcontrol\n/\n", encoding="utf-8")
+    (input_dir / "RunControl.nml").write_text(
+        "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
+    )
+    (input_dir / "SUEWS_Veg.txt").write_text("input\n", encoding="utf-8")
+    (root / "suews_veg.txt").write_text("root\n", encoding="utf-8")
+    (root / "SUEWS_Water.txt").write_text("root only\n", encoding="utf-8")
+    warnings = _record_warnings(monkeypatch)
+
+    selected = table_mod._select_source_files(input_dir, root, ("SUEWS_*.txt", "*.nml"))
+
+    assert [p.resolve() for p in selected] == [
+        (root / "RunControl.nml").resolve(),
+        (input_dir / "SUEWS_Veg.txt").resolve(),
+        (root / "SUEWS_Water.txt").resolve(),
+    ]
+    assert len(warnings) == 2
+
+
+@pytest.mark.parametrize(
+    "from_ver",
+    [pytest.param("2024a", id="from-ver"), pytest.param(None, id="detected")],
+)
+def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ver):
+    """The converted YAML carries the FileInputPath table, not a stray root copy.
+
+    Reproduces gh#2649 through the public entry point, with the release given
+    and with it detected after a failed direct load.
+    """
+    src_dir = tmp_path / "2024a"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
+        src_dir,
+    )
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    out_yml = tmp_path / "config.yml"
+
+    convert_to_yaml(str(src_dir / "RunControl.nml"), str(out_yml), from_ver=from_ver)
+
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)

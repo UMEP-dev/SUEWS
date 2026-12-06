@@ -11,6 +11,7 @@
 # %%
 from collections import defaultdict
 from contextlib import nullcontext
+import filecmp
 from fnmatch import fnmatch
 from heapq import heappop, heappush
 import os
@@ -198,6 +199,63 @@ def _iter_matching_files(directory: Path, *patterns: str) -> list[Path]:
         for path in directory.iterdir()
         if path.is_file()
         and any(fnmatch(path.name.lower(), pattern) for pattern in patterns_lower)
+    )
+
+
+def _select_source_files(
+    input_dir: Path, root_dir: Path, root_patterns: tuple[str, ...]
+) -> list[Path]:
+    """Return the source files a conversion reads, one per file name.
+
+    A run reads ``RunControl.nml`` from ``root_dir`` (the directory holding
+    it) and every table and namelist from ``FileInputPath`` (``input_dir``).
+    Conversion reads them from the same places: a file in ``input_dir`` is
+    used over a same-named file in ``root_dir``, and a file in ``root_dir``
+    that matches ``root_patterns`` is used only when ``input_dir`` has no
+    file of that name. ``RunControl.nml`` is the exception, taken from
+    ``root_dir``. Names are compared case-insensitively. Copying both, as
+    before, let a stray table beside ``RunControl.nml`` overwrite the one
+    the run reads (gh#2649).
+
+    Returns
+    -------
+    list of Path
+        The files to copy, sorted by name.
+    """
+    root_dir = root_dir.resolve()
+    chosen: dict[str, Path] = {}
+    for path in _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"):
+        chosen.setdefault(path.name.lower(), path)
+
+    for path in _iter_matching_files(root_dir, *root_patterns):
+        key = path.name.lower()
+        used = chosen.get(key)
+        if used is None:
+            chosen[key] = path
+        elif key == "runcontrol.nml":
+            chosen[key] = path
+            _report_ignored_source(used, path)
+        else:
+            _report_ignored_source(path, used)
+
+    return sorted(chosen.values(), key=lambda p: p.name.lower())
+
+
+def _report_ignored_source(ignored: Path, used: Path) -> None:
+    """Log a source file that conversion skips in favour of ``used``.
+
+    A copy with the same bytes is harmless and only logged at debug level;
+    a copy that differs could have changed the converted values, so it is a
+    warning.
+    """
+    if ignored.resolve() == used.resolve():
+        return
+    if filecmp.cmp(ignored, used, shallow=False):
+        logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
+        return
+    logger_supy.warning(
+        f"Ignoring {ignored}: it differs from {used}, which is the file the "
+        "run reads, so the conversion uses that file instead."
     )
 
 
@@ -1086,21 +1144,6 @@ def _prepare_output_dirs(
     return ser_nml, path_input
 
 
-def _copy_and_clean_files(fromDir, toDir, file_patterns, clean_txt=True):
-    """Copy files matching patterns (case-insensitively) and optionally clean text files."""
-    patterns_lower = tuple(p.lower() for p in file_patterns)
-    for fileX in sorted(os.listdir(fromDir)):
-        if any(fnmatch(fileX.lower(), p) for p in patterns_lower):
-            file_src = os.path.join(fromDir, fileX)
-            if not os.path.isfile(file_src):
-                continue
-            file_dst = os.path.join(toDir, fileX)
-            copyfile(file_src, file_dst)
-            convert_utf8(file_dst)
-            if clean_txt and fnmatch(fileX.lower(), "*.txt"):
-                clean_legacy_table(file_dst)
-
-
 def _handle_same_version_copy(fromDir, toDir, fromVer):
     """Handle the special case where source and target versions are the same."""
     logger_supy.info(
@@ -1128,14 +1171,14 @@ def _handle_same_version_copy(fromDir, toDir, fromVer):
     if os.path.exists(toDir) is False:
         os.mkdir(toDir)
 
-    # Copy files from the actual input directory
-    if input_dir.exists():
-        _copy_and_clean_files(
-            str(input_dir), toDir, ["SUEWS_*.txt", "*.nml"], clean_txt=True
-        )
-
-    # Also copy RunControl.nml and any other .nml files from root
-    _copy_and_clean_files(fromDir, toDir, ["*.nml"], clean_txt=False)
+    # Copy tables and namelists from the input directory, plus RunControl.nml
+    # and any namelist from root that the input directory does not have
+    for path_src in _select_source_files(input_dir, Path(fromDir), ("*.nml",)):
+        path_dst = Path(toDir) / path_src.name
+        copyfile(path_src, path_dst)
+        convert_utf8(path_dst)
+        if path_dst.suffix.lower() == ".txt":
+            clean_legacy_table(path_dst)
 
     # Create the standard directory structure
     _, path_input = _prepare_output_dirs(
@@ -1984,11 +2027,10 @@ def convert_table(
         if os.path.exists(tempDir_2) is False:
             os.mkdir(tempDir_2)
 
-        # flatten all file structures in tempDir_1
-        path_input = source_input_dir
-        list_table_input = sorted(
-            _iter_matching_files(path_input, "SUEWS_*.txt", "*.nml")
-            + _iter_matching_files(Path(fromDir).resolve(), "SUEWS_*.txt", "*.nml")
+        # flatten all file structures in tempDir_1, taking each file from
+        # where the run reads it (FileInputPath first)
+        list_table_input = _select_source_files(
+            source_input_dir, Path(fromDir), ("SUEWS_*.txt", "*.nml")
         )
         # copy flattened files into tempDir_1 for later processing
         # also convert all files to UTF-8 encoding in case inconsistent encoding exists

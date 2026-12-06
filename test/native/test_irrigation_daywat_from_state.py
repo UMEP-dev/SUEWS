@@ -34,7 +34,7 @@ def test_check_readiness_reports_fractional_flag(_sample: SUEWSSimulation) -> No
         issue.message
         for phase in report.phases
         for issue in phase.issues
-        if issue.code == "C.CONFIG_CONSISTENCY.NO_CONFIG"
+        if issue.severity == "ERROR"
     ]
     assert any("monday=0.5" in message for message in messages), report.errors
 

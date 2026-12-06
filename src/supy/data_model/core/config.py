@@ -1599,6 +1599,12 @@ class SUEWSConfig(DataModelBase):
         all_critical_issues.extend(
             issue["error_text"] for issue in self._iter_drainage_coefficient_issues()
         )
+        # Irrigation weekday flags are checked against this configuration's
+        # water-use method on every construction, not only on user-shaped
+        # input: the rule is about values, not about which keys were given.
+        all_critical_issues.extend(
+            issue["error_text"] for issue in self._iter_daywat_flag_issues()
+        )
 
         if all_critical_issues:
             # Preserve the annotated-YAML UX on the failure path: if the caller
@@ -5784,6 +5790,7 @@ class SUEWSConfig(DataModelBase):
             *self._iter_active_thermal_issues(),
             *self._iter_active_facet_soil_issues(),
             *self._iter_active_day_profile_null_issues(),
+            *self._iter_daywat_flag_issues(),
         ]
         if null_issues:
             raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
@@ -6649,6 +6656,63 @@ class SUEWSConfig(DataModelBase):
                             "message": message,
                             "fix": fix,
                         })
+        return issues
+
+    def _iter_daywat_flag_issues(self) -> list[dict[str, str]]:
+        """Return issues for ``irrigation.daywat`` flags other than 0 or 1 that are read.
+
+        The kernel reads each weekday flag as an on/off switch under modelled
+        water use (gh#517), so there every set flag must be 0 or 1. Under
+        observed water use the flags are not read and any finite value is kept
+        as a placeholder; a non-finite one is refused by the field itself. The
+        method is taken from this configuration's ``model.physics.water_use``,
+        whatever context each site was first built in, so a site built under
+        observed water use and placed in a modelled configuration is checked
+        too. An unresolved method counts as reading the flags. It runs on
+        every construction (``validate_parameter_completeness``) and again at
+        the engine handoff (``validate_non_null_ref_values``), so a flag
+        changed after loading is refused before it reaches ``df_state``.
+        """
+        if not getattr(self, "sites", None):
+            return []
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            daywat_flag_is_valid,
+            daywat_flag_message,
+            resolve_water_use_code,
+        )
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        water_use_code = resolve_water_use_code(getattr(physics, "water_use", None))
+        if water_use_code not in {None, WATER_USE_MODELLED}:
+            return []
+
+        issues: list[dict[str, str]] = []
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            irrigation = getattr(getattr(site, "properties", None), "irrigation", None)
+            daywat = getattr(irrigation, "daywat", None)
+            if daywat is None:
+                continue
+            bad = [
+                f"{day}={value!r}"
+                for day in _IRRIGATION_WEEKDAYS
+                if (value := getattr(daywat, day, None)) is not None
+                and not daywat_flag_is_valid(value)
+            ]
+            if not bad:
+                continue
+            message = daywat_flag_message(bad)
+            issues.append({
+                "error_text": f"sites[{i}] ({site_name}): {message}",
+                "path": f"sites[{i}]/properties/irrigation/daywat",
+                "param": "daywat",
+                "message": message,
+                "fix": (
+                    "Set each weekday flag to 0 or 1, and give the fraction of "
+                    "properties irrigating in irrigation.daywatper"
+                ),
+            })
         return issues
 
     def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:

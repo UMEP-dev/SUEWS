@@ -2,14 +2,17 @@
 
 The kernel holds ``IRRIG_daywater%<day>_flag`` as a real but uses it as an
 on/off switch, so where modelled water use reads the flags the data model
-rejects any other value at load time. Under observed water use the flags are
-not read: any finite value is kept as a placeholder, as for other parameters
-of a switched-off scheme. The schema shape, defaults and the meaning of 0 and
-1 are unchanged.
+rejects any other value. Under observed water use the flags are not read: any
+finite value is kept as a placeholder, as for other parameters of a
+switched-off scheme. Whether the flags are read is decided from the water-use
+method the configuration holds, so a site built under one method and placed in
+a configuration with the other is judged by the configuration. The schema
+shape, defaults and the meaning of 0 and 1 are unchanged.
 """
 
 from __future__ import annotations
 
+import calendar
 import copy
 from importlib.resources import files
 from pathlib import Path
@@ -28,6 +31,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
 _INVALID_FLAGS = [0.5, 2.0, -1.0, -999.0, 1.0000001, float("nan"), float("inf")]
 _FINITE_PLACEHOLDERS = [0.5, 2.0, -1.0, -999.0]
 _NON_FINITE = [float("nan"), float("inf"), float("-inf")]
+_WEEKDAYS = tuple(day.lower() for day in calendar.day_name)
 
 
 @pytest.fixture(scope="module")
@@ -36,10 +40,12 @@ def _sample_config_template() -> dict:
     return yaml.safe_load(resource.read_text(encoding="utf-8"))
 
 
-def _with_daywat(template: dict, value: float, water_use: int) -> dict:
+def _with_daywat(
+    template: dict, value: float, water_use: int, day: str = "wednesday"
+) -> dict:
     cfg = copy.deepcopy(template)
     cfg["model"]["physics"]["water_use"] = {"value": water_use}
-    cfg["sites"][0]["properties"]["irrigation"]["daywat"]["wednesday"] = value
+    cfg["sites"][0]["properties"]["irrigation"]["daywat"][day] = value
     return cfg
 
 
@@ -53,9 +59,20 @@ def test_daywat_accepts_zero_and_one(value: float) -> None:
 
 @pytest.mark.cfg
 @pytest.mark.parametrize("value", _INVALID_FLAGS)
-def test_daywat_rejects_other_values(value: float) -> None:
-    with pytest.raises(ValidationError, match=r"irrigation\.daywat flags must be 0"):
-        IrrigationParams(daywat={"monday": value})
+@pytest.mark.parametrize("day", _WEEKDAYS)
+def test_daywat_rejects_other_values(day: str, value: float) -> None:
+    """Built on its own, with no water-use method, every weekday is checked."""
+    with pytest.raises(ValidationError, match=rf"got {day}="):
+        IrrigationParams(daywat={day: value})
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("day", _WEEKDAYS)
+def test_modelled_water_use_rejects_fraction_on_every_day(
+    _sample_config_template: dict, day: str
+) -> None:
+    with pytest.raises(ValueError, match=rf"flags must be 0 .*got {day}=0\.5"):
+        SUEWSConfig.from_dict(_with_daywat(_sample_config_template, 0.5, 0, day))
 
 
 @pytest.mark.cfg
@@ -113,6 +130,48 @@ def test_observed_water_use_still_refuses_non_finite(
     """A non-finite value is no placeholder: the engine reader refuses it too."""
     with pytest.raises(ValueError, match=r"must be finite numbers or null"):
         SUEWSConfig.from_dict(_with_daywat(_sample_config_template, value, 1))
+
+
+@pytest.mark.cfg
+def test_site_from_observed_config_is_judged_by_its_new_config(
+    _sample_config_template: dict,
+) -> None:
+    """A site keeping a placeholder under observed water use cannot join a modelled one."""
+    observed = SUEWSConfig.from_dict(_with_daywat(_sample_config_template, 0.5, 1))
+    modelled = SUEWSConfig.from_dict(copy.deepcopy(_sample_config_template))
+
+    with pytest.raises(ValidationError, match=r"got wednesday=0\.5"):
+        SUEWSConfig(model=modelled.model, sites=observed.sites)
+
+
+@pytest.mark.cfg
+def test_switching_to_modelled_after_load_is_refused_at_export(
+    _sample_config_template: dict,
+) -> None:
+    """The handoff checks the method the configuration holds when it is exported."""
+    cfg = SUEWSConfig.from_dict(_with_daywat(_sample_config_template, 0.5, 1))
+    cfg.model.physics.water_use = modelled_water_use(_sample_config_template)
+
+    with pytest.raises(ValueError, match=r"got wednesday=0\.5"):
+        cfg.to_df_state()
+
+
+@pytest.mark.cfg
+def test_selector_outside_the_physics_block_does_not_relax_the_check(
+    _sample_config_template: dict,
+) -> None:
+    """Only ``model.physics.water_use`` decides; a stray key elsewhere does not."""
+    data = _with_daywat(_sample_config_template, 0.5, 0)
+    del data["model"]["physics"]["water_use"]
+    data["model"]["physics"]["hydrology"] = {"water_use": 1}
+
+    with pytest.raises(ValidationError, match=r"got wednesday=0\.5"):
+        SUEWSConfig(**data)
+
+
+def modelled_water_use(template: dict):
+    """The sample's own (modelled) water-use selector, as a validated value."""
+    return SUEWSConfig.from_dict(copy.deepcopy(template)).model.physics.water_use
 
 
 @pytest.mark.cfg

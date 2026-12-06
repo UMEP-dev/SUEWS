@@ -239,16 +239,6 @@ _IRRIGATION_MODELLED_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_IRRIGATION_MODELLED_CONTEXT", default=None
 )
 
-_DAYWAT_WEEKDAYS = (
-    "monday",
-    "tuesday",
-    "wednesday",
-    "thursday",
-    "friday",
-    "saturday",
-    "sunday",
-)
-
 
 def _build_inactive_doy_ref(
     inner: Any, ref_obj: Any, field_name: str
@@ -723,42 +713,46 @@ class IrrigationParams(
     @field_validator("daywat", mode="after")
     @classmethod
     def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
-        """Require each ``daywat`` weekday flag to be 0 or 1 where it is read (gh#517).
+        """Refuse non-finite ``daywat`` weekday flags, and other non-0/1 ones on their own (gh#517).
 
         The kernel stores these flags as reals but treats them as on/off
-        switches, so under modelled water use any other value (a fraction, 2,
-        NaN) has no defined meaning. Under observed water use the flags are
-        not read, so, like other parameters of a switched-off scheme, any
-        finite value is kept as a placeholder; only a non-finite one is
-        refused. ``None`` (unset) is accepted either way. A component built on
-        its own, outside a configuration, has no water-use method to consult
-        and is checked as if the flags were read.
+        switches. Whether a flag other than 0 or 1 is refused depends on the
+        water-use method, which belongs to the configuration, so inside a
+        configuration that rule is checked once the configuration is built
+        (``SUEWSConfig._iter_daywat_flag_issues``), from the method it holds.
+        Here only a non-finite flag is refused, since no method reads it as a
+        placeholder. Built on its own, outside a configuration, the component
+        has no water-use method to consult and is checked as if the flags
+        were read. ``None`` is accepted here; under modelled water use an
+        explicit null flag is refused by the configuration's null check
+        (``SUEWSConfig._iter_active_day_profile_null_issues``), while an
+        omitted day takes its default.
         """
-        flags_read = _IRRIGATION_MODELLED_CONTEXT.get() is not False
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            daywat_flag_is_valid,
+            daywat_flag_message,
+        )
+
+        standalone = _IRRIGATION_MODELLED_CONTEXT.get() is None
 
         def _refused(value: float) -> bool:
             if not math.isfinite(value):
                 return True
-            return flags_read and value not in {0.0, 1.0}
+            return standalone and not daywat_flag_is_valid(value)
 
         bad = [
             f"{day}={value!r}"
-            for day in _DAYWAT_WEEKDAYS
+            for day in _IRRIGATION_WEEKDAYS
             if (value := getattr(v, day, None)) is not None and _refused(value)
         ]
         if not bad:
             return v
-        if flags_read:
-            raise ValueError(
-                "irrigation.daywat flags must be 0 (no irrigation) or 1 "
-                f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
-                "Use irrigation.daywatper for the fraction of properties "
-                "irrigating on a given day."
-            )
+        if standalone:
+            raise ValueError(daywat_flag_message(bad))
         raise ValueError(
             "irrigation.daywat flags must be finite numbers or null; got "
-            f"{', '.join(bad)}. Observed water use does not read them, so any "
-            "finite value is kept as a placeholder."
+            f"{', '.join(bad)}."
         )
 
     @field_validator("ie_start", "ie_end", mode="before")

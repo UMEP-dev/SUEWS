@@ -18,9 +18,10 @@ merge base or at the head. With none, it passes. Otherwise it passes only when:
    was made by a maintainer listed under "## Maintainers" in ``MAINTAINERS.md``
    at the base commit who is not the pull request's author, and that event is
    no older than the report comment's last edit. The one exception to "not the
-   author" is the maintainer named as **Software maintainer** in that section,
+   author" is the login on the **Software maintainer** entry in that section,
    who may sign off a pull request they authored (software maintainer,
-   6 Dec 2026).
+   6 Dec 2026). That entry, as it stands at the base commit, is the role
+   assignment; ``parse_software_maintainer`` states its form.
 
 The report's verdict (``new-findings``, ``incomplete``) does not fail the
 check: the maintainer's label is the sign-off for those. Trusted inputs
@@ -66,7 +67,7 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _FENCE = re.compile(r"\s*```json[ \t]*\r?\n(.*?)\r?\n```\s*", re.DOTALL)
 _HANDLE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
 _SOFTWARE_ROLE = re.compile(r"\s*[-*]\s+\*\*Software maintainer\*\*")
-# The whole role entry: "- **Software maintainer**: Name (`@login`)." with a
+# The canonical role entry: "- **Software maintainer**: Name (`@login`)." with a
 # personal name (letters, spaces, ".", "'", "-") and nothing after the login.
 _SOFTWARE_ASSIGNMENT = re.compile(
     r"\s*[-*]\s+\*\*Software maintainer\*\*:\s+[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_]+)*\.?\s+"
@@ -210,13 +211,16 @@ def parse_maintainers(text: str) -> set[str]:
 def parse_software_maintainer(text: str) -> str | None:
     """Return the lower-case login assigned the ``**Software maintainer**`` role.
 
-    Only the ``## Maintainers`` section is read. The role must appear on
-    exactly one line, and that whole line must be the entry
-    ``- **Software maintainer**: Name (`@login`).``: a personal name (letters,
-    spaces, ``.``, ``'`` and ``-``), one login, nothing after it. Any other
-    wording (a vacancy note, a former holder, an e-mail address, a second
-    login) does not match, and then nobody is exempt from the not-the-author
-    condition. A vacant role is recorded by leaving the login out.
+    The contract (software maintainer, 6 Dec 2026): the canonical entry
+    ``- **Software maintainer**: Name (`@login`).`` in the ``## Maintainers``
+    section *is* the assignment. Its login holds the role, whatever the name
+    text says; the parser does not interpret prose. A vacancy is recorded by
+    removing the login from the entry. Anything that is not exactly one
+    canonical entry (no role line, two role lines, a line with no login, a
+    second login, an e-mail address, text after the login) assigns nobody, so
+    nobody is exempt from the not-the-author condition. ``MAINTAINERS.md`` is
+    read at the base commit, so only a change already on the base branch can
+    alter the assignment.
     """
     lines = [line for line in _maintainers_section(text) if _SOFTWARE_ROLE.match(line)]
     if len(lines) != 1:

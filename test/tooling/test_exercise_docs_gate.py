@@ -727,19 +727,13 @@ def test_software_maintainer_is_read_from_the_role_line() -> None:
         ),
         ("- **Software maintainer**: Software Lead (@Software-Lead).", None),
         ("- **Software maintainer**: A (`@one-lead`), B (`@two-lead`).", None),
-        (
-            "- **Software maintainer**: vacant (formerly Old Lead (`@old-lead`)).",
-            None,
-        ),
-        (
-            "- **Software maintainer**: vacant; contact Old Lead (`@old-lead`).",
-            None,
-        ),
+        ("- **Software maintainer**: vacant.", None),
+        ("- **Software maintainer**: Software Lead (`@Software-Lead`). Note.", None),
         ("- **Software maintainer**: (`@old-lead`).", None),
     ],
 )
-def test_software_maintainer_needs_the_whole_role_entry(line, expected) -> None:
-    """Only a complete ``Name (`@login`)`` entry assigns the role."""
+def test_software_maintainer_needs_the_canonical_entry(line, expected) -> None:
+    """Only a canonical ``Name (`@login`)`` entry assigns the role; a vacancy has no login."""
     text = f"## Maintainers\n\n{line}\n- **Science maintainer**: S (`@science-lead`).\n"
     assert gate.parse_software_maintainer(text) == expected
 
@@ -754,11 +748,14 @@ def test_software_maintainer_role_must_be_assigned_once() -> None:
 
 
 def test_repository_software_maintainer_is_a_maintainer() -> None:
-    """The real MAINTAINERS.md names a software maintainer among the maintainers."""
+    """The real MAINTAINERS.md assigns the role to a maintainer, or to nobody.
+
+    A vacancy recorded as the contract prescribes (no login) is valid data and
+    yields ``None``; the populated case is pinned on the fixture instead.
+    """
     text = (REPO_ROOT / "MAINTAINERS.md").read_text(encoding="utf-8")
     handle = gate.parse_software_maintainer(text)
-    assert handle is not None
-    assert handle in gate.parse_maintainers(text)
+    assert handle is None or handle in gate.parse_maintainers(text)
 
 
 def test_repository_maintainers_file_parses() -> None:

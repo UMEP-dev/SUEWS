@@ -753,9 +753,11 @@ def test_convert_table_reads_tables_from_fileinputpath_over_root(
     estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
     assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
     assert (out_dir / "Input" / "CBLInput.nml").is_file()
-    assert sorted(
-        Path(msg.split(":")[0].removeprefix("Ignoring ")).name for msg in warnings
-    ) == sorted(stray_names)
+    expected = [
+        f"Ignoring {src_dir / name}: it differs from {src_dir / 'Input' / name}"
+        for name in sorted(stray_names)
+    ]
+    assert sorted(msg.split(", which is")[0] for msg in warnings) == expected
 
 
 def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, monkeypatch):
@@ -780,8 +782,24 @@ def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, monkeypatc
     assert warnings == []
 
 
-def test_select_source_files_keeps_root_runcontrol(tmp_path, monkeypatch):
-    """RunControl.nml comes from the root even when FileInputPath has one."""
+def _case_sensitive_fs(directory: Path) -> bool:
+    """Return True when ``directory`` can hold names differing only in case."""
+    probe_lower, probe_upper = directory / "case_probe", directory / "CASE_PROBE"
+    probe_lower.write_text("a", encoding="utf-8")
+    probe_upper.write_text("b", encoding="utf-8")
+    sensitive = probe_lower.read_text(encoding="utf-8") == "a"
+    for path in (probe_lower, probe_upper):
+        path.unlink(missing_ok=True)
+    return sensitive
+
+
+def test_select_source_files_precedence_and_staged_names(tmp_path, monkeypatch):
+    """Precedence, rule-name staging and reporting in ``_select_source_files``.
+
+    FileInputPath wins for tables, the root ``RunControl.nml`` wins for the
+    control file, a root-only file is a fallback, and each file staged under
+    a name the conversion rules know is staged under the rules' spelling.
+    """
     root = tmp_path / "run"
     input_dir = root / "Input"
     input_dir.mkdir(parents=True)
@@ -789,19 +807,105 @@ def test_select_source_files_keeps_root_runcontrol(tmp_path, monkeypatch):
     (input_dir / "RunControl.nml").write_text(
         "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
     )
-    (input_dir / "SUEWS_Veg.txt").write_text("input\n", encoding="utf-8")
-    (root / "suews_veg.txt").write_text("root\n", encoding="utf-8")
+    (input_dir / "suews_veg.txt").write_text("input\n", encoding="utf-8")
+    (root / "SUEWS_Veg.txt").write_text("root\n", encoding="utf-8")
     (root / "SUEWS_Water.txt").write_text("root only\n", encoding="utf-8")
     warnings = _record_warnings(monkeypatch)
 
     selected = table_mod._select_source_files(input_dir, root, ("SUEWS_*.txt", "*.nml"))
 
-    assert [p.resolve() for p in selected] == [
-        (root / "RunControl.nml").resolve(),
-        (input_dir / "SUEWS_Veg.txt").resolve(),
-        (root / "SUEWS_Water.txt").resolve(),
+    assert [(p.resolve(), name) for p, name in selected] == [
+        ((root / "RunControl.nml").resolve(), "RunControl.nml"),
+        ((input_dir / "suews_veg.txt").resolve(), "SUEWS_Veg.txt"),
+        ((root / "SUEWS_Water.txt").resolve(), "SUEWS_Water.txt"),
     ]
     assert len(warnings) == 2
+
+
+def test_select_source_files_keeps_exact_root_runcontrol(tmp_path, monkeypatch):
+    """Of two root control-file spellings, the exact ``RunControl.nml`` is used.
+
+    Conversion reads ``FileInputPath`` from ``RunControl.nml``, so the staged
+    control file must be that one, not another spelling sorting after it.
+    """
+    root = tmp_path / "run"
+    root.mkdir()
+    if not _case_sensitive_fs(root):
+        pytest.skip("file system cannot hold names differing only in case")
+    (root / "RunControl.nml").write_text("&runcontrol\n/\n", encoding="utf-8")
+    (root / "runcontrol.nml").write_text(
+        "&runcontrol\nfilecode='other'\n/\n", encoding="utf-8"
+    )
+    warnings = _record_warnings(monkeypatch)
+
+    selected = table_mod._select_source_files(root / "Input", root, ("*.nml",))
+
+    assert selected == [(root / "RunControl.nml", "RunControl.nml")]
+    assert [msg.split(":")[0] for msg in warnings] == [
+        f"Ignoring {root / 'runcontrol.nml'}"
+    ]
+
+
+def test_select_source_files_reports_case_only_duplicates_in_input(
+    tmp_path, monkeypatch
+):
+    """Two input tables whose names differ only in case: one used, one reported."""
+    root = tmp_path / "run"
+    input_dir = root / "Input"
+    input_dir.mkdir(parents=True)
+    if not _case_sensitive_fs(input_dir):
+        pytest.skip("file system cannot hold names differing only in case")
+    (input_dir / "SUEWS_Veg.txt").write_text("upper\n", encoding="utf-8")
+    (input_dir / "suews_veg.txt").write_text("lower\n", encoding="utf-8")
+    warnings = _record_warnings(monkeypatch)
+
+    selected = table_mod._select_source_files(input_dir, root, ("*.nml",))
+
+    assert selected == [(input_dir / "SUEWS_Veg.txt", "SUEWS_Veg.txt")]
+    assert len(warnings) == 1
+    assert warnings[0].startswith(f"Ignoring {input_dir / 'suews_veg.txt'}:")
+
+
+def test_convert_table_migrates_lowercase_input_table_shadowing_root_copy(
+    tmp_path, monkeypatch
+):
+    """A lower-case FileInputPath table beside a stray root copy is migrated.
+
+    The input bytes are staged under the rules' spelling, so the chained
+    conversion adds the new columns to them instead of to a placeholder.
+    """
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Output/",
+    )
+    if not _case_sensitive_fs(src_dir):
+        pytest.skip("file system cannot hold names differing only in case")
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    (src_dir / "Input" / "SUEWS_SiteSelect.txt").rename(
+        src_dir / "Input" / "suews_siteselect.txt"
+    )
+    _record_warnings(monkeypatch)
+
+    convert_table(str(src_dir), str(out_dir), "2020a", "2025a", validate_profiles=False)
+
+    siteselect = [
+        p
+        for p in (out_dir / "Input").iterdir()
+        if p.name.lower() == "suews_siteselect.txt"
+    ]
+    assert [p.name for p in siteselect] == ["SUEWS_SiteSelect.txt"]
+    assert _site_lat(siteselect[0]) == lat_run
+    header = siteselect[0].read_text(encoding="utf-8").splitlines()[1].split()
+    assert "n_buildings" in header
 
 
 @pytest.mark.parametrize(

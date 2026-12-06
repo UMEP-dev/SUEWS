@@ -40,6 +40,10 @@ from .profile_manager import ProfileManager
 # %%
 # load the rule file
 rules = pd.read_csv(trv_supy_module / "util" / "converter" / "table" / "rules.csv")
+# Spelling of each file name the conversion rules refer to, keyed by lower case
+_RULE_FILE_NAMES = {
+    name.lower(): name for name in rules["File"].astype(str) if name != "-999"
+}
 list_ver_from = rules["From"].unique().tolist()
 list_ver_to = rules["To"].unique().tolist()
 
@@ -204,52 +208,70 @@ def _iter_matching_files(directory: Path, *patterns: str) -> list[Path]:
 
 def _select_source_files(
     input_dir: Path, root_dir: Path, root_patterns: tuple[str, ...]
-) -> list[Path]:
+) -> list[tuple[Path, str]]:
     """Return the source files a conversion reads, one per file name.
 
     A run reads ``RunControl.nml`` from ``root_dir`` (the directory holding
     it) and every table and namelist from ``FileInputPath`` (``input_dir``).
-    Conversion reads them from the same places: a file in ``input_dir`` is
-    used over a same-named file in ``root_dir``, and a file in ``root_dir``
-    that matches ``root_patterns`` is used only when ``input_dir`` has no
-    file of that name. ``RunControl.nml`` is the exception, taken from
-    ``root_dir``. Names are compared case-insensitively. Copying both, as
-    before, let a stray table beside ``RunControl.nml`` overwrite the one
-    the run reads (gh#2649).
+    Conversion reads them from the same places. Names are compared
+    case-insensitively, and of the files sharing a name the first in this
+    order is used:
+
+    - for ``RunControl.nml``: the exact ``RunControl.nml`` in ``root_dir``
+      (the file conversion reads ``FileInputPath`` from), then any other
+      spelling in ``root_dir``, then ``input_dir``;
+    - for every other file: ``input_dir``, then the files in ``root_dir``
+      that match ``root_patterns``, so a root copy is only a fallback.
+
+    Every other file of that name is reported by
+    ``_report_ignored_source``. Copying them all, as before, let a stray
+    table beside ``RunControl.nml`` overwrite the one the run reads
+    (gh#2649).
 
     Returns
     -------
-    list of Path
-        The files to copy, sorted by name.
+    list of tuple of (Path, str)
+        Each file to copy, with the name to stage it under: the spelling
+        ``rules.csv`` uses when the name is one the conversion rules know,
+        so the rules find it, otherwise the file's own name. Sorted by
+        staged name.
     """
-    root_dir = root_dir.resolve()
-    chosen: dict[str, Path] = {}
-    for path in _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"):
-        chosen.setdefault(path.name.lower(), path)
+    root_files = _iter_matching_files(root_dir, *root_patterns)
+    root_controls = sorted(
+        (p for p in root_files if p.name.lower() == "runcontrol.nml"),
+        key=lambda p: p.name != "RunControl.nml",
+    )
+    ordered = [
+        *root_controls,
+        *_iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"),
+        *(p for p in root_files if p.name.lower() != "runcontrol.nml"),
+    ]
 
-    for path in _iter_matching_files(root_dir, *root_patterns):
-        key = path.name.lower()
-        used = chosen.get(key)
-        if used is None:
-            chosen[key] = path
-        elif key == "runcontrol.nml":
-            chosen[key] = path
-            _report_ignored_source(used, path)
-        else:
+    candidates: dict[str, list[Path]] = {}
+    for path in ordered:
+        candidates.setdefault(path.name.lower(), []).append(path)
+
+    selected = []
+    for key, (used, *ignored) in candidates.items():
+        for path in ignored:
             _report_ignored_source(path, used)
-
-    return sorted(chosen.values(), key=lambda p: p.name.lower())
+        selected.append((used, _RULE_FILE_NAMES.get(key, used.name)))
+    return sorted(selected, key=lambda item: item[1].lower())
 
 
 def _report_ignored_source(ignored: Path, used: Path) -> None:
     """Log a source file that conversion skips in favour of ``used``.
 
-    A copy with the same bytes is harmless and only logged at debug level;
-    a copy that differs could have changed the converted values, so it is a
-    warning.
+    The same file reached twice (``FileInputPath`` pointing at the root, or a
+    case-insensitive file system) is not reported. A copy with the same bytes
+    is harmless and only logged at debug level; a copy that differs could
+    have changed the converted values, so it is a warning.
     """
-    if ignored.resolve() == used.resolve():
-        return
+    try:
+        if ignored.samefile(used):
+            return
+    except OSError:
+        pass
     if filecmp.cmp(ignored, used, shallow=False):
         logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
         return
@@ -1173,8 +1195,8 @@ def _handle_same_version_copy(fromDir, toDir, fromVer):
 
     # Copy tables and namelists from the input directory, plus RunControl.nml
     # and any namelist from root that the input directory does not have
-    for path_src in _select_source_files(input_dir, Path(fromDir), ("*.nml",)):
-        path_dst = Path(toDir) / path_src.name
+    for path_src, name in _select_source_files(input_dir, Path(fromDir), ("*.nml",)):
+        path_dst = Path(toDir) / name
         copyfile(path_src, path_dst)
         convert_utf8(path_dst)
         if path_dst.suffix.lower() == ".txt":
@@ -2034,9 +2056,8 @@ def convert_table(
         )
         # copy flattened files into tempDir_1 for later processing
         # also convert all files to UTF-8 encoding in case inconsistent encoding exists
-        for fileX in list_table_input:
-            # print(fileX)
-            path_dst = Path(tempDir_1) / fileX.name
+        for fileX, name_staged in list_table_input:
+            path_dst = Path(tempDir_1) / name_staged
             copyfile(fileX.resolve(), path_dst)
             convert_utf8(path_dst)
             # Clean legacy table files once at the beginning

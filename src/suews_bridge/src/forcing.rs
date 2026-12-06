@@ -1,4 +1,4 @@
-use crate::codec::{validate_flat_len, PayloadDims};
+use crate::codec::PayloadDims;
 use crate::error::BridgeError;
 use crate::ffi;
 
@@ -72,10 +72,7 @@ pub struct FieldDescriptor {
     pub interp: InterpKind,
     pub csv_names: &'static [&'static str],
     pub required: bool,
-    pub get: fn(&SuewsForcing) -> f64,
-    pub set: fn(&mut SuewsForcing, f64),
 }
-
 
 macro_rules! suews_fields {
     ($(($field:ident, $index:expr, [$($csv:expr),+], $interp:expr, $required:expr)),* $(,)?) => {
@@ -105,8 +102,6 @@ macro_rules! suews_fields {
                     csv_names: &[$($csv),+],
                     interp: $interp,
                     required: $required,
-                    get: |s| s.$field,
-                    set: |s, v| { s.$field = v; },
                 },
             )*
         ];
@@ -116,51 +111,6 @@ macro_rules! suews_fields {
             $(let _ = stringify!($field); n += 1;)*
             n
         };
-
-        #[derive(Debug, Clone, PartialEq, Default)]
-        pub struct SuewsForcing {
-            $(pub $field: f64,)*
-            pub ts5mindata_ir: Vec<f64>,
-        }
-
-        impl SuewsForcing {
-            
-            pub fn from_flat_with_ts_len(
-                flat: &[f64],
-                ts5mindata_ir_len: usize,
-            ) -> Result<Self, BridgeError> {
-                let expected_len = SUEWS_FORCING_BASE_FLAT_LEN
-                    .checked_add(ts5mindata_ir_len)
-                    .ok_or(BridgeError::BadState)?;
-
-                validate_flat_len(flat, expected_len)?;
-
-                let mut state = Self {
-                    ts5mindata_ir: flat[SUEWS_FORCING_BASE_FLAT_LEN..].to_vec(),
-                    ..Default::default()
-                };
-
-                // Flat position is the descriptor's position in the list, not
-                // `field.index()`, which is the column in the forcing block.
-                for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-                    (desc.set)(&mut state, flat[pos]);
-                }
-
-                Ok(state)
-            }
-            
-            pub fn to_flat(&self) -> Vec<f64> {
-                let total_len = SUEWS_FORCING_BASE_FLAT_LEN + self.ts5mindata_ir.len();
-                let mut flat = vec![0.0_f64; total_len];
-
-                for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-                    flat[pos] = (desc.get)(self);
-                }
-                flat[SUEWS_FORCING_BASE_FLAT_LEN..].copy_from_slice(&self.ts5mindata_ir);
-
-                flat
-            }
-        }
     }
 }
 
@@ -317,21 +267,5 @@ mod tests {
         let (flat_len, ts5mindata_ir_len) =
             suews_forcing_schema().expect("schema call should succeed");
         assert_eq!(flat_len, SUEWS_FORCING_BASE_FLAT_LEN + ts5mindata_ir_len);
-    }
-
-    #[test]
-    fn flat_layout_follows_descriptor_order() {
-        let mut state = SuewsForcing::default();
-        for (pos, desc) in FIELD_DESCRIPTORS.iter().enumerate() {
-            (desc.set)(&mut state, pos as f64 + 1.0);
-        }
-        let flat = state.to_flat();
-        assert_eq!(flat.len(), SUEWS_FORCING_BASE_FLAT_LEN);
-        for (pos, value) in flat.iter().enumerate() {
-            assert_eq!(*value, pos as f64 + 1.0);
-        }
-        let decoded =
-            SuewsForcing::from_flat_with_ts_len(&flat, 0).expect("flat decode should succeed");
-        assert_eq!(decoded, state);
     }
 }

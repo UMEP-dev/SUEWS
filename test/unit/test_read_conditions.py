@@ -37,12 +37,23 @@ What is claimed is parity on these enumerated axes, and nothing beyond them:
   whose engine answer varies is asked in one of them; inside each context
   every switch under ``model.physics`` (from the schema) takes each value of
   its domain, and every land-cover fraction and irrigation day of the sample
-  is varied on its own; and a second site whose answers are the opposite of
-  the first's.
+  is varied on its own; and a second site, where each surface alone at the
+  first site meets the next surface alone at the second.
 
-Not covered: unreadable or missing values (the engine fails open; a later
-step); switch combinations outside the chosen contexts beyond those the
-graph generates; sites beyond two; positions the engine never asks about.
+The checks that hold these axes (the coverage-contract tests below) check
+less than the axes themselves; each says what its assertion checks. Measured
+at 406a016, not asserted: every switch takes an accepted value other than
+the context's own in every context (81 of 81 pairs), and the two-site rows
+separate the sites for 11 of the 17 site fields gated on site data.
+
+Not covered: unreadable or missing values (the engine's predicates treat
+them differently, some as read and some as unread, for example a missing
+land-cover fraction as an absent surface; a later step); switch combinations
+outside the chosen contexts beyond those the graph generates; sites beyond
+two; conditions on irrigation days and on water together with land, which
+the two-site rows never set differently at the two sites (the five
+irrigation fields gated on the days and ``runofftowater`` are not compared
+across sites); positions the engine never asks about.
 
 What is compared: for every field the engine asks about in every accepted
 setting, whether the compiled graph says it is read equals the engine's
@@ -267,7 +278,10 @@ def _settings(graph: rc.ActivationGraph) -> list[tuple[tuple, ...]]:
 #   and the site data take the data rows below.
 # - Sites: in each context, a second site is added, and each surface alone at
 #   the first site meets the next surface alone at the second, so that a
-#   condition bound to the wrong site answers wrongly at one of them.
+#   condition on one surface's fraction bound to the wrong site answers
+#   wrongly at one of them. Irrigation days, and water together with land,
+#   are never set differently at the two sites: conditions on them are not
+#   compared across sites.
 _HALF_ULP_AT_RSL_BOUND = 2.0**-57
 _SECOND_SITE = "__second_site__"
 
@@ -667,7 +681,12 @@ def test_the_contexts_ask_every_field_the_engine_gates(evaluation):
 
 
 def test_site_data_and_second_site_are_varied_in_every_context(evaluation):
-    """Each data row and each two-site row is a valid setting in every context."""
+    """Each data row and each two-site row is accepted in every context.
+
+    This checks acceptance only, not that the two sites get opposite engine
+    answers; that holds for 11 of the 17 site fields gated on site data
+    (measured at 406a016, not asserted).
+    """
     refused = sorted(
         (index, axis)
         for index, axis, _, accepted in evaluation["in_context"]
@@ -683,7 +702,13 @@ def test_site_data_and_second_site_are_varied_in_every_context(evaluation):
 
 
 def test_every_switch_is_varied_inside_every_context(evaluation):
-    """In each context each switch takes another accepted value, or the constructor refuses them all."""
+    """In each context each switch has at least one row of its own.
+
+    This checks that the row exists, not that the constructor accepted it or
+    that it sets a value other than the context's own. Measured at 406a016,
+    not asserted: each of the 81 (context, switch) pairs has an accepted row
+    at another value.
+    """
     tried: dict[tuple[int, str], list[bool]] = {}
     for index, axis, _, accepted in evaluation["in_context"]:
         if axis.startswith("model.physics."):

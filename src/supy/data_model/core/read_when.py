@@ -188,7 +188,13 @@ def _describe_atom(atom: dict[str, Any]) -> str:
 
 
 def describe_read_when(declaration: dict[str, Any]) -> str:
-    """Return a ``read_when`` value as one line of text, for documentation."""
+    """Return a ``read_when`` value as one line of text, for documentation.
+
+    Thresholds are printed to six significant digits. The stored bound is the
+    single-precision value the engine compares against (``0.68`` is
+    ``float32(0.68)``, slightly above 0.68), so exactly at a bound the printed
+    text can answer differently from the declaration.
+    """
     conjunctions = declaration.get("any_of", [])
     if not conjunctions:
         return "never"

@@ -125,10 +125,59 @@ def test_update_config_refuses_a_changed_object(config):
 
 
 def test_component_export_is_gated(config):
-    """A component's own to_df_state re-validates that component first."""
+    """A component's own to_df_state re-validates before it exports."""
     _set_paved_albedo(config, 5.0)
     with pytest.raises(ValueError, match="less than or equal to 1"):
         config.sites[0].to_df_state(grid_id=1)
+
+
+def test_mapping_put_in_place_of_a_site_is_checked(config, tmp_path):
+    """A plain mapping replacing a validated Site is re-validated, not skipped."""
+    site = config.sites[0].model_dump(mode="json", round_trip=True, exclude_none=True)
+    site["properties"]["land_cover"]["paved"]["alb"] = {"value": 5.0}
+    config.sites[0] = site
+
+    with pytest.raises(ValueError, match="less than or equal to 1"):
+        config.to_yaml(str(tmp_path / "out.yml"))
+    assert not (tmp_path / "out.yml").exists()
+
+
+def test_component_export_keeps_the_configurations_context(_sample_raw):
+    """A component is checked through its configuration, with the load context.
+
+    Under observed water use the irrigation season is inactive, so the loader
+    admits a fractional ``ie_start`` placeholder; checking the irrigation block
+    on its own would refuse it.
+    """
+    raw = copy.deepcopy(_sample_raw)
+    raw["model"]["physics"]["water_use"] = {"value": 1}
+    raw["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
+    raw["sites"][0]["properties"]["irrigation"]["ie_end"] = None
+    cfg = SUEWSConfig.from_dict(raw)
+
+    _props(cfg).irrigation.to_df_state(grid_id=1)
+
+
+def test_component_export_applies_rules_the_configuration_owns(_sample_raw):
+    """A rule held by the configuration, not the component, still applies."""
+    raw = copy.deepcopy(_sample_raw)
+    raw["model"]["physics"]["roughness_sublayer"] = {"value": 2}
+    cfg = SUEWSConfig.from_dict(raw)
+    bldgs = _props(cfg).land_cover.bldgs
+    bldgs.faibldg = None
+
+    with pytest.raises(ValueError, match="faibldg"):
+        bldgs.to_df_state(grid_id=1)
+
+
+def test_component_outside_any_configuration_is_checked_on_its_own(config):
+    """A component no live configuration holds is validated by itself."""
+    paved = _props(config).land_cover.paved.model_copy(deep=True)
+    paved.alb = 5.0
+
+    assert exit_gate.owning_root(paved) is None
+    with pytest.raises(ValueError, match="less than or equal to 1"):
+        paved.to_df_state(grid_id=1)
 
 
 def test_valid_post_load_changes_still_export(config, tmp_path):
@@ -180,6 +229,50 @@ def test_change_to_an_unset_field_is_kept_and_checked(_sample_raw):
     )
     with pytest.raises(ValueError, match="less than or equal to 1"):
         cfg.to_df_state()
+
+
+def _sparse_site_raw(sample_raw: dict) -> dict:
+    """The sample with its site's land cover and initial states left out."""
+    raw = copy.deepcopy(sample_raw)
+    del raw["sites"][0]["properties"]["land_cover"]
+    del raw["sites"][0]["initial_states"]
+    # Explicit RSL needs bldgs.faibldg, which the default land cover leaves unset.
+    del raw["model"]["physics"]["roughness_sublayer"]
+    return raw
+
+
+def test_raw_input_record_follows_post_load_changes(_sample_raw, tmp_path):
+    """Blocks given after loading count as given, as they would on reload.
+
+    The site-completeness checks run only on land-cover blocks the input
+    declared. A block supplied after loading would be declared in the
+    exported YAML, so the gate rebuilds the record from the snapshot instead
+    of reusing the one made at load.
+    """
+    cfg = SUEWSConfig.from_dict(_sparse_site_raw(_sample_raw))
+    land_cover = copy.deepcopy(_sample_raw["sites"][0]["properties"]["land_cover"])
+    land_cover["grass"]["lai"]["lai_max"] = None
+    _props(cfg).land_cover = type(_props(cfg).land_cover).model_validate(land_cover)
+
+    with pytest.raises(ValueError, match="lai_max"):
+        cfg.to_yaml(str(tmp_path / "out.yml"))
+
+
+def test_field_given_its_default_value_is_kept(_sample_raw):
+    """Setting a field to the value it already had still records it as given.
+
+    Validators read whether a field was given (an explicitly chosen physics
+    selector, for example), so the snapshot keeps it even inside a sub-model
+    that was itself left to its default.
+    """
+    cfg = SUEWSConfig.from_dict(_sparse_site_raw(_sample_raw))
+    paved = _props(cfg).land_cover.paved
+    assert "land_cover" not in exit_gate.provenance_dump(cfg)["sites"][0]["properties"]
+
+    paved.alb = paved.alb
+
+    snapshot = exit_gate.provenance_dump(cfg)["sites"][0]["properties"]
+    assert "alb" in snapshot["land_cover"]["paved"]
 
 
 # Named bypasses keep their admission level and are not re-validated.

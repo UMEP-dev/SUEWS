@@ -6025,16 +6025,38 @@ class SUEWSConfig(DataModelBase):
             With the loader's message, if the loader would refuse the
             configuration as it now stands.
         """
+        exit_gate.register_root(self)
         exit_gate.revalidate(self, type(self)._validate_snapshot)
+
+    def model_post_init(self, context: Any, /) -> None:
+        """Register the configuration so a component export can find it.
+
+        A component's own ``to_df_state`` re-validates through the live
+        configuration that holds it (``exit_gate.owning_root``). Snapshots
+        built during re-validation are not registered.
+        """
+        super().model_post_init(context)
+        if not exit_gate.REVALIDATING.get():
+            exit_gate.register_root(self)
 
     @classmethod
     def _validate_snapshot(cls, data: dict) -> "SUEWSConfig":
-        """Validate a ``revalidate`` snapshot through the loader's own path."""
+        """Validate a ``revalidate`` snapshot exactly as ``from_dict`` would.
+
+        The bookkeeping keys recorded at load (``_yaml_raw`` and the like) are
+        dropped and rebuilt from the snapshot by the loader's own
+        ``_prepare_raw_input``: the raw-input record says which blocks were
+        given, and after a post-load change the record made at load no longer
+        does. The snapshot is what an export would write and a reload would
+        read.
+        """
+        data = {key: value for key, value in data.items() if not key.startswith("_")}
+        prepared, had_signature = cls._prepare_raw_input(data)
         try:
-            return cls._validate_raw_mapping(data)
+            return cls._validate_raw_mapping(prepared)
         except ValidationError as error:
             raise cls._transform_validation_error(
-                error, data, had_signature=True
+                error, prepared, had_signature=had_signature
             ) from None
 
     def _validate_building_dyohm_lambda_c(self) -> None:
@@ -9545,7 +9567,7 @@ class SUEWSConfig(DataModelBase):
         # as "detected". Unsigned YAMLs need a hint that asks for -f/--from-ver.
         had_signature = "schema_version" in config_data
 
-        if had_signature:
+        if had_signature and not exit_gate.REVALIDATING.get():
             logger_supy.info(
                 f"Loading config with schema version: {config_data['schema_version']}"
             )
@@ -10002,12 +10024,10 @@ class SUEWSConfig(DataModelBase):
                         raise ValueError("; ".join(stebbs_export_issues))
 
         self._validate_senescence_states()
-        if (
-            isinstance(self.sites, list)
-            and all(isinstance(site, Site) for site in self.sites)
-            and not isinstance(self.model, dict)
-        ):
-            self.revalidate()
+        # Every site and sub-model is checked, whatever it holds now: a plain
+        # mapping put in place of a validated ``Site`` is re-validated too.
+        # A configuration built without validation is skipped by its admission.
+        self.revalidate()
         # Use mode='json' to serialize enums as their values. round_trip
         # leaves out computed fields (stebbs.deep_soil_temperature): they are
         # derived, so a stale copy in the YAML would fail the next load once

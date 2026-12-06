@@ -8,6 +8,11 @@ the live object. The snapshot keeps the record of which fields were given
 (``model_fields_set``), because validators read it: a plain ``model_dump``
 would turn every default into an explicit value and change what they check.
 
+A component exported on its own (``Site.to_df_state`` and the like) is checked
+through the configuration that holds it, so rules owned by the configuration
+and the context it gives its components apply exactly as at load. A
+component that no live configuration holds is checked on its own.
+
 Objects admitted through a named bypass keep their admission level and are
 not re-validated: ``model_construct`` (including
 ``SUEWSConfig.from_dict(..., use_conditional_validation=False)``) is
@@ -44,6 +49,7 @@ REVALIDATING: ContextVar[bool] = ContextVar("supy_revalidating", default=False)
 _NO_DEFAULT = object()
 _FIELD_DEFAULTS: dict[tuple[type, str], Any] = {}
 _PASSED: dict[int, tuple[weakref.ref, str]] = {}
+_ROOTS: dict[int, weakref.ref] = {}
 
 
 def admission(model: BaseModel) -> str:
@@ -61,9 +67,17 @@ def set_admission(model: BaseModel, level: str) -> None:
 
 
 def same_value(left: Any, right: Any) -> bool:  # ruff: ignore[too-many-return-statements]
-    """Compare two field values by content (NaN equals NaN; private state ignored)."""
+    """Compare two field values by content and by which fields were given.
+
+    NaN equals NaN and private state is ignored. Two models with equal values
+    still differ when different fields were given, because validators read
+    that record (a selector set explicitly to its default value is not the
+    same input as one left out).
+    """
     if isinstance(left, BaseModel) or isinstance(right, BaseModel):
         if type(left) is not type(right):
+            return False
+        if left.__pydantic_fields_set__ != right.__pydantic_fields_set__:
             return False
         if (left.__pydantic_extra__ or {}) != (right.__pydantic_extra__ or {}):
             return False
@@ -153,10 +167,56 @@ def provenance_dump(model: BaseModel) -> dict[str, Any]:
 def _remember_passed(model: BaseModel, fingerprint: str) -> None:
     key = id(model)
 
-    def _forget(_ref: weakref.ref, key: int = key) -> None:
-        _PASSED.pop(key, None)
+    def _forget(ref: weakref.ref, key: int = key) -> None:
+        entry = _PASSED.get(key)
+        if entry is not None and entry[0] is ref:
+            _PASSED.pop(key, None)
 
     _PASSED[key] = (weakref.ref(model, _forget), fingerprint)
+
+
+def register_root(model: BaseModel) -> None:
+    """Record a whole configuration so its components can find it at export."""
+    key = id(model)
+    known = _ROOTS.get(key)
+    if known is not None and known() is model:
+        return
+
+    def _forget(ref: weakref.ref, key: int = key) -> None:
+        if _ROOTS.get(key) is ref:
+            _ROOTS.pop(key, None)
+
+    _ROOTS[key] = weakref.ref(model, _forget)
+
+
+def _holds(container: Any, target: BaseModel) -> bool:
+    """Return True if ``target`` is ``container`` or sits anywhere inside it."""
+    stack = [container]
+    seen: set[int] = set()
+    while stack:
+        value = stack.pop()
+        if value is target:
+            return True
+        if isinstance(value, BaseModel):
+            if id(value) in seen:
+                continue
+            seen.add(id(value))
+            stack.extend(value.__dict__.values())
+            stack.extend((value.__pydantic_extra__ or {}).values())
+        elif isinstance(value, (list, tuple)):
+            stack.extend(value)
+        elif isinstance(value, dict):
+            stack.extend(value.values())
+    return False
+
+
+def owning_root(model: BaseModel) -> BaseModel | None:
+    """Return the most recently registered live configuration holding ``model``."""
+    for ref in reversed(list(_ROOTS.values())):
+        root = ref()
+        if root is not None and root is not model and _holds(root, model):
+            return root
+    return None
 
 
 def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> None:
@@ -170,7 +230,11 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
     """
     if REVALIDATING.get() or admission(model) != ADMISSION_VALIDATED:
         return
-    data = provenance_dump(model)
+    with warnings.catch_warnings():
+        # A plain mapping put in place of a sub-model serialises with a
+        # warning; validating the snapshot is what reports it.
+        warnings.simplefilter("ignore")
+        data = provenance_dump(model)
     fingerprint = repr(data)
     passed = _PASSED.get(id(model))
     if passed is not None and passed[0]() is model and passed[1] == fingerprint:
@@ -196,13 +260,23 @@ def export_in_progress() -> Generator[None, None, None]:
 
 
 def gated_export(method: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap a component ``to_df_state`` so a direct call re-validates first."""
+    """Wrap a component ``to_df_state`` so a direct call re-validates first.
+
+    The check runs on the live configuration that holds the component, if
+    there is one (its own ``revalidate``), so that rules the configuration
+    owns, and the context it gives its components at load, apply. Otherwise
+    the component is checked on its own.
+    """
 
     @functools.wraps(method)
     def wrapper(self: BaseModel, *args: Any, **kwargs: Any) -> Any:
         if EXPORT_ACTIVE.get():
             return method(self, *args, **kwargs)
-        revalidate(self, type(self).model_validate)
+        root = owning_root(self)
+        if root is not None:
+            root.revalidate()
+        else:
+            revalidate(self, type(self).model_validate)
         with export_in_progress():
             return method(self, *args, **kwargs)
 

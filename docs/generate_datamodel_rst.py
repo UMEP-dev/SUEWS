@@ -105,26 +105,13 @@ SOURCE_HEADER = (
 
 
 def _condition_lines(relationships: dict) -> list[str]:
-    """Return the "Read when" and "Required" lines for a field, if it has them."""
+    """Return the "Read when" line for a field, if it has one."""
     lines: list[str] = []
     read_when = relationships.get("read_when")
     if read_when:
         lines.append(
             f"      **Read when:** {read_when} (where the model may read it:"
             " this field's own condition; the blocks that hold it add theirs)"
-        )
-        lines.append("")
-    required_when = relationships.get("required_when")
-    if required_when:
-        where = (
-            "wherever it is read"
-            if required_when == "always"
-            else f"{required_when}, where it is read"
-        )
-        lines.append(
-            f"      **Required:** {where} (the run stops if it has no value once"
-            " the model's defaults are filled in, so a field with a default can"
-            " be left out of the YAML; the blocks that hold it may narrow this)"
         )
         lines.append("")
     return lines

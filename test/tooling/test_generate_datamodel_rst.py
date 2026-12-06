@@ -1752,34 +1752,3 @@ def test_stebbs_volume_hot_water_metadata_has_no_placeholders_and_matches_schema
         assert value.isascii()
         assert exported_prop[key] == value
         assert f"{label} {value}" in volume_block
-
-
-def test_required_line_states_the_input_after_defaults(tmp_path) -> None:
-    """A defaulted field's "Required" line says omitting it from the YAML is fine.
-
-    ``snowpack_limit`` is required with snow on, but it has a default
-    (``required_when`` refers to the input after defaults are filled in), so
-    the page must not tell a YAML author the run stops when it is left out.
-    """
-    # ARRANGE
-    module = _load_generator_module()
-    doc_data = module.ModelDocExtractor().extract_all_models()
-    default = PavedProperties.model_fields["snowpack_limit"].default
-
-    # ACT
-    module.RSTGenerator(doc_data).generate_all_rst(tmp_path, style="hybrid")
-    pages = [
-        p.read_text(encoding="utf-8")
-        for p in sorted(tmp_path.glob("*.rst"))
-        if ".. input:option:: snowpack_limit" in p.read_text(encoding="utf-8")
-    ]
-
-    # ASSERT
-    assert default is not None
-    assert pages
-    for page in pages:
-        block = page.split(".. input:option:: snowpack_limit", 1)[1]
-        block = block.split(".. input:option::", 1)[0]
-        assert "**Required:**" in block
-        assert "once the model's defaults are filled in" in block
-        assert "can be left out of the YAML" in block

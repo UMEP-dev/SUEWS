@@ -124,12 +124,6 @@ def _thermal_layer_fields(material_scheme: str, no_layers: str) -> dict:
     }
 
 
-def _thermal_layer_presence(material_scheme: str) -> dict:
-    """Material layers that stop the run when left out: under the storage schemes."""
-    schemes = read_when(is_in(STORAGE_HEAT, "ehc", "dyohm", material_scheme))
-    return {"dz": schemes, "k": schemes, "rho_cp": schemes}
-
-
 class ThermalLayers(DataModelBase):
     """Five material layers and their thermal properties for a surface facet.
 
@@ -500,7 +494,6 @@ class SurfaceProperties(DataModelBase):
             "unit": "degC",
             "display_name": "OHM Summer Wet Threshold",
             "read_when": read_when(is_in(STORAGE_HEAT, *OHM_STORAGE_HEAT)),
-            "required_when": always(),
         },
     )
     ohm_threshold_wet_dry: Optional[FlexibleRefValue(float)] = Field(
@@ -517,14 +510,12 @@ class SurfaceProperties(DataModelBase):
                     gt(".soil_store_capacity", 0.0),
                 ]
             ),
-            "required_when": always(),
         },
     )
     ohm_coef: Optional[OHM_Coefficient_season_wetness] = Field(
         default_factory=OHM_Coefficient_season_wetness,
         json_schema_extra={
             "read_when": read_when(is_in(STORAGE_HEAT, *STATIC_OHM_STORAGE_HEAT)),
-            "required_when": always(),
         },
     )
     soil_depth: Optional[FlexibleRefValue(float)] = Field(
@@ -541,7 +532,6 @@ class SurfaceProperties(DataModelBase):
             # Read by the observed soil-moisture conversion before the run
             # (never for water; see LandCover).
             "read_when": read_when([is_in(SOIL_MOISTURE, "observed"), gt(".sfr", 0.0)]),
-            "required_when": always(),
         },
     )
     soil_store_capacity: Optional[FlexibleRefValue(float)] = Field(
@@ -608,7 +598,6 @@ class SurfaceProperties(DataModelBase):
             "display_name": "Snow Depletion Threshold",
             # Never read for water; see LandCover.
             "read_when": read_when([is_in(SNOW_USE, "enabled"), gt(".sfr", 0.0)]),
-            "required_when": always(),
         },
     )
     thermal_layers: ThermalLayers = Field(
@@ -620,7 +609,6 @@ class SurfaceProperties(DataModelBase):
         # Every surface but the buildings; BldgsProperties redefines it.
         json_schema_extra={
             "read_when_fields": _thermal_layer_fields("stebbs", "dyohm_building"),
-            "required_when_fields": _thermal_layer_presence("stebbs"),
         },
     )
     irrigation_fraction: Optional[FlexibleRefValue(float)] = Field(
@@ -1504,7 +1492,6 @@ class BldgsProperties(
         # the reverse of the other surfaces.
         json_schema_extra={
             "read_when_fields": _thermal_layer_fields("dyohm_building", "stebbs"),
-            "required_when_fields": _thermal_layer_presence("dyohm_building"),
         },
     )
 

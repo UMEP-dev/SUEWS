@@ -918,14 +918,13 @@ class StebbsPhysics(DataModelBase):
         description=_enum_description(RCMethod),
         json_schema_extra={
             "unit": None,
-            "required_when": always(),
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
     setpoint: FlexibleRefValue(SetpointMethod) = Field(
         default=SetpointMethod.CONSTANT,
         description=_enum_description(SetpointMethod),
-        json_schema_extra={"unit": None, "required_when": always()},
+        json_schema_extra={"unit": None},
     )
     same_albedo_wall: FlexibleRefValue(SameAlbedoWall) = Field(
         default=SameAlbedoWall.DISABLED,

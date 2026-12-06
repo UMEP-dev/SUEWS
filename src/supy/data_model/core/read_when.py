@@ -20,45 +20,27 @@ Python steps that prepare kernel inputs from it (for example the observed
 soil-moisture conversion in ``supy.util._forcing``). The legacy table route
 is not described.
 
-Two layers are declared:
+Direction. A condition is written over switches and site data, but the
+source sometimes decides on something that vocabulary cannot name: whether a
+coefficient holds a valid number or a sentinel, whether a layer thickness is
+the -999 sentinel, a list position, a default the bridge fills in. A
+declaration then errs one way only: ``read_when`` says where the model *may*
+read the field. It never says unread where the source reads it, and may say
+read where the source decides on such a value. A validator that trusts it
+loses at most a note that a supplied value goes unused.
 
-- ``read_when``: the field is read (it changes a result, or leaving it out
-  stops the run).
-- ``required_when``: the run stops when the field has no value in the input
-  the model receives, that is, the configuration after ``SUEWSConfig`` has
-  filled in its defaults (what it dumps for the bridge). A field with a
-  default is therefore missing only when the default is null or the value is
-  set to null; omitting it from a user's YAML is not by itself missing. It is
-  declared only where that has been checked against the model source; a
-  field without it makes no statement about presence (its type and default
-  still apply). The presence condition is always ANDed with the field's read
-  condition, so a field is never required where it is not read.
-
-Direction of the two layers. A condition is written over switches and site
-data, but the source sometimes decides on something that vocabulary cannot
-name: whether a coefficient holds a valid number or a sentinel, whether a
-layer thickness is the -999 sentinel, a list position, a default the bridge
-fills in. Each layer then errs one way only:
-
-- ``read_when`` says where the model *may* read the field. It never says
-  unread where the source reads it, and may say read where the source
-  decides on such a value. A validator that trusts it loses at most a note
-  that a supplied value goes unused.
-- ``required_when`` says where leaving the field out *certainly* stops the
-  run. It never says required where omission succeeds, and may say nothing
-  or not-required where the source decides on such a value. A validator
-  that trusts it at most leaves the error to the bridge or the kernel; it
-  never reports a value as missing that the model can run without.
-
-Both are stated for the positions the model uses: entries of a list beyond
-the length the model reads (roof and wall entries beyond ``nlayer``) are a
+This is stated for the positions the model uses: entries of a list beyond the
+length the model reads (roof and wall entries beyond ``nlayer``) are a
 question of shape for the reader, not of these conditions. Each place found
 where a declaration says read and the source does not is listed, with the
 source line it rests on, in ``test/unit/test_read_conditions.py``
 (``_DECLARED_OVER_INCLUSIONS``); the list is what review has found, not a
 proof that there are no others.
 
-The reference for both is the model source, not the validator. The
+Where leaving a value out certainly stops the run (a presence layer) is not declared
+here; it is designed with its first reader, the Phase A pre-check (gh#2686).
+
+The reference is the model source, not the validator. The
 validator's in-memory engine and its Phase A pre-check keep predicates of
 their own; ``test/unit/test_read_conditions.py`` compares the declarations
 with the engine's and names each place where the source and the engine
@@ -100,10 +82,6 @@ Where a declaration sits, and how they combine:
   the held model at this position only (the same class can be read
   differently in two positions).
 
-``required_when`` is written on a field, or for one field of a held model at
-one position under ``required_when_fields``, in the same way; it has no class
-default.
-
 Whatever a field states (its own declaration or the class default) is ANDed
 with everything above it: the condition of the field that holds its model, and
 any ``read_when_fields`` entry that position adds for it. A block declared
@@ -123,8 +101,6 @@ from .physics_families import canonical_physics_name
 
 READ_WHEN_KEY = "read_when"
 READ_WHEN_FIELDS_KEY = "read_when_fields"
-REQUIRED_WHEN_KEY = "required_when"
-REQUIRED_WHEN_FIELDS_KEY = "required_when_fields"
 
 # Switch paths, in the rule-footprint vocabulary.
 STORAGE_HEAT = "model.physics.storage_heat"

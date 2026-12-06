@@ -64,8 +64,7 @@ setting, whether the compiled graph says it is read equals the engine's
 answer, except at the listed source differences, where the graph may say
 unread (False) when the engine says read, and nothing else; and below every
 field the engine skips, and every model its guard skips whole, the graph says
-unread (False) at every depth. The presence declarations (``required_when``)
-have no counterpart in the engine and are not compared here.
+unread (False) at every depth.
 
 Sensitivity is shown, not argued: every declaration the compiler read (its
 inventory, which a test holds equal to the exported JSON Schema) is changed
@@ -471,7 +470,7 @@ _SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
     ),
     "roof and wall initial states": (
         ("sites.*.initial_states.roofs", "sites.*.initial_states.walls"),
-        "the lists are required and read only with SPARTACUS facets (lumped "
+        "the lists are read only with SPARTACUS facets (lumped "
         "EHC only checks a supplied list's length); within them soilstore, "
         "state and tin are read only by facet-resolved EHC and the snow "
         "states never (yaml_config.rs, initial-state and EHC facet parsing)",
@@ -479,9 +478,9 @@ _SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
     "biogenic CO2": (
         tuple(f"{_LC}.{s}.{f}" for s in _VEG for f in _BIOCO2),
         "read only for emissions methods 11 and above, by family and "
-        "vegetation fraction; the enhanced pair is required on evergreen trees "
-        "only and read on deciduous trees or grass when the kernel's "
-        "first-present fallback can take it from them "
+        "vegetation fraction; the enhanced pair is read on deciduous trees "
+        "or grass only when the kernel's first-present fallback can take it "
+        "from them "
         "(yaml_config.rs, biogenic CO2 parsing; suews_phys_biogenco2.f95)",
     ),
     "OHM coefficients and thresholds": (
@@ -1006,21 +1005,6 @@ def test_cycle_among_gates_is_refused_naming_a_field():
         _compile(Root)
 
 
-def test_cycle_through_presence_is_refused_naming_a_field():
-    class Root(BaseModel):
-        a: float = Field(
-            default=1.0, json_schema_extra={"required_when": read_when(gt("b", 0.0))}
-        )
-        b: float = Field(
-            default=1.0, json_schema_extra={"required_when": read_when(gt("a", 0.0))}
-        )
-
-    with pytest.raises(
-        ReadConditionError, match=r"Root\.[ab]: read conditions form a cycle"
-    ):
-        _compile(Root)
-
-
 def test_class_default_is_replaced_by_a_field_declaration():
     class Block(BaseModel):
         model_config = ConfigDict(
@@ -1199,34 +1183,28 @@ def _condition_with(graph: rc.ActivationGraph, node, site, raw: tuple) -> rc.Con
     return rc._and(rc._and(parent, resolved(node.site)), resolved(node.override))
 
 
-def _schema_sites(
-    key: str = rc.READ_WHEN_KEY, fields_key: str = rc.READ_WHEN_FIELDS_KEY
-) -> set[tuple[str, str | None, str | None]]:
-    """Every condition under *key* the exported JSON Schema carries, by class name."""
+def _schema_sites() -> set[tuple[str, str | None, str | None]]:
+    """Every read condition the exported JSON Schema carries, by class name."""
     schema = SUEWSConfig.model_json_schema()
     found = set()
     models = {**schema.get("$defs", {}), SUEWSConfig.__name__: schema}
     for name, definition in models.items():
-        if key in definition:
+        if rc.READ_WHEN_KEY in definition:
             found.add((name, None, None))
         for fld, prop in definition.get("properties", {}).items():
-            if key in prop:
+            if rc.READ_WHEN_KEY in prop:
                 found.add((name, fld, None))
-            for child in prop.get(fields_key, {}):
+            for child in prop.get(rc.READ_WHEN_FIELDS_KEY, {}):
                 found.add((name, fld, child))
     return found
 
 
 def test_the_compiler_reads_every_declaration_the_schema_carries():
-    """The sweep's inventory is the compiler's, and equals the exported schema's.
-
-    The same holds for the presence declarations.
-    """
-    graph = compile_activation_graph()
-    inventory = {(s.owner.__name__, s.field, s.child) for s in graph.sites}
+    """The sweep's inventory is the compiler's, and equals the exported schema's."""
+    inventory = {
+        (s.owner.__name__, s.field, s.child) for s in compile_activation_graph().sites
+    }
     assert inventory == _schema_sites()
-    presence = {(s.owner.__name__, s.field, s.child) for s in graph.presence_sites}
-    assert presence == _schema_sites(rc.REQUIRED_WHEN_KEY, rc.REQUIRED_WHEN_FIELDS_KEY)
 
 
 # Mutants no valid configuration can tell apart, with the reason. Each is
@@ -1292,71 +1270,6 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     assert not unexplained, (
         f"{len(unexplained)} of {total} mutants not caught:\n" + "\n".join(unexplained)
     )
-
-
-def test_presence_is_anded_with_the_read_condition():
-    """A field is never required where it is not read; no declaration, no statement."""
-
-    class Inner(BaseModel):
-        a: float = 0.0
-        b: float = 0.0
-
-    class Root(BaseModel):
-        on: bool = True
-        x: float = Field(
-            default=0.0,
-            json_schema_extra={
-                "read_when": read_when(is_in("on", True)),
-                "required_when": always(),
-            },
-        )
-        y: float = Field(
-            default=0.0, json_schema_extra={"read_when": read_when(is_in("on", True))}
-        )
-        inner: Inner = Field(
-            default_factory=Inner,
-            json_schema_extra={
-                "read_when": read_when(is_in("on", True)),
-                "required_when_fields": {"a": always()},
-            },
-        )
-
-    graph = _compile(Root)
-    assert graph.is_required({"on": True}, "x") is True
-    assert graph.is_required({"on": False}, "x") is False
-    assert graph.is_required({"on": True}, "y") is None
-    assert graph.is_required({"on": True}, "inner.a") is True
-    assert graph.is_required({"on": False}, "inner.a") is False
-    assert graph.is_required({"on": True}, "inner.b") is None
-    assert {s.name for s in graph.presence_sites} == {
-        "Root.x (required)",
-        "Root.inner[a] (required)",
-    }
-
-
-def test_presence_has_no_class_default():
-    class Root(BaseModel):
-        model_config = ConfigDict(json_schema_extra={"required_when": always()})
-        x: float = 0.0
-
-    with pytest.raises(
-        ReadConditionError, match=r"Root: required_when has no class default"
-    ):
-        _compile(Root)
-
-
-def test_a_redefined_field_must_repeat_its_base_presence():
-    class Base(BaseModel):
-        x: float = Field(default=0.0, json_schema_extra={"required_when": always()})
-
-    class Child(Base):
-        x: float = Field(default=1.0)
-
-    class Root(BaseModel):
-        child: Child = Field(default_factory=Child)
-
-    with pytest.raises(ReadConditionError, match=r"Child\.x: .*required_when"):
-        _compile(Root)
 
 
 def test_a_redefined_field_must_repeat_its_base_per_child_conditions():
@@ -1444,7 +1357,7 @@ def _admissible(edits: dict) -> SUEWSConfig:
     that only the Rust bridge or the kernel make after loading cannot run in a
     test without the built package, so they are not part of this boundary.
     The configuration is returned after ``SUEWSConfig`` has filled in its
-    defaults, which is the input ``required_when`` refers to.
+    defaults.
     """
     mapping = _baseline()
     for at, value in edits.items():
@@ -1458,49 +1371,42 @@ def _admissible(edits: dict) -> SUEWSConfig:
 
 # Expected answers taken from the model source for concrete settings of the
 # sample (flattened physics), one row per claim the declarations make where
-# they differ from the engine predicate: (path, edits, read, required). The
+# they differ from the engine predicate: (path, edits, read). The
 # parity test only checks the direction of a difference; these rows pin the
 # answer itself, at settings the model accepts (``_admissible``). The source
 # side is read from the code, not observed by running the kernel; sources are
 # cited in the pull request that added each row.
 _SOURCE_WITNESSES = [
-    # STEBBS block: parameters never read (no presence statement);
-    # capacitance read and required with STEBBS on.
+    # STEBBS block: parameters never read; capacitance read with STEBBS on.
     (
         "model.physics.stebbs.parameters",
         {"model.physics.stebbs.enabled": True},
         False,
-        None,
     ),
     (
         "model.physics.stebbs.capacitance",
         {"model.physics.stebbs.enabled": True},
-        True,
         True,
     ),
     (
         "model.physics.stebbs.capacitance",
         {"model.physics.stebbs.enabled": False},
         False,
-        False,
     ),
     (
         "model.physics.stebbs.same_albedo_wall",
         {"model.physics.stebbs.enabled": True},
         False,
-        None,
     ),
-    # Roof states: SPARTACUS only; tin only under explicit EHC coupling, never required.
+    # Roof states: SPARTACUS only; tin only under explicit EHC coupling.
     (
         "sites[0].initial_states.roofs[0].tsfc",
         {"model.physics.net_radiation": 3},
-        False,
         False,
     ),
     (
         "sites[0].initial_states.roofs[0].tsfc",
         {"model.physics.net_radiation": 1003, "model.physics.storage_heat": 5},
-        True,
         True,
     ),
     (
@@ -1511,7 +1417,6 @@ _SOURCE_WITNESSES = [
             "model.physics.ehc_surface_coupling": 0,
         },
         True,
-        False,
     ),
     (
         "sites[0].initial_states.roofs[0].tin",
@@ -1521,14 +1426,12 @@ _SOURCE_WITNESSES = [
             "model.physics.ehc_surface_coupling": 1,
         },
         False,
-        False,
     ),
-    # Enhanced biogenic pair: required on evergreen trees; read on the first
+    # Enhanced biogenic pair: read on evergreen trees, and on the first
     # present vegetated surface when evergreen trees are absent.
     (
         "sites[0].properties.land_cover.evetr.alpha_enh_bioco2",
         {"model.physics.emissions": 31},
-        True,
         True,
     ),
     (
@@ -1540,12 +1443,10 @@ _SOURCE_WITNESSES = [
             _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
         },
         True,
-        False,
     ),
     (
         "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
         {"model.physics.emissions": 31, **_balanced(evetr=0.1)},
-        False,
         False,
     ),
     (
@@ -1556,7 +1457,6 @@ _SOURCE_WITNESSES = [
             _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
         },
         True,
-        False,
     ),
     (
         "sites[0].properties.land_cover.grass.beta_enh_bioco2",
@@ -1566,25 +1466,21 @@ _SOURCE_WITNESSES = [
             _sfr("dectr", "0"): 0.02,
         },
         False,
-        False,
     ),
     # The other biogenic fields: by emissions family and fractions.
     (
         "sites[0].properties.land_cover.grass.beta_bio_co2",
         {"model.physics.emissions": 41},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.grass.resp_a",
         {"model.physics.emissions": 11},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.grass.resp_a",
         {"model.physics.emissions": 2},
-        False,
         False,
     ),
     # OHM: the wet/dry threshold never on paved; read on grass with a soil store.
@@ -1592,18 +1488,15 @@ _SOURCE_WITNESSES = [
         "sites[0].properties.land_cover.paved.ohm_threshold_wet_dry",
         {"model.physics.storage_heat": 1},
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.grass.ohm_threshold_wet_dry",
         {"model.physics.storage_heat": 1},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.grass.ohm_coef",
         {"model.physics.storage_heat": 6},
-        False,
         False,
     ),
     # Snow and observed soil moisture.
@@ -1611,24 +1504,20 @@ _SOURCE_WITNESSES = [
         "sites[0].properties.land_cover.grass.snowpack_limit",
         {"model.physics.snow_use": 0},
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.grass.snowpack_limit",
         {"model.physics.snow_use": 1},
-        True,
         True,
     ),
     (
         "sites[0].properties.land_cover.water.soil_field_capacity",
         {"model.physics.soil_moisture": 1},
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.grass.soil_field_capacity",
         {"model.physics.soil_moisture": 1},
-        True,
         True,
     ),
     # Material layers: dz only under EHC, DyOHM and the surface's own scheme
@@ -1637,74 +1526,62 @@ _SOURCE_WITNESSES = [
         "sites[0].properties.land_cover.paved.thermal_layers.dz",
         {"model.physics.storage_heat": 1},
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.dz",
         {"model.physics.storage_heat": 5},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.dz",
         _STEBBS_STORAGE,
-        True,
         True,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
         _STEBBS_STORAGE,
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
         {"model.physics.storage_heat": 8},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.dz",
         {"model.physics.storage_heat": 8},
-        False,
         False,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
         {"model.physics.storage_heat": 1},
         True,
-        False,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
         {"model.physics.storage_heat": 8},
         True,
-        True,
     ),
-    # Material layers: k read outside the storage schemes (the diagnostic
-    # DyOHM surface temperature), required only under them.
+    # Material layers: k read outside the storage schemes too (the
+    # diagnostic DyOHM surface temperature).
     (
         "sites[0].properties.land_cover.paved.thermal_layers.k",
         {"model.physics.storage_heat": 1},
         True,
-        False,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.k",
         {"model.physics.storage_heat": 5},
-        True,
         True,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.k",
         {"model.physics.storage_heat": 8},
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.k",
         _STEBBS_STORAGE,
-        False,
         False,
     ),
     # k and rho_cp on and off the buildings under the two layer schemes
@@ -1714,41 +1591,35 @@ _SOURCE_WITNESSES = [
         "sites[0].properties.land_cover.paved.thermal_layers.k",
         _STEBBS_STORAGE,
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.k",
         {"model.physics.storage_heat": 8},
         True,
-        True,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
         _STEBBS_STORAGE,
-        True,
         True,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
         _STEBBS_STORAGE,
         False,
-        False,
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
         {"model.physics.storage_heat": 8},
         False,
-        False,
     ),
 ]
 
 
-@pytest.mark.parametrize(("path", "edits", "read", "required"), _SOURCE_WITNESSES)
-def test_declarations_give_the_answer_the_source_gives(path, edits, read, required):
+@pytest.mark.parametrize(("path", "edits", "read"), _SOURCE_WITNESSES)
+def test_declarations_give_the_answer_the_source_gives(path, edits, read):
     config = _admissible(edits)
     graph = compile_activation_graph()
     assert graph.is_read(config, path) is read
-    assert graph.is_required(config, path) is required
 
 
 # Declared over-inclusions: settings the model accepts where the declaration

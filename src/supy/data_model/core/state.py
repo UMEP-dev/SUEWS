@@ -40,7 +40,6 @@ from .read_when import (
     NET_RADIATION,
     SPARTACUS_NET_RADIATION,
     STORAGE_HEAT,
-    always,
     is_in,
     never,
     read_when,
@@ -1313,20 +1312,6 @@ def _facet_state_fields() -> dict:
     }
 
 
-def _facet_state_presence() -> dict:
-    """Return the facet initial states that stop the run when left out.
-
-    An omitted ``tin`` falls back to the first layer temperature.
-    """
-    return {
-        "tsfc": always(),
-        "temperature": always(),
-        "soilstore": always(),
-        "state": always(),
-        "tin": never(),
-    }
-
-
 _FACET_UNREAD_SNOW_STATES = ("snowfrac", "snowpack", "icefrac", "snowwater", "snowdens")
 
 
@@ -1428,8 +1413,6 @@ class InitialStates(DataModelBase):
             "display_name": "Roofs",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "required_when": always(),
-            "required_when_fields": _facet_state_presence(),
         },
     )
     walls: Optional[List[SurfaceInitialState]] = Field(
@@ -1452,8 +1435,6 @@ class InitialStates(DataModelBase):
             "display_name": "Walls",
             "read_when": _facet_states_read_when(),
             "read_when_fields": _facet_state_fields(),
-            "required_when": always(),
-            "required_when_fields": _facet_state_presence(),
         },
     )
 

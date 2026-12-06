@@ -917,13 +917,10 @@ def _bioco2_read_when(*alternatives: str) -> dict:
     return read_when(*(terms[name] for name in alternatives))
 
 
-# The enhanced light-response pair is required on the evergreen surface only,
-# so its presence is declared per position (on LandCover), not on the shared
-# field, whose generated page would otherwise say it is required everywhere.
-# The kernel's fallback for a site with evergreen trees absent takes the pair
-# from the first present vegetated surface (``iv_first`` in
-# ``suews_phys_biogenco2.f95``), so on deciduous trees and grass it is read,
-# never required, when every vegetated surface before it is absent. The
+# The kernel's fallback for a site with evergreen trees absent takes the
+# enhanced light-response pair from the first present vegetated surface
+# (``iv_first`` in ``suews_phys_biogenco2.f95``), so on deciduous trees and
+# grass it is read when every vegetated surface before it is absent. The
 # kernel skips that fallback when every coefficient on the absent surfaces is
 # a valid number; a read condition over switches and fractions cannot see
 # that, so it says read for both cases.
@@ -936,23 +933,15 @@ def _enhanced_bioco2_fallback(*absent_before: str, surface: str) -> dict:
         *(is_in(land_cover_sfr(s), 0.0) for s in absent_before),
         gt(land_cover_sfr(surface), 0.0),
     ])
+    return {"read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition)}
+
+
+def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
     return {
-        "read_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, condition),
-        "required_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, never()),
-    }
-
-
-def _bioco2_extra(
-    unit: str, display_name: str, *alternatives: str, required: bool = True
-) -> dict:
-    extra = {
         "unit": unit,
         "display_name": display_name,
         "read_when": _bioco2_read_when(*alternatives),
     }
-    if required:
-        extra["required_when"] = always()
-    return extra
 
 
 class VegetatedSurfaceProperties(SurfaceProperties):
@@ -981,10 +970,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=0.7,
         description="Enhanced photosynthesis coefficient related to vegetation fraction",
         json_schema_extra=_bioco2_extra(
-            "umol m-2 s-1",
-            "Biogenic CO2 Enhanced Beta",
-            "general_any_veg",
-            required=False,  # required at the evergreen position only (LandCover)
+            "umol m-2 s-1", "Biogenic CO2 Enhanced Beta", "general_any_veg"
         ),
     )
     alpha_bio_co2: Optional[FlexibleRefValue(float)] = Field(
@@ -998,10 +984,7 @@ class VegetatedSurfaceProperties(SurfaceProperties):
         default=0.9,
         description="Enhanced quantum yield coefficient (CO2 per photon) related to vegetation fraction",
         json_schema_extra=_bioco2_extra(
-            "umol umol-1",
-            "Biogenic CO2 Enhanced Alpha",
-            "general_any_veg",
-            required=False,  # required at the evergreen position only (LandCover)
+            "umol umol-1", "Biogenic CO2 Enhanced Alpha", "general_any_veg"
         ),
     )
     resp_a: Optional[FlexibleRefValue(float)] = Field(
@@ -2071,9 +2054,6 @@ class LandCover(DataModelBase):
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
         description="Properties for evergreen trees and vegetation",
-        json_schema_extra={
-            "required_when_fields": dict.fromkeys(_ENHANCED_BIOCO2, always())
-        },
     )
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,

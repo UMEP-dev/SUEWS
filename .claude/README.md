@@ -65,6 +65,7 @@ Shared governance, path-scoped rules, skills, review subagents, hooks, and valid
     |-- lint-code/         # Operation: static style and contract linters
     |-- verify-build/      # Operation: build graph and packaging checks
     |-- audit-docs/        # Operation: docs ASCII + bib topic-tag checks
+    |-- audit-read-conditions/  # Operation: schema read conditions vs model source (read-only)
     |-- exercise-docs/     # Operation: compile pages, run journeys, draft findings
     |   |-- SKILL.md
     |   `-- references/    # record-format.md, example.md, pilot.md and modes.md
@@ -117,7 +118,7 @@ Subagent frontmatter uses `color:` (never `colour:`) and omits `model:` so subag
 Skills run on demand and perform multi-step workflows or atomic checks when invoked via `/skill-name`:
 
 - **Workflow skills (orchestrators)**: `/fix-issue`, `/triage-issue`, `/triage-pr`, `/audit-pr`, `/split-pr`, `/queue-pr`, `/prep-release`, `/republish-docs`.
-- **Operation skills (building blocks)**: `/lint-code`, `/verify-build`, `/audit-docs`, `/exercise-docs`, `/log-changes`.
+- **Operation skills (building blocks)**: `/lint-code`, `/verify-build`, `/audit-docs`, `/audit-read-conditions`, `/exercise-docs`, `/log-changes`.
 - **User-facing plugin skill**: `/suews` (packaged into `plugins/suews/` via `make plugin`, verified by `test/tooling/test_packaging_manifests.py`).
 
 `/exercise-docs` compiles and runs reader journeys, drafts PR verdicts for #2187,

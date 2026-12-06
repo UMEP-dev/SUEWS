@@ -555,6 +555,10 @@ def test_every_test_near_the_heavy_edge_is_a_reference_beyond_the_sample_cap() -
         min_reference_seconds=1.0,
         max_references_per_lane=5,
     )
+    # A floor above the pin threshold limits the sample, never the pinned set.
+    assert guard._select_reference_nodes(
+        median_costs, min_reference_seconds=6.0, max_references_per_lane=5
+    ) == sorted(pinned)
 
 
 def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zero(
@@ -563,12 +567,13 @@ def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zer
     """Heavy tests just above the edge keep their band whichever way the runs' bands lean (#2598).
 
     Twenty 5.1 s tests and thirty 2 s tests (their median costs over the
-    runs), with a reference cap of ten. Two of the three baseline runs have
+    runs), with a sample cap of fifteen. Two of the three baseline runs have
     the heavy band faster than the light band and one has it slower. Sampled
-    like the light tests, most 5.1 s tests would not be references, would be
-    placed by their measured cost and, in the two runs with the faster heavy
-    band, scaled as light, so the committed total would come out low and an
-    unchanged run would read high.
+    like the light tests, six 5.1 s tests would be references (enough for the
+    heavy band's own median) and fourteen would not; those would be placed by
+    their measured cost and, in the two runs with the faster heavy band,
+    scaled as light, so the committed total would come out low and an
+    unchanged run with the slower heavy band would read high.
     """
     light = [f"test/core/test_ob_l_{i:02d}.py::test_l" for i in range(30)]
     heavy = [f"test/core/test_ob_h_{i:02d}.py::test_h" for i in range(20)]
@@ -588,11 +593,7 @@ def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zer
     run_dirs = [tmp_path / f"run_{i}" for i in range(3)]
     for run_dir, (lf, hf) in zip(run_dirs, [(1.0, 0.9), (1.1, 1.0), (0.8, 1.2)]):
         write_run(run_dir, lf, hf)
-    baseline = guard.build_baseline(run_dirs, max_references_per_lane=10)
-
-    api = baseline.lanes["api"]
-    assert set(heavy) <= set(api.reference_tests)
-    assert api.total_cpu_seconds == pytest.approx(30 * 2.0 + 20 * 5.1)
+    baseline = guard.build_baseline(run_dirs, max_references_per_lane=15)
 
     for name, (lf, hf) in {"faster": (1.0, 0.9), "slower": (0.8, 1.2)}.items():
         eval_dir = tmp_path / f"eval_{name}"
@@ -603,6 +604,42 @@ def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zer
             changed_test_files=[],
         )
         assert report.lanes["api"].delta_ratio == pytest.approx(0.0, abs=1e-9), name
+
+    api = baseline.lanes["api"]
+    assert api.total_cpu_seconds == pytest.approx(30 * 2.0 + 20 * 5.1)
+    assert set(heavy) <= set(api.reference_tests)
+
+
+def test_unpinned_light_test_stays_light_unless_it_runs_a_quarter_slower() -> None:
+    """Documented bound: a 3.9 s test, not a reference, is placed by its measured cost.
+
+    With light references at 1.0x and heavy ones at 2.0x it stays light at
+    +20% (4.68 s over the larger factor of 2.0 is under 5 s) and is placed as
+    heavy only once its measured cost over that factor reaches 5 s.
+    """
+    refs = {
+        **{f"test/core/test_ub_l_{i}.py::test_l": 2.0 for i in range(5)},
+        **{f"test/core/test_ub_h_{i}.py::test_h": 6.0 for i in range(5)},
+    }
+    baseline = guard.LaneBaseline("api", sum(refs.values()) + 3.9, 11, refs)
+    other = "test/core/test_ub_other.py::test_o"
+    for measured, expected_factor in ((3.9 * 1.2, 1.0), (10.0, 2.0)):
+        items = [
+            (
+                nid,
+                cpu * (2.0 if cpu >= guard.HEAVY_REFERENCE_SECONDS else 1.0),
+                ("api",),
+            )
+            for nid, cpu in refs.items()
+        ] + [(other, measured, ("api",))]
+        _scale, scaled, _ = guard._scale_artefact(
+            _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items),
+            baseline,
+            set(),
+            min_reference_matches=5,
+        )
+        factors = {item.test.node_id: item.runner_factor for item in scaled}
+        assert factors[other] == pytest.approx(expected_factor), measured
 
 
 def test_shard_short_of_heavy_references_loses_the_band_correction() -> None:

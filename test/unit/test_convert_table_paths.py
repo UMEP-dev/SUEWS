@@ -7,13 +7,19 @@ parent-relative ``../``, or Windows drive/UNC path), while leaving
 preserve the user's configured output destination.
 """
 
+import json
+import logging
+import os
 from pathlib import Path
 import shutil
 
+from click.testing import CliRunner
 import f90nml
 import pytest
 import yaml
 
+from supy._load import load_SUEWS_dict_ModConfig
+from supy.cmd.table_converter import convert_table_cmd
 from supy.util.converter import convert_table, convert_to_yaml
 from supy.util.converter.table import table as table_mod
 
@@ -661,3 +667,540 @@ def test_convert_to_yaml_finds_forcing_in_external_fileinputpath(
         forcing_entry["value"] if isinstance(forcing_entry, dict) else forcing_entry
     )
     assert (out_yml.parent / recorded_forcing).resolve() == dummy_forcing.resolve()
+
+
+def _set_site_lat(path_siteselect: Path, lat: str) -> None:
+    """Rewrite ``lat`` in the first data row of a ``SUEWS_SiteSelect.txt``."""
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines()
+    col = lines[1].split().index("lat")
+    row = lines[2].split()
+    row[col] = lat
+    lines[2] = " ".join(row)
+    path_siteselect.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _site_lat(path_siteselect: Path) -> float:
+    """Return ``lat`` from the first data row of a ``SUEWS_SiteSelect.txt``."""
+    lines = path_siteselect.read_text(encoding="utf-8").splitlines()
+    return float(lines[2].split()[lines[1].split().index("lat")])
+
+
+class _WarningRecords(logging.Handler):
+    """Keep every WARNING-or-worse message the SuPy logger emits."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+    def naming(self, path: Path) -> list[str]:
+        """Return the messages that name ``path`` as the ignored file."""
+        return [msg for msg in self.messages if msg.startswith(f"Ignoring {path}:")]
+
+    def messages_naming(self, directory: Path) -> list[str]:
+        """Return the messages about ignored files directly in ``directory``."""
+        return [
+            msg
+            for msg in self.messages
+            if msg.startswith("Ignoring ")
+            and Path(msg.removeprefix("Ignoring ").split(": it differs")[0]).parent
+            == directory
+        ]
+
+
+@pytest.fixture
+def supy_warnings():
+    """Capture the SuPy logger's warnings (it does not propagate to root)."""
+    handler = _WarningRecords()
+    logger = table_mod.logger_supy
+    # other tests in the same worker can leave the shared logger above WARNING
+    level = logger.level
+    logger.setLevel(min(level, logging.WARNING))
+    logger.addHandler(handler)
+    yield handler
+    logger.removeHandler(handler)
+    logger.setLevel(level)
+
+
+def _add_stray_copies(src_dir: Path, tables_dir: Path | None = None) -> float:
+    """Put differing copies of a table and a namelist beside RunControl.nml.
+
+    ``tables_dir`` is the run's ``FileInputPath`` (``src_dir / "Input"`` by
+    default). Also moves ``CBLInput.nml`` out of it so the root holds the only
+    copy. Returns the ``lat`` the run reads.
+    """
+    tables_dir = tables_dir or src_dir / "Input"
+    lat_run = _site_lat(tables_dir / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        tables_dir / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    estm = (tables_dir / "ESTMinput.nml").read_text(encoding="utf-8")
+    assert "THEAT_FIX  = 19." in estm
+    (src_dir / "ESTMinput.nml").write_text(
+        estm.replace("THEAT_FIX  = 19.", "THEAT_FIX  = 5."), encoding="utf-8"
+    )
+    (tables_dir / "CBLInput.nml").rename(src_dir / "CBLInput.nml")
+    return lat_run
+
+
+def _build_input_run_dir(src_dir: Path) -> None:
+    """Build a 2020a run directory whose tables sit in ``Input/``."""
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path="./Input/",
+        file_output_path="./Output/",
+    )
+
+
+@pytest.mark.parametrize(
+    ("from_ver", "to_ver", "stray_names"),
+    [
+        pytest.param(
+            "2020a",
+            "2024a",
+            ("SUEWS_SiteSelect.txt", "ESTMinput.nml"),
+            id="chained-2020a-to-2024a",
+        ),
+        # The same-release copy takes only namelists from the root, but still
+        # reports a differing root table that shadows a FileInputPath one.
+        pytest.param(
+            "2020a",
+            "2020a",
+            ("SUEWS_SiteSelect.txt", "ESTMinput.nml"),
+            id="same-version-2020a",
+        ),
+    ],
+)
+def test_convert_table_reads_tables_from_fileinputpath_over_root(
+    tmp_path, supy_warnings, from_ver, to_ver, stray_names
+):
+    """A stray copy beside RunControl.nml does not replace the FileInputPath one.
+
+    The run reads tables and namelists from ``FileInputPath``, so conversion
+    uses those copies and warns once about each differing root copy, naming
+    both files (gh#2649). A namelist only the root has is still used, without
+    a warning.
+    """
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    lat_run = _add_stray_copies(src_dir)
+
+    list_warnings = convert_table(
+        str(src_dir), str(out_dir), from_ver, to_ver, validate_profiles=False
+    )
+
+    assert _site_lat(out_dir / "Input" / "SUEWS_SiteSelect.txt") == lat_run
+    estm_out = f90nml.read(str(out_dir / "Input" / "ESTMinput.nml"))
+    assert estm_out["estminput"]["theat_fix"] == pytest.approx(19.0)
+    assert (out_dir / "Input" / "CBLInput.nml").is_file()
+    for name in stray_names:
+        (msg,) = supy_warnings.naming(src_dir / name)
+        assert str(src_dir / "Input" / name) in msg
+    assert supy_warnings.naming(src_dir / "CBLInput.nml") == []
+    assert sorted(list_warnings) == sorted(supy_warnings.messages_naming(src_dir))
+
+
+def test_convert_table_identical_root_copy_is_not_a_warning(tmp_path, supy_warnings):
+    """A root copy with the same bytes as the FileInputPath one is not reported."""
+    src_dir = tmp_path / "run"
+    _build_input_run_dir(src_dir)
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+
+    convert_table(
+        str(src_dir), str(tmp_path / "out"), "2020a", "2024a", validate_profiles=False
+    )
+
+    assert supy_warnings.naming(src_dir / "SUEWS_SiteSelect.txt") == []
+
+
+def test_convert_table_flat_layout_reports_nothing(tmp_path, supy_warnings):
+    """With ``FileInputPath`` at the root, each file is one source, not a duplicate."""
+    src_dir = tmp_path / "flat"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir,
+        file_input_path="./",
+        file_output_path="./Output/",
+    )
+    out_dir = tmp_path / "out"
+
+    convert_table(str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False)
+
+    assert supy_warnings.messages_naming(src_dir) == []
+    assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == _site_lat(
+        src_dir / "SUEWS_SiteSelect.txt"
+    )
+
+
+@pytest.mark.parametrize("name_input_control", ["RunControl.nml", "runcontrol.nml"])
+def test_select_source_files_takes_runcontrol_from_root(
+    tmp_path, supy_warnings, name_input_control
+):
+    """``RunControl.nml`` comes from the root, even when FileInputPath has one.
+
+    FileInputPath was read from the root control file, so that one is staged;
+    a differing control file inside FileInputPath, under any spelling, is never
+    staged (on a case-insensitive file system it would overwrite the root one)
+    and is reported.
+    """
+    root = tmp_path / "run"
+    input_dir = root / "Input"
+    input_dir.mkdir(parents=True)
+    (root / "RunControl.nml").write_text("&runcontrol\n/\n", encoding="utf-8")
+    (input_dir / name_input_control).write_text(
+        "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
+    )
+    (input_dir / "SUEWS_Veg.txt").write_text("input\n", encoding="utf-8")
+    (root / "SUEWS_Water.txt").write_text("root only\n", encoding="utf-8")
+    list_warnings: list[str] = []
+
+    selected = table_mod._select_source_files(
+        input_dir, root / "RunControl.nml", ("SUEWS_*.txt", "*.nml"), list_warnings
+    )
+
+    assert selected == [
+        root / "RunControl.nml",
+        root / "SUEWS_Water.txt",
+        input_dir / "SUEWS_Veg.txt",
+    ]
+    (msg,) = supy_warnings.naming(input_dir / name_input_control)
+    assert str(root / "RunControl.nml") in msg
+    assert list_warnings == [msg]
+
+
+def test_convert_table_returns_warnings_whatever_the_logger_level(tmp_path):
+    """The returned warnings do not depend on the SuPy logger's level."""
+    src_dir = tmp_path / "run"
+    _build_input_run_dir(src_dir)
+    _add_stray_copies(src_dir)
+    level = table_mod.logger_supy.level
+    table_mod.logger_supy.setLevel(logging.ERROR)
+    try:
+        list_warnings = convert_table(
+            str(src_dir),
+            str(tmp_path / "out"),
+            "2020a",
+            "2024a",
+            validate_profiles=False,
+        )
+    finally:
+        table_mod.logger_supy.setLevel(level)
+
+    stray = src_dir / "SUEWS_SiteSelect.txt"
+    assert len([w for w in list_warnings if w.startswith(f"Ignoring {stray}:")]) == 1
+
+
+def test_convert_table_flat_layout_leaves_out_second_control_file(tmp_path):
+    """A second control-file spelling beside RunControl.nml is reported, not staged.
+
+    With ``FileInputPath`` at the root, the root scan must not add back a
+    ``runcontrol.nml`` the input scan already left out.
+    """
+    src_dir = tmp_path / "flat"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir,
+        file_input_path="./",
+        file_output_path="./Output/",
+    )
+    path_other = src_dir / "runcontrol.nml"
+    if path_other.exists():
+        pytest.skip("case-insensitive file system: one control file only")
+    path_other.write_text("&runcontrol\nfilecode='x'\n/\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+
+    list_warnings = convert_table(
+        str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+    )
+
+    assert "runcontrol.nml" not in {path.name for path in out_dir.rglob("*")}
+    assert (
+        len([w for w in list_warnings if w.startswith(f"Ignoring {path_other}:")]) == 1
+    )
+
+
+def test_report_ignored_source_rereads_a_rewritten_file(tmp_path):
+    """A copy rewritten with the same size and timestamp is compared afresh."""
+    path_used = tmp_path / "used.txt"
+    path_other = tmp_path / "other.txt"
+    path_used.write_bytes(b"lat 51.5\n")
+    path_other.write_bytes(b"lat 51.5\n")
+    list_warnings: list[str] = []
+    table_mod._report_ignored_source(path_other, path_used, list_warnings)
+    assert list_warnings == []
+
+    stat_before = path_other.stat()
+    path_other.write_bytes(b"lat 10.0\n")
+    os.utime(path_other, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+    table_mod._report_ignored_source(path_other, path_used, list_warnings)
+
+    assert len(list_warnings) == 1
+
+
+@pytest.mark.parametrize(
+    "external",
+    [
+        pytest.param(False, id="input-subfolder"),
+        pytest.param(True, id="absolute-external-fileinputpath"),
+    ],
+)
+def test_converter_single_step_reads_tables_from_fileinputpath(tmp_path, external):
+    """``SUEWS_Converter_single`` on a structured run directory follows the same rule.
+
+    A direct single-step call copies from ``FileInputPath`` and the root; the
+    stray root copy no longer overwrites the table the run reads, and an
+    absolute ``FileInputPath`` outside the run directory is read from where it
+    points.
+    """
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    tables_dir = tmp_path / "ext_tables" if external else src_dir / "Input"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=tables_dir,
+        file_input_path=f"{tables_dir.resolve().as_posix()}/"
+        if external
+        else "./Input/",
+        file_output_path="./Output/",
+    )
+    lat_run = _add_stray_copies(src_dir, tables_dir)
+
+    with pytest.warns(FutureWarning, match="convert_table"):
+        table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
+
+    assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == lat_run
+    # a table only FileInputPath holds is converted too
+    assert (out_dir / "SUEWS_Veg.txt").is_file()
+
+
+_RUN_SPELLINGS = [
+    pytest.param("exact", id="exact"),
+    pytest.param("lower-case-control", id="lower-case-control"),
+    pytest.param("padded-fileinputpath", id="padded-fileinputpath"),
+]
+
+
+def _build_spelled_run_dir(src_dir: Path, spelling: str) -> None:
+    """Build an ``Input/`` run whose control file or FileInputPath is spelt oddly.
+
+    ``lower-case-control`` names the control file ``runcontrol.nml``, which
+    the run's loader still opens; it needs a case-sensitive file system.
+    ``padded-fileinputpath`` puts spaces around ``FileInputPath``.
+    """
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir / "Input",
+        file_input_path=" ./Input/ "
+        if spelling == "padded-fileinputpath"
+        else "./Input/",
+        file_output_path="./Output/",
+    )
+    if spelling == "lower-case-control":
+        if (src_dir / "runcontrol.nml").exists():
+            pytest.skip("case-insensitive file system: one spelling only")
+        (src_dir / "RunControl.nml").rename(src_dir / "runcontrol.nml")
+
+
+@pytest.mark.parametrize("spelling", _RUN_SPELLINGS)
+def test_convert_table_reads_oddly_spelt_runs_like_the_loader(tmp_path, spelling):
+    """Every entry point finds the control file and FileInputPath the same way.
+
+    The tables come from ``Input/`` over a stray root copy, and the converted
+    run has one control file, named ``RunControl.nml``.
+    """
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_spelled_run_dir(src_dir, spelling)
+    lat_run = _add_stray_copies(src_dir)
+
+    convert_table(str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False)
+
+    assert _site_lat(out_dir / "Input" / "SUEWS_SiteSelect.txt") == lat_run
+    controls = [
+        p.name for p in out_dir.rglob("*") if p.name.lower() == "runcontrol.nml"
+    ]
+    assert controls == ["RunControl.nml"]
+    # the run's loader finds the converted tables through the new control file
+    dict_runcontrol = load_SUEWS_dict_ModConfig(out_dir / "RunControl.nml")
+    assert (
+        out_dir / dict_runcontrol["fileinputpath"] / "SUEWS_SiteSelect.txt"
+    ).is_file()
+
+
+def test_convert_table_refuses_a_run_without_fileinputpath(tmp_path):
+    """A control file with no FileInputPath is refused before anything is written."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    path_rc = src_dir / "RunControl.nml"
+    text = path_rc.read_text(encoding="utf-8")
+    path_rc.write_text(
+        "\n".join(
+            line for line in text.splitlines() if "fileinputpath" not in line.lower()
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="sets no FileInputPath"):
+        convert_table(
+            str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+        )
+    with pytest.raises(ValueError, match="sets no FileInputPath"):
+        convert_table(
+            str(src_dir), str(out_dir), "2020a", "2020a", validate_profiles=False
+        )
+
+    assert not out_dir.exists()
+
+
+def test_converter_single_step_refuses_a_missing_source(tmp_path):
+    """A misspelt source folder is refused, not read as an empty flat folder."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "SUEWS_SiteSelect.txt").write_text("keep\n", encoding="utf-8")
+    out_before = _snapshot_dir_bytes(out_dir)
+
+    with (
+        pytest.warns(FutureWarning, match="convert_table"),
+        pytest.raises(FileNotFoundError, match="not a directory"),
+    ):
+        table_mod.SUEWS_Converter_single(
+            str(tmp_path / "no_such_run"), str(out_dir), "2020a", "2021a"
+        )
+
+    assert _snapshot_dir_bytes(out_dir) == out_before
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
+@pytest.mark.parametrize("spelling", _RUN_SPELLINGS)
+def test_converter_single_step_rejects_output_in_source_input(
+    tmp_path, monkeypatch, spelling, relative
+):
+    """A direct single step into the run's own FileInputPath writes nothing.
+
+    The check reads ``FileInputPath`` as conversion does, so an odd spelling
+    of the control file or of the path does not slip past it.
+    """
+    src_dir = tmp_path / "run"
+    _build_spelled_run_dir(src_dir, spelling)
+    (src_dir / "Input" / "RunControl.nml").write_text(
+        "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
+    )
+    _add_stray_copies(src_dir)
+    src_before = _snapshot_dir_bytes(src_dir)
+
+    if relative:
+        monkeypatch.chdir(src_dir)
+    dir_from, dir_to = (".", "Input") if relative else (src_dir, src_dir / "Input")
+
+    with (
+        pytest.warns(FutureWarning, match="convert_table"),
+        pytest.raises(ValueError, match="source input directory"),
+    ):
+        table_mod.SUEWS_Converter_single(str(dir_from), str(dir_to), "2020a", "2021a")
+
+    assert _snapshot_dir_bytes(src_dir) == src_before
+
+
+def test_convert_table_stages_one_control_file_for_a_linked_alias(tmp_path):
+    """A second name linked to RunControl.nml is not staged as a second file."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    path_alias = src_dir / "runcontrol.nml"
+    if path_alias.exists():
+        pytest.skip("case-insensitive file system: one spelling only")
+    try:
+        os.link(src_dir / "RunControl.nml", path_alias)
+    except OSError:
+        pytest.skip("hard links not supported here")
+
+    list_warnings = convert_table(
+        str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+    )
+
+    controls = [
+        p.name for p in out_dir.rglob("*") if p.name.lower() == "runcontrol.nml"
+    ]
+    assert controls == ["RunControl.nml"]
+    # the alias holds the same bytes, so it is not worth a warning
+    assert [w for w in list_warnings if str(path_alias) in w] == []
+
+
+@pytest.mark.parametrize(
+    "from_ver",
+    [pytest.param("2024a", id="from-ver"), pytest.param(None, id="detected")],
+)
+def test_convert_to_yaml_ignores_stray_table_beside_runcontrol(tmp_path, from_ver):
+    """The converted YAML carries the FileInputPath table, not a stray root copy.
+
+    Reproduces gh#2649 through the public entry point, with the release given
+    and with it detected after a failed direct load. The ignored copy is in
+    the returned warnings, which ``suews convert --format json`` reports.
+    """
+    src_dir = tmp_path / "2024a"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
+        src_dir,
+    )
+    lat_run = _site_lat(src_dir / "Input" / "SUEWS_SiteSelect.txt")
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    out_yml = tmp_path / "config.yml"
+
+    list_warnings = convert_to_yaml(
+        str(src_dir / "RunControl.nml"), str(out_yml), from_ver=from_ver
+    )
+
+    payload = yaml.safe_load(out_yml.read_text(encoding="utf-8"))
+    assert payload["sites"][0]["properties"]["lat"]["value"] == pytest.approx(lat_run)
+    stray = src_dir / "SUEWS_SiteSelect.txt"
+    (msg,) = [w for w in list_warnings if w.startswith(f"Ignoring {stray}:")]
+    assert str(src_dir.resolve() / "Input" / "SUEWS_SiteSelect.txt") in msg
+
+
+def test_suews_convert_json_reports_ignored_stray_table(tmp_path):
+    """``suews convert --format json`` lists the ignored stray table once."""
+    src_dir = tmp_path / "2024a"
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "fixtures" / "legacy_format" / "2024a",
+        src_dir,
+    )
+    shutil.copyfile(
+        src_dir / "Input" / "SUEWS_SiteSelect.txt", src_dir / "SUEWS_SiteSelect.txt"
+    )
+    _set_site_lat(src_dir / "SUEWS_SiteSelect.txt", "10.0")
+    out_yml = tmp_path / "config.yml"
+
+    result = CliRunner().invoke(
+        convert_table_cmd,
+        [
+            "--input",
+            str(src_dir / "RunControl.nml"),
+            "--output",
+            str(out_yml),
+            "--from",
+            "2024a",
+            "--format",
+            "json",
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    envelope = json.loads(result.stdout)
+    stray = str(src_dir / "SUEWS_SiteSelect.txt")
+    assert len([w for w in envelope["warnings"] if stray in w]) == 1

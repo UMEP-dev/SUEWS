@@ -11,6 +11,7 @@
 # %%
 from collections import defaultdict
 from contextlib import nullcontext
+from dataclasses import dataclass
 from fnmatch import fnmatch
 from heapq import heappop, heappush
 import os
@@ -23,6 +24,7 @@ import sys
 from tempfile import TemporaryDirectory
 import textwrap
 from typing import Optional
+import warnings
 
 from chardet import detect
 import f90nml
@@ -201,6 +203,252 @@ def _iter_matching_files(directory: Path, *patterns: str) -> list[Path]:
     )
 
 
+def _entry_key(path: Path) -> tuple[Path, str]:
+    """Return a key naming one directory entry, however its path is spelt.
+
+    Two paths share a key when they name the same entry in the same
+    directory (``FileInputPath`` may be the root, reached by another
+    spelling). A hard link or symbolic link under another name is a
+    different entry, so it is never mistaken for the file it points at.
+    """
+    return (path.parent.resolve(), path.name)
+
+
+def _find_runcontrol(run_dir) -> Path | None:
+    """Return the control file a run in ``run_dir`` opens, or None.
+
+    The run's loader opens ``RunControl.nml`` and, when no file has that
+    exact name, the one whose name differs only in case
+    (``load_SUEWS_nml_simple`` through ``path_insensitive``).
+    """
+    path = Path(path_insensitive(str(Path(run_dir).resolve() / "RunControl.nml")))
+    return path if path.is_file() else None
+
+
+def _read_input_dir(path_runcontrol: Path) -> Path:
+    """Return the ``FileInputPath`` directory named by ``path_runcontrol``.
+
+    The one reading of ``FileInputPath`` that every conversion entry point
+    and release detection share. A relative value is taken from the
+    directory holding the control file, as the run's loader takes it.
+    Spaces around the value are ignored, an empty value names the control
+    file's own directory (as the loader joins it).
+
+    Raises
+    ------
+    ValueError
+        When the control file sets no ``FileInputPath``: the run's loader
+        has no default for it, so such a run cannot be read either.
+    """
+    ser_nml = load_SUEWS_nml_simple(str(path_runcontrol)).runcontrol
+    raw = ser_nml.get("fileinputpath")
+    if not isinstance(raw, str):
+        raise ValueError(
+            f"{path_runcontrol} sets no FileInputPath; the run reads its tables "
+            "from there, so set it before converting."
+        )
+    value = raw.strip()
+    if os.path.isabs(value):
+        return Path(value).resolve()
+    return (path_runcontrol.parent / value).resolve()
+
+
+@dataclass(frozen=True)
+class _RunFiles:
+    """The legacy files a conversion reads from one run directory.
+
+    Built once by ``_read_run_files``; every entry point copies exactly
+    ``sources`` and nothing else from the run directory.
+    """
+
+    path_runcontrol: Path
+    input_dir: Path
+    sources: tuple[Path, ...]
+
+
+def _read_run_files(
+    run_dir, root_patterns: tuple[str, ...], list_warnings: list[str] | None = None
+) -> _RunFiles:
+    """Find the control file, ``FileInputPath`` and source files of a run.
+
+    Raises
+    ------
+    FileNotFoundError
+        When ``run_dir`` holds no control file.
+    """
+    path_runcontrol = _find_runcontrol(run_dir)
+    if path_runcontrol is None:
+        raise FileNotFoundError(f"RunControl.nml not found in {run_dir}")
+    input_dir = _read_input_dir(path_runcontrol)
+    sources = _select_source_files(
+        input_dir, path_runcontrol, root_patterns, list_warnings
+    )
+    return _RunFiles(path_runcontrol, input_dir, tuple(sources))
+
+
+def _stage_run_files(run_files: _RunFiles, dir_dst: Path) -> list[Path]:
+    """Copy a run's source files flat into ``dir_dst`` as UTF-8.
+
+    The control file is written as ``RunControl.nml`` whatever its source
+    spelling, so every later step finds it by that name.
+
+    Returns
+    -------
+    list of Path
+        The copies, in copy order.
+    """
+    dir_dst.mkdir(parents=True, exist_ok=True)
+    list_staged = []
+    for path_src in run_files.sources:
+        name = (
+            "RunControl.nml" if path_src == run_files.path_runcontrol else path_src.name
+        )
+        path_dst = dir_dst / name
+        copyfile(path_src, path_dst)
+        convert_utf8(path_dst)
+        if path_src == run_files.path_runcontrol:
+            _strip_fileinputpath(path_dst)
+        list_staged.append(path_dst)
+    return list_staged
+
+
+def _strip_fileinputpath(path_runcontrol: Path) -> None:
+    """Write ``FileInputPath`` without the spaces around it.
+
+    Conversion ignores those spaces (``_read_input_dir``) but the run's
+    loader does not, so the converted run keeps the value conversion used.
+    """
+    nml = f90nml.read(str(path_runcontrol))
+    section_name = "runcontrol" if "runcontrol" in nml else next(iter(nml.keys()))
+    value = nml[section_name].get("fileinputpath")
+    if not isinstance(value, str) or value == value.strip():
+        return
+    tmp_path = path_runcontrol.with_name(f".{path_runcontrol.name}.tmp")
+    try:
+        f90nml.patch(
+            str(path_runcontrol),
+            {section_name: {"fileinputpath": value.strip()}},
+            str(tmp_path),
+        )
+        os.replace(tmp_path, path_runcontrol)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
+def _select_source_files(
+    input_dir: Path,
+    path_runcontrol: Path,
+    root_patterns: tuple[str, ...],
+    list_warnings: list[str] | None = None,
+) -> list[Path]:
+    """Return the source files a conversion reads, one per file name.
+
+    A run reads its control file (``path_runcontrol``) from the run
+    directory and every table and namelist from ``FileInputPath``
+    (``input_dir``), and conversion reads them from the same places. Any
+    other file of a name ``input_dir`` holds comes from ``input_dir``; a
+    file in the run directory matching ``root_patterns`` is used only for a
+    name ``input_dir`` lacks. Every other file of that name is reported by
+    ``_report_ignored_source``, which adds the warning to ``list_warnings``
+    when one is given. No control file but ``path_runcontrol`` is used,
+    whatever its spelling or directory: the run does not read it. Copying
+    them all, as before, let a stray table beside ``RunControl.nml``
+    overwrite the one the run reads (gh#2649).
+
+    Files are told apart by directory entry (``_entry_key``) and names are
+    compared exactly, as the conversion rules and ``_locate_table`` compare
+    them; names that differ only in case are different files.
+
+    Returns
+    -------
+    list of Path
+        The files to copy, in copy order: files from the run directory
+        first, so that a ``FileInputPath`` file whose name differs only in
+        case is copied after them.
+    """
+    root_dir = path_runcontrol.parent
+    root_files = _iter_matching_files(root_dir, *root_patterns)
+    input_files = _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml")
+    key_runcontrol = _entry_key(path_runcontrol)
+
+    def _is_control(path: Path) -> bool:
+        return path.name.lower() == "runcontrol.nml"
+
+    # Every control file but the one the run opens is left out and reported
+    # once (FileInputPath may be the root, so one entry can be met twice).
+    set_ignored_controls = set()
+    for path in [*input_files, *root_files]:
+        key = _entry_key(path)
+        if _is_control(path) and key not in {key_runcontrol, *set_ignored_controls}:
+            set_ignored_controls.add(key)
+            _report_ignored_source(path, path_runcontrol, list_warnings)
+    ordered = [
+        path_runcontrol,
+        *(p for p in input_files if not _is_control(p)),
+        *(p for p in root_files if not _is_control(p)),
+    ]
+
+    candidates: dict[str, dict[tuple[Path, str], Path]] = {}
+    for path in ordered:
+        # setdefault keeps the first path met for an entry reached twice
+        candidates.setdefault(path.name, {}).setdefault(_entry_key(path), path)
+
+    # A root file outside root_patterns is never a fallback, but one that
+    # shares a name with a FileInputPath file is still worth reporting
+    for path in _iter_matching_files(root_dir, "SUEWS_*.txt", "*.nml"):
+        if path.name in candidates and not _is_control(path):
+            candidates[path.name].setdefault(_entry_key(path), path)
+
+    selected = []
+    for same_name in candidates.values():
+        used, *ignored = same_name.values()
+        for path in ignored:
+            _report_ignored_source(path, used, list_warnings)
+        selected.append(used)
+    key_root = root_dir.resolve()
+    return sorted(selected, key=lambda p: (p.parent.resolve() != key_root, p.name))
+
+
+def _same_bytes(path: Path, other: Path) -> bool:
+    """Return True when two files hold the same bytes.
+
+    Unlike ``filecmp.cmp``, nothing is cached: a file rewritten with the same
+    size and modification time is read again.
+    """
+    if path.stat().st_size != other.stat().st_size:
+        return False
+    with path.open("rb") as file_a, other.open("rb") as file_b:
+        while True:
+            chunk_a = file_a.read(1 << 16)
+            if chunk_a != file_b.read(1 << 16):
+                return False
+            if not chunk_a:
+                return True
+
+
+def _report_ignored_source(
+    ignored: Path, used: Path, list_warnings: list[str] | None = None
+) -> None:
+    """Report a source file that conversion skips in favour of ``used``.
+
+    A copy with the same bytes is harmless and only logged at debug level. A
+    copy that differs could have changed the converted values, so it is
+    logged as a warning and added to ``list_warnings`` when one is given,
+    for callers that return warnings rather than rely on the log.
+    """
+    if _same_bytes(ignored, used):
+        logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
+        return
+    message = (
+        f"Ignoring {ignored}: it differs from {used}, which the conversion "
+        "reads instead."
+    )
+    logger_supy.warning(message)
+    if list_warnings is not None:
+        list_warnings.append(message)
+
+
 def _has_matching_file(directory: Path, pattern: str) -> bool:
     """Return True when ``pattern`` matches a file directly inside ``directory``."""
     if not directory.is_dir():
@@ -210,38 +458,36 @@ def _has_matching_file(directory: Path, pattern: str) -> bool:
     return (directory / pattern).is_file()
 
 
+def _detection_input_dir(input_path) -> Path | None:
+    """Return the run's ``FileInputPath`` for release detection, or None.
+
+    Reads it as conversion does (``_read_input_dir``); None when there is no
+    control file or it cannot be read, so detection falls back to the root
+    and ``Input/``.
+    """
+    path_runcontrol = _find_runcontrol(input_path)
+    if path_runcontrol is None:
+        return None
+    try:
+        return _read_input_dir(path_runcontrol)
+    except Exception:
+        return None
+
+
 def _check_specific_files(input_path, specific_files):
     """Check if specific files exist based on RunControl.nml paths."""
     input_path = Path(input_path)
-    # Try to read RunControl.nml to get actual input path
-    runcontrol_path = input_path / "RunControl.nml"
+    actual_input_dir = _detection_input_dir(input_path)
+    if actual_input_dir is not None:
+        search_dirs = [input_path, actual_input_dir]
+        if not actual_input_dir.is_dir():
+            search_dirs.append(input_path / "Input")
 
-    if runcontrol_path.exists():
-        try:
-            ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
-            raw_input_path = ser_nml.get("fileinputpath")
-            fileinputpath = (
-                raw_input_path.strip()
-                if isinstance(raw_input_path, str) and raw_input_path.strip()
-                else "./input/"
-            )
-
-            if os.path.isabs(fileinputpath):
-                actual_input_dir = Path(fileinputpath)
-            else:
-                actual_input_dir = (input_path / fileinputpath).resolve()
-
-            search_dirs = [input_path, actual_input_dir]
-            if not actual_input_dir.is_dir():
-                search_dirs.append(input_path / "Input")
-
-            # Check in the actual input directory (falling back to Input/ when missing)
-            for f in specific_files:
-                if not any(_has_matching_file(d, f) for d in search_dirs):
-                    return False
-            return True
-        except Exception:
-            pass
+        # Check in the actual input directory (falling back to Input/ when missing)
+        for f in specific_files:
+            if not any(_has_matching_file(d, f) for d in search_dirs):
+                return False
+        return True
 
     # Fallback: check root and Input/ subdirectory
     for f in specific_files:
@@ -296,21 +542,7 @@ def _locate_table(input_path, actual_input_dir, file):
 
 def _check_columns(input_path, check_columns):
     """Check if required columns exist in specified files."""
-    # Try to read RunControl.nml to get actual input path
-    runcontrol_path = input_path / "RunControl.nml"
-    actual_input_dir = None
-
-    if runcontrol_path.exists():
-        try:
-            ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
-            fileinputpath = ser_nml.get("fileinputpath", "./input/")
-
-            if os.path.isabs(fileinputpath):
-                actual_input_dir = Path(fileinputpath)
-            else:
-                actual_input_dir = (input_path / fileinputpath).resolve()
-        except Exception:
-            pass
+    actual_input_dir = _detection_input_dir(input_path)
 
     for file, columns in check_columns.items():
         file_path = _locate_table(input_path, actual_input_dir, file)
@@ -323,21 +555,7 @@ def _check_columns(input_path, check_columns):
 
 def _check_negative_columns(input_path, negative_columns):
     """Check that specified columns do NOT exist in files."""
-    # Try to read RunControl.nml to get actual input path
-    runcontrol_path = input_path / "RunControl.nml"
-    actual_input_dir = None
-
-    if runcontrol_path.exists():
-        try:
-            ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
-            fileinputpath = ser_nml.get("fileinputpath", "./input/")
-
-            if os.path.isabs(fileinputpath):
-                actual_input_dir = Path(fileinputpath)
-            else:
-                actual_input_dir = (input_path / fileinputpath).resolve()
-        except Exception:
-            pass
+    actual_input_dir = _detection_input_dir(input_path)
 
     for file, columns in negative_columns.items():
         file_path = _locate_table(input_path, actual_input_dir, file)
@@ -1086,56 +1304,20 @@ def _prepare_output_dirs(
     return ser_nml, path_input
 
 
-def _copy_and_clean_files(fromDir, toDir, file_patterns, clean_txt=True):
-    """Copy files matching patterns (case-insensitively) and optionally clean text files."""
-    patterns_lower = tuple(p.lower() for p in file_patterns)
-    for fileX in sorted(os.listdir(fromDir)):
-        if any(fnmatch(fileX.lower(), p) for p in patterns_lower):
-            file_src = os.path.join(fromDir, fileX)
-            if not os.path.isfile(file_src):
-                continue
-            file_dst = os.path.join(toDir, fileX)
-            copyfile(file_src, file_dst)
-            convert_utf8(file_dst)
-            if clean_txt and fnmatch(fileX.lower(), "*.txt"):
-                clean_legacy_table(file_dst)
-
-
-def _handle_same_version_copy(fromDir, toDir, fromVer):
+def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
     """Handle the special case where source and target versions are the same."""
     logger_supy.info(
         f"Source and target versions are the same ({fromVer}). Only cleaning files..."
     )
 
-    # Read RunControl.nml to determine file structure
-    runcontrol_path = Path(fromDir) / "RunControl.nml"
-    if not runcontrol_path.exists():
-        raise FileNotFoundError(f"RunControl.nml not found in {fromDir}")
-
-    # Load RunControl to get file paths
-    ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
-
-    # Resolve input path from RunControl
-    fileinputpath = ser_nml.get("fileinputpath", "./input/").strip()
-    if os.path.isabs(fileinputpath):
-        # Absolute path
-        input_dir = Path(fileinputpath).resolve()
-    else:
-        # Relative path from fromDir
-        input_dir = (Path(fromDir) / fileinputpath).resolve()
-
+    # Copy tables and namelists from the input directory, plus the control
+    # file and any namelist from root that the input directory does not have
+    run_files = _read_run_files(fromDir, ("*.nml",), list_warnings)
+    input_dir = run_files.input_dir
     _check_output_dir_not_source_input(Path(fromDir), Path(toDir), input_dir)
-    if os.path.exists(toDir) is False:
-        os.mkdir(toDir)
-
-    # Copy files from the actual input directory
-    if input_dir.exists():
-        _copy_and_clean_files(
-            str(input_dir), toDir, ["SUEWS_*.txt", "*.nml"], clean_txt=True
-        )
-
-    # Also copy RunControl.nml and any other .nml files from root
-    _copy_and_clean_files(fromDir, toDir, ["*.nml"], clean_txt=False)
+    for path_dst in _stage_run_files(run_files, Path(toDir)):
+        if path_dst.suffix.lower() == ".txt":
+            clean_legacy_table(path_dst)
 
     # Create the standard directory structure
     _, path_input = _prepare_output_dirs(
@@ -1157,59 +1339,14 @@ def _handle_same_version_copy(fromDir, toDir, fromVer):
     logger_supy.info(f"Files cleaned and copied to {toDir}")
 
 
-def _build_file_list(fromDir, fromVer):
-    """Build list of files to process based on RunControl.nml structure."""
-    fileList = []
+def _list_staged_files(dir_staged) -> list[Path]:
+    """Return the tables and namelists in a flat staged folder.
 
-    # Read RunControl.nml to determine file structure
-    runcontrol_path = Path(fromDir) / "RunControl.nml"
-    if not runcontrol_path.exists():
-        # If no RunControl.nml, fall back to checking root
-        logger_supy.warning(
-            f"RunControl.nml not found in {fromDir}, checking root directory"
-        )
-        for fileX in sorted(os.listdir(fromDir)):
-            if any(fnmatch(fileX, p) for p in ["SUEWS*.txt", "*.nml", "*.txt"]):
-                fileList.append(("", fileX))
-        return fileList
-
-    # Load RunControl to get file paths
-    ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
-
-    # Resolve input path from RunControl
-    fileinputpath = ser_nml.get("fileinputpath", "./input/")
-    if os.path.isabs(fileinputpath):
-        # Absolute path
-        input_dir = Path(fileinputpath)
-    else:
-        # Relative path from fromDir
-        input_dir = (Path(fromDir) / fileinputpath).resolve()
-
-    # Check for files in the input directory specified by RunControl
-    if input_dir.exists():
-        logger_supy.debug(
-            f"Found input directory at {input_dir}, scanning for SUEWS_*.txt files"
-        )
-        # Get relative path from fromDir to input_dir for the subdir part
-        try:
-            rel_path = input_dir.relative_to(Path(fromDir).resolve())
-            subdir = str(rel_path)
-        except ValueError:
-            # If not relative, use empty string
-            subdir = ""
-
-        for fileX in sorted(os.listdir(input_dir)):
-            if fnmatch(fileX.lower(), "suews_*.txt") or fnmatch(fileX.lower(), "*.nml"):
-                fileList.append((subdir, fileX))
-                logger_supy.debug(f"Found file in {subdir}: {fileX}")
-
-    # Also check root for .nml files and txt files
-    for fileX in sorted(os.listdir(fromDir)):
-        if fnmatch(fileX.lower(), "*.nml") or fnmatch(fileX.lower(), "*.txt"):
-            fileList.append(("", fileX))
-            logger_supy.debug(f"Found file in root: {fileX}")
-
-    return fileList
+    Only ``convert_table`` and ``SUEWS_Converter_single`` stage a folder,
+    from the files ``_read_run_files`` chose, so the folder holds nothing
+    else and its layout needs no reading.
+    """
+    return _iter_matching_files(Path(dir_staged), "SUEWS*.txt", "*.nml", "*.txt")
 
 
 # --------------------------------------------------------------------------- #
@@ -1466,27 +1603,69 @@ def _migrate_legacy_runcontrol_keys(path_runcontrol: Path) -> bool:
 
 
 # a single conversion between two versions
-def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer):
-    # Special case: if fromVer == toVer, just copy and clean without conversion
-    if fromVer == toVer:
-        _handle_same_version_copy(fromDir, toDir, fromVer)
-        return
+def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
+    """Convert legacy tables in ``fromDir`` by one release step into ``toDir``.
 
-    # copy files in fromDir to toDir, only: *.nml, SUEWS_*.txt
+    .. deprecated:: 2026.12.6
+        Use :func:`convert_table`, which handles any pair of releases and
+        lays out ``toDir`` as a run directory.
+
+    Between two releases, every converted file is written flat into
+    ``toDir``. A run directory (one holding a control file) is read the way
+    ``convert_table`` reads it: its files are chosen by ``_read_run_files``
+    and staged in a temporary folder first, so the conversion step never
+    looks at the run directory itself. A folder without a control file is
+    taken as already flat.
+
+    When ``fromVer`` equals ``toVer`` this is ``convert_table``'s same-release
+    copy instead: ``fromDir`` must hold a control file, and the tables are
+    moved into ``toDir``'s ``FileInputPath`` rather than left flat.
+
+    Raises
+    ------
+    FileNotFoundError
+        When ``fromDir`` is not a directory.
+    """
+    # FutureWarning, as for supy's other deprecated functions, so the notice
+    # reaches end users (DeprecationWarning is hidden outside __main__)
+    warnings.warn(
+        "`supy.util.converter.table.SUEWS_Converter_single` is deprecated and "
+        "will be removed in a future release. Please migrate to "
+        "`supy.util.converter.convert_table(fromDir, toDir, fromVer, toVer)`.",
+        FutureWarning,
+        stacklevel=2,
+    )
+    if not Path(fromDir).is_dir():
+        raise FileNotFoundError(f"{fromDir} is not a directory")
+    if fromVer == toVer:
+        _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
+        return
+    if _find_runcontrol(fromDir) is None:
+        logger_supy.warning(
+            f"RunControl.nml not found in {fromDir}; converting its files as they are"
+        )
+        _convert_step(fromDir, toDir, fromVer, toVer)
+        return
+    run_files = _read_run_files(fromDir, ("*.nml", "*.txt"), list_warnings)
+    _check_output_dir_not_source_input(Path(fromDir), Path(toDir), run_files.input_dir)
+    with TemporaryDirectory() as dir_staged:
+        _stage_run_files(run_files, Path(dir_staged))
+        _convert_step(dir_staged, toDir, fromVer, toVer)
+
+
+def _convert_step(dir_staged, toDir, fromVer, toVer):
+    """Convert the flat staged folder ``dir_staged`` by one release step.
+
+    ``dir_staged`` is a folder that ``convert_table`` or
+    ``SUEWS_Converter_single`` staged, or the output of an earlier step;
+    every table and namelist in it is copied flat into ``toDir`` and
+    converted there.
+    """
     if os.path.exists(toDir) is False:
         os.mkdir(toDir)
 
-    # Normal conversion process continues below
-    fileList = _build_file_list(fromDir, fromVer)
-
-    for subdir, fileX in fileList:
-        file_src = (
-            os.path.join(fromDir, subdir, fileX)
-            if subdir
-            else os.path.join(fromDir, fileX)
-        )
-        # Always copy to root of toDir (flattening the structure)
-        file_dst = os.path.join(toDir, fileX)
+    for file_src in _list_staged_files(dir_staged):
+        file_dst = os.path.join(toDir, file_src.name)
         logger_supy.debug(f"Copying {file_src} to {file_dst}")
         copyfile(file_src, file_dst)
         convert_utf8(file_dst)
@@ -1897,7 +2076,11 @@ def convert_table(
 
     Returns
     -------
-        None
+        list of str
+            Warnings about source files the conversion ignored: a file beside
+            ``RunControl.nml`` that differs from the same-named file in
+            ``FileInputPath`` (gh#2649). Empty when there were none. Each is
+            also logged.
 
     Note
     ----
@@ -1940,22 +2123,24 @@ def convert_table(
         ...     debug_dir="debug_output",
         ... )
     """
+    list_warnings: list[str] = []
     # Special case: if fromVer == toVer, just clean without conversion
     if fromVer == toVer:
         logger_supy.info(
             f"Source and target versions are the same ({fromVer}). Only cleaning files..."
         )
-        SUEWS_Converter_single(fromDir, toDir, fromVer, toVer)
-        return
+        _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
+        return list_warnings
 
     chain_ver = version_list(fromVer, toVer)
     len_chain = chain_ver[0]
     logger_supy.info(f"working on chained conversion {len_chain} actions to take")
     logger_supy.info(f"chained list: {chain_ver[1:]} \n")
 
-    # Locate source input folder and reject toDir == source_input_dir before writing
-    ser_nml = load_SUEWS_nml_simple(str(Path(fromDir) / "RunControl.nml")).runcontrol
-    source_input_dir = (Path(fromDir) / ser_nml["fileinputpath"].strip()).resolve()
+    # Find the files the run reads and reject toDir == source_input_dir
+    # before writing
+    run_files = _read_run_files(fromDir, ("SUEWS_*.txt", "*.nml"), list_warnings)
+    source_input_dir = run_files.input_dir
     _check_output_dir_not_source_input(Path(fromDir), Path(toDir), source_input_dir)
 
     # Create debug directory if specified
@@ -1984,22 +2169,12 @@ def convert_table(
         if os.path.exists(tempDir_2) is False:
             os.mkdir(tempDir_2)
 
-        # flatten all file structures in tempDir_1
-        path_input = source_input_dir
-        list_table_input = sorted(
-            _iter_matching_files(path_input, "SUEWS_*.txt", "*.nml")
-            + _iter_matching_files(Path(fromDir).resolve(), "SUEWS_*.txt", "*.nml")
-        )
-        # copy flattened files into tempDir_1 for later processing
-        # also convert all files to UTF-8 encoding in case inconsistent encoding exists
-        for fileX in list_table_input:
-            # print(fileX)
-            path_dst = Path(tempDir_1) / fileX.name
-            copyfile(fileX.resolve(), path_dst)
-            convert_utf8(path_dst)
+        # Stage the files the run reads flat in tempDir_1, as UTF-8; every
+        # later step reads only staged folders, never fromDir
+        for path_dst in _stage_run_files(run_files, Path(tempDir_1)):
             # Clean legacy table files once at the beginning
             if path_dst.suffix == ".txt":
-                logger_supy.debug(f"Cleaning original file: {fileX.name}")
+                logger_supy.debug(f"Cleaning original file: {path_dst.name}")
                 clean_legacy_table(path_dst)
 
         # Rewrite any FileInputPath resolving outside tempDir_1 in the working
@@ -2027,9 +2202,7 @@ def convert_table(
 
             if steps_completed % 2 == 0:
                 # Even number of steps completed (including 0), so temp1 -> temp2
-                SUEWS_Converter_single(
-                    tempDir_1, tempDir_2, chain_ver[i + 1], chain_ver[i]
-                )
+                _convert_step(tempDir_1, tempDir_2, chain_ver[i + 1], chain_ver[i])
 
                 # Validate and fix profiles after conversion if enabled
                 if validate_profiles:
@@ -2064,9 +2237,7 @@ def convert_table(
 
             else:
                 # Odd number of steps completed, so temp2 -> temp1
-                SUEWS_Converter_single(
-                    tempDir_2, tempDir_1, chain_ver[i + 1], chain_ver[i]
-                )
+                _convert_step(tempDir_2, tempDir_1, chain_ver[i + 1], chain_ver[i])
 
                 # Validate and fix profiles after conversion if enabled
                 if validate_profiles:
@@ -2114,7 +2285,7 @@ def convert_table(
             # Odd number of steps means files are in tempDir_2
             final_source = tempDir_2
 
-        SUEWS_Converter_single(final_source, toDir, chain_ver[2], chain_ver[1])
+        _convert_step(final_source, toDir, chain_ver[2], chain_ver[1])
 
         # Final profile validation
         if validate_profiles:
@@ -2228,6 +2399,8 @@ def convert_table(
                     f"No GridLayout*.nml files found for filecode {ser_nml['filecode']}; "
                     f"created placeholder {expected_grid} with default geometry."
                 )
+
+    return list_warnings
 
 
 # get file encoding type

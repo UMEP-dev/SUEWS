@@ -30,6 +30,7 @@ def _load_tables_as(
     from_ver: str | None,
     debug_dir: str | None,
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None]:
     """Load the tables in ``table_dir``, converting them from ``from_ver`` first.
 
@@ -43,7 +44,7 @@ def _load_tables_as(
         the converted tables and is ``None`` when nothing was converted.
     """
     processing_dir, temp_dir_obj = _prepare_processing_dir(
-        table_dir, from_ver, debug_dir, validate_profiles
+        table_dir, from_ver, debug_dir, validate_profiles, list_warnings
     )
     path_runcontrol = processing_dir / "RunControl.nml"
     if not path_runcontrol.exists():
@@ -63,6 +64,7 @@ def _load_tables(
     from_ver: str | None,
     debug_dir: str | None,
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None, str | None]:
     """Load the tables in ``table_dir``, detecting a legacy release on failure.
 
@@ -87,7 +89,9 @@ def _load_tables(
     if from_ver:
         try:
             return (
-                *_load_tables_as(table_dir, from_ver, debug_dir, validate_profiles),
+                *_load_tables_as(
+                    table_dir, from_ver, debug_dir, validate_profiles, list_warnings
+                ),
                 from_ver,
             )
         except _TableLoadError as e:
@@ -96,7 +100,12 @@ def _load_tables(
             ) from e.__cause__
 
     try:
-        return (*_load_tables_as(table_dir, None, debug_dir, validate_profiles), None)
+        return (
+            *_load_tables_as(
+                table_dir, None, debug_dir, validate_profiles, list_warnings
+            ),
+            None,
+        )
     except _TableLoadError as direct_error:
         detected = detect_table_version(table_dir)
         if detected is None or detected == TABLE_VER_CURRENT:
@@ -111,7 +120,9 @@ def _load_tables(
     )
     try:
         return (
-            *_load_tables_as(table_dir, detected, debug_dir, validate_profiles),
+            *_load_tables_as(
+                table_dir, detected, debug_dir, validate_profiles, list_warnings
+            ),
             detected,
         )
     except _TableLoadError as e:
@@ -127,6 +138,7 @@ def _prepare_processing_dir(
     from_ver: Optional[str],
     debug_dir: Optional[str],
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[Path, Optional[tempfile.TemporaryDirectory]]:
     """Prepare processing directory, converting tables if needed.
 
@@ -142,13 +154,15 @@ def _prepare_processing_dir(
     click.echo(f"Step 1: Converting tables from version {from_ver} to {to_ver}...")
     temp_dir_obj = tempfile.TemporaryDirectory()
     temp_dir_path = Path(temp_dir_obj.name)
-    convert_table(
-        str(input_path),
-        str(temp_dir_path),
-        from_ver,
-        to_ver,
-        debug_dir=debug_dir,
-        validate_profiles=validate_profiles,
+    list_warnings.extend(
+        convert_table(
+            str(input_path),
+            str(temp_dir_path),
+            from_ver,
+            to_ver,
+            debug_dir=debug_dir,
+            validate_profiles=validate_profiles,
+        )
     )
     click.echo(f"Table conversion complete. Using converted tables in: {temp_dir_path}")
     return temp_dir_path, temp_dir_obj
@@ -371,9 +385,12 @@ def convert_to_yaml(
     Returns
     -------
     list[str]
-        Warnings about input values the conversion changed so that the
-        configuration loads (currently deciduous porosity bounds). Each is
-        also echoed to stderr. Empty when nothing was changed.
+        Warnings, in two kinds: input values the conversion changed so that
+        the configuration loads (currently deciduous porosity bounds), each
+        also echoed to stderr; and legacy table files the conversion ignored
+        because they differ from the same-named file in ``FileInputPath``
+        that it read instead (gh#2649), each also logged through the SuPy
+        logger. Empty when there are none.
     """
     from . import detect_input_type
     from .df_state import (
@@ -428,7 +445,7 @@ def convert_to_yaml(
             click.echo(f"Processing table files from: {table_dir}")
 
             df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
-                table_dir, from_ver, debug_dir, validate_profiles
+                table_dir, from_ver, debug_dir, validate_profiles, list_warnings
             )
 
             click.echo("Creating YAML configuration...")

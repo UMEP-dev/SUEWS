@@ -113,6 +113,19 @@ def test_refusal_carries_the_loaders_message(config, _sample_raw):
         SUEWSConfig.from_dict(raw)
 
     assert str(at_export.value) == str(at_load.value)
+    assert type(at_export.value) is type(at_load.value)
+
+
+def test_revalidate_raises_what_the_loader_raises(config, _sample_raw):
+    """The public ``revalidate()`` refuses with the loader's exception type."""
+    _set_paved_albedo(config, 5.0)
+    raw = copy.deepcopy(_sample_raw)
+    raw["sites"][0]["properties"]["land_cover"]["paved"]["alb"] = {"value": 5.0}
+    with pytest.raises(ValueError) as at_load:
+        SUEWSConfig.from_dict(raw)
+
+    with pytest.raises(type(at_load.value), match="less than or equal to 1"):
+        config.revalidate()
 
 
 def test_update_config_refuses_a_changed_object(config):

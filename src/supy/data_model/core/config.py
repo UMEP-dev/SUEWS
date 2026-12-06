@@ -6038,9 +6038,9 @@ class SUEWSConfig(DataModelBase):
 
         Raises
         ------
-        pydantic.ValidationError
-            With the loader's message, if the loader would refuse the
-            configuration as it now stands.
+        ValueError
+            With the message ``from_dict`` gives for the same input, if the
+            loader would refuse the configuration as it now stands.
         """
         exit_gate.revalidate(self, type(self)._validate_snapshot)
 

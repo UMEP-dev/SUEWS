@@ -13,6 +13,15 @@ from pydantic import (
 from typing import Any, ClassVar, Optional, Literal, List, Union
 import pandas as pd
 import warnings
+from .read_when import (
+    NET_RADIATION,
+    SPARTACUS_NET_RADIATION,
+    STORAGE_HEAT,
+    always,
+    gt,
+    is_in,
+    read_when,
+)
 from .type import (
     DataModelBase,
     RefValue,
@@ -516,6 +525,8 @@ class SurfaceProperties(DataModelBase):
             "required when sfr > 0; inapplicable 0 normalises to absent at "
             "load; non-zero or post-load edits fail)."
         ),
+        # Read only for a surface that is present.
+        json_schema_extra={"read_when": read_when(gt(".sfr", 0.0))},
     )
     storage_drain_params: StorageDrainParams = Field(
         default_factory=StorageDrainParams,
@@ -1172,6 +1183,8 @@ class BuildingLayer(
             "Five material layers for this facet, ordered from the exposed "
             "surface inward"
         ),
+        # Facet conduction runs only under EHC (the facet itself needs SPARTACUS).
+        json_schema_extra={"read_when": read_when(is_in(STORAGE_HEAT, "ehc"))},
     )
     state_limit: FlexibleRefValue(float) = Field(
         default=10.0,
@@ -1623,7 +1636,14 @@ class VerticalLayers(DataModelBase):
     describe vertical facets spanning each layer.
     """
 
-    model_config = ConfigDict(title="SPARTACUS Vertical Layers")
+    # The whole block is read under EHC or SPARTACUS (see SiteProperties);
+    # everything but the layer counts and the building geometry needs SPARTACUS.
+    model_config = ConfigDict(
+        title="SPARTACUS Vertical Layers",
+        json_schema_extra={
+            "read_when": read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
+        },
+    )
 
     _VL_INT_FIELDS: ClassVar[tuple[str, ...]] = ("nlayer", "ndepth")
     _VL_GEOMETRY_LIST_FIELDS: ClassVar[tuple[str, ...]] = (
@@ -1973,7 +1993,11 @@ class VerticalLayers(DataModelBase):
             "Number of SPARTACUS vertical layers between ground level and the "
             "maximum building height"
         ),
-        json_schema_extra={"unit": "1", "display_name": "Number of Layers"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Number of Layers",
+            "read_when": always(),
+        },
         ge=1,
         le=15,  # SPARTACUS-Surface supports at most 15 vertical layers.
     )
@@ -1990,7 +2014,7 @@ class VerticalLayers(DataModelBase):
         ),
         ge=5,
         le=5,
-        json_schema_extra={"unit": "1", "internal_only": True},
+        json_schema_extra={"unit": "1", "internal_only": True, "read_when": always()},
     )
     height: FlexibleRefValue(List[float]) = Field(
         default=[0.0, 10.0, 20.0, 30.0],
@@ -1998,7 +2022,11 @@ class VerticalLayers(DataModelBase):
             "Heights of the horizontal boundaries between vertical layers, "
             "ordered from ground upward; length must be nlayer+1"
         ),
-        json_schema_extra={"unit": "m", "display_name": "Layer Heights"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Layer Heights",
+            "read_when": always(),
+        },
     )
     veg_frac: FlexibleRefValue(List[float]) = Field(
         default=[0.0, 0.0, 0.0],
@@ -2040,6 +2068,7 @@ class VerticalLayers(DataModelBase):
         json_schema_extra={
             "unit": "1",
             "display_name": "Building Fraction",
+            "read_when": always(),
         },
     )
     building_scale: FlexibleRefValue(List[float]) = Field(
@@ -2048,7 +2077,11 @@ class VerticalLayers(DataModelBase):
             "Diameter of buildings at each SPARTACUS vertical layer; length must "
             "be nlayer"
         ),
-        json_schema_extra={"unit": "m", "display_name": "Building Scale"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "Building Scale",
+            "read_when": always(),
+        },
     )
     roofs: List[RoofLayer] = Field(
         default_factory=lambda: [RoofLayer(), RoofLayer(), RoofLayer()],

@@ -40,6 +40,7 @@ from pathlib import Path
 import platform
 import re
 from statistics import median
+import string
 import subprocess
 import sys
 import tempfile
@@ -459,18 +460,23 @@ def _linux_cpu_model(proc_root: Path) -> str | None:
 
 
 def _macos_cpu_model() -> str | None:
-    """Return the macOS processor brand string, or ``None``."""
+    """Return the macOS processor brand string, or ``None``.
+
+    Output is read as bytes and decoded leniently, so an odd byte cannot raise
+    while the session is finishing and stop the artefact being written.
+    """
     try:
         result = subprocess.run(
             ["sysctl", "-n", "machdep.cpu.brand_string"],
             capture_output=True,
             check=False,
-            text=True,
             timeout=5,
         )
     except (OSError, subprocess.SubprocessError):
         return None
-    return result.stdout if result.returncode == 0 else None
+    if result.returncode != 0:
+        return None
+    return result.stdout.decode("utf-8", errors="replace")
 
 
 def runner_hardware(
@@ -494,6 +500,16 @@ def runner_hardware(
     dict[str, Any]
         ``cpu_model``, ``logical_cpus``, ``machine_vendor`` and
         ``machine_product``; any value the platform does not expose is ``None``.
+
+    Notes
+    -----
+    ``cpu_model`` is what each platform reports, not a normalised name. On
+    Linux it is the first ``model name`` line of ``/proc/cpuinfo``, which x86
+    kernels write and many ARM kernels do not, so it can be ``None`` on a
+    readable file. On Windows it is ``PROCESSOR_IDENTIFIER``, a family, model
+    and stepping string that several marketed processors can share. A consumer
+    grouping runs by hardware should treat ``None`` as unknown, not as one
+    group.
     """
     platform_name = sys.platform if platform_name is None else platform_name
     cpu_model: str | None = None
@@ -700,12 +716,20 @@ def _format_bytes(measurement: dict[str, Any]) -> str:
     return f"{measurement['value'] / (1024 * 1024):.1f} MiB"
 
 
+def _markdown_cell_text(text: str) -> str:
+    """Backslash-escape ASCII punctuation so text renders literally in a table cell."""
+    return "".join(f"\\{char}" if char in string.punctuation else char for char in text)
+
+
 def _hardware_summary(environment: dict[str, Any]) -> str:
     """Render the processor model and logical CPU count for the step summary."""
     hardware = environment.get("hardware") or {}
-    # A pipe would end the Markdown table cell early.
-    cpu_model = (hardware.get("cpu_model") or "unknown").replace("|", "/")
-    return f"{cpu_model} ({hardware.get('logical_cpus')} logical)"
+    cpu_model = hardware.get("cpu_model")
+    model_text = _markdown_cell_text(cpu_model) if cpu_model else "unknown"
+    logical_cpus = hardware.get("logical_cpus")
+    if logical_cpus is None:
+        return f"{model_text} (logical CPU count unknown)"
+    return f"{model_text} ({logical_cpus} logical)"
 
 
 def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:

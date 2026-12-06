@@ -92,6 +92,8 @@ sites:
       value: 100.0
     runofftowater:
       value: 0.0
+    narp_trans_site:
+      value: 1.0
     ref:
       desc: Ward et al. (2016) KCL site properties used by the sample configuration
       ID: W16

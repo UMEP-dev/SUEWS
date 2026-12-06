@@ -145,7 +145,8 @@ _PROFILE_FIELD_DOCS: dict[str, _ProfileFieldDoc] = {
         treatment=(
             "Watering permission switch: 1 enables the daily calculation, 0 "
             "disables it; SuPy rejects any other value when it loads the "
-            "configuration."
+            "configuration. A day may be left null under observed water use, "
+            "which does not read the flags."
         ),
     ),
     "irrigation.daywatper": _ProfileFieldDoc(

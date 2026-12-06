@@ -122,8 +122,9 @@ def _condition_lines(relationships: dict) -> list[str]:
             else f"{required_when}, where it is read"
         )
         lines.append(
-            f"      **Required:** {where} (the run stops without it; the blocks"
-            " that hold it may narrow this)"
+            f"      **Required:** {where} (the run stops if it has no value once"
+            " the model's defaults are filled in, so a field with a default can"
+            " be left out of the YAML; the blocks that hold it may narrow this)"
         )
         lines.append("")
     return lines

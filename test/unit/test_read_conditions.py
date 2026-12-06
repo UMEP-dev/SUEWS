@@ -100,6 +100,7 @@ from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import (
     NON_WATER_SURFACES,
     always,
+    describe_read_when,
     f32,
     gt,
     is_in,
@@ -109,6 +110,7 @@ from supy.data_model.core.read_when import (
 )
 from supy.data_model.core.type import RefValue
 from supy.data_model.validation import engine
+from supy.data_model.validation.engine import validate_config
 import supy.data_model.validation.read_conditions as rc
 from supy.data_model.validation.read_conditions import (
     NEVER,
@@ -477,7 +479,9 @@ _SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
     "biogenic CO2": (
         tuple(f"{_LC}.{s}.{f}" for s in _VEG for f in _BIOCO2),
         "read only for emissions methods 11 and above, by family and "
-        "vegetation fraction; the enhanced pair on evergreen trees only "
+        "vegetation fraction; the enhanced pair is required on evergreen trees "
+        "only and read on deciduous trees or grass when the kernel's "
+        "first-present fallback can take it from them "
         "(yaml_config.rs, biogenic CO2 parsing; suews_phys_biogenco2.f95)",
     ),
     "OHM coefficients and thresholds": (
@@ -1238,7 +1242,7 @@ _EQUIVALENT_MUTANTS = {
 }
 
 
-def _sweep(evaluation) -> tuple[int, list[str]]:
+def _sweep(evaluation) -> tuple[int, list[str], list]:
     graph = compile_activation_graph()
     answers = evaluation["answers"]
     uses: dict = {}
@@ -1401,11 +1405,64 @@ def test_a_redefined_field_must_repeat_each_inherited_per_child_entry():
 
 _EVETR_ALPHA = "sites.0.properties.land_cover.evetr.alpha_bio_co2"
 
+# A setting that runs STEBBS storage heat: the validator accepts method 7
+# only with STEBBS enabled and a SPARTACUS radiation method.
+_STEBBS_STORAGE = {
+    "model.physics.storage_heat": 7,
+    "model.physics.stebbs.enabled": True,
+    "model.physics.net_radiation": 1003,
+}
+
+
+def _balanced(**fractions: float) -> dict:
+    """Edits setting site 0's *fractions*, with paved taking up the difference.
+
+    The fractions of a site must sum to one; a witness that moved one of them
+    alone would describe a configuration the model refuses.
+    """
+    land_cover = _baseline()["sites"][0]["properties"]["land_cover"]
+
+    def sfr(surface: str) -> float:
+        value = land_cover[surface]["sfr"]
+        return value["value"] if isinstance(value, dict) else value
+
+    paved = sfr("paved") - sum(v - sfr(s) for s, v in fractions.items())
+    assert 0.0 <= paved <= 1.0, f"paved cannot balance {fractions}"
+    return {
+        **{_sfr(s, "0"): v for s, v in fractions.items()},
+        _sfr("paved", "0"): paved,
+    }
+
+
+def _admissible(edits: dict) -> SUEWSConfig:
+    """The sample with *edits* applied, as a configuration the model accepts.
+
+    Accepted means the validator's own route (``validate_config``, ``dev``
+    mode so that the experimental STEBBS and snow options count, scientific
+    fixes off) gives at least ``config_runnable``. A refused setting fails the
+    calling test with the validator's reasons; it is never dropped. The checks
+    that only the Rust bridge or the kernel make after loading cannot run in a
+    test without the built package, so they are not part of this boundary.
+    The configuration is returned after ``SUEWSConfig`` has filled in its
+    defaults, which is the input ``required_when`` refers to.
+    """
+    mapping = _baseline()
+    for at, value in edits.items():
+        _set(mapping, at, value)
+    report = validate_config(deepcopy(mapping), mode="dev", science_fixes="off")
+    if not report.is_config_runnable:
+        reasons = [getattr(e, "message", str(e)) for e in report.errors]
+        pytest.fail(f"the model refuses this setting ({report.verdict}): {reasons}")
+    return SUEWSConfig(**mapping)
+
+
 # Expected answers taken from the model source for concrete settings of the
 # sample (flattened physics), one row per claim the declarations make where
 # they differ from the engine predicate: (path, edits, read, required). The
 # parity test only checks the direction of a difference; these rows pin the
-# answer itself. Sources are cited in the pull request that added each row.
+# answer itself, at settings the model accepts (``_admissible``). The source
+# side is read from the code, not observed by running the kernel; sources are
+# cited in the pull request that added each row.
 _SOURCE_WITNESSES = [
     # STEBBS block: parameters never read (no presence statement);
     # capacitance read and required with STEBBS on.
@@ -1442,7 +1499,7 @@ _SOURCE_WITNESSES = [
     ),
     (
         "sites[0].initial_states.roofs[0].tsfc",
-        {"model.physics.net_radiation": 1003},
+        {"model.physics.net_radiation": 1003, "model.physics.storage_heat": 5},
         True,
         True,
     ),
@@ -1487,7 +1544,7 @@ _SOURCE_WITNESSES = [
     ),
     (
         "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
-        {"model.physics.emissions": 31, _sfr("evetr", "0"): 0.1},
+        {"model.physics.emissions": 31, **_balanced(evetr=0.1)},
         False,
         False,
     ),
@@ -1495,8 +1552,7 @@ _SOURCE_WITNESSES = [
         "sites[0].properties.land_cover.grass.beta_enh_bioco2",
         {
             "model.physics.emissions": 31,
-            _sfr("evetr", "0"): 0.0,
-            _sfr("dectr", "0"): 0.0,
+            **_balanced(evetr=0.0, dectr=0.0),
             _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
         },
         True,
@@ -1591,13 +1647,13 @@ _SOURCE_WITNESSES = [
     ),
     (
         "sites[0].properties.land_cover.paved.thermal_layers.dz",
-        {"model.physics.storage_heat": 7},
+        _STEBBS_STORAGE,
         True,
         True,
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
-        {"model.physics.storage_heat": 7},
+        _STEBBS_STORAGE,
         False,
         False,
     ),
@@ -1647,7 +1703,40 @@ _SOURCE_WITNESSES = [
     ),
     (
         "sites[0].properties.land_cover.bldgs.thermal_layers.k",
-        {"model.physics.storage_heat": 7},
+        _STEBBS_STORAGE,
+        False,
+        False,
+    ),
+    # k and rho_cp on and off the buildings under the two layer schemes
+    # that skip one of them (STEBBS skips the buildings, DyOHM-building
+    # skips the rest).
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.k",
+        _STEBBS_STORAGE,
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.k",
+        {"model.physics.storage_heat": 8},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
+        _STEBBS_STORAGE,
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
+        _STEBBS_STORAGE,
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
+        {"model.physics.storage_heat": 8},
         False,
         False,
     ),
@@ -1656,20 +1745,23 @@ _SOURCE_WITNESSES = [
 
 @pytest.mark.parametrize(("path", "edits", "read", "required"), _SOURCE_WITNESSES)
 def test_declarations_give_the_answer_the_source_gives(path, edits, read, required):
-    mapping = _baseline()
-    for at, value in edits.items():
-        _set(mapping, at, value)
+    config = _admissible(edits)
     graph = compile_activation_graph()
-    assert graph.is_read(mapping, path) is read
-    assert graph.is_required(mapping, path) is required
+    assert graph.is_read(config, path) is read
+    assert graph.is_required(config, path) is required
 
 
-# Declared over-inclusions: settings where the source does not read the field
-# but the declaration says read, because the source decides on a value the
-# condition vocabulary (switches and site data) cannot name. Over-including a
-# read is the safe direction (see ``core/read_when.py``). Each row is
-# (path, edits, why); the test fails when the declaration stops saying read
-# there, so a narrowed declaration moves the row to ``_SOURCE_WITNESSES``.
+# Declared over-inclusions: settings the model accepts where the declaration
+# says read but the model source does not read the field, because the source
+# decides on a value the condition vocabulary (switches and site data) cannot
+# name. Over-including a read is the safe direction (see
+# ``core/read_when.py``). Each row is (path, edits, premise, why): the premise
+# is the source line that decides, cited from reading the code, not observed
+# by running the kernel (no kernel runs in this test). The test checks that the
+# setting is admissible and that the declaration still says read there; it
+# cannot check the premise, which a change to the cited source would void.
+# A narrowed declaration fails the test and moves the row to
+# ``_SOURCE_WITNESSES``.
 _DECLARED_OVER_INCLUSIONS = [
     (
         "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
@@ -1678,16 +1770,16 @@ _DECLARED_OVER_INCLUSIONS = [
             _sfr("evetr", "0"): 0.0,
             _sfr("dectr", "0"): 0.02,
         },
-        "the absent evergreen surface's coefficients are valid numbers, so the "
-        "kernel uses the evergreen pair and skips its first-present fallback",
+        "src/suews/src/suews_phys_biogenco2.f95:171-186",
+        "every vegetated surface's coefficients are valid numbers (not the "
+        "-999 sentinel, not NaN), so the kernel takes the all-present branch "
+        "with the evergreen pair and never reaches its first-present fallback "
+        "(suews_phys_biogenco2.f95:239-262) that would use this pair",
     ),
     (
         "sites[0].properties.land_cover.grass.beta_enh_bioco2",
-        {
-            "model.physics.emissions": 31,
-            _sfr("evetr", "0"): 0.0,
-            _sfr("dectr", "0"): 0.0,
-        },
+        {"model.physics.emissions": 31, **_balanced(evetr=0.0, dectr=0.0)},
+        "src/suews/src/suews_phys_biogenco2.f95:171-186",
         "as above, for grass when evergreen and deciduous trees are absent",
     ),
     (
@@ -1696,22 +1788,64 @@ _DECLARED_OVER_INCLUSIONS = [
             "model.physics.net_radiation": 1003,
             "model.physics.storage_heat": 5,
             "model.physics.ehc_surface_coupling": 0,
-            "sites.0.properties.vertical_layers.roofs.0.thermal_layers.dz": [-999.0]
-            * 5,
+            # Only the first layer is the sentinel: the kernel tests that
+            # one alone, so deeper finite layers do not matter.
+            "sites.0.properties.vertical_layers.roofs.0.thermal_layers.dz": [
+                -999.0,
+                0.1,
+                0.1,
+                0.01,
+                0.01,
+            ],
         },
-        "every layer thickness of the roof column is the -999 sentinel, so "
-        "explicit EHC skips the conduction that uses tin as its inner boundary",
+        "src/suews/src/suews_phys_ehc.f95:1057",
+        "the roof column's first layer thickness is the -999 sentinel, so "
+        "explicit EHC skips the conduction that uses tin as its inner "
+        "boundary",
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers",
+        _STEBBS_STORAGE,
+        "src/suews_bridge/src/yaml_config.rs:3934-3950",
+        "under STEBBS storage heat the bridge reads no layer for the "
+        "buildings (surface depth 0) and does not require the block; the "
+        "block's own condition cannot see that each of its fields is unread",
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers",
+        {"model.physics.storage_heat": 8},
+        "src/suews_bridge/src/yaml_config.rs:3934-3950",
+        "as above, for the surfaces other than buildings under DyOHM-building",
     ),
 ]
 
 
-@pytest.mark.parametrize(("path", "edits", "why"), _DECLARED_OVER_INCLUSIONS)
-def test_declared_over_inclusions_still_say_read(path, edits, why):
-    mapping = _baseline()
-    for at, value in edits.items():
-        _set(mapping, at, value)
+@pytest.mark.parametrize(("path", "edits", "premise", "why"), _DECLARED_OVER_INCLUSIONS)
+def test_declared_over_inclusions_still_say_read(path, edits, premise, why):
+    config = _admissible(edits)
     graph = compile_activation_graph()
-    assert graph.is_read(mapping, path) is True, why
+    assert graph.is_read(config, path) is True, f"{why} ({premise})"
+
+
+def test_a_setting_the_model_refuses_fails_with_its_reason():
+    """A witness or over-inclusion row must describe a configuration the model accepts.
+
+    STEBBS storage heat without STEBBS enabled, and fractions that do not sum
+    to one, are refused by the validator; the row fails, naming why.
+    """
+    with pytest.raises(pytest.fail.Exception, match="requires STEBBS to be enabled"):
+        _admissible({"model.physics.storage_heat": 7})
+    with pytest.raises(pytest.fail.Exception, match="Surface fractions sum to"):
+        _admissible({_sfr("evetr", "0"): 0.1})
+
+
+def test_documented_bounds_are_the_numbers_compared():
+    """Printed thresholds are exact: whole numbers in full, others round-trip."""
+    assert describe_read_when(read_when(gt("a", 1234567.0))) == "a > 1234567"
+    assert describe_read_when(read_when(gt("a", 0.0))) == "a > 0"
+    assert describe_read_when(read_when(gt("a", f32(0.005)))) == (
+        f"a > {float(f32(0.005))!r}"
+    )
 
 
 def test_a_malformed_number_gives_no_answer():

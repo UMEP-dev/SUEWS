@@ -24,12 +24,15 @@ Two layers are declared:
 
 - ``read_when``: the field is read (it changes a result, or leaving it out
   stops the run).
-- ``required_when``: leaving the field out of the document the model loads
-  stops the run. It is declared only where that has been checked against the
-  model source; a field without it makes no statement about presence (its
-  type and default still apply). The presence condition is always ANDed with
-  the field's read condition, so a field is never required where it is not
-  read.
+- ``required_when``: the run stops when the field has no value in the input
+  the model receives, that is, the configuration after ``SUEWSConfig`` has
+  filled in its defaults (what it dumps for the bridge). A field with a
+  default is therefore missing only when the default is null or the value is
+  set to null; omitting it from a user's YAML is not by itself missing. It is
+  declared only where that has been checked against the model source; a
+  field without it makes no statement about presence (its type and default
+  still apply). The presence condition is always ANDed with the field's read
+  condition, so a field is never required where it is not read.
 
 Direction of the two layers. A condition is written over switches and site
 data, but the source sometimes decides on something that vocabulary cannot
@@ -49,9 +52,11 @@ fills in. Each layer then errs one way only:
 
 Both are stated for the positions the model uses: entries of a list beyond
 the length the model reads (roof and wall entries beyond ``nlayer``) are a
-question of shape for the reader, not of these conditions. Each place where
-a declaration says read and the source does not is listed in
-``test/unit/test_read_conditions.py`` (``_DECLARED_OVER_INCLUSIONS``).
+question of shape for the reader, not of these conditions. Each place found
+where a declaration says read and the source does not is listed, with the
+source line it rests on, in ``test/unit/test_read_conditions.py``
+(``_DECLARED_OVER_INCLUSIONS``); the list is what review has found, not a
+proof that there are no others.
 
 The reference for both is the model source, not the validator. The
 validator's in-memory engine and its Phase A pre-check keep predicates of
@@ -261,16 +266,17 @@ def _exact_number(value: float) -> str:
     number actually compared, so a boundary value reads the way it behaves.
     """
     value = float(value)
-    return f"{value:g}" if value.is_integer() else repr(value)
+    return str(int(value)) if value.is_integer() else repr(value)
 
 
 def describe_read_when(declaration: dict[str, Any]) -> str:
     """Return a ``read_when`` value as one line of text, for documentation.
 
-    Thresholds are printed to six significant digits. The stored bound is the
-    single-precision value the engine compares against (``0.68`` is
-    ``float32(0.68)``, slightly above 0.68), so exactly at a bound the printed
-    text can answer differently from the declaration.
+    Thresholds are printed exactly: a whole number in full, any other value
+    to every digit it needs to round-trip. A bound held in single precision
+    is printed as the number compared (``float32(0.68)`` prints as
+    ``0.6800000071525574``), so the text answers as the declaration does,
+    including exactly at a bound.
     """
     conjunctions = declaration.get("any_of", [])
     if not conjunctions:

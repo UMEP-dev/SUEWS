@@ -6025,19 +6025,7 @@ class SUEWSConfig(DataModelBase):
             With the loader's message, if the loader would refuse the
             configuration as it now stands.
         """
-        exit_gate.register_root(self)
         exit_gate.revalidate(self, type(self)._validate_snapshot)
-
-    def model_post_init(self, context: Any, /) -> None:
-        """Register the configuration so a component export can find it.
-
-        A component's own ``to_df_state`` re-validates through the live
-        configuration that holds it (``exit_gate.owning_root``). Snapshots
-        built during re-validation are not registered.
-        """
-        super().model_post_init(context)
-        if not exit_gate.REVALIDATING.get():
-            exit_gate.register_root(self)
 
     @classmethod
     def _validate_snapshot(cls, data: dict) -> "SUEWSConfig":
@@ -6047,8 +6035,7 @@ class SUEWSConfig(DataModelBase):
         dropped and rebuilt from the snapshot by the loader's own
         ``_prepare_raw_input``: the raw-input record says which blocks were
         given, and after a post-load change the record made at load no longer
-        does. The snapshot is what an export would write and a reload would
-        read.
+        does. Errors are reported as ``from_dict`` reports them.
         """
         data = {key: value for key, value in data.items() if not key.startswith("_")}
         prepared, had_signature = cls._prepare_raw_input(data)
@@ -6058,6 +6045,10 @@ class SUEWSConfig(DataModelBase):
             raise cls._transform_validation_error(
                 error, prepared, had_signature=had_signature
             ) from None
+        except (TypeError, AttributeError) as error:
+            raise cls._build_drift_error(
+                error, prepared, had_signature=had_signature
+            ) from error
 
     def _validate_building_dyohm_lambda_c(self) -> None:
         """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.
@@ -9567,14 +9558,18 @@ class SUEWSConfig(DataModelBase):
         # as "detected". Unsigned YAMLs need a hint that asks for -f/--from-ver.
         had_signature = "schema_version" in config_data
 
-        if had_signature and not exit_gate.REVALIDATING.get():
-            logger_supy.info(
-                f"Loading config with schema version: {config_data['schema_version']}"
-            )
-            # Check compatibility and log any concerns
-            message = get_schema_compatibility_message(config_data["schema_version"])
-            if message:
-                logger_supy.info(message)
+        if had_signature:
+            # A re-validation at export repeats a load that was already logged.
+            if not exit_gate.REVALIDATING.get():
+                logger_supy.info(
+                    f"Loading config with schema version: {config_data['schema_version']}"
+                )
+                # Check compatibility and log any concerns
+                message = get_schema_compatibility_message(
+                    config_data["schema_version"]
+                )
+                if message:
+                    logger_supy.info(message)
         else:
             logger_supy.debug(
                 f"No schema version specified, assuming current ({CURRENT_SCHEMA_VERSION})"
@@ -9723,7 +9718,6 @@ class SUEWSConfig(DataModelBase):
 
         return pd.MultiIndex.from_tuples(tuples)
 
-    @exit_gate.whole_export
     def to_df_state(
         self, use_conditional_validation: bool = False, strict: bool = False
     ) -> pd.DataFrame:

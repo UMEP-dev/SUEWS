@@ -2,16 +2,19 @@
 
 Most data-model classes do not validate on assignment, so a loaded
 configuration can be changed into a state the loader would refuse. Rather than
-repeat each rule as a hand-written re-check at every exit, the exits call
-:func:`revalidate`, which re-runs the loader's own validation on a snapshot of
-the live object. The snapshot keeps the record of which fields were given
-(``model_fields_set``), because validators read it: a plain ``model_dump``
-would turn every default into an explicit value and change what they check.
+repeat each rule as a hand-written re-check at every exit, the configuration's
+exits (``SUEWSConfig.validate_for_engine``, and through it ``to_df_state`` and
+the engine handoff, and ``to_yaml``) call :func:`revalidate`, which re-runs the
+loader's own validation on a snapshot of the live configuration. The snapshot
+keeps the record of which fields were given (``model_fields_set``), because
+validators read it: a plain ``model_dump`` would turn every default into an
+explicit value and change what they check.
 
-A component exported on its own (``Site.to_df_state`` and the like) is checked
-through the configuration that holds it, so rules owned by the configuration
-and the context it gives its components apply exactly as at load. A
-component that no live configuration holds is checked on its own.
+Only a whole configuration is checked. A component's own ``to_df_state``
+(``Site.to_df_state`` and the like) serialises the component as it stands, as
+before: a component does not know which configuration holds it, and many of
+the rules that apply to it, and the context it was validated in, belong to
+that configuration.
 
 Objects admitted through a named bypass keep their admission level and are
 not re-validated: ``model_construct`` (including
@@ -20,13 +23,13 @@ not re-validated: ``model_construct`` (including
 ``legacy_df_state``. The hand-written boundary checks still apply to them.
 
 The gate validates; it does not replace the live object. Exporters serialise
-the live object as before, once it has passed.
+the live object as before, once it has passed. Validation and serialisation are
+not one atomic step, so code that changes a configuration from another thread
+while it is exported must hold its own lock.
 """
 
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
 from contextvars import ContextVar
-import functools
 import math
 from typing import Any
 import warnings
@@ -38,10 +41,6 @@ ADMISSION_VALIDATED = "validated"
 ADMISSION_UNCHECKED = "unchecked"
 ADMISSION_LEGACY_DF_STATE = "legacy_df_state"
 
-#: True while a whole-object export is running, so nested component exports
-#: do not re-validate what the outer export already checked.
-EXPORT_ACTIVE: ContextVar[bool] = ContextVar("supy_export_active", default=False)
-
 #: True while a snapshot is being re-validated, so load-time side effects
 #: (validation summaries, annotated-YAML generation) stay quiet.
 REVALIDATING: ContextVar[bool] = ContextVar("supy_revalidating", default=False)
@@ -49,7 +48,6 @@ REVALIDATING: ContextVar[bool] = ContextVar("supy_revalidating", default=False)
 _NO_DEFAULT = object()
 _FIELD_DEFAULTS: dict[tuple[type, str], Any] = {}
 _PASSED: dict[int, tuple[weakref.ref, str]] = {}
-_ROOTS: dict[int, weakref.ref] = {}
 
 
 def admission(model: BaseModel) -> str:
@@ -175,50 +173,6 @@ def _remember_passed(model: BaseModel, fingerprint: str) -> None:
     _PASSED[key] = (weakref.ref(model, _forget), fingerprint)
 
 
-def register_root(model: BaseModel) -> None:
-    """Record a whole configuration so its components can find it at export."""
-    key = id(model)
-    known = _ROOTS.get(key)
-    if known is not None and known() is model:
-        return
-
-    def _forget(ref: weakref.ref, key: int = key) -> None:
-        if _ROOTS.get(key) is ref:
-            _ROOTS.pop(key, None)
-
-    _ROOTS[key] = weakref.ref(model, _forget)
-
-
-def _holds(container: Any, target: BaseModel) -> bool:
-    """Return True if ``target`` is ``container`` or sits anywhere inside it."""
-    stack = [container]
-    seen: set[int] = set()
-    while stack:
-        value = stack.pop()
-        if value is target:
-            return True
-        if isinstance(value, BaseModel):
-            if id(value) in seen:
-                continue
-            seen.add(id(value))
-            stack.extend(value.__dict__.values())
-            stack.extend((value.__pydantic_extra__ or {}).values())
-        elif isinstance(value, (list, tuple)):
-            stack.extend(value)
-        elif isinstance(value, dict):
-            stack.extend(value.values())
-    return False
-
-
-def owning_root(model: BaseModel) -> BaseModel | None:
-    """Return the most recently registered live configuration holding ``model``."""
-    for ref in reversed(list(_ROOTS.values())):
-        root = ref()
-        if root is not None and root is not model and _holds(root, model):
-            return root
-    return None
-
-
 def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> None:
     """Re-run ``validate`` on a provenance-preserving snapshot of ``model``.
 
@@ -235,6 +189,9 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
         # warning; validating the snapshot is what reports it.
         warnings.simplefilter("ignore")
         data = provenance_dump(model)
+    # Extras with a leading underscore are load bookkeeping (``_yaml_raw``
+    # and the like), not configuration; the validator rebuilds them.
+    data = {key: value for key, value in data.items() if not str(key).startswith("_")}
     fingerprint = repr(data)
     passed = _PASSED.get(id(model))
     if passed is not None and passed[0]() is model and passed[1] == fingerprint:
@@ -247,50 +204,3 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
     finally:
         REVALIDATING.reset(token)
     _remember_passed(model, fingerprint)
-
-
-@contextmanager
-def export_in_progress() -> Generator[None, None, None]:
-    """Mark a whole-object export so nested component exports skip the gate."""
-    token = EXPORT_ACTIVE.set(True)
-    try:
-        yield
-    finally:
-        EXPORT_ACTIVE.reset(token)
-
-
-def gated_export(method: Callable[..., Any]) -> Callable[..., Any]:
-    """Wrap a component ``to_df_state`` so a direct call re-validates first.
-
-    The check runs on the live configuration that holds the component, if
-    there is one (its own ``revalidate``), so that rules the configuration
-    owns, and the context it gives its components at load, apply. Otherwise
-    the component is checked on its own.
-    """
-
-    @functools.wraps(method)
-    def wrapper(self: BaseModel, *args: Any, **kwargs: Any) -> Any:
-        if EXPORT_ACTIVE.get():
-            return method(self, *args, **kwargs)
-        root = owning_root(self)
-        if root is not None:
-            root.revalidate()
-        else:
-            revalidate(self, type(self).model_validate)
-        with export_in_progress():
-            return method(self, *args, **kwargs)
-
-    wrapper.__supy_export_gate__ = True  # type: ignore[attr-defined]
-    return wrapper
-
-
-def whole_export(method: Callable[..., Any]) -> Callable[..., Any]:
-    """Mark an export that runs its own gate and covers its components."""
-
-    @functools.wraps(method)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
-        with export_in_progress():
-            return method(*args, **kwargs)
-
-    wrapper.__supy_export_gate__ = True  # type: ignore[attr-defined]
-    return wrapper

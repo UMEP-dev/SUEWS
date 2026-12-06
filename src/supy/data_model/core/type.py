@@ -449,19 +449,8 @@ class DataModelBase(BaseModel):
 
     @classmethod
     def __pydantic_init_subclass__(cls, **kwargs: Any) -> None:  # noqa: PLW3201
-        """Record non-optional RefValue fields, register defaulted ones, gate exports.
-
-        A ``to_df_state`` defined on the class is wrapped so that a direct
-        call re-runs the class's validation on a snapshot first
-        (``exit_gate.gated_export``); a call made inside a whole-config
-        export is not re-checked.
-        """
+        """Record non-optional RefValue fields and register defaulted ones."""
         super().__pydantic_init_subclass__(**kwargs)
-        to_df_state = cls.__dict__.get("to_df_state")
-        if callable(to_df_state) and not getattr(
-            to_df_state, "__supy_export_gate__", False
-        ):
-            cls.to_df_state = exit_gate.gated_export(to_df_state)
         non_opt: dict[str, str] = {}
         for field_name, field_info in cls.model_fields.items():
             kind = _classify_non_optional_ref_field(field_info.annotation)

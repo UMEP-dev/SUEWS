@@ -1,11 +1,11 @@
 """Exports re-run the loader's validation on a snapshot (``exit_gate``).
 
 A loaded configuration can be changed in place into a state the loader would
-refuse, because most sub-models do not validate on assignment. Every export
-(``validate_for_engine``, ``to_df_state``, ``to_yaml``, and a component's own
-``to_df_state``) therefore re-validates a snapshot that keeps the record of
-which fields were given. These tests pin that contract, its bypasses and its
-cache.
+refuse, because most sub-models do not validate on assignment. Every exit of a
+configuration (``validate_for_engine``, ``to_df_state``, ``to_yaml``) therefore
+re-validates a snapshot that keeps the record of which fields were given. A
+component's own ``to_df_state`` is not an exit of the configuration and is not
+checked. These tests pin that contract, its bypasses and its cache.
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def _count_snapshot_validations(monkeypatch) -> list:
 
 # Post-load changes the loader refuses but no hand-written export check
 # catches. Found by setting each numeric leaf of the sample to -999 and to
-# 1e9 in turn: 77 of 1388 such changes (68 fields) exported before the gate.
+# 1e9 in turn: 77 of 1390 such changes (68 fields) exported before the gate.
 _HOLES = (
     pytest.param(("land_cover", "paved", "alb"), 5.0, id="albedo-above-one"),
     pytest.param(("land_cover", "bldgs", "bldgh"), -5.0, id="negative-height"),
@@ -124,11 +124,17 @@ def test_update_config_refuses_a_changed_object(config):
     assert sim.config is None
 
 
-def test_component_export_is_gated(config):
-    """A component's own to_df_state re-validates before it exports."""
+def test_component_export_is_not_checked(config):
+    """A component's own to_df_state serialises it as it stands, as before.
+
+    A component does not know which configuration holds it, so only the
+    configuration's exits are checked; the component export is the named limit.
+    """
     _set_paved_albedo(config, 5.0)
+
+    config.sites[0].to_df_state(grid_id=1)
     with pytest.raises(ValueError, match="less than or equal to 1"):
-        config.sites[0].to_df_state(grid_id=1)
+        config.to_df_state()
 
 
 def test_mapping_put_in_place_of_a_site_is_checked(config, tmp_path):
@@ -142,42 +148,13 @@ def test_mapping_put_in_place_of_a_site_is_checked(config, tmp_path):
     assert not (tmp_path / "out.yml").exists()
 
 
-def test_component_export_keeps_the_configurations_context(_sample_raw):
-    """A component is checked through its configuration, with the load context.
+def test_schema_version_is_checked_as_given(config, tmp_path):
+    """The re-validation checks the schema version the configuration holds."""
+    changed = config.model_copy(update={"schema_version": []})
 
-    Under observed water use the irrigation season is inactive, so the loader
-    admits a fractional ``ie_start`` placeholder; checking the irrigation block
-    on its own would refuse it.
-    """
-    raw = copy.deepcopy(_sample_raw)
-    raw["model"]["physics"]["water_use"] = {"value": 1}
-    raw["sites"][0]["properties"]["irrigation"]["ie_start"] = {"value": 20.5}
-    raw["sites"][0]["properties"]["irrigation"]["ie_end"] = None
-    cfg = SUEWSConfig.from_dict(raw)
-
-    _props(cfg).irrigation.to_df_state(grid_id=1)
-
-
-def test_component_export_applies_rules_the_configuration_owns(_sample_raw):
-    """A rule held by the configuration, not the component, still applies."""
-    raw = copy.deepcopy(_sample_raw)
-    raw["model"]["physics"]["roughness_sublayer"] = {"value": 2}
-    cfg = SUEWSConfig.from_dict(raw)
-    bldgs = _props(cfg).land_cover.bldgs
-    bldgs.faibldg = None
-
-    with pytest.raises(ValueError, match="faibldg"):
-        bldgs.to_df_state(grid_id=1)
-
-
-def test_component_outside_any_configuration_is_checked_on_its_own(config):
-    """A component no live configuration holds is validated by itself."""
-    paved = _props(config).land_cover.paved.model_copy(deep=True)
-    paved.alb = 5.0
-
-    assert exit_gate.owning_root(paved) is None
-    with pytest.raises(ValueError, match="less than or equal to 1"):
-        paved.to_df_state(grid_id=1)
+    with pytest.raises(ValueError, match="schema_version"):
+        changed.to_yaml(str(tmp_path / "out.yml"))
+    assert not (tmp_path / "out.yml").exists()
 
 
 def test_valid_post_load_changes_still_export(config, tmp_path):
@@ -279,16 +256,17 @@ def test_field_given_its_default_value_is_kept(_sample_raw):
 
 
 def test_unchecked_object_is_not_revalidated(config):
-    """A model_construct object keeps its unchecked admission through its export."""
-    paved = _props(config).land_cover.paved
+    """A model_construct configuration keeps its unchecked admission at export."""
     _set_paved_albedo(config, 5.0)
     with pytest.raises(ValueError, match="less than or equal to 1"):
-        paved.to_df_state(grid_id=1)
+        config.to_df_state()
 
-    unchecked = type(paved).model_construct(**paved.__dict__)
+    unchecked = SUEWSConfig.model_construct(**{
+        name: getattr(config, name) for name in SUEWSConfig.model_fields
+    })
 
     assert exit_gate.admission(unchecked) == exit_gate.ADMISSION_UNCHECKED
-    unchecked.to_df_state(grid_id=1)
+    unchecked.to_df_state()
 
 
 def test_model_construct_marks_unchecked():
@@ -328,7 +306,7 @@ def test_in_place_change_after_a_pass_is_validated_again(config, monkeypatch):
 
 
 def test_whole_export_does_not_revalidate_each_component(config, monkeypatch):
-    """Components exported inside a whole-config export are not checked again."""
+    """Only the configuration is re-validated, not each component it exports."""
     calls: list = []
     original = exit_gate.revalidate
 

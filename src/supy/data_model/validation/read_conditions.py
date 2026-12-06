@@ -164,6 +164,10 @@ def _parse_atom(raw: Any, where: str) -> tuple[tuple[str, ...], str, Any]:
     if "path" in raw and "sum" not in raw:
         paths = (raw["path"],)
     elif "sum" in raw and "path" not in raw and op in _COMPARE_OPS:
+        if not isinstance(raw["sum"], list):
+            raise ReadConditionError(
+                f"{where}: read_when 'sum' must be a list of paths, got {raw['sum']!r}"
+            )
         paths = tuple(raw["sum"])
     else:
         raise ReadConditionError(
@@ -497,6 +501,14 @@ class ActivationGraph:
         dots (``sites.0.x``). The answer is None when a switch it depends on
         cannot be read as a valid value (missing, malformed): what to do then
         is a later step, and this step compares valid configurations only.
+
+        *config* is a ``SUEWSConfig``, or a mapping in the shape the model is
+        built from: ``model.physics`` flattened by
+        ``physics_families.flatten_physics_in_config`` (one value per switch,
+        bare or under ``value``), legacy spellings already renamed. A mapping
+        that still holds the nested physics families of the public YAML
+        (``storage_heat: {ohm: ...}``) has no single value at a declared
+        switch path, so a condition that depends on one answers None.
         """
         concrete = _INDEX.sub(r".\1", path)
         node = self.nodes[pattern_of(concrete)]
@@ -763,6 +775,16 @@ def _plain(value: Any, leaf: str) -> Any:
     return None
 
 
+def _finite_number(value: Any) -> bool:
+    """True for a number that converts to a finite float (not a boolean)."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
 def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | None:
     values = [
         _plain(_lookup(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
@@ -770,10 +792,8 @@ def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | Non
     ]
     if any(v is None for v in values):
         return None
-    if atom.domain is None and any(
-        isinstance(v, bool) or not math.isfinite(v) for v in values
-    ):
-        return None  # a boolean or non-finite number where a number is read
+    if atom.domain is None and not all(_finite_number(v) for v in values):
+        return None  # a boolean, non-finite or unrepresentable number
     if atom.op in {"in", "not_in"}:
         value = values[0]
         # {0, 1} == {False, True} in Python, so the kind is checked apart.

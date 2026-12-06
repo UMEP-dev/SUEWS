@@ -1302,6 +1302,37 @@ def test_a_malformed_number_gives_no_answer():
     assert graph.is_read({"a": 1.0}, "x") is True
     assert graph.is_read({"a": True}, "x") is None
     assert graph.is_read({"a": float("nan")}, "x") is None
+    assert graph.is_read({"a": 10**400}, "x") is None  # too large for a float
+
+
+@pytest.mark.parametrize("operand", ["a", None, ("a",)])
+def test_a_malformed_sum_is_refused_naming_the_field(operand):
+    class Root(BaseModel):
+        a: float = 0.0
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": {"any_of": [[{"sum": operand, "gt": 0.0}]]}
+            },
+        )
+
+    with pytest.raises(ReadConditionError, match=r"Root\.x: read_when 'sum'"):
+        _compile(Root)
+
+
+def test_a_mapping_is_read_in_the_shape_the_model_is_built_from():
+    """Flattened physics answers as the model does; nested families give no answer."""
+    flat = _baseline()  # the sample with its physics block flattened
+    nested = safe_load_yaml(
+        (trv_supy_module / "sample_data" / "sample_config.yml").read_text(
+            encoding="utf-8"
+        )
+    )
+    config = SUEWSConfig(**deepcopy(flat))
+    graph = compile_activation_graph()
+    path = "sites[0].properties.land_cover.paved.ohm_coef"
+    assert graph.is_read(flat, path) is graph.is_read(config, path) is True
+    assert graph.is_read(nested, path) is None
 
 
 def test_a_sibling_path_resolves_at_the_root():

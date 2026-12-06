@@ -58,9 +58,18 @@ _WRAPPER = frozenset({"value", "ref", "desc", "DOI", "ID"})
 
 
 def _git(*args: str) -> str:
+    """Run git and return its output; a failing command stops the harvest."""
     return subprocess.run(
-        ["git", *args], capture_output=True, text=True, check=False
+        ["git", *args], capture_output=True, text=True, check=True
     ).stdout
+
+
+def _show(sha: str, path: str) -> str:
+    """Return *path* as it stood at *sha*, or ``""`` when it did not exist then."""
+    absent = subprocess.run(
+        ["git", "cat-file", "-e", f"{sha}:{path}"], capture_output=True, check=False
+    ).returncode
+    return "" if absent else _git("show", f"{sha}:{path}")
 
 
 def _history(path: str) -> list[tuple[str, str]]:
@@ -84,7 +93,7 @@ def version_at(sha: str) -> str | None:
     if sha not in _VERSIONS:
         _VERSIONS[sha] = None
         for path in VERSION_MODULES:
-            source = _git("show", f"{sha}:{path}")
+            source = _show(sha, path)
             for node in ast.parse(source).body if source else ():
                 target = (
                     getattr(node, "target", None)
@@ -169,7 +178,7 @@ def _first_seen(paths, extract) -> dict:
     current: set = set()
     for path in paths:
         for sha, where in _history(path):
-            now = extract(_git("show", f"{sha}:{where}") if where else "", where)
+            now = extract(_show(sha, where) if where else "", where)
             for item in now - current:
                 seen.setdefault(item, {"sha": sha[:9], "version": version_at(sha)})
             current = now
@@ -312,9 +321,8 @@ def _points() -> list[tuple[str, str, str]]:
         version = version_at(sha)
         if version and version not in last:
             last[version] = sha
-    tail = [
-        v for v in last if v.startswith(("2026.5.dev", "2026.6.dev")) or v == "2026.5"
-    ]
+    # Every dev label, and every label a dev cycle was collapsed into.
+    tail = [v for v in last if ".dev" in v or v in COLLAPSED.values()]
 
     tail.sort(
         key=lambda v: (

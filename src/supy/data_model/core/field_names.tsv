@@ -472,10 +472,6 @@ ModelPhysics	2026.5	fold	stebbs	stebbs.enabled	stebbs_master_toggle		#1456	code 
 ModelPhysics	2026.5	alias	leaf_area_index	laimethod			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	#1483 public spellings (CHANGELOG, 1 Jun 2026, before the 5 Jun 2026 collapse into 2026.5).
 ModelPhysics	2026.5	alias	snow	snow_use			#1483	table physics_families:PHYSICS_PUBLIC_KEY_ALIASES 341d58d01	
 StebbsPhysics	2026.5	alias	parameter_source	parameters			#1483	table physics_families:STEBBS_PUBLIC_KEY_ALIASES 341d58d01	
-StebbsPhysics	2026.5	alias	rcmethod	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	#1456: the fold reader also accepts these older flat spellings inside model.physics.stebbs (field_renames.fold_stebbs_physics pops them from the block), so they are read in current files. Found by the independent harvest; the spelling-only coverage check missed them because the same spellings are recorded for ModelPhysics.
-StebbsPhysics	2026.5	alias	rc_method	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
-StebbsPhysics	2026.5	alias	outer_cap_fraction	capacitance			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
-StebbsPhysics	2026.5	alias	setpointmethod	setpoint			#1456	table field_renames:STEBBS_PHYSICS_LEAF_RENAMES 37ebc35a5	
 SUEWSConfig	2026.5	add		strict_initial_state_bounds				schema 2026.5	
 SnowParams	2026.5	add		ohm_coef				schema 2026.5	
 SnowParams	2026.5	add		ohm_threshold_summer_winter				schema 2026.5	

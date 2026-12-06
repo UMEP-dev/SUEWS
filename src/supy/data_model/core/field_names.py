@@ -18,12 +18,16 @@ and proposes the events that history implies. Each row cites its source:
 ``schema <point>`` for a proposal, otherwise the harvested table pair or
 converter code it rests on. ``test/unit/test_field_names.py`` checks that the
 rows are the proposals apart from a named list of settled cases, and that
-every spelling the harvest found is recorded or excluded by name.
+every spelling the harvest found is recorded or excluded by name. The harvest
+is how the rows were found, not a claim that history holds nothing it missed.
 
-The rename tables that readers and writers use today
-(``field_renames.py``, ``physics_families.py``, ``yaml_upgrade.py`` and the
-Phase A validator) are meant to become views computed from these events
-(#2690 PR 2). This module therefore imports nothing from them.
+The converter's upgrade step (``util/converter/yaml_upgrade.py``) reads its
+renames from here (:func:`renames_between`, :func:`first_renames`,
+:func:`containers`); its output on every released sample is pinned by
+``test/unit/test_field_names_converter.py``. The other rename tables
+(``field_renames.py``, ``physics_families.py`` and the Phase A validator) are
+meant to become views of these events in later steps of #2690. This module
+imports nothing from them.
 
 Event kinds
 -----------
@@ -45,11 +49,11 @@ Event kinds
     The field is dropped; ``reason`` says why and ``new`` is ``None``.
 
 The kind and the version decide who acts on an event; no event carries a
-per-reader switch. Today's readers do not all follow that rule (the loader
-takes some old spellings and not others, the converter skips the collapsed
-``daylight_control`` hop, ``BuildingLayer`` reuses the surface table); this
-module makes no claim that its views equal them. #2690 PR 2 settles each
-difference when the readers switch to the views.
+per-reader switch. The readers that do not read this ledger yet do not all
+follow that rule (the loader takes some old spellings and not others,
+``BuildingLayer`` reuses the surface table); this module makes no claim that
+its views equal them. Each difference is settled when that reader switches
+to the views.
 
 ``owner`` is the Pydantic model class the name lives in. ``guard`` names a
 value-dependent migration check that stays as handler code in
@@ -58,7 +62,12 @@ value-dependent migration check that stays as handler code in
 Every field has an explicit origin: the 2025.10.15 release, or the event that
 creates it. A spelling first seen as an event's ``new`` (or as a public alias)
 did not exist before that event; a spelling an event changes, with no event
-creating it, has named its field since the lineage root.
+creating it, has named its field since the lineage root. That holds for a
+class that itself arrived after the root too: before the class existed, the
+replay still treats its origin spellings as names, and a field that arrives
+with its class has no event at all (``ForcingControl.file``, which the
+``forcing_file`` fold creates), so :func:`rank` calls it unknown. No reader
+asks about such fields yet; the first one that does settles them.
 
 ``owner`` also covers the model classes that inherit from it: the views of
 ``GrassProperties`` include the ``SurfaceProperties`` events. A class that
@@ -93,8 +102,8 @@ recorded:
 
 from dataclasses import dataclass
 from functools import cache, lru_cache
-from importlib import import_module
-from pathlib import Path
+from importlib import import_module, resources
+from importlib.resources.abc import Traversable
 import typing
 
 from pydantic import BaseModel
@@ -191,7 +200,7 @@ _COLUMNS = (
 )
 
 
-def _load(path: Path) -> tuple[Event, ...]:
+def _load(path: Traversable) -> tuple[Event, ...]:
     """Read the ledger rows from the tab-separated inventory at *path*.
 
     ``source`` (the evidence each row rests on) and ``note`` are kept in the
@@ -223,7 +232,7 @@ def _load(path: Path) -> tuple[Event, ...]:
     return tuple(events)
 
 
-INVENTORY = Path(__file__).with_name("field_names.tsv")
+INVENTORY = resources.files(__package__) / "field_names.tsv"
 EVENTS: tuple[Event, ...] = _load(INVENTORY)
 
 _LINEAGE: tuple[str, ...] = tuple(SCHEMA_VERSIONS)
@@ -247,24 +256,36 @@ def _ordered() -> tuple[Event, ...]:
 def _model_classes() -> dict[str, type]:
     """Map each data-model class name to its class, for inherited owners.
 
-    Imported lazily: the data-model modules may come to read this ledger, so
-    importing them at module level would make an import cycle.
+    The classes are found by walking the model tree from ``SUEWSConfig`` (the
+    classes its fields hold, at any depth, and their data-model bases), not by
+    scanning ``BaseModel`` subclasses: other code may create same-named
+    subclasses at run time, and the answer must not depend on what ran
+    before. Imported lazily: the data-model modules may come to read this
+    ledger, so importing them at module level would make an import cycle.
     """
-    import_module(".config", __package__)  # defines every model class
-    found: dict[str, list[type]] = {}
-    pending = [BaseModel]
+    root = import_module(".config", __package__).SUEWSConfig
+    found: dict[str, type] = {}
+    pending = [root]
     while pending:
         cls = pending.pop()
-        for sub in cls.__subclasses__():
-            pending.append(sub)
-            if sub.__module__.startswith("supy.data_model."):
-                found.setdefault(sub.__name__, []).append(sub)
-    clashes = {
-        name: classes for name, classes in found.items() if len(set(classes)) > 1
-    }
-    if clashes:
-        raise LedgerError(f"model class names are not unique: {sorted(clashes)}")
-    return {name: classes[0] for name, classes in found.items()}
+        for base in cls.__mro__:
+            if not (
+                isinstance(base, type)
+                and issubclass(base, BaseModel)
+                and base.__module__.startswith("supy.data_model.")
+            ):
+                continue
+            known = found.setdefault(base.__name__, base)
+            if known is not base:
+                raise LedgerError(
+                    f"model class name {base.__name__!r} is not unique: "
+                    f"{known.__module__} and {base.__module__}"
+                )
+        for field in cls.model_fields.values():
+            for held, _ in _held_models(field.annotation):
+                if found.get(held.__name__) is not held:
+                    pending.append(held)
+    return found
 
 
 @cache

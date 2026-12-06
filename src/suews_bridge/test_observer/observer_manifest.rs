@@ -14262,16 +14262,6 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
     },
     ObsFieldDescriptor {
         id: 12,
-        path: "narp_trans_site",
-        kind: ObsKind::Real,
-        rank: 0,
-        allocatable: false,
-        fixed_bounds: &[],
-        bridged: true,
-        unbridged_reason: None,
-    },
-    ObsFieldDescriptor {
-        id: 13,
         path: "CO2PointSource",
         kind: ObsKind::Real,
         rank: 0,
@@ -14281,7 +14271,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 14,
+        id: 13,
         path: "flow_change",
         kind: ObsKind::Real,
         rank: 0,
@@ -14291,7 +14281,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 15,
+        id: 14,
         path: "n_buildings",
         kind: ObsKind::Real,
         rank: 0,
@@ -14301,7 +14291,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 16,
+        id: 15,
         path: "h_std",
         kind: ObsKind::Real,
         rank: 0,
@@ -14311,7 +14301,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 17,
+        id: 16,
         path: "lambda_c",
         kind: ObsKind::Real,
         rank: 0,
@@ -14321,7 +14311,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 18,
+        id: 17,
         path: "sfr_surf",
         kind: ObsKind::Real,
         rank: 1,
@@ -14331,7 +14321,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 19,
+        id: 18,
         path: "VegFraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -14341,7 +14331,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 20,
+        id: 19,
         path: "ImpervFraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -14351,7 +14341,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 21,
+        id: 20,
         path: "PervFraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -14361,7 +14351,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 22,
+        id: 21,
         path: "NonWaterFraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -14371,7 +14361,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 23,
+        id: 22,
         path: "sfr_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14381,7 +14371,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 24,
+        id: 23,
         path: "sfr_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14391,7 +14381,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: Some("Derived by site%cal_surf(config) after unpack (driver.f95)."),
     },
     ObsFieldDescriptor {
-        id: 25,
+        id: 24,
         path: "nlayer",
         kind: ObsKind::Int,
         rank: 0,
@@ -14403,7 +14393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         ),
     },
     ObsFieldDescriptor {
-        id: 26,
+        id: 25,
         path: "spartacus%air_ext_lw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14413,7 +14403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 27,
+        id: 26,
         path: "spartacus%air_ext_sw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14423,7 +14413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 28,
+        id: 27,
         path: "spartacus%air_ssa_lw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14433,7 +14423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 29,
+        id: 28,
         path: "spartacus%air_ssa_sw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14443,7 +14433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 30,
+        id: 29,
         path: "spartacus%height",
         kind: ObsKind::Real,
         rank: 1,
@@ -14453,7 +14443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 31,
+        id: 30,
         path: "spartacus%ground_albedo_dir_mult_fact",
         kind: ObsKind::Real,
         rank: 0,
@@ -14463,7 +14453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 32,
+        id: 31,
         path: "spartacus%n_stream_lw_urban",
         kind: ObsKind::Int,
         rank: 0,
@@ -14473,7 +14463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 33,
+        id: 32,
         path: "spartacus%n_stream_sw_urban",
         kind: ObsKind::Int,
         rank: 0,
@@ -14483,7 +14473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 34,
+        id: 33,
         path: "spartacus%n_stream_lw_forest",
         kind: ObsKind::Int,
         rank: 0,
@@ -14493,7 +14483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 35,
+        id: 34,
         path: "spartacus%n_stream_sw_forest",
         kind: ObsKind::Int,
         rank: 0,
@@ -14503,7 +14493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 36,
+        id: 35,
         path: "spartacus%n_vegetation_region_urban",
         kind: ObsKind::Int,
         rank: 0,
@@ -14513,7 +14503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 37,
+        id: 36,
         path: "spartacus%n_vegetation_region_forest",
         kind: ObsKind::Int,
         rank: 0,
@@ -14523,7 +14513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 38,
+        id: 37,
         path: "spartacus%sw_dn_direct_frac",
         kind: ObsKind::Real,
         rank: 0,
@@ -14533,7 +14523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 39,
+        id: 38,
         path: "spartacus%use_sw_direct_albedo",
         kind: ObsKind::Real,
         rank: 0,
@@ -14543,7 +14533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 40,
+        id: 39,
         path: "spartacus%veg_contact_fraction_const",
         kind: ObsKind::Real,
         rank: 0,
@@ -14553,7 +14543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 41,
+        id: 40,
         path: "spartacus%veg_fsd_const",
         kind: ObsKind::Real,
         rank: 0,
@@ -14563,7 +14553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 42,
+        id: 41,
         path: "spartacus%veg_ssa_lw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14573,7 +14563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 43,
+        id: 42,
         path: "spartacus%veg_ssa_sw",
         kind: ObsKind::Real,
         rank: 0,
@@ -14583,7 +14573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 44,
+        id: 43,
         path: "lumps%rain_cover",
         kind: ObsKind::Real,
         rank: 0,
@@ -14593,7 +14583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 45,
+        id: 44,
         path: "lumps%rain_max_res",
         kind: ObsKind::Real,
         rank: 0,
@@ -14603,7 +14593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 46,
+        id: 45,
         path: "lumps%drain_rate",
         kind: ObsKind::Real,
         rank: 0,
@@ -14613,7 +14603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 47,
+        id: 46,
         path: "lumps%veg_type",
         kind: ObsKind::Int,
         rank: 0,
@@ -14623,7 +14613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 48,
+        id: 47,
         path: "ehc%soil_store_capacity_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14633,7 +14623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 49,
+        id: 48,
         path: "ehc%soil_store_capacity_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14643,7 +14633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 50,
+        id: 49,
         path: "ehc%state_limit_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14653,7 +14643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 51,
+        id: 50,
         path: "ehc%state_limit_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14663,7 +14653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 52,
+        id: 51,
         path: "ehc%wet_thresh_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14673,7 +14663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 53,
+        id: 52,
         path: "ehc%wet_thresh_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14683,7 +14673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 54,
+        id: 53,
         path: "ehc%tin_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14693,7 +14683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 55,
+        id: 54,
         path: "ehc%tin_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14703,7 +14693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 56,
+        id: 55,
         path: "ehc%tin_surf",
         kind: ObsKind::Real,
         rank: 1,
@@ -14713,7 +14703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 57,
+        id: 56,
         path: "ehc%k_roof",
         kind: ObsKind::Real,
         rank: 2,
@@ -14723,7 +14713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 58,
+        id: 57,
         path: "ehc%k_wall",
         kind: ObsKind::Real,
         rank: 2,
@@ -14733,7 +14723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 59,
+        id: 58,
         path: "ehc%k_surf",
         kind: ObsKind::Real,
         rank: 2,
@@ -14743,7 +14733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 60,
+        id: 59,
         path: "ehc%cp_roof",
         kind: ObsKind::Real,
         rank: 2,
@@ -14753,7 +14743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 61,
+        id: 60,
         path: "ehc%cp_wall",
         kind: ObsKind::Real,
         rank: 2,
@@ -14763,7 +14753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 62,
+        id: 61,
         path: "ehc%cp_surf",
         kind: ObsKind::Real,
         rank: 2,
@@ -14773,7 +14763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 63,
+        id: 62,
         path: "ehc%dz_roof",
         kind: ObsKind::Real,
         rank: 2,
@@ -14783,7 +14773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 64,
+        id: 63,
         path: "ehc%dz_wall",
         kind: ObsKind::Real,
         rank: 2,
@@ -14793,7 +14783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 65,
+        id: 64,
         path: "ehc%dz_surf",
         kind: ObsKind::Real,
         rank: 2,
@@ -14803,7 +14793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 66,
+        id: 65,
         path: "spartacus_layer%building_frac",
         kind: ObsKind::Real,
         rank: 1,
@@ -14813,7 +14803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 67,
+        id: 66,
         path: "spartacus_layer%building_scale",
         kind: ObsKind::Real,
         rank: 1,
@@ -14823,7 +14813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 68,
+        id: 67,
         path: "spartacus_layer%veg_frac",
         kind: ObsKind::Real,
         rank: 1,
@@ -14833,7 +14823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 69,
+        id: 68,
         path: "spartacus_layer%veg_scale",
         kind: ObsKind::Real,
         rank: 1,
@@ -14843,7 +14833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 70,
+        id: 69,
         path: "spartacus_layer%veg_ext",
         kind: ObsKind::Real,
         rank: 1,
@@ -14853,7 +14843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 71,
+        id: 70,
         path: "spartacus_layer%alb_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14863,7 +14853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 72,
+        id: 71,
         path: "spartacus_layer%emis_roof",
         kind: ObsKind::Real,
         rank: 1,
@@ -14873,7 +14863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 73,
+        id: 72,
         path: "spartacus_layer%alb_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14883,7 +14873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 74,
+        id: 73,
         path: "spartacus_layer%emis_wall",
         kind: ObsKind::Real,
         rank: 1,
@@ -14893,7 +14883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 75,
+        id: 74,
         path: "spartacus_layer%roof_albedo_dir_mult_fact",
         kind: ObsKind::Real,
         rank: 2,
@@ -14903,7 +14893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 76,
+        id: 75,
         path: "spartacus_layer%wall_specular_frac",
         kind: ObsKind::Real,
         rank: 2,
@@ -14913,7 +14903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 77,
+        id: 76,
         path: "surf_store%store_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -14923,7 +14913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 78,
+        id: 77,
         path: "surf_store%store_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -14933,7 +14923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 79,
+        id: 78,
         path: "surf_store%store_cap",
         kind: ObsKind::Real,
         rank: 0,
@@ -14943,7 +14933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 80,
+        id: 79,
         path: "surf_store%drain_eq",
         kind: ObsKind::Int,
         rank: 0,
@@ -14953,7 +14943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 81,
+        id: 80,
         path: "surf_store%drain_coef_1",
         kind: ObsKind::Real,
         rank: 0,
@@ -14963,7 +14953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 82,
+        id: 81,
         path: "surf_store%drain_coef_2",
         kind: ObsKind::Real,
         rank: 0,
@@ -14973,7 +14963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 83,
+        id: 82,
         path: "irrigation%h_maintain",
         kind: ObsKind::Real,
         rank: 0,
@@ -14983,7 +14973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 84,
+        id: 83,
         path: "irrigation%f_aut",
         kind: ObsKind::Real,
         rank: 0,
@@ -14993,7 +14983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 85,
+        id: 84,
         path: "irrigation%ie_a",
         kind: ObsKind::Real,
         rank: 1,
@@ -15003,7 +14993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 86,
+        id: 85,
         path: "irrigation%ie_m",
         kind: ObsKind::Real,
         rank: 1,
@@ -15013,7 +15003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 87,
+        id: 86,
         path: "irrigation%ie_start",
         kind: ObsKind::Int,
         rank: 0,
@@ -15023,7 +15013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 88,
+        id: 87,
         path: "irrigation%ie_end",
         kind: ObsKind::Int,
         rank: 0,
@@ -15033,7 +15023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 89,
+        id: 88,
         path: "irrigation%internalwateruse_h",
         kind: ObsKind::Real,
         rank: 0,
@@ -15043,7 +15033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 90,
+        id: 89,
         path: "irrigation%irr_daywater%monday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15053,7 +15043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 91,
+        id: 90,
         path: "irrigation%irr_daywater%monday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15063,7 +15053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 92,
+        id: 91,
         path: "irrigation%irr_daywater%tuesday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15073,7 +15063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 93,
+        id: 92,
         path: "irrigation%irr_daywater%tuesday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15083,7 +15073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 94,
+        id: 93,
         path: "irrigation%irr_daywater%wednesday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15093,7 +15083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 95,
+        id: 94,
         path: "irrigation%irr_daywater%wednesday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15103,7 +15093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 96,
+        id: 95,
         path: "irrigation%irr_daywater%thursday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15113,7 +15103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 97,
+        id: 96,
         path: "irrigation%irr_daywater%thursday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15123,7 +15113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 98,
+        id: 97,
         path: "irrigation%irr_daywater%friday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15133,7 +15123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 99,
+        id: 98,
         path: "irrigation%irr_daywater%friday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15143,7 +15133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 100,
+        id: 99,
         path: "irrigation%irr_daywater%saturday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15153,7 +15143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 101,
+        id: 100,
         path: "irrigation%irr_daywater%saturday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15163,7 +15153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 102,
+        id: 101,
         path: "irrigation%irr_daywater%sunday_flag",
         kind: ObsKind::Real,
         rank: 0,
@@ -15173,7 +15163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 103,
+        id: 102,
         path: "irrigation%irr_daywater%sunday_percent",
         kind: ObsKind::Real,
         rank: 0,
@@ -15183,7 +15173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 104,
+        id: 103,
         path: "irrigation%wuprofa_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15193,7 +15183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 105,
+        id: 104,
         path: "irrigation%wuprofa_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15203,7 +15193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 106,
+        id: 105,
         path: "irrigation%wuprofm_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15213,7 +15203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 107,
+        id: 106,
         path: "irrigation%wuprofm_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15223,7 +15213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 108,
+        id: 107,
         path: "anthroemis%start_dls",
         kind: ObsKind::Int,
         rank: 0,
@@ -15233,7 +15223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 109,
+        id: 108,
         path: "anthroemis%end_dls",
         kind: ObsKind::Int,
         rank: 0,
@@ -15243,7 +15233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 110,
+        id: 109,
         path: "anthroemis%anthro_heat%qf0_beu_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15253,7 +15243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 111,
+        id: 110,
         path: "anthroemis%anthro_heat%qf0_beu_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15263,7 +15253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 112,
+        id: 111,
         path: "anthroemis%anthro_heat%qf_a_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15273,7 +15263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 113,
+        id: 112,
         path: "anthroemis%anthro_heat%qf_a_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15283,7 +15273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 114,
+        id: 113,
         path: "anthroemis%anthro_heat%qf_b_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15293,7 +15283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 115,
+        id: 114,
         path: "anthroemis%anthro_heat%qf_b_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15303,7 +15293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 116,
+        id: 115,
         path: "anthroemis%anthro_heat%qf_c_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15313,7 +15303,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 117,
+        id: 116,
         path: "anthroemis%anthro_heat%qf_c_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15323,7 +15313,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 118,
+        id: 117,
         path: "anthroemis%anthro_heat%baset_cooling_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15333,7 +15323,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 119,
+        id: 118,
         path: "anthroemis%anthro_heat%baset_cooling_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15343,7 +15333,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 120,
+        id: 119,
         path: "anthroemis%anthro_heat%baset_heating_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15353,7 +15343,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 121,
+        id: 120,
         path: "anthroemis%anthro_heat%baset_heating_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15363,7 +15353,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 122,
+        id: 121,
         path: "anthroemis%anthro_heat%ah_min_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15373,7 +15363,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 123,
+        id: 122,
         path: "anthroemis%anthro_heat%ah_min_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15383,7 +15373,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 124,
+        id: 123,
         path: "anthroemis%anthro_heat%ah_slope_cooling_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15393,7 +15383,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 125,
+        id: 124,
         path: "anthroemis%anthro_heat%ah_slope_cooling_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15403,7 +15393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 126,
+        id: 125,
         path: "anthroemis%anthro_heat%ah_slope_heating_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15413,7 +15403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 127,
+        id: 126,
         path: "anthroemis%anthro_heat%ah_slope_heating_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15423,7 +15413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 128,
+        id: 127,
         path: "anthroemis%anthro_heat%ahprof_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15433,7 +15423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 129,
+        id: 128,
         path: "anthroemis%anthro_heat%ahprof_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15443,7 +15433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 130,
+        id: 129,
         path: "anthroemis%anthro_heat%pop_density_daytime_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15453,7 +15443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 131,
+        id: 130,
         path: "anthroemis%anthro_heat%pop_density_daytime_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15463,7 +15453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 132,
+        id: 131,
         path: "anthroemis%anthro_heat%pop_density_nighttime",
         kind: ObsKind::Real,
         rank: 0,
@@ -15473,7 +15463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 133,
+        id: 132,
         path: "anthroemis%anthro_heat%popprof_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15483,7 +15473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 134,
+        id: 133,
         path: "anthroemis%anthro_heat%popprof_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15493,7 +15483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 135,
+        id: 134,
         path: "anthroemis%ef_umol_co2_per_j",
         kind: ObsKind::Real,
         rank: 0,
@@ -15503,7 +15493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 136,
+        id: 135,
         path: "anthroemis%en_ef_v_jkm",
         kind: ObsKind::Real,
         rank: 0,
@@ -15513,7 +15503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 137,
+        id: 136,
         path: "anthroemis%fr_fossil_fuel_heat",
         kind: ObsKind::Real,
         rank: 0,
@@ -15523,7 +15513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 138,
+        id: 137,
         path: "anthroemis%fr_fossil_fuel_non_heat",
         kind: ObsKind::Real,
         rank: 0,
@@ -15533,7 +15523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 139,
+        id: 138,
         path: "anthroemis%fc_ef_v_kgkm",
         kind: ObsKind::Real,
         rank: 1,
@@ -15543,7 +15533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 140,
+        id: 139,
         path: "anthroemis%hum_activity_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15553,7 +15543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 141,
+        id: 140,
         path: "anthroemis%hum_activity_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15563,7 +15553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 142,
+        id: 141,
         path: "anthroemis%max_fc_metab",
         kind: ObsKind::Real,
         rank: 0,
@@ -15573,7 +15563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 143,
+        id: 142,
         path: "anthroemis%max_qf_metab",
         kind: ObsKind::Real,
         rank: 0,
@@ -15583,7 +15573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 144,
+        id: 143,
         path: "anthroemis%min_fc_metab",
         kind: ObsKind::Real,
         rank: 0,
@@ -15593,7 +15583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 145,
+        id: 144,
         path: "anthroemis%min_qf_metab",
         kind: ObsKind::Real,
         rank: 0,
@@ -15603,7 +15593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 146,
+        id: 145,
         path: "anthroemis%traffic_rate_working",
         kind: ObsKind::Real,
         rank: 0,
@@ -15613,7 +15603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 147,
+        id: 146,
         path: "anthroemis%traffic_rate_holiday",
         kind: ObsKind::Real,
         rank: 0,
@@ -15623,7 +15613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 148,
+        id: 147,
         path: "anthroemis%traffic_units",
         kind: ObsKind::Real,
         rank: 0,
@@ -15633,7 +15623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 149,
+        id: 148,
         path: "anthroemis%traff_prof_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15643,7 +15633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 150,
+        id: 149,
         path: "anthroemis%traff_prof_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15653,7 +15643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 151,
+        id: 150,
         path: "snow%water_holding_capacity_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -15663,7 +15653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 152,
+        id: 151,
         path: "snow%water_holding_capacity_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -15673,7 +15663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 153,
+        id: 152,
         path: "snow%narp_emis_snow",
         kind: ObsKind::Real,
         rank: 0,
@@ -15683,7 +15673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 154,
+        id: 153,
         path: "snow%temperature_rain_snow_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -15693,7 +15683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 155,
+        id: 154,
         path: "snow%precipitation_threshold_albedo_reset",
         kind: ObsKind::Real,
         rank: 0,
@@ -15703,7 +15693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 156,
+        id: 155,
         path: "snow%snow_albedo_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -15713,7 +15703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 157,
+        id: 156,
         path: "snow%snow_albedo_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -15723,7 +15713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 158,
+        id: 157,
         path: "snow%snow_density_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -15733,7 +15723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 159,
+        id: 158,
         path: "snow%snow_density_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -15743,7 +15733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 160,
+        id: 159,
         path: "snow%snow_depth_limit_building",
         kind: ObsKind::Real,
         rank: 0,
@@ -15753,7 +15743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 161,
+        id: 160,
         path: "snow%snow_depth_limit_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -15763,7 +15753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 162,
+        id: 161,
         path: "snow%snowpack_limit",
         kind: ObsKind::Real,
         rank: 1,
@@ -15773,7 +15763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 163,
+        id: 162,
         path: "snow%snowprof_24hr_working",
         kind: ObsKind::Real,
         rank: 1,
@@ -15783,7 +15773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 164,
+        id: 163,
         path: "snow%snowprof_24hr_holiday",
         kind: ObsKind::Real,
         rank: 1,
@@ -15793,7 +15783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 165,
+        id: 164,
         path: "snow%tau_a",
         kind: ObsKind::Real,
         rank: 0,
@@ -15803,7 +15793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 166,
+        id: 165,
         path: "snow%tau_f",
         kind: ObsKind::Real,
         rank: 0,
@@ -15813,7 +15803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 167,
+        id: 166,
         path: "snow%tau_r",
         kind: ObsKind::Real,
         rank: 0,
@@ -15823,7 +15813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 168,
+        id: 167,
         path: "snow%temperature_melt_factor",
         kind: ObsKind::Real,
         rank: 0,
@@ -15833,7 +15823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 169,
+        id: 168,
         path: "snow%radiation_melt_factor",
         kind: ObsKind::Real,
         rank: 0,
@@ -15843,7 +15833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 170,
+        id: 169,
         path: "snow%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -15853,7 +15843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 171,
+        id: 170,
         path: "snow%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -15863,7 +15853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 172,
+        id: 171,
         path: "snow%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -15873,7 +15863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 173,
+        id: 172,
         path: "snow%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -15883,7 +15873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 174,
+        id: 173,
         path: "snow%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -15893,7 +15883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 175,
+        id: 174,
         path: "snow%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -15903,7 +15893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 176,
+        id: 175,
         path: "snow%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -15913,7 +15903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 177,
+        id: 176,
         path: "snow%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -15923,7 +15913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 178,
+        id: 177,
         path: "snow%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -15933,7 +15923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 179,
+        id: 178,
         path: "snow%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -15943,7 +15933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 180,
+        id: 179,
         path: "snow%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -15953,7 +15943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 181,
+        id: 180,
         path: "snow%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -15963,7 +15953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 182,
+        id: 181,
         path: "snow%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -15973,7 +15963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 183,
+        id: 182,
         path: "snow%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -15983,7 +15973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 184,
+        id: 183,
         path: "snow%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -15993,7 +15983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 185,
+        id: 184,
         path: "snow%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16003,7 +15993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 186,
+        id: 185,
         path: "snow%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16013,7 +16003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 187,
+        id: 186,
         path: "conductance%g_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -16023,7 +16013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 188,
+        id: 187,
         path: "conductance%g_k",
         kind: ObsKind::Real,
         rank: 0,
@@ -16033,7 +16023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 189,
+        id: 188,
         path: "conductance%g_q_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -16043,7 +16033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 190,
+        id: 189,
         path: "conductance%g_q_shape",
         kind: ObsKind::Real,
         rank: 0,
@@ -16053,7 +16043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 191,
+        id: 190,
         path: "conductance%g_t",
         kind: ObsKind::Real,
         rank: 0,
@@ -16063,7 +16053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 192,
+        id: 191,
         path: "conductance%g_sm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16073,7 +16063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 193,
+        id: 192,
         path: "conductance%k_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -16083,7 +16073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 194,
+        id: 193,
         path: "conductance%gs_model",
         kind: ObsKind::Int,
         rank: 0,
@@ -16093,7 +16083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 195,
+        id: 194,
         path: "conductance%s1",
         kind: ObsKind::Real,
         rank: 0,
@@ -16103,7 +16093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 196,
+        id: 195,
         path: "conductance%s2",
         kind: ObsKind::Real,
         rank: 0,
@@ -16113,7 +16103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 197,
+        id: 196,
         path: "conductance%TH",
         kind: ObsKind::Real,
         rank: 0,
@@ -16123,7 +16113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 198,
+        id: 197,
         path: "conductance%TL",
         kind: ObsKind::Real,
         rank: 0,
@@ -16133,7 +16123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 199,
+        id: 198,
         path: "lc_paved%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16143,7 +16133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 200,
+        id: 199,
         path: "lc_paved%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -16153,7 +16143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 201,
+        id: 200,
         path: "lc_paved%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16163,7 +16153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 202,
+        id: 201,
         path: "lc_paved%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16173,7 +16163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 203,
+        id: 202,
         path: "lc_paved%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16183,7 +16173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 204,
+        id: 203,
         path: "lc_paved%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -16193,7 +16183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 205,
+        id: 204,
         path: "lc_paved%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -16203,7 +16193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 206,
+        id: 205,
         path: "lc_paved%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16213,7 +16203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 207,
+        id: 206,
         path: "lc_paved%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16223,7 +16213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 208,
+        id: 207,
         path: "lc_paved%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16233,7 +16223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 209,
+        id: 208,
         path: "lc_paved%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16243,7 +16233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 210,
+        id: 209,
         path: "lc_paved%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16253,7 +16243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 211,
+        id: 210,
         path: "lc_paved%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16263,7 +16253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 212,
+        id: 211,
         path: "lc_paved%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16273,7 +16263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 213,
+        id: 212,
         path: "lc_paved%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16283,7 +16273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 214,
+        id: 213,
         path: "lc_paved%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16293,7 +16283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 215,
+        id: 214,
         path: "lc_paved%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16303,7 +16293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 216,
+        id: 215,
         path: "lc_paved%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16313,7 +16303,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 217,
+        id: 216,
         path: "lc_paved%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16323,7 +16313,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 218,
+        id: 217,
         path: "lc_paved%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -16333,7 +16323,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 219,
+        id: 218,
         path: "lc_paved%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -16343,7 +16333,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 220,
+        id: 219,
         path: "lc_paved%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -16353,7 +16343,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 221,
+        id: 220,
         path: "lc_paved%state",
         kind: ObsKind::Real,
         rank: 0,
@@ -16363,7 +16353,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 222,
+        id: 221,
         path: "lc_paved%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -16373,7 +16363,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 223,
+        id: 222,
         path: "lc_paved%irrigation_fraction_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -16383,7 +16373,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 224,
+        id: 223,
         path: "lc_paved%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -16393,7 +16383,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 225,
+        id: 224,
         path: "lc_paved%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -16403,7 +16393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 226,
+        id: 225,
         path: "lc_paved%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -16413,7 +16403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 227,
+        id: 226,
         path: "lc_paved%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16423,7 +16413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 228,
+        id: 227,
         path: "lc_paved%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16433,7 +16423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 229,
+        id: 228,
         path: "lc_paved%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -16443,7 +16433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 230,
+        id: 229,
         path: "lc_paved%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -16453,7 +16443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 231,
+        id: 230,
         path: "lc_paved%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -16463,7 +16453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 232,
+        id: 231,
         path: "lc_paved%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -16473,7 +16463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 233,
+        id: 232,
         path: "lc_bldg%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16483,7 +16473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 234,
+        id: 233,
         path: "lc_bldg%fai_building",
         kind: ObsKind::Real,
         rank: 0,
@@ -16493,7 +16483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 235,
+        id: 234,
         path: "lc_bldg%height_building",
         kind: ObsKind::Real,
         rank: 0,
@@ -16503,7 +16493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 236,
+        id: 235,
         path: "lc_bldg%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -16513,7 +16503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 237,
+        id: 236,
         path: "lc_bldg%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16523,7 +16513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 238,
+        id: 237,
         path: "lc_bldg%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16533,7 +16523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 239,
+        id: 238,
         path: "lc_bldg%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16543,7 +16533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 240,
+        id: 239,
         path: "lc_bldg%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -16553,7 +16543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 241,
+        id: 240,
         path: "lc_bldg%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -16563,7 +16553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 242,
+        id: 241,
         path: "lc_bldg%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16573,7 +16563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 243,
+        id: 242,
         path: "lc_bldg%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16583,7 +16573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 244,
+        id: 243,
         path: "lc_bldg%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16593,7 +16583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 245,
+        id: 244,
         path: "lc_bldg%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16603,7 +16593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 246,
+        id: 245,
         path: "lc_bldg%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16613,7 +16603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 247,
+        id: 246,
         path: "lc_bldg%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16623,7 +16613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 248,
+        id: 247,
         path: "lc_bldg%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16633,7 +16623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 249,
+        id: 248,
         path: "lc_bldg%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16643,7 +16633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 250,
+        id: 249,
         path: "lc_bldg%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16653,7 +16643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 251,
+        id: 250,
         path: "lc_bldg%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16663,7 +16653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 252,
+        id: 251,
         path: "lc_bldg%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16673,7 +16663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 253,
+        id: 252,
         path: "lc_bldg%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16683,7 +16673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 254,
+        id: 253,
         path: "lc_bldg%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -16693,7 +16683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 255,
+        id: 254,
         path: "lc_bldg%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -16703,7 +16693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 256,
+        id: 255,
         path: "lc_bldg%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -16713,7 +16703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 257,
+        id: 256,
         path: "lc_bldg%state",
         kind: ObsKind::Real,
         rank: 0,
@@ -16723,7 +16713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 258,
+        id: 257,
         path: "lc_bldg%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -16733,7 +16723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 259,
+        id: 258,
         path: "lc_bldg%irrigation_fraction_bldgs",
         kind: ObsKind::Real,
         rank: 0,
@@ -16743,7 +16733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 260,
+        id: 259,
         path: "lc_bldg%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -16753,7 +16743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 261,
+        id: 260,
         path: "lc_bldg%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -16763,7 +16753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 262,
+        id: 261,
         path: "lc_bldg%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -16773,7 +16763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 263,
+        id: 262,
         path: "lc_bldg%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16783,7 +16773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 264,
+        id: 263,
         path: "lc_bldg%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16793,7 +16783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 265,
+        id: 264,
         path: "lc_bldg%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -16803,7 +16793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 266,
+        id: 265,
         path: "lc_bldg%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -16813,7 +16803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 267,
+        id: 266,
         path: "lc_bldg%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -16823,7 +16813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 268,
+        id: 267,
         path: "lc_bldg%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -16833,7 +16823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 269,
+        id: 268,
         path: "lc_dectr%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -16843,7 +16833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 270,
+        id: 269,
         path: "lc_dectr%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -16853,7 +16843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 271,
+        id: 270,
         path: "lc_dectr%fai_deciduous_tree",
         kind: ObsKind::Real,
         rank: 0,
@@ -16863,7 +16853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 272,
+        id: 271,
         path: "lc_dectr%height_deciduous_tree",
         kind: ObsKind::Real,
         rank: 0,
@@ -16873,7 +16863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 273,
+        id: 272,
         path: "lc_dectr%porosity_min_deciduous",
         kind: ObsKind::Real,
         rank: 0,
@@ -16883,7 +16873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 274,
+        id: 273,
         path: "lc_dectr%porosity_max_deciduous",
         kind: ObsKind::Real,
         rank: 0,
@@ -16893,7 +16883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 275,
+        id: 274,
         path: "lc_dectr%alb_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -16903,7 +16893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 276,
+        id: 275,
         path: "lc_dectr%alb_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -16913,7 +16903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 277,
+        id: 276,
         path: "lc_dectr%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16923,7 +16913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 278,
+        id: 277,
         path: "lc_dectr%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16933,7 +16923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 279,
+        id: 278,
         path: "lc_dectr%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -16943,7 +16933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 280,
+        id: 279,
         path: "lc_dectr%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -16953,7 +16943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 281,
+        id: 280,
         path: "lc_dectr%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -16963,7 +16953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 282,
+        id: 281,
         path: "lc_dectr%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16973,7 +16963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 283,
+        id: 282,
         path: "lc_dectr%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -16983,7 +16973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 284,
+        id: 283,
         path: "lc_dectr%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -16993,7 +16983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 285,
+        id: 284,
         path: "lc_dectr%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17003,7 +16993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 286,
+        id: 285,
         path: "lc_dectr%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17013,7 +17003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 287,
+        id: 286,
         path: "lc_dectr%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17023,7 +17013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 288,
+        id: 287,
         path: "lc_dectr%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17033,7 +17023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 289,
+        id: 288,
         path: "lc_dectr%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17043,7 +17033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 290,
+        id: 289,
         path: "lc_dectr%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17053,7 +17043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 291,
+        id: 290,
         path: "lc_dectr%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17063,7 +17053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 292,
+        id: 291,
         path: "lc_dectr%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17073,7 +17063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 293,
+        id: 292,
         path: "lc_dectr%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17083,7 +17073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 294,
+        id: 293,
         path: "lc_dectr%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -17093,7 +17083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 295,
+        id: 294,
         path: "lc_dectr%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -17103,7 +17093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 296,
+        id: 295,
         path: "lc_dectr%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -17113,7 +17103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 297,
+        id: 296,
         path: "lc_dectr%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -17123,7 +17113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 298,
+        id: 297,
         path: "lc_dectr%capacity_max_deciduous",
         kind: ObsKind::Real,
         rank: 0,
@@ -17133,7 +17123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 299,
+        id: 298,
         path: "lc_dectr%capacity_min_deciduous",
         kind: ObsKind::Real,
         rank: 0,
@@ -17143,7 +17133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 300,
+        id: 299,
         path: "lc_dectr%irrigation_fraction_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17153,7 +17143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 301,
+        id: 300,
         path: "lc_dectr%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -17163,7 +17153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 302,
+        id: 301,
         path: "lc_dectr%bioco2%beta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17173,7 +17163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 303,
+        id: 302,
         path: "lc_dectr%bioco2%beta_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17183,7 +17173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 304,
+        id: 303,
         path: "lc_dectr%bioco2%alpha_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17193,7 +17183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 305,
+        id: 304,
         path: "lc_dectr%bioco2%alpha_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17203,7 +17193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 306,
+        id: 305,
         path: "lc_dectr%bioco2%resp_a",
         kind: ObsKind::Real,
         rank: 0,
@@ -17213,7 +17203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 307,
+        id: 306,
         path: "lc_dectr%bioco2%resp_b",
         kind: ObsKind::Real,
         rank: 0,
@@ -17223,7 +17213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 308,
+        id: 307,
         path: "lc_dectr%bioco2%theta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17233,7 +17223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 309,
+        id: 308,
         path: "lc_dectr%bioco2%min_res_bioCO2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17243,7 +17233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 310,
+        id: 309,
         path: "lc_dectr%max_conductance",
         kind: ObsKind::Real,
         rank: 0,
@@ -17253,7 +17243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 311,
+        id: 310,
         path: "lc_dectr%lai%base_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -17263,7 +17253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 312,
+        id: 311,
         path: "lc_dectr%lai%gdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -17273,7 +17263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 313,
+        id: 312,
         path: "lc_dectr%lai%base_temperature_senescence",
         kind: ObsKind::Real,
         rank: 0,
@@ -17283,7 +17273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 314,
+        id: 313,
         path: "lc_dectr%lai%sdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -17293,7 +17283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 315,
+        id: 314,
         path: "lc_dectr%lai%lai_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -17303,7 +17293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 316,
+        id: 315,
         path: "lc_dectr%lai%lai_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -17313,7 +17303,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 317,
+        id: 316,
         path: "lc_dectr%lai%lai_power",
         kind: ObsKind::Real,
         rank: 1,
@@ -17323,7 +17313,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 318,
+        id: 317,
         path: "lc_dectr%lai%lai_type",
         kind: ObsKind::Int,
         rank: 0,
@@ -17333,7 +17323,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 319,
+        id: 318,
         path: "lc_dectr%lai%gdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -17343,7 +17333,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 320,
+        id: 319,
         path: "lc_dectr%lai%sdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -17353,7 +17343,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 321,
+        id: 320,
         path: "lc_dectr%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -17363,7 +17353,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 322,
+        id: 321,
         path: "lc_dectr%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -17373,7 +17363,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 323,
+        id: 322,
         path: "lc_dectr%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17383,7 +17373,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 324,
+        id: 323,
         path: "lc_dectr%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17393,7 +17383,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 325,
+        id: 324,
         path: "lc_dectr%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -17403,7 +17393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 326,
+        id: 325,
         path: "lc_dectr%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -17413,7 +17403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 327,
+        id: 326,
         path: "lc_dectr%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -17423,7 +17413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 328,
+        id: 327,
         path: "lc_dectr%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -17433,7 +17423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 329,
+        id: 328,
         path: "lc_evetr%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17443,7 +17433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 330,
+        id: 329,
         path: "lc_evetr%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -17453,7 +17443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 331,
+        id: 330,
         path: "lc_evetr%fai_evergreen_tree",
         kind: ObsKind::Real,
         rank: 0,
@@ -17463,7 +17453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 332,
+        id: 331,
         path: "lc_evetr%height_evergreen_tree",
         kind: ObsKind::Real,
         rank: 0,
@@ -17473,7 +17463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 333,
+        id: 332,
         path: "lc_evetr%alb_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -17483,7 +17473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 334,
+        id: 333,
         path: "lc_evetr%alb_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -17493,7 +17483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 335,
+        id: 334,
         path: "lc_evetr%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -17503,7 +17493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 336,
+        id: 335,
         path: "lc_evetr%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -17513,7 +17503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 337,
+        id: 336,
         path: "lc_evetr%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -17523,7 +17513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 338,
+        id: 337,
         path: "lc_evetr%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -17533,7 +17523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 339,
+        id: 338,
         path: "lc_evetr%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -17543,7 +17533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 340,
+        id: 339,
         path: "lc_evetr%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17553,7 +17543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 341,
+        id: 340,
         path: "lc_evetr%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17563,7 +17553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 342,
+        id: 341,
         path: "lc_evetr%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17573,7 +17563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 343,
+        id: 342,
         path: "lc_evetr%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17583,7 +17573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 344,
+        id: 343,
         path: "lc_evetr%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17593,7 +17583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 345,
+        id: 344,
         path: "lc_evetr%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17603,7 +17593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 346,
+        id: 345,
         path: "lc_evetr%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17613,7 +17603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 347,
+        id: 346,
         path: "lc_evetr%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17623,7 +17613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 348,
+        id: 347,
         path: "lc_evetr%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17633,7 +17623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 349,
+        id: 348,
         path: "lc_evetr%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17643,7 +17633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 350,
+        id: 349,
         path: "lc_evetr%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -17653,7 +17643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 351,
+        id: 350,
         path: "lc_evetr%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -17663,7 +17653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 352,
+        id: 351,
         path: "lc_evetr%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -17673,7 +17663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 353,
+        id: 352,
         path: "lc_evetr%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -17683,7 +17673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 354,
+        id: 353,
         path: "lc_evetr%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -17693,7 +17683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 355,
+        id: 354,
         path: "lc_evetr%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -17703,7 +17693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 356,
+        id: 355,
         path: "lc_evetr%irrigation_fraction_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17713,7 +17703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 357,
+        id: 356,
         path: "lc_evetr%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -17723,7 +17713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 358,
+        id: 357,
         path: "lc_evetr%bioco2%beta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17733,7 +17723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 359,
+        id: 358,
         path: "lc_evetr%bioco2%beta_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17743,7 +17733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 360,
+        id: 359,
         path: "lc_evetr%bioco2%alpha_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17753,7 +17743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 361,
+        id: 360,
         path: "lc_evetr%bioco2%alpha_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17763,7 +17753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 362,
+        id: 361,
         path: "lc_evetr%bioco2%resp_a",
         kind: ObsKind::Real,
         rank: 0,
@@ -17773,7 +17763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 363,
+        id: 362,
         path: "lc_evetr%bioco2%resp_b",
         kind: ObsKind::Real,
         rank: 0,
@@ -17783,7 +17773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 364,
+        id: 363,
         path: "lc_evetr%bioco2%theta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17793,7 +17783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 365,
+        id: 364,
         path: "lc_evetr%bioco2%min_res_bioCO2",
         kind: ObsKind::Real,
         rank: 0,
@@ -17803,7 +17793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 366,
+        id: 365,
         path: "lc_evetr%max_conductance",
         kind: ObsKind::Real,
         rank: 0,
@@ -17813,7 +17803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 367,
+        id: 366,
         path: "lc_evetr%lai%base_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -17823,7 +17813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 368,
+        id: 367,
         path: "lc_evetr%lai%gdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -17833,7 +17823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 369,
+        id: 368,
         path: "lc_evetr%lai%base_temperature_senescence",
         kind: ObsKind::Real,
         rank: 0,
@@ -17843,7 +17833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 370,
+        id: 369,
         path: "lc_evetr%lai%sdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -17853,7 +17843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 371,
+        id: 370,
         path: "lc_evetr%lai%lai_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -17863,7 +17853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 372,
+        id: 371,
         path: "lc_evetr%lai%lai_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -17873,7 +17863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 373,
+        id: 372,
         path: "lc_evetr%lai%lai_power",
         kind: ObsKind::Real,
         rank: 1,
@@ -17883,7 +17873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 374,
+        id: 373,
         path: "lc_evetr%lai%lai_type",
         kind: ObsKind::Int,
         rank: 0,
@@ -17893,7 +17883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 375,
+        id: 374,
         path: "lc_evetr%lai%gdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -17903,7 +17893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 376,
+        id: 375,
         path: "lc_evetr%lai%sdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -17913,7 +17903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 377,
+        id: 376,
         path: "lc_evetr%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -17923,7 +17913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 378,
+        id: 377,
         path: "lc_evetr%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -17933,7 +17923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 379,
+        id: 378,
         path: "lc_evetr%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17943,7 +17933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 380,
+        id: 379,
         path: "lc_evetr%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -17953,7 +17943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 381,
+        id: 380,
         path: "lc_evetr%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -17963,7 +17953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 382,
+        id: 381,
         path: "lc_evetr%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -17973,7 +17963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 383,
+        id: 382,
         path: "lc_evetr%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -17983,7 +17973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 384,
+        id: 383,
         path: "lc_evetr%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -17993,7 +17983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 385,
+        id: 384,
         path: "lc_grass%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18003,7 +17993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 386,
+        id: 385,
         path: "lc_grass%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -18013,7 +18003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 387,
+        id: 386,
         path: "lc_grass%alb_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -18023,7 +18013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 388,
+        id: 387,
         path: "lc_grass%alb_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -18033,7 +18023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 389,
+        id: 388,
         path: "lc_grass%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18043,7 +18033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 390,
+        id: 389,
         path: "lc_grass%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18053,7 +18043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 391,
+        id: 390,
         path: "lc_grass%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18063,7 +18053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 392,
+        id: 391,
         path: "lc_grass%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -18073,7 +18063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 393,
+        id: 392,
         path: "lc_grass%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -18083,7 +18073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 394,
+        id: 393,
         path: "lc_grass%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18093,7 +18083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 395,
+        id: 394,
         path: "lc_grass%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18103,7 +18093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 396,
+        id: 395,
         path: "lc_grass%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18113,7 +18103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 397,
+        id: 396,
         path: "lc_grass%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18123,7 +18113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 398,
+        id: 397,
         path: "lc_grass%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18133,7 +18123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 399,
+        id: 398,
         path: "lc_grass%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18143,7 +18133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 400,
+        id: 399,
         path: "lc_grass%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18153,7 +18143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 401,
+        id: 400,
         path: "lc_grass%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18163,7 +18153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 402,
+        id: 401,
         path: "lc_grass%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18173,7 +18163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 403,
+        id: 402,
         path: "lc_grass%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18183,7 +18173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 404,
+        id: 403,
         path: "lc_grass%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18193,7 +18183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 405,
+        id: 404,
         path: "lc_grass%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18203,7 +18193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 406,
+        id: 405,
         path: "lc_grass%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -18213,7 +18203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 407,
+        id: 406,
         path: "lc_grass%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -18223,7 +18213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 408,
+        id: 407,
         path: "lc_grass%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -18233,7 +18223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 409,
+        id: 408,
         path: "lc_grass%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -18243,7 +18233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 410,
+        id: 409,
         path: "lc_grass%irrigation_fraction_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -18253,7 +18243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 411,
+        id: 410,
         path: "lc_grass%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -18263,7 +18253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 412,
+        id: 411,
         path: "lc_grass%bioco2%beta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18273,7 +18263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 413,
+        id: 412,
         path: "lc_grass%bioco2%beta_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18283,7 +18273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 414,
+        id: 413,
         path: "lc_grass%bioco2%alpha_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18293,7 +18283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 415,
+        id: 414,
         path: "lc_grass%bioco2%alpha_enh_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18303,7 +18293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 416,
+        id: 415,
         path: "lc_grass%bioco2%resp_a",
         kind: ObsKind::Real,
         rank: 0,
@@ -18313,7 +18303,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 417,
+        id: 416,
         path: "lc_grass%bioco2%resp_b",
         kind: ObsKind::Real,
         rank: 0,
@@ -18323,7 +18313,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 418,
+        id: 417,
         path: "lc_grass%bioco2%theta_bioco2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18333,7 +18323,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 419,
+        id: 418,
         path: "lc_grass%bioco2%min_res_bioCO2",
         kind: ObsKind::Real,
         rank: 0,
@@ -18343,7 +18333,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 420,
+        id: 419,
         path: "lc_grass%max_conductance",
         kind: ObsKind::Real,
         rank: 0,
@@ -18353,7 +18343,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 421,
+        id: 420,
         path: "lc_grass%lai%base_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -18363,7 +18353,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 422,
+        id: 421,
         path: "lc_grass%lai%gdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -18373,7 +18363,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 423,
+        id: 422,
         path: "lc_grass%lai%base_temperature_senescence",
         kind: ObsKind::Real,
         rank: 0,
@@ -18383,7 +18373,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 424,
+        id: 423,
         path: "lc_grass%lai%sdd_full",
         kind: ObsKind::Real,
         rank: 0,
@@ -18393,7 +18383,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 425,
+        id: 424,
         path: "lc_grass%lai%lai_min",
         kind: ObsKind::Real,
         rank: 0,
@@ -18403,7 +18393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 426,
+        id: 425,
         path: "lc_grass%lai%lai_max",
         kind: ObsKind::Real,
         rank: 0,
@@ -18413,7 +18403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 427,
+        id: 426,
         path: "lc_grass%lai%lai_power",
         kind: ObsKind::Real,
         rank: 1,
@@ -18423,7 +18413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 428,
+        id: 427,
         path: "lc_grass%lai%lai_type",
         kind: ObsKind::Int,
         rank: 0,
@@ -18433,7 +18423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 429,
+        id: 428,
         path: "lc_grass%lai%gdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -18443,7 +18433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 430,
+        id: 429,
         path: "lc_grass%lai%sdd_base",
         kind: ObsKind::Real,
         rank: 0,
@@ -18453,7 +18443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 431,
+        id: 430,
         path: "lc_grass%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -18463,7 +18453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 432,
+        id: 431,
         path: "lc_grass%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -18473,7 +18463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 433,
+        id: 432,
         path: "lc_grass%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18483,7 +18473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 434,
+        id: 433,
         path: "lc_grass%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18493,7 +18483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 435,
+        id: 434,
         path: "lc_grass%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -18503,7 +18493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 436,
+        id: 435,
         path: "lc_grass%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -18513,7 +18503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 437,
+        id: 436,
         path: "lc_grass%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -18523,7 +18513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 438,
+        id: 437,
         path: "lc_grass%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -18533,7 +18523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 439,
+        id: 438,
         path: "lc_bsoil%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18543,7 +18533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 440,
+        id: 439,
         path: "lc_bsoil%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -18553,7 +18543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 441,
+        id: 440,
         path: "lc_bsoil%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18563,7 +18553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 442,
+        id: 441,
         path: "lc_bsoil%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18573,7 +18563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 443,
+        id: 442,
         path: "lc_bsoil%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18583,7 +18573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 444,
+        id: 443,
         path: "lc_bsoil%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -18593,7 +18583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 445,
+        id: 444,
         path: "lc_bsoil%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -18603,7 +18593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 446,
+        id: 445,
         path: "lc_bsoil%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18613,7 +18603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 447,
+        id: 446,
         path: "lc_bsoil%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18623,7 +18613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 448,
+        id: 447,
         path: "lc_bsoil%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18633,7 +18623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 449,
+        id: 448,
         path: "lc_bsoil%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18643,7 +18633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 450,
+        id: 449,
         path: "lc_bsoil%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18653,7 +18643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 451,
+        id: 450,
         path: "lc_bsoil%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18663,7 +18653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 452,
+        id: 451,
         path: "lc_bsoil%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18673,7 +18663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 453,
+        id: 452,
         path: "lc_bsoil%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18683,7 +18673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 454,
+        id: 453,
         path: "lc_bsoil%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18693,7 +18683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 455,
+        id: 454,
         path: "lc_bsoil%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18703,7 +18693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 456,
+        id: 455,
         path: "lc_bsoil%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18713,7 +18703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 457,
+        id: 456,
         path: "lc_bsoil%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18723,7 +18713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 458,
+        id: 457,
         path: "lc_bsoil%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -18733,7 +18723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 459,
+        id: 458,
         path: "lc_bsoil%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -18743,7 +18733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 460,
+        id: 459,
         path: "lc_bsoil%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -18753,7 +18743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 461,
+        id: 460,
         path: "lc_bsoil%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -18763,7 +18753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 462,
+        id: 461,
         path: "lc_bsoil%irrigation_fraction_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -18773,7 +18763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 463,
+        id: 462,
         path: "lc_bsoil%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -18783,7 +18773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 464,
+        id: 463,
         path: "lc_bsoil%waterdist%to_paved",
         kind: ObsKind::Real,
         rank: 0,
@@ -18793,7 +18783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 465,
+        id: 464,
         path: "lc_bsoil%waterdist%to_bldg",
         kind: ObsKind::Real,
         rank: 0,
@@ -18803,7 +18793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 466,
+        id: 465,
         path: "lc_bsoil%waterdist%to_evetr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18813,7 +18803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 467,
+        id: 466,
         path: "lc_bsoil%waterdist%to_dectr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18823,7 +18813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 468,
+        id: 467,
         path: "lc_bsoil%waterdist%to_grass",
         kind: ObsKind::Real,
         rank: 0,
@@ -18833,7 +18823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 469,
+        id: 468,
         path: "lc_bsoil%waterdist%to_bsoil",
         kind: ObsKind::Real,
         rank: 0,
@@ -18843,7 +18833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 470,
+        id: 469,
         path: "lc_bsoil%waterdist%to_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -18853,7 +18843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 471,
+        id: 470,
         path: "lc_bsoil%waterdist%to_soilstore",
         kind: ObsKind::Real,
         rank: 0,
@@ -18863,7 +18853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 472,
+        id: 471,
         path: "lc_water%sfr",
         kind: ObsKind::Real,
         rank: 0,
@@ -18873,7 +18863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 473,
+        id: 472,
         path: "lc_water%emis",
         kind: ObsKind::Real,
         rank: 0,
@@ -18883,7 +18873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 474,
+        id: 473,
         path: "lc_water%ohm%ch_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18893,7 +18883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 475,
+        id: 474,
         path: "lc_water%ohm%cp_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18903,7 +18893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 476,
+        id: 475,
         path: "lc_water%ohm%kk_anohm",
         kind: ObsKind::Real,
         rank: 0,
@@ -18913,7 +18903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 477,
+        id: 476,
         path: "lc_water%ohm%ohm_threshsw",
         kind: ObsKind::Real,
         rank: 0,
@@ -18923,7 +18913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 478,
+        id: 477,
         path: "lc_water%ohm%ohm_threshwd",
         kind: ObsKind::Real,
         rank: 0,
@@ -18933,7 +18923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 479,
+        id: 478,
         path: "lc_water%ohm%ohm_coef_lc(1)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18943,7 +18933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 480,
+        id: 479,
         path: "lc_water%ohm%ohm_coef_lc(1)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18953,7 +18943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 481,
+        id: 480,
         path: "lc_water%ohm%ohm_coef_lc(1)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18963,7 +18953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 482,
+        id: 481,
         path: "lc_water%ohm%ohm_coef_lc(1)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18973,7 +18963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 483,
+        id: 482,
         path: "lc_water%ohm%ohm_coef_lc(2)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -18983,7 +18973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 484,
+        id: 483,
         path: "lc_water%ohm%ohm_coef_lc(2)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -18993,7 +18983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 485,
+        id: 484,
         path: "lc_water%ohm%ohm_coef_lc(2)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -19003,7 +18993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 486,
+        id: 485,
         path: "lc_water%ohm%ohm_coef_lc(2)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -19013,7 +19003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 487,
+        id: 486,
         path: "lc_water%ohm%ohm_coef_lc(3)%summer_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -19023,7 +19013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 488,
+        id: 487,
         path: "lc_water%ohm%ohm_coef_lc(3)%summer_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -19033,7 +19023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 489,
+        id: 488,
         path: "lc_water%ohm%ohm_coef_lc(3)%winter_dry",
         kind: ObsKind::Real,
         rank: 0,
@@ -19043,7 +19033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 490,
+        id: 489,
         path: "lc_water%ohm%ohm_coef_lc(3)%winter_wet",
         kind: ObsKind::Real,
         rank: 0,
@@ -19053,7 +19043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 491,
+        id: 490,
         path: "lc_water%soil%soil_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -19063,7 +19053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 492,
+        id: 491,
         path: "lc_water%soil%soil_store_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19073,7 +19063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 493,
+        id: 492,
         path: "lc_water%soil%saturated_hydraulic_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19083,7 +19073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 494,
+        id: 493,
         path: "lc_water%state_limit",
         kind: ObsKind::Real,
         rank: 0,
@@ -19093,7 +19083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 495,
+        id: 494,
         path: "lc_water%irrigation_fraction_water",
         kind: ObsKind::Real,
         rank: 0,
@@ -19103,7 +19093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 496,
+        id: 495,
         path: "lc_water%wet_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -19113,7 +19103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 497,
+        id: 496,
         path: "lc_water%flow_change",
         kind: ObsKind::Real,
         rank: 0,
@@ -19123,7 +19113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 498,
+        id: 497,
         path: "building_archtype%building_count",
         kind: ObsKind::Real,
         rank: 0,
@@ -19133,7 +19123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 499,
+        id: 498,
         path: "building_archtype%occupants_state",
         kind: ObsKind::Real,
         rank: 0,
@@ -19143,7 +19133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 500,
+        id: 499,
         path: "building_archtype%hhs0",
         kind: ObsKind::Real,
         rank: 0,
@@ -19153,7 +19143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 501,
+        id: 500,
         path: "building_archtype%age_0_4",
         kind: ObsKind::Real,
         rank: 0,
@@ -19163,7 +19153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 502,
+        id: 501,
         path: "building_archtype%age_5_11",
         kind: ObsKind::Real,
         rank: 0,
@@ -19173,7 +19163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 503,
+        id: 502,
         path: "building_archtype%age_12_18",
         kind: ObsKind::Real,
         rank: 0,
@@ -19183,7 +19173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 504,
+        id: 503,
         path: "building_archtype%age_19_64",
         kind: ObsKind::Real,
         rank: 0,
@@ -19193,7 +19183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 505,
+        id: 504,
         path: "building_archtype%age_65plus",
         kind: ObsKind::Real,
         rank: 0,
@@ -19203,7 +19193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 506,
+        id: 505,
         path: "building_archtype%stebbs_Height",
         kind: ObsKind::Real,
         rank: 0,
@@ -19213,7 +19203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 507,
+        id: 506,
         path: "building_archtype%footprint_area",
         kind: ObsKind::Real,
         rank: 0,
@@ -19223,7 +19213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 508,
+        id: 507,
         path: "building_archtype%wall_external_area",
         kind: ObsKind::Real,
         rank: 0,
@@ -19233,7 +19223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 509,
+        id: 508,
         path: "building_archtype%internal_volume_ratio",
         kind: ObsKind::Real,
         rank: 0,
@@ -19243,7 +19233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 510,
+        id: 509,
         path: "building_archtype%internal_mass_area",
         kind: ObsKind::Real,
         rank: 0,
@@ -19253,7 +19243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 511,
+        id: 510,
         path: "building_archtype%WWR",
         kind: ObsKind::Real,
         rank: 0,
@@ -19263,7 +19253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 512,
+        id: 511,
         path: "building_archtype%wall_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19273,7 +19263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 513,
+        id: 512,
         path: "building_archtype%wall_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19283,7 +19273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 514,
+        id: 513,
         path: "building_archtype%wall_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19293,7 +19283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 515,
+        id: 514,
         path: "building_archtype%wall_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19303,7 +19293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 516,
+        id: 515,
         path: "building_archtype%wall_external_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19313,7 +19303,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 517,
+        id: 516,
         path: "building_archtype%wall_external_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19323,7 +19313,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 518,
+        id: 517,
         path: "building_archtype%wall_external_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19333,7 +19323,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 519,
+        id: 518,
         path: "building_archtype%wall_external_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19343,7 +19333,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 520,
+        id: 519,
         path: "building_archtype%wall_outer_heat_capacity_fraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -19353,7 +19343,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 521,
+        id: 520,
         path: "building_archtype%wall_external_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19363,7 +19353,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 522,
+        id: 521,
         path: "building_archtype%wall_internal_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19373,7 +19363,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 523,
+        id: 522,
         path: "building_archtype%wall_transmissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19383,7 +19373,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 524,
+        id: 523,
         path: "building_archtype%wall_absorptivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19393,7 +19383,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 525,
+        id: 524,
         path: "building_archtype%wall_reflectivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19403,7 +19393,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 526,
+        id: 525,
         path: "building_archtype%roof_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19413,7 +19403,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 527,
+        id: 526,
         path: "building_archtype%roof_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19423,7 +19413,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 528,
+        id: 527,
         path: "building_archtype%roof_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19433,7 +19423,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 529,
+        id: 528,
         path: "building_archtype%roof_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19443,7 +19433,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 530,
+        id: 529,
         path: "building_archtype%roof_external_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19453,7 +19443,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 531,
+        id: 530,
         path: "building_archtype%roof_external_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19463,7 +19453,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 532,
+        id: 531,
         path: "building_archtype%roof_external_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19473,7 +19463,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 533,
+        id: 532,
         path: "building_archtype%roof_external_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19483,7 +19473,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 534,
+        id: 533,
         path: "building_archtype%roof_outer_heat_capacity_fraction",
         kind: ObsKind::Real,
         rank: 0,
@@ -19493,7 +19483,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 535,
+        id: 534,
         path: "building_archtype%roof_external_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19503,7 +19493,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 536,
+        id: 535,
         path: "building_archtype%roof_internal_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19513,7 +19503,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 537,
+        id: 536,
         path: "building_archtype%roof_transmissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19523,7 +19513,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 538,
+        id: 537,
         path: "building_archtype%roof_absorptivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19533,7 +19523,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 539,
+        id: 538,
         path: "building_archtype%roof_reflectivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19543,7 +19533,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 540,
+        id: 539,
         path: "building_archtype%ground_floor_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19553,7 +19543,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 541,
+        id: 540,
         path: "building_archtype%ground_floor_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19563,7 +19553,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 542,
+        id: 541,
         path: "building_archtype%ground_floor_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19573,7 +19563,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 543,
+        id: 542,
         path: "building_archtype%ground_floor_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19583,7 +19573,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 544,
+        id: 543,
         path: "building_archtype%window_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -19593,7 +19583,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 545,
+        id: 544,
         path: "building_archtype%window_effective_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19603,7 +19593,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 546,
+        id: 545,
         path: "building_archtype%window_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19613,7 +19603,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 547,
+        id: 546,
         path: "building_archtype%window_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19623,7 +19613,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 548,
+        id: 547,
         path: "building_archtype%window_external_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19633,7 +19623,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 549,
+        id: 548,
         path: "building_archtype%window_internal_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19643,7 +19633,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 550,
+        id: 549,
         path: "building_archtype%window_transmissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19653,7 +19643,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 551,
+        id: 550,
         path: "building_archtype%window_absorptivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19663,7 +19653,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 552,
+        id: 551,
         path: "building_archtype%window_reflectivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19673,7 +19663,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 553,
+        id: 552,
         path: "building_archtype%internal_mass_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19683,7 +19673,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 554,
+        id: 553,
         path: "building_archtype%internal_mass_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19693,7 +19683,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 555,
+        id: 554,
         path: "building_archtype%internal_mass_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19703,7 +19693,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 556,
+        id: 555,
         path: "building_archtype%max_heating_power",
         kind: ObsKind::Real,
         rank: 0,
@@ -19713,7 +19703,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 557,
+        id: 556,
         path: "building_archtype%hot_water_tank_volume",
         kind: ObsKind::Real,
         rank: 0,
@@ -19723,7 +19713,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 558,
+        id: 557,
         path: "building_archtype%maximum_hot_water_heating_power",
         kind: ObsKind::Real,
         rank: 0,
@@ -19733,7 +19723,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 559,
+        id: 558,
         path: "building_archtype%heating_setpoint_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -19743,7 +19733,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 560,
+        id: 559,
         path: "building_archtype%cooling_setpoint_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -19753,7 +19743,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 561,
+        id: 560,
         path: "building_archtype%heating_setpoint_temperature_profile",
         kind: ObsKind::Real,
         rank: 2,
@@ -19763,7 +19753,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 562,
+        id: 561,
         path: "building_archtype%cooling_setpoint_temperature_profile",
         kind: ObsKind::Real,
         rank: 2,
@@ -19773,7 +19763,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 563,
+        id: 562,
         path: "building_archtype%lighting_power_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19783,7 +19773,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 564,
+        id: 563,
         path: "building_archtype%metabolism_profile",
         kind: ObsKind::Real,
         rank: 2,
@@ -19793,7 +19783,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 565,
+        id: 564,
         path: "building_archtype%appliance_profile",
         kind: ObsKind::Real,
         rank: 2,
@@ -19803,7 +19793,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 566,
+        id: 565,
         path: "building_archtype%iter_safe",
         kind: ObsKind::Logical,
         rank: 0,
@@ -19813,7 +19803,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 567,
+        id: 566,
         path: "stebbs%wall_internal_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19823,7 +19813,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 568,
+        id: 567,
         path: "stebbs%roof_internal_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19833,7 +19823,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 569,
+        id: 568,
         path: "stebbs%internal_mass_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19843,7 +19833,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 570,
+        id: 569,
         path: "stebbs%floor_internal_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19853,7 +19843,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 571,
+        id: 570,
         path: "stebbs%window_internal_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19863,7 +19853,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 572,
+        id: 571,
         path: "stebbs%wall_external_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19873,7 +19863,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 573,
+        id: 572,
         path: "stebbs%roof_external_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19883,7 +19873,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 574,
+        id: 573,
         path: "stebbs%window_external_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -19893,7 +19883,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 575,
+        id: 574,
         path: "stebbs%ground_depth",
         kind: ObsKind::Real,
         rank: 0,
@@ -19903,7 +19893,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 576,
+        id: 575,
         path: "stebbs%external_ground_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -19913,7 +19903,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 577,
+        id: 576,
         path: "stebbs%indoor_air_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -19923,7 +19913,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 578,
+        id: 577,
         path: "stebbs%indoor_air_cp",
         kind: ObsKind::Real,
         rank: 0,
@@ -19933,7 +19923,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 579,
+        id: 578,
         path: "stebbs%metabolism_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -19943,7 +19933,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 580,
+        id: 579,
         path: "stebbs%latent_sensible_ratio",
         kind: ObsKind::Real,
         rank: 0,
@@ -19953,7 +19943,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 581,
+        id: 580,
         path: "stebbs%daylight_control",
         kind: ObsKind::Int,
         rank: 0,
@@ -19963,7 +19953,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 582,
+        id: 581,
         path: "stebbs%lighting_illuminance_threshold",
         kind: ObsKind::Real,
         rank: 0,
@@ -19973,7 +19963,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 583,
+        id: 582,
         path: "stebbs%internal_shading",
         kind: ObsKind::Int,
         rank: 0,
@@ -19983,7 +19973,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 584,
+        id: 583,
         path: "stebbs%reduction_factor_shading",
         kind: ObsKind::Real,
         rank: 0,
@@ -19993,7 +19983,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 585,
+        id: 584,
         path: "stebbs%temperature_threshold_shading",
         kind: ObsKind::Real,
         rank: 0,
@@ -20003,7 +19993,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 586,
+        id: 585,
         path: "stebbs%radiation_threshold_shading",
         kind: ObsKind::Real,
         rank: 0,
@@ -20013,7 +20003,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 587,
+        id: 586,
         path: "stebbs%heating_system_efficiency",
         kind: ObsKind::Real,
         rank: 0,
@@ -20023,7 +20013,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 588,
+        id: 587,
         path: "stebbs%destination_waste_heat",
         kind: ObsKind::Int,
         rank: 0,
@@ -20033,7 +20023,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 589,
+        id: 588,
         path: "stebbs%fraction_convective_heating",
         kind: ObsKind::Real,
         rank: 0,
@@ -20043,7 +20033,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 590,
+        id: 589,
         path: "stebbs%max_cooling_power",
         kind: ObsKind::Real,
         rank: 0,
@@ -20053,7 +20043,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 591,
+        id: 590,
         path: "stebbs%cooling_system_cop",
         kind: ObsKind::Real,
         rank: 0,
@@ -20063,7 +20053,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 592,
+        id: 591,
         path: "stebbs%ventilation_rate",
         kind: ObsKind::Real,
         rank: 0,
@@ -20073,7 +20063,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 593,
+        id: 592,
         path: "stebbs%hot_water_tank_wall_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -20083,7 +20073,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 594,
+        id: 593,
         path: "stebbs%hot_water_tank_surface_area",
         kind: ObsKind::Real,
         rank: 0,
@@ -20093,7 +20083,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 595,
+        id: 594,
         path: "stebbs%hot_water_heating_setpoint_temperature",
         kind: ObsKind::Real,
         rank: 0,
@@ -20103,7 +20093,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 596,
+        id: 595,
         path: "stebbs%hot_water_tank_wall_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20113,7 +20103,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 597,
+        id: 596,
         path: "stebbs%hot_water_vessel_wall_thickness",
         kind: ObsKind::Real,
         rank: 0,
@@ -20123,7 +20113,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 598,
+        id: 597,
         path: "stebbs%hot_water_volume",
         kind: ObsKind::Real,
         rank: 0,
@@ -20133,7 +20123,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 599,
+        id: 598,
         path: "stebbs%hot_water_surface_area",
         kind: ObsKind::Real,
         rank: 0,
@@ -20143,7 +20133,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 600,
+        id: 599,
         path: "stebbs%hot_water_flow_rate",
         kind: ObsKind::Real,
         rank: 0,
@@ -20153,7 +20143,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 601,
+        id: 600,
         path: "stebbs%hot_water_flow_profile",
         kind: ObsKind::Real,
         rank: 2,
@@ -20163,7 +20153,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 602,
+        id: 601,
         path: "stebbs%hot_water_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20173,7 +20163,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 603,
+        id: 602,
         path: "stebbs%hot_water_tank_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20183,7 +20173,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 604,
+        id: 603,
         path: "stebbs%hot_water_vessel_specific_heat_capacity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20193,7 +20183,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 605,
+        id: 604,
         path: "stebbs%hot_water_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -20203,7 +20193,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 606,
+        id: 605,
         path: "stebbs%hot_water_tank_wall_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -20213,7 +20203,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 607,
+        id: 606,
         path: "stebbs%hot_water_vessel_density",
         kind: ObsKind::Real,
         rank: 0,
@@ -20223,7 +20213,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 608,
+        id: 607,
         path: "stebbs%hot_water_tank_wall_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20233,7 +20223,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 609,
+        id: 608,
         path: "stebbs%hot_water_tank_internal_wall_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -20243,7 +20233,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 610,
+        id: 609,
         path: "stebbs%hot_water_tank_external_wall_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -20253,7 +20243,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 611,
+        id: 610,
         path: "stebbs%hot_water_vessel_wall_conductivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20263,7 +20253,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 612,
+        id: 611,
         path: "stebbs%hot_water_vessel_internal_wall_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -20273,7 +20263,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 613,
+        id: 612,
         path: "stebbs%hot_water_vessel_external_wall_convection_coefficient",
         kind: ObsKind::Real,
         rank: 0,
@@ -20283,7 +20273,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 614,
+        id: 613,
         path: "stebbs%hot_water_vessel_wall_emissivity",
         kind: ObsKind::Real,
         rank: 0,
@@ -20293,7 +20283,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 615,
+        id: 614,
         path: "stebbs%hot_water_heating_efficiency",
         kind: ObsKind::Real,
         rank: 0,
@@ -20303,7 +20293,7 @@ pub const OBS_FIELDS_SUEWS_SITE: &[ObsFieldDescriptor] = &[
         unbridged_reason: None,
     },
     ObsFieldDescriptor {
-        id: 616,
+        id: 615,
         path: "stebbs%iter_safe",
         kind: ObsKind::Logical,
         rank: 0,

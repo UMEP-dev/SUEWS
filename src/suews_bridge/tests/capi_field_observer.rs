@@ -2741,7 +2741,6 @@ fn observe_suews_site() {
             zdm_in: exp.real("zdm_in"),
             pipecapacity: exp.real("pipecapacity"),
             runofftowater: exp.real("runofftowater"),
-            narp_trans_site: exp.real("narp_trans_site"),
             co2_point_source: exp.real("CO2PointSource"),
             flowchange: exp.real("flow_change"),
             n_buildings: exp.real("n_buildings"),
@@ -4177,7 +4176,6 @@ fn driver_site_and_state_unpackers_enforce_exact_when_present_lengths() {
             zdm_in: exp.real("zdm_in"),
             pipecapacity: exp.real("pipecapacity"),
             runofftowater: exp.real("runofftowater"),
-            narp_trans_site: exp.real("narp_trans_site"),
             co2_point_source: exp.real("CO2PointSource"),
             flowchange: exp.real("flow_change"),
             n_buildings: exp.real("n_buildings"),
@@ -4280,6 +4278,34 @@ fn driver_site_and_state_unpackers_enforce_exact_when_present_lengths() {
                 );
                 assert!(obs_bad.values.is_empty());
             }
+        }
+
+        // Site scalars: the flat buffer has a fixed layout, so both a short and
+        // an oversized buffer (for example the 24-slot layout used before
+        // narp_trans_site was removed, gh#2651) must be rejected rather than
+        // read with every later slot shifted onto the wrong field.
+        let mut long_scalars = scalars_flat.to_vec();
+        long_scalars.push(0.0);
+        for (case_name, bad_scalars) in [
+            ("short", &scalars_flat[..scalars_flat.len() - 1]),
+            ("oversized", long_scalars.as_slice()),
+        ] {
+            let obs_bad = call_observer_site(
+                bad_scalars,
+                &site_flat,
+                &site_toc,
+                18,
+                nlayer,
+                ndepth,
+                OBS_FIELDS_SUEWS_SITE,
+            );
+            assert_eq!(
+                obs_bad.err,
+                SUEWS_CAPI_BAD_BUFFER,
+                "unpack_site_scalars must reject a {case_name} buffer (len={})",
+                bad_scalars.len()
+            );
+            assert!(obs_bad.values.is_empty());
         }
     }
 
@@ -4474,7 +4500,6 @@ fn variable_length_unpackers_reject_integer_overflow_dimensions() {
         zdm_in: exp.real("zdm_in"),
         pipecapacity: exp.real("pipecapacity"),
         runofftowater: exp.real("runofftowater"),
-        narp_trans_site: exp.real("narp_trans_site"),
         co2_point_source: exp.real("CO2PointSource"),
         flowchange: exp.real("flow_change"),
         n_buildings: exp.real("n_buildings"),

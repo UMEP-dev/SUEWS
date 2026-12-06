@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev24"
+CURRENT_SCHEMA_VERSION = "2026.6.dev25"
 
 # Schema version history and descriptions.
 #
@@ -340,6 +340,15 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "661/662 profiles with 801/802 and 55663/55664 with explicit logs, "
         "and raises YamlUpgradeError for custom out-of-range profiles so "
         "users rescale them explicitly."
+    ),
+    "2026.6.dev25": (
+        "Remove the site property narp_trans_site (#2651). The kernel only "
+        "read it in NARP longwave options 4/5 (cloud fraction from Kdown), "
+        "which no net_radiation setting has ever selected, so it never "
+        "affected a run; the dead kernel branch and the bridge field go with "
+        "it. The (2026.6.dev24 -> 2026.6.dev25) migration drops "
+        "sites[*].properties.narp_trans_site with an explicit log; model "
+        "output is unchanged."
     ),
 }
 

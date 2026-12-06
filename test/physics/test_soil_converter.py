@@ -4,6 +4,7 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 from pathlib import Path
+import warnings
 
 from click.testing import CliRunner
 import numpy as np
@@ -443,3 +444,33 @@ def test_convert_runs_the_loaders_site_completeness_checks(tmp_path):
     assert all(not p.exists() for p in args[2:])
     report = upgrade_soil_observation(*args, layer_top=0, layer_depth=0.2, dry_run=True)
     assert any("conductance.g_max is None" in e for e in report["errors"])
+
+
+def test_legacy_soil_conversion_drops_narp_trans_site_without_a_load_warning(
+    tmp_path: Path, capsys
+) -> None:
+    """gh#2651: the dev5 soil converter validates an interim copy against the current
+    model before the dev25 step runs; that copy must not trip the direct-load
+    warning for a key the same migration then drops and logs."""
+    source = FIXTURES / "legacy_method1.yml"
+    assert (
+        "narp_trans_site"
+        in yaml.safe_load(source.read_text(encoding="utf-8"))["sites"][0]["properties"]
+    )
+    outputs = [tmp_path / n for n in ("new.yml", "new.txt", "manifest.json")]
+    capsys.readouterr()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        upgrade_soil_observation(
+            source,
+            FIXTURES / "legacy_method1.txt",
+            *outputs,
+            layer_top=0,
+            layer_depth=0.2,
+        )
+
+    assert not [w for w in caught if "narp_trans_site" in str(w.message)]
+    written = yaml.safe_load(outputs[0].read_text(encoding="utf-8"))
+    assert "narp_trans_site" not in written["sites"][0]["properties"]
+    assert "dropped 'narp_trans_site'" in capsys.readouterr().err

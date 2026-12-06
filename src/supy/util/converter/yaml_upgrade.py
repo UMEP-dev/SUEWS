@@ -1665,6 +1665,9 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate
         )
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
+        # Removed in dev25; the dev25 step drops (and logs) it on the real
+        # result, so only this throwaway candidate is cleaned silently here.
+        _clear_narp_trans_site_for_candidate(candidate)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
         SUEWSConfig.model_validate(candidate)
         logs.append(f"legacy xsmd conversion confirmed; original method {context.original_method}; "
@@ -3670,6 +3673,106 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
             _with_land_cover_and_dst_advisory_delta(
                 _with_ten_minute_profile_key_delta(
                     _with_integer_doy_delta(_with_senescence_check(_identity))
+                )
+            )
+        )
+    )
+)
+
+_NARP_TRANS_SITE_DROP_REASON = (
+    "never read by the model: the kernel only used it for NARP longwave "
+    "options 4/5, which no net_radiation setting selects; removed in "
+    "schema 2026.6.dev25 (gh#2651)"
+)
+
+
+def _drop_narp_trans_site(cfg: dict) -> dict:
+    """Drop the unused ``sites[*].properties.narp_trans_site`` key (gh#2651).
+
+    The value never reached the model (see ``_NARP_TRANS_SITE_DROP_REASON``),
+    so dropping it changes no output; the log line tells the user it went.
+    The input is not modified: a copy is returned when a key is dropped, so
+    callers can compare before and after (``suews schema migrate`` does).
+    """
+    sites = cfg.get("sites") if isinstance(cfg, dict) else None
+    if not isinstance(sites, list) or not any(
+        isinstance(site, dict)
+        and isinstance(site.get("properties"), dict)
+        and "narp_trans_site" in site["properties"]
+        for site in sites
+    ):
+        return cfg
+    cfg = deepcopy(cfg)
+    for index, site in enumerate(cfg["sites"]):
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            # Detach first: YAML anchors can make sites, or their properties,
+            # share one mapping, and each site should log its own removal.
+            cfg["sites"][index] = site = dict(site)
+            site["properties"] = props = dict(props)
+            _drop_obsolete_field(
+                props,
+                "narp_trans_site",
+                f"sites[{index}]: {_NARP_TRANS_SITE_DROP_REASON}",
+            )
+    return cfg
+
+
+def _clear_narp_trans_site_for_candidate(candidate: dict) -> None:
+    """Silently drop ``narp_trans_site`` from a throwaway validation candidate.
+
+    Used where an intermediate copy is validated against the current model
+    before the dev25 step has run on the real result, which logs the drop.
+    """
+    for site in candidate.get("sites") or []:
+        props = site.get("properties") if isinstance(site, dict) else None
+        if isinstance(props, dict):
+            props.pop("narp_trans_site", None)
+
+
+def _with_narp_trans_site_drop_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _drop_narp_trans_site(cfg)
+
+    return migrate
+
+
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
+        _HANDLERS[_source, "2026.6.dev24"] = _handler
+        _HANDLERS[_source, _target] = _with_narp_trans_site_drop_delta(_handler)
+_HANDLERS["2026.6.dev24", "2026.6.dev24"] = _with_day_night_profile_scale_delta(
+    _with_vertical_layer_split_delta(
+        _with_land_cover_and_dst_advisory_delta(
+            _with_ten_minute_profile_key_delta(
+                _with_integer_doy_delta(_with_senescence_check(_identity))
+            )
+        )
+    )
+)
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _with_narp_trans_site_drop_delta(
+    _with_day_night_profile_scale_delta(
+        _with_vertical_layer_split_delta(
+            _with_land_cover_and_dst_advisory_delta(
+                _with_ten_minute_profile_key_delta(
+                    _with_integer_doy_delta(_with_senescence_check(_identity))
+                )
+            )
+        )
+    )
+)
+_HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
+    _with_narp_trans_site_drop_delta(
+        _with_day_night_profile_scale_delta(
+            _with_vertical_layer_split_delta(
+                _with_land_cover_and_dst_advisory_delta(
+                    _with_ten_minute_profile_key_delta(
+                        _with_integer_doy_delta(_with_senescence_check(_identity))
+                    )
                 )
             )
         )

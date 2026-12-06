@@ -304,6 +304,23 @@ the run period.
 If your file does have a ``schema_version`` line, ``suews schema migrate``
 applies, as shown in the sections below.
 
+.. _schema_dev25_narp_trans_site:
+
+Upgrading to Schema 2026.6.dev25
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev25`` removes the site property ``narp_trans_site``. SUEWS never
+used it: the model only read it in two NARP longwave options (cloud fraction
+estimated from incoming shortwave radiation) that no ``net_radiation`` setting
+selects. Removing it changes no model output.
+
+``suews schema migrate`` drops ``sites[*].properties.narp_trans_site`` and logs
+each removal; nothing else needs to change:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
 .. _schema_dev24_day_night_profile_scale:
 
 Upgrading to Schema 2026.6.dev24

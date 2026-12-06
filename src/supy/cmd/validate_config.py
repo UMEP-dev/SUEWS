@@ -191,6 +191,9 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     ):
                         irr.pop(key, None)
                 land_cover = props.get("land_cover")
+                # Retired in 2026.6.dev25 (gh#2651): the loader drops it with a
+                # deprecation warning, so the schema check must not reject it.
+                props.pop("narp_trans_site", None)
                 if ctx is not None:
                     if not ctx["spartacus_active"]:
                         props.pop("spartacus", None)
@@ -235,8 +238,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
                     if not ctx["roughness_in_active"]:
                         props.pop("z0m_in", None)
                         props.pop("zdm_in", None)
-                    if not ctx["narp_active"]:
-                        props.pop("narp_trans_site", None)
                     if not ctx["lambda_c_active"]:
                         props.pop("lambda_c", None)
                     if isinstance(land_cover, dict):

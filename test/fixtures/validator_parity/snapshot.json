@@ -130,7 +130,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "28280621f6",
     "report_bad_enum_and_sfr.txt": "96d7298611",
-    "updated_bad_enum_and_sfr.yml": "51eb6ab826"
+    "updated_bad_enum_and_sfr.yml": "4d9456e317"
    }
   },
   "cli_apply": {
@@ -198,7 +198,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "28280621f6",
     "report_bad_enum_and_sfr.txt": "96d7298611",
-    "updated_bad_enum_and_sfr.yml": "51eb6ab826"
+    "updated_bad_enum_and_sfr.yml": "4d9456e317"
    }
   },
   "cli_collect": {
@@ -266,7 +266,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "28280621f6",
     "report_bad_enum_and_sfr.txt": "96d7298611",
-    "updated_bad_enum_and_sfr.yml": "51eb6ab826"
+    "updated_bad_enum_and_sfr.yml": "4d9456e317"
    }
   },
   "cli_stop": {
@@ -330,7 +330,7 @@
    "written": {
     "report_bad_enum_and_sfr.json": "3ca80db3d8",
     "report_bad_enum_and_sfr.txt": "e237f98e24",
-    "updated_bad_enum_and_sfr.yml": "51eb6ab826"
+    "updated_bad_enum_and_sfr.yml": "4d9456e317"
    }
   },
   "engine": {
@@ -757,7 +757,7 @@
    "written": {
     "report_legacy_and_current.json": "832ca9aa08",
     "report_legacy_and_current.txt": "f3b3e528ea",
-    "updated_legacy_and_current.yml": "81f31cc30f"
+    "updated_legacy_and_current.yml": "30a8ef8162"
    }
   },
   "cli_apply": {
@@ -837,7 +837,7 @@
    "written": {
     "report_legacy_and_current.json": "0e21d19587",
     "report_legacy_and_current.txt": "adf79e6a9b",
-    "updated_legacy_and_current.yml": "b011212b96"
+    "updated_legacy_and_current.yml": "49bb716229"
    }
   },
   "engine": {
@@ -1055,7 +1055,7 @@
    "written": {
     "report_legacy_spellings.json": "9d444db3f3",
     "report_legacy_spellings.txt": "d0854b2809",
-    "updated_legacy_spellings.yml": "444ddc6b87"
+    "updated_legacy_spellings.yml": "fc1d3f1a82"
    }
   },
   "cli_apply": {
@@ -1163,7 +1163,7 @@
    "written": {
     "report_legacy_spellings.json": "96e06a43e5",
     "report_legacy_spellings.txt": "83bea30e11",
-    "updated_legacy_spellings.yml": "96ab36952b"
+    "updated_legacy_spellings.yml": "a634c8a863"
    }
   },
   "engine": {
@@ -2424,6 +2424,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -2481,7 +2482,7 @@
     "B",
     "C"
    ],
-   "report_digest": "56ecc53575",
+   "report_digest": "145819dc9e",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -2754,6 +2755,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -2811,7 +2813,7 @@
     "B",
     "C"
    ],
-   "report_digest": "249bc28c63",
+   "report_digest": "5f035d6ebc",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3084,6 +3086,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -3141,7 +3144,7 @@
     "B",
     "C"
    ],
-   "report_digest": "56ecc53575",
+   "report_digest": "145819dc9e",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -3418,6 +3421,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -3475,7 +3479,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6d843cf869",
+   "report_digest": "ab6272bca0",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -3750,6 +3754,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -3807,7 +3812,7 @@
     "B",
     "C"
    ],
-   "report_digest": "5a78f6ca07",
+   "report_digest": "964fdd97e3",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4082,6 +4087,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.dectr.alb|||schema_completeness|notice|||a41e5ba7cb",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.evetr.alb|||schema_completeness|notice|||2a185c3a39",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.land_cover.grass.alb|||schema_completeness|notice|||25754780da",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceUsageFactor|||schema_completeness|notice|||520ec39f29",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DHWDrainFlowRate|||schema_completeness|notice|||9c1991da8f",
@@ -4139,7 +4145,7 @@
     "B",
     "C"
    ],
-   "report_digest": "6d843cf869",
+   "report_digest": "ab6272bca0",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -4444,6 +4450,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_cooling_air.working_day|||schema_completeness|notice|||a74383e9f7",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.holiday|||schema_completeness|notice|||4b78fb8b0c",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.working_day|||schema_completeness|notice|||338d3a66dd",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DeepSoilTemperature|||schema_completeness|notice|||7fe4bf2803",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
@@ -4480,7 +4487,7 @@
     "B",
     "C"
    ],
-   "report_digest": "ca04643d80",
+   "report_digest": "15f3041e33",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -4783,6 +4790,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_cooling_air.working_day|||schema_completeness|notice|||a74383e9f7",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.holiday|||schema_completeness|notice|||4b78fb8b0c",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.working_day|||schema_completeness|notice|||338d3a66dd",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DeepSoilTemperature|||schema_completeness|notice|||7fe4bf2803",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
@@ -4819,7 +4827,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a0a78f2493",
+   "report_digest": "cd1c6e2e9c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -5122,6 +5130,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_cooling_air.working_day|||schema_completeness|notice|||a74383e9f7",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.holiday|||schema_completeness|notice|||4b78fb8b0c",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.setpoint_temperature_heating_air.working_day|||schema_completeness|notice|||338d3a66dd",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.ApplianceRating|||schema_completeness|notice|||c2a6be9419",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.DeepSoilTemperature|||schema_completeness|notice|||7fe4bf2803",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
@@ -5158,7 +5167,7 @@
     "B",
     "C"
    ],
-   "report_digest": "ca04643d80",
+   "report_digest": "15f3041e33",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -5470,6 +5479,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.BuildingType|||schema_completeness|notice|||9aa9cca13c",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankInternalMassViewFactor|||schema_completeness|notice|||70e208a6d8",
     "A|WARNING|A.MISSING_PARAM|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -5501,7 +5511,7 @@
     "B",
     "C"
    ],
-   "report_digest": "99975bd7fa",
+   "report_digest": "2637206120",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -5811,6 +5821,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.BuildingType|||schema_completeness|notice|||9aa9cca13c",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankInternalMassViewFactor|||schema_completeness|notice|||70e208a6d8",
     "A|WARNING|A.MISSING_PARAM|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -5842,7 +5853,7 @@
     "B",
     "C"
    ],
-   "report_digest": "7019e6a9cf",
+   "report_digest": "0416574afd",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6152,6 +6163,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.building_archetype.BuildingType|||schema_completeness|notice|||9aa9cca13c",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankBuildingWallViewFactor|||schema_completeness|notice|||92bfbb9cdc",
     "A|WARNING|A.EXTRA_PARAM|sites[0].properties.stebbs.HotWaterTankInternalMassViewFactor|||schema_completeness|notice|||70e208a6d8",
     "A|WARNING|A.MISSING_PARAM|schema_version|||schema_completeness|notice|||4b6b37b385",
@@ -6183,7 +6195,7 @@
     "B",
     "C"
    ],
-   "report_digest": "99975bd7fa",
+   "report_digest": "2637206120",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -6200,7 +6212,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "b3853c7eed",
+   "envelope_digest": "02fd8f56a5",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -6254,6 +6266,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.evetr.wu|||schema_completeness|notice|||c16eb2dc17",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -6291,8 +6304,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "67b04d91e7",
-    "report_release_2026.6.5.txt": "491085a957",
+    "report_release_2026.6.5.json": "2b19823b18",
+    "report_release_2026.6.5.txt": "37d489f3c3",
     "updated_release_2026.6.5.yml": "8fca413948"
    }
   },
@@ -6307,7 +6320,7 @@
     "updated_yaml": "<tmp>/updated_release_2026.6.5.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "79c42fc4d8",
+   "envelope_digest": "83b8abb4b2",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -6361,6 +6374,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.evetr.wu|||schema_completeness|notice|||c16eb2dc17",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "B|WARNING|LAND_COVER.BLDGS_FAIBLDG|bldgs.faibldg|0|1|morphology|notice||da4cc1684b|b1b6de53b3",
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||8704be5ef8|4b9f60595c",
@@ -6380,8 +6394,8 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_release_2026.6.5.json": "b8fa64337e",
-    "report_release_2026.6.5.txt": "729bef4e50",
+    "report_release_2026.6.5.json": "572ba76cb8",
+    "report_release_2026.6.5.txt": "330b09670b",
     "updated_release_2026.6.5.yml": "8fca413948"
    }
   },
@@ -6408,6 +6422,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.evetr.wu|||schema_completeness|notice|||c16eb2dc17",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -6439,7 +6454,7 @@
     "B",
     "C"
    ],
-   "report_digest": "bc301252ec",
+   "report_digest": "f04f7a372f",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6466,6 +6481,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.evetr.wu|||schema_completeness|notice|||c16eb2dc17",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "B|APPLIED_FIX|B.APPLIED_FIX.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|f36000bcdb",
     "B|APPLIED_FIX|B.APPLIED_FIX.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest|fixed|8c10303656|c981aee0c9",
     "B|APPLIED_FIX|B.APPLIED_FIX.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest|fixed|33dd9d40f0|ba2b7ab2a8",
@@ -6497,7 +6513,7 @@
     "B",
     "C"
    ],
-   "report_digest": "a6e1fdee8e",
+   "report_digest": "2911af7dac",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -6524,6 +6540,7 @@
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.evetr.wu|||schema_completeness|notice|||c16eb2dc17",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.grass.wu|||schema_completeness|notice|||86d7c81907",
     "A|WARNING|A.EXTRA_PARAM|sites[0].initial_states.qn_surfs|||schema_completeness|notice|||0b416b7ed9",
+    "A|WARNING|A.EXTRA_PARAM|sites[0].properties.narp_trans_site|||schema_completeness|notice|||7f63e2b340",
     "B|SUGGESTION|SCIENCE.ANTHROPOGENIC_EMISSIONS_CO2|anthropogenic_emissions.co2|0|1|disabled_scheme_nullification|suggest||8c10303656|5a50c28ad9",
     "B|SUGGESTION|SCIENCE.BUILDING_ARCHETYPE|building_archetype|0|1|disabled_scheme_nullification|suggest||8c10303656|2477d56266",
     "B|SUGGESTION|SCIENCE.GRASS_ALB_ID|grass.alb_id|0|1|seasonal_lai_albedo|suggest||33dd9d40f0|a4ba427f78",
@@ -6555,7 +6572,7 @@
     "B",
     "C"
    ],
-   "report_digest": "bc301252ec",
+   "report_digest": "f04f7a372f",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -6949,7 +6966,7 @@
    "written": {
     "report_sample.json": "55c68442fd",
     "report_sample.txt": "e2d79a38ea",
-    "updated_sample.yml": "444ddc6b87"
+    "updated_sample.yml": "fc1d3f1a82"
    }
   },
   "cli_apply": {
@@ -7051,7 +7068,7 @@
    "written": {
     "report_sample.json": "d54ed5e699",
     "report_sample.txt": "6c03903e76",
-    "updated_sample.yml": "96ab36952b"
+    "updated_sample.yml": "a634c8a863"
    }
   },
   "cli_dev": {
@@ -7153,7 +7170,7 @@
    "written": {
     "report_sample.json": "55c68442fd",
     "report_sample.txt": "a488262ee4",
-    "updated_sample.yml": "444ddc6b87"
+    "updated_sample.yml": "fc1d3f1a82"
    }
   },
   "cli_forcing_off": {
@@ -7255,7 +7272,7 @@
    "written": {
     "report_sample.json": "44999d4349",
     "report_sample.txt": "32c6e32f42",
-    "updated_sample.yml": "444ddc6b87"
+    "updated_sample.yml": "fc1d3f1a82"
    }
   },
   "engine": {
@@ -7592,7 +7609,7 @@
    "written": {
     "report_stebbs_on.json": "e7edc6b8d0",
     "report_stebbs_on.txt": "2ca8264572",
-    "updated_stebbs_on.yml": "123db39bf7"
+    "updated_stebbs_on.yml": "e702cc20e9"
    }
   },
   "cli_apply": {
@@ -7679,7 +7696,7 @@
    "written": {
     "report_stebbs_on.json": "9d81e0c6ce",
     "report_stebbs_on.txt": "9bdc6c6deb",
-    "updated_stebbs_on.yml": "123db39bf7"
+    "updated_stebbs_on.yml": "e702cc20e9"
    }
   },
   "engine": {
@@ -7872,7 +7889,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "9549d08d87",
+   "envelope_digest": "73fe96e01b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -7910,7 +7927,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -7923,9 +7940,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "079bc8cd45",
-    "report_typo_and_sfr.txt": "12d9427d4b",
-    "updated_typo_and_sfr.yml": "abe6e182a2"
+    "report_typo_and_sfr.json": "f775df701b",
+    "report_typo_and_sfr.txt": "17d36c9a07",
+    "updated_typo_and_sfr.yml": "f3a40bca7d"
    }
   },
   "cli_apply": {
@@ -7939,7 +7956,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "9549d08d87",
+   "envelope_digest": "73fe96e01b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -7977,7 +7994,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -7990,9 +8007,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "079bc8cd45",
-    "report_typo_and_sfr.txt": "12d9427d4b",
-    "updated_typo_and_sfr.yml": "abe6e182a2"
+    "report_typo_and_sfr.json": "f775df701b",
+    "report_typo_and_sfr.txt": "17d36c9a07",
+    "updated_typo_and_sfr.yml": "f3a40bca7d"
    }
   },
   "cli_collect": {
@@ -8006,7 +8023,7 @@
     "updated_yaml": "<tmp>/updated_typo_and_sfr.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "9549d08d87",
+   "envelope_digest": "73fe96e01b",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8044,7 +8061,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -8057,9 +8074,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_typo_and_sfr.json": "079bc8cd45",
-    "report_typo_and_sfr.txt": "12d9427d4b",
-    "updated_typo_and_sfr.yml": "abe6e182a2"
+    "report_typo_and_sfr.json": "f775df701b",
+    "report_typo_and_sfr.txt": "17d36c9a07",
+    "updated_typo_and_sfr.yml": "f3a40bca7d"
    }
   },
   "cli_stop": {
@@ -8121,7 +8138,7 @@
    "written": {
     "report_typo_and_sfr.json": "b57ece290c",
     "report_typo_and_sfr.txt": "7644c371a5",
-    "updated_typo_and_sfr.yml": "abe6e182a2"
+    "updated_typo_and_sfr.yml": "f3a40bca7d"
    }
   },
   "engine": {
@@ -8134,14 +8151,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "bff1392fcf",
+   "report_digest": "920fac905d",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8155,14 +8172,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "bff1392fcf",
+   "report_digest": "920fac905d",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8176,14 +8193,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "bff1392fcf",
+   "report_digest": "920fac905d",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8198,14 +8215,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "fa72bad5f4",
+   "report_digest": "d58a42075c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8218,14 +8235,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "fa72bad5f4",
+   "report_digest": "d58a42075c",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8238,14 +8255,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|sites.1.properties.latt|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "fa72bad5f4",
+   "report_digest": "d58a42075c",
    "verdict": "cannot_run",
    "written": {}
   }
@@ -8262,7 +8279,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "4b1ccd21bc",
+   "envelope_digest": "27f37ecc05",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8314,7 +8331,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -8327,9 +8344,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "ea05135dc2",
-    "report_unknown_model_key.txt": "03fb02f2cf",
-    "updated_unknown_model_key.yml": "36731b4b86"
+    "report_unknown_model_key.json": "448d7a0087",
+    "report_unknown_model_key.txt": "ee149d753d",
+    "updated_unknown_model_key.yml": "8df7c7f5d5"
    }
   },
   "cli_apply": {
@@ -8343,7 +8360,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "449a499b16",
+   "envelope_digest": "617a51193e",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8395,7 +8412,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -8408,9 +8425,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "c3f994c6ad",
-    "report_unknown_model_key.txt": "c421d3a1e9",
-    "updated_unknown_model_key.yml": "0a77ce9d2b"
+    "report_unknown_model_key.json": "8710f8f985",
+    "report_unknown_model_key.txt": "7194afff6c",
+    "updated_unknown_model_key.yml": "4d7497f240"
    }
   },
   "cli_dev": {
@@ -8424,7 +8441,7 @@
     "updated_yaml": "<tmp>/updated_unknown_model_key.yml",
     "verdict": "cannot_run"
    },
-   "envelope_digest": "4b1ccd21bc",
+   "envelope_digest": "27f37ecc05",
    "envelope_keys": [
     "data",
     "data.phases_run",
@@ -8476,7 +8493,7 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
@@ -8489,9 +8506,9 @@
    "verdict": "cannot_run",
    "warnings": [],
    "written": {
-    "report_unknown_model_key.json": "ea05135dc2",
-    "report_unknown_model_key.txt": "3398db9547",
-    "updated_unknown_model_key.yml": "36731b4b86"
+    "report_unknown_model_key.json": "448d7a0087",
+    "report_unknown_model_key.txt": "e26c82bb10",
+    "updated_unknown_model_key.yml": "8df7c7f5d5"
    }
   },
   "engine": {
@@ -8520,14 +8537,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "5c9ea463a2",
+   "report_digest": "c45fa09a41",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8557,14 +8574,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "2d00bada29",
+   "report_digest": "db13b9fdea",
    "verdict": "cannot_run",
    "written": {}
   },
@@ -8594,14 +8611,14 @@
     "B|WARNING|LAND_COVER.LAND_COVER_BSOIL|land_cover.bsoil|0|1|land_cover|notice||7d438bd1ac|50a7f94e33",
     "B|WARNING|LAND_COVER.LAND_COVER_EVETR|land_cover.evetr|0|1|land_cover|notice||05d44142c4|4b9f60595c",
     "C|ERROR|C.PYDANTIC.EXTRA_FORBIDDEN|model.contrl|||pydantic_model|needs_input|||05f14da627",
-    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||663d551d5b"
+    "C|INFO|C.SCHEMA_DRIFT_HINT|schema_version|||pydantic_model|notice|||4c6d701e37"
    ],
    "phases_run": [
     "A",
     "B",
     "C"
    ],
-   "report_digest": "5c9ea463a2",
+   "report_digest": "c45fa09a41",
    "verdict": "cannot_run",
    "written": {}
   }

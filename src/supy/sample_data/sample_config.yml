@@ -1,5 +1,5 @@
 name: sample_config
-schema_version: '2026.6.dev24'
+schema_version: '2026.6.dev25'
 description: Sample configuration built from benchmark 1a (Ward et al. 2016) model configuration
 model:
   control:
@@ -115,10 +115,6 @@ sites:
       value: 0.0
       ref:
         desc: "Unreferenced: sample fraction of runoff routed to open water (0.0)"
-    narp_trans_site:
-      value: 1.0
-      ref:
-        desc: "Unreferenced: sample NARP atmospheric transmissivity default (1.0)"
     ref:
       desc: Ward et al. (2016) KCL site properties used by the sample configuration
       ID: W16

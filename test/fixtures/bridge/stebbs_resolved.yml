@@ -1,5 +1,5 @@
 name: test
-schema_version: 2026.6.dev24
+schema_version: 2026.6.dev25
 description: grid 21_25_00_00
 strict_initial_state_bounds: true
 model:
@@ -101,8 +101,6 @@ sites:
       value: 100.0
     runofftowater:
       value: 0.0
-    narp_trans_site:
-      value: 1.0
     lumps:
       raincover:
         value: 1.0
@@ -3941,8 +3939,6 @@ _yaml_raw:
         value: 100.0
       runofftowater:
         value: 0.0
-      narp_trans_site:
-        value: 1.0
       lumps:
         raincover:
           value: 1.0

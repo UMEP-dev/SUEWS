@@ -22,7 +22,6 @@ from ...core.type import (
     is_anthropogenic_emissions_active,
     is_biogenic_co2_active,
     is_lambda_c_active,
-    is_narp_trans_site_active,
     is_ohm_active_for_storage_heat,
     is_roughness_in_active,
     is_spartacus_active_for_net_radiation,
@@ -1046,7 +1045,6 @@ def _resolve_phase_a_physics_context(user_data: object) -> dict:
         "roughness_in_active": is_roughness_in_active(mom_code, rsl_code),
         "lambda_c_active": is_lambda_c_active(sh_code),
         "bioco2_active": is_biogenic_co2_active(em_code),
-        "narp_active": is_narp_trans_site_active(nrad_code),
         "sites": sites if isinstance(sites, list) else [],
     }
 
@@ -1216,8 +1214,6 @@ def _is_phase_a_field_inactive(full_path: str, field_name: str, ctx: dict) -> bo
         if ".properties.anthropogenic_emissions." in full_path and field_name in ("co2", "heat"):
             return not is_anthropogenic_emissions_active(ctx["em_code"])
         if field_name in ("z0m_in", "zdm_in") and not ctx["roughness_in_active"]:
-            return True
-        if field_name == "narp_trans_site" and not ctx["narp_active"]:
             return True
         if field_name == "lambda_c" and not ctx["lambda_c_active"]:
             return True

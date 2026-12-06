@@ -30,7 +30,7 @@ the structure and format of the configuration file:
   compatibility matrix.
 
 Schema version is distinct from the SUEWS model version. A line such as
-``schema_version: "2026.6.dev24"`` describes the shape of the configuration
+``schema_version: "2026.6.dev25"`` describes the shape of the configuration
 file, while the SUEWS version you installed (for example
 ``2026.4.3``) describes the model code. One schema may validate many
 model releases.
@@ -43,7 +43,7 @@ Add the ``schema_version`` field to the top level of your configuration:
 .. code-block:: yaml
 
    name: my_urban_config
-   schema_version: "2026.6.dev24"
+   schema_version: "2026.6.dev25"
    description: Urban climate simulation for central London
    model:
      # ... model configuration ...
@@ -189,7 +189,16 @@ the schema that shipped with it in the model-version registry,
 ``src/supy/_model_registry/registry.yaml`` (queryable with
 ``supy.schema_for``; see :ref:`benchmark_drift`).
 
-**Schema 2026.6.dev24** (current development version)
+**Schema 2026.6.dev25** (current development version)
+
+   Removes the site property ``narp_trans_site`` (#2651). The kernel read it
+   only in NARP longwave options 4 and 5 (cloud fraction from ``kdown``), which
+   no ``net_radiation`` setting has ever selected, so the value never affected
+   a run. Migration drops ``sites[*].properties.narp_trans_site`` with an
+   explicit log; model output is unchanged. See
+   :ref:`schema_dev25_narp_trans_site`.
+
+**Schema 2026.6.dev24** (development)
 
    Aligns population (``popprof_24hr``) and human-activity
    (``profile_human_activity_24hr``) 24-hour profiles with the kernel's raw

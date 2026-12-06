@@ -11,7 +11,6 @@
 # %%
 from collections import defaultdict
 from contextlib import nullcontext
-import filecmp
 from fnmatch import fnmatch
 from heapq import heappop, heappush
 import os
@@ -225,9 +224,10 @@ def _select_source_files(
     ``input_dir``, with the files in ``root_dir`` matching ``root_patterns``
     used only for names ``input_dir`` lacks. Every other file of that name is
     reported by ``_report_ignored_source``, which adds the warning to
-    ``list_warnings`` when one is given. A control file in ``input_dir`` under
-    any spelling is never used: the run does not read it, and on a
-    case-insensitive file system staging it would overwrite ``RunControl.nml``.
+    ``list_warnings`` when one is given. No control file other than the root
+    ``RunControl.nml`` is used, whatever its spelling or directory: the run
+    does not read it, and on a case-insensitive file system staging it would
+    overwrite ``RunControl.nml``.
     Copying them all, as before, let a stray table beside ``RunControl.nml``
     overwrite the one the run reads (gh#2649).
 
@@ -242,17 +242,34 @@ def _select_source_files(
         name differs only in case is copied last and wins.
     """
     root_files = _iter_matching_files(root_dir, *root_patterns)
+    input_files = _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml")
     path_runcontrol = root_dir / "RunControl.nml"
-    input_files = []
-    for path in _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"):
-        if path.name.lower() != "runcontrol.nml":
-            input_files.append(path)
-        elif path_runcontrol.is_file() and not _is_same_file(path, path_runcontrol):
-            _report_ignored_source(path, path_runcontrol, list_warnings)
+    has_runcontrol = path_runcontrol.is_file()
+
+    def _is_control(path: Path) -> bool:
+        return path.name.lower() == "runcontrol.nml"
+
+    # The run reads only the root RunControl.nml. Every other control file,
+    # under any spelling and in either directory, is left out and reported
+    # once (FileInputPath may be the root, so one file can be met twice).
+    root_controls = []
+    list_ignored_controls: list[Path] = []
+    for path in [*input_files, *root_files]:
+        if not _is_control(path):
+            continue
+        is_used = _is_same_file(path, path_runcontrol)
+        if path in root_files and (is_used or not has_runcontrol):
+            root_controls.append(path)
+        elif not is_used and not any(
+            _is_same_file(path, seen) for seen in list_ignored_controls
+        ):
+            list_ignored_controls.append(path)
+            if has_runcontrol:
+                _report_ignored_source(path, path_runcontrol, list_warnings)
     ordered = [
-        *(p for p in root_files if p.name == "RunControl.nml"),
-        *input_files,
-        *(p for p in root_files if p.name != "RunControl.nml"),
+        *root_controls,
+        *(p for p in input_files if not _is_control(p)),
+        *(p for p in root_files if not _is_control(p)),
     ]
 
     candidates: dict[str, list[Path]] = {}
@@ -271,6 +288,23 @@ def _select_source_files(
     return sorted(selected, key=lambda p: (p not in from_root, p.name))
 
 
+def _same_bytes(path: Path, other: Path) -> bool:
+    """Return True when two files hold the same bytes.
+
+    Unlike ``filecmp.cmp``, nothing is cached: a file rewritten with the same
+    size and modification time is read again.
+    """
+    if path.stat().st_size != other.stat().st_size:
+        return False
+    with path.open("rb") as file_a, other.open("rb") as file_b:
+        while True:
+            chunk_a = file_a.read(1 << 16)
+            if chunk_a != file_b.read(1 << 16):
+                return False
+            if not chunk_a:
+                return True
+
+
 def _report_ignored_source(
     ignored: Path, used: Path, list_warnings: list[str] | None = None
 ) -> None:
@@ -281,7 +315,7 @@ def _report_ignored_source(
     logged as a warning and added to ``list_warnings`` when one is given,
     for callers that return warnings rather than rely on the log.
     """
-    if filecmp.cmp(ignored, used, shallow=False):
+    if _same_bytes(ignored, used):
         logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
         return
     message = (
@@ -1256,21 +1290,19 @@ def _build_file_list(fromDir, fromVer, list_warnings=None) -> list[Path]:
             if any(fnmatch(fileX, p) for p in ["SUEWS*.txt", "*.nml", "*.txt"])
         ]
 
-    # Load RunControl to get file paths
-    ser_nml = load_SUEWS_nml_simple(str(runcontrol_path)).runcontrol
+    return _select_source_files(
+        _read_input_dir(fromDir), Path(fromDir), ("*.nml", "*.txt"), list_warnings
+    )
 
-    # Resolve input path from RunControl
+
+def _read_input_dir(fromDir) -> Path:
+    """Return the ``FileInputPath`` directory named by ``fromDir/RunControl.nml``."""
+    path_runcontrol = Path(fromDir) / "RunControl.nml"
+    ser_nml = load_SUEWS_nml_simple(str(path_runcontrol)).runcontrol
     fileinputpath = ser_nml.get("fileinputpath", "./input/")
     if os.path.isabs(fileinputpath):
-        # Absolute path
-        input_dir = Path(fileinputpath)
-    else:
-        # Relative path from fromDir
-        input_dir = (Path(fromDir) / fileinputpath).resolve()
-
-    return _select_source_files(
-        input_dir, Path(fromDir), ("*.nml", "*.txt"), list_warnings
-    )
+        return Path(fileinputpath)
+    return (Path(fromDir) / fileinputpath).resolve()
 
 
 # --------------------------------------------------------------------------- #
@@ -1532,6 +1564,13 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
     if fromVer == toVer:
         _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
         return
+
+    # Writing into the run's own FileInputPath would overwrite source files
+    # (RunControl.nml is copied first) before the copy loop fails.
+    if (Path(fromDir) / "RunControl.nml").exists():
+        _check_output_dir_not_source_input(
+            Path(fromDir), Path(toDir), _read_input_dir(fromDir)
+        )
 
     # copy files in fromDir to toDir, only: *.nml, SUEWS_*.txt
     if os.path.exists(toDir) is False:

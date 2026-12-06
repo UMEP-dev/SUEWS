@@ -9,6 +9,7 @@ preserve the user's configured output destination.
 
 import json
 import logging
+import os
 from pathlib import Path
 import shutil
 
@@ -882,9 +883,56 @@ def test_convert_table_returns_warnings_whatever_the_logger_level(tmp_path):
     finally:
         table_mod.logger_supy.setLevel(level)
 
-    assert [w.split(":")[0] for w in list_warnings if "SiteSelect" in w] == [
-        f"Ignoring {src_dir / 'SUEWS_SiteSelect.txt'}"
-    ]
+    stray = src_dir / "SUEWS_SiteSelect.txt"
+    assert len([w for w in list_warnings if w.startswith(f"Ignoring {stray}:")]) == 1
+
+
+def test_convert_table_flat_layout_leaves_out_second_control_file(tmp_path):
+    """A second control-file spelling beside RunControl.nml is reported, not staged.
+
+    With ``FileInputPath`` at the root, the root scan must not add back a
+    ``runcontrol.nml`` the input scan already left out.
+    """
+    src_dir = tmp_path / "flat"
+    _build_run_dir(
+        "2020a",
+        src_dir,
+        tables_dir=src_dir,
+        file_input_path="./",
+        file_output_path="./Output/",
+    )
+    path_other = src_dir / "runcontrol.nml"
+    if path_other.exists():
+        pytest.skip("case-insensitive file system: one control file only")
+    path_other.write_text("&runcontrol\nfilecode='x'\n/\n", encoding="utf-8")
+    out_dir = tmp_path / "out"
+
+    list_warnings = convert_table(
+        str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+    )
+
+    assert "runcontrol.nml" not in {path.name for path in out_dir.rglob("*")}
+    assert (
+        len([w for w in list_warnings if w.startswith(f"Ignoring {path_other}:")]) == 1
+    )
+
+
+def test_report_ignored_source_rereads_a_rewritten_file(tmp_path):
+    """A copy rewritten with the same size and timestamp is compared afresh."""
+    path_used = tmp_path / "used.txt"
+    path_other = tmp_path / "other.txt"
+    path_used.write_bytes(b"lat 51.5\n")
+    path_other.write_bytes(b"lat 51.5\n")
+    list_warnings: list[str] = []
+    table_mod._report_ignored_source(path_other, path_used, list_warnings)
+    assert list_warnings == []
+
+    stat_before = path_other.stat()
+    path_other.write_bytes(b"lat 10.0\n")
+    os.utime(path_other, ns=(stat_before.st_atime_ns, stat_before.st_mtime_ns))
+    table_mod._report_ignored_source(path_other, path_used, list_warnings)
+
+    assert len(list_warnings) == 1
 
 
 @pytest.mark.parametrize(
@@ -921,6 +969,27 @@ def test_converter_single_step_reads_tables_from_fileinputpath(tmp_path, externa
     assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == lat_run
     # a table only FileInputPath holds is converted too
     assert (out_dir / "SUEWS_Veg.txt").is_file()
+
+
+def test_converter_single_step_rejects_output_in_source_input(tmp_path):
+    """A direct single step into the run's own FileInputPath writes nothing.
+
+    ``RunControl.nml`` is copied first, so without the check it would replace
+    a control file in ``FileInputPath`` before the copy loop failed.
+    """
+    src_dir = tmp_path / "run"
+    _build_input_run_dir(src_dir)
+    (src_dir / "Input" / "RunControl.nml").write_text(
+        "&runcontrol\nfilecode='x'\n/\n", encoding="utf-8"
+    )
+    src_before = _snapshot_dir_bytes(src_dir)
+
+    with pytest.raises(ValueError, match="source input directory"):
+        table_mod.SUEWS_Converter_single(
+            str(src_dir), str(src_dir / "Input"), "2020a", "2021a"
+        )
+
+    assert _snapshot_dir_bytes(src_dir) == src_before
 
 
 @pytest.mark.parametrize(

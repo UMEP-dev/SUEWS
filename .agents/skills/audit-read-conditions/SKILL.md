@@ -120,14 +120,18 @@ as the declaration (switches, site data), for both layers, and compare:
 - **unsettled**: a gate could not be traced; say which and what is missing.
 
 Each direction claimed names one counterexample setting (two for both
-directions). Cite consumers and gates
+directions). Not every direction is a defect: the definition in `read_when.py`
+says which errors each layer may carry (for example, a declaration that may
+over-include but must not under-include). Report every disagreement, and mark
+as a defect only those the definition rules out; list the permitted ones as
+such. Cite consumers and gates
 as `path::symbol` with the line at the pinned SHA. A claim that a field has no
 consumer gives the grep command, the directories searched and the SHA.
 
 ### 6. Propose the declaration
 
-When a finding means a declaration is wrong, propose the corrected one in the
-findings, written so the stored condition is the one the code tests:
+When a finding is a defect under the definition, propose the corrected
+declaration in the findings, written so the stored condition is the one the code tests:
 
 - **Per surface or per position**: a condition that differs by surface goes
   on that position (`read_when_fields` on the holding field, or the field of

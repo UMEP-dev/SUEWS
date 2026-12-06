@@ -519,6 +519,22 @@ class DayProfile(DataModelBase):
         return cls(**params)
 
 
+_KEEP_MISSING = object()
+
+
+def _is_missing_cell(value: Any) -> bool:
+    """Return True for a missing ``df_state`` cell: NaN, ``None`` or ``pd.NA``.
+
+    The forms are listed rather than left to ``pd.isna``, whose answer
+    depends on pandas options (``mode.use_inf_as_na`` makes infinity
+    missing in pandas 2.x), so an application setting cannot change which
+    values reach validation.
+    """
+    if value is None or value is pd.NA:
+        return True
+    return isinstance(value, (float, np.floating)) and math.isnan(value)
+
+
 _WEEKLY_DF_STATE_INDEX: dict[str, int] = {
     "sunday": 0,
     "monday": 1,
@@ -574,7 +590,12 @@ class WeeklyProfile(DataModelBase):
 
     @classmethod
     def from_df_state(
-        cls, df: pd.DataFrame, grid_id: int, param_name: str
+        cls,
+        df: pd.DataFrame,
+        grid_id: int,
+        param_name: str,
+        *,
+        missing: Any = _KEEP_MISSING,
     ) -> "WeeklyProfile":
         """Reconstruct WeeklyProfile from a DataFrame state format.
 
@@ -582,6 +603,10 @@ class WeeklyProfile(DataModelBase):
             df: DataFrame containing weekly profile parameters
             grid_id: Grid ID for the DataFrame index
             param_name: Name of the parameter to extract values from
+            missing: Value that replaces a missing cell. A missing value is
+                NaN, ``None`` or ``pd.NA`` depending on the column's dtype
+                (float64, object or a pandas nullable type). By default each
+                cell is passed on unchanged.
 
         Returns:
             WeeklyProfile: Instance of WeeklyProfile
@@ -590,6 +615,11 @@ class WeeklyProfile(DataModelBase):
             day: df.loc[grid_id, (param_name, f"({idx},)")]
             for day, idx in _WEEKLY_DF_STATE_INDEX.items()
         }
+        if missing is not _KEEP_MISSING:
+            params = {
+                day: missing if _is_missing_cell(value) else value
+                for day, value in params.items()
+            }
 
         return cls(**params)
 

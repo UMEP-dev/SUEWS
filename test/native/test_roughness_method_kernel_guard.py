@@ -21,6 +21,7 @@ import supy as sp
 
 # The tests use the named validation bypass on purpose.
 # ruff: disable[import-private-name]
+from supy.data_model.core import exit_gate
 from supy.data_model.core.config import _assign_trusted
 
 # ruff: enable[import-private-name]
@@ -130,6 +131,10 @@ def _simulation_with_bypassed_method(method: int, *, n_grids: int):
     sim.update_config(config, auto_load_forcing=False)
     sim.update_forcing(forcing)
     _set_method_unvalidated(sim, method)
+    # Every export re-runs the loader's validation unless the object was
+    # admitted through a named bypass (``exit_gate``); record this one as
+    # unchecked so the method reaches the kernel guard under test.
+    exit_gate.set_admission(sim.config, exit_gate.ADMISSION_UNCHECKED)
     return sim, forcing
 
 

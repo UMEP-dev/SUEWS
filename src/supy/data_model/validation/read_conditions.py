@@ -1,0 +1,757 @@
+"""Compile the activation graph from the ``read_when`` declarations on the schema.
+
+The declarations live on the data-model classes (``json_schema_extra``; the
+format is documented in ``supy.data_model.core.read_when``). This module reads
+them, checks them against the schema, and builds the activation graph: its
+sources (the switches the declarations name), its gated nodes (every field
+position whose read condition is not "always"), and, for a configuration,
+whether a field is read (gh#2672).
+
+The graph is a build product of the schema and is never stored. Nothing in
+the validator consults it yet: the engine, the Phase A pre-check and the
+planners keep their own statements of the same conditions, and
+``test/unit/test_read_conditions.py`` compares the compiled answer with the
+engine's predicates, naming each place where the declarations follow the
+model source and the engine does not.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from enum import Enum
+from functools import cache
+import math
+import re
+import types
+from typing import Annotated, Any, Union, get_args, get_origin
+
+from pydantic import BaseModel
+
+from ..core.physics_families import resolve_scalar_name
+from ..core.read_when import READ_WHEN_FIELDS_KEY, READ_WHEN_KEY
+from ..core.type import RefValue
+
+__all__ = [
+    "ActivationGraph",
+    "Atom",
+    "DeclarationSite",
+    "ReadConditionError",
+    "compile_activation_graph",
+    "compile_class",
+]
+
+_VALUE_OPS = ("in", "not_in")
+_COMPARE_OPS = ("gt", "lt")
+_INDEX = re.compile(r"\[(\d+)\]")
+
+
+class ReadConditionError(ValueError):
+    """A ``read_when`` declaration that the compiler cannot accept."""
+
+
+@dataclass(frozen=True)
+class Atom:
+    """One test on one switch value, or on a sum of values.
+
+    ``paths`` holds one path, or several for a sum. ``op`` is ``in``,
+    ``not_in``, ``gt`` or ``lt``. ``operand`` is a frozenset of resolved values
+    for ``in`` / ``not_in`` and a float for ``gt`` / ``lt``. For a switch,
+    ``domain`` holds every value it can take (enum codes, or both booleans)
+    and ``boolean`` says which kind it is; a value outside it is treated as
+    unreadable.
+    """
+
+    paths: tuple[str, ...]
+    op: str
+    operand: Any
+    domain: frozenset | None = None
+    boolean: bool = False
+
+
+# A condition in disjunctive normal form: any of the conjunctions holds, a
+# conjunction holding when all its atoms hold. () is never; ((),) is always.
+Conjunction = tuple[Atom, ...]
+Condition = tuple[Conjunction, ...]
+ALWAYS: Condition = ((),)
+NEVER: Condition = ()
+
+
+def _and(left: Condition, right: Condition) -> Condition:
+    """Conjoin two conditions, keeping the result in disjunctive normal form."""
+    out: list[Conjunction] = []
+    for a in left:
+        for b in right:
+            merged = tuple(dict.fromkeys(a + b))
+            if merged not in out:
+                out.append(merged)
+    return tuple(out)
+
+
+# --- annotations ---------------------------------------------------------
+
+
+def _arms(annotation: Any) -> list[Any]:
+    """Return the non-None arms of *annotation*, with Annotated unwrapped."""
+    while get_origin(annotation) is Annotated:
+        annotation = get_args(annotation)[0]
+    if get_origin(annotation) in {Union, types.UnionType}:
+        out: list[Any] = []
+        for arg in get_args(annotation):
+            if arg is not type(None):
+                out.extend(_arms(arg))
+        return out
+    return [annotation]
+
+
+def _is_model(arm: Any) -> bool:
+    return (
+        isinstance(arm, type)
+        and issubclass(arm, BaseModel)
+        and not issubclass(arm, RefValue)
+    )
+
+
+def _held_model(annotation: Any) -> tuple[type[BaseModel] | None, bool]:
+    """Return (model class held by a field, whether it is held in a list)."""
+    for arm in _arms(annotation):
+        if _is_model(arm):
+            return arm, False
+        if get_origin(arm) is list:
+            inner = [a for a in _arms(get_args(arm)[0]) if _is_model(a)]
+            if inner:
+                return inner[0], True
+    return None, False
+
+
+def _leaf_kind(annotation: Any) -> tuple[str, type[Enum] | None]:
+    """Classify a switch annotation as ``enum``, ``bool``, ``number`` or ``other``."""
+    arms = _arms(annotation)
+    for arm in arms:
+        if isinstance(arm, type) and issubclass(arm, Enum):
+            return "enum", arm
+    if any(arm is bool for arm in arms):
+        return "bool", None
+    if any(arm in {int, float} for arm in arms):
+        return "number", None
+    return "other", None
+
+
+# --- parsing a declaration -----------------------------------------------
+
+
+def _where(owner: type[BaseModel], field_name: str | None) -> str:
+    return f"{owner.__name__}.{field_name}" if field_name else owner.__name__
+
+
+def _parse_atom(raw: Any, where: str) -> tuple[tuple[str, ...], str, Any]:
+    if not isinstance(raw, Mapping):
+        raise ReadConditionError(
+            f"{where}: read_when atom must be a mapping, got {raw!r}"
+        )
+    ops = [op for op in (*_VALUE_OPS, *_COMPARE_OPS) if op in raw]
+    if len(ops) != 1:
+        raise ReadConditionError(
+            f"{where}: read_when atom needs exactly one of in/not_in/gt/lt, got {raw!r}"
+        )
+    op = ops[0]
+    if "path" in raw and "sum" not in raw:
+        paths = (raw["path"],)
+    elif "sum" in raw and "path" not in raw and op in _COMPARE_OPS:
+        if not isinstance(raw["sum"], list):
+            raise ReadConditionError(
+                f"{where}: read_when 'sum' must be a list of paths, got {raw['sum']!r}"
+            )
+        paths = tuple(raw["sum"])
+    else:
+        raise ReadConditionError(
+            f"{where}: read_when atom needs 'path', or 'sum' with gt/lt, got {raw!r}"
+        )
+    extra = set(raw) - {"path", "sum", op}
+    if extra or not paths or not all(isinstance(p, str) and p for p in paths):
+        raise ReadConditionError(f"{where}: malformed read_when atom {raw!r}")
+    return paths, op, raw[op]
+
+
+def _parse(raw: Any, where: str) -> tuple[tuple[tuple[str, ...], str, Any], ...]:
+    """Parse a stored ``read_when`` value into raw conjunctions (not yet resolved)."""
+    if not isinstance(raw, Mapping) or set(raw) != {"any_of"}:
+        raise ReadConditionError(
+            f"{where}: read_when must be a mapping with the single key 'any_of', got {raw!r}"
+        )
+    conjunctions = raw["any_of"]
+    if not isinstance(conjunctions, list) or not all(
+        isinstance(c, list) for c in conjunctions
+    ):
+        raise ReadConditionError(
+            f"{where}: read_when 'any_of' must be a list of lists of atoms"
+        )
+    return tuple(tuple(_parse_atom(a, where) for a in c) for c in conjunctions)
+
+
+@dataclass(frozen=True)
+class ClassDeclarations:
+    """What one data-model class declares, with relative paths still relative.
+
+    A field redefined by a subclass repeats its base class's declarations
+    (the compiler refuses one that drops any of them); a class default applies to
+    fields declaring nothing.
+    """
+
+    default: tuple | None
+    fields: dict[str, tuple]
+    child_overrides: dict[str, dict[str, tuple]]
+
+
+def _extra(info: Any) -> Mapping[str, Any]:
+    extra = getattr(info, "json_schema_extra", None)
+    return extra if isinstance(extra, Mapping) else {}
+
+
+def _base_declaration(
+    cls: type[BaseModel], name: str, key: str = READ_WHEN_KEY
+) -> tuple | None:
+    """Return the declaration (*key*) a base class makes for a field *cls* redefines.
+
+    Used only to refuse a redefinition that drops it: the exported JSON Schema
+    carries each concrete field's own metadata and no class hierarchy, so a
+    condition has to be written on every field that redefines it.
+    """
+    for base in cls.__mro__[1:]:
+        if (
+            isinstance(base, type)
+            and issubclass(base, BaseModel)
+            and base is not BaseModel
+            and name in base.model_fields
+        ):
+            decl = compile_class(base)
+            found = {
+                READ_WHEN_KEY: decl.fields,
+                READ_WHEN_FIELDS_KEY: decl.child_overrides,
+            }[key]
+            return found.get(name)
+    return None
+
+
+def _child_overrides(
+    info: Any, extra: Mapping[str, Any], key: str, where: str
+) -> dict[str, tuple] | None:
+    """Parse a per-child override (``read_when_fields``)."""
+    if key not in extra:
+        return None
+    held, _ = _held_model(info.annotation)
+    per_child = extra[key]
+    if held is None or not isinstance(per_child, Mapping):
+        raise ReadConditionError(
+            f"{where}: {key} needs a field holding a model and a mapping"
+        )
+    unknown = sorted(set(per_child) - set(held.model_fields))
+    if unknown:
+        raise ReadConditionError(
+            f"{where}: {key} names fields {held.__name__} does not have: {unknown}"
+        )
+    return {
+        child: _parse(cond, f"{where}.{key}.{child}")
+        for child, cond in per_child.items()
+    }
+
+
+_DECLARATION_KEYS = (READ_WHEN_KEY, READ_WHEN_FIELDS_KEY)
+
+
+@cache
+def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
+    """Parse the declarations one class carries (cached per class)."""
+    class_extra = cls.model_config.get("json_schema_extra")
+    default = None
+    if isinstance(class_extra, Mapping) and READ_WHEN_KEY in class_extra:
+        default = _parse(class_extra[READ_WHEN_KEY], _where(cls, None))
+    fields: dict[str, tuple] = {}
+    overrides: dict[str, dict[str, tuple]] = {}
+    for name, info in cls.model_fields.items():
+        extra = _extra(info)
+        where = _where(cls, name)
+        if READ_WHEN_KEY in extra:
+            fields[name] = _parse(extra[READ_WHEN_KEY], where)
+        parsed = _child_overrides(info, extra, READ_WHEN_FIELDS_KEY, where)
+        if parsed is not None:
+            overrides[name] = parsed
+        for key in _DECLARATION_KEYS:
+            base = _base_declaration(cls, name, key)
+            if base is None:
+                continue
+            if key not in extra:
+                raise ReadConditionError(
+                    f"{where}: redefines a field whose base class declares {key}; "
+                    "declare it on this field too, so the exported schema carries it"
+                )
+            if key == READ_WHEN_FIELDS_KEY:
+                dropped = sorted(set(base) - set(overrides.get(name, {})))
+                if dropped:
+                    raise ReadConditionError(
+                        f"{where}: redefines a field whose base class declares {key} "
+                        f"for {dropped}; declare those entries on this field too"
+                    )
+    return ClassDeclarations(default, fields, overrides)
+
+
+# --- resolving paths and values against the schema -----------------------
+
+
+def _schema_leaf(root: type[BaseModel], pattern: str) -> Any:
+    """Return the annotation at *pattern* (``*`` for a list item), or raise KeyError."""
+    cls: type[BaseModel] | None = root
+    annotation: Any = None
+    segments = pattern.split(".")
+    i = 0
+    while i < len(segments):
+        seg = segments[i]
+        if cls is None or seg not in cls.model_fields:
+            raise KeyError(pattern)
+        annotation = cls.model_fields[seg].annotation
+        held, is_list = _held_model(annotation)
+        if is_list:
+            if i + 1 >= len(segments) or segments[i + 1] != "*":
+                raise KeyError(pattern)
+            i += 1
+        cls = held
+        i += 1
+    return annotation
+
+
+def _resolve_values(
+    leaf: str, kind: str, enum_cls: type[Enum] | None, values: Any, where: str
+) -> frozenset:
+    if not isinstance(values, list) or not values:
+        raise ReadConditionError(
+            f"{where}: in/not_in needs a non-empty list, got {values!r}"
+        )
+    out = set()
+    for value in values:
+        if kind == "enum":
+            if not isinstance(value, str):
+                raise ReadConditionError(
+                    f"{where}: switch '{leaf}' values are written by name, got {value!r}"
+                )
+            try:
+                code = resolve_scalar_name(leaf, value)
+            except ValueError as exc:
+                raise ReadConditionError(f"{where}: {exc}") from None
+            if code not in {m.value for m in enum_cls}:
+                raise ReadConditionError(
+                    f"{where}: switch '{leaf}' has no value {value!r}"
+                )
+            out.add(code)
+        elif kind == "bool":
+            if not isinstance(value, bool):
+                raise ReadConditionError(
+                    f"{where}: switch '{leaf}' takes true/false, got {value!r}"
+                )
+            out.add(value)
+        else:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ReadConditionError(
+                    f"{where}: '{leaf}' takes numbers, got {value!r}"
+                )
+            out.add(float(value))
+    return frozenset(out)
+
+
+def _resolve_atom(
+    root: type[BaseModel],
+    raw: tuple[tuple[str, ...], str, Any],
+    owner_pattern: str,
+    where: str,
+) -> Atom:
+    paths, op, operand = raw
+    resolved = tuple(
+        (f"{owner_pattern}{p}" if owner_pattern else p[1:]) if p.startswith(".") else p
+        for p in paths
+    )
+    kinds = []
+    for pattern in resolved:
+        try:
+            annotation = _schema_leaf(root, pattern)
+        except KeyError:
+            raise ReadConditionError(
+                f"{where}: read_when refers to {pattern!r}, which the schema does not have"
+            ) from None
+        kinds.append((pattern.rsplit(".", 1)[-1], *_leaf_kind(annotation)))
+    if op in _COMPARE_OPS:
+        if any(kind != "number" for _, kind, _ in kinds):
+            raise ReadConditionError(
+                f"{where}: {op} needs numeric fields, got {resolved}"
+            )
+        if isinstance(operand, bool) or not isinstance(operand, (int, float)):
+            raise ReadConditionError(f"{where}: {op} needs a number, got {operand!r}")
+        return Atom(resolved, op, float(operand))
+    leaf, kind, enum_cls = kinds[0]
+    if kind == "other":
+        raise ReadConditionError(
+            f"{where}: {resolved[0]!r} is not a switch (enum, boolean or number)"
+        )
+    domain = None
+    if kind == "enum":
+        domain = frozenset(m.value for m in enum_cls)
+    elif kind == "bool":
+        domain = frozenset({True, False})
+    return Atom(
+        resolved,
+        op,
+        _resolve_values(leaf, kind, enum_cls, operand, where),
+        domain,
+        kind == "bool",
+    )
+
+
+def _resolve(
+    root: type[BaseModel], raw: tuple, owner_pattern: str, where: str
+) -> Condition:
+    return tuple(
+        tuple(_resolve_atom(root, a, owner_pattern, where) for a in conj)
+        for conj in raw
+    )
+
+
+# --- the graph -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DeclarationSite:
+    """One place a read condition is written in the schema.
+
+    ``field`` is None for a class default (``model_config``); ``child`` is set
+    for a per-child override written under ``read_when_fields`` on ``field``.
+    ``raw`` is the parsed declaration, paths still as written.
+    """
+
+    owner: type[BaseModel]
+    field: str | None
+    child: str | None
+    raw: tuple = field(compare=False, hash=False)
+
+    @property
+    def name(self) -> str:
+        """Readable name, e.g. ``InitialStates.roofs[temperature]``."""
+        base = _where(self.owner, self.field)
+        return f"{base}[{self.child}]" if self.child else base
+
+
+@dataclass(frozen=True)
+class FieldNode:
+    """One field position in the schema and its effective read condition.
+
+    ``parent`` is the path of the field holding this one ("" at the root),
+    ``owner_path`` the pattern relative paths resolve against, ``site`` the
+    declaration that supplied this field's own condition (None when it
+    declares nothing and its class has no default) and ``override`` the
+    per-child override applied at this position, if any.
+    """
+
+    path: str
+    owner: type[BaseModel]
+    name: str
+    condition: Condition
+    parent: str = ""
+    owner_path: str = ""
+    site: DeclarationSite | None = None
+    override: DeclarationSite | None = None
+
+
+@dataclass
+class ActivationGraph:
+    """Sources, gated nodes and the read condition of every field position."""
+
+    nodes: dict[str, FieldNode]
+    sources: frozenset[str] = field(default_factory=frozenset)
+    edges: dict[str, frozenset[str]] = field(default_factory=dict)
+    # Every declaration the compiler read, once each, in walk order.
+    sites: tuple[DeclarationSite, ...] = ()
+
+    @property
+    def gated(self) -> dict[str, Condition]:
+        """Positions whose condition is not 'always read'."""
+        return {p: n.condition for p, n in self.nodes.items() if n.condition != ALWAYS}
+
+    def condition(self, path: str) -> Condition:
+        """Return the condition at a concrete or pattern path."""
+        return self.nodes[pattern_of(path)].condition
+
+    def is_read(self, config: Any, path: str) -> bool | None:
+        """Return whether the field at concrete *path* is read under *config*.
+
+        *path* may be written as the engine writes it (``sites[0].x``) or with
+        dots (``sites.0.x``). The answer is None when a switch it depends on
+        cannot be read as a valid value (missing, malformed): what to do then
+        is a later step, and this step compares valid configurations only.
+
+        *config* is a ``SUEWSConfig``, or a mapping in the shape the model is
+        built from: ``model.physics`` flattened by
+        ``physics_families.flatten_physics_in_config`` (one value per switch,
+        bare or under ``value``), legacy spellings already renamed. A mapping
+        that still holds the nested physics families of the public YAML
+        (``storage_heat: {ohm: ...}``) has no single value at a declared
+        switch path, so a condition that depends on one answers None. A
+        mapping also holds values as written, before the model coerces them: a
+        boolean switch written as ``1`` (which the model and the bridge accept
+        as on) is not a boolean here, so a condition on it answers None.
+        """
+        concrete = _INDEX.sub(r".\1", path)
+        node = self.nodes[pattern_of(concrete)]
+        return _evaluate(node.condition, config, concrete.split("."))
+
+
+def pattern_of(path: str) -> str:
+    """Return the pattern of a concrete path (list indices become ``*``)."""
+    return re.sub(r"(?<=\.)\d+(?=\.|$)", "*", _INDEX.sub(r".\1", path))
+
+
+def _positions(
+    root: type[BaseModel],
+) -> Iterator[tuple[str, type[BaseModel], str, Any, type[BaseModel] | None, bool]]:
+    """Yield (owner path, owner class, field name, info, held model, is list)."""
+    stack: list[tuple[str, type[BaseModel], tuple[type, ...]]] = [("", root, (root,))]
+    while stack:
+        owner_path, cls, lineage = stack.pop()
+        for name, info in cls.model_fields.items():
+            held, is_list = _held_model(info.annotation)
+            yield owner_path, cls, name, info, held, is_list
+            if held is not None and held not in lineage:
+                child_path = f"{owner_path}{'.' if owner_path else ''}{name}"
+                if is_list:
+                    child_path += ".*"
+                stack.append((child_path, held, (*lineage, held)))
+
+
+def _walk(
+    root: type[BaseModel],
+) -> tuple[dict[str, FieldNode], tuple[DeclarationSite, ...]]:
+    """Compute every field position's effective condition, top down.
+
+    Also returns every declaration site read on the way, once each.
+    """
+    nodes: dict[str, FieldNode] = {}
+    sites: dict[tuple, DeclarationSite] = {}
+
+    def site_of(cls: type[BaseModel], fld: str | None, child: str | None, raw: tuple):
+        return sites.setdefault(
+            (cls, fld, child), DeclarationSite(cls, fld, child, raw)
+        )
+
+    # inherited[owner path] = condition contributed by everything above it;
+    # additions[(owner path, child)] = read_when_fields override for that child.
+    inherited: dict[str, Condition] = {"": ALWAYS}
+    additions: dict[tuple[str, str], tuple[Condition, DeclarationSite]] = {}
+    for owner_path, cls, name, _info, held, is_list in _positions(root):
+        decl = compile_class(cls)
+        where = _where(cls, name)
+        site = None
+        if name in decl.fields:
+            site = site_of(cls, name, None, decl.fields[name])
+        elif decl.default is not None:
+            site = site_of(cls, None, None, decl.default)
+        own = ALWAYS if site is None else _resolve(root, site.raw, owner_path, where)
+        cond = _and(inherited[owner_path], own)
+        override = None
+        if (owner_path, name) in additions:
+            extra, override = additions[owner_path, name]
+            cond = _and(cond, extra)
+        path = f"{owner_path}{'.' if owner_path else ''}{name}"
+        parent = owner_path.removesuffix(".*")
+        nodes[path] = FieldNode(
+            path, cls, name, cond, parent, owner_path, site, override
+        )
+        if held is not None:
+            child_owner = f"{path}.*" if is_list else path
+            inherited.setdefault(child_owner, cond)
+            for child, raw in decl.child_overrides.get(name, {}).items():
+                additions[child_owner, child] = (
+                    _resolve(
+                        root, raw, child_owner, f"{where}.read_when_fields.{child}"
+                    ),
+                    site_of(cls, name, child, raw),
+                )
+    return nodes, tuple(sites.values())
+
+
+def _sources_of(condition: Condition) -> set[str]:
+    """Return every path a condition reads."""
+    return {path for conj in condition for atom in conj for path in atom.paths}
+
+
+def _check_wildcards(nodes: dict[str, FieldNode]) -> None:
+    """Each ``*`` in a source path must stand for an index the node path also has."""
+    for node in nodes.values():
+        node_segments = node.path.split(".")
+        for source in _sources_of(node.condition):
+            source_segments = source.split(".")
+            for i, seg in enumerate(source_segments):
+                if seg == "*" and node_segments[: i + 1] != source_segments[: i + 1]:
+                    raise ReadConditionError(
+                        f"{_where(node.owner, node.name)}: {source!r} has a "
+                        "list index the field does not share"
+                    )
+
+
+def _check_cycles(nodes: dict[str, FieldNode], sources: frozenset[str]) -> None:
+    """Refuse a gate that depends, through other gates, on itself."""
+    depends: dict[str, set[str]] = {}
+    for source in sources:
+        node = nodes.get(source)
+        if node is not None:
+            depends[source] = _sources_of(node.condition)
+    state: dict[str, int] = {}
+
+    def visit(path: str, trail: list[str]) -> None:
+        if state.get(path) == 2:
+            return
+        if state.get(path) == 1:
+            cycle = " -> ".join([*trail[trail.index(path) :], path])
+            node = nodes[path]
+            raise ReadConditionError(
+                f"{_where(node.owner, node.name)}: read conditions form a cycle: {cycle}"
+            )
+        state[path] = 1
+        for nxt in sorted(depends.get(path, ())):
+            visit(nxt, [*trail, path])
+        state[path] = 2
+
+    for source in sorted(depends):
+        visit(source, [])
+
+
+@cache
+def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationGraph:
+    """Build the activation graph from the data-model classes (cached).
+
+    Raises
+    ------
+    ReadConditionError
+        For a declaration that is malformed, refers to a switch or value the
+        schema does not have, or takes part in a cycle among gates. The
+        message names the declaring field.
+    """
+    if root is None:
+        from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+
+        root = SUEWSConfig
+    nodes, sites = _walk(root)
+    _check_wildcards(nodes)
+    edges: dict[str, set[str]] = {}
+    for node in nodes.values():
+        for source in _sources_of(node.condition):
+            edges.setdefault(source, set()).add(node.path)
+    sources = frozenset(edges)
+    _check_cycles(nodes, sources)
+    return ActivationGraph(
+        nodes=nodes,
+        sources=sources,
+        edges={s: frozenset(t) for s, t in edges.items()},
+        sites=sites,
+    )
+
+
+# --- evaluation ----------------------------------------------------------
+
+
+def _bind(source: str, node_segments: list[str]) -> list[str]:
+    """Replace each ``*`` in *source* by the node's own index at that place."""
+    return [
+        node_segments[i] if seg == "*" else seg
+        for i, seg in enumerate(source.split("."))
+    ]
+
+
+def _lookup(config: Any, segments: list[str]) -> Any:
+    value = config
+    for seg in segments:
+        if value is None:
+            return None
+        if isinstance(value, RefValue):
+            value = value.value
+        if isinstance(value, list):
+            try:
+                value = value[int(seg)]
+            except (ValueError, IndexError):
+                return None
+        elif isinstance(value, Mapping):
+            value = value.get(seg)
+        else:
+            value = getattr(value, seg, None)
+    if isinstance(value, RefValue):
+        value = value.value
+    elif isinstance(value, Mapping) and "value" in value:
+        value = value["value"]
+    return value
+
+
+def _plain(value: Any, leaf: str) -> Any:
+    """Return a comparable value: an enum code, a bool, a float, or None."""
+    if isinstance(value, Enum):
+        value = value.value
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        try:
+            return resolve_scalar_name(leaf, value)
+        except ValueError:
+            return None
+    if isinstance(value, (int, float)):
+        return value
+    return None
+
+
+def _finite_number(value: Any) -> bool:
+    """True for a number that converts to a finite float (not a boolean)."""
+    if isinstance(value, bool):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
+def _atom_holds(atom: Atom, config: Any, node_segments: list[str]) -> bool | None:
+    values = [
+        _plain(_lookup(config, _bind(p, node_segments)), p.rsplit(".", 1)[-1])
+        for p in atom.paths
+    ]
+    if any(v is None for v in values):
+        return None
+    if atom.domain is None and not all(_finite_number(v) for v in values):
+        return None  # a boolean, non-finite or unrepresentable number
+    if atom.op in {"in", "not_in"}:
+        value = values[0]
+        # {0, 1} == {False, True} in Python, so the kind is checked apart.
+        if atom.domain is not None and (
+            isinstance(value, bool) != atom.boolean or value not in atom.domain
+        ):
+            return None
+        return (value in atom.operand) == (atom.op == "in")
+    # Add from left to right in the declared order, as the engine does;
+    # ``sum`` would compensate rounding and can answer differently at a bound.
+    total = float(values[0])
+    for value in values[1:]:
+        total += float(value)
+    return total > atom.operand if atom.op == "gt" else total < atom.operand
+
+
+def _evaluate(
+    condition: Condition, config: Any, node_segments: list[str]
+) -> bool | None:
+    """Evaluate a condition; None when it depends on a value that cannot be read."""
+    unknown = False
+    for conj in condition:
+        holds: bool | None = True
+        for atom in conj:
+            result = _atom_holds(atom, config, node_segments)
+            if result is False:
+                holds = False
+                break
+            if result is None:
+                holds = None
+        if holds is True:
+            return True
+        if holds is None:
+            unknown = True
+    return None if unknown else False

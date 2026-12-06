@@ -391,6 +391,12 @@ def get_stebbs_block(physics):
         return {}
     block = _read_raw_stebbs_entry(physics)
     folded = dict(block) if _is_stebbs_nested_block(block) else {}
+    # The key the block was given under (``stebbs`` or one legacy master
+    # alias), so that a clash names the key the input holds.
+    master_key = next(
+        (key for key in ("stebbs", *_stebbs_master_aliases(physics)) if key in physics),
+        "stebbs",
+    )
 
     if folded:
         nested_conflicts = _stebbs_leaf_alias_conflicts(folded)
@@ -399,7 +405,7 @@ def get_stebbs_block(physics):
                 "Multiple nested STEBBS physics switches map to the same nested "
                 f"leaf ({_format_stebbs_leaf_alias_conflicts(nested_conflicts)}). "
                 "Use only one spelling.",
-                path="stebbs",
+                path=master_key,
                 set_aside=tuple(k for _, keys in nested_conflicts for k in keys),
             )
 
@@ -409,7 +415,7 @@ def get_stebbs_block(physics):
                 "Both nested 'stebbs' and flat STEBBS physics switches "
                 f"({', '.join(flat_conflicts)}) are present. Use only the "
                 "nested 'stebbs' form.",
-                kept="stebbs",
+                kept=master_key,
                 set_aside=tuple(flat_conflicts),
             )
 

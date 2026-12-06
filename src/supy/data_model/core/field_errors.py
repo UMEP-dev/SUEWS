@@ -58,17 +58,3 @@ class SpellingClashError(ValueError):
         self.path = path
         self.kept = kept
         self.set_aside = tuple(set_aside)
-
-    def __reduce__(self):
-        """Keep the attributes when the error is copied or pickled."""
-        return (
-            _rebuild_spelling_clash,
-            (str(self), self.path, self.kept, self.set_aside),
-        )
-
-
-def _rebuild_spelling_clash(
-    message: str, path: str, kept: str | None, set_aside: tuple[str, ...]
-) -> SpellingClashError:
-    """Rebuild a :class:`SpellingClashError` from its parts (for pickling)."""
-    return SpellingClashError(message, path=path, kept=kept, set_aside=set_aside)

@@ -262,6 +262,16 @@ def _fold_storage_heat_ohm_block(
         )
 
     outer_foreign = [key for key in storage if key not in {"ohm", "ref"}]
+    outer_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in storage]
+    if outer_qf_keys:
+        # The same OHMIncQF choice given beside the block as well as inside it.
+        raise SpellingClashError(
+            f"{class_name}: 'storage_heat.ohm' cannot be combined with sibling "
+            f"keys {sorted(outer_foreign)}.",
+            path="storage_heat",
+            kept=f"ohm.{qf_keys[0]}",
+            set_aside=tuple(outer_qf_keys),
+        )
     if outer_foreign:
         raise ValueError(
             f"{class_name}: 'storage_heat.ohm' cannot be combined with sibling "

@@ -26,6 +26,7 @@ from supy.data_model.core.field_renames import (
     fold_stebbs_physics,
     rename_keys_recursive,
 )
+from supy.data_model.core.model import StebbsPhysics
 from supy.data_model.core.physics_families import (
     fold_public_physics_key_aliases,
     fold_stebbs_public_key_aliases,
@@ -116,11 +117,50 @@ def _fields(err: SpellingClashError) -> tuple:
             {"outer_cap_fraction": 0, "rcmethod": 1},
             ("", None, ("outer_cap_fraction", "rcmethod")),
         ),
+        (
+            fold_stebbs_physics,
+            {"stebbs": {"enabled": False}, "setpoint": 0, "same_albedo_wall": 0},
+            ("", "stebbs", ("same_albedo_wall", "setpoint")),
+        ),
+        (
+            fold_storage_heat_ohm_inc_qf,
+            {"storage_heat": {"ohm": {"ohm_inc_qf": 0, "ohmincqf": 0}}},
+            ("storage_heat.ohm", None, ("ohm_inc_qf", "ohmincqf")),
+        ),
+        (
+            fold_storage_heat_ohm_inc_qf,
+            {"storage_heat": {"ohm": {"include_qf": False}, "ohm_inc_qf": 0}},
+            ("storage_heat", "ohm.include_qf", ("ohm_inc_qf",)),
+        ),
     ],
 )
 def test_a_physics_fold_reports_the_clash_it_finds(fold, values, expected) -> None:
     err = _clash(fold, copy.deepcopy(values), "ModelPhysics")
     assert _fields(err) == expected
+
+
+def test_a_built_stebbs_object_beside_flat_switches_is_reported() -> None:
+    """``from_df_state`` passes a built object; a flat sibling still clashes."""
+    built = StebbsPhysics()
+    err = _clash(
+        fold_stebbs_physics,
+        {"stebbs": built, "setpoint": 0, "same_albedo_roof": 0},
+        "ModelPhysics",
+    )
+    assert _fields(err) == ("", "stebbs", ("same_albedo_roof", "setpoint"))
+
+
+def test_a_new_ohm_clash_keeps_the_existing_message() -> None:
+    """The block-and-sibling OHMIncQF clash keeps the words it raised before."""
+    err = _clash(
+        fold_storage_heat_ohm_inc_qf,
+        {"storage_heat": {"ohm": {"include_qf": False}, "ohm_inc_qf": 0}},
+        "ModelPhysics",
+    )
+    assert str(err) == (
+        "ModelPhysics: 'storage_heat.ohm' cannot be combined with sibling "
+        "keys ['ohm_inc_qf']."
+    )
 
 
 def test_a_model_rename_reports_the_deprecated_spelling() -> None:
@@ -146,19 +186,74 @@ def test_a_raw_rename_reports_the_path_it_was_found_at() -> None:
     )
 
 
-def test_the_raw_stebbs_reader_reports_clashes_as_data() -> None:
-    err = _clash(get_stebbs_block, {"stebbs": 0, "stebbsmethod": 1})
-    assert _fields(err) == ("", "stebbs", ("stebbsmethod",))
-    err = _clash(get_stebbs_block, {"stebbs": {"enabled": False}, "setpoint": 0})
-    assert _fields(err) == ("", "stebbs", ("setpoint",))
+def test_a_raw_rename_names_the_parent_as_written() -> None:
+    """Below a renamed parent, the path is the one the input holds."""
+    cfg = {
+        "model": {"physics": {"stebbsmethod": {"outer_cap_fraction": 0, "rcmethod": 1}}}
+    }
+    err = _clash(rename_keys_recursive, cfg, RAW_YAML_FIELD_RENAMES)
+    assert _fields(err) == (
+        "model.physics.stebbsmethod",
+        None,
+        ("outer_cap_fraction", "rcmethod"),
+    )
+    # The message still names the current-name location, as before.
+    assert "at model.physics.stebbs." in str(err)
+
+
+@pytest.mark.parametrize(
+    "physics, expected",
+    [
+        ({"stebbs": 0, "stebbsmethod": 1}, ("", "stebbs", ("stebbsmethod",))),
+        (
+            {"stebbsmethod": 0, "stebbs_method": 1},
+            ("", None, ("stebbs_method", "stebbsmethod")),
+        ),
+        (
+            {"stebbs": {"enabled": False}, "setpoint": 0},
+            ("", "stebbs", ("setpoint",)),
+        ),
+        (
+            {"stebbsmethod": {"enabled": False}, "setpoint": 0},
+            ("", "stebbsmethod", ("setpoint",)),
+        ),
+        (
+            {"stebbs": {"enabled": False, "outer_cap_fraction": 0, "rcmethod": 1}},
+            ("stebbs", None, ("outer_cap_fraction", "rcmethod")),
+        ),
+        (
+            {"stebbsmethod": {"enabled": False, "outer_cap_fraction": 0, "rcmethod": 1}},
+            ("stebbsmethod", None, ("outer_cap_fraction", "rcmethod")),
+        ),
+        (
+            {"outer_cap_fraction": 0, "rcmethod": 1},
+            ("", None, ("outer_cap_fraction", "rcmethod")),
+        ),
+    ],
+    ids=[
+        "master-and-alias",
+        "two-aliases",
+        "nested-and-flat",
+        "aliased-nested-and-flat",
+        "nested-leaves",
+        "aliased-nested-leaves",
+        "flat-leaves",
+    ],
+)
+def test_the_raw_stebbs_reader_reports_clashes_as_data(physics, expected) -> None:
+    """Each clash the raw reader finds names the keys the input holds."""
+    err = _clash(get_stebbs_block, physics)
+    assert _fields(err) == expected
 
 
 def test_the_error_keeps_its_attributes_when_copied() -> None:
     err = SpellingClashError("m", path="p", kept="k", set_aside=("a", "b"))
+    err.add_note("a note")
     for clone in (copy.deepcopy(err), pickle.loads(pickle.dumps(err))):
         assert isinstance(clone, SpellingClashError)
         assert str(clone) == "m"
         assert _fields(clone) == ("p", "k", ("a", "b"))
+        assert clone.__notes__ == ["a note"]
 
 
 def test_the_model_loader_message_is_unchanged() -> None:

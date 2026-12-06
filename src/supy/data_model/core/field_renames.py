@@ -1803,15 +1803,23 @@ def rename_keys_recursive(
     *,
     reverse_renames: Dict[str, str] | None = None,
     path: str = "",
+    _source_path: str | None = None,
 ) -> Any:
     """Recursively rewrite legacy keys to their preferred names.
 
+    *path* is the current-name location the error messages give;
+    ``_source_path`` (internal) tracks the same location as written, which a
+    ``SpellingClashError`` carries as its ``path`` so that a caller can find
+    the keys in the input even below a renamed parent.
+
     Raises
     ------
-    ValueError
-        If a dict contains both the legacy and preferred spellings for the
-        same logical field.
+    SpellingClashError
+        A ``ValueError`` raised if a dict contains both the legacy and
+        preferred spellings for the same logical field, or two legacy
+        spellings of it.
     """
+    source_path = path if _source_path is None else _source_path
     reverse = reverse_renames or (
         _REVERSE_RENAMES if renames is ALL_FIELD_RENAMES else {v: k for k, v in renames.items()}
     )
@@ -1834,14 +1842,14 @@ def rename_keys_recursive(
                     raise SpellingClashError(
                         f"Both '{legacy_key}' (deprecated) and '{out_key}' are present at {location}. "
                         f"Use only '{out_key}'.",
-                        path=path,
+                        path=source_path,
                         kept=out_key,
                         set_aside=(legacy_key,),
                     )
 
                 raise SpellingClashError(
                     f"Conflicting keys '{prev_key}' and '{key}' both resolve to '{out_key}' at {location}.",
-                    path=path,
+                    path=source_path,
                     set_aside=(prev_key, key),
                 )
 
@@ -1851,6 +1859,7 @@ def rename_keys_recursive(
                 renames,
                 reverse_renames=reverse,
                 path=child_path,
+                _source_path=f"{source_path}.{key}" if source_path else key,
             )
             source_keys[out_key] = key
         return result
@@ -1862,6 +1871,7 @@ def rename_keys_recursive(
                 renames,
                 reverse_renames=reverse,
                 path=f"{path}[{idx}]",
+                _source_path=f"{source_path}[{idx}]",
             )
             for idx, item in enumerate(data)
         ]

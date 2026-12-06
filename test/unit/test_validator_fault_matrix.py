@@ -10,13 +10,15 @@ route:
 - collecting every issue reports both faults;
 - stopping at the first failure (``continue_on_error=False`` or
   ``--stop-on-error``) reports at least one of them, only faults of the pair,
-  and no diagnostic the collecting run does not; one pair whose faults sit in
-  different stages shows that each route does stop.
+  and no diagnostic the collecting run does not; two pairs show where each
+  route stops (``STOP_WITNESSES``).
 
-Pairs where collecting still loses a fault are listed in ``KNOWN_GAPS`` with
-the fault lost and the reason. The pair test asserts exactly that outcome and
-then reports an expected failure, so a different fault lost, an extra fault,
-or a fix that closes the gap fails here until the entry is updated."""
+Every error reported must be the diagnostic of an injected fault, so an
+internal validator failure or any other error fails the test. Pairs where
+collecting still loses a fault are listed in ``KNOWN_GAPS`` with the fault
+lost and the reason. The pair test asserts exactly that outcome and then
+reports an expected failure, so a different fault lost, another error, or a
+fix that closes the gap fails here until the entry is updated."""
 
 from __future__ import annotations
 
@@ -95,7 +97,14 @@ FAULTS: dict[
     ),
     "unknown_scheme": (
         _unknown_scheme,
-        lambda code, message: "not_a_scheme" in message,
+        # The schema check of a dry run names the value but not the field.
+        lambda code, message: (
+            "not_a_scheme" in message
+            and (
+                "'net_radiation' got unknown scheme name" in message
+                or "is not valid under any of the given schemas" in message
+            )
+        ),
     ),
     "fraction_sum": (
         _fraction_sum,
@@ -104,7 +113,8 @@ FAULTS: dict[
     "missing_drainage": (
         _missing_drainage,
         lambda code, message: (
-            "storage_drain_params" in message and "Missing drainage block" in message
+            "land_cover.paved.storage_drain_params" in message
+            and "Missing drainage block" in message
         ),
     ),
     "spelling_clash": (
@@ -145,9 +155,27 @@ KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
     ),
 }
 
-# A pair whose faults sit in different stages, so stopping at the first
-# failure reports only the first: this shows each route honours stopping.
-STOP_WITNESS = (("missing_forcing", "missing_drainage"), {"missing_forcing"})
+# Pairs that show where each route stops: faults in different stages report
+# only the first stage's fault, and faults in the same stage both report,
+# since the rest of the failing stage still runs. A dry run first loads the
+# configuration in a file check of its own, which a spelling clash fails, so
+# a dry run that stops on error stops there, before the structural stage.
+_SAME_STAGE = ("missing_forcing", "spelling_clash")
+STOP_WITNESSES = (
+    (
+        ("missing_forcing", "missing_drainage"),
+        {route: {"missing_forcing"} for route in ROUTES},
+    ),
+    (
+        _SAME_STAGE,
+        {
+            "library": set(_SAME_STAGE),
+            "command": set(_SAME_STAGE),
+            "dry_run": {"spelling_clash"},
+            "dry_run_apply": {"spelling_clash"},
+        },
+    ),
+)
 
 
 @dataclass(frozen=True)
@@ -190,6 +218,9 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
     if stop:
         args.append("--stop-on-error")
     result = CliRunner().invoke(cli, args)
+    if result.exception is not None and not isinstance(result.exception, SystemExit):
+        raise result.exception
+    assert result.exit_code in {0, 1}, result.output
     entries = []
     for error in json.loads(result.stdout)["errors"]:
         if isinstance(error, dict):
@@ -202,11 +233,27 @@ def _run(route: str, path, *, stop: bool) -> Outcome:
 
 
 def _found(entries: list[tuple[str, str]]) -> set[str]:
+    """The injected faults reported; every error must belong to one of them."""
+    _assert_all_recognised(entries)
     return {
         name
         for name, (_, matches) in FAULTS.items()
         if any(matches(code, message) for code, message in entries)
     }
+
+
+def _assert_all_recognised(entries: list[tuple[str, str]]) -> None:
+    """Every reported error is the diagnostic of one of the injected faults.
+
+    An internal validator failure, or any other error, fails the test even
+    when the expected faults are also reported.
+    """
+    unrecognised = [
+        (code, message)
+        for code, message in entries
+        if not any(matches(code, message) for _, matches in FAULTS.values())
+    ]
+    assert not unrecognised, f"errors that match no injected fault: {unrecognised}"
 
 
 def _messages(entries: list[tuple[str, str]]) -> set[str]:
@@ -265,8 +312,14 @@ def test_stopping_reports_a_subset(tmp_path, route: str, pair) -> None:
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_stopping_stops(tmp_path, route: str) -> None:
-    """Stopping at the first failure leaves out a fault from a later stage."""
-    pair, expected = STOP_WITNESS
+@pytest.mark.parametrize(
+    ("pair", "expected"),
+    STOP_WITNESSES,
+    ids=["+".join(pair) for pair, _ in STOP_WITNESSES],
+)
+def test_stopping_stops_after_the_failing_stage(
+    tmp_path, route: str, pair, expected
+) -> None:
+    """Stopping leaves out a later stage's fault and keeps the failing stage's."""
     outcome = _run(route, _write(tmp_path, pair), stop=True)
-    assert _found(outcome.entries) == expected
+    assert _found(outcome.entries) == expected[route]

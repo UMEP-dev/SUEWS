@@ -280,11 +280,25 @@ def test_each_fault_alone_is_reported(tmp_path, route: str, fault: str) -> None:
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("pair", PAIRS, ids=["+".join(p) for p in PAIRS])
-def test_collecting_reports_both_faults(tmp_path, route: str, pair) -> None:
-    """Collecting every issue reports each fault of the pair."""
-    outcome = _run(route, _write(tmp_path, pair), stop=False)
-    assert not outcome.passed
-    found = _found(outcome.entries)
+def test_each_pair_of_faults(tmp_path, route: str, pair) -> None:
+    """Stopping reports a subset of what collecting does; collecting reports both.
+
+    One test runs both modes on the same file, so collecting is run once per
+    pair and route, and the stop-mode diagnostics can be compared with it.
+    """
+    path = _write(tmp_path, pair)
+    stopped = _run(route, path, stop=True)
+    collected = _run(route, path, stop=False)
+
+    assert not stopped.passed
+    found_stopped = _found(stopped.entries)
+    assert found_stopped, "stopping reported none of the faults"
+    assert found_stopped <= set(pair)
+    extra = _messages(stopped.entries) - _messages(collected.entries)
+    assert not extra, f"stopping reported what collecting did not: {extra}"
+
+    assert not collected.passed
+    found = _found(collected.entries)
     if pair not in KNOWN_GAPS:
         assert found == set(pair)
         return
@@ -294,21 +308,6 @@ def test_collecting_reports_both_faults(tmp_path, route: str, pair) -> None:
     )
     assert found == set(pair) - {lost}, f"the known gap changed ({reason})"
     pytest.xfail(reason)
-
-
-@pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("pair", PAIRS, ids=["+".join(p) for p in PAIRS])
-def test_stopping_reports_a_subset(tmp_path, route: str, pair) -> None:
-    """Stopping at the first failure reports a fault, and nothing collecting does not."""
-    path = _write(tmp_path, pair)
-    stopped = _run(route, path, stop=True)
-    collected = _run(route, path, stop=False)
-    assert not stopped.passed
-    found = _found(stopped.entries)
-    assert found, "stopping reported none of the faults"
-    assert found <= set(pair)
-    extra = _messages(stopped.entries) - _messages(collected.entries)
-    assert not extra, f"stopping reported what collecting did not: {extra}"
 
 
 @pytest.mark.parametrize("route", ROUTES)

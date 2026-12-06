@@ -7,7 +7,8 @@ not verdicts about any field. Verdicts belong in the report that applies this
 skill, at the revision it pins.
 
 Origin: a code-reading adjudication of nine field families on 6 Dec 2026 (gap
-ledger of gh#2665) and two cold review rounds of this skill. Verdicts the
+ledger of gh#2665), three cold review rounds of a first draft of this skill,
+and its first use, completing the declarations for graph step 2a. Verdicts the
 adjudication gave at family level were later found to hide disagreements on
 some paths, or to miss consumers, which is why this file keeps the patterns
 and not the verdicts.
@@ -37,12 +38,17 @@ Each names a symbol or a search that finds it.
 - **A validity gate sits before the method test.**
   `::apply_config_overrides` rejects unsupported emission codes through
   `::is_valid_emissions_method`, before any `>= 11` test.
+- **A name map is not a consumer.** `same_albedo_*` and `same_emissivity_*`
+  (STEBBS) appear in `src/suews_bridge/src/field_renames.rs` as flat keys, but
+  two readings on 6 Dec found no consumer after the rename. Grep the flat
+  spelling, and do not count a rename table as a read.
 - **Thresholds keep kernel precision.** The biogenic CO2 requirement
   thresholds are `0.01_f32 as f64` and `0.005_f32 as f64` (search
   `BIO_CO2_VEG_SUM_THRESHOLD`).
 - **Optional values are still copied into state.** A supplied facet
   `soilstore` parsed with `parse_optional_numeric` is copied into the hydro
-  state (search `soilstore_roof.get_mut`).
+  state (search `soilstore_roof.get_mut`). Whether that copy is a read depends
+  on whether the kernel then computes with it; follow it.
 - **Loaders differ.** `::load_run_config` (file, used by the engine CLI)
   requires `model.control.output.dir`; `::load_run_config_from_str` does not.
 
@@ -51,13 +57,16 @@ Each names a symbol or a search that finds it.
 - **Guards can be commented out.** `src/suews/src/suews_ctrl_driver.f95`
   contains `! IF (SnowUse == 1) THEN`; the live gate is
   `IF (config%SnowUse == 1)` elsewhere in the driver. Search both spellings.
-- **Output routines are consumers.** `::SUEWS_update_outputLine` pushes
-  `Tsfc_surf_dyohm` in every storage-heat method; `::EHC_update_outputLine`,
-  called whenever EHC is on, writes roof and wall stores (`soilstore_roof`,
-  `state_roof`).
+- **Output routines are easy to miss.** `::SUEWS_update_outputLine` pushes
+  `Tsfc_surf_dyohm`, a quantity computed from thermal-layer inputs, in every
+  storage-heat method; `::EHC_update_outputLine`, called whenever EHC is on,
+  writes roof and wall stores (`soilstore_roof`, `state_roof`). Whether a
+  value reaching them is read depends on whether it changed a computed
+  quantity on the way (see the definition in `read_when.py`).
 - **Zero fraction is handled in more than one way.**
-  `src/suews/src/suews_phys_waterdist.f95::ReDistributeWater` moves water only
-  when the receiver's `sfr` is non-zero; elsewhere values are weighted by
+  `src/suews/src/suews_phys_waterdist.f95::ReDistributeWater` moves water to
+  the receiver only when the receiver's `sfr` is non-zero, and otherwise sends
+  that share to the contributor's runoff; elsewhere values are weighted by
   `sfr`. Each guards only its own path.
 - **Rows are overwritten before use.** In `src/suews/src/suews_phys_ohm.f95`,
   DyOHM branches assign the building rows of `OHM_coef` from computed

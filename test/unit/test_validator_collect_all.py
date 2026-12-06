@@ -322,12 +322,23 @@ def test_reported_findings_are_dropped_line_by_line() -> None:
 
 
 def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
-    """When the engine contract fails on an error already reported, it adds nothing."""
+    """The engine contract repeats no reported error, and still names the drainage block.
+
+    The surface-fraction sum fails the contract's first check; the sum is
+    already reported, so only the later missing drainage block is added.
+    """
     report = validate_config(_missing_drainage(_config(sfr_off=True)))
 
     codes = [issue.code for issue in report.errors]
     assert "LAND_COVER.SURFACE_FRACTIONS.SUM_ERROR" in codes
-    assert "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT" not in codes
+    contract = [
+        issue.message
+        for issue in report.errors
+        if issue.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+    ]
+    assert len(contract) == 1, contract
+    assert "storage_drain_params" in contract[0]
+    assert "Surface fractions sum" not in contract[0]
 
 
 def test_stop_on_error_keeps_first_failure_behaviour() -> None:

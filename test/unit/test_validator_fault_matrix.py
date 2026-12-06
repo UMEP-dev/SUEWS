@@ -145,11 +145,6 @@ KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
         "#2670: the engine contract is not checked when the model cannot be "
         "built because a scheme name is invalid",
     ),
-    ("fraction_sum", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract stops at the wrong surface-fraction sum, "
-        "before the drainage check",
-    ),
     ("missing_drainage", "spelling_clash"): (
         "missing_drainage",
         "#2671: with a spelling clash, the missing drainage block is not reported",

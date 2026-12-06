@@ -16,7 +16,6 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-import dataclasses
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -635,6 +634,19 @@ def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _engine_contract_issue(message: str, rule_id: str = "pydantic_model") -> Issue:
+    """One engine-contract error issue carrying *message*."""
+    return Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        message=message,
+        category="CONFIG_CONSISTENCY",
+        verdict="needs_input",
+        rule_id=rule_id,
+    )
+
+
 def _check_config_engine_contract(
     config_obj: Any | None,
     config_err: str | None,
@@ -644,33 +656,16 @@ def _check_config_engine_contract(
     """Validate configuration-only execution invariants via ``validate_for_engine()``."""
     if config_obj is None:
         return [
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-                message=(
-                    "Could not reconstruct configuration for runtime readiness: "
-                    f"{config_err}"
-                ),
-                category="CONFIG_CONSISTENCY",
-                verdict="needs_input",
+            _engine_contract_issue(
+                "Could not reconstruct configuration for runtime readiness: "
+                f"{config_err}",
                 rule_id=rule_id_on_missing,
             )
         ]
     try:
         config_obj.validate_for_engine()
     except Exception as exc:
-        return [
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-                message=str(exc),
-                category="CONFIG_CONSISTENCY",
-                verdict="needs_input",
-                rule_id="pydantic_model",
-            )
-        ]
+        return [_engine_contract_issue(str(exc))]
     return []
 
 
@@ -753,22 +748,31 @@ def engine_contract_issues_alongside_errors(
     backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    ``validate_for_engine()`` stops at its first failing check, which is
-    often one the other checks have already reported, and that check may list
-    several findings, one per line or joined with ``"; "``. A finding already
-    reported is dropped; the issue is kept with the findings that remain, and
-    dropped only when none remain.
+    Every check of ``validate_for_engine()`` runs
+    (``SUEWSConfig.engine_contract_errors``), not only up to the first that
+    fails, so a missing drainage block is reported beside a wrong
+    surface-fraction sum. Each failing check gives one issue. Its message may
+    list several findings, one per line or joined with ``"; "``; a finding
+    already reported by another check is dropped, and the issue is dropped
+    only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
     config_obj, _ = _resolve_config_model_with_error(cfg_data)
     if config_obj is None:
         return []
+    try:
+        messages = config_obj.engine_contract_errors()
+    except Exception as exc:
+        # A check that fails other than with ValueError is reported as the
+        # contract error, as _check_config_engine_contract does.
+        messages = [str(exc)]
     known = [msg for msg in reported_messages if msg]
     kept: list[Issue] = []
-    for issue in _check_config_engine_contract(config_obj, None):
-        message = _drop_reported_findings(issue.message, known)
-        if message is not None:
-            kept.append(dataclasses.replace(issue, message=message))
+    for raw_message in messages:
+        message = _drop_reported_findings(raw_message, known)
+        if message is None:
+            continue
+        kept.append(_engine_contract_issue(message))
     return kept
 
 

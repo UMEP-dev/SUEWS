@@ -247,6 +247,16 @@ _IRRIGATION_MODELLED_CONTEXT: ContextVar[bool | None] = ContextVar(
     "_IRRIGATION_MODELLED_CONTEXT", default=None
 )
 
+_DAYWAT_WEEKDAYS = (
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+)
+
 
 def _build_inactive_doy_ref(
     inner: Any, ref_obj: Any, field_name: str
@@ -737,6 +747,30 @@ class IrrigationParams(
         )
         return inst
 
+    @field_validator("daywat", mode="after")
+    @classmethod
+    def _validate_daywat_flags(cls, v: WeeklyProfile) -> WeeklyProfile:
+        """Require each ``daywat`` weekday flag to be exactly 0 or 1 (gh#517).
+
+        The kernel stores these flags as reals but treats them as on/off
+        switches, so any other value (a fraction, 2, NaN) has no defined
+        meaning. ``None`` (unset) is still accepted.
+        """
+        bad = [
+            f"{day}={value!r}"
+            for day in _DAYWAT_WEEKDAYS
+            if (value := getattr(v, day, None)) is not None
+            and not (math.isfinite(value) and value in {0.0, 1.0})
+        ]
+        if bad:
+            raise ValueError(
+                "irrigation.daywat flags must be 0 (no irrigation) or 1 "
+                f"(irrigation allowed) for each weekday; got {', '.join(bad)}. "
+                "Use irrigation.daywatper for the fraction of properties "
+                "irrigating on a given day."
+            )
+        return v
+
     @field_validator("ie_start", "ie_end", mode="before")
     @classmethod
     def _validate_irrigation_doy(cls, v: Any, info: ValidationInfo) -> Any:
@@ -987,9 +1021,22 @@ class IrrigationParams(
 
         # Extract WeeklyProfile attributes
         daywatper = WeeklyProfile.from_df_state(df, grid_id, "daywatper")
-        daywat = WeeklyProfile.from_df_state(df, grid_id, "daywat")
-
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
+        # A df_state holds an unset weekday flag as a missing cell: NaN in a
+        # float column (a multi-grid frame where another grid has 0), None in
+        # an object column, pd.NA in a nullable one. Where modelled water use
+        # reads the flags, it becomes NaN, which the 0/1 check refuses, rather
+        # than letting a later export drop the day. Otherwise it reads back as
+        # unset, as the constructor accepts: observed water use leaves the
+        # flags unread, and a component read on its own has no water-use
+        # method to say whether they are read.
+        daywat = WeeklyProfile.from_df_state(
+            df,
+            grid_id,
+            "daywat",
+            missing=float("nan") if water_use_ctx else None,
+        )
+
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active
 
         irr_inactive = water_use_ctx is not None and not (

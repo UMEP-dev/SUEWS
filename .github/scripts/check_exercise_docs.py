@@ -66,7 +66,12 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _FENCE = re.compile(r"\s*```json[ \t]*\r?\n(.*?)\r?\n```\s*", re.DOTALL)
 _HANDLE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
 _SOFTWARE_ROLE = re.compile(r"\s*[-*]\s+\*\*Software maintainer\*\*")
-_ROLE_LOGIN = re.compile(r"\(`@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))`\)")
+# The whole role entry: "- **Software maintainer**: Name (`@login`)." with a
+# personal name (letters, spaces, ".", "'", "-") and nothing after the login.
+_SOFTWARE_ASSIGNMENT = re.compile(
+    r"\s*[-*]\s+\*\*Software maintainer\*\*:\s+[^\W\d_][^\W\d_ .'-]*(?:[ .'-]+[^\W\d_]+)*\.?\s+"
+    r"\(`@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))`\)\.?\s*"
+)
 
 
 class InputError(Exception):
@@ -205,17 +210,19 @@ def parse_maintainers(text: str) -> set[str]:
 def parse_software_maintainer(text: str) -> str | None:
     """Return the lower-case login assigned the ``**Software maintainer**`` role.
 
-    Only the ``## Maintainers`` section is read. The role must be assigned on
-    exactly one line, and that line must carry exactly one login in the form
-    ``(`@login`)``; an ``@`` anywhere else on the line (an e-mail address, a
-    mention in prose) is ignored. Anything else is ambiguous, and nobody is
-    exempt from the not-the-author condition.
+    Only the ``## Maintainers`` section is read. The role must appear on
+    exactly one line, and that whole line must be the entry
+    ``- **Software maintainer**: Name (`@login`).``: a personal name (letters,
+    spaces, ``.``, ``'`` and ``-``), one login, nothing after it. Any other
+    wording (a vacancy note, a former holder, an e-mail address, a second
+    login) does not match, and then nobody is exempt from the not-the-author
+    condition. A vacant role is recorded by leaving the login out.
     """
     lines = [line for line in _maintainers_section(text) if _SOFTWARE_ROLE.match(line)]
     if len(lines) != 1:
         return None
-    logins = _ROLE_LOGIN.findall(lines[0])
-    return logins[0].lower() if len(logins) == 1 else None
+    match = _SOFTWARE_ASSIGNMENT.fullmatch(lines[0])
+    return match.group(1).lower() if match else None
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

@@ -718,15 +718,28 @@ def test_software_maintainer_is_read_from_the_role_line() -> None:
             "software-lead",
         ),
         (
-            "- **Software maintainer**: Lead <lead@example-org.ac.uk> (`@Software-Lead`).",
+            "- **Software maintainer**: Software Lead (`@Software-Lead`)",
             "software-lead",
+        ),
+        (
+            "- **Software maintainer**: Lead <lead@example-org.ac.uk> (`@Software-Lead`).",
+            None,
         ),
         ("- **Software maintainer**: Software Lead (@Software-Lead).", None),
         ("- **Software maintainer**: A (`@one-lead`), B (`@two-lead`).", None),
+        (
+            "- **Software maintainer**: vacant (formerly Old Lead (`@old-lead`)).",
+            None,
+        ),
+        (
+            "- **Software maintainer**: vacant; contact Old Lead (`@old-lead`).",
+            None,
+        ),
+        ("- **Software maintainer**: (`@old-lead`).", None),
     ],
 )
-def test_software_maintainer_needs_one_explicit_login(line, expected) -> None:
-    """Only a single ``(`@login`)`` on the role line counts; e-mails are ignored."""
+def test_software_maintainer_needs_the_whole_role_entry(line, expected) -> None:
+    """Only a complete ``Name (`@login`)`` entry assigns the role."""
     text = f"## Maintainers\n\n{line}\n- **Science maintainer**: S (`@science-lead`).\n"
     assert gate.parse_software_maintainer(text) == expected
 

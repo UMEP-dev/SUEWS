@@ -14,9 +14,11 @@ from typing import Any
 import pytest
 
 from scripts.suews.pytest_ci_metrics import (
+    HARDWARE_TEXT_LIMIT,
     ProcfsSampler,
     process_peak_rss_bytes,
     read_proc_process,
+    runner_hardware,
 )
 
 pytestmark = [
@@ -134,6 +136,14 @@ def test_skipped():
     assert set(metrics["phases"]) == {"collection", "session", "tests"}
     assert all(phase["duration_seconds"] >= 0 for phase in metrics["phases"].values())
     _assert_resource_contract(metrics["resources"])
+    hardware = metrics["environment"]["hardware"]
+    assert set(hardware) == {
+        "cpu_model",
+        "logical_cpus",
+        "machine_product",
+        "machine_vendor",
+    }
+    assert hardware["logical_cpus"] == os.cpu_count()
     assert metrics["warnings"] == [
         {
             "category": "UserWarning",
@@ -150,6 +160,7 @@ def test_skipped():
     assert "UserWarning: group me" in summary
     assert "| Controller peak RSS |" in summary
     assert "| Max worker peak RSS | none |" in summary
+    assert "| Runner CPU | " in summary
 
 
 @pytest.mark.smoke
@@ -545,3 +556,53 @@ def test_schema_v2_xdist_fixture_is_a_deterministic_consumer_contract() -> None:
         for worker in workers
     )
     assert metrics["resources"]["sample_count"] > 0
+
+
+def test_runner_hardware_reads_linux_cpuinfo_and_dmi(tmp_path: Path) -> None:
+    """Linux runners report the first processor's model and the DMI vendor/product."""
+    proc_root = tmp_path / "proc"
+    dmi_root = tmp_path / "dmi"
+    proc_root.mkdir()
+    dmi_root.mkdir()
+    (proc_root / "cpuinfo").write_text(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\n"
+        "model name\t: AMD EPYC 7763 64-Core Processor\n\n"
+        "processor\t: 1\nmodel name\t: AMD EPYC 7763 64-Core Processor\n",
+        encoding="utf-8",
+    )
+    (dmi_root / "sys_vendor").write_text("Microsoft Corporation\n", encoding="utf-8")
+    (dmi_root / "product_name").write_text("Virtual Machine\n", encoding="utf-8")
+
+    hardware = runner_hardware(
+        platform_name="linux", proc_root=proc_root, dmi_root=dmi_root
+    )
+
+    assert hardware == {
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "logical_cpus": os.cpu_count(),
+        "machine_product": "Virtual Machine",
+        "machine_vendor": "Microsoft Corporation",
+    }
+
+
+def test_runner_hardware_reports_none_for_what_the_platform_hides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing files give ``None``; text is ASCII-only, single-spaced and capped."""
+    assert runner_hardware(
+        platform_name="linux", proc_root=tmp_path / "no-proc", dmi_root=tmp_path
+    ) == {
+        "cpu_model": None,
+        "logical_cpus": os.cpu_count(),
+        "machine_product": None,
+        "machine_vendor": None,
+    }
+
+    monkeypatch.setenv(
+        "PROCESSOR_IDENTIFIER", "Intel64  Family 6\tModel 106 \u00ae" + "x" * 300
+    )
+    hardware = runner_hardware(platform_name="win32")
+    assert hardware["cpu_model"].startswith("Intel64 Family 6 Model 106 ?x")
+    assert len(hardware["cpu_model"]) == HARDWARE_TEXT_LIMIT
+    assert hardware["machine_vendor"] is None
+    assert hardware["machine_product"] is None

@@ -72,10 +72,14 @@ Each names a symbol or a search that finds it.
   DyOHM branches assign the building rows of `OHM_coef` from computed
   coefficients; which storage-heat methods take which branch is decided by the
   flags around that block.
-- **The kernel can consume more than the bridge requires.** In
-  `src/suews/src/suews_phys_biogenco2.f95`, methods 31 to 36 take the enhanced
-  coefficients of the first present vegetation type (`iv_first`), while the
-  bridge requires the enhanced pair only on `evetr`.
+- **Which arm runs depends on the values.** In
+  `src/suews/src/suews_phys_biogenco2.f95`, methods 31 to 36 branch on
+  `all_veg_present`, which is true when every vegetation type is present or
+  when the evergreen coefficients are all valid values. The first arm uses the
+  evergreen (`ivConif`) enhanced pair; only the other arm uses the first
+  present vegetation type (`iv_first`). The bridge requires the enhanced pair
+  only on `evetr`. Trace which arm the dumped inputs reach before declaring a
+  read on another surface.
 - **Vendored code is a consumer.** SPARTACUS lives in
   `src/suews/ext_lib/spartacus-surface/`; follow arguments into it.
 

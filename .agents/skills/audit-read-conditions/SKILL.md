@@ -1,6 +1,6 @@
 ---
 name: audit-read-conditions
-description: Check the read conditions declared on SUEWS schema fields (read_when, required_when) against what the model source actually reads, in the Python data model, the Rust bridge, the Fortran kernel and Python consumers, and turn each finding into a declaration. Use when a PR adds or changes a declaration, changes a consumer of a config field, when the validator engine and the Phase A pre-check disagree on a field, or for a maintenance sweep.
+description: Check the read conditions declared on SUEWS schema fields (read_when, required_when) against what the model source actually reads, in the Python data model, the Rust bridge, the Fortran kernel and Python consumers, and propose the corrected declaration for each finding. Use when a PR adds or changes a declaration, changes a consumer of a config field, when the validator engine and the Phase A pre-check disagree on a field, or for a maintenance sweep.
 ---
 
 # Audit Read Conditions
@@ -9,8 +9,9 @@ A schema field is not always read: whether it is depends on model switches and
 sometimes on site data. The schema declares this (`read_when`, and
 `required_when` for presence; gh#2672). A declaration is a claim about the
 model source, and the source moves. This skill checks declarations against
-the code that consumes each field and says how a finding becomes a
-declaration.
+the code that consumes each field and ends with findings and, where a
+declaration is wrong, the declaration it proposes. It does not edit the
+schema: a declaration change is a separate, separately requested PR.
 
 What "read" and "required" mean, which route counts as "the running model",
 and the declaration format are stated once, in the module docstring of
@@ -40,35 +41,35 @@ Not for: validating a user's YAML (`suews`), deciding a schema version bump
 
 - **Revision**: a commit SHA. Work in a detached worktree of it.
 - **Fields**: path patterns or families.
-- **Route**: the route the definition names (at the time of writing, the YAML
-  route: the dumped configuration, the bridge, the kernel and the Python steps
-  that prepare kernel inputs, for a fresh run). Other routes (the standalone
-  engine CLI, a restart from a checkpoint, the validator's Phase B
-  adjustments) are out of scope unless traced; list them as not covered.
+- **Route**: the route the `read_when.py` definition names. This skill adds
+  one limit of its own: a fresh run. A restart from a checkpoint, and any route
+  the definition does not name (for example the standalone engine CLI, or the
+  validator's Phase B adjustments), are out of scope unless traced; list them
+  as not covered.
 
 ## Procedure
 
 ### 1. Read what is declared
 
-Compile the declarations (no kernel build needed; the data model needs
-`pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`):
+Compile the declarations with `compile_activation_graph()` from
+`src/supy/data_model/validation/read_conditions.py` (no kernel build needed;
+the data model needs `pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`; run
+with `PYTHONPATH=src`). Use the attributes and methods that module documents
+at the pinned revision to record, per path pattern:
 
-```bash
-PYTHONPATH=src python -c "
-from supy.data_model.validation.read_conditions import compile_activation_graph
-g = compile_activation_graph()
-for p, n in g.nodes.items():
-    if p.endswith('<field>'):
-        print(p, n.condition, n.site.name if n.site else None)
-"
-```
+- the effective read condition and the effective presence condition (or that
+  none is declared), as compiled, not as written on one field: a condition
+  can come from the field, its class default, a per-child entry on the
+  holding field, or an ancestor;
+- every declaration site that contributes to them, so that a proposed change
+  is made at the right site.
 
-Record, per path pattern, the read condition, the presence condition if
-declared, and the declaration site. While the validator keeps its own
-predicates (`validation/engine.py`, `validation/pipeline/phase_a.py`), note
-their answers too; where they differ from the declaration, the parity test
-(`test/unit/test_read_conditions.py`) is what measures it, so cite the test
-rather than re-deriving walker behaviour by hand.
+While the validator keeps its own predicates, note their answers too, each
+for what it is. The parity test (`test/unit/test_read_conditions.py`) compares
+the compiled read answers with the in-memory engine on the settings it
+enumerates; cite it for that comparison only. It does not measure the Phase A
+pre-check or presence: for those, trace the predicate at the counterexample
+setting, or run it there, and report its answer separately.
 
 ### 2. List every spelling
 
@@ -78,13 +79,16 @@ Collect the public YAML name, legacy fused names
 example `stebbs` into `stebbsmethod`), flat keys the bridge reads, and the
 Rust and Fortran component names. Grep for all of them in every later step.
 
-### 3. Bridge: what omission does
+### 3. What omission does
 
-Grep `src/suews_bridge/src/` for every spelling and open every hit. Helper
-names are hints only (see `references/traps.md`). For each hit record the
-missing-key branch (error, `None`, default, or a fallback to another field)
-and the flag that turns any requirement on, traced to its switch or site data.
-An error on omission is the presence layer.
+Follow omission to every consumer on the route in scope, not only the bridge:
+Python steps that prepare kernel inputs can stop a run too (for example
+`src/supy/util/_forcing.py`). In the bridge, grep `src/suews_bridge/src/` for
+every spelling and open every hit; helper names are hints only (see
+`references/traps.md`). For each consumer record the missing-key branch
+(error, `None`, default, or a fallback to another field) and the flag that
+turns any requirement on, traced to its switch or site data. Whether a stop
+counts as "required" is the definition's call.
 
 ### 4. Kernel and Python consumers: follow every use
 
@@ -110,16 +114,20 @@ as the declaration (switches, site data), for both layers, and compare:
   (or require) it;
 - **under-includes**: source reads (or requires) it where the declaration does
   not;
+- **both directions**: each includes settings the other misses;
+- **no declaration**: no presence declaration exists, so there is no claim to
+  compare (say what source requires, if traced);
 - **unsettled**: a gate could not be traced; say which and what is missing.
 
-Each disagreement names one counterexample setting. Cite consumers and gates
+Each direction claimed names one counterexample setting (two for both
+directions). Cite consumers and gates
 as `path::symbol` with the line at the pinned SHA. A claim that a field has no
 consumer gives the grep command, the directories searched and the SHA.
 
-### 6. Turn a finding into a declaration
+### 6. Propose the declaration
 
-When a finding changes a declaration, write it so the stored condition is the
-one the code tests:
+When a finding means a declaration is wrong, propose the corrected one in the
+findings, written so the stored condition is the one the code tests:
 
 - **Per surface or per position**: a condition that differs by surface goes
   on that position (`read_when_fields` on the holding field, or the field of
@@ -129,30 +137,38 @@ one the code tests:
   adds left to right.
 - **Thresholds** the code compares in single precision are written with the
   `f32` helper.
-- **Presence** (`required_when`) is written only where the bridge's
-  missing-key branch was read; it is ANDed with the read condition by the
-  compiler.
-- **Validator predicates**: while the engine and Phase A keep their own
-  predicates, a declaration that differs from them because source says so is
-  listed with its source lines where the parity test records known
-  differences, not hidden.
+- **Presence** (`required_when`) is proposed only where the omission branch
+  of every consumer on the route was read (step 3). Check the compiled result:
+  how presence and read combine is the compiler's, stated in `read_when.py`,
+  so a setting that is required must also be inside the read condition.
+- **Validator predicates**: where a proposed declaration would differ from
+  the engine's answer, say so and give the source lines, so the change can
+  record it where the parity test lists known differences.
 
-The declaration change goes in its own PR with the findings as evidence. Who
-accepts a change to what users must supply, or to what the validator reports,
-is set by `.claude/rules/autonomous-workflow.md` ("Gates").
+Making the change is a separate PR, opened when someone asks for it, with the
+findings as evidence. Who accepts a change to what users must supply, or to
+what the validator reports, is set by `.claude/rules/autonomous-workflow.md`
+("Gates").
 
 ## Evidence
 
-A finding from reading code is **inferred**. Without a kernel build (most
-cloud sessions) every finding is inferred: say so, give the premise, and name
-the run that would test it. Never write "verified", "confirmed" or "observed"
+A finding from reading code is **inferred**. Label evidence at the layer it
+was exercised: a Python step can be run without a kernel build (for example
+calling `convert_observed_soil_moisture` twice with one value changed), and
+that observes the Python layer only; effects further down stay inferred.
+Without a kernel build, every finding about the bridge or the kernel is
+inferred: say so, give the premise, and name the run that would test it. Never write "verified", "confirmed" or "observed"
 of a source reading, and never substitute documentation or validator messages
 for the consumer code; if the consumer cannot be found, the finding is
 unsettled.
 
-With a build, observations run one way: a changed output from a paired run
-(values differing only in the field) shows the field is read in that setting;
-a failed load with the field removed shows it is required for that input. No
+With a build, observations run one way. A paired run (values differing only
+in the field) that changes an output shows a read only once the differing
+column is traced to a computed quantity that changed: a value copied into an
+output column changes that column without being read under the definition. A
+run that stops when the field is removed from the document actually loaded,
+where the same document with the field present runs, shows it is required for
+that input. No
 difference, or a load that succeeds, shows nothing beyond that pair or that
 input. A claim that a field is unread, or that two conditions are equal over a
 domain, stays inferred unless the observations cover it.
@@ -170,7 +186,8 @@ Declared: read <condition>; required <condition or "not declared"> at <site>
 Source: read <condition>; required <condition or "never">
 Consumers: <layer> <path::symbol:line>, ...
 Gates: <path::symbol:line>, ...
-Verdict: read <verdict>; required <verdict>   Counterexample: <setting>
+Verdict: read <verdict>; required <verdict>   Counterexamples: <settings>
+Proposed declaration: <read_when / required_when at <site>, or "none">
 Evidence: inferred (<premise>; test by <run>) | observed (<steps, result>)
 ```
 

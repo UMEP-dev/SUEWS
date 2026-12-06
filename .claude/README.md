@@ -65,7 +65,7 @@ Shared governance, path-scoped rules, skills, review subagents, hooks, and valid
     |-- lint-code/         # Operation: static style and contract linters
     |-- verify-build/      # Operation: build graph and packaging checks
     |-- audit-docs/        # Operation: docs ASCII + bib topic-tag checks
-    |-- audit-read-conditions/  # Operation: schema read conditions vs model source (read-only)
+    |-- audit-read-conditions/  # Operation: schema read conditions vs model source; proposes, never edits
     |-- exercise-docs/     # Operation: compile pages, run journeys, draft findings
     |   |-- SKILL.md
     |   `-- references/    # record-format.md, example.md, pilot.md and modes.md

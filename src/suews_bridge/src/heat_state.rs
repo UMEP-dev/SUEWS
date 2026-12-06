@@ -1036,4 +1036,16 @@ mod tests {
         let err = heat_state_from_values_payload(&payload).expect_err("rank mismatch should fail");
         assert_eq!(err, BridgeError::BadState);
     }
+
+    #[test]
+    fn map_keys_address_the_named_members() {
+        let mut state =
+            heat_state_default_from_fortran().expect("default state should be available");
+        state.kclear = 123.0;
+        state.qh_lumps = -8.5;
+
+        let mapped = heat_state_to_map(&state);
+        assert_eq!(mapped.get("kclear"), Some(&123.0));
+        assert_eq!(mapped.get("qh_lumps"), Some(&-8.5));
+    }
 }

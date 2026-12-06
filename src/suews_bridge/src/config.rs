@@ -456,4 +456,26 @@ mod tests {
         let err = SuewsConfig::from_flat(&flat).expect_err("fractional integer should fail");
         assert_eq!(err, BridgeError::BadState);
     }
+
+    #[test]
+    fn map_keys_address_the_named_members() {
+        let mut state =
+            suews_config_default_from_fortran().expect("default state should be available");
+        state.water_use_method = 2;
+        state.use_sw_direct_albedo = true;
+        state.flag_test = true;
+        state.control_ehc_initial_profile = false;
+        state.resistance_ehc_indoor_roof = 0.25;
+        state.resistance_ehc_indoor_wall = 0.30;
+        state.control_ehc_stability = 2;
+
+        let mapped = suews_config_to_map(&state);
+        assert_eq!(mapped.get("water_use_method"), Some(&2.0));
+        assert_eq!(mapped.get("use_sw_direct_albedo"), Some(&1.0));
+        assert_eq!(mapped.get("flag_test"), Some(&1.0));
+        assert_eq!(mapped.get("control_ehc_initial_profile"), Some(&0.0));
+        assert_eq!(mapped.get("resistance_ehc_indoor_roof"), Some(&0.25));
+        assert_eq!(mapped.get("resistance_ehc_indoor_wall"), Some(&0.30));
+        assert_eq!(mapped.get("control_ehc_stability"), Some(&2.0));
+    }
 }

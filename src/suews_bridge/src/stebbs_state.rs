@@ -1937,6 +1937,22 @@ mod tests {
     }
 
     #[test]
+    fn map_keys_address_the_named_members() {
+        let mut state =
+            stebbs_state_default_from_fortran().expect("default state should be available");
+        state.kdown2d = 410.0;
+        state.zarray[0] = 12.0;
+        state.zarray[1] = 13.0;
+        state.iter_safe = true;
+
+        let mapped = stebbs_state_to_map(&state);
+        assert_eq!(mapped.get("kdown2d"), Some(&410.0));
+        assert_eq!(mapped.get("zarray.1"), Some(&12.0));
+        assert_eq!(mapped.get("zarray.2"), Some(&13.0));
+        assert_eq!(mapped.get("iter_safe"), Some(&1.0));
+    }
+
+    #[test]
     fn populated_buildings_flat_and_payload_roundtrip() {
         let mut state =
             stebbs_state_default_from_fortran().expect("default state should be available");

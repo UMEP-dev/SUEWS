@@ -111,31 +111,20 @@ def _normalise_config_for_current_schema(config: object) -> object:
     representations (such as flat ``stebbs: 0`` plus flat STEBBS switches) and
     valid numeric-string ``sfr`` scalars consistently under ``suggest``,
     ``off``, and ``apply``, while invalid strings and booleans stay untouched.
+
+    Fields the model does not read under the document's switches are removed
+    from the copy, so the JSON Schema check does not judge them (gh#2363).
+    Whether a field is read is the read condition declared on the schema
+    (``validation.read_conditions``), the same answer the Phase A pre-check
+    uses; ``schema.json`` itself is not changed.
     """
     if not isinstance(config, dict):
         return config
+    from copy import deepcopy
+
     from ..data_model.core.field_renames import fold_stebbs_physics
-    from ..data_model.core.type import (
-        is_anthropogenic_emissions_active,
-        site_any_veg_active,
-        site_non_water_active,
-        site_rsl_may_run,
-        site_runoff_to_water_active,
-    )
-    from ..data_model.validation.pipeline.phase_a import (
-        _BIOGENIC_CO2_SURFACE_FIELDS,
-        _EHC_IMPLICIT_PHYSICS_FIELDS,
-        _OHM_SURFACE_FIELDS,
-        _SNOW_SURFACE_FIELDS,
-        _SPARTACUS_ONLY_VL_FIELDS,
-        _resolve_phase_a_physics_context,
-        _surface_thermal_layer_contract,
-    )
-    from ..data_model.validation.rules.hard_invariants import (
-        coerce_land_cover_fraction,
-        is_modelled_irrigation_active,
-    )
     from ..data_model.validation.normalise import normalise_config
+    from ..data_model.validation.pipeline.phase_a import _phase_a_read_view
 
     schema_cfg = normalise_config(config).data
     model = schema_cfg.get("model")
@@ -144,188 +133,106 @@ def _normalise_config_for_current_schema(config: object) -> object:
             model["physics"], "model.physics", warn=False
         )
         flatten_physics_in_config(schema_cfg)
-    # Strip inactive scheme-gated fields on the schema copy so current JSON
-    # Schema matches the conditional SUEWSConfig contract (gh#2363) without
-    # modifying schema.json; active fields remain strictly validated by both
-    # Draft7Validator and SUEWSConfig.from_yaml().
-    physics = model.get("physics") if isinstance(model, dict) else None
-    has_physics = isinstance(physics, dict) and bool(physics)
-    ctx = _resolve_phase_a_physics_context(schema_cfg) if has_physics else None
-    if has_physics and ctx is not None:
-        if not ctx["ohm_active"]:
-            physics.pop("ohm_inc_qf", None)
-        if ctx["stebbs_code"] == 0 and isinstance(physics.get("stebbs"), dict):
-            stebbs_phys = physics["stebbs"]
-            for key in list(stebbs_phys.keys()):
-                if key not in ("enabled", "parameters"):
-                    stebbs_phys.pop(key, None)
-        if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-            physics.pop("ehc_surface_coupling", None)
-        if (ctx["sh_code"] is not None and ctx["sh_code"] != 5) or (
-            ctx["ehc_coupling_code"] == 0
-        ):
-            for key in _EHC_IMPLICIT_PHYSICS_FIELDS:
-                physics.pop(key, None)
-    water_use_raw = (
-        physics["water_use"]
-        if isinstance(physics, dict) and "water_use" in physics
-        else 0
-    )
-    sites = schema_cfg.get("sites")
-    if isinstance(sites, list):
-        for site in sites:
-            if not isinstance(site, dict):
-                continue
-            props = site.get("properties")
-            if isinstance(props, dict):
-                irr = props.get("irrigation")
-                if isinstance(irr, dict) and not is_modelled_irrigation_active(
-                    water_use_raw, irr
-                ):
-                    for key in (
-                        "ie_start",
-                        "ie_end",
-                        "faut",
-                        "wuprofa_24hr",
-                        "wuprofm_24hr",
-                    ):
-                        irr.pop(key, None)
-                land_cover = props.get("land_cover")
-                if ctx is not None:
-                    if not ctx["spartacus_active"]:
-                        props.pop("spartacus", None)
-                    if not ctx["vl_active"]:
-                        props.pop("vertical_layers", None)
-                    elif isinstance(props.get("vertical_layers"), dict):
-                        vl_dict = props["vertical_layers"]
-                        if not ctx["spartacus_active"]:
-                            for key in _SPARTACUS_ONLY_VL_FIELDS:
-                                vl_dict.pop(key, None)
-                        elif ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-                            # Facet thermal_layers is only active when both EHC and SPARTACUS are active.
-                            for facet_key in ("roofs", "walls"):
-                                facet_list = vl_dict.get(facet_key)
-                                if isinstance(facet_list, list):
-                                    for facet in facet_list:
-                                        if isinstance(facet, dict):
-                                            facet.pop("thermal_layers", None)
-                    if ctx["snow_code"] == 0:
-                        props.pop("snow", None)
-                    elif (
-                        isinstance(props.get("snow"), dict)
-                        and isinstance(land_cover, dict)
-                        and not site_non_water_active(land_cover)
-                    ):
-                        props["snow"].pop("snow_profile_24hr", None)
-                    if ctx["stebbs_code"] == 0:
-                        props.pop("building_archetype", None)
-                        if not ctx["shared_stebbs_temps"]:
-                            props.pop("stebbs", None)
-                        elif isinstance(props.get("stebbs"), dict):
-                            for key in list(props["stebbs"].keys()):
-                                if key not in ctx["shared_stebbs_temps"]:
-                                    props["stebbs"].pop(key, None)
-                    if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-                        props.pop("soil_observation", None)
-                    if not is_anthropogenic_emissions_active(
-                        ctx["em_code"]
-                    ) and isinstance(props.get("anthropogenic_emissions"), dict):
-                        props["anthropogenic_emissions"].pop("co2", None)
-                        props["anthropogenic_emissions"].pop("heat", None)
-                    if not ctx["roughness_in_active"]:
-                        props.pop("z0m_in", None)
-                        props.pop("zdm_in", None)
-                    if not ctx["narp_active"]:
-                        props.pop("narp_trans_site", None)
-                    if not ctx["lambda_c_active"]:
-                        props.pop("lambda_c", None)
-                    if isinstance(land_cover, dict):
-                        if not site_non_water_active(land_cover):
-                            props.pop("pipe_capacity", None)
-                            props.pop("pipecapacity", None)
-                        if not site_runoff_to_water_active(land_cover):
-                            props.pop("runofftowater", None)
-                        if not site_rsl_may_run(ctx["rsl_code"], land_cover):
-                            props.pop("n_buildings", None)
-                            props.pop("h_std", None)
-                if isinstance(land_cover, dict):
-                    veg_active = site_any_veg_active(land_cover)
-                    for surf_name, surface in land_cover.items():
-                        if not isinstance(surface, dict):
-                            continue
-                        if "sfr" in surface:
-                            raw_sfr = surface["sfr"]
-                            if isinstance(raw_sfr, str):
-                                parsed = coerce_land_cover_fraction(raw_sfr)
-                                if parsed is not None:
-                                    surface["sfr"] = parsed
-                            elif isinstance(raw_sfr, dict) and isinstance(
-                                raw_sfr.get("value"), str
-                            ):
-                                parsed = coerce_land_cover_fraction(raw_sfr["value"])
-                                if parsed is not None:
-                                    raw_sfr["value"] = parsed
-                        if ctx is not None:
-                            if ctx["smd_code"] is not None and ctx["smd_code"] != 1:
-                                surface.pop("soil_field_capacity", None)
-                            if ctx["snow_code"] == 0:
-                                for key in _SNOW_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            if not ctx["ohm_active"]:
-                                for key in _OHM_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            if not ctx["bioco2_active"]:
-                                for key in _BIOGENIC_CO2_SURFACE_FIELDS:
-                                    surface.pop(key, None)
-                            require_all_tl, check_supplied_k_cp = (
-                                _surface_thermal_layer_contract(
-                                    ctx["sh_code"], surf_name
-                                )
-                            )
-                            if not require_all_tl and not check_supplied_k_cp:
-                                surface.pop("thermal_layers", None)
-                            elif not require_all_tl and check_supplied_k_cp:
-                                tl_raw = surface.get("thermal_layers")
-                                if tl_raw is None:
-                                    surface.pop("thermal_layers", None)
-                                elif isinstance(tl_raw, dict):
-                                    tl_raw.pop("dz", None)
-                                    for tl_key in ("k", "rho_cp"):
-                                        entry = tl_raw.get(tl_key)
-                                        if entry is None or (
-                                            isinstance(entry, dict)
-                                            and "value" in entry
-                                            and entry["value"] is None
-                                        ):
-                                            tl_raw.pop(tl_key, None)
-                            if not veg_active:
-                                surface.pop("lai", None)
-                            sfr_num = coerce_land_cover_fraction(
-                                surface["sfr"].get("value")
-                                if isinstance(surface.get("sfr"), dict)
-                                else surface.get("sfr")
-                            )
-                            if surf_name != "water" and sfr_num == 0.0:
-                                surface.pop("waterdist", None)
-            initial_states = site.get("initial_states")
-            if ctx is not None and isinstance(initial_states, dict):
-                if not ctx["spartacus_active"]:
-                    initial_states.pop("roofs", None)
-                    initial_states.pop("walls", None)
-                if ctx["sh_code"] is not None and ctx["sh_code"] != 5:
-                    for state_val in initial_states.values():
-                        if isinstance(state_val, dict):
-                            state_val.pop("temperature", None)
-                            wrapped_list = state_val.get("value")
-                            if isinstance(wrapped_list, list):
-                                for facet_state in wrapped_list:
-                                    if isinstance(facet_state, dict):
-                                        facet_state.pop("temperature", None)
-                        elif isinstance(state_val, list):
-                            for facet_state in state_val:
-                                if isinstance(facet_state, dict):
-                                    facet_state.pop("temperature", None)
+    _coerce_numeric_string_fractions(schema_cfg)
+    # The read conditions are evaluated on a separate copy, so that removing
+    # a field cannot change the answer for another.
+    view = _phase_a_read_view(deepcopy(schema_cfg))
+    _drop_unread(schema_cfg, "", view)
+    _drop_empty_diagnostic_layers(schema_cfg)
     return schema_cfg
+
+
+def _site_land_covers(schema_cfg: dict):
+    """Yield each site's ``properties.land_cover`` mapping."""
+    sites = schema_cfg.get("sites")
+    for site in sites if isinstance(sites, list) else ():
+        props = site.get("properties") if isinstance(site, dict) else None
+        land_cover = props.get("land_cover") if isinstance(props, dict) else None
+        if isinstance(land_cover, dict):
+            yield land_cover
+
+
+def _coerce_numeric_string_fractions(schema_cfg: dict) -> None:
+    """Turn a numeric-string ``sfr`` into its number, as the loader does."""
+    from ..data_model.validation.rules.hard_invariants import (
+        coerce_land_cover_fraction,
+    )
+
+    for land_cover in _site_land_covers(schema_cfg):
+        for surface in land_cover.values():
+            if not isinstance(surface, dict) or "sfr" not in surface:
+                continue
+            raw_sfr = surface["sfr"]
+            if isinstance(raw_sfr, str):
+                parsed = coerce_land_cover_fraction(raw_sfr)
+                if parsed is not None:
+                    surface["sfr"] = parsed
+            elif isinstance(raw_sfr, dict) and isinstance(raw_sfr.get("value"), str):
+                parsed = coerce_land_cover_fraction(raw_sfr["value"])
+                if parsed is not None:
+                    raw_sfr["value"] = parsed
+
+
+def _drop_empty_diagnostic_layers(schema_cfg: dict) -> None:
+    """Remove an empty ``k`` or ``rho_cp`` from thermal layers used for diagnostics only.
+
+    Under the OHM storage heat methods a surface's ``k`` and ``rho_cp`` are
+    checked when supplied but may be left empty; the schema check is not
+    asked to judge an empty one.
+    """
+    from ..data_model.core.type import resolve_storage_heat_code
+    from ..data_model.validation.pipeline.phase_a import (
+        _surface_thermal_layer_contract,
+    )
+
+    model = schema_cfg.get("model")
+    physics = model.get("physics") if isinstance(model, dict) else None
+    if not isinstance(physics, dict):
+        return
+    try:
+        sh_code = resolve_storage_heat_code(physics)
+    except (OverflowError, TypeError, ValueError):
+        sh_code = None
+    for land_cover in _site_land_covers(schema_cfg):
+        for surf_name, surface in land_cover.items():
+            if not isinstance(surface, dict):
+                continue
+            require_all, check_k_cp = _surface_thermal_layer_contract(
+                sh_code, surf_name
+            )
+            layers = surface.get("thermal_layers")
+            if require_all or not check_k_cp or not isinstance(layers, dict):
+                continue
+            for key in ("k", "rho_cp"):
+                entry = layers.get(key)
+                if entry is None or (
+                    isinstance(entry, dict)
+                    and "value" in entry
+                    and entry["value"] is None
+                ):
+                    layers.pop(key, None)
+
+
+def _drop_unread(node: object, path: str, view: object) -> None:
+    """Remove, in place, every field below *path* the model does not read."""
+    from ..data_model.validation.pipeline.phase_a import _phase_a_field_unread
+
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            _drop_unread(item, f"{path}[{index}]", view)
+        return
+    if not isinstance(node, dict):
+        return
+    if path and "value" in node and isinstance(node["value"], (dict, list)):
+        # A list or block written under ``value``: its items sit at *path*.
+        _drop_unread(node["value"], path, view)
+        return
+    for key in list(node):
+        child = f"{path}.{key}" if path else key
+        if _phase_a_field_unread(view, child):
+            del node[key]
+        else:
+            _drop_unread(node[key], child, view)
 
 
 def validate_single_file(

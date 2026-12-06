@@ -1,8 +1,11 @@
-"""Irrigation weekday flags (``irrigation.daywat``) accept only 0 or 1 (gh#517).
+"""Irrigation weekday flags (``irrigation.daywat``) accept only 0 or 1 where read (gh#517).
 
 The kernel holds ``IRRIG_daywater%<day>_flag`` as a real but uses it as an
-on/off switch, so the data model rejects any other value at load time. The
-schema shape, defaults and the meaning of 0 and 1 are unchanged.
+on/off switch, so where modelled water use reads the flags the data model
+rejects any other value at load time. Under observed water use the flags are
+not read: any finite value is kept as a placeholder, as for other parameters
+of a switched-off scheme. The schema shape, defaults and the meaning of 0 and
+1 are unchanged.
 """
 
 from __future__ import annotations
@@ -23,6 +26,8 @@ from supy.data_model.core.human_activity import IrrigationParams
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-VALID", "C-ERROR")]
 
 _INVALID_FLAGS = [0.5, 2.0, -1.0, -999.0, 1.0000001, float("nan"), float("inf")]
+_FINITE_PLACEHOLDERS = [0.5, 2.0, -1.0, -999.0]
+_NON_FINITE = [float("nan"), float("inf"), float("-inf")]
 
 
 @pytest.fixture(scope="module")
@@ -61,12 +66,11 @@ def test_daywatper_fractions_still_accepted() -> None:
 
 
 @pytest.mark.cfg
-@pytest.mark.parametrize("water_use", [0, 1], ids=["modelled", "observed"])
 def test_suews_config_rejects_invalid_daywat(
-    _sample_config_template: dict, tmp_path: Path, water_use: int
+    _sample_config_template: dict, tmp_path: Path
 ) -> None:
-    """Rejected through mapping, from_dict and YAML loads, under either water use."""
-    bad_cfg = _with_daywat(_sample_config_template, 0.5, water_use)
+    """Under modelled water use: rejected through mapping, from_dict and YAML loads."""
+    bad_cfg = _with_daywat(_sample_config_template, 0.5, 0)
 
     with pytest.raises(ValidationError, match=r"wednesday=0\.5"):
         SUEWSConfig(**copy.deepcopy(bad_cfg))
@@ -78,6 +82,37 @@ def test_suews_config_rejects_invalid_daywat(
     path_yaml.write_text(yaml.safe_dump(bad_cfg), encoding="utf-8")
     with pytest.raises(ValueError, match=r"irrigation\.daywat flags must be 0"):
         SUEWSConfig.from_yaml(path_yaml)
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("value", _FINITE_PLACEHOLDERS)
+def test_observed_water_use_keeps_finite_placeholder(
+    _sample_config_template: dict, tmp_path: Path, value: float
+) -> None:
+    """Observed water use does not read the flags, so a finite placeholder loads.
+
+    It also survives a YAML and a ``df_state`` round trip unchanged.
+    """
+    cfg = SUEWSConfig.from_dict(_with_daywat(_sample_config_template, value, 1))
+    assert cfg.sites[0].properties.irrigation.daywat.wednesday == value
+
+    path_yaml = tmp_path / "observed_daywat.yml"
+    cfg.to_yaml(str(path_yaml))
+    from_yaml = SUEWSConfig.from_yaml(path_yaml)
+    assert from_yaml.sites[0].properties.irrigation.daywat.wednesday == value
+
+    from_df = SUEWSConfig.from_df_state(cfg.to_df_state())
+    assert from_df.sites[0].properties.irrigation.daywat.wednesday == value
+
+
+@pytest.mark.cfg
+@pytest.mark.parametrize("value", _NON_FINITE)
+def test_observed_water_use_still_refuses_non_finite(
+    _sample_config_template: dict, value: float
+) -> None:
+    """A non-finite value is no placeholder: the engine reader refuses it too."""
+    with pytest.raises(ValueError, match=r"must be finite numbers or null"):
+        SUEWSConfig.from_dict(_with_daywat(_sample_config_template, value, 1))
 
 
 @pytest.mark.cfg
@@ -140,13 +175,10 @@ def test_df_state_nan_flag_refused_under_modelled_water_use(
 
 
 @pytest.mark.cfg
-@pytest.mark.parametrize("water_use", [0, 1], ids=["modelled", "observed"])
-def test_from_dict_rejects_sentinel_daywat(
-    _sample_config_template: dict, water_use: int
-) -> None:
-    """The ``-999`` missing-value sentinel is not a flag either."""
+def test_from_dict_rejects_sentinel_daywat(_sample_config_template: dict) -> None:
+    """Where the flags are read, the ``-999`` missing-value sentinel is not a flag."""
     with pytest.raises(ValueError, match=r"wednesday=-999"):
-        SUEWSConfig.from_dict(_with_daywat(_sample_config_template, -999.0, water_use))
+        SUEWSConfig.from_dict(_with_daywat(_sample_config_template, -999.0, 0))
 
 
 def _df_state_with_monday(template: dict, water_use: int, cell, dtype: str):

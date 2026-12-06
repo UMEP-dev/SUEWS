@@ -1,0 +1,514 @@
+"""One ledger of YAML field names, keyed by the schema version lineage (#2690).
+
+Every YAML field addition, rename, public alias, flat-to-nested fold and
+retirement is recorded once, as a dated :class:`Event`, in the inventory
+``field_names.tsv`` beside this module. ``at`` is a key of
+:data:`~supy.data_model.configuration.version.SCHEMA_VERSIONS`; the lineage
+order of that mapping, then the row order of the inventory, orders the events.
+The ``2026.5.devN`` cycle was collapsed into ``2026.5`` at release, so every
+event from that cycle carries ``at="2026.5"`` and keeps its relative order by
+row position (rows follow the schema history point by point). A release that
+collapses a later cycle must relabel these rows too.
+
+The inventory is built from the repository's own history.
+``scripts/data_model/harvest_field_names.py`` harvests the rename tables
+through git history, the keys the converter moves as code, the data-model
+classes at every release and schema version, and the sample configurations,
+and proposes the events that history implies. Each row cites its source:
+``schema <point>`` for a proposal, otherwise the harvested table pair or
+converter code it rests on. ``test/unit/test_field_names.py`` checks that the
+rows are the proposals apart from a named list of settled cases, and that
+every spelling the harvest found is recorded or excluded by name.
+
+The rename tables that readers and writers use today
+(``field_renames.py``, ``physics_families.py``, ``yaml_upgrade.py`` and the
+Phase A validator) are meant to become views computed from these events
+(#2690 PR 2). This module therefore imports nothing from them.
+
+Event kinds
+-----------
+``add``
+    The field first appears at ``at``, spelled ``new``; ``old`` is ``None``.
+    Upgrading past ``at`` changes nothing in a document. Every field that the
+    first point of the schema history (the 2025.10.15 release) lacks is
+    added, renamed, aliased or folded into being by an event.
+``rename``
+    The field's name changes at ``at``; upgrading a document past ``at``
+    applies it.
+``alias``
+    A public spelling for an attribute that keeps its internal name
+    (``snow`` -> ``snow_use``); also accepted in current-version documents.
+``fold``
+    A flat key moves under a nested block; ``new`` is the dotted path inside
+    the owner (``capacitance`` -> ``stebbs.capacitance``).
+``retire``
+    The field is dropped; ``reason`` says why and ``new`` is ``None``.
+
+The kind and the version decide who acts on an event; no event carries a
+per-reader switch. Today's readers do not all follow that rule (the loader
+takes some old spellings and not others, the converter skips the collapsed
+``daylight_control`` hop, ``BuildingLayer`` reuses the surface table); this
+module makes no claim that its views equal them. #2690 PR 2 settles each
+difference when the readers switch to the views.
+
+``owner`` is the Pydantic model class the name lives in. ``guard`` names a
+value-dependent migration check that stays as handler code in
+``util/converter/yaml_upgrade.py``; the key mapping itself is recorded here.
+
+Every field has an explicit origin: the 2025.10.15 release, or the event that
+creates it. A spelling first seen as an event's ``new`` (or as a public alias)
+did not exist before that event; a spelling an event changes, with no event
+creating it, has named its field since the lineage root.
+
+``owner`` also covers the model classes that inherit from it: the views of
+``GrassProperties`` include the ``SurfaceProperties`` events. A class that
+reuses another's names without inheriting them gets events of its own
+(``BuildingLayer``).
+
+Scope
+-----
+Recorded: additions, renames, public aliases, folds and retirements of YAML
+field names inside the model tree, from the lineage root to the current
+schema, each with the schema version whose handler or release introduced it.
+Every spelling the harvest finds (in the history of the rename tables of
+``field_renames``, ``physics_families``, ``df_column_renames``, the Phase A
+validator and ``yaml_upgrade``, in the keys the converter moves as code, in
+the data-model classes and in the sample configurations) is either recorded
+here or named by ``test/unit/test_field_names.py`` as out of scope. Not
+recorded:
+
+- Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``); they
+  never reach the YAML surface.
+- The spellings the Fortran/Rust bridge keys state on (legacy column names
+  such as ``cpanohm``); they belong with the bridge consumer, not here.
+- Changes to accepted *values* (selector strings such as the retired
+  ``frontal_area_index`` synonyms at ``2026.6.dev14``, profile key forms);
+  those stay in the handlers.
+- Nested physics-family input forms (``storage_heat.ohm.include_qf``); they
+  are value forms read by ``physics_families``.
+- Fields still accepted but ignored ahead of removal (``gdd_full``,
+  ``sdd_full``, ``lai_type`` at ``2026.6.dev23``); they get a ``retire`` when
+  a schema drops them.
+"""
+
+from dataclasses import dataclass
+from functools import cache, lru_cache
+from importlib import import_module
+from pathlib import Path
+
+from pydantic import BaseModel
+
+from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
+
+KINDS: tuple[str, ...] = ("add", "rename", "alias", "fold", "retire")
+
+# ``rank`` components. A nested spelling outranks a flat one; within a shape a
+# public alias outranks the current name, which outranks a legacy spelling.
+# ``10 * shape + role`` reproduces the hand scores nested +10, public 3,
+# current 2, legacy 1.
+SHAPE_FLAT = 0
+SHAPE_NESTED = 1
+ROLE_UNKNOWN = 0
+ROLE_LEGACY = 1
+ROLE_CURRENT = 2
+ROLE_PUBLIC = 3
+
+
+class LedgerError(ValueError):
+    """Raised when the events contradict each other."""
+
+
+@dataclass(frozen=True)
+class Event:
+    """One dated change to a YAML field name.
+
+    Parameters
+    ----------
+    owner : str
+        Pydantic model class the name lives in, e.g. ``"ModelPhysics"``.
+    at : str
+        Key of ``SCHEMA_VERSIONS`` at which the change takes effect.
+    kind : str
+        One of ``add``, ``rename``, ``alias``, ``fold``, ``retire``.
+    old : str or None
+        Spelling before the change (the public spelling for ``alias``);
+        ``None`` for ``add``.
+    new : str or None
+        Spelling after the change (the internal name for ``alias``, a dotted
+        path for ``fold``); ``None`` for ``retire``.
+    guard : str or None
+        Name of a value-dependent migration check kept as handler code.
+    reason : str or None
+        Why the field was dropped; required for ``retire``.
+    ref : str or None
+        Issue or pull request, when the repository records one.
+    """
+
+    owner: str
+    at: str
+    kind: str
+    old: str | None
+    new: str | None
+    guard: str | None = None
+    reason: str | None = None
+    ref: str | None = None
+
+    def __post_init__(self) -> None:
+        """Reject an event whose fields do not fit its kind."""
+        if self.kind not in KINDS:
+            raise LedgerError(f"{self}: kind must be one of {KINDS}")
+        if self.kind == "add":
+            if self.old is not None or not self.new or "." in self.new:
+                raise LedgerError(f"{self}: an add has no old name and a flat new one")
+            return
+        if not self.old:
+            raise LedgerError(f"{self}: needs an old name")
+        if self.kind == "retire":
+            if self.new is not None or not self.reason:
+                raise LedgerError(
+                    f"{self}: a retire has no new name and needs a reason"
+                )
+            return
+        if not self.new or self.new == self.old:
+            raise LedgerError(f"{self}: needs a new name that differs from old")
+        if (self.kind == "fold") != ("." in self.new):
+            raise LedgerError(f"{self}: only a fold targets a dotted nested path")
+
+
+_COLUMNS = (
+    "owner",
+    "at",
+    "kind",
+    "old",
+    "new",
+    "guard",
+    "reason",
+    "ref",
+    "source",
+    "note",
+)
+
+
+def _load(path: Path) -> tuple[Event, ...]:
+    """Read the ledger rows from the tab-separated inventory at *path*.
+
+    ``source`` (the evidence each row rests on) and ``note`` are kept in the
+    file for readers and the coverage tests; an event carries the rest.
+    """
+    rows = path.read_text(encoding="utf-8").splitlines()
+    if tuple(rows[0].split("\t")) != _COLUMNS:
+        raise LedgerError(f"{path.name}: header must be {_COLUMNS}")
+    events = []
+    for number, row in enumerate(rows[1:], start=2):
+        cells = row.split("\t")
+        if len(cells) != len(_COLUMNS):
+            raise LedgerError(f"{path.name}:{number}: expected {len(_COLUMNS)} columns")
+        record = dict(zip(_COLUMNS, cells))
+        if not record["source"]:
+            raise LedgerError(f"{path.name}:{number}: every row cites its source")
+        events.append(
+            Event(
+                record["owner"],
+                record["at"],
+                record["kind"],
+                record["old"] or None,
+                record["new"] or None,
+                guard=record["guard"] or None,
+                reason=record["reason"] or None,
+                ref=record["ref"] or None,
+            )
+        )
+    return tuple(events)
+
+
+INVENTORY = Path(__file__).with_name("field_names.tsv")
+EVENTS: tuple[Event, ...] = _load(INVENTORY)
+
+_LINEAGE: tuple[str, ...] = tuple(SCHEMA_VERSIONS)
+
+
+def _index(version: str) -> int:
+    """Return the lineage position of *version*."""
+    try:
+        return _LINEAGE.index(version)
+    except ValueError:
+        raise LedgerError(f"unknown schema version {version!r}") from None
+
+
+@lru_cache(maxsize=1)
+def _ordered() -> tuple[Event, ...]:
+    """Return the events in lineage order, keeping list order within a version."""
+    return tuple(sorted(EVENTS, key=lambda event: _index(event.at)))
+
+
+@cache
+def _model_classes() -> dict[str, type]:
+    """Map each data-model class name to its class, for inherited owners.
+
+    Imported lazily: the data-model modules may come to read this ledger, so
+    importing them at module level would make an import cycle.
+    """
+    import_module(".config", __package__)  # defines every model class
+    found: dict[str, list[type]] = {}
+    pending = [BaseModel]
+    while pending:
+        cls = pending.pop()
+        for sub in cls.__subclasses__():
+            pending.append(sub)
+            if sub.__module__.startswith("supy.data_model."):
+                found.setdefault(sub.__name__, []).append(sub)
+    clashes = {
+        name: classes for name, classes in found.items() if len(set(classes)) > 1
+    }
+    if clashes:
+        raise LedgerError(f"model class names are not unique: {sorted(clashes)}")
+    return {name: classes[0] for name, classes in found.items()}
+
+
+@cache
+def _scope(owner: str) -> frozenset[str]:
+    """Return *owner* and every base class of it that owns events.
+
+    A model class accepts the names its base classes accept (``GrassProperties``
+    inherits the ``SurfaceProperties`` renames), so the views of an owner
+    replay the events of its bases too. An owner that is not a data-model
+    class (a test fixture) stands alone.
+    """
+    cls = _model_classes().get(owner)
+    if cls is None:
+        return frozenset({owner})
+    recorded = {event.owner for event in EVENTS}
+    return frozenset({owner} | {base.__name__ for base in cls.__mro__} & recorded)
+
+
+@dataclass(frozen=True)
+class _Replay:
+    """The names in one owner after replaying its events up to a version."""
+
+    names: dict[str, str | None]  # spelling -> name at version (None: retired)
+    fields: dict[str, int]  # spelling -> field identity
+    public: frozenset[str]  # live public alias spellings
+    reasons: dict[str, str]  # retired spelling -> reason
+
+
+def _live(names: dict[str, str | None], spelling: str) -> bool:
+    return names.get(spelling, spelling) == spelling
+
+
+def _origins(
+    events: tuple[Event, ...], scope: frozenset[str], *, folds: bool
+) -> tuple[str, ...]:
+    """Return the spellings that name a field from the lineage root.
+
+    A field's origin is explicit: either an ``add`` dates it, or its earliest
+    recorded spelling has named it since the lineage root. That earliest
+    spelling is the ``old`` of the first event to change the field (the
+    internal name, for a field whose first event is an alias). A spelling first
+    seen as an event's ``new`` or as a public alias is not an origin.
+    """
+    seen: set[str] = set()
+    origins: list[str] = []
+    for event in events:
+        if event.owner not in scope or (event.kind == "fold" and not folds):
+            continue
+        if event.kind == "add":
+            seen.add(event.new)
+            continue
+        first = event.new if event.kind == "alias" else event.old
+        if first not in seen:
+            origins.append(first)
+        seen.update(spelling for spelling in (event.old, event.new) if spelling)
+    return tuple(origins)
+
+
+def _replay_events(
+    events: tuple[Event, ...], owner: str, version: str, *, folds: bool
+) -> _Replay:
+    """Replay *events* of *owner* up to *version*, checking they agree.
+
+    Raises
+    ------
+    LedgerError
+        If an event changes a spelling that no longer names a field, or gives
+        a field a spelling that already names another field.
+    """
+    stop = _index(version)
+    scope = _scope(owner)
+    names: dict[str, str | None] = {}
+    fields: dict[str, int] = {}
+    for spelling in _origins(events, scope, folds=folds):
+        names[spelling] = spelling
+        fields[spelling] = len(fields)
+    public: set[str] = set()
+    reasons: dict[str, str] = {}
+    for event in events:
+        if event.owner not in scope or _index(event.at) > stop:
+            continue
+        if event.kind == "fold" and not folds:
+            continue
+        if event.kind == "add":
+            if event.new in names:
+                raise LedgerError(f"{event}: {event.new!r} already names a field")
+            names[event.new] = event.new
+            fields[event.new] = len(fields)
+            continue
+        if event.kind == "alias":
+            if not _live(names, event.new) or event.old in names:
+                raise LedgerError(f"{event}: alias clashes with an existing spelling")
+            names.setdefault(event.new, event.new)
+            field = fields.setdefault(event.new, len(fields))
+            names[event.old] = event.new
+            fields[event.old] = field
+            public.add(event.old)
+            continue
+        if not _live(names, event.old):
+            raise LedgerError(f"{event}: {event.old!r} no longer names a field")
+        field = fields.setdefault(event.old, len(fields))
+        if event.kind == "retire":
+            for spelling, name in names.items():
+                if name == event.old:
+                    names[spelling] = None
+                    reasons[spelling] = event.reason
+            names[event.old] = None
+            reasons[event.old] = event.reason
+            continue
+        held = names.get(event.new, event.old)
+        if held != event.old:
+            raise LedgerError(f"{event}: {event.new!r} already names another field")
+        for spelling, name in names.items():
+            if name == event.old:
+                names[spelling] = event.new
+        names[event.old] = event.new
+        names[event.new] = event.new
+        fields[event.new] = field
+        public.discard(event.new)
+    return _Replay(names, fields, frozenset(public), reasons)
+
+
+@cache
+def _replay(owner: str, version: str, folds: bool) -> _Replay:
+    return _replay_events(_ordered(), owner, version, folds=folds)
+
+
+def owners() -> tuple[str, ...]:
+    """Return every owner the ledger records, sorted."""
+    return tuple(sorted({event.owner for event in EVENTS}))
+
+
+def renames_for(
+    owner: str | None = None, version: str = CURRENT_SCHEMA_VERSION
+) -> dict[str, str]:
+    """Map every older or public spelling to its name at *version*.
+
+    Renames and public aliases are followed; folds are not (see
+    :func:`folds_for`), so a folded key maps to its flat name. Retired
+    spellings are left out. With ``owner=None`` the owners are merged.
+
+    Raises
+    ------
+    LedgerError
+        If, when merging owners, one spelling maps to two names.
+    """
+    if owner is None:
+        merged: dict[str, str] = {}
+        for name in owners():
+            for spelling, target in renames_for(name, version).items():
+                if merged.setdefault(spelling, target) != target:
+                    raise LedgerError(
+                        f"{spelling!r} maps to {merged[spelling]!r} and {target!r}"
+                    )
+        return merged
+    names = _replay(owner, version, False).names
+    return {
+        spelling: name
+        for spelling, name in names.items()
+        if name is not None and spelling != name
+    }
+
+
+def folds_for(owner: str, version: str = CURRENT_SCHEMA_VERSION) -> dict[str, str]:
+    """Map every spelling of a folded field to its nested path at *version*."""
+    names = _replay(owner, version, True).names
+    return {
+        spelling: name
+        for spelling, name in names.items()
+        if name is not None and spelling != name and "." in name
+    }
+
+
+def retired(owner: str, version: str = CURRENT_SCHEMA_VERSION) -> dict[str, str]:
+    """Map every spelling of a field retired by *version* to the reason."""
+    return dict(_replay(owner, version, True).reasons)
+
+
+def name_at(
+    owner: str, spelling: str, version: str = CURRENT_SCHEMA_VERSION
+) -> str | None:
+    """Return the name *spelling* denotes at *version*, folds included.
+
+    Returns ``None`` for a retired field. A spelling the ledger does not know
+    is returned unchanged: the ledger records only names with a history.
+    """
+    return _replay(owner, version, True).names.get(spelling, spelling)
+
+
+def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
+    """Return the events after *v_from* up to *v_to*, in the order they apply.
+
+    The events are returned as recorded, not composed: replaying them one by
+    one takes a *v_from* document to *v_to*. Composing a chain straight to its
+    final spelling is not equivalent, because a field retired or folded later
+    in the interval would become a rename without a valid target, and because
+    when a document supplies two spellings of one field, which value survives
+    depends on the order the steps run in. That choice belongs to the consumer
+    applying the events. With *owner* the events of the owner and of the
+    model classes it inherits from are returned.
+    """
+    start, stop = _index(v_from), _index(v_to)
+    if start >= stop:
+        raise LedgerError(f"{v_from!r} does not precede {v_to!r}")
+    scope = None if owner is None else _scope(owner)
+    return tuple(
+        event
+        for event in _ordered()
+        if (scope is None or event.owner in scope) and start < _index(event.at) <= stop
+    )
+
+
+def rank(
+    owner: str, spelling: str, version: str = CURRENT_SCHEMA_VERSION
+) -> tuple[int, int]:
+    """Return ``(shape, role)`` for *spelling*; larger tuples are preferred.
+
+    ``shape`` is :data:`SHAPE_NESTED` for a dotted path, else
+    :data:`SHAPE_FLAT`. ``role`` is :data:`ROLE_PUBLIC` for a public alias,
+    :data:`ROLE_CURRENT` for the name at *version*, :data:`ROLE_LEGACY` for an
+    older accepted spelling and :data:`ROLE_UNKNOWN` for a retired spelling or
+    one the ledger does not know.
+    """
+    replayed = _replay(owner, version, True)
+    shape = SHAPE_NESTED if "." in spelling else SHAPE_FLAT
+    name = replayed.names.get(spelling)
+    if name is None:
+        role = ROLE_UNKNOWN
+    elif spelling in replayed.public:
+        role = ROLE_PUBLIC
+    elif name == spelling:
+        role = ROLE_CURRENT
+    else:
+        role = ROLE_LEGACY
+    return shape, role
+
+
+def history(owner: str, spelling: str) -> tuple[Event, ...]:
+    """Return, in lineage order, every event of the field *spelling* names."""
+    fields = _replay(owner, _LINEAGE[-1], True).fields
+    field = fields.get(spelling)
+    if field is None:
+        return ()
+    return tuple(
+        event
+        for event in _ordered()
+        if event.owner in _scope(owner)
+        and fields.get(event.new if event.old is None else event.old) == field
+    )

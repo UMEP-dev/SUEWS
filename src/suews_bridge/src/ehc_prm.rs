@@ -41,16 +41,6 @@ const EHC_LAYER_MAT_GROUPS: [[&str; 2]; 3] = [
 
 const EHC_SURF_MAT_BY_GROUP: [&str; 3] = ["k_surf", "cp_surf", "dz_surf"];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EhcPrmSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub nlayer: usize,
-    pub ndepth: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type EhcPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -315,30 +305,6 @@ pub fn ehc_prm_schema() -> Result<(usize, usize, usize), BridgeError> {
     Ok((n_flat as usize, nlayer as usize, ndepth as usize))
 }
 
-pub fn ehc_prm_schema_info() -> Result<EhcPrmSchema, BridgeError> {
-    let (flat_len, nlayer, ndepth) = ehc_prm_schema()?;
-    let schema_version_runtime = ehc_prm_schema_version_runtime()?;
-    let field_names = ehc_prm_field_names_with_dims(nlayer, ndepth);
-    let allocatable_dims = ehc_prm_dims_map(nlayer, ndepth);
-
-    if schema_version_runtime != EHC_PRM_SCHEMA_VERSION || flat_len != field_names.len() {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(EhcPrmSchema {
-        schema_version: EHC_PRM_SCHEMA_VERSION,
-        flat_len,
-        nlayer,
-        ndepth,
-        field_names,
-        allocatable_dims,
-    })
-}
-
-pub fn ehc_prm_schema_version() -> u32 {
-    EHC_PRM_SCHEMA_VERSION
-}
-
 pub fn ehc_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -354,24 +320,10 @@ pub fn ehc_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn ehc_prm_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, nlayer, ndepth) = ehc_prm_schema()?;
-    Ok(ehc_prm_field_names_with_dims(nlayer, ndepth))
-}
-
-pub fn ehc_prm_field_index(name: &str) -> Result<Option<usize>, BridgeError> {
-    let names = ehc_prm_field_names()?;
-    Ok(field_index(&names, name))
-}
-
 pub fn ehc_prm_to_map(state: &EhcPrm) -> BTreeMap<String, f64> {
     let names = ehc_prm_field_names_with_dims(state.nlayer, state.ndepth);
     let values = state.to_flat();
     names.into_iter().zip(values).collect()
-}
-
-pub fn ehc_prm_to_ordered_values(state: &EhcPrm) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn ehc_prm_to_values_payload(state: &EhcPrm) -> EhcPrmValuesPayload {
@@ -546,6 +498,20 @@ pub fn ehc_prm_default_from_fortran() -> Result<EhcPrm, BridgeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, nlayer, ndepth) = ehc_prm_schema().expect("schema should be available");
+        let runtime =
+            ehc_prm_schema_version_runtime().expect("runtime schema version should be available");
+        assert_eq!(runtime, EHC_PRM_SCHEMA_VERSION);
+        assert_eq!(
+            flat_len,
+            ehc_prm_field_names_with_dims(nlayer, ndepth).len()
+        );
+    }
 
     #[test]
     fn schema_matches_expected_dimensions() {

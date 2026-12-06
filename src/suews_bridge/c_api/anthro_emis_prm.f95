@@ -2,10 +2,9 @@
 ! SUEWS Rust bridge C API facade for anthroEMIS_PRM.
 ! -----------------------------------------------------------------------------
 module module_c_api_anthro_emis_prm
-use, intrinsic :: iso_c_binding, only: c_int, c_double, c_char
+use, intrinsic :: iso_c_binding, only: c_int, c_double
 use module_c_api_common, only: &
-   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE, &
-   copy_to_c_buffer, suews_capi_error_text
+   SUEWS_CAPI_OK, SUEWS_CAPI_BAD_BUFFER, SUEWS_CAPI_BAD_STATE
 use module_type_anthro, only: anthroEMIS_PRM
 
 implicit none
@@ -72,7 +71,6 @@ end type anthro_emis_prm_shadow
 public :: suews_anthro_emis_prm_len
 public :: suews_anthro_emis_prm_schema_version
 public :: suews_anthro_emis_prm_default
-public :: suews_anthro_emis_prm_error_message
 public :: anthro_emis_prm_unpack
 
 contains
@@ -321,20 +319,6 @@ subroutine anthro_emis_prm_unpack(flat, n_flat, state, err)
    err = SUEWS_CAPI_OK
 
 end subroutine anthro_emis_prm_unpack
-
-subroutine suews_anthro_emis_prm_error_message(code, buffer, buffer_len) bind(C, name='suews_anthro_emis_prm_error_message')
-   implicit none
-
-   integer(c_int), value, intent(in) :: code
-   character(c_char), intent(out) :: buffer(*)
-   integer(c_int), value, intent(in) :: buffer_len
-
-   character(LEN=128) :: msg
-
-   call suews_capi_error_text(code, msg)
-   call copy_to_c_buffer(msg, buffer, buffer_len)
-
-end subroutine suews_anthro_emis_prm_error_message
 
 end module module_c_api_anthro_emis_prm
 

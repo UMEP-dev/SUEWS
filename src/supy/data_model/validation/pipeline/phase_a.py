@@ -975,11 +975,11 @@ _BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
     {
         "alpha_bio_co2",
         "beta_bio_co2",
-        "beta_enh_bio_co2",
-        "alpha_enh_bio_co2",
+        "beta_enh_bioco2",
+        "alpha_enh_bioco2",
         "resp_a",
         "resp_b",
-        "min_res_bio_co2",
+        "min_res_bioco2",
         "theta_bio_co2",
     }
 )

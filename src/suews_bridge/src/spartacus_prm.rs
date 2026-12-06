@@ -28,17 +28,6 @@ const SPARTACUS_PRM_TAIL_FIELDS: [&str; 13] = [
     "veg_ssa_sw",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SpartacusPrmSchema {
-    pub schema_version: u32,
-    pub flat_len: usize,
-    pub base_flat_len: usize,
-    pub height_len: usize,
-    pub nlayer: usize,
-    pub field_names: Vec<String>,
-    pub allocatable_dims: PayloadDims,
-}
-
 pub type SpartacusPrmValuesPayload = ValuesPayloadWithDims;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -339,34 +328,6 @@ pub fn spartacus_prm_schema() -> Result<(usize, usize, usize), BridgeError> {
     Ok((n_flat as usize, height_len as usize, nlayer as usize))
 }
 
-pub fn spartacus_prm_schema_info() -> Result<SpartacusPrmSchema, BridgeError> {
-    let (flat_len, height_len, nlayer) = spartacus_prm_schema()?;
-    let schema_version_runtime = spartacus_prm_schema_version_runtime()?;
-    let field_names = spartacus_prm_field_names_with_height_len(height_len);
-    let allocatable_dims = spartacus_prm_dims_map(height_len);
-
-    if schema_version_runtime != SPARTACUS_PRM_SCHEMA_VERSION
-        || nlayer != spartacus_prm_nlayer_from_height_len(height_len)
-        || flat_len != field_names.len()
-    {
-        return Err(BridgeError::BadState);
-    }
-
-    Ok(SpartacusPrmSchema {
-        schema_version: SPARTACUS_PRM_SCHEMA_VERSION,
-        flat_len,
-        base_flat_len: SPARTACUS_PRM_BASE_FLAT_LEN,
-        height_len,
-        nlayer,
-        field_names,
-        allocatable_dims,
-    })
-}
-
-pub fn spartacus_prm_schema_version() -> u32 {
-    SPARTACUS_PRM_SCHEMA_VERSION
-}
-
 pub fn spartacus_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -385,24 +346,10 @@ pub fn spartacus_prm_schema_version_runtime() -> Result<u32, BridgeError> {
     Ok(schema_version as u32)
 }
 
-pub fn spartacus_prm_field_names() -> Result<Vec<String>, BridgeError> {
-    let (_, height_len, _) = spartacus_prm_schema()?;
-    Ok(spartacus_prm_field_names_with_height_len(height_len))
-}
-
-pub fn spartacus_prm_field_index(name: &str) -> Result<Option<usize>, BridgeError> {
-    let names = spartacus_prm_field_names()?;
-    Ok(field_index(&names, name))
-}
-
 pub fn spartacus_prm_to_map(state: &SpartacusPrm) -> BTreeMap<String, f64> {
     let names = spartacus_prm_field_names_with_height_len(state.height.len());
     let values = state.to_flat();
     names.into_iter().zip(values).collect()
-}
-
-pub fn spartacus_prm_to_ordered_values(state: &SpartacusPrm) -> Vec<f64> {
-    state.to_flat()
 }
 
 pub fn spartacus_prm_to_values_payload(state: &SpartacusPrm) -> SpartacusPrmValuesPayload {
@@ -411,11 +358,6 @@ pub fn spartacus_prm_to_values_payload(state: &SpartacusPrm) -> SpartacusPrmValu
         values: state.to_flat(),
         dims: spartacus_prm_dims_map(state.height.len()),
     }
-}
-
-pub fn spartacus_prm_from_ordered_values(values: &[f64]) -> Result<SpartacusPrm, BridgeError> {
-    let (_, height_len, _) = spartacus_prm_schema()?;
-    SpartacusPrm::from_flat_with_height_len(values, height_len)
 }
 
 pub fn spartacus_prm_from_values_payload(
@@ -487,6 +429,22 @@ pub fn spartacus_prm_default_from_fortran() -> Result<SpartacusPrm, BridgeError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        let (flat_len, height_len, nlayer) =
+            spartacus_prm_schema().expect("schema should be available");
+        let runtime = spartacus_prm_schema_version_runtime()
+            .expect("runtime schema version should be available");
+        assert_eq!(runtime, SPARTACUS_PRM_SCHEMA_VERSION);
+        assert_eq!(nlayer, spartacus_prm_nlayer_from_height_len(height_len));
+        assert_eq!(
+            flat_len,
+            spartacus_prm_field_names_with_height_len(height_len).len()
+        );
+    }
 
     #[test]
     fn schema_matches_expected_dimensions() {

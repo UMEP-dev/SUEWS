@@ -13,10 +13,13 @@ from typing import Any
 
 import pytest
 
+from scripts.suews import pytest_ci_metrics
 from scripts.suews.pytest_ci_metrics import (
+    HARDWARE_TEXT_LIMIT,
     ProcfsSampler,
     process_peak_rss_bytes,
     read_proc_process,
+    runner_hardware,
 )
 
 pytestmark = [
@@ -134,6 +137,15 @@ def test_skipped():
     assert set(metrics["phases"]) == {"collection", "session", "tests"}
     assert all(phase["duration_seconds"] >= 0 for phase in metrics["phases"].values())
     _assert_resource_contract(metrics["resources"])
+    hardware = metrics["environment"]["hardware"]
+    assert set(hardware) == {
+        "cpu_model",
+        "logical_cpus",
+        "machine_product",
+        "machine_vendor",
+    }
+    logical_cpus = hardware["logical_cpus"]
+    assert logical_cpus is None or (isinstance(logical_cpus, int) and logical_cpus >= 1)
     assert metrics["warnings"] == [
         {
             "category": "UserWarning",
@@ -150,6 +162,11 @@ def test_skipped():
     assert "UserWarning: group me" in summary
     assert "| Controller peak RSS |" in summary
     assert "| Max worker peak RSS | none |" in summary
+    runner_row = (
+        "| Runner CPU | "
+        f"{pytest_ci_metrics._hardware_summary(metrics['environment'])} |"
+    )
+    assert runner_row in summary
 
 
 @pytest.mark.smoke
@@ -545,3 +562,139 @@ def test_schema_v2_xdist_fixture_is_a_deterministic_consumer_contract() -> None:
         for worker in workers
     )
     assert metrics["resources"]["sample_count"] > 0
+
+
+def test_runner_hardware_reads_linux_cpuinfo_and_dmi(tmp_path: Path) -> None:
+    """Linux runners report the first processor's model and the DMI vendor/product."""
+    proc_root = tmp_path / "proc"
+    dmi_root = tmp_path / "dmi"
+    proc_root.mkdir()
+    dmi_root.mkdir()
+    (proc_root / "cpuinfo").write_text(
+        "processor\t: 0\nvendor_id\t: AuthenticAMD\n"
+        "model name\t: AMD EPYC 7763 64-Core Processor\n\n"
+        "processor\t: 1\nmodel name\t: Second Processor Model\n",
+        encoding="utf-8",
+    )
+    (dmi_root / "sys_vendor").write_text("Microsoft Corporation\n", encoding="utf-8")
+    (dmi_root / "product_name").write_text("Virtual Machine\n", encoding="utf-8")
+
+    hardware = runner_hardware(
+        platform_name="linux", proc_root=proc_root, dmi_root=dmi_root
+    )
+
+    assert hardware == {
+        "cpu_model": "AMD EPYC 7763 64-Core Processor",
+        "logical_cpus": os.cpu_count(),
+        "machine_product": "Virtual Machine",
+        "machine_vendor": "Microsoft Corporation",
+    }
+
+
+def test_runner_hardware_reports_none_for_what_the_platform_hides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing files give ``None``; text is ASCII-only, single-spaced and capped."""
+    assert runner_hardware(
+        platform_name="linux", proc_root=tmp_path / "no-proc", dmi_root=tmp_path
+    ) == {
+        "cpu_model": None,
+        "logical_cpus": os.cpu_count(),
+        "machine_product": None,
+        "machine_vendor": None,
+    }
+
+    monkeypatch.setenv(
+        "PROCESSOR_IDENTIFIER", "Intel64  Family 6\tModel 106 \u00ae" + "x" * 300
+    )
+    hardware = runner_hardware(platform_name="win32")
+    assert hardware["cpu_model"].startswith("Intel64 Family 6 Model 106 ?x")
+    assert len(hardware["cpu_model"]) == HARDWARE_TEXT_LIMIT == 120
+    assert hardware["machine_vendor"] is None
+    assert hardware["machine_product"] is None
+
+
+def test_runner_hardware_is_none_when_cpuinfo_has_no_model_name(tmp_path: Path) -> None:
+    """A readable cpuinfo without ``model name`` (many ARM kernels) gives ``None``."""
+    proc_root = tmp_path / "proc"
+    proc_root.mkdir()
+    (proc_root / "cpuinfo").write_text(
+        "processor\t: 0\nBogoMIPS\t: 50.00\nCPU part\t: 0xd0c\n", encoding="utf-8"
+    )
+
+    hardware = runner_hardware(
+        platform_name="linux", proc_root=proc_root, dmi_root=tmp_path
+    )
+
+    assert hardware["cpu_model"] is None
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        (subprocess.CompletedProcess([], 0, b"Apple M2 Pro\n", b""), "Apple M2 Pro"),
+        (subprocess.CompletedProcess([], 0, b"Odd \xff chip\n", b"\xfe"), "Odd ? chip"),
+        (subprocess.CompletedProcess([], 1, b"Apple M2 Pro\n", b"\xff"), None),
+        (FileNotFoundError("sysctl"), None),
+        (subprocess.TimeoutExpired("sysctl", 5), None),
+    ],
+    ids=["success", "invalid-bytes", "non-zero-exit", "missing-sysctl", "timeout"],
+)
+def test_runner_hardware_macos_probe_never_raises(
+    monkeypatch: pytest.MonkeyPatch, outcome: object, expected: str | None
+) -> None:
+    """The macOS ``sysctl`` probe degrades to ``None`` instead of raising."""
+
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        assert command == ["sysctl", "-n", "machdep.cpu.brand_string"]
+        assert kwargs["capture_output"] is True
+        assert not kwargs.get("text") and "encoding" not in kwargs
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, (int, float)) and 0 < timeout <= 10
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(pytest_ci_metrics.subprocess, "run", fake_run)
+
+    assert runner_hardware(platform_name="darwin")["cpu_model"] == expected
+
+
+@pytest.mark.parametrize(
+    ("hardware", "expected"),
+    [
+        (
+            {
+                "cpu_model": "Intel(R) Xeon(R) [x](https://e.org) <br> a|b",
+                "logical_cpus": 4,
+            },
+            "Intel\\(R\\) Xeon\\(R\\) \\[x\\]\\(https\\:\\/\\/e\\.org\\) "
+            "\\<br\\> a\\|b (4 logical)",
+        ),
+        (
+            {"cpu_model": None, "logical_cpus": None},
+            "unknown (logical CPU count unknown)",
+        ),
+        ({}, "unknown (logical CPU count unknown)"),
+    ],
+    ids=["markup-escaped", "nothing-known", "no-hardware-block"],
+)
+def test_hardware_summary_renders_literal_text(
+    hardware: dict[str, Any], expected: str
+) -> None:
+    """The step-summary cell shows the recorded text literally, never as markup."""
+    assert pytest_ci_metrics._hardware_summary({"hardware": hardware}) == expected
+
+
+@pytest.mark.parametrize("count", [2, None])
+def test_runner_hardware_reports_the_interpreter_cpu_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int | None
+) -> None:
+    """``logical_cpus`` is ``os.cpu_count()`` as the recording process sees it."""
+    monkeypatch.setattr(pytest_ci_metrics.os, "cpu_count", lambda: count)
+
+    hardware = runner_hardware(
+        platform_name="linux", proc_root=tmp_path, dmi_root=tmp_path
+    )
+
+    assert hardware["logical_cpus"] == count

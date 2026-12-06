@@ -81,6 +81,28 @@ from .profile import (
     CoolingSetpointProfile,
 )
 from .timezone_enum import TimezoneOffset
+from .read_when import (
+    EHC_SURFACE_COUPLING,
+    NET_RADIATION,
+    NON_WATER_SURFACES,
+    ROUGHNESS_LENGTH_MOMENTUM,
+    ROUGHNESS_SUBLAYER,
+    SNOW_USE,
+    SOIL_MOISTURE,
+    SPARTACUS_NET_RADIATION,
+    STEBBS_ENABLED,
+    STORAGE_HEAT,
+    always,
+    f32,
+    gt,
+    is_in,
+    land_cover_sfr,
+    lt,
+    never,
+    not_in,
+    read_when,
+    surface_present,
+)
 from ..._env import logger_supy
 from ...constants import C2K
 from ..validation.core.utils import (
@@ -1086,7 +1108,11 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
             "surfaces and to_soilstore when sfr > 0; to_evetr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1208,7 +1234,11 @@ class DectrProperties(VegetatedSurfaceProperties):
             "surfaces and to_soilstore when sfr > 0; to_dectr/to_runoff "
             "inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     ref: Optional[Reference] = None
@@ -1296,7 +1326,11 @@ class GrassProperties(VegetatedSurfaceProperties):
             "Water distribution for grass (pervious: routes to other surfaces "
             "and to_soilstore when sfr > 0; to_grass/to_runoff inapplicable)."
         ),
-        json_schema_extra={"display_name": "Water Distribution"},
+        # Read only for a surface that is present (as on the base class).
+        json_schema_extra={
+            "display_name": "Water Distribution",
+            "read_when": surface_present(),
+        },
     )
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1535,7 +1569,14 @@ class SnowParams(DataModelBase):
         },
     )
     snow_profile_24hr: HourlyProfile = Field(
-        default_factory=HourlyProfile, description="24-hour snow profile"
+        default_factory=HourlyProfile,
+        description="24-hour snow profile",
+        # Read only where some non-water surface is present.
+        json_schema_extra={
+            "read_when": read_when(
+                *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
+            )
+        },
     )
     tau_cold_snow: FlexibleRefValue(float) = Field(
         default=0.018,
@@ -3070,6 +3111,14 @@ class ArchetypeProperties(DataModelBase):
         return cls(**params)
 
 
+def _stebbs_or_implicit_ehc_read_when() -> dict:
+    """Read condition shared by STEBBS and implicit EHC: either is on."""
+    return read_when(
+        is_in(STEBBS_ENABLED, True),
+        [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
+    )
+
+
 class StebbsProperties(DataModelBase):
     """STEBBS (Surface Temperature Energy Balance for Building Surfaces) model parameters.
 
@@ -3077,7 +3126,12 @@ class StebbsProperties(DataModelBase):
     building materials properties, and thermal behaviour.
     """
 
-    model_config = ConfigDict(title="STEBBS")
+    # Read only when STEBBS is enabled, except the three air temperatures
+    # that EHC implicit coupling and DyOHM also use (they declare their own).
+    model_config = ConfigDict(
+        title="STEBBS",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
+    )
 
     # gh#1334: Fortran/Rust bridge DataFrame columns (see
     # `src/supy/_var_metadata.py`) keep the pre-gh#1334 fused-lowercase
@@ -3357,6 +3411,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Initial Indoor Temperature",
+            "read_when": _stebbs_or_implicit_ehc_read_when(),
         },
     )
     temperature_air_annual_mean: Optional[FlexibleRefValue(float)] = Field(
@@ -3365,6 +3420,8 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Annual Mean Air Temperature",
+            # Read whenever the block is (STEBBS, implicit EHC or DyOHM).
+            "read_when": always(),
         },
     )
     # Computed, not a user input: the deep soil boundary temperature is the
@@ -3385,6 +3442,7 @@ class StebbsProperties(DataModelBase):
         json_schema_extra={
             "unit": "degC",
             "display_name": "Maximum difference in monthly outdoor air temperature",
+            "read_when": _stebbs_or_implicit_ehc_read_when(),
         },
         gt=0.0,
     )
@@ -4689,6 +4747,30 @@ class LUMPSParams(DataModelBase):
         return cls(**params)
 
 
+def _roughness_in_read_when() -> dict:
+    """Read condition of the input roughness lengths: fixed z0, or not RST."""
+    return read_when(
+        is_in(ROUGHNESS_LENGTH_MOMENTUM, "fixed"),
+        not_in(ROUGHNESS_SUBLAYER, "rst"),
+    )
+
+
+def _rsl_may_run_read_when() -> dict:
+    """Read condition of the RSL building inputs: RST, or variable RSL in its range.
+
+    Variable RSL runs only where buildings and trees cover more than 0.1 of
+    the site and buildings less than 0.68 (thresholds in single precision).
+    """
+    return read_when(
+        is_in(ROUGHNESS_SUBLAYER, "rst"),
+        [
+            is_in(ROUGHNESS_SUBLAYER, "variable"),
+            gt([land_cover_sfr(s) for s in ("bldgs", "evetr", "dectr")], f32(0.1)),
+            lt(land_cover_sfr("bldgs"), f32(0.68)),
+        ],
+    )
+
+
 class SiteProperties(DataModelBase):
     """Physical and geographical characteristics of the simulation site.
 
@@ -4749,6 +4831,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Z0M In - Momentum roughness length",
+            "read_when": _roughness_in_read_when(),
         },
         default=1.0,
     )
@@ -4758,6 +4841,7 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "m",
             "display_name": "Zdm In - Zero-plane displacement height",
+            "read_when": _roughness_in_read_when(),
         },
         default=5.0,
     )
@@ -4767,6 +4851,10 @@ class SiteProperties(DataModelBase):
         json_schema_extra={
             "unit": "mm h-1",
             "display_name": "Pipe capacity - Maximum drainage rate",
+            # Read where some non-water surface is present.
+            "read_when": read_when(
+                *(gt(land_cover_sfr(s), 0.0) for s in NON_WATER_SURFACES)
+            ),
         },
         default=100.0,
     )
@@ -4774,12 +4862,27 @@ class SiteProperties(DataModelBase):
         ge=0,
         le=1,
         description="Fraction of excess water going to water bodies",
-        json_schema_extra={"unit": "1", "display_name": "Runofftowater"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Runofftowater",
+            # Read where a non-water surface and a water body are both present.
+            "read_when": read_when(
+                *(
+                    [gt(land_cover_sfr(s), 0.0), gt(land_cover_sfr("water"), f32(1e-7))]
+                    for s in NON_WATER_SURFACES
+                )
+            ),
+        },
         default=0.0,
     )
     narp_trans_site: FlexibleRefValue(float) = Field(
         description="Site-specific NARP transmission coefficient",
-        json_schema_extra={"unit": "1", "display_name": "Narp Trans Site"},
+        # No supported net radiation method reads it.
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Narp Trans Site",
+            "read_when": never(),
+        },
         default=0.2,
     )
     lumps: LUMPSParams = Field(
@@ -4789,14 +4892,27 @@ class SiteProperties(DataModelBase):
     spartacus: SPARTACUSParams = Field(
         default_factory=SPARTACUSParams,
         description="Parameters for Solar Parametrizations for Radiative Transfer through Urban Canopy Scheme",
+        json_schema_extra={
+            "read_when": read_when(is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION))
+        },
     )
     stebbs: StebbsProperties = Field(
         default_factory=StebbsProperties,
         description="Parameters for the STEBBS building energy model",
+        # STEBBS on, or a storage heat method that shares STEBBS air
+        # temperatures (implicit EHC, DyOHM).
+        json_schema_extra={
+            "read_when": read_when(
+                is_in(STEBBS_ENABLED, True),
+                [is_in(STORAGE_HEAT, "ehc"), not_in(EHC_SURFACE_COUPLING, "explicit")],
+                is_in(STORAGE_HEAT, "dyohm", "stebbs"),
+            )
+        },
     )
     building_archetype: ArchetypeProperties = Field(
         default_factory=ArchetypeProperties,
         description="Parameters for building archetypes",
+        json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
     )
     conductance: Conductance = Field(
         default_factory=Conductance,
@@ -4811,11 +4927,14 @@ class SiteProperties(DataModelBase):
         description="Parameters for anthropogenic heat and water emissions",
     )
     snow: SnowParams = Field(
-        default_factory=SnowParams, description="Parameters for snow modelling"
+        default_factory=SnowParams,
+        description="Parameters for snow modelling",
+        json_schema_extra={"read_when": read_when(not_in(SNOW_USE, "disabled"))},
     )
     soil_observation: Optional[SoilObservationConfig] = Field(
         default=None,
         description="Soil moisture observation metadata (required if SMDMethod > 0)",
+        json_schema_extra={"read_when": read_when(is_in(SOIL_MOISTURE, "observed"))},
     )
     land_cover: LandCover = Field(
         default_factory=LandCover,
@@ -4824,24 +4943,45 @@ class SiteProperties(DataModelBase):
     vertical_layers: VerticalLayers = Field(
         default_factory=VerticalLayers,
         description="Parameters for vertical layer structure",
+        # EHC or SPARTACUS; most of the block needs SPARTACUS (see the class).
+        json_schema_extra={
+            "read_when": read_when(
+                is_in(STORAGE_HEAT, "ehc"),
+                is_in(NET_RADIATION, *SPARTACUS_NET_RADIATION),
+            )
+        },
     )
 
     n_buildings: FlexibleRefValue(int) = Field(
         default=1,
         description="Number of buildings in the site",
-        json_schema_extra={"unit": "1", "display_name": "N Buildings"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "N Buildings",
+            "read_when": _rsl_may_run_read_when(),
+        },
     )
 
     h_std: FlexibleRefValue(float) = Field(
         default=10.0,
         description="Standard deviation of building heights in the site",
-        json_schema_extra={"unit": "m", "display_name": "H Std"},
+        json_schema_extra={
+            "unit": "m",
+            "display_name": "H Std",
+            "read_when": _rsl_may_run_read_when(),
+        },
     )
 
     lambda_c: FlexibleRefValue(float) = Field(
         default=0,
         description="External building surface area to plan area ratio",
-        json_schema_extra={"unit": "m2 m-2", "display_name": "Lambda C"},
+        json_schema_extra={
+            "unit": "m2 m-2",
+            "display_name": "Lambda C",
+            "read_when": read_when(
+                is_in(STORAGE_HEAT, "dyohm", "dyohm_building")
+            ),
+        },
         ge=0,
     )
 

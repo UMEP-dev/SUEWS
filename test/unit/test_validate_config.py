@@ -258,7 +258,14 @@ def _resolved_sample_dict():
     return copy.deepcopy(_resolved_sample_dict_template())
 
 
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
+@pytest.mark.parametrize(
+    "pipeline",
+    [
+        "C",
+        # CI measured the ABC case at about 22 CPU-s on the Linux reference runner.
+        pytest.param("ABC", marks=pytest.mark.medium),
+    ],
+)
 def test_site_longitude_source_compatibility(tmp_path, pipeline):
     """Run the public CLI with canonical, alias-only and duplicate input."""
     import jsonschema
@@ -367,7 +374,9 @@ def test_site_longitude_normal_pipeline(
         route = "suews-validate" if entry.startswith("standalone") else "suews"
         result = _invoke_validate_inprocess(
             route,
-            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json"],
+            # Stop mode: this test pins where each spelling is rejected.
+            [str(path), "--pipeline", pipeline, "--mode", mode, "--format", "json",
+             "--stop-on-error"],
             cwd=tmp_path,
         )
         exit_code = result.returncode
@@ -1600,6 +1609,7 @@ def test_validate_abc_failed_phase_envelope(tmp_path, failed_phase, mode):
     _write_yaml(path, payload)
     result = CliRunner().invoke(cli, [
         "validate", str(path), "-p", "ABC", "--mode", mode, "--format", "json",
+        "--stop-on-error",
     ])
 
     assert result.exit_code == 1, result.output
@@ -1686,6 +1696,7 @@ def test_validate_full_pipeline_experimental_restriction_emits_json_envelope(
             "ABC",
             "--format",
             "json",
+            "--stop-on-error",
             str(config_path),
         ],
     )

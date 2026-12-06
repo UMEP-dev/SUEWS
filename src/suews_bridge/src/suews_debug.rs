@@ -171,10 +171,6 @@ impl CompositeCodec for SuewsDebug {
     }
 }
 
-pub fn suews_debug_schema_version() -> u32 {
-    SUEWS_DEBUG_SCHEMA_VERSION
-}
-
 pub fn suews_debug_schema_version_runtime() -> Result<u32, BridgeError> {
     if suews_state_schema_version_runtime()? != suews_state_schema_version() {
         return Err(BridgeError::BadState);

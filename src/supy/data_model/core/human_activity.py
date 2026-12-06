@@ -26,6 +26,14 @@ from ..validation.core.utils import (
     warn_missing_params,
 )
 from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
+from .read_when import (
+    EMISSIONS,
+    IRRIGATION_WEEKDAYS,
+    WATER_USE,
+    is_in,
+    not_in,
+    read_when,
+)
 from .profile import (
     CANONICAL_HOUR_KEYS,
     DAY_NIGHT_PROFILE_MAX,
@@ -556,6 +564,16 @@ def _hourly_profile_from_df_state_inactive_aware(
     )
 
 
+def _modelled_irrigation_read_when() -> dict:
+    """Read condition of the irrigation settings: modelled water use, some day on."""
+    return read_when(
+        *(
+            [is_in(WATER_USE, "modelled"), is_in(f".daywat.{day}", 1.0)]
+            for day in IRRIGATION_WEEKDAYS
+        )
+    )
+
+
 class IrrigationParams(
     DataModelBase
 ):  # TODO: May need to add RefValue to the profiles here
@@ -636,6 +654,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Automatic Fraction",
+            "read_when": _modelled_irrigation_read_when(),
         },
         ge=0.0,
         le=1.0,
@@ -645,14 +664,22 @@ class IrrigationParams(
         ge=1,
         le=366,
         description="Integer day of year (1-366) when irrigation starts",
-        json_schema_extra={"unit": "1", "display_name": "Irrigation Start Day"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation Start Day",
+            "read_when": _modelled_irrigation_read_when(),
+        },
     )
     ie_end: Optional[FlexibleRefValue(int)] = Field(
         default=None,
         ge=1,
         le=366,
         description="Integer day of year (1-366) when irrigation ends",
-        json_schema_extra={"unit": "1", "display_name": "Irrigation End Day"},
+        json_schema_extra={
+            "unit": "1",
+            "display_name": "Irrigation End Day",
+            "read_when": _modelled_irrigation_read_when(),
+        },
     )
 
     @model_validator(mode="wrap")
@@ -905,6 +932,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Water Use Profile Automatic (24hr)",
+            "read_when": _modelled_irrigation_read_when(),
         },
     )
     wuprofm_24hr: HourlyProfile = Field(
@@ -913,6 +941,7 @@ class IrrigationParams(
         json_schema_extra={
             "unit": "1",
             "display_name": "Water Use Profile Manual (24hr)",
+            "read_when": _modelled_irrigation_read_when(),
         },
     )
 
@@ -2262,12 +2291,18 @@ class AnthropogenicEmissions(DataModelBase):
     heat: AnthropogenicHeat = Field(
         description="Anthropogenic heat emission parameters",
         default_factory=AnthropogenicHeat,
-        json_schema_extra={"display_name": "Heat"},
+        json_schema_extra={
+            "display_name": "Heat",
+            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+        },
     )
     co2: CO2Params = Field(
         description="CO2 emission parameters",
         default_factory=CO2Params,
-        json_schema_extra={"display_name": "CO2"},
+        json_schema_extra={
+            "display_name": "CO2",
+            "read_when": read_when(not_in(EMISSIONS, "observed", "stebbs")),
+        },
     )
 
     ref: Optional[Reference] = None

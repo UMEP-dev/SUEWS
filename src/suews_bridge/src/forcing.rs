@@ -104,10 +104,6 @@ macro_rules! suews_fields {
             }
         }
 
-        pub const SUEWS_FORCING_BASE_FIELDS: &[&str] = &[
-            $(stringify!($field),)*
-        ];
-
         pub const FIELD_DESCRIPTORS: &[FieldDescriptor] = &[
             $(
                 FieldDescriptor {
@@ -157,15 +153,6 @@ macro_rules! suews_fields {
                 }
 
                 Ok(state)
-            }
-            
-            pub fn from_ordered_values(values: &[f64]) -> Result<Self, BridgeError> {
-                if values.len() < SUEWS_FORCING_BASE_FLAT_LEN {
-                    return Err(BridgeError::BadBuffer);
-                }
-
-                let ts5mindata_ir_len = values.len() - SUEWS_FORCING_BASE_FLAT_LEN;
-                Self::from_flat_with_ts_len(values, ts5mindata_ir_len)
             }
             
             pub fn to_flat(&self) -> Vec<f64> {
@@ -229,13 +216,6 @@ suews_fields! {
     // (tair_av_5d, 1, ["tair_av_5d"], InterpKind::Instantaneous),
 }
 
-pub fn field_by_name(name: &str) -> Option<SuewsField> {
-    FIELD_DESCRIPTORS
-        .iter()
-        .find(|d| d.field.name().eq_ignore_ascii_case(name))
-        .map(|d| d.field)
-}
-
 pub fn descriptor_by_name(name: &str) -> Result<&'static FieldDescriptor, BridgeError> {
     FIELD_DESCRIPTORS
         .iter()
@@ -253,14 +233,6 @@ fn parse_ts5mindata_ir_field_index(name: &str) -> Option<usize> {
     let suffix = name.strip_prefix("ts5mindata_ir_")?;
     let one_based = suffix.parse::<usize>().ok()?;
     one_based.checked_sub(1)
-}
-
-pub fn descriptor_by_csv_name(name: &str) -> Option<&'static FieldDescriptor> {
-    FIELD_DESCRIPTORS.iter().find(|d| {
-        d.csv_names
-            .iter()
-            .any(|n| n.eq_ignore_ascii_case(name))
-    })
 }
 
 pub fn suews_forcing_schema() -> Result<(usize, usize), BridgeError> {
@@ -318,10 +290,6 @@ pub fn suews_forcing_schema_info() -> Result<SuewsForcingSchema, BridgeError> {
     })
 }
 
-pub fn suews_forcing_schema_version() -> u32 {
-    SUEWS_FORCING_SCHEMA_VERSION
-}
-
 pub fn suews_forcing_schema_version_runtime() -> Result<u32, BridgeError> {
     let mut schema_version = -1_i32;
     let mut err = -1_i32;
@@ -335,13 +303,6 @@ pub fn suews_forcing_schema_version_runtime() -> Result<u32, BridgeError> {
     }
 
     Ok(schema_version as u32)
-}
-
-pub fn suews_forcing_field_names() -> Vec<String> {
-    FIELD_DESCRIPTORS
-        .iter()
-        .map(|d| d.field.name().to_string())
-        .collect()
 }
 
 pub fn suews_forcing_field_names_with_ts_len(ts5mindata_ir_len: usize) -> Vec<String> {
@@ -363,10 +324,6 @@ pub fn suews_forcing_to_map(state: &SuewsForcing) -> BTreeMap<String, f64> {
     names.into_iter().zip(values).collect()
 }
 
-pub fn suews_forcing_to_ordered_values(state: &SuewsForcing) -> Vec<f64> {
-    state.to_flat()
-}
-
 pub fn suews_forcing_to_values_payload(state: &SuewsForcing) -> SuewsForcingValuesPayload {
     let mut dims = PayloadDims::new();
     dims.insert(
@@ -379,10 +336,6 @@ pub fn suews_forcing_to_values_payload(state: &SuewsForcing) -> SuewsForcingValu
         values: state.to_flat(),
         dims,
     }
-}
-
-pub fn suews_forcing_from_ordered_values(values: &[f64]) -> Result<SuewsForcing, BridgeError> {
-    SuewsForcing::from_ordered_values(values)
 }
 
 pub fn suews_forcing_from_values_payload(
@@ -463,6 +416,14 @@ pub fn suews_forcing_default_from_fortran() -> Result<SuewsForcing, BridgeError>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The Fortran facade and this module must agree on the schema version and
+    // the flat length; a version bump or field change on one side only fails here.
+    #[test]
+    fn fortran_schema_matches_rust_schema() {
+        suews_forcing_schema_info()
+            .expect("Fortran schema version and length should match the Rust schema");
+    }
 
     #[test]
     fn schema_matches_expected_dimensions() {

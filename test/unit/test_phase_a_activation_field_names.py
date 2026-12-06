@@ -9,8 +9,9 @@ Verifies:
 - every name in each set is a field of every model class the set gates, either
   directly or through a legacy spelling registered in ``RAW_YAML_FIELD_RENAMES``;
 - with biogenic CO2 switched off, the dry-run library path reports a malformed
-  value in each formerly misspelt field exactly as it reports one in a
-  correctly listed field, and with biogenic CO2 on the schema check sees both.
+  value in each formerly misspelt field once, through the typed check alone, as
+  it does for a correctly listed field; with biogenic CO2 on the schema check
+  reports it as well.
 """
 
 from __future__ import annotations
@@ -88,6 +89,10 @@ def test_activation_set_name_is_a_field_of_the_gated_models(set_name, name, mode
         f"phase_a.{set_name} lists {name!r} (current spelling {current!r}), "
         f"which is not a field of {', '.join(missing)}"
     )
+    assert current in getattr(phase_a, set_name), (
+        f"phase_a.{set_name} lists the legacy spelling {name!r} without its "
+        f"current name {current!r}, which is the one a normalised document carries"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -97,11 +102,13 @@ def json_schema() -> dict:
 
 def _dry_run_errors(
     tmp_path: Path, schema: dict, *, emissions: int, field: str
-) -> list[tuple[str, bool]]:
-    """Return (error code, names the grass field) per error, sorted.
+) -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    """Return the (schema-check, typed-check) errors as (code, message) pairs.
 
     Writes the bundled sample with ``emissions`` set to the given code and a
     malformed value in ``grass.<field>``, then runs the dry-run library path.
+    A schema-check error carries the JSON path of the offending node in its
+    ``field``; the typed check reports one ``VALIDATION_FAILED`` without it.
     """
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
     config = safe_load_yaml(sample.read_text(encoding="utf-8"))
@@ -115,51 +122,42 @@ def _dry_run_errors(
     is_valid, errors = validate_single_file(path, schema, show_details=False)
 
     assert not is_valid, f"a malformed grass.{field} must not validate"
-    schema_path = f"land_cover -> grass -> {field}"
-    return sorted(
-        (
-            getattr(getattr(error, "code", None), "name", "UNSTRUCTURED"),
-            schema_path in str(getattr(error, "field", "")),
-        )
-        for error in errors
-    )
+    schema_errors, typed_errors = [], []
+    for error in errors:
+        pair = (error.code.name, error.message)
+        (schema_errors if error.field else typed_errors).append(pair)
+    return schema_errors, typed_errors
 
 
-@pytest.fixture(scope="module")
-def control_errors_biogenic_off(
-    tmp_path_factory, json_schema
-) -> list[tuple[str, bool]]:
-    """Errors for a malformed correctly listed field with biogenic CO2 off."""
-    return _dry_run_errors(
-        tmp_path_factory.mktemp("biogenic_control"),
-        json_schema,
-        emissions=_EMISSIONS_BIOGENIC_OFF,
-        field=_CONTROL_FIELD,
-    )
+def _assert_one_typed_error_naming(field: str, typed_errors) -> None:
+    """The typed check reports the malformed value once, by its path."""
+    assert [code for code, _ in typed_errors] == ["VALIDATION_FAILED"], typed_errors
+    message = typed_errors[0][1]
+    assert f"land_cover.grass.{field}." in message, message
+    assert "float_parsing" in message, message
 
 
-@pytest.mark.parametrize("field", _FORMERLY_MISSPELT_FIELDS)
-def test_dry_run_reports_malformed_biogenic_field_like_its_siblings(
-    tmp_path, json_schema, control_errors_biogenic_off, field
+@pytest.mark.parametrize("field", (_CONTROL_FIELD, *_FORMERLY_MISSPELT_FIELDS))
+def test_dry_run_reports_malformed_biogenic_field_once_when_biogenic_is_off(
+    tmp_path, json_schema, field
 ):
     """With biogenic CO2 off, no biogenic field reaches the schema check."""
-    control = control_errors_biogenic_off
-
-    probe = _dry_run_errors(
+    schema_errors, typed_errors = _dry_run_errors(
         tmp_path, json_schema, emissions=_EMISSIONS_BIOGENIC_OFF, field=field
     )
 
-    assert not any(names_field for _, names_field in control), control
-    assert probe == control
+    assert schema_errors == []
+    _assert_one_typed_error_naming(field, typed_errors)
 
 
 @pytest.mark.parametrize("field", (_CONTROL_FIELD, *_FORMERLY_MISSPELT_FIELDS))
 def test_dry_run_schema_check_sees_biogenic_field_when_biogenic_is_on(
     tmp_path, json_schema, field
 ):
-    """With biogenic CO2 on, the schema check reports the malformed field."""
-    errors = _dry_run_errors(
+    """With biogenic CO2 on, the schema check reports the malformed field too."""
+    schema_errors, typed_errors = _dry_run_errors(
         tmp_path, json_schema, emissions=_EMISSIONS_BIOGENIC_ON, field=field
     )
 
-    assert any(names_field for _, names_field in errors), errors
+    assert [code for code, _ in schema_errors] == ["INVALID_VALUE"], schema_errors
+    _assert_one_typed_error_naming(field, typed_errors)

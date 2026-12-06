@@ -42,7 +42,7 @@ Each names a symbol or a search that finds it.
   (STEBBS) appear in `src/suews_bridge/src/field_renames.rs` as flat keys, but
   two readings on 6 Dec found no consumer after the rename. Grep the flat
   spelling, and do not count a rename table as a read.
-- **Thresholds keep kernel precision.** The biogenic CO2 requirement
+- **Thresholds keep kernel precision.** The bridge's biogenic CO2
   thresholds are `0.01_f32 as f64` and `0.005_f32 as f64` (search
   `BIO_CO2_VEG_SUM_THRESHOLD`).
 - **Optional values are still copied into state.** A supplied facet

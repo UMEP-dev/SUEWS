@@ -1286,8 +1286,9 @@ def _select_reference_nodes(
     ``max_references_per_lane`` of the other tests costing at least
     ``min_reference_seconds`` are added as a sample, whose size does not depend
     on how many tests are pinned. Ordering by SHA-256 of the node id spreads
-    that sample uniformly across test files and across SHA-256 shards so every
-    shard retains enough reference tests even when a PR edits a large test file.
+    that sample uniformly across test files and across SHA-256 shards, so each
+    shard is likely, though not certain, to keep enough unchanged reference
+    tests even when a PR edits a large test file.
     """
     pinned = [
         node_id
@@ -1798,8 +1799,9 @@ def band_factors(
     artefact (typically one shard of a sharded lane) holding fewer than
     ``min_reference_matches`` heavy references scales its heavy tests by its
     overall median, as the single-median estimator before #2580 did, and reads
-    high on a runner whose heavy tests lag its light ones; its light band keeps
-    its own median. Pooling heavy references across shards would not help,
+    high on a runner whose heavy tests lag its light ones. Its light band keeps
+    its own median only if it has ``min_reference_matches`` light references
+    itself; otherwise both bands use the overall median. Pooling heavy references across shards would not help,
     because shards run on different runners and the lag differs by runner type.
     Every test of ``PINNED_REFERENCE_SECONDS`` or more is a reference, which
     makes the heavy band of each shard much larger than the sample alone did;
@@ -1827,20 +1829,21 @@ def _test_factor(
     """Return the band factor that scales ``test``.
 
     ``reference_cpu`` is the baseline cost of the test's reference entry
-    (matched across test layouts), or ``None`` when it is not a reference.
-    A reference test is placed by its baseline cost, the band its own ratio
-    was counted in. Every test that cost ``PINNED_REFERENCE_SECONDS`` or more
-    when the baseline was built is a reference (``_select_reference_nodes``),
-    so this covers each test whose band is in doubt. Any other test is either
-    new since the baseline or was cheaper than that margin; it has no recorded
-    cost, so it is placed by its measured cost divided by the larger band
-    factor. A light test then always stays light, and a new heavy test is
-    placed correctly whenever the heavy band runs no faster than the light one.
-    When it runs faster, a new heavy test just above the edge may be scaled as
-    light, which understates its cost rather than inventing a regression.
-    Baselines built before #2598 sampled heavy tests like any other, so until
-    the baseline is regenerated a heavy test left out of that sample is still
-    placed by measurement.
+    (matched by normalised node id), or ``None`` when it is not a reference.
+    A matched reference is placed by its stored baseline cost, the band its
+    own ratio was counted in. Every test that cost ``PINNED_REFERENCE_SECONDS``
+    or more in every baseline source run is a reference
+    (``_select_reference_nodes``).
+
+    Any other test (new since the baseline, cheaper than that margin then, or
+    missing from a source run) is placed as heavy when its measured cost divided
+    by the larger band factor reaches ``HEAVY_REFERENCE_SECONDS``, and as light
+    otherwise. A test that cost under ``PINNED_REFERENCE_SECONDS`` at baseline
+    therefore switches to heavy only after running at least 25% slower than
+    its band. A heavy test is placed as heavy whenever the heavy band runs no
+    faster than the light one; when it runs faster, one just above the edge
+    may be scaled as light, which understates its cost rather than inventing
+    a regression.
     """
     base_cpu = reference_cpu
     if base_cpu is None:

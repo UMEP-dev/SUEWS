@@ -610,12 +610,15 @@ def test_baseline_from_runs_with_opposite_band_skews_reads_unchanged_runs_at_zer
     assert set(heavy) <= set(api.reference_tests)
 
 
-def test_unpinned_light_test_stays_light_unless_it_runs_a_quarter_slower() -> None:
+def test_unpinned_test_is_placed_by_measured_cost_over_the_larger_band_factor() -> None:
     """Documented bound: a 3.9 s test, not a reference, is placed by its measured cost.
 
-    With light references at 1.0x and heavy ones at 2.0x it stays light at
-    +20% (4.68 s over the larger factor of 2.0 is under 5 s) and is placed as
-    heavy only once its measured cost over that factor reaches 5 s.
+    It is placed as heavy once its measured cost divided by the larger band
+    factor reaches 5 s. With the heavy band slower (light 1.0x, heavy 2.0x)
+    that is at 10 s, so 5.1 s and 9.9 s stay light (dividing by the light
+    factor alone would place 5.1 s as heavy). With the heavy band faster
+    (light 1.0x, heavy 0.8x) it is at 5 s, 28% above its baseline cost: the
+    least slowdown that moves a test cheaper than ``PINNED_REFERENCE_SECONDS``.
     """
     refs = {
         **{f"test/core/test_ub_l_{i}.py::test_l": 2.0 for i in range(5)},
@@ -623,23 +626,32 @@ def test_unpinned_light_test_stays_light_unless_it_runs_a_quarter_slower() -> No
     }
     baseline = guard.LaneBaseline("api", sum(refs.values()) + 3.9, 11, refs)
     other = "test/core/test_ub_other.py::test_o"
-    for measured, expected_factor in ((3.9 * 1.2, 1.0), (10.0, 2.0)):
-        items = [
-            (
-                nid,
-                cpu * (2.0 if cpu >= guard.HEAVY_REFERENCE_SECONDS else 1.0),
-                ("api",),
+    cases = {
+        2.0: ((5.1, 1.0), (9.9, 1.0), (10.0, 2.0)),
+        0.8: ((4.99, 1.0), (5.0, 0.8)),
+    }
+    for heavy_factor, checks in cases.items():
+        for measured, expected_factor in checks:
+            items = [
+                (
+                    nid,
+                    cpu
+                    * (heavy_factor if cpu >= guard.HEAVY_REFERENCE_SECONDS else 1.0),
+                    ("api",),
+                )
+                for nid, cpu in refs.items()
+            ] + [(other, measured, ("api",))]
+            _scale, scaled, _ = guard._scale_artefact(
+                _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items),
+                baseline,
+                set(),
+                min_reference_matches=5,
             )
-            for nid, cpu in refs.items()
-        ] + [(other, measured, ("api",))]
-        _scale, scaled, _ = guard._scale_artefact(
-            _artefact_from_costs("api-cp312-manylinux-x86_64.json", "api", items),
-            baseline,
-            set(),
-            min_reference_matches=5,
-        )
-        factors = {item.test.node_id: item.runner_factor for item in scaled}
-        assert factors[other] == pytest.approx(expected_factor), measured
+            factors = {item.test.node_id: item.runner_factor for item in scaled}
+            assert factors[other] == pytest.approx(expected_factor), (
+                heavy_factor,
+                measured,
+            )
 
 
 def test_shard_short_of_heavy_references_loses_the_band_correction() -> None:

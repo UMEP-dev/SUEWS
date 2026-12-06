@@ -310,6 +310,18 @@ def test_software_maintainer_may_sign_off_own_pull_request(pr) -> None:
     assert any("software maintainer" in n for n in result.notes)
 
 
+def test_self_sign_off_must_post_date_the_report_edit(pr) -> None:
+    """The exemption does not skip the label-after-report condition."""
+    repo, head = pr
+    snapshot = _snapshot(
+        "label_by_software_maintainer_author", _signed_report(repo, head)
+    )
+    snapshot["comments"][-1]["updated_at"] = "2026-11-22T09:00:00Z"
+    result = _evaluate(repo, head, snapshot)
+    assert len(result.failures) == 1
+    assert "applied before the report comment" in result.failures[0]
+
+
 def test_author_exemption_needs_the_software_maintainer_line(git_env, tmp_path) -> None:
     """Without a Software maintainer line at the base, nobody is exempt."""
     repo = _make_repo(tmp_path)
@@ -696,6 +708,36 @@ def test_software_maintainer_is_read_from_the_role_line() -> None:
     assert gate.parse_software_maintainer(text) == "software-lead"
     outside = text.replace("## Maintainers\n", "## Maintainers\n\n## Elsewhere\n", 1)
     assert gate.parse_software_maintainer(outside) is None
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "- **Software maintainer**: Software Lead (`@Software-Lead`).",
+            "software-lead",
+        ),
+        (
+            "- **Software maintainer**: Lead <lead@example-org.ac.uk> (`@Software-Lead`).",
+            "software-lead",
+        ),
+        ("- **Software maintainer**: Software Lead (@Software-Lead).", None),
+        ("- **Software maintainer**: A (`@one-lead`), B (`@two-lead`).", None),
+    ],
+)
+def test_software_maintainer_needs_one_explicit_login(line, expected) -> None:
+    """Only a single ``(`@login`)`` on the role line counts; e-mails are ignored."""
+    text = f"## Maintainers\n\n{line}\n- **Science maintainer**: S (`@science-lead`).\n"
+    assert gate.parse_software_maintainer(text) == expected
+
+
+def test_software_maintainer_role_must_be_assigned_once() -> None:
+    text = (
+        "## Maintainers\n\n"
+        "- **Software maintainer**: A (`@one-lead`).\n"
+        "- **Software maintainer**: B (`@two-lead`).\n"
+    )
+    assert gate.parse_software_maintainer(text) is None
 
 
 def test_repository_software_maintainer_is_a_maintainer() -> None:

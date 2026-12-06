@@ -66,6 +66,7 @@ _HASH = re.compile(r"[0-9a-f]{64}")
 _FENCE = re.compile(r"\s*```json[ \t]*\r?\n(.*?)\r?\n```\s*", re.DOTALL)
 _HANDLE = re.compile(r"@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))")
 _SOFTWARE_ROLE = re.compile(r"\s*[-*]\s+\*\*Software maintainer\*\*")
+_ROLE_LOGIN = re.compile(r"\(`@([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))`\)")
 
 
 class InputError(Exception):
@@ -202,17 +203,19 @@ def parse_maintainers(text: str) -> set[str]:
 
 
 def parse_software_maintainer(text: str) -> str | None:
-    """Return the lower-case login on the ``**Software maintainer**`` line, if any.
+    """Return the lower-case login assigned the ``**Software maintainer**`` role.
 
-    Only the ``## Maintainers`` section is read, and only the first handle on
-    the line counts. Without such a line nobody is exempt from the
-    not-the-author condition.
+    Only the ``## Maintainers`` section is read. The role must be assigned on
+    exactly one line, and that line must carry exactly one login in the form
+    ``(`@login`)``; an ``@`` anywhere else on the line (an e-mail address, a
+    mention in prose) is ignored. Anything else is ambiguous, and nobody is
+    exempt from the not-the-author condition.
     """
-    for line in _maintainers_section(text):
-        if _SOFTWARE_ROLE.match(line):
-            match = _HANDLE.search(line)
-            return match.group(1).lower() if match else None
-    return None
+    lines = [line for line in _maintainers_section(text) if _SOFTWARE_ROLE.match(line)]
+    if len(lines) != 1:
+        return None
+    logins = _ROLE_LOGIN.findall(lines[0])
+    return logins[0].lower() if len(logins) == 1 else None
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:

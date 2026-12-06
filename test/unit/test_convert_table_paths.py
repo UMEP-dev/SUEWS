@@ -18,6 +18,7 @@ import f90nml
 import pytest
 import yaml
 
+from supy._load import load_SUEWS_dict_ModConfig
 from supy.cmd.table_converter import convert_table_cmd
 from supy.util.converter import convert_table, convert_to_yaml
 from supy.util.converter.table import table as table_mod
@@ -713,9 +714,14 @@ class _WarningRecords(logging.Handler):
 def supy_warnings():
     """Capture the SuPy logger's warnings (it does not propagate to root)."""
     handler = _WarningRecords()
-    table_mod.logger_supy.addHandler(handler)
+    logger = table_mod.logger_supy
+    # other tests in the same worker can leave the shared logger above WARNING
+    level = logger.level
+    logger.setLevel(min(level, logging.WARNING))
+    logger.addHandler(handler)
     yield handler
-    table_mod.logger_supy.removeHandler(handler)
+    logger.removeHandler(handler)
+    logger.setLevel(level)
 
 
 def _add_stray_copies(src_dir: Path, tables_dir: Path | None = None) -> float:
@@ -760,8 +766,14 @@ def _build_input_run_dir(src_dir: Path) -> None:
             ("SUEWS_SiteSelect.txt", "ESTMinput.nml"),
             id="chained-2020a-to-2024a",
         ),
-        # The same-release copy takes only namelists from the root.
-        pytest.param("2020a", "2020a", ("ESTMinput.nml",), id="same-version-2020a"),
+        # The same-release copy takes only namelists from the root, but still
+        # reports a differing root table that shadows a FileInputPath one.
+        pytest.param(
+            "2020a",
+            "2020a",
+            ("SUEWS_SiteSelect.txt", "ESTMinput.nml"),
+            id="same-version-2020a",
+        ),
     ],
 )
 def test_convert_table_reads_tables_from_fileinputpath_over_root(
@@ -964,7 +976,7 @@ def test_converter_single_step_reads_tables_from_fileinputpath(tmp_path, externa
     )
     lat_run = _add_stray_copies(src_dir, tables_dir)
 
-    with pytest.warns(DeprecationWarning, match="convert_table"):
+    with pytest.warns(FutureWarning, match="convert_table"):
         table_mod.SUEWS_Converter_single(str(src_dir), str(out_dir), "2020a", "2021a")
 
     assert _site_lat(out_dir / "SUEWS_SiteSelect.txt") == lat_run
@@ -1020,10 +1032,62 @@ def test_convert_table_reads_oddly_spelt_runs_like_the_loader(tmp_path, spelling
         p.name for p in out_dir.rglob("*") if p.name.lower() == "runcontrol.nml"
     ]
     assert controls == ["RunControl.nml"]
+    # the run's loader finds the converted tables through the new control file
+    dict_runcontrol = load_SUEWS_dict_ModConfig(out_dir / "RunControl.nml")
+    assert (
+        out_dir / dict_runcontrol["fileinputpath"] / "SUEWS_SiteSelect.txt"
+    ).is_file()
 
 
+def test_convert_table_refuses_a_run_without_fileinputpath(tmp_path):
+    """A control file with no FileInputPath is refused before anything is written."""
+    src_dir = tmp_path / "run"
+    out_dir = tmp_path / "out"
+    _build_input_run_dir(src_dir)
+    path_rc = src_dir / "RunControl.nml"
+    text = path_rc.read_text(encoding="utf-8")
+    path_rc.write_text(
+        "\n".join(
+            line for line in text.splitlines() if "fileinputpath" not in line.lower()
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="sets no FileInputPath"):
+        convert_table(
+            str(src_dir), str(out_dir), "2020a", "2024a", validate_profiles=False
+        )
+    with pytest.raises(ValueError, match="sets no FileInputPath"):
+        convert_table(
+            str(src_dir), str(out_dir), "2020a", "2020a", validate_profiles=False
+        )
+
+    assert not out_dir.exists()
+
+
+def test_converter_single_step_refuses_a_missing_source(tmp_path):
+    """A misspelt source folder is refused, not read as an empty flat folder."""
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    (out_dir / "SUEWS_SiteSelect.txt").write_text("keep\n", encoding="utf-8")
+    out_before = _snapshot_dir_bytes(out_dir)
+
+    with (
+        pytest.warns(FutureWarning, match="convert_table"),
+        pytest.raises(FileNotFoundError, match="not a directory"),
+    ):
+        table_mod.SUEWS_Converter_single(
+            str(tmp_path / "no_such_run"), str(out_dir), "2020a", "2021a"
+        )
+
+    assert _snapshot_dir_bytes(out_dir) == out_before
+
+
+@pytest.mark.parametrize("relative", [False, True], ids=["absolute", "relative"])
 @pytest.mark.parametrize("spelling", _RUN_SPELLINGS)
-def test_converter_single_step_rejects_output_in_source_input(tmp_path, spelling):
+def test_converter_single_step_rejects_output_in_source_input(
+    tmp_path, monkeypatch, spelling, relative
+):
     """A direct single step into the run's own FileInputPath writes nothing.
 
     The check reads ``FileInputPath`` as conversion does, so an odd spelling
@@ -1037,13 +1101,15 @@ def test_converter_single_step_rejects_output_in_source_input(tmp_path, spelling
     _add_stray_copies(src_dir)
     src_before = _snapshot_dir_bytes(src_dir)
 
+    if relative:
+        monkeypatch.chdir(src_dir)
+    dir_from, dir_to = (".", "Input") if relative else (src_dir, src_dir / "Input")
+
     with (
-        pytest.warns(DeprecationWarning, match="convert_table"),
+        pytest.warns(FutureWarning, match="convert_table"),
         pytest.raises(ValueError, match="source input directory"),
     ):
-        table_mod.SUEWS_Converter_single(
-            str(src_dir), str(src_dir / "Input"), "2020a", "2021a"
-        )
+        table_mod.SUEWS_Converter_single(str(dir_from), str(dir_to), "2020a", "2021a")
 
     assert _snapshot_dir_bytes(src_dir) == src_before
 

@@ -221,7 +221,7 @@ def _find_runcontrol(run_dir) -> Path | None:
     exact name, the one whose name differs only in case
     (``load_SUEWS_nml_simple`` through ``path_insensitive``).
     """
-    path = Path(path_insensitive(str(Path(run_dir) / "RunControl.nml")))
+    path = Path(path_insensitive(str(Path(run_dir).resolve() / "RunControl.nml")))
     return path if path.is_file() else None
 
 
@@ -232,12 +232,22 @@ def _read_input_dir(path_runcontrol: Path) -> Path:
     and release detection share. A relative value is taken from the
     directory holding the control file, as the run's loader takes it.
     Spaces around the value are ignored, an empty value names the control
-    file's own directory (as the loader joins it), and a missing value
-    means ``./input/``.
+    file's own directory (as the loader joins it).
+
+    Raises
+    ------
+    ValueError
+        When the control file sets no ``FileInputPath``: the run's loader
+        has no default for it, so such a run cannot be read either.
     """
     ser_nml = load_SUEWS_nml_simple(str(path_runcontrol)).runcontrol
-    raw = ser_nml.get("fileinputpath", "./input/")
-    value = raw.strip() if isinstance(raw, str) else "./input/"
+    raw = ser_nml.get("fileinputpath")
+    if not isinstance(raw, str):
+        raise ValueError(
+            f"{path_runcontrol} sets no FileInputPath; the run reads its tables "
+            "from there, so set it before converting."
+        )
+    value = raw.strip()
     if os.path.isabs(value):
         return Path(value).resolve()
     return (path_runcontrol.parent / value).resolve()
@@ -296,8 +306,34 @@ def _stage_run_files(run_files: _RunFiles, dir_dst: Path) -> list[Path]:
         path_dst = dir_dst / name
         copyfile(path_src, path_dst)
         convert_utf8(path_dst)
+        if path_src == run_files.path_runcontrol:
+            _strip_fileinputpath(path_dst)
         list_staged.append(path_dst)
     return list_staged
+
+
+def _strip_fileinputpath(path_runcontrol: Path) -> None:
+    """Write ``FileInputPath`` without the spaces around it.
+
+    Conversion ignores those spaces (``_read_input_dir``) but the run's
+    loader does not, so the converted run keeps the value conversion used.
+    """
+    nml = f90nml.read(str(path_runcontrol))
+    section_name = "runcontrol" if "runcontrol" in nml else next(iter(nml.keys()))
+    value = nml[section_name].get("fileinputpath")
+    if not isinstance(value, str) or value == value.strip():
+        return
+    tmp_path = path_runcontrol.with_name(f".{path_runcontrol.name}.tmp")
+    try:
+        f90nml.patch(
+            str(path_runcontrol),
+            {section_name: {"fileinputpath": value.strip()}},
+            str(tmp_path),
+        )
+        os.replace(tmp_path, path_runcontrol)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def _select_source_files(
@@ -357,6 +393,12 @@ def _select_source_files(
     for path in ordered:
         # setdefault keeps the first path met for an entry reached twice
         candidates.setdefault(path.name, {}).setdefault(_entry_key(path), path)
+
+    # A root file outside root_patterns is never a fallback, but one that
+    # shares a name with a FileInputPath file is still worth reporting
+    for path in _iter_matching_files(root_dir, "SUEWS_*.txt", "*.nml"):
+        if path.name in candidates and not _is_control(path):
+            candidates[path.name].setdefault(_entry_key(path), path)
 
     selected = []
     for same_name in candidates.values():
@@ -1566,20 +1608,35 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
 
     .. deprecated:: 2026.12.6
         Use :func:`convert_table`, which handles any pair of releases and
-        lays out ``toDir`` as a run directory. This function writes every
-        file flat into ``toDir``.
+        lays out ``toDir`` as a run directory.
 
-    A run directory (one holding a control file) is read the way
+    Between two releases, every converted file is written flat into
+    ``toDir``. A run directory (one holding a control file) is read the way
     ``convert_table`` reads it: its files are chosen by ``_read_run_files``
     and staged in a temporary folder first, so the conversion step never
     looks at the run directory itself. A folder without a control file is
     taken as already flat.
+
+    When ``fromVer`` equals ``toVer`` this is ``convert_table``'s same-release
+    copy instead: ``fromDir`` must hold a control file, and the tables are
+    moved into ``toDir``'s ``FileInputPath`` rather than left flat.
+
+    Raises
+    ------
+    FileNotFoundError
+        When ``fromDir`` is not a directory.
     """
+    # FutureWarning, as for supy's other deprecated functions, so the notice
+    # reaches end users (DeprecationWarning is hidden outside __main__)
     warnings.warn(
-        "SUEWS_Converter_single is deprecated; use convert_table instead.",
-        DeprecationWarning,
+        "`supy.util.converter.table.SUEWS_Converter_single` is deprecated and "
+        "will be removed in a future release. Please migrate to "
+        "`supy.util.converter.convert_table(fromDir, toDir, fromVer, toVer)`.",
+        FutureWarning,
         stacklevel=2,
     )
+    if not Path(fromDir).is_dir():
+        raise FileNotFoundError(f"{fromDir} is not a directory")
     if fromVer == toVer:
         _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
         return

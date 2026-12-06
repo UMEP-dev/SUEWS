@@ -117,6 +117,16 @@ def _safe_resolve_selector(resolver, value, *, default=None):
         return default
 
 
+def _safe_physics_value(physics: Mapping, key: str):
+    """Read a physics selector, treating an invalid value as unknown.
+
+    The land-cover rule reads selectors only to narrow which surface fields
+    are required, so an invalid selector (reported by the rules that judge
+    it) must not stop the fraction and parameter checks.
+    """
+    return _safe_resolve_selector(lambda p: get_value_safe(p, key), physics)
+
+
 def _inactive_surface_skip_keys(
     physics: Mapping | None, surface_type: str
 ) -> frozenset[str]:
@@ -136,7 +146,7 @@ def _inactive_surface_skip_keys(
     if not require_all_thermal and not check_supplied_k_cp:
         skip.add("thermal_layers")
 
-    snow_raw = get_value_safe(physics, "snow_use")
+    snow_raw = _safe_physics_value(physics, "snow_use")
     if snow_raw is not None:
         snow_code = _safe_resolve_selector(resolve_snow_use_code, snow_raw)
         if snow_code == 0:
@@ -145,7 +155,7 @@ def _inactive_surface_skip_keys(
         # Default snow_use is 0 (disabled).
         skip.update(_SNOW_SURFACE_FIELDS)
 
-    smd_raw = get_value_safe(physics, "soil_moisture")
+    smd_raw = _safe_physics_value(physics, "soil_moisture")
     if smd_raw is not None:
         smd_code = _safe_resolve_selector(resolve_soil_moisture_code, smd_raw)
         if smd_code is not None and smd_code != 1:
@@ -294,7 +304,6 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
         context.yaml_data
     )
     results = []
-    emissionsmethod = get_value_safe(view.physics.raw, "emissions")
     spartacus_enabled = view.physics.is_spartacus_enabled
 
     for site in view.sites:
@@ -400,7 +409,7 @@ def validate_land_cover_consistency(context) -> List[ValidationResult]:
             )
 
         physics_raw = view.physics.raw
-        em_code = resolve_emissions_code(physics_raw)
+        em_code = _safe_resolve_selector(resolve_emissions_code, physics_raw)
         biogenic_disabled = not is_biogenic_co2_active(em_code)
 
         for surface_type, sfr_value in surface_types:

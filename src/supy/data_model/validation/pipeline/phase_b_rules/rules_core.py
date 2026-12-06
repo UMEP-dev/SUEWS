@@ -30,6 +30,7 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel
 
 from ...rules.readonly_model import ReadOnlyModelProxy, freeze_model
+from ....core.field_errors import InvalidFieldValue
 from ...rules.typed_view import TypedConfigView
 from ..document import deep_freeze, thaw_copy
 
@@ -236,8 +237,12 @@ class RuleEvaluationRecord:
     blocks: bool = False
     issue_count: int = 0
     error: str | None = None
+    blocked_by: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "blocked_by", tuple(self.blocked_by))
+        if self.blocked_by and self.status != "skipped":
+            raise ValueError("blocked_by is only recorded on a skipped rule")
         if self.status not in VALID_EVALUATION_STATUSES:
             raise ValueError(
                 f"Invalid evaluation status {self.status!r}; "
@@ -253,8 +258,12 @@ class RuleEvaluationRecord:
             object.__setattr__(self, "blocks", True)
 
     def to_dict(self) -> dict[str, Any]:
-        """Return a JSON-serialisable dictionary representation."""
-        return {
+        """Return a JSON-serialisable dictionary representation.
+
+        ``blocked_by`` appears only on a rule skipped because a field it
+        reads is invalid, so every other record keeps its earlier shape.
+        """
+        out: dict[str, Any] = {
             "rule_id": self.rule_id,
             "status": self.status,
             "verdict": self.verdict,
@@ -262,6 +271,9 @@ class RuleEvaluationRecord:
             "issue_count": self.issue_count,
             "error": self.error,
         }
+        if self.blocked_by:
+            out["blocked_by"] = list(self.blocked_by)
+        return out
 
 
 def compute_rule_verdict(
@@ -373,16 +385,23 @@ def _has_full_config_completion_evidence(
     must have ``status == "completed"``. Conditional checks
     (``vertical_layer_dimensions`` and predicate-gated Phase B validation rules
     with ``when is not None``) must be explicitly accounted for with ``status``
-    in ``{"completed", "skipped"}``.
+    in ``{"completed", "skipped"}``. A rule skipped because a field it reads
+    is invalid (``blocked_by``) counts as neither.
     """
     statuses: dict[str, set[str]] = {}
     for record in rule_evaluations:
         if isinstance(record, RuleEvaluationRecord):
             status = record.status
             rid = record.rule_id
+            blocked = bool(record.blocked_by)
         else:
             status = record.get("status")
             rid = record.get("rule_id")
+            blocked = bool(record.get("blocked_by"))
+        if blocked:
+            # A rule skipped because a field it reads is invalid was never
+            # judged, so it neither completes nor accounts for its check.
+            status = "blocked"
         if isinstance(rid, str) and isinstance(status, str):
             statuses.setdefault(rid, set()).add(status)
     if not statuses:
@@ -1644,10 +1663,24 @@ class RulesRegistry:
                 (rid, self.rules[rid]) for rid in acyclic_ids if rid in self.rules
             ]
 
+        # Fields found invalid while running rules, first occurrence kept.
+        invalid_fields: dict[str, InvalidFieldValue] = {}
         for rule_id, rule_fn in ordered_items:
             meta = self.get_metadata(rule_id)
             try:
                 should_run = meta.applies(view)
+            except InvalidFieldValue as exc:
+                invalid_fields.setdefault(exc.path, exc)
+                validation_results.append(rule_blocked_result(rule_id, exc))
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="skipped",
+                        issue_count=1,
+                        blocked_by=(exc.path,),
+                    )
+                )
+                continue
             except Exception as exc:
                 logger.debug("Phase B rule %r predicate failed", rule_id, exc_info=True)
                 crash = rule_crash_result(f"rule '{rule_id}'", rule_id, exc)
@@ -1723,6 +1756,23 @@ class RulesRegistry:
                         )
                     rule_outputs.append(result)
                     validation_results.append(result)
+            except InvalidFieldValue as exc:
+                # The rule read a field whose own value is invalid: it cannot
+                # judge anything that depends on it. Findings it had already
+                # made stand; the field itself is reported once, below.
+                invalid_fields.setdefault(exc.path, exc)
+                validation_results.append(rule_blocked_result(rule_id, exc))
+                evaluation_records.append(
+                    RuleEvaluationRecord(
+                        rule_id=rule_id,
+                        status="skipped",
+                        issue_count=(
+                            sum(1 for r in rule_outputs if r.status != "PASS") + 1
+                        ),
+                        blocked_by=(exc.path,),
+                    )
+                )
+                continue
             except Exception as exc:
                 # One faulty rule must not hide the findings of the others (or
                 # items this rule already yielded): report the crash as a single
@@ -1780,6 +1830,12 @@ class RulesRegistry:
                 )
             )
 
+        # Each invalid field blocks here, whether or not the model check runs
+        # afterwards, so a scientific-check-only run cannot pass over it.
+        validation_results.extend(
+            invalid_field_result(exc) for exc in invalid_fields.values()
+        )
+
         for rid, graph_exc in unresolved_rule_errors:
             crash = rule_crash_result(f"rule '{rid}'", rid, graph_exc)
             validation_results.append(crash)
@@ -1803,6 +1859,50 @@ class RulesRegistry:
 
 
 _DEFAULT_RUN_VALIDATION = RulesRegistry.run_validation
+
+
+def rule_blocked_result(rule_id: str, exc: InvalidFieldValue) -> ValidationResult:
+    """Build the notice reported when a rule is skipped over an invalid field.
+
+    The notice does not block: the invalid field is reported, and blocks,
+    once (``invalid_field_result``). It tells the user which check could not
+    run until that field is corrected.
+    """
+    return ValidationResult(
+        status="WARNING",
+        category="VALIDATOR",
+        parameter=str(rule_id),
+        code=f"VALIDATOR.RULE_SKIPPED.{rule_id}".upper(),
+        message=(
+            f"Check '{rule_id}' was skipped because it depends on "
+            f"{exc.path}, whose value is invalid (the error for that field "
+            "says why). Correct that field and validate again to run this "
+            "check."
+        ),
+        suggested_value=None,
+        severity="WARNING",
+        verdict="notice",
+        rule_id=str(rule_id),
+    )
+
+
+def invalid_field_result(exc: InvalidFieldValue) -> ValidationResult:
+    """Build the blocking error for a field the rules found invalid.
+
+    Reported once per field, however many rules depended on it. The model
+    check, when it runs, reports the same field in its own terms.
+    """
+    return ValidationResult(
+        status="ERROR",
+        category="VALIDATOR",
+        parameter=exc.path,
+        code="VALIDATOR.INVALID_FIELD_VALUE",
+        message=f"{exc.path}: {exc}",
+        suggested_value=None,
+        severity="ERROR",
+        path=exc.path,
+        verdict="needs_input",
+    )
 
 
 def rule_crash_result(label: str, rule_id: str, exc: BaseException) -> ValidationResult:

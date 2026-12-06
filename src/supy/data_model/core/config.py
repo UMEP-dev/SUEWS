@@ -83,6 +83,7 @@ from .surface import (
     VerticalLayers,
     WallLayer,
 )
+from . import exit_gate
 from .type import (
     DataModelBase,
     RefValue,
@@ -769,6 +770,23 @@ class SUEWSConfig(DataModelBase):
         extra="allow",
         validate_assignment=True,
     )
+
+    # How this configuration was admitted: "validated" (default), or the named
+    # bypass that built it ("unchecked", "legacy_df_state"); see ``exit_gate``.
+    # Only the configuration carries it, because only its exits are checked.
+    _admission: str = PrivateAttr(default=exit_gate.ADMISSION_VALIDATED)
+
+    @classmethod
+    def model_construct(cls, _fields_set: set[str] | None = None, **values: Any):
+        """Build without validation and record the configuration as ``unchecked``.
+
+        Exports do not re-validate an ``unchecked`` configuration (see
+        ``exit_gate``), so code that builds one on purpose keeps today's
+        behaviour.
+        """
+        instance = super().model_construct(_fields_set, **values)
+        exit_gate.set_admission(instance, exit_gate.ADMISSION_UNCHECKED)
+        return instance
 
     @staticmethod
     def _resolve_water_use_modelled_for_context(data: Any) -> bool:
@@ -1600,6 +1618,12 @@ class SUEWSConfig(DataModelBase):
         all_critical_issues.extend(
             issue["error_text"] for issue in self._iter_drainage_coefficient_issues()
         )
+        # Irrigation weekday flags are checked against this configuration's
+        # water-use method on every construction, not only on user-shaped
+        # input: the rule is about values, not about which keys were given.
+        all_critical_issues.extend(
+            issue["error_text"] for issue in self._iter_daywat_flag_issues()
+        )
 
         if all_critical_issues:
             # Preserve the annotated-YAML UX on the failure path: if the caller
@@ -1607,7 +1631,12 @@ class SUEWSConfig(DataModelBase):
             # template alongside the error message (gh#1333).
             yaml_path = getattr(self, "_yaml_path", None)
             auto_generate = getattr(self, "_auto_generate_annotated", False)
-            if auto_generate and yaml_path and Path(yaml_path).exists():
+            if (
+                auto_generate
+                and yaml_path
+                and Path(yaml_path).exists()
+                and not exit_gate.REVALIDATING.get()
+            ):
                 try:
                     generated_path = self.generate_annotated_yaml(yaml_path)
                     logger_supy.info(
@@ -1623,7 +1652,10 @@ class SUEWSConfig(DataModelBase):
             raise ValueError(f"Critical validation failed:\n{error_message}")
 
         ### 4) If there were any warnings, show the summary (only for non-conditional issues)
-        if self._validation_summary["total_warnings"] > 0:
+        if (
+            self._validation_summary["total_warnings"] > 0
+            and not exit_gate.REVALIDATING.get()
+        ):
             self._show_validation_summary()
 
         return self
@@ -5783,6 +5815,7 @@ class SUEWSConfig(DataModelBase):
             *self._iter_active_thermal_issues(),
             *self._iter_active_facet_soil_issues(),
             *self._iter_active_day_profile_null_issues(),
+            *self._iter_daywat_flag_issues(),
         ]
         if null_issues:
             raise ValueError("; ".join(issue["error_text"] for issue in null_issues))
@@ -5992,6 +6025,54 @@ class SUEWSConfig(DataModelBase):
             require_land_cover=require_land_cover,
             require_drainage=require_drainage,
         )
+        # Last, so the checks above keep their specific messages: re-run the
+        # loader's validation on a snapshot to catch any other post-load
+        # change the loader would refuse (``exit_gate``).
+        self.revalidate()
+
+    def revalidate(self) -> None:
+        """Re-run the loader's validation on a snapshot of this configuration.
+
+        A loaded configuration can be changed in place into a state the
+        loader would refuse (most sub-models do not validate on assignment).
+        Every export (``validate_for_engine``, ``to_df_state``, ``to_yaml``)
+        therefore calls this method, which validates a snapshot that keeps the
+        record of which fields were given, exactly as ``from_dict`` would. It
+        does not change ``self``. Objects admitted through a named bypass
+        (``use_conditional_validation=False``, legacy ``from_df_state``) are
+        not re-validated, and an unchanged configuration that passed before is
+        not validated again.
+
+        Raises
+        ------
+        ValueError
+            With the message ``from_dict`` gives for the same input, if the
+            loader would refuse the configuration as it now stands.
+        """
+        exit_gate.revalidate(self, type(self)._validate_snapshot)
+
+    @classmethod
+    def _validate_snapshot(cls, data: dict) -> "SUEWSConfig":
+        """Validate a ``revalidate`` snapshot exactly as ``from_dict`` would.
+
+        The bookkeeping keys recorded at load (``_yaml_raw`` and the like) are
+        dropped and rebuilt from the snapshot by the loader's own
+        ``_prepare_raw_input``: the raw-input record says which blocks were
+        given, and after a post-load change the record made at load no longer
+        does. Errors are reported as ``from_dict`` reports them.
+        """
+        data = {key: value for key, value in data.items() if not key.startswith("_")}
+        prepared, had_signature = cls._prepare_raw_input(data)
+        try:
+            return cls._validate_raw_mapping(prepared)
+        except ValidationError as error:
+            raise cls._transform_validation_error(
+                error, prepared, had_signature=had_signature
+            ) from None
+        except (TypeError, AttributeError) as error:
+            raise cls._build_drift_error(
+                error, prepared, had_signature=had_signature
+            ) from error
 
     def _validate_building_dyohm_lambda_c(self) -> None:
         """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.
@@ -6648,6 +6729,63 @@ class SUEWSConfig(DataModelBase):
                             "message": message,
                             "fix": fix,
                         })
+        return issues
+
+    def _iter_daywat_flag_issues(self) -> list[dict[str, str]]:
+        """Return issues for ``irrigation.daywat`` flags other than 0 or 1 that are read.
+
+        The kernel reads each weekday flag as an on/off switch under modelled
+        water use (gh#517), so there every set flag must be 0 or 1. Under
+        observed water use the flags are not read and any finite value is kept
+        as a placeholder; a non-finite one is refused by the field itself. The
+        method is taken from this configuration's ``model.physics.water_use``,
+        whatever context each site was first built in, so a site built under
+        observed water use and placed in a modelled configuration is checked
+        too. An unresolved method counts as reading the flags. It runs on
+        every construction (``validate_parameter_completeness``) and again at
+        the engine handoff (``validate_non_null_ref_values``), so a flag
+        changed after loading is refused before it reaches ``df_state``.
+        """
+        if not getattr(self, "sites", None):
+            return []
+        from ..validation.rules.hard_invariants import (
+            _IRRIGATION_WEEKDAYS,
+            daywat_flag_is_valid,
+            daywat_flag_message,
+            resolve_water_use_code,
+        )
+
+        physics = getattr(getattr(self, "model", None), "physics", None)
+        water_use_code = resolve_water_use_code(getattr(physics, "water_use", None))
+        if water_use_code not in {None, WATER_USE_MODELLED}:
+            return []
+
+        issues: list[dict[str, str]] = []
+        for i, site in enumerate(self.sites):
+            site_name = getattr(site, "name", f"site[{i}]")
+            irrigation = getattr(getattr(site, "properties", None), "irrigation", None)
+            daywat = getattr(irrigation, "daywat", None)
+            if daywat is None:
+                continue
+            bad = [
+                f"{day}={value!r}"
+                for day in _IRRIGATION_WEEKDAYS
+                if (value := getattr(daywat, day, None)) is not None
+                and not daywat_flag_is_valid(value)
+            ]
+            if not bad:
+                continue
+            message = daywat_flag_message(bad)
+            issues.append({
+                "error_text": f"sites[{i}] ({site_name}): {message}",
+                "path": f"sites[{i}]/properties/irrigation/daywat",
+                "param": "daywat",
+                "message": message,
+                "fix": (
+                    "Set each weekday flag to 0 or 1, and give the fraction of "
+                    "properties irrigating in irrigation.daywatper"
+                ),
+            })
         return issues
 
     def _iter_active_day_profile_null_issues(self) -> list[dict[str, str]]:
@@ -9502,13 +9640,17 @@ class SUEWSConfig(DataModelBase):
         had_signature = "schema_version" in config_data
 
         if had_signature:
-            logger_supy.info(
-                f"Loading config with schema version: {config_data['schema_version']}"
-            )
-            # Check compatibility and log any concerns
-            message = get_schema_compatibility_message(config_data["schema_version"])
-            if message:
-                logger_supy.info(message)
+            # A re-validation at export repeats a load that was already logged.
+            if not exit_gate.REVALIDATING.get():
+                logger_supy.info(
+                    f"Loading config with schema version: {config_data['schema_version']}"
+                )
+                # Check compatibility and log any concerns
+                message = get_schema_compatibility_message(
+                    config_data["schema_version"]
+                )
+                if message:
+                    logger_supy.info(message)
         else:
             logger_supy.debug(
                 f"No schema version specified, assuming current ({CURRENT_SCHEMA_VERSION})"
@@ -9826,6 +9968,10 @@ class SUEWSConfig(DataModelBase):
         """
         # Initialize with default values
         config = cls()
+        # The legacy assembly below accepts raw values that cross-field
+        # validators would refuse (``suews convert`` writes them out for
+        # validation to report), so exports do not re-validate it.
+        exit_gate.set_admission(config, exit_gate.ADMISSION_LEGACY_DF_STATE)
 
         # Get grid IDs from DataFrame index
         grid_ids = df.index.tolist()
@@ -9953,6 +10099,10 @@ class SUEWSConfig(DataModelBase):
                         raise ValueError("; ".join(stebbs_export_issues))
 
         self._validate_senescence_states()
+        # Every site and sub-model is checked, whatever it holds now: a plain
+        # mapping put in place of a validated ``Site`` is re-validated too.
+        # A configuration built without validation is skipped by its admission.
+        self.revalidate()
         # Use mode='json' to serialize enums as their values. round_trip
         # leaves out computed fields (stebbs.deep_soil_temperature): they are
         # derived, so a stale copy in the YAML would fail the next load once

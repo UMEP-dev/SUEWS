@@ -31,6 +31,16 @@
     "label_events": []
   },
   "label_by_author": {
+    "author": "science-lead",
+    "labels": ["0-docs:exercised"],
+    "comments": [
+      {"id": 11, "author": "science-lead", "created_at": "2026-11-21T09:00:00Z", "updated_at": "2026-11-21T09:00:00Z", "body": "REPORT_BODY"}
+    ],
+    "label_events": [
+      {"event": "labeled", "label": "0-docs:exercised", "actor": "Science-Lead", "created_at": "2026-11-21T12:00:00Z"}
+    ]
+  },
+  "label_by_software_maintainer_author": {
     "author": "software-lead",
     "labels": ["0-docs:exercised"],
     "comments": [

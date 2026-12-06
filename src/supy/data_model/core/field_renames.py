@@ -11,11 +11,14 @@ from collections.abc import Callable, Mapping
 from typing import Any, Dict
 import warnings
 
+from .field_errors import KeyPath, SpellingClash, SpellingClashError, clash_by_rank
 from .physics_families import (
     PHYSICS_PUBLIC_KEY_ALIASES,
     STEBBS_PUBLIC_KEY_ALIASES,
     coerce_nested_to_flat,
     flatten_physics_in_config,
+    public_model_physics_key,
+    public_stebbs_physics_key,
 )
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
@@ -1371,9 +1374,11 @@ def apply_field_renames(
     for old_name, new_name in renames.items():
         if old_name in values:
             if new_name in values:
-                raise ValueError(
+                raise SpellingClashError(
                     f"{class_name}: both '{old_name}' (deprecated) and "
-                    f"'{new_name}' are present. Use only '{new_name}'."
+                    f"'{new_name}' are present. Use only '{new_name}'.",
+                    kept=new_name,
+                    set_aside=(old_name,),
                 )
             values[new_name] = values.pop(old_name)
             from ..._env import _user_warning_stacklevel
@@ -1384,6 +1389,95 @@ def apply_field_renames(
                 DeprecationWarning,
                 stacklevel=_user_warning_stacklevel(),
             )
+    return values
+
+
+# The rename tables each model applies, in order (see apply_field_rename_chain).
+SNOWPARAMS_RENAME_CHAIN = (SNOWPARAMS_RENAMES, SNOWPARAMS_INTERMEDIATE_RENAMES)
+ARCHETYPEPROPERTIES_RENAME_CHAIN = (
+    ARCHETYPEPROPERTIES_RENAMES,
+    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
+    ARCHETYPEPROPERTIES_DEV3_RENAMES,
+    ARCHETYPEPROPERTIES_DEV6_RENAMES,
+    ARCHETYPEPROPERTIES_DEV7_RENAMES,
+    ARCHETYPEPROPERTIES_DEV12_RENAMES,
+)
+STEBBSPROPERTIES_RENAME_CHAIN = (
+    STEBBSPROPERTIES_RENAMES,
+    STEBBSPROPERTIES_DEV3_RENAMES,
+    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
+    STEBBSPROPERTIES_DEV12_RENAMES,
+)
+SURFACEPROPERTIES_RENAME_CHAIN = (
+    SURFACEPROPERTIES_RENAMES,
+    SURFACEPROPERTIES_ANOHM_RENAMES,
+)
+#: Every rename chain a model applies to its own fields, by model.
+MODEL_RENAME_CHAINS: dict[str, tuple[Mapping[str, str], ...]] = {
+    "LAIParams": (LAIPARAMS_RENAMES,),
+    "VegetatedSurfaceProperties": (VEGETATEDSURFACEPROPERTIES_RENAMES,),
+    "EvetrProperties": (EVETRPROPERTIES_RENAMES,),
+    "DectrProperties": (DECTRPROPERTIES_RENAMES,),
+    "SnowParams": SNOWPARAMS_RENAME_CHAIN,
+    "ArchetypeProperties": ARCHETYPEPROPERTIES_RENAME_CHAIN,
+    "StebbsProperties": STEBBSPROPERTIES_RENAME_CHAIN,
+    "SurfaceProperties": SURFACEPROPERTIES_RENAME_CHAIN,
+    "BuildingLayer": (SURFACEPROPERTIES_RENAMES,),
+    "CO2Params": (CO2PARAMS_RENAMES,),
+}
+
+
+def rename_chain_clashes(
+    values: Mapping[str, Any], tables: tuple[Mapping[str, str], ...]
+) -> list[SpellingClash]:
+    """Every field of *values* given under more than one spelling.
+
+    *tables* are the rename tables a model applies in turn; a key's current
+    name is where the chain of them leads. The current name is kept where it
+    is given; of legacy names only, none is. This is the rule the raw-YAML
+    rename (``rename_keys_recursive`` in collect mode) applies, so a model
+    and the validator keep the same spelling.
+    """
+    chain = _compose_rename_chains(*tables)
+    spellings: dict[str, list[str]] = {}
+    for key in values:
+        if isinstance(key, str):
+            spellings.setdefault(chain.get(key, key), []).append(key)
+    found = []
+    for final, keys in spellings.items():
+        if len(keys) < 2:
+            continue
+        kept = final if final in keys else None
+        found.append(
+            SpellingClash(
+                option=(final,),
+                kept=None if kept is None else (kept,),
+                set_aside=tuple((key,) for key in keys if key != kept),
+            )
+        )
+    return found
+
+
+def apply_field_rename_chain(
+    values: dict, tables: tuple[Mapping[str, str], ...], class_name: str
+) -> dict:
+    """Apply *tables* in turn, as ``apply_field_renames`` each.
+
+    A field given under more than one spelling is judged first, over the
+    whole chain (:func:`rename_chain_clashes`), and raised from that record,
+    so the spelling kept never depends on which table meets the clash first.
+
+    Raises
+    ------
+    SpellingClashError
+        For the first field given under more than one spelling.
+    """
+    clashes = rename_chain_clashes(values, tables)
+    if clashes:
+        first = clashes[0]
+        raise spelling_clash_error(first, class_name, str(first.option[0]))
+    for table in tables:
+        values = apply_field_renames(values, table, class_name)
     return values
 
 
@@ -1511,19 +1605,23 @@ def _normalise_stebbs_block_aliases(stebbs_block: dict) -> tuple[dict, list[str]
         if old_key not in stebbs_block:
             continue
         if nested_leaf in stebbs_block:
-            raise ValueError(
+            raise SpellingClashError(
                 "Multiple nested STEBBS physics switches map to the same nested leaf "
                 f"({old_key}, {nested_leaf} -> stebbs.{nested_leaf}). Use only one "
-                "spelling."
+                "spelling.",
+                path="stebbs",
+                set_aside=(old_key, nested_leaf),
             )
         stebbs_block[nested_leaf] = stebbs_block.pop(old_key)
 
     leaf_conflicts = _stebbs_leaf_alias_conflicts(stebbs_block)
     if leaf_conflicts:
-        raise ValueError(
+        raise SpellingClashError(
             "Multiple nested STEBBS physics switches map to the same nested leaf "
             f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
+            "one spelling.",
+            path="stebbs",
+            set_aside=_stebbs_conflict_keys(leaf_conflicts),
         )
 
     moved: list[str] = []
@@ -1555,6 +1653,11 @@ def _format_stebbs_leaf_alias_conflicts(conflicts: list[tuple[str, list[str]]]) 
     return "; ".join(
         f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
     )
+
+
+def _stebbs_conflict_keys(conflicts: list[tuple[str, list[str]]]) -> tuple[str, ...]:
+    """Every spelling named in colliding STEBBS alias groups, in order."""
+    return tuple(key for _, keys in conflicts for key in keys)
 
 
 def _stebbs_flat_leaf_siblings(values: Mapping[str, Any]) -> list[str]:
@@ -1595,10 +1698,12 @@ def fold_stebbs_physics(values: dict, class_name: str, *, warn: bool = True) -> 
         if hasattr(existing, "enabled") or hasattr(existing, "parameters"):
             flat_conflicts = _stebbs_flat_leaf_siblings(values)
             if flat_conflicts:
-                raise ValueError(
+                raise SpellingClashError(
                     f"{class_name}: both nested 'stebbs' and flat STEBBS physics "
                     f"switches ({', '.join(flat_conflicts)}) are present. Use only "
-                    "the nested 'stebbs' form."
+                    "the nested 'stebbs' form.",
+                    kept="stebbs",
+                    set_aside=tuple(flat_conflicts),
                 )
             return values
 
@@ -1615,10 +1720,12 @@ def fold_stebbs_physics(values: dict, class_name: str, *, warn: bool = True) -> 
         moved.extend(nested_moves)
         flat_conflicts = _stebbs_flat_leaf_siblings(values)
         if flat_conflicts:
-            raise ValueError(
+            raise SpellingClashError(
                 f"{class_name}: both nested 'stebbs' and flat STEBBS physics "
                 f"switches ({', '.join(flat_conflicts)}) are present. Use only "
-                "the nested 'stebbs' form."
+                "the nested 'stebbs' form.",
+                kept="stebbs",
+                set_aside=tuple(flat_conflicts),
             )
     else:
         stebbs_block = {}
@@ -1630,10 +1737,11 @@ def fold_stebbs_physics(values: dict, class_name: str, *, warn: bool = True) -> 
 
     leaf_conflicts = _stebbs_leaf_alias_conflicts(values)
     if leaf_conflicts:
-        raise ValueError(
+        raise SpellingClashError(
             f"{class_name}: multiple flat STEBBS physics switches map to the "
             f"same nested leaf ({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). "
-            "Use only one spelling."
+            "Use only one spelling.",
+            set_aside=_stebbs_conflict_keys(leaf_conflicts),
         )
 
     for flat_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():
@@ -1786,15 +1894,31 @@ def rename_keys_recursive(
     *,
     reverse_renames: Dict[str, str] | None = None,
     path: str = "",
+    _source_path: str | None = None,
+    clashes: list[SpellingClash] | None = None,
 ) -> Any:
     """Recursively rewrite legacy keys to their preferred names.
 
+    *path* is the current-name location the error messages give;
+    ``_source_path`` (internal) tracks the same location as written, which a
+    ``SpellingClashError`` carries as its ``path`` so that a caller can find
+    the keys in the input even below a renamed parent.
+
+    With *clashes*, every clash is appended there instead of raised, in one
+    pass and whatever the order of the keys, and only the spelling kept is
+    carried into the result: the preferred spelling where it is given,
+    otherwise (only legacy spellings) none.
+
     Raises
     ------
-    ValueError
-        If a dict contains both the legacy and preferred spellings for the
-        same logical field.
+    SpellingClashError
+        A ``ValueError`` raised if a dict contains both the legacy and
+        preferred spellings for the same logical field, or two legacy
+        spellings of it, and *clashes* is not given.
     """
+    if clashes is not None:
+        return _rename_keys_collecting(data, renames, clashes, (), ())
+    source_path = path if _source_path is None else _source_path
     reverse = reverse_renames or (
         _REVERSE_RENAMES if renames is ALL_FIELD_RENAMES else {v: k for k, v in renames.items()}
     )
@@ -1814,13 +1938,18 @@ def rename_keys_recursive(
                     legacy_key = key
 
                 if legacy_key is not None:
-                    raise ValueError(
+                    raise SpellingClashError(
                         f"Both '{legacy_key}' (deprecated) and '{out_key}' are present at {location}. "
-                        f"Use only '{out_key}'."
+                        f"Use only '{out_key}'.",
+                        path=source_path,
+                        kept=out_key,
+                        set_aside=(legacy_key,),
                     )
 
-                raise ValueError(
-                    f"Conflicting keys '{prev_key}' and '{key}' both resolve to '{out_key}' at {location}."
+                raise SpellingClashError(
+                    f"Conflicting keys '{prev_key}' and '{key}' both resolve to '{out_key}' at {location}.",
+                    path=source_path,
+                    set_aside=(prev_key, key),
                 )
 
             child_path = f"{path}.{out_key}" if path else out_key
@@ -1829,6 +1958,7 @@ def rename_keys_recursive(
                 renames,
                 reverse_renames=reverse,
                 path=child_path,
+                _source_path=f"{source_path}.{key}" if source_path else key,
             )
             source_keys[out_key] = key
         return result
@@ -1840,11 +1970,262 @@ def rename_keys_recursive(
                 renames,
                 reverse_renames=reverse,
                 path=f"{path}[{idx}]",
+                _source_path=f"{source_path}[{idx}]",
             )
             for idx, item in enumerate(data)
         ]
 
     return data
+
+
+def _rename_keys_collecting(
+    data: Any,
+    renames: Mapping[str, str],
+    clashes: list[SpellingClash],
+    current: KeyPath,
+    written: KeyPath,
+) -> Any:
+    """``rename_keys_recursive`` in collect mode (see there)."""
+    if isinstance(data, dict):
+        spellings: dict[str, list[str]] = {}
+        for key in data:
+            spellings.setdefault(renames.get(key, key), []).append(key)
+        result = {}
+        for out_key, keys in spellings.items():
+            here = (*current, out_key)
+            kept = keys[0]
+            if len(keys) > 1:
+                kept = out_key if out_key in keys else None
+                clashes.append(
+                    SpellingClash(
+                        option=here,
+                        kept=None if kept is None else (*written, kept),
+                        set_aside=tuple((*written, k) for k in keys if k != kept),
+                    )
+                )
+                if kept is None:
+                    continue
+            result[out_key] = _rename_keys_collecting(
+                data[kept], renames, clashes, here, (*written, kept)
+            )
+        return result
+    if isinstance(data, list):
+        return [
+            _rename_keys_collecting(
+                item, renames, clashes, (*current, idx), (*written, idx)
+            )
+            for idx, item in enumerate(data)
+        ]
+    return data
+
+
+# -- One ranking for the spellings of a model.physics option ------------------
+#
+# ``model.physics`` accepts each option under several spellings: public
+# aliases, current and legacy names, and nested or flat forms. Which of two
+# given spellings wins is decided here and nowhere else: ``ModelPhysics``
+# raises its clash from these records, and the validator's
+# ``find_spelling_clashes`` returns them, so the two cannot disagree.
+#
+# Ranks: a public alias (3) over the current name (2) over a legacy name (1);
+# a flat STEBBS switch or flat OHMIncQF ranks 1 under its current flat name
+# and 0 otherwise; every nested form ranks above every flat one (+10).
+
+_FLAT_QF_KEYS = ("ohm_inc_qf", "ohmincqf")
+_OHM_BLOCK_QF_KEYS = ("include_qf", "ohm_inc_qf", "ohmincqf")
+_KDOWN_FRACTION_KEY = "sw_dn_direct_frac"
+_NESTED_RANK = 10
+
+
+def _stebbs_option_leaf(key: str) -> str | None:
+    """Return the nested STEBBS leaf a key in the ``stebbs`` block spells, if any."""
+    if key in STEBBS_PUBLIC_KEY_ALIASES:
+        return STEBBS_PUBLIC_KEY_ALIASES[key]
+    if key in STEBBS_PHYSICS_LEAF_RENAMES:
+        return STEBBS_PHYSICS_LEAF_RENAMES[key]
+    canonical = {*STEBBS_PUBLIC_KEY_ALIASES.values(), *STEBBS_PHYSICS_LEAF_RENAMES.values()}
+    return key if key in canonical else None
+
+
+def _physics_key_option(key: str) -> tuple[KeyPath, int]:
+    """Return the option a top-level ``model.physics`` key spells, and its rank."""
+    if key in PHYSICS_PUBLIC_KEY_ALIASES:
+        return (PHYSICS_PUBLIC_KEY_ALIASES[key],), 3
+    final = RAW_YAML_FIELD_RENAMES.get(key, key)
+    if final in STEBBS_PHYSICS_LEAF_RENAMES:
+        leaf = STEBBS_PHYSICS_LEAF_RENAMES[final]
+        return ("stebbs", leaf), 1 if key == leaf else 0
+    if final in _FLAT_QF_KEYS:
+        return ("ohm_inc_qf",), 1 if key == "ohm_inc_qf" else 0
+    if final == _KDOWN_FRACTION_KEY:
+        return (final,), 0
+    return (final,), 2 if key == final else 1
+
+
+def _stebbs_block_rank(key: str, leaf: str) -> int:
+    if key in STEBBS_PUBLIC_KEY_ALIASES:
+        return _NESTED_RANK + 3
+    return _NESTED_RANK + (2 if key == leaf else 1)
+
+
+def _is_nested_stebbs_block(value: Any) -> bool:
+    return (
+        isinstance(value, Mapping)
+        and not _is_stebbs_refvalue_scalar(value)
+        and any(k in value for k in _STEBBS_NESTED_KEYS)
+    )
+
+
+def _nested_spellings(key: str, option: KeyPath, value: Any):
+    """Yield (option, path, rank) for the spellings nested under one key."""
+    if not isinstance(value, Mapping):
+        return
+    if option == ("stebbs",):
+        if not _is_nested_stebbs_block(value):
+            return
+        for inner in value:
+            leaf = _stebbs_option_leaf(inner) if isinstance(inner, str) else None
+            if leaf is not None:
+                yield ("stebbs", leaf), (key, inner), _stebbs_block_rank(inner, leaf)
+    elif option == ("storage_heat",):
+        ohm = value.get("ohm")
+        if isinstance(ohm, Mapping):
+            for inner in _OHM_BLOCK_QF_KEYS:
+                if inner in ohm:
+                    rank = _NESTED_RANK + (3 if inner == "include_qf" else 2)
+                    yield ("ohm_inc_qf",), (key, "ohm", inner), rank
+        for inner in _FLAT_QF_KEYS:
+            if inner in value:
+                yield ("ohm_inc_qf",), (key, inner), _NESTED_RANK + 1
+    elif option == ("kdown_split_method",):
+        block = value.get("constant")
+        if isinstance(block, Mapping) and _KDOWN_FRACTION_KEY in block:
+            path = (key, "constant", _KDOWN_FRACTION_KEY)
+            yield (_KDOWN_FRACTION_KEY,), path, _NESTED_RANK + 1
+
+
+def physics_spelling_clashes(physics: Any) -> list[SpellingClash]:
+    """Every ``model.physics`` option given under more than one spelling.
+
+    Reads *physics* as written and changes nothing, so a malformed value
+    never hides a clash. A flat STEBBS switch beside the nested ``stebbs``
+    block is a clash even where the block does not give that switch: no
+    spelling is kept, as the flat form is not accepted beside the nested one.
+
+    Returns
+    -------
+    list of SpellingClash
+        One per option, ordered by option, with paths relative to *physics*.
+    """
+    if not isinstance(physics, Mapping):
+        return []
+    by_option: dict[KeyPath, list[tuple[KeyPath, int]]] = {}
+    nested_stebbs = False
+    for key, value in physics.items():
+        if not isinstance(key, str):
+            continue
+        option, rank = _physics_key_option(key)
+        by_option.setdefault(option, []).append(((key,), rank))
+        if option == ("stebbs",) and _is_nested_stebbs_block(value):
+            nested_stebbs = True
+        for inner_option, path, inner_rank in _nested_spellings(key, option, value):
+            by_option.setdefault(inner_option, []).append((path, inner_rank))
+
+    found = []
+    for option, spellings in by_option.items():
+        clash = clash_by_rank(option, spellings)
+        flat_only = all(rank < _NESTED_RANK for _, rank in spellings)
+        if nested_stebbs and len(option) == 2 and option[0] == "stebbs" and flat_only:
+            clash = SpellingClash(option, None, tuple(path for path, _ in spellings))
+        if clash is not None:
+            found.append(clash)
+    return sorted(found, key=_option_order)
+
+
+def _option_order(clash: SpellingClash) -> list[str]:
+    return [str(step) for step in clash.option]
+
+
+def _current_physics_spelling(option: KeyPath) -> str:
+    """Return the spelling a user is told to use for a ``model.physics`` option."""
+    if option == ("ohm_inc_qf",):
+        return "storage_heat.ohm.include_qf"
+    if option == (_KDOWN_FRACTION_KEY,):
+        return f"kdown_split_method.constant.{_KDOWN_FRACTION_KEY}"
+    if len(option) == 2 and option[0] == "stebbs":
+        return f"stebbs.{public_stebbs_physics_key(str(option[1]))}"
+    return public_model_physics_key(str(option[0]))
+
+
+def _dotted(path: KeyPath) -> str:
+    return ".".join(str(step) for step in path)
+
+
+def physics_spelling_clash_error(clash: SpellingClash, class_name: str) -> SpellingClashError:
+    """Return the error ``ModelPhysics`` raises for *clash*."""
+    return spelling_clash_error(clash, class_name, _current_physics_spelling(clash.option))
+
+
+def spelling_clash_error(
+    clash: SpellingClash, class_name: str, current: str
+) -> SpellingClashError:
+    """Return the error a model raises for *clash*.
+
+    The message names every spelling given and the one to keep, or, where
+    none is kept, the *current* spelling to use instead.
+    """
+    given = [*([clash.kept] if clash.kept is not None else []), *clash.set_aside]
+    names = [f"'{_dotted(path)}'" for path in given]
+    if len(names) == 1:
+        message = (
+            f"{class_name}: flat {names[0]} is present beside the nested 'stebbs' "
+            f"object. Use only '{current}'."
+        )
+    else:
+        listed = (
+            f"both {names[0]} and {names[1]} are"
+            if len(names) == 2
+            else f"{', '.join(names[:-1])} and {names[-1]} are all"
+        )
+        if clash.kept is not None:
+            advice = f"Use only '{_dotted(clash.kept)}'."
+        else:
+            none = "Neither is" if len(names) == 2 else "None of them is"
+            advice = f"{none} the current spelling. Use only '{current}'."
+        message = f"{class_name}: {listed} present. {advice}"
+    return SpellingClashError(
+        message,
+        kept=None if clash.kept is None else _dotted(clash.kept),
+        set_aside=tuple(_dotted(path) for path in clash.set_aside),
+        clash=clash,
+    )
+
+
+def find_spelling_clashes(data: Any) -> list[SpellingClash]:
+    """Every option the document gives under more than one spelling.
+
+    ``model.physics`` is judged by :func:`physics_spelling_clashes`, the
+    ranking ``ModelPhysics`` raises from; every other mapping, at any depth,
+    by the deprecated-name renames (the current name is kept; of legacy names
+    only, none). Reads *data* and changes nothing.
+
+    Returns
+    -------
+    list of SpellingClash
+        One per option, ordered by option, with paths from the document root
+        as the user wrote them.
+    """
+    if not isinstance(data, Mapping):
+        return []
+    found: list[SpellingClash] = []
+    rest = data
+    model = data.get("model")
+    if isinstance(model, Mapping) and "physics" in model:
+        rest = {**data, "model": {k: v for k, v in model.items() if k != "physics"}}
+        base: KeyPath = ("model", "physics")
+        found += [c.rebased(base) for c in physics_spelling_clashes(model["physics"])]
+    rename_keys_recursive(dict(rest), RAW_YAML_FIELD_RENAMES, clashes=found)
+    return sorted(found, key=_option_order)
 
 
 def normalise_yaml_renames(data: Any) -> Any:

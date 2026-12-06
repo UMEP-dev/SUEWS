@@ -20,6 +20,7 @@ from ...core.field_renames import (
     normalise_yaml_renames,
     read_renamed_key,
 )
+from ...core.field_errors import SpellingClashError
 from ...core.physics_families import coerce_nested_to_flat
 from ...core.physics_orthogonal import coerce_orthogonal_to_flat
 from ...core.profile import (
@@ -255,14 +256,17 @@ def _read_raw_stebbs_entry(physics):
     """Read ``stebbs`` while rejecting ambiguous master-toggle aliases."""
     aliases = _stebbs_master_aliases(physics)
     if len(aliases) > 1:
-        raise ValueError(
+        raise SpellingClashError(
             "Multiple legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only one spelling."
+            f"({', '.join(aliases)}) are present. Use only one spelling.",
+            set_aside=tuple(aliases),
         )
     if isinstance(physics, Mapping) and "stebbs" in physics and aliases:
-        raise ValueError(
+        raise SpellingClashError(
             "Both 'stebbs' and legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only 'stebbs'."
+            f"({', '.join(aliases)}) are present. Use only 'stebbs'.",
+            kept="stebbs",
+            set_aside=tuple(aliases),
         )
     return read_renamed_key(
         physics,
@@ -387,30 +391,41 @@ def get_stebbs_block(physics):
         return {}
     block = _read_raw_stebbs_entry(physics)
     folded = dict(block) if _is_stebbs_nested_block(block) else {}
+    # The key the block was given under (``stebbs`` or one legacy master
+    # alias), so that a clash names the key the input holds.
+    master_key = next(
+        (key for key in ("stebbs", *_stebbs_master_aliases(physics)) if key in physics),
+        "stebbs",
+    )
 
     if folded:
         nested_conflicts = _stebbs_leaf_alias_conflicts(folded)
         if nested_conflicts:
-            raise ValueError(
+            raise SpellingClashError(
                 "Multiple nested STEBBS physics switches map to the same nested "
                 f"leaf ({_format_stebbs_leaf_alias_conflicts(nested_conflicts)}). "
-                "Use only one spelling."
+                "Use only one spelling.",
+                path=master_key,
+                set_aside=tuple(k for _, keys in nested_conflicts for k in keys),
             )
 
         flat_conflicts = _stebbs_flat_leaf_siblings(physics)
         if flat_conflicts:
-            raise ValueError(
+            raise SpellingClashError(
                 "Both nested 'stebbs' and flat STEBBS physics switches "
                 f"({', '.join(flat_conflicts)}) are present. Use only the "
-                "nested 'stebbs' form."
+                "nested 'stebbs' form.",
+                kept=master_key,
+                set_aside=tuple(flat_conflicts),
             )
 
     leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
     if leaf_conflicts:
-        raise ValueError(
+        raise SpellingClashError(
             "Multiple flat STEBBS physics switches map to the same nested leaf "
             f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
+            "one spelling.",
+            set_aside=tuple(k for _, keys in leaf_conflicts for k in keys),
         )
 
     for old_key, nested_leaf in STEBBS_PHYSICS_LEAF_RENAMES.items():

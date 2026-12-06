@@ -104,21 +104,14 @@ from .field_renames import (
     VEGETATEDSURFACEPROPERTIES_RENAMES,
     EVETRPROPERTIES_RENAMES,
     DECTRPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_DEV3_RENAMES,
-    ARCHETYPEPROPERTIES_DEV6_RENAMES,
-    ARCHETYPEPROPERTIES_DEV7_RENAMES,
-    ARCHETYPEPROPERTIES_DEV12_RENAMES,
     ARCHETYPEPROPERTIES_DEV7_TO_PASCAL,
     ARCHETYPEPROPERTIES_RENAMES,
-    ARCHETYPEPROPERTIES_PASCAL_RENAMES,
-    STEBBSPROPERTIES_DEV3_RENAMES,
-    STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
-    STEBBSPROPERTIES_DEV12_RENAMES,
     STEBBSPROPERTIES_DEV9_TO_PASCAL,
     STEBBSPROPERTIES_RENAMES,
-    SNOWPARAMS_RENAMES,
-    SNOWPARAMS_INTERMEDIATE_RENAMES,
-    apply_field_renames,
+    ARCHETYPEPROPERTIES_RENAME_CHAIN,
+    SNOWPARAMS_RENAME_CHAIN,
+    STEBBSPROPERTIES_RENAME_CHAIN,
+    apply_field_rename_chain,
 )
 from .human_activity import (
     AnthropogenicEmissions,
@@ -740,7 +733,9 @@ class LAIParams(DataModelBase):
     @classmethod
     def _rename_lai_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(values, LAIPARAMS_RENAMES, cls.__name__)
+            return apply_field_rename_chain(
+                values, (LAIPARAMS_RENAMES,), cls.__name__
+            )
         return values
 
     def _to_df_state_cols(self, grid_id: int, surf_idx: int) -> dict:
@@ -968,8 +963,8 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     @classmethod
     def _rename_vegetation_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(
-                values, VEGETATEDSURFACEPROPERTIES_RENAMES, cls.__name__
+            return apply_field_rename_chain(
+                values, (VEGETATEDSURFACEPROPERTIES_RENAMES,), cls.__name__
             )
         return values
 
@@ -1095,7 +1090,9 @@ class EvetrProperties(VegetatedSurfaceProperties):  # TODO: Move waterdist VWD h
     @classmethod
     def _rename_evetr_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(values, EVETRPROPERTIES_RENAMES, cls.__name__)
+            return apply_field_rename_chain(
+                values, (EVETRPROPERTIES_RENAMES,), cls.__name__
+            )
         return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1217,7 +1214,9 @@ class DectrProperties(VegetatedSurfaceProperties):
     @classmethod
     def _rename_dectr_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(values, DECTRPROPERTIES_RENAMES, cls.__name__)
+            return apply_field_rename_chain(
+                values, (DECTRPROPERTIES_RENAMES,), cls.__name__
+            )
         return values
 
     def _to_df_state_items(self, grid_id: int) -> list[tuple[tuple[str, str], object]]:
@@ -1623,9 +1622,8 @@ class SnowParams(DataModelBase):
             object.__setattr__(inst, "_snow_profile_validation_active", True)
             return inst
 
-        renamed = apply_field_renames(dict(data), SNOWPARAMS_RENAMES, cls.__name__)
-        renamed = apply_field_renames(
-            renamed, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
+        renamed = apply_field_rename_chain(
+            dict(data), SNOWPARAMS_RENAME_CHAIN, cls.__name__
         )
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
@@ -1663,9 +1661,8 @@ class SnowParams(DataModelBase):
     @classmethod
     def _rename_snow_fields(cls, values):
         if isinstance(values, dict):
-            values = apply_field_renames(values, SNOWPARAMS_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, SNOWPARAMS_INTERMEDIATE_RENAMES, cls.__name__
+            values = apply_field_rename_chain(
+                values, SNOWPARAMS_RENAME_CHAIN, cls.__name__
             )
         return values
 
@@ -2041,23 +2038,8 @@ class ArchetypeProperties(DataModelBase):
     @classmethod
     def _rename_archetype_fields(cls, values):
         if isinstance(values, dict):
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
+            values = apply_field_rename_chain(
+                values, ARCHETYPEPROPERTIES_RENAME_CHAIN, cls.__name__
             )
         return values
 
@@ -2716,23 +2698,8 @@ class ArchetypeProperties(DataModelBase):
             inst._sync_stebbs_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(
-            dict(data), ARCHETYPEPROPERTIES_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_PASCAL_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV3_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV6_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV7_RENAMES, cls.__name__
-        )
-        renamed = apply_field_renames(
-            renamed, ARCHETYPEPROPERTIES_DEV12_RENAMES, cls.__name__
+        renamed = apply_field_rename_chain(
+            dict(data), ARCHETYPEPROPERTIES_RENAME_CHAIN, cls.__name__
         )
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
@@ -3099,15 +3066,8 @@ class StebbsProperties(DataModelBase):
     @classmethod
     def _rename_stebbs_fields(cls, values):
         if isinstance(values, dict):
-            values = apply_field_renames(values, STEBBSPROPERTIES_RENAMES, cls.__name__)
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            values = apply_field_renames(
-                values, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
+            values = apply_field_rename_chain(
+                values, STEBBSPROPERTIES_RENAME_CHAIN, cls.__name__
             )
         return values
 
@@ -3693,17 +3653,8 @@ class StebbsProperties(DataModelBase):
 
         stebbs_active = _STEBBS_ACTIVE_CONTEXT.get()
         if stebbs_active is False and isinstance(data, Mapping):
-            renamed = apply_field_renames(
-                dict(data), STEBBSPROPERTIES_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV3_RENAMES, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC, cls.__name__
-            )
-            renamed = apply_field_renames(
-                renamed, STEBBSPROPERTIES_DEV12_RENAMES, cls.__name__
+            renamed = apply_field_rename_chain(
+                dict(data), STEBBSPROPERTIES_RENAME_CHAIN, cls.__name__
             )
             shared_active = _STEBBS_SHARED_ACTIVE_FIELDS.get()
             stashed: dict[str, Any] = {}

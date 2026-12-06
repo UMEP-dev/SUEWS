@@ -30,7 +30,7 @@ from numbers import Integral, Real
 import re
 from typing import Any
 
-from .field_errors import InvalidFieldValue
+from .field_errors import InvalidFieldValue, SpellingClashError
 from .physics_orthogonal import (
     coerce_orthogonal_to_flat,
     fold_kdown_split_constant_direct_fraction,
@@ -334,9 +334,11 @@ def fold_public_physics_key_aliases(values: dict, class_name: str) -> dict:
         if public_name not in values:
             continue
         if canonical_name in values:
-            raise ValueError(
+            raise SpellingClashError(
                 f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
+                f"present. Use only '{public_name}'.",
+                kept=public_name,
+                set_aside=(canonical_name,),
             )
         values[canonical_name] = values.pop(public_name)
     return values
@@ -348,9 +350,11 @@ def fold_stebbs_public_key_aliases(values: dict, class_name: str) -> dict:
         if public_name not in values:
             continue
         if canonical_name in values:
-            raise ValueError(
+            raise SpellingClashError(
                 f"{class_name}: both '{public_name}' and '{canonical_name}' are "
-                f"present. Use only '{public_name}'."
+                f"present. Use only '{public_name}'.",
+                kept=public_name,
+                set_aside=(canonical_name,),
             )
         values[canonical_name] = values.pop(public_name)
     return values

@@ -25,7 +25,7 @@ from ..validation.core.utils import (
     validate_only_when_complete,
     warn_missing_params,
 )
-from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
+from .field_renames import CO2PARAMS_RENAMES, apply_field_rename_chain
 from .profile import (
     CANONICAL_HOUR_KEYS,
     DAY_NIGHT_PROFILE_MAX,
@@ -1564,7 +1564,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             inst._sync_emissions_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(dict(data), CO2PARAMS_RENAMES, cls.__name__)
+        renamed = apply_field_rename_chain(
+            dict(data), (CO2PARAMS_RENAMES,), cls.__name__
+        )
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -1664,7 +1666,9 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     @classmethod
     def _rename_co2_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(values, CO2PARAMS_RENAMES, cls.__name__)
+            return apply_field_rename_chain(
+                values, (CO2PARAMS_RENAMES,), cls.__name__
+            )
         return values
 
     # Sample/range metadata values below are derived from:

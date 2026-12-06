@@ -68,6 +68,12 @@ This module contains:
 - ``STEBBS_SHADING_REQUIRED_MODES`` and ``stebbs_shading_requirements``,
   which share shading requirements across parameter models, full
   configurations and raw YAML diagnostics.
+- ``STEBBS_CAPACITANCE_PARAMETERISE`` and
+  ``STEBBS_PARAMETERISED_WALL_BULK_REQUIRED``, the wall bulk-material fields
+  the kernel reads whenever ``capacitance`` is ``parameterise`` (gh#2661),
+  consumed by ``SUEWSConfig`` and by the window-to-wall cleanup planner
+  (``pipeline.patches.plan_stebbsmethod_wwr_patches``) so the planner never
+  proposes clearing a field the typed check demands.
 
 Only requirements that a configuration can fail are recorded. A parameter that
 carries a default never has to be supplied, so a validator that merely rejects
@@ -119,6 +125,17 @@ def stebbs_shading_requirements(mode: int | None) -> dict[str, str]:
         for field, modes in STEBBS_SHADING_REQUIRED_MODES.items()
         if mode in modes
     }
+
+
+# Wall bulk-material fields ``gen_building`` passes to ``calculate_x1`` whenever
+# ``capacitance`` is ``parameterise`` (code 2), at every window-to-wall ratio
+# including 1 (``suews_phys_stebbs.f95``, ``RC_PARAMETERISE`` branch).
+STEBBS_CAPACITANCE_PARAMETERISE: int = 2
+STEBBS_PARAMETERISED_WALL_BULK_REQUIRED: tuple[str, ...] = (
+    "thickness_wall",
+    "density_wall",
+    "specific_heat_capacity_wall",
+)
 
 
 LAI_REQUIRED: RequirementTable = {

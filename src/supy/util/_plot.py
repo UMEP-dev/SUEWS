@@ -44,9 +44,13 @@ def plot_day_clm(df_var, fig=None, ax=None, show_dif=False, col_ref="Obs"):
     ----------
     df_var : pd.DataFrame
         DataFrame containing variables to plot with datetime as index.
-    show_dif: bool
+    show_dif : bool
         flag to determine if differences against `col_ref` should be plotted.
-    col_ref: str
+    fig : matplotlib.figure.Figure, optional
+        Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
+    ax : matplotlib.axes.Axes, optional
+        Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
+    col_ref : str
         name of column that is used as reference to show differences instead of original values.
 
 
@@ -138,13 +142,17 @@ def plot_comp(
     df_var : pd.DataFrame
         DataFrame containing variables to plot with datetime as index.
         Two columns, 'Obs' and 'Sim' for observations and simulation results, respectively, must exist.
-    scatter_kws: dict
+    scatter_kws : dict
         keyword arguments passed to `sns.regplot`. By default, `{"alpha": 0.1, "s": 0.3, "color": "k"}`.
-    show_pdf: bool
+    show_pdf : bool
         if a PDF overlay should be added. By default, `False`.
-    kde_kws: dict | None, optional
+    kde_kws : dict | None, optional
         keyword arguments passed to `sns.kdeplot` when `show_pdf=True`.
         By default, `{"fill": True, "thresh": 0.05, "levels": 4}`.
+    fig : matplotlib.figure.Figure, optional
+        Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
+    ax : matplotlib.axes.Axes, optional
+        Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
 
 
     Returns
@@ -377,6 +385,10 @@ def plot_rsl(
         SuPy output dataframe with RSL results.
     var : str, optional
         Varible to plot; must be one of 'U', 'T', or 'q'; or use `None` to plot all; by default None
+    fig : matplotlib.figure.Figure, optional
+        Figure to draw on. If omitted, the figure of `ax` is used, or a new one is created.
+    ax : matplotlib.axes.Axes, optional
+        Axes to draw on. If omitted, the current axes of `fig` are used, or new ones are created.
 
     Returns
     -------

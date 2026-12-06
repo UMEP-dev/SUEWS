@@ -91,7 +91,7 @@ def attribute_t2(
     T2 Attribution Results
     ========================================
     Mean delta_T2: -1.47 degC
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       flux_total     : -0.89 degC (60.5%)
@@ -242,7 +242,7 @@ def diagnose_t2(
     T2 Attribution Results
     ========================================
     Mean delta_T2: +2.80 degC
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       T_ref          : +2.10 degC (75.0%)

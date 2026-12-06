@@ -85,7 +85,7 @@ def attribute_u10(
     U10 Attribution Results
     ========================================
     Mean delta_U10: -1.23 m/s
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       forcing        : -0.42 m/s (34.1%)
@@ -215,7 +215,7 @@ def diagnose_u10(
     U10 Attribution Results
     ========================================
     Mean delta_U10: +1.85 m/s
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       forcing        : +0.92 m/s (49.7%)

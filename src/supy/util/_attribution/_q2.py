@@ -68,7 +68,7 @@ def attribute_q2(
     q2 Attribution Results
     ========================================
     Mean delta_q2: +0.0012 g/kg
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       flux_total     : +0.0008 g/kg (66.7%)
@@ -213,7 +213,7 @@ def diagnose_q2(
     q2 Attribution Results
     ========================================
     Mean delta_q2: +0.80 g/kg
-
+    <BLANKLINE>
     Component Breakdown:
     ----------------------------------------
       q_ref          : +0.55 g/kg (68.8%)

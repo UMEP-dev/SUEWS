@@ -91,19 +91,21 @@ def cal_z0zd(
 
     Parameters
     ----------
-    ser_qh: pd.DataFrame
+    ser_qh : pd.DataFrame
         sensible heat flux [W/m^2]
-    ser_ustar: pd.Series
+    ser_ustar : pd.Series
         friction velocity [m/s]
-    ser_ta_c: pd.Series
+    ser_ta_c : pd.Series
         air temperature [°C]
-    ser_rh_pct: pd.Series
+    ser_rh_pct : pd.Series
         relative humidity [%]
-    ser_pres_hpa: pd.Series
+    ser_pres_hpa : pd.Series
         air pressure [hPa]
-    z_meas: number
+    ser_ws : pd.Series
+        wind speed [m/s]
+    z_meas : number
         measurement height in m
-    h_sfc: number
+    h_sfc : number
         vegetation height in m
     debug : bool, optional
         Option to output final calibrated `ModelResult <lmfit:ModelResult>`, by default False

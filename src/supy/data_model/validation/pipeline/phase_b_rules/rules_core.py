@@ -1266,7 +1266,9 @@ STATIC_RULE_CATALOGUE: Mapping[str, RuleMetadata] = MappingProxyType({
             "When STEBBS is in its default mode, reads each site's "
             "``building_archetype.ratio_window_to_wall``. At 0 it proposes nulling "
             "the window properties; at 1 it proposes nulling the external-wall "
-            "properties. A ratio of 1 together with ``same_albedo_wall`` or "
+            "properties, except the wall thickness, density and specific heat "
+            "capacity when ``capacitance`` is ``parameterise``, which still reads "
+            "them. A ratio of 1 together with ``same_albedo_wall`` or "
             "``same_emissivity_wall`` set to 1 is a blocking contradiction, and no "
             "fixes are applied."
         ),

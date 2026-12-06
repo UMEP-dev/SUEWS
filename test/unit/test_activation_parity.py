@@ -396,6 +396,9 @@ def evaluate() -> dict:
             "both_visited": {},
             "engine_only_visited_all": {},
             "precheck_only_visited_all": {},
+            "engine_field_asked": {},
+            "engine_guard_asked": {},
+            "precheck_field_asked": {},
         },
     }
     counts = result["counts"]
@@ -426,6 +429,9 @@ def evaluate() -> dict:
             counts["precheck_only_visited_all"][setting] = len(
                 precheck_paths - engine_paths
             )
+            counts["engine_field_asked"][setting] = len(engine_paths)
+            counts["engine_guard_asked"][setting] = len(recorder.engine_guard)
+            counts["precheck_field_asked"][setting] = len(precheck_paths)
     return result
 
 
@@ -489,6 +495,15 @@ def _expand(ledger: dict, section: str) -> dict[str, dict[str, set[str]]]:
         for setting in group["settings"]:
             expanded[setting] = observation
     return expanded
+
+
+def _setting_listing(ledger: dict, section: str) -> tuple[set[str], list[str]]:
+    """Return (settings listed, settings listed more than once) for a section."""
+    listed = [
+        setting for group in ledger[section]["groups"] for setting in group["settings"]
+    ]
+    repeated = sorted({setting for setting in listed if listed.count(setting) > 1})
+    return set(listed), repeated
 
 
 def _differences(
@@ -560,17 +575,24 @@ def test_constructed_model_carries_each_setting(evaluation):
 
 
 def test_both_walkers_were_traced(evaluation):
-    """Every setting has paths both walkers ask about, so the spies saw the calls."""
-    untraced = sorted(
-        setting
-        for setting, count in evaluation["counts"]["both_visited"].items()
-        if count == 0
+    """Every spy saw calls under every setting, and the walkers share paths."""
+    counts = evaluation["counts"]
+    silent = sorted(
+        (name, setting)
+        for name in (
+            "engine_field_asked",
+            "engine_guard_asked",
+            "precheck_field_asked",
+            "both_visited",
+        )
+        for setting in evaluation["settings"]
+        if counts[name].get(setting, 0) == 0
     )
 
     assert evaluation["settings"], "no setting was evaluated"
-    assert not untraced, (
-        "the spies recorded no path both walkers ask about for these settings; a "
-        f"predicate was probably renamed or inlined: {untraced}"
+    assert not silent, (
+        "a spy recorded nothing for these (count, setting) pairs; the predicate "
+        f"it wraps was probably renamed, inlined or no longer called: {silent}"
     )
 
 
@@ -586,6 +608,25 @@ def test_refused_values_match_ledger(evaluation, ledger):
         f"{LEDGER_PATH.name}; regenerate it in the same change with "
         f"'{REGENERATE_COMMAND}' and say why. Observed: {observed}. "
         f"Ledger: {ledger['refused_values']}."
+    )
+
+
+def test_ledger_lists_every_setting_once(evaluation, ledger):
+    """Each section lists exactly the evaluated settings, each of them once."""
+    evaluated = set(evaluation["settings"])
+    problems = {}
+    for section in SECTIONS:
+        listed, repeated = _setting_listing(ledger, section)
+        if listed != evaluated or repeated:
+            problems[section] = {
+                "not_listed": sorted(evaluated - listed),
+                "not_evaluated": sorted(listed - evaluated),
+                "listed_twice": repeated,
+            }
+
+    assert not problems, (
+        f"{LEDGER_PATH.name} does not list every evaluated setting exactly once; "
+        f"regenerate it with '{REGENERATE_COMMAND}'. Problems: {problems}"
     )
 
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from importlib.resources import files
+import json
 from pathlib import Path
 
 from click.testing import CliRunner
@@ -177,6 +178,40 @@ def test_schema_migrate_cli_writes_current_file_without_narp_trans_site(
     written = yaml.safe_load(target.read_text(encoding="utf-8"))
     assert written["schema_version"] == CURRENT_SCHEMA_VERSION
     assert "narp_trans_site" not in written["sites"][0]["properties"]
+
+
+def _validate_dry_run_json(path: Path) -> tuple[int, dict]:
+    result = CliRunner().invoke(
+        cli,
+        ["validate", "--pipeline", "C", "--dry-run", "--format", "json", str(path)],
+    )
+    return result.exit_code, json.loads(result.stdout)
+
+
+@pytest.mark.filterwarnings("default::DeprecationWarning")
+def test_validate_dry_run_treats_current_file_with_retired_key_as_without_it(
+    tmp_path: Path,
+) -> None:
+    """The validator CLI accepts what the loader accepts.
+
+    A current-version file that still carries the key loads with a
+    deprecation warning, so the CLI schema check must not turn the same
+    file into a hard error.
+    """
+    clean = _load_sample_raw()
+    stale = deepcopy(clean)
+    stale["sites"][0]["properties"]["narp_trans_site"] = {"value": 1.0}
+    clean_path = tmp_path / "clean.yml"
+    stale_path = tmp_path / "stale.yml"
+    clean_path.write_text(yaml.safe_dump(clean, sort_keys=False), encoding="utf-8")
+    stale_path.write_text(yaml.safe_dump(stale, sort_keys=False), encoding="utf-8")
+
+    clean_code, clean_envelope = _validate_dry_run_json(clean_path)
+    stale_code, stale_envelope = _validate_dry_run_json(stale_path)
+
+    assert stale_code == clean_code
+    assert stale_envelope["errors"] == clean_envelope["errors"]
+    assert stale_envelope["data"]["is_valid"] == clean_envelope["data"]["is_valid"]
 
 
 def test_schema_exports_keep_narp_trans_site_before_dev25_only(

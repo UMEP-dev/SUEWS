@@ -24,7 +24,10 @@ from supy.data_model.validation.pipeline.phase_b_rules.rules_core import (
     RuleEvaluationRecord,
     _has_full_config_completion_evidence,
 )
-from supy.data_model.validation.readiness import _drop_reported_findings
+from supy.data_model.validation.readiness import (
+    _config_model_with_invalid_fields_at_default,
+    _drop_reported_findings,
+)
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-VALID")]
 
@@ -339,6 +342,38 @@ def test_the_engine_contract_does_not_repeat_a_reported_error() -> None:
     assert len(contract) == 1, contract
     assert "storage_drain_params" in contract[0]
     assert "Surface fractions sum" not in contract[0]
+
+
+def test_the_engine_contract_is_checked_with_an_invalid_field_at_its_default() -> None:
+    """An unknown scheme name does not hide a missing drainage block.
+
+    The model cannot be built while the scheme name is invalid, so the
+    contract runs with that field at its default and says so.
+    """
+    report = validate_config(_missing_drainage(_config(bad_scheme=True)))
+
+    contract = [
+        issue.message
+        for issue in report.errors
+        if issue.code == "C.CONFIG_CONSISTENCY.ENGINE_CONTRACT"
+    ]
+    assert len(contract) == 1, contract
+    assert "storage_drain_params" in contract[0]
+    assert f"Checked with {INVALID_FIELD} at the default" in contract[0]
+
+
+def test_only_a_single_invalid_field_is_left_out() -> None:
+    """An error on a whole block is not defaulted, and the input is untouched."""
+    bad_scheme = _config(bad_scheme=True)
+    config, defaulted = _config_model_with_invalid_fields_at_default(bad_scheme)
+    assert config is not None
+    assert defaulted == [INVALID_FIELD]
+    assert bad_scheme["model"]["physics"]["net_radiation"] == "not_a_scheme"
+
+    clash = _config()
+    physics = clash["model"]["physics"]
+    physics["snow_use"] = copy.deepcopy(physics["snow"])
+    assert _config_model_with_invalid_fields_at_default(clash) == (None, [])
 
 
 def test_stop_on_error_keeps_first_failure_behaviour() -> None:

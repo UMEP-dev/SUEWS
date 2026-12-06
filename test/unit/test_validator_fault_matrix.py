@@ -140,11 +140,6 @@ PAIRS = list(itertools.combinations(FAULTS, 2))
 # why. The pair test asserts exactly this outcome, so a different fault lost,
 # an extra fault, or the gap closing all fail until the entry is updated.
 KNOWN_GAPS: dict[tuple[str, str], tuple[str, str]] = {
-    ("unknown_scheme", "missing_drainage"): (
-        "missing_drainage",
-        "#2670: the engine contract is not checked when the model cannot be "
-        "built because a scheme name is invalid",
-    ),
     ("missing_drainage", "spelling_clash"): (
         "missing_drainage",
         "#2671: with a spelling clash, the missing drainage block is not reported",

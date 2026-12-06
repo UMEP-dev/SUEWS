@@ -2,16 +2,21 @@
 
 The validator is meant to read a configuration once, at its entry, and every
 check is meant to read that one result (gh#2671). This module pins, for each
-public route, how many times the configuration file is opened, and names every
-open beyond the entry's one with the issue that removes it. A new open fails
-the test, and so does a removed one until its line is taken off the list.
+public route, how many times the configuration file is opened. The guarantee
+is the count: a new open fails the test, and so does a removed one until a line
+is taken off the list. Which code makes each open is not asserted; the reasons
+in ``EXTRA_OPENS`` are an inventory checked by review, and the recorded sites
+are printed when the count is wrong.
 
 What it sees, and what not:
 
-- Opens are seen through CPython's ``open`` audit event, which every file open
-  raises whatever the API (``open``, ``io.open``, ``Path.open``,
-  ``Path.read_text``, ``os.open``). Only opens of the configuration file in a
-  reading mode count; reads of other files (forcing, reports) do not.
+- Opens are seen through CPython's ``open`` audit event, which ``open``,
+  ``io.open``, ``Path.open``, ``Path.read_text`` and ``os.open`` raise. A path
+  is matched after resolving it against the working directory, so an
+  ``os.open`` relative to a ``dir_fd`` is not matched; opens made by native
+  libraries or child processes raise no Python audit event and are not seen.
+  Only opens of the configuration file in a reading mode count; reads of other
+  files (forcing, reports) do not.
 - The routes run on the sample configuration only, each with the options
   named in ``_run`` (``--forcing on`` and ``--format json`` for the command).
   A count pinned here may differ on other inputs or options.
@@ -29,6 +34,7 @@ from importlib.resources import files
 import importlib.util
 import os
 from pathlib import Path
+import re
 import sys
 
 from click.testing import CliRunner
@@ -60,7 +66,6 @@ EXTRA_OPENS: dict[str, tuple[str, ...]] = {
     "dry_run": (_DRY_FILE, _DRY_FILE, _DRY_MAPPING),
     "dry_run_apply": (_DRY_FILE,),
 }
-ROUTES = tuple(EXTRA_OPENS)
 
 # What the library publishes with ``write_outputs=True``, beside its inputs.
 _PUBLISHED = ["report_config.json", "report_config.txt", "updated_config.yml"]
@@ -170,7 +175,7 @@ _EXPECTED_END: dict[str, Callable[[], tuple[str, list[str]]]] = {
 }
 
 
-@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("route", tuple(_EXPECTED_END))
 def test_each_public_route_opens_the_configuration_as_pinned(
     tmp_path: Path, route: str
 ) -> None:
@@ -193,8 +198,13 @@ def test_each_public_route_opens_the_configuration_as_pinned(
     assert len(opens.sites) == 1 + len(EXTRA_OPENS[route]), opens.sites
 
 
+def test_every_route_has_its_opens_and_its_end_pinned() -> None:
+    """Dropping a route from either list cannot drop its test."""
+    assert set(EXTRA_OPENS) == set(_EXPECTED_END)
+
+
 def test_every_extra_open_names_its_issue_or_is_the_probe() -> None:
-    """Debt carries the issue that removes it."""
+    """Debt carries the number of the issue that removes it."""
     for reasons in EXTRA_OPENS.values():
         for reason in reasons:
-            assert reason == _PROBE or reason.startswith("#"), reason
+            assert reason == _PROBE or re.fullmatch(r"#[1-9][0-9]*: .+", reason), reason

@@ -189,6 +189,27 @@ def test_from_df_state_rejects_invalid_daywat() -> None:
         IrrigationParams.from_df_state(df_state, grid_id=1)
 
 
+@pytest.mark.cfg
+def test_config_from_df_state_refuses_fraction_at_export(
+    _sample_config_template: dict,
+) -> None:
+    """The legacy ``df_state`` assembly is checked at the engine handoff.
+
+    ``SUEWSConfig.from_df_state`` builds the configuration without the
+    construction-time checks, so the configuration-level rule refuses the flag
+    when the configuration is next handed on.
+    """
+    df_state = SUEWSConfig(
+        **_with_daywat(_sample_config_template, 0.0, 0)
+    ).to_df_state()
+    df_state[("daywat", "(1,)")] = 0.5  # (1,) is Monday
+
+    reloaded = SUEWSConfig.from_df_state(df_state)
+
+    with pytest.raises(ValueError, match=r"got monday=0\.5"):
+        reloaded.to_df_state()
+
+
 def _multi_grid_with_unset_monday(template: dict) -> dict:
     """Two grids under observed water use; the second leaves monday unset."""
     cfg = _with_daywat(template, 0.0, 1)

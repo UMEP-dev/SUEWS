@@ -110,8 +110,8 @@ def _condition_lines(relationships: dict) -> list[str]:
     read_when = relationships.get("read_when")
     if read_when:
         lines.append(
-            f"      **Read when:** {read_when} (this field's own condition;"
-            " the blocks that hold it add theirs)"
+            f"      **Read when:** {read_when} (where the model may read it:"
+            " this field's own condition; the blocks that hold it add theirs)"
         )
         lines.append("")
     required_when = relationships.get("required_when")
@@ -121,7 +121,10 @@ def _condition_lines(relationships: dict) -> list[str]:
             if required_when == "always"
             else f"{required_when}, where it is read"
         )
-        lines.append(f"      **Required:** {where} (the run stops without it)")
+        lines.append(
+            f"      **Required:** {where} (the run stops without it; the blocks"
+            " that hold it may narrow this)"
+        )
         lines.append("")
     return lines
 

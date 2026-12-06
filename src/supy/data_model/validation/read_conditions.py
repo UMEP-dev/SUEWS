@@ -308,11 +308,22 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
             if parsed is not None:
                 found[name] = parsed
         for key in _DECLARATION_KEYS:
-            if key not in extra and _base_declaration(cls, name, key) is not None:
+            base = _base_declaration(cls, name, key)
+            if base is None:
+                continue
+            if key not in extra:
                 raise ReadConditionError(
                     f"{where}: redefines a field whose base class declares {key}; "
                     "declare it on this field too, so the exported schema carries it"
                 )
+            if key in (READ_WHEN_FIELDS_KEY, REQUIRED_WHEN_FIELDS_KEY):
+                kept = overrides if key == READ_WHEN_FIELDS_KEY else required_overrides
+                dropped = sorted(set(base) - set(kept.get(name, {})))
+                if dropped:
+                    raise ReadConditionError(
+                        f"{where}: redefines a field whose base class declares {key} "
+                        f"for {dropped}; declare those entries on this field too"
+                    )
     return ClassDeclarations(default, fields, overrides, required, required_overrides)
 
 
@@ -685,12 +696,18 @@ def _check_wildcards(nodes: dict[str, FieldNode]) -> None:
 
 
 def _check_cycles(nodes: dict[str, FieldNode], sources: frozenset[str]) -> None:
-    """Refuse a gate that depends, through other gates, on itself."""
+    """Refuse a gate that depends, through other gates, on itself.
+
+    A gate's dependencies are the sources of its read condition and of its
+    presence condition, the same set the graph's edges are built from.
+    """
     depends: dict[str, set[str]] = {}
     for source in sources:
         node = nodes.get(source)
         if node is not None:
             depends[source] = _sources_of(node.condition)
+            if node.presence is not None:
+                depends[source] |= _sources_of(node.presence)
     state: dict[str, int] = {}
 
     def visit(path: str, trail: list[str]) -> None:

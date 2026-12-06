@@ -31,6 +31,28 @@ Two layers are declared:
   the field's read condition, so a field is never required where it is not
   read.
 
+Direction of the two layers. A condition is written over switches and site
+data, but the source sometimes decides on something that vocabulary cannot
+name: whether a coefficient holds a valid number or a sentinel, whether a
+layer thickness is the -999 sentinel, a list position, a default the bridge
+fills in. Each layer then errs one way only:
+
+- ``read_when`` says where the model *may* read the field. It never says
+  unread where the source reads it, and may say read where the source
+  decides on such a value. A validator that trusts it loses at most a note
+  that a supplied value goes unused.
+- ``required_when`` says where leaving the field out *certainly* stops the
+  run. It never says required where omission succeeds, and may say nothing
+  or not-required where the source decides on such a value. A validator
+  that trusts it at most leaves the error to the bridge or the kernel; it
+  never reports a value as missing that the model can run without.
+
+Both are stated for the positions the model uses: entries of a list beyond
+the length the model reads (roof and wall entries beyond ``nlayer``) are a
+question of shape for the reader, not of these conditions. Each place where
+a declaration says read and the source does not is listed in
+``test/unit/test_read_conditions.py`` (``_DECLARED_OVER_INCLUSIONS``).
+
 The reference for both is the model source, not the validator. The
 validator's in-memory engine and its Phase A pre-check keep predicates of
 their own; ``test/unit/test_read_conditions.py`` compares the declarations
@@ -229,7 +251,17 @@ def _describe_atom(atom: dict[str, Any]) -> str:
             )
             return f"{subject} {word} {values}"
     key = "gt" if "gt" in atom else "lt"
-    return f"{subject} {'>' if key == 'gt' else '<'} {atom[key]:.6g}"
+    return f"{subject} {'>' if key == 'gt' else '<'} {_exact_number(atom[key])}"
+
+
+def _exact_number(value: float) -> str:
+    """Return *value* as written, or to every digit it needs to round-trip.
+
+    A threshold held in single precision (``f32(0.005)``) is printed as the
+    number actually compared, so a boundary value reads the way it behaves.
+    """
+    value = float(value)
+    return f"{value:g}" if value.is_integer() else repr(value)
 
 
 def describe_read_when(declaration: dict[str, Any]) -> str:

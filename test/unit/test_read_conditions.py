@@ -956,6 +956,21 @@ def test_cycle_among_gates_is_refused_naming_a_field():
         _compile(Root)
 
 
+def test_cycle_through_presence_is_refused_naming_a_field():
+    class Root(BaseModel):
+        a: float = Field(
+            default=1.0, json_schema_extra={"required_when": read_when(gt("b", 0.0))}
+        )
+        b: float = Field(
+            default=1.0, json_schema_extra={"required_when": read_when(gt("a", 0.0))}
+        )
+
+    with pytest.raises(
+        ReadConditionError, match=r"Root\.[ab]: read conditions form a cycle"
+    ):
+        _compile(Root)
+
+
 def test_class_default_is_replaced_by_a_field_declaration():
     class Block(BaseModel):
         model_config = ConfigDict(
@@ -1312,6 +1327,32 @@ def test_a_redefined_field_must_repeat_its_base_per_child_conditions():
         _compile(Root)
 
 
+def test_a_redefined_field_must_repeat_each_inherited_per_child_entry():
+    class Held(BaseModel):
+        k: float = 0.0
+        dz: float = 0.0
+
+    class Base(BaseModel):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": never(), "dz": never()}},
+        )
+
+    class Child(Base):
+        layers: Held = Field(
+            default_factory=Held,
+            json_schema_extra={"read_when_fields": {"k": always()}},
+        )
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.layers: .*\['dz'\]"):
+        _compile(Root)
+
+
+_EVETR_ALPHA = "sites.0.properties.land_cover.evetr.alpha_bio_co2"
+
 # Expected answers taken from the model source for concrete settings of the
 # sample (flattened physics), one row per claim the declarations make where
 # they differ from the engine predicate: (path, edits, read, required). The
@@ -1391,6 +1432,7 @@ _SOURCE_WITNESSES = [
             "model.physics.emissions": 31,
             _sfr("evetr", "0"): 0.0,
             _sfr("dectr", "0"): 0.02,
+            _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
         },
         True,
         False,
@@ -1407,6 +1449,7 @@ _SOURCE_WITNESSES = [
             "model.physics.emissions": 31,
             _sfr("evetr", "0"): 0.0,
             _sfr("dectr", "0"): 0.0,
+            _EVETR_ALPHA: -999.0,  # sentinel: the kernel takes its fallback
         },
         True,
         False,
@@ -1484,6 +1527,56 @@ _SOURCE_WITNESSES = [
         True,
         True,
     ),
+    # Material layers: dz only under EHC, DyOHM and the surface's own scheme
+    # (STEBBS off the buildings, DyOHM-building on them).
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 1},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 5},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 7},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+        {"model.physics.storage_heat": 7},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.dz",
+        {"model.physics.storage_heat": 8},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.dz",
+        {"model.physics.storage_heat": 8},
+        False,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.paved.thermal_layers.rho_cp",
+        {"model.physics.storage_heat": 1},
+        True,
+        False,
+    ),
+    (
+        "sites[0].properties.land_cover.bldgs.thermal_layers.rho_cp",
+        {"model.physics.storage_heat": 8},
+        True,
+        True,
+    ),
     # Material layers: k read outside the storage schemes (the diagnostic
     # DyOHM surface temperature), required only under them.
     (
@@ -1521,6 +1614,56 @@ def test_declarations_give_the_answer_the_source_gives(path, edits, read, requir
     graph = compile_activation_graph()
     assert graph.is_read(mapping, path) is read
     assert graph.is_required(mapping, path) is required
+
+
+# Declared over-inclusions: settings where the source does not read the field
+# but the declaration says read, because the source decides on a value the
+# condition vocabulary (switches and site data) cannot name. Over-including a
+# read is the safe direction (see ``core/read_when.py``). Each row is
+# (path, edits, why); the test fails when the declaration stops saying read
+# there, so a narrowed declaration moves the row to ``_SOURCE_WITNESSES``.
+_DECLARED_OVER_INCLUSIONS = [
+    (
+        "sites[0].properties.land_cover.dectr.alpha_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.02,
+        },
+        "the absent evergreen surface's coefficients are valid numbers, so the "
+        "kernel uses the evergreen pair and skips its first-present fallback",
+    ),
+    (
+        "sites[0].properties.land_cover.grass.beta_enh_bioco2",
+        {
+            "model.physics.emissions": 31,
+            _sfr("evetr", "0"): 0.0,
+            _sfr("dectr", "0"): 0.0,
+        },
+        "as above, for grass when evergreen and deciduous trees are absent",
+    ),
+    (
+        "sites[0].initial_states.roofs[0].tin",
+        {
+            "model.physics.net_radiation": 1003,
+            "model.physics.storage_heat": 5,
+            "model.physics.ehc_surface_coupling": 0,
+            "sites.0.properties.vertical_layers.roofs.0.thermal_layers.dz": [-999.0]
+            * 5,
+        },
+        "every layer thickness of the roof column is the -999 sentinel, so "
+        "explicit EHC skips the conduction that uses tin as its inner boundary",
+    ),
+]
+
+
+@pytest.mark.parametrize(("path", "edits", "why"), _DECLARED_OVER_INCLUSIONS)
+def test_declared_over_inclusions_still_say_read(path, edits, why):
+    mapping = _baseline()
+    for at, value in edits.items():
+        _set(mapping, at, value)
+    graph = compile_activation_graph()
+    assert graph.is_read(mapping, path) is True, why
 
 
 def test_a_malformed_number_gives_no_answer():

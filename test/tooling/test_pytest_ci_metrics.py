@@ -144,7 +144,8 @@ def test_skipped():
         "machine_product",
         "machine_vendor",
     }
-    assert hardware["logical_cpus"] == os.cpu_count()
+    logical_cpus = hardware["logical_cpus"]
+    assert logical_cpus is None or (isinstance(logical_cpus, int) and logical_cpus >= 1)
     assert metrics["warnings"] == [
         {
             "category": "UserWarning",
@@ -161,7 +162,11 @@ def test_skipped():
     assert "UserWarning: group me" in summary
     assert "| Controller peak RSS |" in summary
     assert "| Max worker peak RSS | none |" in summary
-    assert "| Runner CPU | " in summary
+    runner_row = (
+        "| Runner CPU | "
+        f"{pytest_ci_metrics._hardware_summary(metrics['environment'])} |"
+    )
+    assert runner_row in summary
 
 
 @pytest.mark.smoke
@@ -604,7 +609,7 @@ def test_runner_hardware_reports_none_for_what_the_platform_hides(
     )
     hardware = runner_hardware(platform_name="win32")
     assert hardware["cpu_model"].startswith("Intel64 Family 6 Model 106 ?x")
-    assert len(hardware["cpu_model"]) == HARDWARE_TEXT_LIMIT
+    assert len(hardware["cpu_model"]) == HARDWARE_TEXT_LIMIT == 120
     assert hardware["machine_vendor"] is None
     assert hardware["machine_product"] is None
 
@@ -640,7 +645,12 @@ def test_runner_hardware_macos_probe_never_raises(
 ) -> None:
     """The macOS ``sysctl`` probe degrades to ``None`` instead of raising."""
 
-    def fake_run(*_args: object, **_kwargs: object) -> object:
+    def fake_run(command: list[str], **kwargs: object) -> object:
+        assert command == ["sysctl", "-n", "machdep.cpu.brand_string"]
+        assert kwargs["capture_output"] is True
+        assert not kwargs.get("text") and "encoding" not in kwargs
+        timeout = kwargs["timeout"]
+        assert isinstance(timeout, (int, float)) and 0 < timeout <= 10
         if isinstance(outcome, BaseException):
             raise outcome
         return outcome
@@ -674,3 +684,17 @@ def test_hardware_summary_renders_literal_text(
 ) -> None:
     """The step-summary cell shows the recorded text literally, never as markup."""
     assert pytest_ci_metrics._hardware_summary({"hardware": hardware}) == expected
+
+
+@pytest.mark.parametrize("count", [2, None])
+def test_runner_hardware_reports_the_interpreter_cpu_count(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, count: int | None
+) -> None:
+    """``logical_cpus`` is ``os.cpu_count()`` as the recording process sees it."""
+    monkeypatch.setattr(pytest_ci_metrics.os, "cpu_count", lambda: count)
+
+    hardware = runner_hardware(
+        platform_name="linux", proc_root=tmp_path, dmi_root=tmp_path
+    )
+
+    assert hardware["logical_cpus"] == count

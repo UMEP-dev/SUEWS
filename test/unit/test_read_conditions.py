@@ -81,7 +81,8 @@ from supy.data_model.core.read_when import (
     read_when,
 )
 from supy.data_model.core.type import RefValue
-from supy.data_model.validation import engine, read_conditions as rc
+from supy.data_model.validation import engine
+import supy.data_model.validation.read_conditions as rc
 from supy.data_model.validation.read_conditions import (
     NEVER,
     ReadConditionError,

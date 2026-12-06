@@ -7,23 +7,23 @@ description: Check the read conditions declared on SUEWS schema fields (read_whe
 
 A schema field is not always read: whether it is depends on model switches and
 sometimes on site data. Those conditions are declared on the schema
-(`json_schema_extra["read_when"]`, gh#2672). A declaration is a claim about the
-model source, and source moves. This skill checks the claim against the code
-that consumes the field and reports, per field family, where the two agree and
-where they do not. It is read-only: it never edits a declaration, the source,
-a test or a fixture, and never posts.
+(`json_schema_extra["read_when"]`, gh#2672). A declaration is a claim, and the
+source it describes moves. This skill checks declarations, and the validator's
+own activation predicates, against the code that consumes each field, and
+reports where they agree and where they do not, path by path. It is read-only:
+it never edits a declaration, the source, a test or a fixture, and never posts.
 
 Origin: the source adjudication of the nine field families on which the
 validator engine and the Phase A pre-check disagreed (gap ledger of gh#2665,
-6 Dec 2026); its worked cases are in `references/worked-example.md`.
+6 Dec 2026), and the review of this skill that found where that first
+adjudication was too coarse. Both are in `references/worked-example.md`.
 The skill was requested by the software maintainer for future maintenance.
 
 ## When to use
 
 - A PR adds, changes or removes a `read_when` (or presence) declaration.
 - A PR changes a consumer of a config field: a Fortran gate or call site, a
-  bridge `require_*` / `parse_optional_*` call, a field rename, or a Python
-  consumer outside the bridge (df_state converters, forcing preparation).
+  bridge parse, a field rename, or a Python consumer outside the bridge.
 - The engine predicate and the Phase A pre-check disagree on a field.
 - A periodic sweep. State the sample and its bound; never report a sample as
   full coverage.
@@ -33,30 +33,31 @@ Not for: validating a user's YAML (`suews`), deciding a schema version bump
 
 ## Definitions (fix these before reading any code)
 
-A field is **read** under a configuration when either holds:
+For one field path, one entry point and one setting (the switches and site
+data that matter), record these facts separately:
 
-- **(A)** a supplied value changes model output, including any output column
-  (diagnostic columns count); or
-- **(B)** omitting the field raises when the bridge loads the configuration.
+- **A, output sensitivity**: some admissible change to the supplied value
+  changes at least one named output column, diagnostic columns included.
+- **B, bridge presence**: omitting the field makes the bridge load fail.
+- **U, upstream rejection**: the Python data model or validator rejects the
+  omission or the value before the bridge sees it. U is reported; it is not a
+  read.
+- **C, form check**: a supplied value of the wrong type, range or length
+  raises. C alone is not a read. A form check can itself be gated, so record
+  where it runs rather than assuming every setting.
 
-**(C)** A malformed value raising, with no (A) or (B), is **not** a read: a
-type, range or length check runs in every setting and says nothing about use.
+The field is **read** when A or B holds. Report A and B, not only their
+union: a value the bridge demands and the kernel then discards (B without A)
+and a value that changes output but may be omitted (A without B) are
+different findings. The **read layer** is the condition for A or B; the
+**presence layer** is the condition for B. The schema key for the presence
+layer is set by the PR that introduces it; until then report presence in the
+record only.
 
-Two layers are reported separately:
-
-- **Read layer**: the condition under which (A) or (B) holds.
-- **Presence layer**: the condition under which (B) holds, that is, the field
-  must be supplied. A field can be read but not required (supplied values
-  change output, omission falls back) and required but not otherwise read (the
-  bridge demands it, the kernel weights it by zero).
-
-The read layer is the `read_when` declaration. The schema key for the presence
-layer is set by the PR that introduces it; until then report presence findings
-in the record only.
-
-Selector states: `ActivationGraph.is_read` returns `None` when a switch it
-depends on is missing or malformed. Record what each side does for such a
-value; do not fold `None` into true or false.
+Name the contract each declared side claims at the pinned revision, from its
+own docstring. At gh#2678 the `read_when` declarations state that they mirror
+the validator engine's activation, not the kernel. A declaration can then
+match its stated contract and still disagree with source: report both.
 
 ## Inputs
 
@@ -73,22 +74,39 @@ change the answer:
 git fetch origin <ref> && git worktree add --detach /tmp/rc-<sha> <sha>
 ```
 
-### 1. Confirm the run path
+### 1. Name the entry points
 
-Confirm that a run goes data model -> YAML dump -> Rust bridge -> Fortran
-kernel, and that no second path exists (an empty `git grep -n f2py -- src/supy`
-and the `run_suews*` calls in `src/supy/_run_rust.py`). If a second path has
-appeared, every step below must be done for it too; say so in the report.
+A field can be loaded by more than one route. For the fields in scope, list
+the routes that reach them and say which ones the findings cover:
+
+- The Python run path: data model validation, `validate_for_engine()`
+  (`src/supy/data_model/core/config.py`), the YAML dump in
+  `src/supy/_run_rust.py::config_to_engine_yaml`, then the bridge.
+- The standalone engine CLI (`src/suews_bridge/src/main.rs`), which calls
+  `load_run_config` on a YAML file with no Python validation in front.
+- A run continued from a checkpoint (`src/suews_bridge/src/sim.rs`), which
+  loads the YAML and then applies saved state; this matters for any
+  `initial_states` field.
+- Any route that has appeared since (grep the bridge's `pyfunction`s and the
+  `run_suews*` calls).
+
+Say where omission is tested (public YAML through Python, or resolved YAML
+straight into the bridge) and whether the trace covers a fresh run, a restart
+or both.
 
 ### 2. Read the declared side
 
-The declaration format, its atoms and how declarations compose (field over
-class default, `read_when_fields` per child, AND down the path) are documented
-once, in the module docstring of `src/supy/data_model/core/read_when.py`. Read
-it there; do not rely on a copy.
+First check what exists at the pinned commit:
 
-Compile the declarations (no kernel build needed; the data model needs
-`pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`):
+```bash
+git ls-files src/supy/data_model/core/read_when.py \
+  src/supy/data_model/validation/read_conditions.py
+```
+
+If the declarations exist, compile them (no kernel build needed; the data
+model needs `pydantic`, `numpy`, `pandas`, `pyyaml` and `pytz`). The format,
+how declarations compose and what an unreadable switch evaluates to are
+documented in the module docstrings of those two files; read them there.
 
 ```bash
 PYTHONPATH=src python -c "
@@ -101,18 +119,24 @@ for p, n in g.nodes.items():
 "
 ```
 
-Record, per path pattern: the effective condition, the declaration site that
-supplied it, any per-child override, and the inherited conditions above it.
+Record per path pattern the effective condition, the declaration site, and
+any per-child override.
 
-While the validator still carries its own activation predicates, record theirs
-too: the engine (`validation/engine.py::_is_live_model_field_inactive`,
-`::_is_live_model_entirely_inactive`) and the Phase A pre-check
-(`validation/pipeline/phase_a.py::_is_phase_a_field_inactive`). If
-`core/read_when.py` does not exist at the pinned commit, the two predicates
-are the declared side. If the predicates have been removed, skip them.
+While the validator carries its own activation predicates, also record, for
+each of the engine (`src/supy/data_model/validation/engine.py`,
+`_is_live_model_field_inactive`, `_is_live_model_entirely_inactive`, and the
+shape walker that calls them) and the Phase A pre-check
+(`src/supy/data_model/validation/pipeline/phase_a.py::_is_phase_a_field_inactive`):
 
-A field the engine never rejects (an `Optional` field, and its children) gets
-no verdict from the engine: record "engine has no opinion", not agreement.
+- the predicate's answer for the path and setting;
+- whether the walker reaches the path at all (an Optional parent that is
+  supplied is still traversed, and its children can be rejected);
+- what that side does when the field is omitted.
+
+Do not summarise an Optional field as "the engine has no opinion" without
+these three facts. If the declarations do not exist at the pinned commit, the
+two predicates are the whole declared side. If the predicates have been
+removed, skip them.
 
 ### 3. List every spelling
 
@@ -124,81 +148,101 @@ A field reaches the bridge and the kernel under more than one name. Collect:
   name, for example `snowpacklimit` for `snowpack_limit`);
 - folds of a block into one code (for example the `stebbs` block into
   `stebbsmethod`);
-- the Rust struct field and the Fortran TYPE component it is copied into
-  (`src/suews_bridge/c_api/*.f95`, `src/suews/src/suews_type_*.f95`).
+- the Rust struct field, and the Fortran TYPE component it is copied into
+  (`src/suews_bridge/c_api/*.f95`, `src/suews/src/suews_type_*.f95`);
+- derived values: a field that feeds another value (in the worked example,
+  `temperature[0]` also supplies `tin_surf`).
 
-### 4. Bridge: presence and parsing
+### 4. Bridge: what omission does
 
-Grep `src/suews_bridge/src/` for every spelling and open every hit.
+Grep `src/suews_bridge/src/` for every spelling and open every hit. Helper
+names are search hints, not verdicts: `require_optional_doy_i32` returns
+nothing on omission, `require_anohm_field` takes its own `required` flag, and
+some parses reject an absent mapping through an explicit `match`. For each
+hit, read:
 
-- `require_*` (for example `require_numeric`, `require_mapping`,
-  `require_sized_numeric_sequence`) raises on omission: (B), unconditionally
-  unless an enclosing branch gates it.
-- `require_if_active_*` raises on omission only when its flag argument is true:
-  (B) under that flag. Trace the flag to the switch it comes from.
-- `parse_optional_*` and `validate_optional_*` raise only on a malformed value:
-  (C) for presence. The value they return may still be used, so follow it to
-  the kernel before calling the field unread.
-- A value read for one purpose may also feed another (in the worked example,
-  `temperature[0]` also supplies `tin_surf`). Follow each parsed value to all
-  its uses.
+- the missing-key branch: an error (B), a `None`, a default, or a fallback to
+  another field;
+- any flag the caller passes that turns the requirement on, traced to the
+  switch or site data it comes from;
+- the form checks on a supplied value (C), and whether they are gated;
+- every use of the parsed value, including copies into state structures.
 
-### 5. Kernel: uses and gates
+A length check by `require_list_length` is a minimum ("at least N values").
 
-Grep `src/suews/src/` for each Fortran spelling, case-insensitively
-(`git grep -in`), and for `%<component>` accesses.
+### 5. Consumers: follow every use
 
-- Expand `ASSOCIATE` aliases, and grep the alias names too.
-- From each use, walk up to every enclosing `IF` / `SELECT CASE` and to the
-  caller's gate. Watch for commented-out guards: the real gate may be
-  elsewhere.
-- Check `sfr == 0` handling: a `CYCLE` on zero fraction, or a value weighted
-  by `sfr`, means no output change for an absent surface.
-- A value overwritten on every path before any use is unread.
-- Output routines are consumers: a value that only reaches an output column
-  (for example through `SUEWS_update_outputLine` in
-  `suews_ctrl_driver.f95`) is read under (A).
+From each parsed value, follow its uses across module and directory
+boundaries, through renamed arguments and derived values:
 
-### 6. Python consumers outside the bridge
+- the kernel (`src/suews/src/`) and vendored code it calls
+  (`src/suews/ext_lib/`, for example SPARTACUS). Grep case-insensitively
+  (`git grep -in`), include `%<component>` accesses, and expand `ASSOCIATE`
+  aliases;
+- from each use, walk up to every enclosing `IF` / `SELECT CASE` and to the
+  caller's gate. Guards can be commented out; the real gate may be elsewhere;
+- output routines are consumers: a value that reaches an output column, for
+  example through `SUEWS_update_outputLine` or `EHC_update_outputLine` in
+  `src/suews/src/suews_ctrl_driver.f95`, is A.
 
-Grep `src/supy/` outside `data_model/` for the field and its df_state column
-names: forcing preparation (`src/supy/util/_forcing.py`), df_state converters,
-and any pre-processing in `src/supy/_run_rust.py`. A Python consumer counts
-like a kernel one (in the worked example, `soil_field_capacity` is read only
-by Python).
+A zero `sfr` weight, a `CYCLE` on zero fraction, a skipped physics call or an
+overwrite before use settles only the path it sits on. Before calling a field
+not A, check the other paths: state copies, diagnostics, outputs, restarts.
 
-### 7. Adjudicate
+Keep the precision the code compares in: a threshold held as `0.01_f32`
+differs from `0.01` at the boundary (`read_when.py` has an `f32` helper for
+this).
 
-For each path pattern, write the condition found in source in the same terms
-as the declaration (switches, site data), for both layers, then give one
+### 6. Python consumers and gates
+
+Grep all of `src/supy/` for the field and its df_state column names,
+including `data_model/`:
+
+- consumers that turn config into model input (forcing preparation such as
+  `src/supy/util/_forcing.py`, df_state converters, `src/supy/_run_rust.py`)
+  count like kernel consumers;
+- model validators and `validate_for_engine()` are gates: record what they
+  reject as U.
+
+### 7. Adjudicate, path by path
+
+For each path and each declared side (the declaration, and each validator
+predicate while it exists), write the condition found in source for both
+layers in the same terms (switches, site data), then give a directional
 verdict:
 
-- **agrees**: declared condition equals the one found in source.
-- **over-includes**: declared read where source never reads it.
-- **under-includes**: source reads it where the declaration says unread.
-- **neither**: both directions differ.
+- **agrees**: same condition.
+- **over-includes**: the side says read where source does not read it.
+- **under-includes**: source reads it where the side says unread.
+- **both directions**: it over-includes in one setting and under-includes in
+  another.
 - **unsettled**: a gate could not be traced to a conclusion; say which and why.
 
-Cite every consumer and gate as `path::symbol` with the line at the pinned SHA.
-A claim that a field is not read anywhere is an absence claim: give the exact
-grep commands, the directories searched and the SHA.
+Every verdict other than "agrees" carries a counterexample: a concrete
+setting and path where the side and source differ. A family summary covers
+only the paths that agree; list the rest separately.
 
-### 8. Settle by observation, where a build exists
+Cite every consumer and gate as `path::symbol`, with the line at the pinned
+SHA. A claim that something is absent gives the exact grep command, the
+directories searched and the SHA.
 
-A verdict from reading code is **inferred**. It becomes **observed** only from
-a run made by stated steps at the pinned SHA:
+### 8. Evidence: inferred or observed, claim by claim
 
-- (A): a paired run. Two configurations that differ only in the field's value,
-  in a setting where the condition says read (and one where it says unread),
-  over a period where the consumer's code path executes (snow fields need
-  snow). Diff every output column. A zero difference shows only that this pair
-  did not differ; it does not prove the field unread.
-- (B): load a configuration with the field removed through the bridge directly
-  (`load_run_config_from_str` in a Rust test, or `run_suews*` from Python with
-  a hand-edited engine YAML), so the Python validator cannot reject it first.
+A verdict from reading code is **inferred**. Evidence attaches to one claim,
+one path and one setting:
 
-Name the paired run that would settle each inferred verdict, even when it is
-not run.
+- a paired run (two configurations differing only in the field's value, over a
+  period where the consumer's code runs, every output column diffed) observes
+  A, or its absence for that pair only, at that setting;
+- a load through the bridge with the field removed (a Rust test calling
+  `load_run_config_from_str`, or the Python binding with a hand-edited engine
+  YAML), after the same YAML with the field present loads, observes B for that
+  input;
+- one such observation can settle a "differs" claim as a counterexample.
+
+A claim that two conditions are equal over a domain stays inferred unless the
+observations cover that domain. Name the run that would settle each inferred
+claim, even when it is not run.
 
 ## Without a kernel build
 
@@ -207,54 +251,57 @@ When no kernel or bridge build is available (most cloud sessions):
 - Do steps 1 to 7 by reading code only. Compiling the declarations in step 2
   still works.
 - Mark every verdict **inferred, not observed**, with the confidence and the
-  premise it rests on. Never write "verified", "confirmed" or "observed".
+  premise it rests on. Never write "verified", "confirmed" or "observed" of a
+  source reading.
 - For each verdict, name the paired run or bridge load (step 8) that would
-  settle it, and where it can run: a local build, or a test added to the PR
-  that changes the declaration, which CI then runs on a built kernel. A run
-  longer than about ten minutes goes on CI, not in the session.
+  settle it. Where it should run is the repository's choice of CI tier and
+  test location, not this skill's.
 - Do not substitute a different source (documentation, a docstring, the
-  validator's own messages) for the consumer code. If the consumer cannot be
+  validator's messages) for the consumer code. If the consumer cannot be
   found, the verdict is unsettled.
 
 ## Output
 
-One record per family, in a form a PR body or a review comment can carry
-(this format is provisional until the first PR that completes the declarations
-settles where source evidence is kept; citations stay out of the schema
-itself):
+One record per path pattern (group paths into a family only where every
+field below is the same), in a form a PR body or a review comment can carry.
+This format is provisional until the first PR that completes the declarations
+settles where source evidence is kept; citations stay out of the schema.
 
 ```text
-[read-conditions] <family name>
-SHA: <commit>
-Paths: <path patterns>
+[read-conditions] <path pattern>
+SHA: <commit>    Entry points: <covered>    Run: fresh | restart | both
 Declared (read_when): <condition, or "none"> at <declaration site>
-Engine / Phase A: <their answers, or "removed">
-Found in source, read layer: <condition>
-Found in source, presence layer: <condition, or "never required">
-Consumers: <layer (Python | bridge | kernel)> <path::symbol:line>, ...
+Engine: <answer; reached by walker?; on omission>
+Phase A: <answer; on omission>
+Source, A (output): <condition>
+Source, B (presence): <condition, or "never required">
+Source, U (upstream): <what Python rejects, or "none">
+Consumers: <layer (Python | bridge | kernel | vendored)> <path::symbol:line>, ...
 Gates: <path::symbol:line>, ...
-Verdict: agrees | over-includes | under-includes | neither | unsettled
-Evidence: observed (<steps, result>) | inferred (<premise>; settle by <run>)
+Verdicts: declaration <verdict>; engine <verdict>; Phase A <verdict>
+Counterexamples: <setting -> side says X, source does Y>, ...
+Evidence: <claim>: observed (<steps, result>) | inferred (<premise>; settle by <run>)
 Confidence: high | medium | low
 ```
 
-End with a summary: scope and sample bound, counts per verdict, what was not
-checked, and anything found outside the scope (reported, not fixed).
+End with a summary: scope and sample bound, entry points covered, counts per
+verdict, what was not checked, and anything found outside the scope
+(reported, not fixed).
 
 ## What follows from a finding
 
 - A declaration that disagrees with source is fixed in its own PR, with this
   report as its evidence. This skill does not make that change.
-- A fix that changes what a user must supply, or what the validator reports,
-  changes what a user of the model sees: a named person accepts it
-  (`.claude/rules/autonomous-workflow.md`, "Gates").
+- Who accepts such a fix is set by `.claude/rules/autonomous-workflow.md`
+  ("Gates"); a change to what a user must supply, or to what the validator
+  reports, is one a user of the model sees.
 - A finding that the source itself is wrong (a field required but never used,
   a dead gate) is a separate issue.
 
 ## References
 
 - `references/worked-example.md` - the nine families adjudicated at
-  `c5ffa8b`, as calibration cases and examples of each verdict.
+  `c5ffa8b`, with the corrections a later review made; calibration cases.
 - `src/supy/data_model/core/read_when.py` - the declaration format (single
   source).
 - `src/supy/data_model/validation/read_conditions.py` - the compiler.

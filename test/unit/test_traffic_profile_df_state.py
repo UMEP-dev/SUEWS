@@ -173,11 +173,12 @@ def _inject_null_working_day(co2: CO2Params) -> None:
 
 @pytest.mark.parametrize("emissions", [0, 4, 5, 6, 14])
 def test_co2_export_stays_strict_where_not_unread_while_active(sample_dict, emissions):
-    """Read (units digit 4-6) and inactive (0) emissions keep the strict CO2 export.
+    """Read (units digit 4-6) and inactive (0) emissions keep the CO2 export strict.
 
-    The export is called on the CO2 block, which keeps its parent configuration;
-    a full ``SUEWSConfig.to_df_state`` would refuse a read profile earlier, at
-    revalidation.
+    The export is called on the CO2 block, which keeps its parent configuration.
+    A read profile is refused first by that configuration's re-validation at
+    export (the loader's own rule, ``exit_gate``); an inactive one reaches the
+    exporter's strict check.
     """
     # ARRANGE
     data = copy.deepcopy(sample_dict)
@@ -185,9 +186,15 @@ def test_co2_export_stays_strict_where_not_unread_while_active(sample_dict, emis
     cfg = SUEWSConfig.from_dict(data)
     co2 = cfg.sites[0].properties.anthropogenic_emissions.co2
     _inject_null_working_day(co2)
+    refusal = (
+        r"all-null traffprof_24hr\.working_day"
+        if emissions == 0
+        else r"profile_traffic_24hr\.working_day\.1, .* are null while the owning "
+        r"scheme reads every hour"
+    )
 
     # ACT / ASSERT
-    with pytest.raises(ValueError, match=r"all-null traffprof_24hr\.working_day"):
+    with pytest.raises(ValueError, match=refusal):
         co2.to_df_state(1)
 
 

@@ -38,7 +38,7 @@ from .core.field_renames import (
     SURFACEPROPERTIES_RENAMES,
     VEGETATEDSURFACEPROPERTIES_RENAMES,
 )
-from .core.read_when import READ_WHEN_KEY, describe_read_when
+from .core.read_when import READ_WHEN_KEY, REQUIRED_WHEN_KEY, describe_read_when
 
 from .parameter_examples import get_parameter_examples
 
@@ -338,6 +338,13 @@ class ModelDocExtractor:
         text = describe_read_when(read_when) if isinstance(read_when, dict) else None
         if text and text != "always":
             field_doc.setdefault("relationships", {})[READ_WHEN_KEY] = text
+        # The field's own presence condition (required_when), as text; it
+        # holds only where the field is also read.
+        required = extra.get(REQUIRED_WHEN_KEY) if isinstance(extra, dict) else None
+        if isinstance(required, dict):
+            field_doc.setdefault("relationships", {})[REQUIRED_WHEN_KEY] = (
+                describe_read_when(required)
+            )
 
         # Extract enum options
         enum_class = self._get_enum_class(field_info, field_type)

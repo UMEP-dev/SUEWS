@@ -82,6 +82,7 @@ from .profile import (
 )
 from .timezone_enum import TimezoneOffset
 from .read_when import (
+    EMISSIONS,
     EHC_SURFACE_COUPLING,
     NET_RADIATION,
     NON_WATER_SURFACES,
@@ -93,6 +94,7 @@ from .read_when import (
     STEBBS_ENABLED,
     STORAGE_HEAT,
     always,
+    emissions_family,
     f32,
     gt,
     is_in,
@@ -883,6 +885,51 @@ class LAIParams(DataModelBase):
         return cls(**lai_params, lai_power=lai_power)
 
 
+# Biogenic CO2 (emissions methods 11 and above). The family is the code's
+# tens digit: 1 rectangular hyperbola, 2 and 3 Bellucco (local, general),
+# 4 conductance. Light-response parameters are read per present surface in
+# families 1 and 2, on every vegetated surface once any vegetation is present
+# in family 3; respiration wherever vegetation and the surface pass the
+# kernel's single-precision thresholds.
+_VEG_SFR_SUM = tuple(land_cover_sfr(s) for s in ("evetr", "dectr", "grass"))
+
+
+def _bioco2_read_when(*alternatives: str) -> dict:
+    """Read condition of a biogenic CO2 parameter from named alternatives."""
+    terms = {
+        "rect_present": [is_in(EMISSIONS, *emissions_family(1)), gt(".sfr", 0.0)],
+        "rect_bellucco_present": [
+            is_in(EMISSIONS, *emissions_family(1, 2)),
+            gt(".sfr", 0.0),
+        ],
+        "local_present": [is_in(EMISSIONS, *emissions_family(2)), gt(".sfr", 0.0)],
+        "general_any_veg": [
+            is_in(EMISSIONS, *emissions_family(3)),
+            gt(_VEG_SFR_SUM, 0.0),
+        ],
+        "conductance": [is_in(EMISSIONS, *emissions_family(4))],
+        "respiration": [
+            is_in(EMISSIONS, *emissions_family(1, 2, 3, 4)),
+            gt(_VEG_SFR_SUM, f32(0.01)),
+            gt(".sfr", f32(0.005)),
+        ],
+    }
+    return read_when(*(terms[name] for name in alternatives))
+
+
+# The enhanced light-response pair is read on the evergreen surface only.
+_EVERGREEN_ONLY_BIOCO2 = {"alpha_enh_bioco2": never(), "beta_enh_bioco2": never()}
+
+
+def _bioco2_extra(unit: str, display_name: str, *alternatives: str) -> dict:
+    return {
+        "unit": unit,
+        "display_name": display_name,
+        "read_when": _bioco2_read_when(*alternatives),
+        "required_when": always(),
+    }
+
+
 class VegetatedSurfaceProperties(SurfaceProperties):
     alb_min: FlexibleRefValue(float) = Field(
         ge=0,
@@ -901,55 +948,51 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     beta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Light-saturated gross photosynthesis rate of the canopy",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Beta Coefficient",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Beta Coefficient", "rect_bellucco_present", "general_any_veg", "conductance"
+        ),
     )
     beta_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.7,
         description="Enhanced photosynthesis coefficient related to vegetation fraction",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Enhanced Beta",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Enhanced Beta", "general_any_veg"
+        ),
     )
     alpha_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Mean apparent ecosystem quantum yield (CO2 per photon; initial slope of light-response curve)",
-        json_schema_extra={
-            "unit": "umol umol-1",
-            "display_name": "Biogenic CO2 Alpha Coefficient",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol umol-1", "Biogenic CO2 Alpha Coefficient", "rect_bellucco_present", "general_any_veg"
+        ),
     )
     alpha_enh_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.9,
         description="Enhanced quantum yield coefficient (CO2 per photon) related to vegetation fraction",
-        json_schema_extra={
-            "unit": "umol umol-1",
-            "display_name": "Biogenic CO2 Enhanced Alpha",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol umol-1", "Biogenic CO2 Enhanced Alpha", "general_any_veg"
+        ),
     )
     resp_a: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Base respiration rate coefficient",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Respiration Coefficient A",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Respiration Coefficient A", "respiration"
+        ),
     )
     resp_b: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Respiration temperature sensitivity coefficient",
-        json_schema_extra={"unit": "K-1", "display_name": "Respiration Coefficient B"},
+        json_schema_extra=_bioco2_extra(
+            "K-1", "Respiration Coefficient B", "respiration"
+        ),
     )
     theta_bio_co2: Optional[FlexibleRefValue(float)] = Field(
         default=None,
         description="Curvature parameter for non-rectangular hyperbola at light saturation",
-        json_schema_extra={
-            "unit": "1",
-            "display_name": "Biogenic CO2 Theta Parameter",
-        },
+        json_schema_extra=_bioco2_extra(
+            "1", "Biogenic CO2 Theta Parameter", "local_present", "general_any_veg"
+        ),
     )
     max_conductance: FlexibleRefValue(float) = Field(
         default=0.5,
@@ -959,10 +1002,9 @@ class VegetatedSurfaceProperties(SurfaceProperties):
     min_res_bioco2: Optional[FlexibleRefValue(float)] = Field(
         default=0.1,
         description="Minimum soil respiration rate for cold-temperature limit",
-        json_schema_extra={
-            "unit": "umol m-2 s-1",
-            "display_name": "Biogenic CO2 Minimum Respiration",
-        },
+        json_schema_extra=_bioco2_extra(
+            "umol m-2 s-1", "Biogenic CO2 Minimum Respiration", "respiration"
+        ),
     )
     lai: LAIParams = Field(
         default_factory=LAIParams, description="Leaf area index parameters"
@@ -1979,13 +2021,21 @@ class LandCover(DataModelBase):
 
     model_config = ConfigDict(title="Land Cover")
 
+    # Inputs a surface class carries but the model never reads for that
+    # surface are declared never here, at the surface's position.
     paved: PavedProperties = Field(
         default_factory=PavedProperties,
         description="Properties for paved surfaces like roads and pavements",
+        json_schema_extra={
+            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+        },
     )
     bldgs: BldgsProperties = Field(
         default_factory=BldgsProperties,
         description="Properties for building surfaces including roofs and walls",
+        json_schema_extra={
+            "read_when_fields": {"ohm_threshold_wet_dry": never()},
+        },
     )
     evetr: EvetrProperties = Field(
         default_factory=EvetrProperties,
@@ -1994,9 +2044,12 @@ class LandCover(DataModelBase):
     dectr: DectrProperties = Field(
         default_factory=DectrProperties,
         description="Properties for deciduous trees and vegetation",
+        json_schema_extra={"read_when_fields": _EVERGREEN_ONLY_BIOCO2},
     )
     grass: GrassProperties = Field(
-        default_factory=GrassProperties, description="Properties for grass surfaces"
+        default_factory=GrassProperties,
+        description="Properties for grass surfaces",
+        json_schema_extra={"read_when_fields": _EVERGREEN_ONLY_BIOCO2},
     )
     bsoil: BsoilProperties = Field(
         default_factory=BsoilProperties, description="Properties for bare soil surfaces"
@@ -2004,6 +2057,13 @@ class LandCover(DataModelBase):
     water: WaterProperties = Field(
         default_factory=WaterProperties,
         description="Properties for water surfaces like lakes and ponds",
+        json_schema_extra={
+            "read_when_fields": {
+                "ohm_threshold_wet_dry": never(),
+                "snowpack_limit": never(),
+                "soil_field_capacity": never(),
+            },
+        },
     )
 
     ref: Optional[Reference] = None

@@ -9,12 +9,33 @@ statement of it and no separate graph to maintain (gh#2672). The validator's
 activation graph is compiled from these declarations by
 ``supy.data_model.validation.read_conditions``; it is never stored.
 
-What "read" means at this step: a field is *read* when the validator's
-in-memory engine treats it as active (``validation/engine.py``,
-``_is_live_model_field_inactive`` and ``_is_live_model_entirely_inactive``).
-The declarations mirror those predicates and a test holds them equal. They do
-not yet state what the model kernel reads; checking them against the kernel is
-a later step.
+What "read" means: a field is *read* in a configuration when the running
+model reads it there, that is, when a value supplied for it changes what the
+model computes, or leaving it out stops the run. A value the model only checks
+for form (type, range, list length) and otherwise ignores is not read, and
+neither is a value only carried through unchanged to an output or a saved
+state. "The running model" is the YAML route: the configuration as dumped by
+``SUEWSConfig``, the Rust bridge that parses it, the Fortran kernel, and the
+Python steps that prepare kernel inputs from it (for example the observed
+soil-moisture conversion in ``supy.util._forcing``). The legacy table route
+is not described.
+
+Two layers are declared:
+
+- ``read_when``: the field is read (it changes a result, or leaving it out
+  stops the run).
+- ``required_when``: leaving the field out of the document the model loads
+  stops the run. It is declared only where that has been checked against the
+  model source; a field without it makes no statement about presence (its
+  type and default still apply). The presence condition is always ANDed with
+  the field's read condition, so a field is never required where it is not
+  read.
+
+The reference for both is the model source, not the validator. The
+validator's in-memory engine and its Phase A pre-check keep predicates of
+their own; ``test/unit/test_read_conditions.py`` compares the declarations
+with the engine's and names each place where the source and the engine
+differ, with the source lines.
 
 Stored form (plain data, no callables)::
 
@@ -52,6 +73,10 @@ Where a declaration sits, and how they combine:
   the held model at this position only (the same class can be read
   differently in two positions).
 
+``required_when`` is written on a field, or for one field of a held model at
+one position under ``required_when_fields``, in the same way; it has no class
+default.
+
 Whatever a field states (its own declaration or the class default) is ANDed
 with everything above it: the condition of the field that holds its model, and
 any ``read_when_fields`` entry that position adds for it. A block declared
@@ -67,8 +92,12 @@ from typing import Any
 
 import numpy as np
 
+from .physics_families import canonical_physics_name
+
 READ_WHEN_KEY = "read_when"
 READ_WHEN_FIELDS_KEY = "read_when_fields"
+REQUIRED_WHEN_KEY = "required_when"
+REQUIRED_WHEN_FIELDS_KEY = "required_when_fields"
 
 # Switch paths, in the rule-footprint vocabulary.
 STORAGE_HEAT = "model.physics.storage_heat"
@@ -84,6 +113,22 @@ ROUGHNESS_SUBLAYER = "model.physics.roughness_sublayer"
 
 # Net radiation methods that run SPARTACUS (codes above 1000).
 SPARTACUS_NET_RADIATION = ("ldown_ss_observed", "ldown_ss_cloud", "ldown_ss_air")
+
+
+def emissions_family(*families: int) -> tuple[str, ...]:
+    """Names of the emissions methods whose code is in one of *families* (code // 10).
+
+    Family 1 is the rectangular-hyperbola biogenic CO2 methods (11-16), 2 and
+    3 the local and general Bellucco methods, 4 the conductance methods.
+    Taken from the switch's own name table, so a code added there is included.
+    """
+    names = []
+    for code in range(10, 100):
+        name = canonical_physics_name("emissions", code)
+        if name is not None and code // 10 in families:
+            names.append(name)
+    return tuple(names)
+
 
 NON_WATER_SURFACES = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil")
 IRRIGATION_WEEKDAYS = (

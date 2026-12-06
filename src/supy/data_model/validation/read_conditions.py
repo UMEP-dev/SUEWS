@@ -5,13 +5,15 @@ format is documented in ``supy.data_model.core.read_when``). This module reads
 them, checks them against the schema, and builds the activation graph: its
 sources (the switches the declarations name), its gated nodes (every field
 position whose read condition is not "always"), and, for a configuration,
-whether a field is read (gh#2672).
+whether a field is read and, where a presence declaration exists, whether
+leaving it out stops the run (gh#2672).
 
 The graph is a build product of the schema and is never stored. Nothing in
 the validator consults it yet: the engine, the Phase A pre-check and the
 planners keep their own statements of the same conditions, and
-``test/unit/test_read_conditions.py`` holds the compiled answer equal to the
-engine's predicates.
+``test/unit/test_read_conditions.py`` compares the compiled answer with the
+engine's predicates, naming each place where the declarations follow the
+model source and the engine does not.
 """
 
 from __future__ import annotations
@@ -28,7 +30,12 @@ from typing import Annotated, Any, Union, get_args, get_origin
 from pydantic import BaseModel
 
 from ..core.physics_families import resolve_scalar_name
-from ..core.read_when import READ_WHEN_FIELDS_KEY, READ_WHEN_KEY
+from ..core.read_when import (
+    READ_WHEN_FIELDS_KEY,
+    READ_WHEN_KEY,
+    REQUIRED_WHEN_FIELDS_KEY,
+    REQUIRED_WHEN_KEY,
+)
 from ..core.type import RefValue
 
 __all__ = [
@@ -188,14 +195,18 @@ def _parse(raw: Any, where: str) -> tuple[tuple[tuple[str, ...], str, Any], ...]
 class ClassDeclarations:
     """What one data-model class declares, with relative paths still relative.
 
-    A field redefined by a subclass repeats its base class's declaration (the
-    compiler refuses one that drops it); a class default applies to fields
-    declaring nothing.
+    A field redefined by a subclass repeats its base class's declarations
+    (the compiler refuses one that drops either); a class default applies to
+    fields declaring nothing. ``required`` and ``required_overrides`` hold the
+    presence declarations (``required_when``, ``required_when_fields``),
+    which have no class default.
     """
 
     default: tuple | None
     fields: dict[str, tuple]
     child_overrides: dict[str, dict[str, tuple]]
+    required: dict[str, tuple] = field(default_factory=dict)
+    required_overrides: dict[str, dict[str, tuple]] = field(default_factory=dict)
 
 
 def _extra(info: Any) -> Mapping[str, Any]:
@@ -203,8 +214,10 @@ def _extra(info: Any) -> Mapping[str, Any]:
     return extra if isinstance(extra, Mapping) else {}
 
 
-def _base_declaration(cls: type[BaseModel], name: str) -> tuple | None:
-    """Return the declaration a base class makes for a field *cls* redefines.
+def _base_declaration(
+    cls: type[BaseModel], name: str, key: str = READ_WHEN_KEY
+) -> tuple | None:
+    """Return the declaration (*key*) a base class makes for a field *cls* redefines.
 
     Used only to refuse a redefinition that drops it: the exported JSON Schema
     carries each concrete field's own metadata and no class hierarchy, so a
@@ -217,8 +230,32 @@ def _base_declaration(cls: type[BaseModel], name: str) -> tuple | None:
             and base is not BaseModel
             and name in base.model_fields
         ):
-            return compile_class(base).fields.get(name)
+            decl = compile_class(base)
+            return (decl.fields if key == READ_WHEN_KEY else decl.required).get(name)
     return None
+
+
+def _child_overrides(
+    info: Any, extra: Mapping[str, Any], key: str, where: str
+) -> dict[str, tuple] | None:
+    """Parse a per-child override (``read_when_fields``/``required_when_fields``)."""
+    if key not in extra:
+        return None
+    held, _ = _held_model(info.annotation)
+    per_child = extra[key]
+    if held is None or not isinstance(per_child, Mapping):
+        raise ReadConditionError(
+            f"{where}: {key} needs a field holding a model and a mapping"
+        )
+    unknown = sorted(set(per_child) - set(held.model_fields))
+    if unknown:
+        raise ReadConditionError(
+            f"{where}: {key} names fields {held.__name__} does not have: {unknown}"
+        )
+    return {
+        child: _parse(cond, f"{where}.{key}.{child}")
+        for child, cond in per_child.items()
+    }
 
 
 @cache
@@ -228,35 +265,36 @@ def compile_class(cls: type[BaseModel]) -> ClassDeclarations:
     default = None
     if isinstance(class_extra, Mapping) and READ_WHEN_KEY in class_extra:
         default = _parse(class_extra[READ_WHEN_KEY], _where(cls, None))
+    if isinstance(class_extra, Mapping) and (
+        REQUIRED_WHEN_KEY in class_extra or REQUIRED_WHEN_FIELDS_KEY in class_extra
+    ):
+        raise ReadConditionError(
+            f"{_where(cls, None)}: required_when has no class default; declare it "
+            "on each field it applies to"
+        )
     fields: dict[str, tuple] = {}
     overrides: dict[str, dict[str, tuple]] = {}
+    required: dict[str, tuple] = {}
+    required_overrides: dict[str, dict[str, tuple]] = {}
     for name, info in cls.model_fields.items():
         extra = _extra(info)
         where = _where(cls, name)
-        if READ_WHEN_KEY in extra:
-            fields[name] = _parse(extra[READ_WHEN_KEY], where)
-        elif _base_declaration(cls, name) is not None:
-            raise ReadConditionError(
-                f"{where}: redefines a field whose base class declares read_when; "
-                "declare it on this field too, so the exported schema carries it"
-            )
-        if READ_WHEN_FIELDS_KEY in extra:
-            held, _ = _held_model(info.annotation)
-            per_child = extra[READ_WHEN_FIELDS_KEY]
-            if held is None or not isinstance(per_child, Mapping):
+        for key, found in ((READ_WHEN_KEY, fields), (REQUIRED_WHEN_KEY, required)):
+            if key in extra:
+                found[name] = _parse(extra[key], where)
+            elif _base_declaration(cls, name, key) is not None:
                 raise ReadConditionError(
-                    f"{where}: read_when_fields needs a field holding a model and a mapping"
+                    f"{where}: redefines a field whose base class declares {key}; "
+                    "declare it on this field too, so the exported schema carries it"
                 )
-            unknown = sorted(set(per_child) - set(held.model_fields))
-            if unknown:
-                raise ReadConditionError(
-                    f"{where}: read_when_fields names fields {held.__name__} does not have: {unknown}"
-                )
-            overrides[name] = {
-                child: _parse(cond, f"{where}.read_when_fields.{child}")
-                for child, cond in per_child.items()
-            }
-    return ClassDeclarations(default, fields, overrides)
+        for key, found in (
+            (READ_WHEN_FIELDS_KEY, overrides),
+            (REQUIRED_WHEN_FIELDS_KEY, required_overrides),
+        ):
+            parsed = _child_overrides(info, extra, key, where)
+            if parsed is not None:
+                found[name] = parsed
+    return ClassDeclarations(default, fields, overrides, required, required_overrides)
 
 
 # --- resolving paths and values against the schema -----------------------
@@ -385,20 +423,24 @@ class DeclarationSite:
     """One place a read condition is written in the schema.
 
     ``field`` is None for a class default (``model_config``); ``child`` is set
-    for a per-child override written under ``read_when_fields`` on ``field``.
-    ``raw`` is the parsed declaration, paths still as written.
+    for a per-child override written under ``read_when_fields`` (or
+    ``required_when_fields``) on ``field``. ``raw`` is the parsed
+    declaration, paths still as written. ``required`` is True for a presence
+    declaration (``required_when``).
     """
 
     owner: type[BaseModel]
     field: str | None
     child: str | None
     raw: tuple = field(compare=False, hash=False)
+    required: bool = False
 
     @property
     def name(self) -> str:
         """Readable name, e.g. ``InitialStates.roofs[temperature]``."""
         base = _where(self.owner, self.field)
-        return f"{base}[{self.child}]" if self.child else base
+        name = f"{base}[{self.child}]" if self.child else base
+        return f"{name} (required)" if self.required else name
 
 
 @dataclass(frozen=True)
@@ -409,7 +451,11 @@ class FieldNode:
     ``owner_path`` the pattern relative paths resolve against, ``site`` the
     declaration that supplied this field's own condition (None when it
     declares nothing and its class has no default) and ``override`` the
-    per-child override applied at this position, if any.
+    per-child override applied at this position, if any. ``presence`` is the
+    condition under which leaving the field out stops the run: the read
+    condition ANDed with the field's ``required_when`` and any
+    ``required_when_fields`` entry for this position; None when neither is
+    declared (no statement about presence).
     """
 
     path: str
@@ -420,6 +466,7 @@ class FieldNode:
     owner_path: str = ""
     site: DeclarationSite | None = None
     override: DeclarationSite | None = None
+    presence: Condition | None = None
 
 
 @dataclass
@@ -429,8 +476,10 @@ class ActivationGraph:
     nodes: dict[str, FieldNode]
     sources: frozenset[str] = field(default_factory=frozenset)
     edges: dict[str, frozenset[str]] = field(default_factory=dict)
-    # Every declaration the compiler read, once each, in walk order.
+    # Every read declaration the compiler read, once each, in walk order.
     sites: tuple[DeclarationSite, ...] = ()
+    # Every presence declaration (required_when), once each, in walk order.
+    presence_sites: tuple[DeclarationSite, ...] = ()
 
     @property
     def gated(self) -> dict[str, Condition]:
@@ -452,6 +501,18 @@ class ActivationGraph:
         concrete = _INDEX.sub(r".\1", path)
         node = self.nodes[pattern_of(concrete)]
         return _evaluate(node.condition, config, concrete.split("."))
+
+    def is_required(self, config: Any, path: str) -> bool | None:
+        """Return whether leaving the field at *path* out stops the run under *config*.
+
+        None when the field has no presence declaration (``node.presence`` is
+        None: no statement), or when a switch it depends on cannot be read.
+        """
+        concrete = _INDEX.sub(r".\1", path)
+        node = self.nodes[pattern_of(concrete)]
+        if node.presence is None:
+            return None
+        return _evaluate(node.presence, config, concrete.split("."))
 
 
 def pattern_of(path: str) -> str:
@@ -476,6 +537,22 @@ def _positions(
                 stack.append((child_path, held, (*lineage, held)))
 
 
+def _presence(
+    read: Condition, own: Condition | None, added: Condition | None
+) -> Condition | None:
+    """Return a position's presence condition, or None when none is declared.
+
+    It is the read condition ANDed with the field's own ``required_when`` and
+    its position's ``required_when_fields`` entry.
+    """
+    if own is None and added is None:
+        return None
+    for extra in (own, added):
+        if extra is not None:
+            read = _and(read, extra)
+    return read
+
+
 def _walk(
     root: type[BaseModel],
 ) -> tuple[dict[str, FieldNode], tuple[DeclarationSite, ...]]:
@@ -486,15 +563,23 @@ def _walk(
     nodes: dict[str, FieldNode] = {}
     sites: dict[tuple, DeclarationSite] = {}
 
-    def site_of(cls: type[BaseModel], fld: str | None, child: str | None, raw: tuple):
+    def site_of(
+        cls: type[BaseModel],
+        fld: str | None,
+        child: str | None,
+        raw: tuple,
+        required: bool = False,
+    ):
         return sites.setdefault(
-            (cls, fld, child), DeclarationSite(cls, fld, child, raw)
+            (cls, fld, child, required),
+            DeclarationSite(cls, fld, child, raw, required),
         )
 
     # inherited[owner path] = condition contributed by everything above it;
-    # additions[(owner path, child)] = read_when_fields override for that child.
+    # additions[(owner path, child, required)] = read_when_fields (required
+    # False) or required_when_fields (required True) entry for that child.
     inherited: dict[str, Condition] = {"": ALWAYS}
-    additions: dict[tuple[str, str], tuple[Condition, DeclarationSite]] = {}
+    additions: dict[tuple[str, str, bool], tuple[Condition, DeclarationSite]] = {}
     for owner_path, cls, name, _info, held, is_list in _positions(root):
         decl = compile_class(cls)
         where = _where(cls, name)
@@ -506,23 +591,46 @@ def _walk(
         own = ALWAYS if site is None else _resolve(root, site.raw, owner_path, where)
         cond = _and(inherited[owner_path], own)
         override = None
-        if (owner_path, name) in additions:
-            extra, override = additions[owner_path, name]
+        if (owner_path, name, False) in additions:
+            extra, override = additions[owner_path, name, False]
             cond = _and(cond, extra)
+        if name in decl.required:
+            site_of(cls, name, None, decl.required[name], required=True)
         path = f"{owner_path}{'.' if owner_path else ''}{name}"
         parent = owner_path.removesuffix(".*")
         nodes[path] = FieldNode(
-            path, cls, name, cond, parent, owner_path, site, override
+            path,
+            cls,
+            name,
+            cond,
+            parent,
+            owner_path,
+            site,
+            override,
+            _presence(
+                cond,
+                None
+                if name not in decl.required
+                else _resolve(root, decl.required[name], owner_path, where),
+                additions.get((owner_path, name, True), (None,))[0],
+            ),
         )
         if held is not None:
             child_owner = f"{path}.*" if is_list else path
             inherited.setdefault(child_owner, cond)
             for child, raw in decl.child_overrides.get(name, {}).items():
-                additions[child_owner, child] = (
+                additions[child_owner, child, False] = (
                     _resolve(
                         root, raw, child_owner, f"{where}.read_when_fields.{child}"
                     ),
                     site_of(cls, name, child, raw),
+                )
+            for child, raw in decl.required_overrides.get(name, {}).items():
+                additions[child_owner, child, True] = (
+                    _resolve(
+                        root, raw, child_owner, f"{where}.required_when_fields.{child}"
+                    ),
+                    site_of(cls, name, child, raw, required=True),
                 )
     return nodes, tuple(sites.values())
 
@@ -536,7 +644,7 @@ def _check_wildcards(nodes: dict[str, FieldNode]) -> None:
     """Each ``*`` in a source path must stand for an index the node path also has."""
     for node in nodes.values():
         node_segments = node.path.split(".")
-        for source in _sources_of(node.condition):
+        for source in _sources_of(node.condition) | _sources_of(node.presence or ()):
             source_segments = source.split(".")
             for i, seg in enumerate(source_segments):
                 if seg == "*" and node_segments[: i + 1] != source_segments[: i + 1]:
@@ -588,11 +696,11 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
 
         root = SUEWSConfig
-    nodes, sites = _walk(root)
+    nodes, all_sites = _walk(root)
     _check_wildcards(nodes)
     edges: dict[str, set[str]] = {}
     for node in nodes.values():
-        for source in _sources_of(node.condition):
+        for source in _sources_of(node.condition) | _sources_of(node.presence or ()):
             edges.setdefault(source, set()).add(node.path)
     sources = frozenset(edges)
     _check_cycles(nodes, sources)
@@ -600,7 +708,8 @@ def compile_activation_graph(root: type[BaseModel] | None = None) -> ActivationG
         nodes=nodes,
         sources=sources,
         edges={s: frozenset(t) for s, t in edges.items()},
-        sites=sites,
+        sites=tuple(s for s in all_sites if not s.required),
+        presence_sites=tuple(s for s in all_sites if s.required),
     )
 
 

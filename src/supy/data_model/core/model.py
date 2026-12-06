@@ -49,6 +49,7 @@ from .read_when import (
     STORAGE_HEAT,
     always,
     is_in,
+    never,
     not_in,
     read_when,
 )
@@ -886,7 +887,8 @@ class StebbsPhysics(DataModelBase):
     """
 
     # Every STEBBS switch is read only when STEBBS is enabled, except the
-    # toggle itself and the parameter source, which declare their own.
+    # toggle itself, the parameter source and the four "same" switches,
+    # which declare their own.
     model_config = ConfigDict(
         title="STEBBS Physics Methods",
         json_schema_extra={"read_when": read_when(is_in(STEBBS_ENABLED, True))},
@@ -908,40 +910,46 @@ class StebbsPhysics(DataModelBase):
     parameters: FlexibleRefValue(StebbsParameterSource) = Field(
         default=StebbsParameterSource.DEFAULT,
         description=_enum_description(StebbsParameterSource),
-        json_schema_extra={"unit": None, "read_when": always()},
+        # Not read: with STEBBS on, the model runs the same for either value.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     capacitance: FlexibleRefValue(RCMethod) = Field(
         default=RCMethod.DEFAULT,
         description=_enum_description(RCMethod),
         json_schema_extra={
             "unit": None,
+            "required_when": always(),
             "note": "Only meaningful when STEBBS is enabled; controls building-envelope heat-capacity splitting.",
         },
     )
     setpoint: FlexibleRefValue(SetpointMethod) = Field(
         default=SetpointMethod.CONSTANT,
         description=_enum_description(SetpointMethod),
-        json_schema_extra={"unit": None},
+        json_schema_extra={"unit": None, "required_when": always()},
     )
     same_albedo_wall: FlexibleRefValue(SameAlbedoWall) = Field(
         default=SameAlbedoWall.DISABLED,
         description=_enum_description(SameAlbedoWall),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_albedo_roof: FlexibleRefValue(SameAlbedoRoof) = Field(
         default=SameAlbedoRoof.DISABLED,
         description=_enum_description(SameAlbedoRoof),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_emissivity_wall: FlexibleRefValue(SameEmissivityWall) = Field(
         default=SameEmissivityWall.DISABLED,
         description=_enum_description(SameEmissivityWall),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
     same_emissivity_roof: FlexibleRefValue(SameEmissivityRoof) = Field(
         default=SameEmissivityRoof.DISABLED,
         description=_enum_description(SameEmissivityRoof),
-        json_schema_extra={"unit": None},
+        # Not read: the model has no consumer for it.
+        json_schema_extra={"unit": None, "read_when": never()},
     )
 
     ref: Optional[Reference] = None

@@ -1,12 +1,16 @@
-"""Hold the read conditions declared on the schema equal to the engine (gh#2672).
+"""Compare the read conditions declared on the schema with the engine (gh#2672).
 
 The ``read_when`` declarations on the data-model classes are compiled into the
 activation graph by ``validation/read_conditions.py``. At this step the
 validator does not use the graph; the engine keeps its own predicates
 (``engine._is_live_model_field_inactive`` and
-``engine._is_live_model_entirely_inactive``). This module checks that the two
-give the same answer, so that a later step can replace the predicates by the
-graph.
+``engine._is_live_model_entirely_inactive``). The declarations state what the
+running model reads, and the engine's predicates were written for validation,
+so the two agree except where the model source reads less than the engine
+assumes. This module checks that they give the same answer everywhere else,
+and that each such place is listed with the source that decides it
+(``_SOURCE_DIFFERENCES``), so that a later step can replace the predicates by
+the graph.
 
 How the engine is traced. Its walker (``engine._validate_live_model_shapes``)
 runs unchanged on each constructed model; record-only spies wrap the walker
@@ -57,8 +61,11 @@ across sites); positions the engine never asks about.
 
 What is compared: for every field the engine asks about in every accepted
 setting, whether the compiled graph says it is read equals the engine's
-answer; and below every field the engine skips, and every model its guard
-skips whole, the graph says unread (False) at every depth.
+answer, except at the listed source differences, where the graph may say
+unread (False) when the engine says read, and nothing else; and below every
+field the engine skips, and every model its guard skips whole, the graph says
+unread (False) at every depth. The presence declarations (``required_when``)
+have no counterpart in the engine and are not compared here.
 
 Sensitivity is shown, not argued: every declaration the compiler read (its
 inventory, which a test holds equal to the exported JSON Schema) is changed
@@ -66,7 +73,9 @@ in each small way (replaced by always or never, an alternative or a test
 dropped, a test flipped, a value dropped, a bound moved by one step, a term
 of a sum dropped) and each change must contradict a recorded engine answer;
 the few that no valid configuration can tell apart are listed with their
-reason.
+reason. Engine answers at the listed source differences do not count, and a
+declaration used only there is not swept: the engine cannot confirm it, and
+its evidence is the source lines cited in the pull request.
 
 Cost: the settings are evaluated once, in a module fixture (about 45 CPU-s);
 each test body is under two seconds, so by the cost rule in
@@ -90,6 +99,7 @@ from supy.data_model.core.model import StorageHeatMethod
 from supy.data_model.core.physics_families import flatten_physics_in_config
 from supy.data_model.core.read_when import (
     NON_WATER_SURFACES,
+    always,
     f32,
     gt,
     is_in,
@@ -410,6 +420,111 @@ def _context_settings(
     return sorted(out.items(), key=repr)
 
 
+# --- where the declarations follow the model source ---------------------
+#
+# The declarations state what the running model reads (``core/read_when.py``),
+# and on the families below that is narrower than the engine's predicate: the
+# engine treats the field as read, the model source does not read it. Each
+# entry names the positions, why they differ, and the source that decides.
+# The comparison accepts exactly that disagreement there (engine read, graph
+# unread, never the reverse and never "no answer"); every entry must be
+# observed, so an entry the declarations no longer need fails as stale. The
+# engine cannot confirm these declarations, so the mutation sweep does not
+# count answers at these positions; the source lines, given in full in the
+# pull request that adds the entries, are their evidence.
+_LC = "sites.*.properties.land_cover"
+_ALL = ("paved", "bldgs", "evetr", "dectr", "grass", "bsoil", "water")
+_VEG = ("evetr", "dectr", "grass")
+_BIOCO2 = (
+    "alpha_bio_co2",
+    "alpha_enh_bioco2",
+    "beta_bio_co2",
+    "beta_enh_bioco2",
+    "min_res_bioco2",
+    "resp_a",
+    "resp_b",
+    "theta_bio_co2",
+)
+_SOURCE_DIFFERENCES: dict[str, tuple[tuple[str, ...], str]] = {
+    "stebbs parameter source": (
+        ("model.physics.stebbs.parameters",),
+        "the bridge composes stebbsmethod = 0 when STEBBS is off, else the "
+        "source code; bridge and kernel test only 'default or provided', so "
+        "the two values run the same (field_renames.rs, stebbs flatten; "
+        "suews_ctrl_driver.f95, STEBBS call)",
+    ),
+    "stebbs same_* switches": (
+        tuple(
+            f"model.physics.stebbs.{name}"
+            for name in (
+                "same_albedo_wall",
+                "same_albedo_roof",
+                "same_emissivity_wall",
+                "same_emissivity_roof",
+            )
+        ),
+        "the bridge moves them to flat keys that nothing reads "
+        "(field_renames.rs, stebbs flatten; yaml_config.rs has no reader)",
+    ),
+    "roof and wall initial states": (
+        ("sites.*.initial_states.roofs", "sites.*.initial_states.walls"),
+        "the lists are required and read only with SPARTACUS facets (lumped "
+        "EHC only checks a supplied list's length); within them soilstore, "
+        "state and tin are read only by facet-resolved EHC and the snow "
+        "states never (yaml_config.rs, initial-state and EHC facet parsing)",
+    ),
+    "biogenic CO2": (
+        tuple(f"{_LC}.{s}.{f}" for s in _VEG for f in _BIOCO2),
+        "read only for emissions methods 11 and above, by family and "
+        "vegetation fraction; the enhanced pair on evergreen trees only "
+        "(yaml_config.rs, biogenic CO2 parsing; suews_phys_biogenco2.f95)",
+    ),
+    "OHM coefficients and thresholds": (
+        tuple(
+            f"{_LC}.{s}.{f}"
+            for s in _ALL
+            for f in (
+                "ohm_coef",
+                "ohm_threshold_summer_winter",
+                "ohm_threshold_wet_dry",
+            )
+        ),
+        "OHM runs for storage heat 1, 3, 6, 7, 8; static coefficients are "
+        "read for 1, 3, 8; the wet/dry threshold only on pervious land with "
+        "a soil store (yaml_config.rs, apply_ohm_overrides; "
+        "suews_phys_ohm.f95, OHM_coef_surface)",
+    ),
+    "snowpack limit": (
+        tuple(f"{_LC}.{s}.snowpack_limit" for s in _ALL),
+        "read only with snow on, on present non-water surfaces "
+        "(yaml_config.rs, apply_snow_overrides; suews_phys_snow.f95)",
+    ),
+    "soil field capacity": (
+        tuple(f"{_LC}.{s}.soil_field_capacity" for s in _ALL),
+        "read only by the observed soil-moisture conversion, on present "
+        "non-water surfaces (supy/util/_forcing.py)",
+    ),
+    "land-cover material layers": (
+        tuple(
+            f"{_LC}.{s}.thermal_layers.{f}" for s in _ALL for f in ("dz", "k", "rho_cp")
+        ),
+        "dz only under the storage schemes that conduct through the layers; "
+        "k and rho_cp also by the diagnostic DyOHM surface temperature, "
+        "except where the scheme reads no layer for the surface "
+        "(yaml_config.rs, surface thermal layers; suews_ctrl_driver.f95, "
+        "DyOHM surface temperature)",
+    ),
+}
+
+
+def _source_difference(pattern: str) -> str | None:
+    """The family whose positions include *pattern* (itself or below), if any."""
+    for family, (paths, _) in _SOURCE_DIFFERENCES.items():
+        if any(pattern == p or pattern.startswith(p + ".") for p in paths):
+            return family
+    return None
+
+
 # --- tracing the engine --------------------------------------------------
 
 
@@ -489,6 +604,9 @@ def evaluate() -> dict:
         "mismatches": [],
         "asked": {},  # pattern -> set of compiled answers seen
         "untraced": [],  # accepted settings where a spy recorded no call
+        # family -> patterns where the source-following declaration was seen
+        # to differ from the engine (see _SOURCE_DIFFERENCES)
+        "source_differences": {},
         # pattern -> [(config, concrete path, engine says read)], for the sweep
         "answers": {},
         "switches": switches,
@@ -548,7 +666,13 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
             not inactive,
         ))
         if compiled is not (not inactive):
-            result["mismatches"].append((edits, path, not inactive, compiled))
+            family = _source_difference(rc.pattern_of(path))
+            if family is not None and not inactive and compiled is False:
+                result["source_differences"].setdefault(family, set()).add(
+                    rc.pattern_of(path)
+                )
+            else:
+                result["mismatches"].append((edits, path, not inactive, compiled))
     # Below a field the engine skips, or a model its guard skips whole, the
     # engine reads nothing: the graph must say unread (False, not None) for
     # every position at any depth below it.
@@ -611,7 +735,12 @@ def test_every_spy_recorded_calls_in_every_setting(evaluation):
 
 
 def test_compiled_graph_equals_engine(evaluation):
-    """For every field the engine asks about, the graph gives the engine's answer."""
+    """For every field the engine asks about, the graph gives the engine's answer.
+
+    Except on the positions listed in ``_SOURCE_DIFFERENCES``, where the
+    declarations follow the model source: there only "engine read, graph
+    unread" is accepted.
+    """
     mismatches = evaluation["mismatches"]
     assert evaluation["accepted"] > 0, "no setting was accepted by the constructor"
     shown = [
@@ -622,6 +751,20 @@ def test_compiled_graph_equals_engine(evaluation):
         f"{len(mismatches)} disagreements between the read_when declarations and "
         "the engine predicates; first ones:\n" + "\n".join(shown)
     )
+
+
+def test_every_source_difference_is_observed(evaluation):
+    """Each listed difference from the engine occurs, at every family."""
+    seen = evaluation["source_differences"]
+    stale = sorted(set(_SOURCE_DIFFERENCES) - set(seen))
+    assert not stale, f"listed source differences never observed, remove: {stale}"
+    for family, (paths, _) in _SOURCE_DIFFERENCES.items():
+        unseen = sorted(
+            p
+            for p in paths
+            if not any(q == p or q.startswith(p + ".") for q in seen[family])
+        )
+        assert not unseen, f"{family}: positions never seen to differ: {unseen}"
 
 
 def test_every_declaration_is_exercised(evaluation):
@@ -990,28 +1133,34 @@ def _condition_with(graph: rc.ActivationGraph, node, site, raw: tuple) -> rc.Con
     return rc._and(rc._and(parent, resolved(node.site)), resolved(node.override))
 
 
-def _schema_sites() -> set[tuple[str, str | None, str | None]]:
-    """Every read condition the exported JSON Schema carries, by class name."""
+def _schema_sites(
+    key: str = rc.READ_WHEN_KEY, fields_key: str = rc.READ_WHEN_FIELDS_KEY
+) -> set[tuple[str, str | None, str | None]]:
+    """Every condition under *key* the exported JSON Schema carries, by class name."""
     schema = SUEWSConfig.model_json_schema()
     found = set()
     models = {**schema.get("$defs", {}), SUEWSConfig.__name__: schema}
     for name, definition in models.items():
-        if rc.READ_WHEN_KEY in definition:
+        if key in definition:
             found.add((name, None, None))
         for fld, prop in definition.get("properties", {}).items():
-            if rc.READ_WHEN_KEY in prop:
+            if key in prop:
                 found.add((name, fld, None))
-            for child in prop.get(rc.READ_WHEN_FIELDS_KEY, {}):
+            for child in prop.get(fields_key, {}):
                 found.add((name, fld, child))
     return found
 
 
 def test_the_compiler_reads_every_declaration_the_schema_carries():
-    """The sweep's inventory is the compiler's, and equals the exported schema's."""
-    inventory = {
-        (s.owner.__name__, s.field, s.child) for s in compile_activation_graph().sites
-    }
+    """The sweep's inventory is the compiler's, and equals the exported schema's.
+
+    The same holds for the presence declarations.
+    """
+    graph = compile_activation_graph()
+    inventory = {(s.owner.__name__, s.field, s.child) for s in graph.sites}
     assert inventory == _schema_sites()
+    presence = {(s.owner.__name__, s.field, s.child) for s in graph.presence_sites}
+    assert presence == _schema_sites(rc.REQUIRED_WHEN_KEY, rc.REQUIRED_WHEN_FIELDS_KEY)
 
 
 # Mutants no valid configuration can tell apart, with the reason. Each is
@@ -1035,19 +1184,25 @@ def _sweep(evaluation) -> tuple[int, list[str]]:
         for site in (node.site, node.override):
             if site is not None:
                 uses.setdefault(site, []).append(node)
-    survivors, total = [], 0
+    survivors, total, source_only = [], 0, []
     for site in graph.sites:
+        # Positions where the declarations follow the model source give the
+        # engine no say (see _SOURCE_DIFFERENCES).
+        checked = [n for n in uses[site] if _source_difference(n.path) is None]
+        if not checked:
+            source_only.append(site)
+            continue
         for label, mutant in _mutants(site.raw):
             total += 1
             killed = any(
                 rc._evaluate(condition, config, concrete.split(".")) is not engine_read
-                for node in uses[site]
+                for node in checked
                 for condition in [_condition_with(graph, node, site, mutant)]
                 for config, concrete, engine_read in answers.get(node.path, ())
             )
             if not killed:
                 survivors.append(f"{site.name}: {label}")
-    return total, survivors
+    return total, survivors, source_only
 
 
 def test_every_small_change_to_a_declaration_is_caught(evaluation):
@@ -1061,7 +1216,7 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     affected fields' conditions and require at least one recorded engine
     answer each contradicts.
     """
-    total, survivors = _sweep(evaluation)
+    total, survivors, _ = _sweep(evaluation)
     assert total > 100
     unexplained = sorted(set(survivors) - set(_EQUIVALENT_MUTANTS))
     stale = sorted(set(_EQUIVALENT_MUTANTS) - set(survivors))
@@ -1069,6 +1224,71 @@ def test_every_small_change_to_a_declaration_is_caught(evaluation):
     assert not unexplained, (
         f"{len(unexplained)} of {total} mutants not caught:\n" + "\n".join(unexplained)
     )
+
+
+def test_presence_is_anded_with_the_read_condition():
+    """A field is never required where it is not read; no declaration, no statement."""
+
+    class Inner(BaseModel):
+        a: float = 0.0
+        b: float = 0.0
+
+    class Root(BaseModel):
+        on: bool = True
+        x: float = Field(
+            default=0.0,
+            json_schema_extra={
+                "read_when": read_when(is_in("on", True)),
+                "required_when": always(),
+            },
+        )
+        y: float = Field(
+            default=0.0, json_schema_extra={"read_when": read_when(is_in("on", True))}
+        )
+        inner: Inner = Field(
+            default_factory=Inner,
+            json_schema_extra={
+                "read_when": read_when(is_in("on", True)),
+                "required_when_fields": {"a": always()},
+            },
+        )
+
+    graph = _compile(Root)
+    assert graph.is_required({"on": True}, "x") is True
+    assert graph.is_required({"on": False}, "x") is False
+    assert graph.is_required({"on": True}, "y") is None
+    assert graph.is_required({"on": True}, "inner.a") is True
+    assert graph.is_required({"on": False}, "inner.a") is False
+    assert graph.is_required({"on": True}, "inner.b") is None
+    assert {s.name for s in graph.presence_sites} == {
+        "Root.x (required)",
+        "Root.inner[a] (required)",
+    }
+
+
+def test_presence_has_no_class_default():
+    class Root(BaseModel):
+        model_config = ConfigDict(json_schema_extra={"required_when": always()})
+        x: float = 0.0
+
+    with pytest.raises(
+        ReadConditionError, match=r"Root: required_when has no class default"
+    ):
+        _compile(Root)
+
+
+def test_a_redefined_field_must_repeat_its_base_presence():
+    class Base(BaseModel):
+        x: float = Field(default=0.0, json_schema_extra={"required_when": always()})
+
+    class Child(Base):
+        x: float = Field(default=1.0)
+
+    class Root(BaseModel):
+        child: Child = Field(default_factory=Child)
+
+    with pytest.raises(ReadConditionError, match=r"Child\.x: .*required_when"):
+        _compile(Root)
 
 
 def test_a_malformed_number_gives_no_answer():

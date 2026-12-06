@@ -11,6 +11,8 @@ from collections.abc import Mapping
 from enum import Enum
 from typing import Any
 
+from .field_errors import SpellingClashError
+
 _MISSING = object()
 
 _NARP_CODES: dict[tuple[str, str], int] = {
@@ -114,15 +116,19 @@ def fold_storage_heat_ohm_inc_qf(values: dict, class_name: str) -> dict:
     if not qf_keys:
         return values
     if len(qf_keys) > 1:
-        raise ValueError(
+        raise SpellingClashError(
             f"{class_name}: storage_heat contains multiple OHMIncQF spellings "
-            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'."
+            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'.",
+            path="storage_heat",
+            set_aside=tuple(qf_keys),
         )
     flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
     if flat_qf_keys:
-        raise ValueError(
+        raise SpellingClashError(
             f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
-            "'storage_heat.ohm.include_qf' are present. Use only the nested form."
+            "'storage_heat.ohm.include_qf' are present. Use only the nested form.",
+            kept=f"storage_heat.{qf_keys[0]}",
+            set_aside=tuple(flat_qf_keys),
         )
 
     block = dict(storage)
@@ -211,10 +217,12 @@ def fold_kdown_split_constant_direct_fraction(
     if store_fraction:
         flat_key = "sw_dn_direct_frac"
         if flat_key in values:
-            raise ValueError(
+            raise SpellingClashError(
                 f"{class_name}: both flat '{flat_key}' and nested "
                 "'kdown_split_method.constant.sw_dn_direct_frac' are present. "
-                "Use only the nested form."
+                "Use only the nested form.",
+                kept=f"kdown_split_method.constant.{_KDOWN_CONSTANT_FRACTION_KEY}",
+                set_aside=(flat_key,),
             )
         values[flat_key] = fraction_value
 
@@ -237,15 +245,20 @@ def _fold_storage_heat_ohm_block(
     if not qf_keys:
         return False
     if len(qf_keys) > 1:
-        raise ValueError(
+        raise SpellingClashError(
             f"{class_name}: storage_heat.ohm contains multiple OHMIncQF spellings "
-            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'."
+            f"({', '.join(qf_keys)}). Use only 'storage_heat.ohm.include_qf'.",
+            path="storage_heat.ohm",
+            kept="include_qf" if "include_qf" in qf_keys else None,
+            set_aside=tuple(key for key in qf_keys if key != "include_qf"),
         )
     flat_qf_keys = [key for key in ("ohm_inc_qf", "ohmincqf") if key in values]
     if flat_qf_keys:
-        raise ValueError(
+        raise SpellingClashError(
             f"{class_name}: both flat '{flat_qf_keys[0]}' and nested "
-            "'storage_heat.ohm.include_qf' are present. Use only the nested form."
+            "'storage_heat.ohm.include_qf' are present. Use only the nested form.",
+            kept=f"storage_heat.ohm.{qf_keys[0]}",
+            set_aside=tuple(flat_qf_keys),
         )
 
     outer_foreign = [key for key in storage if key not in {"ohm", "ref"}]

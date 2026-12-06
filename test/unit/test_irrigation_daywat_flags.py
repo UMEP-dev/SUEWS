@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 from importlib.resources import files
 from pathlib import Path
+import warnings
 
 import pandas as pd
 from pydantic import ValidationError
@@ -188,3 +189,50 @@ def test_df_state_missing_flag_unset_under_observed_water_use(
     reloaded = SUEWSConfig.from_df_state(df_state)
 
     assert reloaded.sites[0].properties.irrigation.daywat.monday is None
+
+
+@pytest.mark.cfg
+def test_standalone_df_state_round_trip_keeps_unset_flag() -> None:
+    """A component read on its own has no water-use method; unset stays unset."""
+    df_state = IrrigationParams(daywat={"monday": None}).to_df_state(grid_id=1)
+
+    reloaded = IrrigationParams.from_df_state(df_state, grid_id=1)
+
+    assert reloaded.daywat.monday is None
+
+
+@pytest.mark.cfg
+def test_infinite_flag_refused_whatever_the_pandas_options(
+    _sample_config_template: dict,
+) -> None:
+    """``mode.use_inf_as_na`` (pandas 2.x) must not turn infinity into unset."""
+    df_state = _df_state_with_monday(
+        _sample_config_template, 1, float("inf"), "float64"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)  # the option is deprecated
+        try:
+            pd.get_option("mode.use_inf_as_na")
+        except (KeyError, pd.errors.OptionError):
+            pytest.skip("this pandas has no mode.use_inf_as_na option")
+        with (
+            pd.option_context("mode.use_inf_as_na", True),
+            pytest.raises(ValidationError, match=r"monday=inf"),
+        ):
+            SUEWSConfig.from_df_state(df_state)
+
+
+@pytest.mark.cfg
+def test_unchecked_route_keeps_invalid_flag(_sample_config_template: dict) -> None:
+    """The named bypass constructs without the flag check; the checked load refuses."""
+    data = _with_daywat(_sample_config_template, 0.5, 0)
+
+    with pytest.raises(ValueError, match=r"wednesday=0\.5"):
+        SUEWSConfig.from_dict(data)
+    unchecked = SUEWSConfig.from_dict(data, use_conditional_validation=False)
+
+    # model_construct leaves nested input as given (here, plain mappings).
+    node = unchecked.sites[0]
+    for key in ("properties", "irrigation", "daywat", "wednesday"):
+        node = node[key] if isinstance(node, dict) else getattr(node, key)
+    assert node == pytest.approx(0.5)

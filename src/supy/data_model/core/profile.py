@@ -523,8 +523,16 @@ _KEEP_MISSING = object()
 
 
 def _is_missing_cell(value: Any) -> bool:
-    """Return True for a missing ``df_state`` cell: NaN, ``None`` or ``pd.NA``."""
-    return value is None or (pd.api.types.is_scalar(value) and bool(pd.isna(value)))
+    """Return True for a missing ``df_state`` cell: NaN, ``None`` or ``pd.NA``.
+
+    The forms are listed rather than left to ``pd.isna``, whose answer
+    depends on pandas options (``mode.use_inf_as_na`` makes infinity
+    missing in pandas 2.x), so an application setting cannot change which
+    values reach validation.
+    """
+    if value is None or value is pd.NA:
+        return True
+    return isinstance(value, (float, np.floating)) and math.isnan(value)
 
 
 _WEEKLY_DF_STATE_INDEX: dict[str, int] = {

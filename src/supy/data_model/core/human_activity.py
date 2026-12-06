@@ -995,15 +995,17 @@ class IrrigationParams(
         water_use_ctx = _IRRIGATION_MODELLED_CONTEXT.get()
         # A df_state holds an unset weekday flag as a missing cell: NaN in a
         # float column (a multi-grid frame where another grid has 0), None in
-        # an object column, pd.NA in a nullable one. Read it back as unset
-        # only where observed water use leaves the flags unread (the one case
-        # in which unset is valid); anywhere else it becomes NaN, which the
-        # 0/1 check refuses, rather than letting a later export drop the day.
+        # an object column, pd.NA in a nullable one. Where modelled water use
+        # reads the flags, it becomes NaN, which the 0/1 check refuses, rather
+        # than letting a later export drop the day. Otherwise it reads back as
+        # unset, as the constructor accepts: observed water use leaves the
+        # flags unread, and a component read on its own has no water-use
+        # method to say whether they are read.
         daywat = WeeklyProfile.from_df_state(
             df,
             grid_id,
             "daywat",
-            missing=None if water_use_ctx is False else float("nan"),
+            missing=float("nan") if water_use_ctx else None,
         )
 
         from ..validation.rules.hard_invariants import is_modelled_irrigation_active

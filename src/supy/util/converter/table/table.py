@@ -202,11 +202,6 @@ def _iter_matching_files(directory: Path, *patterns: str) -> list[Path]:
     )
 
 
-# ``extra`` tag on the warning for an ignored source file, so callers that
-# report warnings themselves (``convert_to_yaml``) can collect it
-IGNORED_SOURCE_TAG = "ignored_source"
-
-
 def _is_same_file(path: Path, other: Path) -> bool:
     """Return True when both paths name one file on disk."""
     try:
@@ -216,7 +211,10 @@ def _is_same_file(path: Path, other: Path) -> bool:
 
 
 def _select_source_files(
-    input_dir: Path, root_dir: Path, root_patterns: tuple[str, ...]
+    input_dir: Path,
+    root_dir: Path,
+    root_patterns: tuple[str, ...],
+    list_warnings: list[str] | None = None,
 ) -> list[Path]:
     """Return the source files a conversion reads, one per file name.
 
@@ -226,9 +224,12 @@ def _select_source_files(
     name, ``RunControl.nml`` is taken from ``root_dir``; any other file from
     ``input_dir``, with the files in ``root_dir`` matching ``root_patterns``
     used only for names ``input_dir`` lacks. Every other file of that name is
-    reported by ``_report_ignored_source``. Copying them all, as before, let a
-    stray table beside ``RunControl.nml`` overwrite the one the run reads
-    (gh#2649).
+    reported by ``_report_ignored_source``, which adds the warning to
+    ``list_warnings`` when one is given. A control file in ``input_dir`` under
+    any spelling is never used: the run does not read it, and on a
+    case-insensitive file system staging it would overwrite ``RunControl.nml``.
+    Copying them all, as before, let a stray table beside ``RunControl.nml``
+    overwrite the one the run reads (gh#2649).
 
     Names are compared exactly, as the conversion rules and ``_locate_table``
     compare them; names that differ only in case are different files.
@@ -241,9 +242,16 @@ def _select_source_files(
         name differs only in case is copied last and wins.
     """
     root_files = _iter_matching_files(root_dir, *root_patterns)
+    path_runcontrol = root_dir / "RunControl.nml"
+    input_files = []
+    for path in _iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"):
+        if path.name.lower() != "runcontrol.nml":
+            input_files.append(path)
+        elif path_runcontrol.is_file() and not _is_same_file(path, path_runcontrol):
+            _report_ignored_source(path, path_runcontrol, list_warnings)
     ordered = [
         *(p for p in root_files if p.name == "RunControl.nml"),
-        *_iter_matching_files(input_dir, "SUEWS_*.txt", "*.nml"),
+        *input_files,
         *(p for p in root_files if p.name != "RunControl.nml"),
     ]
 
@@ -257,27 +265,32 @@ def _select_source_files(
     selected = []
     for used, *ignored in candidates.values():
         for path in ignored:
-            _report_ignored_source(path, used)
+            _report_ignored_source(path, used, list_warnings)
         selected.append(used)
     from_root = set(root_files)
     return sorted(selected, key=lambda p: (p not in from_root, p.name))
 
 
-def _report_ignored_source(ignored: Path, used: Path) -> None:
-    """Log a source file that conversion skips in favour of ``used``.
+def _report_ignored_source(
+    ignored: Path, used: Path, list_warnings: list[str] | None = None
+) -> None:
+    """Report a source file that conversion skips in favour of ``used``.
 
-    A copy with the same bytes is harmless and only logged at debug level; a
-    copy that differs could have changed the converted values, so it is a
-    warning, tagged with ``IGNORED_SOURCE_TAG``.
+    A copy with the same bytes is harmless and only logged at debug level. A
+    copy that differs could have changed the converted values, so it is
+    logged as a warning and added to ``list_warnings`` when one is given,
+    for callers that return warnings rather than rely on the log.
     """
     if filecmp.cmp(ignored, used, shallow=False):
         logger_supy.debug(f"Ignoring {ignored}: identical to {used}")
         return
-    logger_supy.warning(
+    message = (
         f"Ignoring {ignored}: it differs from {used}, which the conversion "
-        "reads instead.",
-        extra={"supy_converter": IGNORED_SOURCE_TAG},
+        "reads instead."
     )
+    logger_supy.warning(message)
+    if list_warnings is not None:
+        list_warnings.append(message)
 
 
 def _has_matching_file(directory: Path, pattern: str) -> bool:
@@ -1165,7 +1178,7 @@ def _prepare_output_dirs(
     return ser_nml, path_input
 
 
-def _handle_same_version_copy(fromDir, toDir, fromVer):
+def _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings=None):
     """Handle the special case where source and target versions are the same."""
     logger_supy.info(
         f"Source and target versions are the same ({fromVer}). Only cleaning files..."
@@ -1194,7 +1207,9 @@ def _handle_same_version_copy(fromDir, toDir, fromVer):
 
     # Copy tables and namelists from the input directory, plus RunControl.nml
     # and any namelist from root that the input directory does not have
-    for path_src in _select_source_files(input_dir, Path(fromDir), ("*.nml",)):
+    for path_src in _select_source_files(
+        input_dir, Path(fromDir), ("*.nml",), list_warnings
+    ):
         path_dst = Path(toDir) / path_src.name
         copyfile(path_src, path_dst)
         convert_utf8(path_dst)
@@ -1221,7 +1236,7 @@ def _handle_same_version_copy(fromDir, toDir, fromVer):
     logger_supy.info(f"Files cleaned and copied to {toDir}")
 
 
-def _build_file_list(fromDir, fromVer) -> list[Path]:
+def _build_file_list(fromDir, fromVer, list_warnings=None) -> list[Path]:
     """Build the list of files to process based on RunControl.nml structure.
 
     With ``RunControl.nml``, tables and namelists come from its
@@ -1253,7 +1268,9 @@ def _build_file_list(fromDir, fromVer) -> list[Path]:
         # Relative path from fromDir
         input_dir = (Path(fromDir) / fileinputpath).resolve()
 
-    return _select_source_files(input_dir, Path(fromDir), ("*.nml", "*.txt"))
+    return _select_source_files(
+        input_dir, Path(fromDir), ("*.nml", "*.txt"), list_warnings
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -1510,10 +1527,10 @@ def _migrate_legacy_runcontrol_keys(path_runcontrol: Path) -> bool:
 
 
 # a single conversion between two versions
-def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer):
+def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings=None):
     # Special case: if fromVer == toVer, just copy and clean without conversion
     if fromVer == toVer:
-        _handle_same_version_copy(fromDir, toDir, fromVer)
+        _handle_same_version_copy(fromDir, toDir, fromVer, list_warnings)
         return
 
     # copy files in fromDir to toDir, only: *.nml, SUEWS_*.txt
@@ -1521,7 +1538,7 @@ def SUEWS_Converter_single(fromDir, toDir, fromVer, toVer):
         os.mkdir(toDir)
 
     # Normal conversion process continues below
-    fileList = _build_file_list(fromDir, fromVer)
+    fileList = _build_file_list(fromDir, fromVer, list_warnings)
 
     for file_src in fileList:
         # Always copy to root of toDir (flattening the structure)
@@ -1936,7 +1953,11 @@ def convert_table(
 
     Returns
     -------
-        None
+        list of str
+            Warnings about source files the conversion ignored: a file beside
+            ``RunControl.nml`` that differs from the same-named file in
+            ``FileInputPath`` (gh#2649). Empty when there were none. Each is
+            also logged.
 
     Note
     ----
@@ -1979,13 +2000,14 @@ def convert_table(
         ...     debug_dir="debug_output",
         ... )
     """
+    list_warnings: list[str] = []
     # Special case: if fromVer == toVer, just clean without conversion
     if fromVer == toVer:
         logger_supy.info(
             f"Source and target versions are the same ({fromVer}). Only cleaning files..."
         )
-        SUEWS_Converter_single(fromDir, toDir, fromVer, toVer)
-        return
+        SUEWS_Converter_single(fromDir, toDir, fromVer, toVer, list_warnings)
+        return list_warnings
 
     chain_ver = version_list(fromVer, toVer)
     len_chain = chain_ver[0]
@@ -2026,7 +2048,7 @@ def convert_table(
         # flatten all file structures in tempDir_1, taking each file from
         # where the run reads it (FileInputPath first)
         list_table_input = _select_source_files(
-            source_input_dir, Path(fromDir), ("SUEWS_*.txt", "*.nml")
+            source_input_dir, Path(fromDir), ("SUEWS_*.txt", "*.nml"), list_warnings
         )
         # copy flattened files into tempDir_1 for later processing
         # also convert all files to UTF-8 encoding in case inconsistent encoding exists
@@ -2265,6 +2287,8 @@ def convert_table(
                     f"No GridLayout*.nml files found for filecode {ser_nml['filecode']}; "
                     f"created placeholder {expected_grid} with default geometry."
                 )
+
+    return list_warnings
 
 
 # get file encoding type

@@ -1,8 +1,5 @@
 """YAML conversion functionality for SUEWS configuration."""
 
-from collections.abc import Generator
-from contextlib import contextmanager
-import logging
 import os
 from pathlib import Path
 import tempfile
@@ -12,50 +9,16 @@ import click
 import f90nml
 import pandas as pd
 
-from ..._env import logger_supy
 from ..._load import load_InitialCond_grid_df
 from ..._misc import path_insensitive
 from ...constants import SEC_PER_HOUR
 from ...data_model.core import SUEWSConfig
 from ...data_model.core.model import OutputControl
 from ...data_model.core.site import DectrProperties
-from .table import (
-    IGNORED_SOURCE_TAG,
-    convert_table,
-    detect_table_version,
-    list_ver_from,
-)
+from .table import convert_table, detect_table_version, list_ver_from
 
 # Table release that ``load_InitialCond_grid_df`` reads directly
 TABLE_VER_CURRENT = "2025a"
-
-
-class _IgnoredSourceCollector(logging.Handler):
-    """Keep the table converter's warnings about ignored source files."""
-
-    def __init__(self) -> None:
-        super().__init__(logging.WARNING)
-        self.messages: list[str] = []
-
-    def emit(self, record: logging.LogRecord) -> None:
-        if getattr(record, "supy_converter", None) == IGNORED_SOURCE_TAG:
-            self.messages.append(record.getMessage())
-
-
-@contextmanager
-def _collect_ignored_sources() -> Generator[list[str], None, None]:
-    """Collect the table converter's warnings about ignored source files.
-
-    ``suews convert --format json`` silences the console logger and reports
-    the warnings ``convert_to_yaml`` returns, so these warnings are gathered
-    here as well as logged.
-    """
-    handler = _IgnoredSourceCollector()
-    logger_supy.addHandler(handler)
-    try:
-        yield handler.messages
-    finally:
-        logger_supy.removeHandler(handler)
 
 
 class _TableLoadError(Exception):
@@ -67,6 +30,7 @@ def _load_tables_as(
     from_ver: str | None,
     debug_dir: str | None,
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None]:
     """Load the tables in ``table_dir``, converting them from ``from_ver`` first.
 
@@ -80,7 +44,7 @@ def _load_tables_as(
         the converted tables and is ``None`` when nothing was converted.
     """
     processing_dir, temp_dir_obj = _prepare_processing_dir(
-        table_dir, from_ver, debug_dir, validate_profiles
+        table_dir, from_ver, debug_dir, validate_profiles, list_warnings
     )
     path_runcontrol = processing_dir / "RunControl.nml"
     if not path_runcontrol.exists():
@@ -100,6 +64,7 @@ def _load_tables(
     from_ver: str | None,
     debug_dir: str | None,
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[pd.DataFrame, Path, tempfile.TemporaryDirectory | None, str | None]:
     """Load the tables in ``table_dir``, detecting a legacy release on failure.
 
@@ -124,7 +89,9 @@ def _load_tables(
     if from_ver:
         try:
             return (
-                *_load_tables_as(table_dir, from_ver, debug_dir, validate_profiles),
+                *_load_tables_as(
+                    table_dir, from_ver, debug_dir, validate_profiles, list_warnings
+                ),
                 from_ver,
             )
         except _TableLoadError as e:
@@ -133,7 +100,12 @@ def _load_tables(
             ) from e.__cause__
 
     try:
-        return (*_load_tables_as(table_dir, None, debug_dir, validate_profiles), None)
+        return (
+            *_load_tables_as(
+                table_dir, None, debug_dir, validate_profiles, list_warnings
+            ),
+            None,
+        )
     except _TableLoadError as direct_error:
         detected = detect_table_version(table_dir)
         if detected is None or detected == TABLE_VER_CURRENT:
@@ -148,7 +120,9 @@ def _load_tables(
     )
     try:
         return (
-            *_load_tables_as(table_dir, detected, debug_dir, validate_profiles),
+            *_load_tables_as(
+                table_dir, detected, debug_dir, validate_profiles, list_warnings
+            ),
             detected,
         )
     except _TableLoadError as e:
@@ -164,6 +138,7 @@ def _prepare_processing_dir(
     from_ver: Optional[str],
     debug_dir: Optional[str],
     validate_profiles: bool,
+    list_warnings: list[str],
 ) -> tuple[Path, Optional[tempfile.TemporaryDirectory]]:
     """Prepare processing directory, converting tables if needed.
 
@@ -179,13 +154,15 @@ def _prepare_processing_dir(
     click.echo(f"Step 1: Converting tables from version {from_ver} to {to_ver}...")
     temp_dir_obj = tempfile.TemporaryDirectory()
     temp_dir_path = Path(temp_dir_obj.name)
-    convert_table(
-        str(input_path),
-        str(temp_dir_path),
-        from_ver,
-        to_ver,
-        debug_dir=debug_dir,
-        validate_profiles=validate_profiles,
+    list_warnings.extend(
+        convert_table(
+            str(input_path),
+            str(temp_dir_path),
+            from_ver,
+            to_ver,
+            debug_dir=debug_dir,
+            validate_profiles=validate_profiles,
+        )
     )
     click.echo(f"Table conversion complete. Using converted tables in: {temp_dir_path}")
     return temp_dir_path, temp_dir_obj
@@ -408,9 +385,12 @@ def convert_to_yaml(
     Returns
     -------
     list[str]
-        Warnings about input values the conversion changed so that the
-        configuration loads (currently deciduous porosity bounds). Each is
-        also echoed to stderr. Empty when nothing was changed.
+        Warnings, in two kinds: input values the conversion changed so that
+        the configuration loads (currently deciduous porosity bounds), each
+        also echoed to stderr; and legacy table files the conversion ignored
+        because they differ from the same-named file in ``FileInputPath``
+        that it read instead (gh#2649), each also logged through the SuPy
+        logger. Empty when there are none.
     """
     from . import detect_input_type
     from .df_state import (
@@ -464,11 +444,9 @@ def convert_to_yaml(
             table_dir = input_path.parent
             click.echo(f"Processing table files from: {table_dir}")
 
-            with _collect_ignored_sources() as ignored_sources:
-                df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
-                    table_dir, from_ver, debug_dir, validate_profiles
-                )
-            list_warnings.extend(ignored_sources)
+            df_state, path_runcontrol, temp_dir_obj, from_ver = _load_tables(
+                table_dir, from_ver, debug_dir, validate_profiles, list_warnings
+            )
 
             click.echo("Creating YAML configuration...")
             try:

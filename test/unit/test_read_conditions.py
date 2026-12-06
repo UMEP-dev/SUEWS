@@ -1338,6 +1338,12 @@ _SOURCE_WITNESSES = [
         False,
         False,
     ),
+    (
+        "model.physics.stebbs.same_albedo_wall",
+        {"model.physics.stebbs.enabled": True},
+        False,
+        None,
+    ),
     # Roof states: SPARTACUS only; tin only under explicit EHC coupling, never required.
     (
         "sites[0].initial_states.roofs[0].tsfc",
@@ -1412,6 +1418,25 @@ _SOURCE_WITNESSES = [
             _sfr("evetr", "0"): 0.0,
             _sfr("dectr", "0"): 0.02,
         },
+        False,
+        False,
+    ),
+    # The other biogenic fields: by emissions family and fractions.
+    (
+        "sites[0].properties.land_cover.grass.beta_bio_co2",
+        {"model.physics.emissions": 41},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.resp_a",
+        {"model.physics.emissions": 11},
+        True,
+        True,
+    ),
+    (
+        "sites[0].properties.land_cover.grass.resp_a",
+        {"model.physics.emissions": 2},
         False,
         False,
     ),

@@ -18,31 +18,36 @@ Event kinds
 -----------
 ``add``
     The field first appears at ``at``, spelled ``new``; ``old`` is ``None``.
-    Upgrading past ``at`` changes nothing in a document.
+    Upgrading past ``at`` changes nothing in a document. Recorded only where
+    it tells an addition from a rename (a reader accepts another spelling
+    for the new field); other additions are not listed.
 ``rename``
     The field's name changes at ``at``; upgrading a document past ``at``
     applies it.
 ``alias``
     A public spelling for an attribute that keeps its internal name
     (``snow`` -> ``snow_use``); also accepted in current-version documents.
-
-The kind and the version decide who acts on an event; no event carries a
-per-reader switch. Where today's readers accept spellings that this rule
-does not give them (an old spelling the loader still takes, a bridge column
-name), the difference is listed by name in ``test/unit/test_field_names.py``
-for #2690 PR 2 to settle.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
 ``retire``
     The field is dropped; ``reason`` says why and ``new`` is ``None``.
 
+The kind and the version decide who acts on an event; no event carries a
+per-reader switch. Today's readers do not all follow that rule (the loader
+takes some old spellings and not others, the converter skips the collapsed
+``daylight_control`` hop, ``BuildingLayer`` reuses the surface table); this
+module makes no claim that its views equal them. #2690 PR 2 settles each
+difference when the readers switch to the views.
+
 ``owner`` is the Pydantic model class the name lives in. ``guard`` names a
 value-dependent migration check that stays as handler code in
 ``util/converter/yaml_upgrade.py``; the key mapping itself is recorded here.
 
 ``owner`` also covers the model classes that inherit from it: the views of
-``GrassProperties`` include the ``SurfaceProperties`` events.
+``GrassProperties`` include the ``SurfaceProperties`` events. A class that
+reuses another's names without inheriting them gets events of its own
+(``BuildingLayer``).
 
 Scope
 -----
@@ -57,6 +62,8 @@ whose handler or release introduced it. Not recorded:
 - Changes to accepted *values* (selector strings such as the retired
   ``frontal_area_index`` synonyms at ``2026.6.dev14``, profile key forms);
   those stay in the handlers.
+- Nested physics-family input forms (``storage_heat.ohm.include_qf``); they
+  are value forms read by ``physics_families``.
 - Fields still accepted but ignored ahead of removal (``gdd_full``,
   ``sdd_full``, ``lai_type`` at ``2026.6.dev23``); they get a ``retire`` when
   a schema drops them.
@@ -1079,6 +1086,19 @@ EVENTS: tuple[Event, ...] = (
         "#1483",
         (("parameter_source", "parameters"),),
     ),
+    # BuildingLayer reuses the SurfaceProperties renames for its own copies of
+    # these three fields (surface.py, _rename_building_layer_fields); the
+    # released fixtures show the roof and wall spellings moving at 2026.5.
+    *_renames(
+        "BuildingLayer",
+        "2026.5",
+        "#1256",
+        (
+            ("soilstorecap", "soil_store_capacity"),
+            ("statelimit", "state_limit"),
+            ("wetthresh", "wet_threshold"),
+        ),
+    ),
     # -- 2026.6.devN --------------------------------------------------------------
     # Source: SCHEMA_VERSIONS and the matching _HANDLERS steps.
     # #1688: CO2Params naming completion (2026.6.dev3).
@@ -1106,7 +1126,7 @@ EVENTS: tuple[Event, ...] = (
     # #1830: STEBBS shading and heating controls (2026.6.dev4), added in
     # snake_case; the (dev3 -> dev4) handler leaves documents unchanged. The
     # loader also accepts their PascalCase bridge column names, which no YAML
-    # schema ever used; that is listed as a difference for #2690 PR 2.
+    # schema ever used; #2690 PR 2 settles that.
     *_adds(
         "StebbsProperties",
         "2026.6.dev4",
@@ -1405,6 +1425,20 @@ def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
     )
 
 
+def _changed_later(owner: str, spelling: str, version: str) -> bool:
+    """Whether a later event changes *spelling*, which no earlier event named.
+
+    Such a spelling is the field's name at *version*: the ledger records a
+    name only from its first change, so the root spelling of a field
+    (``Wallx1`` before 2026.1) has no event of its own.
+    """
+    stop, scope = _index(version), _scope(owner)
+    return any(
+        event.owner in scope and event.old == spelling and _index(event.at) > stop
+        for event in _ordered()
+    )
+
+
 def rank(
     owner: str, spelling: str, version: str = CURRENT_SCHEMA_VERSION
 ) -> tuple[int, int]:
@@ -1419,7 +1453,9 @@ def rank(
     replayed = _replay(owner, version, True)
     shape = SHAPE_NESTED if "." in spelling else SHAPE_FLAT
     name = replayed.names.get(spelling)
-    if name is None:
+    if spelling not in replayed.names and _changed_later(owner, spelling, version):
+        role = ROLE_CURRENT
+    elif name is None:
         role = ROLE_UNKNOWN
     elif spelling in replayed.public:
         role = ROLE_PUBLIC

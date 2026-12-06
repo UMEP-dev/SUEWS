@@ -30,6 +30,7 @@ while it is exported must hold its own lock.
 
 from collections.abc import Callable
 from contextvars import ContextVar
+import enum
 import math
 from typing import Any
 import warnings
@@ -162,7 +163,51 @@ def provenance_dump(model: BaseModel) -> dict[str, Any]:
     return model.model_dump(mode="python", round_trip=True, include=include)
 
 
-def _remember_passed(model: BaseModel, fingerprint: str) -> None:
+_PLAIN_TYPES = (str, int, float, bool, type(None))
+
+
+def _plain_leaf(value: Any) -> str | None:
+    """Spell a leaf the way only its content can, or ``None`` if it cannot be trusted.
+
+    Only exact built-in scalars and enum members holding one are spelled; a
+    subclass or any other object could spell itself like a valid value and
+    hide a change, so it makes the snapshot uncacheable.
+    """
+    if type(value) in _PLAIN_TYPES:
+        return repr(value)
+    if isinstance(value, enum.Enum) and type(value.value) in _PLAIN_TYPES:
+        kind = type(value)
+        return f"<{kind.__module__}.{kind.__qualname__}:{value.value!r}>"
+    return None
+
+
+def fingerprint(value: Any) -> str | None:
+    """Spell a snapshot by content, or return ``None`` when it cannot be trusted.
+
+    The cache in :func:`revalidate` compares fingerprints, so a fingerprint
+    must change whenever the content does. A snapshot built only of dicts,
+    lists, tuples and plain leaves (:func:`_plain_leaf`) is spelled; one that
+    holds anything else is validated at every export instead.
+    """
+    if type(value) is dict:
+        parts = []
+        for key, item in value.items():
+            spelt_key = _plain_leaf(key)
+            spelt_item = fingerprint(item)
+            if spelt_key is None or spelt_item is None:
+                return None
+            parts.append(f"{spelt_key}:{spelt_item}")
+        return "{" + ",".join(parts) + "}"
+    if type(value) in {list, tuple}:
+        parts = [fingerprint(item) for item in value]
+        if any(part is None for part in parts):
+            return None
+        bracket = "[]" if type(value) is list else "()"
+        return bracket[0] + ",".join(parts) + bracket[1]
+    return _plain_leaf(value)
+
+
+def _remember_passed(model: BaseModel, spelt: str) -> None:
     key = id(model)
 
     def _forget(ref: weakref.ref, key: int = key) -> None:
@@ -170,7 +215,7 @@ def _remember_passed(model: BaseModel, fingerprint: str) -> None:
         if entry is not None and entry[0] is ref:
             _PASSED.pop(key, None)
 
-    _PASSED[key] = (weakref.ref(model, _forget), fingerprint)
+    _PASSED[key] = (weakref.ref(model, _forget), spelt)
 
 
 def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> None:
@@ -180,7 +225,9 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
     would refuse it. Objects admitted through a named bypass are skipped. A
     snapshot identical to the last one that passed for the same object is
     not validated again; the snapshot reads current values, so in-place list
-    and dict changes are seen too.
+    and dict changes are seen too. Only a snapshot of plain values is
+    remembered (:func:`fingerprint`); one holding any other object is
+    validated at every export.
     """
     if REVALIDATING.get() or admission(model) != ADMISSION_VALIDATED:
         return
@@ -192,9 +239,14 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
     # Extras with a leading underscore are load bookkeeping (``_yaml_raw``
     # and the like), not configuration; the validator rebuilds them.
     data = {key: value for key, value in data.items() if not str(key).startswith("_")}
-    fingerprint = repr(data)
+    spelt = fingerprint(data)
     passed = _PASSED.get(id(model))
-    if passed is not None and passed[0]() is model and passed[1] == fingerprint:
+    if (
+        spelt is not None
+        and passed is not None
+        and passed[0]() is model
+        and passed[1] == spelt
+    ):
         return
     token = REVALIDATING.set(True)
     try:
@@ -203,4 +255,7 @@ def revalidate(model: BaseModel, validate: Callable[[dict[str, Any]], Any]) -> N
             validate(data)
     finally:
         REVALIDATING.reset(token)
-    _remember_passed(model, fingerprint)
+    if spelt is None:
+        _PASSED.pop(id(model), None)
+    else:
+        _remember_passed(model, spelt)

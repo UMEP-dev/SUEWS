@@ -149,10 +149,18 @@ def test_mapping_put_in_place_of_a_site_is_checked(config, tmp_path):
 
 
 def test_schema_version_is_checked_as_given(config, tmp_path):
-    """The re-validation checks the schema version the configuration holds."""
+    """The re-validation checks the schema version the configuration holds.
+
+    The message is not compared with the loader's: for a non-string version
+    the loader stops earlier, in its compatibility log line, with a bare
+    ``TypeError`` (reported outside this change). The export skips that log
+    line and refuses through the field's own check instead.
+    """
     changed = config.model_copy(update={"schema_version": []})
 
-    with pytest.raises(ValueError, match="schema_version"):
+    with pytest.raises(
+        ValueError, match=r"schema_version\n\s+Input should be a valid string"
+    ):
         changed.to_yaml(str(tmp_path / "out.yml"))
     assert not (tmp_path / "out.yml").exists()
 
@@ -269,10 +277,19 @@ def test_unchecked_object_is_not_revalidated(config):
     unchecked.to_df_state()
 
 
-def test_model_construct_marks_unchecked():
-    """Any model built with model_construct is recorded as unchecked."""
-    assert exit_gate.admission(Site.model_construct()) == exit_gate.ADMISSION_UNCHECKED
-    assert exit_gate.admission(Site()) == exit_gate.ADMISSION_VALIDATED
+def test_model_construct_marks_the_configuration_unchecked():
+    """Only the configuration carries an admission level.
+
+    Components are not checked on their own, so a component built with
+    model_construct carries no marker and compares equal to a validated one,
+    as before.
+    """
+    assert (
+        exit_gate.admission(SUEWSConfig.model_construct())
+        == exit_gate.ADMISSION_UNCHECKED
+    )
+    assert exit_gate.admission(SUEWSConfig()) == exit_gate.ADMISSION_VALIDATED
+    assert Site.model_construct() == Site()
 
 
 def test_legacy_df_state_assembly_is_not_revalidated(config):
@@ -301,6 +318,30 @@ def test_in_place_change_after_a_pass_is_validated_again(config, monkeypatch):
     config.to_df_state()
     _set_paved_albedo(config, 5.0)
     with pytest.raises(ValueError, match="less than or equal to 1"):
+        config.to_df_state()
+    assert len(calls) == 2
+
+
+class _LooksLikeAValidAlbedo:
+    """An object that spells itself like the valid value it replaced."""
+
+    def __init__(self, spelling: str) -> None:
+        self._spelling = spelling
+
+    def __repr__(self) -> str:
+        return self._spelling
+
+
+def test_value_spelt_like_a_valid_one_is_validated_again(config, monkeypatch):
+    """The cache trusts only plain values, so a look-alike object is checked."""
+    calls = _count_snapshot_validations(monkeypatch)
+    config.to_df_state()
+    paved = _props(config).land_cover.paved
+    spelling = repr(paved.alb.model_dump(mode="python", round_trip=True))
+    # The surface does not validate on assignment, so the object stays.
+    paved.alb = _LooksLikeAValidAlbedo(spelling)
+
+    with pytest.raises(ValueError, match="SUEWS Configuration Validation Error"):
         config.to_df_state()
     assert len(calls) == 2
 

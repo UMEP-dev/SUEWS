@@ -771,6 +771,23 @@ class SUEWSConfig(DataModelBase):
         validate_assignment=True,
     )
 
+    # How this configuration was admitted: "validated" (default), or the named
+    # bypass that built it ("unchecked", "legacy_df_state"); see ``exit_gate``.
+    # Only the configuration carries it, because only its exits are checked.
+    _admission: str = PrivateAttr(default=exit_gate.ADMISSION_VALIDATED)
+
+    @classmethod
+    def model_construct(cls, _fields_set: set[str] | None = None, **values: Any):
+        """Build without validation and record the configuration as ``unchecked``.
+
+        Exports do not re-validate an ``unchecked`` configuration (see
+        ``exit_gate``), so code that builds one on purpose keeps today's
+        behaviour.
+        """
+        instance = super().model_construct(_fields_set, **values)
+        exit_gate.set_admission(instance, exit_gate.ADMISSION_UNCHECKED)
+        return instance
+
     @staticmethod
     def _resolve_water_use_modelled_for_context(data: Any) -> bool:
         """Return False iff *data* cleanly declares non-modelled ``water_use`` (e.g. observed=1)."""

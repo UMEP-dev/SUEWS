@@ -25,10 +25,10 @@ from supy.data_model.configuration.version import (
     CURRENT_SCHEMA_VERSION,
     SCHEMA_VERSIONS,
 )
-from supy.data_model.core import field_names as fn
 from supy.data_model.core.config import SUEWSConfig
+import supy.data_model.core.field_names as fn
 
-pytestmark = [pytest.mark.unit, pytest.mark.cfg]
+pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-MIGRATE")]
 
 _LINEAGE = tuple(SCHEMA_VERSIONS)
 _RELEASES = Path(__file__).parents[1] / "fixtures" / "release_configs"

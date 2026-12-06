@@ -5962,6 +5962,54 @@ class SUEWSConfig(DataModelBase):
             ``require_land_cover`` is True), missing required active runtime
             parameters, or violated cross-field bounds.
         """
+        self._require_validated_model_and_sites()
+        for check in self._engine_contract_checks(
+            require_land_cover=require_land_cover,
+            require_drainage=require_drainage,
+        ):
+            check()
+
+    def engine_contract_errors(
+        self,
+        *,
+        require_land_cover: bool = True,
+        require_drainage: Optional[bool] = None,
+    ) -> list[str]:
+        """Run every check of :meth:`validate_for_engine` and collect the failures.
+
+        ``validate_for_engine`` stops at the first failing check. This runs
+        the same checks, in the same order, to the end, and returns the
+        message of each one that fails (empty when all pass), so validation
+        that collects every issue can report, for example, a missing drainage
+        block beside a wrong surface-fraction sum.
+
+        Parameters
+        ----------
+        require_land_cover, require_drainage
+            As for :meth:`validate_for_engine`.
+
+        Returns
+        -------
+        list of str
+            One message per failing check.
+        """
+        try:
+            self._require_validated_model_and_sites()
+        except ValueError as exc:
+            return [str(exc)]
+        errors: list[str] = []
+        for check in self._engine_contract_checks(
+            require_land_cover=require_land_cover,
+            require_drainage=require_drainage,
+        ):
+            try:
+                check()
+            except ValueError as exc:
+                errors.append(str(exc))
+        return errors
+
+    def _require_validated_model_and_sites(self) -> None:
+        """Raise unless ``model`` and every site are validated model instances."""
         if not isinstance(getattr(self, "model", None), Model):
             raise ValueError(
                 "SUEWS configuration requires a validated Model instance before "
@@ -5975,24 +6023,36 @@ class SUEWSConfig(DataModelBase):
                 "SUEWSConfig.from_yaml())."
             )
 
-        self.validate_non_null_ref_values()
-        self.validate_land_cover_fractions()
-        self.validate_soil_depths()
-        self.validate_active_veg_lai_max()
-        self.validate_water_distributions()
-        self.validate_hourly_profile_hours()
-        self.validate_ten_minute_profile_keys()
-        self._validate_senescence_states()
-        self.validate_doy_parameters()
+    def _engine_contract_checks(
+        self,
+        *,
+        require_land_cover: bool = True,
+        require_drainage: Optional[bool] = None,
+    ) -> list:
+        """The checks of :meth:`validate_for_engine`, in the order they run."""
+        checks = [
+            self.validate_non_null_ref_values,
+            self.validate_land_cover_fractions,
+            self.validate_soil_depths,
+            self.validate_active_veg_lai_max,
+            self.validate_water_distributions,
+            self.validate_hourly_profile_hours,
+            self.validate_ten_minute_profile_keys,
+            self._validate_senescence_states,
+            self.validate_doy_parameters,
+        ]
         if require_land_cover:
             # Engine export and execution only: serialisation round-trips
             # (``validate_for_serialisation`` / ``to_df_state``) keep the
             # schema's ``lambda_c >= 0`` contract.
-            self._validate_building_dyohm_lambda_c()
-        self._validate_engine_contracts(
-            require_land_cover=require_land_cover,
-            require_drainage=require_drainage,
+            checks.append(self._validate_building_dyohm_lambda_c)
+        checks.append(
+            lambda: self._validate_engine_contracts(
+                require_land_cover=require_land_cover,
+                require_drainage=require_drainage,
+            )
         )
+        return checks
 
     def _validate_building_dyohm_lambda_c(self) -> None:
         """Require ``lambda_c > 0`` when building DyOHM (``storage_heat`` 6 or 8) runs.

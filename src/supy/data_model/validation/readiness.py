@@ -16,7 +16,7 @@ Provides the single shared readiness definition consumed by ``ValidationEngine``
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-import dataclasses
+import copy
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -635,6 +635,19 @@ def _phase_a_forcing_completed_clean(phases: Sequence[PhaseReport]) -> bool:
     return False
 
 
+def _engine_contract_issue(message: str, rule_id: str = "pydantic_model") -> Issue:
+    """One engine-contract error issue carrying *message*."""
+    return Issue(
+        phase="C",
+        severity=SEVERITY_ERROR,
+        code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
+        message=message,
+        category="CONFIG_CONSISTENCY",
+        verdict="needs_input",
+        rule_id=rule_id,
+    )
+
+
 def _check_config_engine_contract(
     config_obj: Any | None,
     config_err: str | None,
@@ -644,33 +657,16 @@ def _check_config_engine_contract(
     """Validate configuration-only execution invariants via ``validate_for_engine()``."""
     if config_obj is None:
         return [
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-                message=(
-                    "Could not reconstruct configuration for runtime readiness: "
-                    f"{config_err}"
-                ),
-                category="CONFIG_CONSISTENCY",
-                verdict="needs_input",
+            _engine_contract_issue(
+                "Could not reconstruct configuration for runtime readiness: "
+                f"{config_err}",
                 rule_id=rule_id_on_missing,
             )
         ]
     try:
         config_obj.validate_for_engine()
     except Exception as exc:
-        return [
-            Issue(
-                phase="C",
-                severity=SEVERITY_ERROR,
-                code="C.CONFIG_CONSISTENCY.ENGINE_CONTRACT",
-                message=str(exc),
-                category="CONFIG_CONSISTENCY",
-                verdict="needs_input",
-                rule_id="pydantic_model",
-            )
-        ]
+        return [_engine_contract_issue(str(exc))]
     return []
 
 
@@ -753,23 +749,135 @@ def engine_contract_issues_alongside_errors(
     backend readiness are not judged here, since they presuppose a clean
     configuration.
 
-    ``validate_for_engine()`` stops at its first failing check, which is
-    often one the other checks have already reported, and that check may list
-    several findings, one per line or joined with ``"; "``. A finding already
-    reported is dropped; the issue is kept with the findings that remain, and
-    dropped only when none remain.
+    Every check of ``validate_for_engine()`` runs
+    (``SUEWSConfig.engine_contract_errors``), not only up to the first that
+    fails, so a missing drainage block is reported beside a wrong
+    surface-fraction sum. Each failing check gives one issue. Its message may
+    list several findings, one per line or joined with ``"; "``; a finding
+    already reported by another check is dropped, and the issue is dropped
+    only when none remain.
     """
     cfg_data = _resolve_raw_mapping(raw_data, source_path)
-    config_obj, _ = _resolve_config_model_with_error(cfg_data)
+    config_obj, defaulted = _config_model_with_invalid_fields_at_default(cfg_data)
     if config_obj is None:
         return []
+    try:
+        messages = config_obj.engine_contract_errors()
+    except Exception as exc:
+        # A check that fails other than with ValueError is reported as the
+        # contract error, as _check_config_engine_contract does.
+        messages = [str(exc)]
     known = [msg for msg in reported_messages if msg]
     kept: list[Issue] = []
-    for issue in _check_config_engine_contract(config_obj, None):
-        message = _drop_reported_findings(issue.message, known)
-        if message is not None:
-            kept.append(dataclasses.replace(issue, message=message))
+    for raw_message in messages:
+        message = _drop_reported_findings(raw_message, known)
+        if message is None:
+            continue
+        if defaulted:
+            message = (
+                f"{message}\n(Checked with {', '.join(defaulted)} at the "
+                "default, because the value given is invalid; check again "
+                "once it is fixed.)"
+            )
+        kept.append(_engine_contract_issue(message))
     return kept
+
+
+# Each attempt leaves out the fields one model build found invalid; a field
+# whose default is itself rejected by another check needs a further attempt.
+_DEFAULTING_ATTEMPTS = 5
+
+# The keys of a field given as a reference value, ``{"value": ..., "ref": ...}``.
+_REF_VALUE_KEYS = frozenset({"value", "ref"})
+
+
+def _config_model_with_invalid_fields_at_default(
+    raw_data: Any,
+) -> tuple[Any | None, list[str]]:
+    """Build a ``SUEWSConfig`` from *raw_data*, leaving out invalid field values.
+
+    When the model does not build because a field's own value is invalid (an
+    unknown scheme name, say), that field is left out so it takes its
+    default, and the build is tried again. Returns the model and the path of
+    each field left out, or ``(None, [])`` when the model cannot be built this
+    way: an error that names no single field (a clash between two
+    spellings, a whole block), or a field with no default.
+    """
+    if not isinstance(raw_data, Mapping):
+        return None, []
+    from ..core.config import SUEWSConfig  # noqa: PLC0415
+
+    data = copy.deepcopy(dict(raw_data))
+    defaulted: list[str] = []
+    for _ in range(_DEFAULTING_ATTEMPTS):
+        try:
+            return SUEWSConfig.from_dict(data), defaulted
+        except Exception as exc:
+            locations = _invalid_field_locations(exc)
+        if not locations or not all(_leave_out(data, loc) for loc in locations):
+            return None, []
+        defaulted.extend(_location_text(loc) for loc in locations)
+    return None, []
+
+
+def _invalid_field_locations(exc: BaseException) -> list[tuple[Any, ...]]:
+    """Return where each invalid field value is, from the model error behind *exc*.
+
+    Empty when the error chain holds no model validation error, or when any
+    of its errors is a missing field or names no field.
+    """
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        errors = getattr(current, "errors", None)
+        if callable(errors):
+            try:
+                details = errors()
+            except Exception:
+                details = None
+            if isinstance(details, list):
+                locations = []
+                for detail in details:
+                    loc = tuple(detail.get("loc") or ())
+                    if not loc or detail.get("type") == "missing":
+                        return []
+                    locations.append(loc)
+                return locations
+        current = current.__cause__ or current.__context__
+    return []
+
+
+def _leave_out(data: Any, loc: tuple[Any, ...]) -> bool:
+    """Remove the field at *loc* from *data*; False when *loc* is not a single field.
+
+    A location whose value is a block (a mapping other than a reference
+    value) is refused, since leaving it out would default every field in it.
+    """
+    parent = data
+    for key in loc[:-1]:
+        try:
+            parent = parent[key]
+        except (KeyError, IndexError, TypeError):
+            return False
+    if not isinstance(parent, dict) or loc[-1] not in parent:
+        return False
+    value = parent[loc[-1]]
+    if isinstance(value, Mapping) and not set(value) <= _REF_VALUE_KEYS:
+        return False
+    del parent[loc[-1]]
+    return True
+
+
+def _location_text(loc: tuple[Any, ...]) -> str:
+    """``("sites", 0, "name")`` -> ``"sites[0].name"``."""
+    text = ""
+    for key in loc:
+        if isinstance(key, int):
+            text += f"[{key}]"
+        else:
+            text += f".{key}" if text else str(key)
+    return text
 
 
 # A finding shorter than this is not matched inside a longer reported

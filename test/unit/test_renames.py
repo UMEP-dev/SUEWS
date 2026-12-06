@@ -632,7 +632,10 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="Multiple nested STEBBS"):
+            # Both spellings are named, whichever one the ranking keeps.
+            with pytest.raises(
+                ValueError, match=rf"'stebbs\.{left}'.*present|'stebbs\.{right}'.*present"
+            ):
                 ModelPhysics(**payload)
 
     @pytest.mark.parametrize(
@@ -651,7 +654,9 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="nested 'stebbs'.*flat STEBBS"):
+            with pytest.raises(
+                ValueError, match=rf"'stebbs\.capacitance' and '{flat_key}' are present"
+            ):
                 ModelPhysics(**payload)
 
     @pytest.mark.parametrize(

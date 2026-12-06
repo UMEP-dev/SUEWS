@@ -30,6 +30,8 @@ from .field_renames import (
     MODELPHYSICS_SOIL_RENAMES,
     apply_field_renames,
     fold_stebbs_physics,
+    physics_spelling_clash_error,
+    physics_spelling_clashes,
 )
 from .physics_families import (
     MODEL_PHYSICS_ENUM_FIELDS,
@@ -1409,6 +1411,12 @@ class ModelPhysics(DataModelBase):
     def _rename_physics_fields(cls, values):
         _MODEL_PHYSICS_INACTIVE_STASH.set(None)
         if isinstance(values, dict):
+            # One ranking decides which spelling of an option wins, for the
+            # loader and the validator alike; the folds below then meet no
+            # clash.
+            clashes = physics_spelling_clashes(values)
+            if clashes:
+                raise physics_spelling_clash_error(clashes[0], cls.__name__)
             values = fold_public_physics_key_aliases(values, cls.__name__)
             # Cat 1 first (fused -> snake_case with suffix), then Cat 2 + 3
             # (suffix drop + abbreviation expansion). Chaining lets a single

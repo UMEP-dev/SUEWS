@@ -22,7 +22,7 @@ Instead, Fortran physics and state handling are verified at two active layers:
    - Guard against unintentional drift via `test/physics/test_sample_output.py` (cross-platform tolerance check) and `test/physics/test_sample_output_exact.py` (byte-for-byte shard check on the reference CI lane; see `.claude/rules/physics-change-evidence.md`).
 2. **Rust Bridge and C-ABI Tests (`src/suews_bridge/`)**:
    - Rust unit/integration tests and codec round-trips verify `StateCodec` / `CompositeCodec` packing and unpacking between typed structs, flat `f64` buffers, and `src/suews_bridge/c_api/*.f95` `ISO_C_BINDING` wrappers.
-   - Standalone developer CLI subcommands (`cargo run -- ...` or `make bridge` -> `src/suews_bridge/target/release/suews-engine`) allow exercising bridged physics entry points with JSON or resolved YAML inputs without Python overhead.
+   - The standalone `suews-engine run <config>` binary runs a resolved YAML config through the bridged physics without Python overhead; the "Building" section of `.claude/rules/rust/conventions.md` says how to build it.
 
 ---
 

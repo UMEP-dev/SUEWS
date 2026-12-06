@@ -15,7 +15,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
-from functools import wraps
+from functools import cache, wraps
 import math
 import numbers
 from pathlib import Path
@@ -208,37 +208,54 @@ _CATEGORY1_OWNERS = _PHYSICS | frozenset({
 })
 
 
-def _nodes_at(node: object, path: tuple[str, ...]) -> Iterable[dict]:
-    """Yield every mapping that *path* reaches from *node*.
+def _nodes_at(
+    node: object, path: tuple[str, ...], where: str = ""
+) -> Iterable[tuple[str, dict]]:
+    """Yield ``(location, mapping)`` for every mapping *path* reaches from *node*.
 
     ``"[]"`` in *path* steps into every item of a list and ``"{}"`` into every
-    value of a mapping, as in :func:`ledger.containers`.
+    value of a mapping, as in :func:`ledger.containers`. The location names
+    the list index or mapping key actually taken (``sites[1].properties``).
     """
     if not path:
         if isinstance(node, dict):
-            yield node
+            yield where, node
         return
     key, rest = path[0], path[1:]
     if key == "[]":
-        children = node if isinstance(node, list) else []
+        children = (
+            [(f"{where}[{index}]", child) for index, child in enumerate(node)]
+            if isinstance(node, list)
+            else []
+        )
     elif key == "{}":
-        children = list(node.values()) if isinstance(node, dict) else []
+        children = (
+            [(_join(where, str(name)), child) for name, child in node.items()]
+            if isinstance(node, dict)
+            else []
+        )
     else:
-        children = [node[key]] if isinstance(node, dict) and key in node else []
-    for child in children:
-        yield from _nodes_at(child, rest)
+        children = (
+            [(_join(where, key), node[key])]
+            if isinstance(node, dict) and key in node
+            else []
+        )
+    for location, child in children:
+        yield from _nodes_at(child, rest, location)
+
+
+def _join(where: str, key: str) -> str:
+    return f"{where}.{key}" if where else key
 
 
 def _ledger_containers(
     cfg: dict, owners: frozenset[str]
 ) -> Iterable[tuple[str, str, dict]]:
-    """Yield ``(class name, dotted location, mapping)`` for each held *owners* node."""
+    """Yield ``(class name, location, mapping)`` for each held *owners* node."""
     for path, cls in ledger.containers():
-        if cls not in owners:
-            continue
-        where = ".".join(part for part in path if part not in {"[]", "{}"})
-        for node in _nodes_at(cfg, path):
-            yield cls, where, node
+        if cls in owners:
+            for where, node in _nodes_at(cfg, path):
+                yield cls, where, node
 
 
 def _apply_ledger_renames(
@@ -258,18 +275,18 @@ def _apply_ledger_renames(
 
 
 def _apply_first_ledger_renames_strict(
-    cfg: dict, v_from: str, v_to: str, owners: frozenset[str]
+    cfg: dict, v_from: str, v_to: str, owners: frozenset[str], ref: str
 ) -> None:
-    """Apply each field's first ledger rename after *v_from*, keeping key order.
+    """Apply change *ref*'s first ledger rename of each field, keeping key order.
 
-    The pairs come from :func:`ledger.first_renames`: a field the
-    document spells by its *v_from* name takes one hop, and later hops are
-    left to the handlers that follow. The new key takes the old key's place
+    The pairs come from :func:`ledger.first_renames`: a field the document
+    spells by its *v_from* name takes one hop if *ref* made it, and every
+    other hop is left to the handlers that follow. The new key takes the old key's place
     in its mapping, and a document that holds both spellings is refused
     rather than losing either value.
     """
     for cls, where, node in _ledger_containers(cfg, owners):
-        for old, new in ledger.first_renames(cls, v_from, v_to):
+        for old, new in ledger.first_renames(cls, v_from, v_to, ref):
             if old not in node:
                 continue
             if new in node:
@@ -622,32 +639,36 @@ def _reject_stebbs_physics_alias_conflicts(cfg: dict) -> None:
 # gh#1456: dev12 -> dev13 STEBBS flat -> nested fold.
 #
 # The five non-master STEBBS switches move under model.physics.stebbs at the
-# leaf names below; the master toggle (`stebbs`, a tri-state integer) is
+# leaf names the ledger gives (see _stebbs_physics_leaf_renames); the master toggle (`stebbs`, a tri-state integer) is
 # decomposed into stebbs.enabled + stebbs.parameters. Renames flow through
 # _rename_field so each move is logged (TestNoSilentFieldDrops enforces this).
 # When this fold runs after the dev11 -> dev12 Column D straggler renames the
 # flat capacitance key is already spelled `capacitance`; the older
 # `outer_cap_fraction` / fused `rcmethod` spellings are accepted too so a
 # hand-written legacy YAML still folds. All three relocate to stebbs.capacitance.
-_STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12: tuple[tuple[str, str], ...] = (
-    ("capacitance", "capacitance"),
-    ("outer_cap_fraction", "capacitance"),
-    ("rcmethod", "capacitance"),
-    ("rc_method", "capacitance"),
-    ("setpoint", "setpoint"),
-    ("setpointmethod", "setpoint"),
-    ("same_albedo_wall", "same_albedo_wall"),
-    ("same_albedo_roof", "same_albedo_roof"),
-    ("same_emissivity_wall", "same_emissivity_wall"),
-    ("same_emissivity_roof", "same_emissivity_roof"),
-)
+@cache
+def _stebbs_physics_leaf_renames() -> tuple[tuple[str, str], ...]:
+    """Return ``(spelling, leaf)`` for every flat STEBBS switch the fold moves.
+
+    Read from the field-name ledger: each ``ModelPhysics`` spelling whose
+    field folds to ``stebbs.<leaf>`` (``rcmethod``, ``rc_method``,
+    ``outer_cap_fraction`` and ``capacitance`` all reach
+    ``stebbs.capacitance``). The tri-state master toggle (``stebbs.enabled``)
+    is left out: splitting its value stays handler code. The fold also
+    accepts these spellings inside an already nested block.
+    """
+    return tuple(
+        (spelling, path.split(".", 1)[1])
+        for spelling, path in ledger.folds_for("ModelPhysics").items()
+        if path.startswith("stebbs.") and path != "stebbs.enabled"
+    )
 
 
 def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
     """Return flat STEBBS leaf keys present beside a nested ``stebbs`` block."""
     return sorted({
         old_key
-        for old_key, _leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12
+        for old_key, _leaf in _stebbs_physics_leaf_renames()
         if old_key in physics
     })
 
@@ -655,7 +676,7 @@ def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
 def _stebbs_leaf_alias_conflicts(physics: dict) -> list[tuple[str, list[str]]]:
     """Return flat STEBBS alias groups that would collide after folding."""
     present_by_leaf: dict[str, list[str]] = {}
-    for old_key, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_key, nested_leaf in _stebbs_physics_leaf_renames():
         if old_key in physics:
             present_by_leaf.setdefault(nested_leaf, []).append(old_key)
     return [
@@ -733,8 +754,8 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     nested_keys = {
         "enabled",
         "parameters",
-        *[old for old, _new in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12],
-        *[new for _old, new in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12],
+        *[old for old, _new in _stebbs_physics_leaf_renames()],
+        *[new for _old, new in _stebbs_physics_leaf_renames()],
     }
     already_nested = isinstance(existing, dict) and any(
         k in existing for k in nested_keys
@@ -778,7 +799,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
             "one spelling."
         )
 
-    for old_nested, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_nested, nested_leaf in _stebbs_physics_leaf_renames():
         if old_nested == nested_leaf or old_nested not in stebbs_block:
             continue
         if nested_leaf in stebbs_block:
@@ -795,7 +816,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
                 f"'stebbs.{nested_leaf}'"
             )
 
-    for old_flat, nested_leaf in _STEBBS_PHYSICS_LEAF_RENAMES_TO_DEV12:
+    for old_flat, nested_leaf in _stebbs_physics_leaf_renames():
         if old_flat in physics:
             if nested_leaf in stebbs_block:
                 physics.pop(old_flat)
@@ -828,7 +849,9 @@ def _migrate_2026_4_to_2026_5(cfg: dict) -> dict:
     """
     cfg = _strip_internal_only_fields(cfg)
     _reject_stebbs_physics_alias_conflicts(cfg)
-    _apply_first_ledger_renames_strict(cfg, "2026.4", "2026.5", _CATEGORY1_OWNERS)
+    _apply_first_ledger_renames_strict(
+        cfg, "2026.4", "2026.5", _CATEGORY1_OWNERS, "#1256"
+    )
     return cfg
 
 

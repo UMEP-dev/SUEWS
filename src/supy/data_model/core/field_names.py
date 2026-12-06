@@ -499,44 +499,43 @@ def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
 
 
 def renames_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
-    """Return the renames that take *owner*'s spellings in the window to *v_to*.
+    """Return the unguarded renames of *owner* after *v_from* up to *v_to*.
 
-    Each spelling that an unguarded rename of the window moves away from is
-    paired with the name its chain of renames reaches by *v_to*; a chain that
-    comes back to where it started (a rename reverted later in the window)
-    gives no pair. The pairs are ordered freshest spelling first, so a
-    consumer applying them one by one, keeping the value already held under
-    the target, lets a newer spelling's value win over an older one. Only
-    renames are composed: retirements and folds stay with their handlers, as
-    :func:`step` explains. The renames of the classes *owner* inherits from
-    are included, as in :func:`step`; a rename that names a ``guard`` is left
-    to its handler.
+    The pairs come one hop each, in the order they apply, so applying them
+    one by one (keeping the value already held under a hop's target) takes a
+    *v_from* spelling to its *v_to* name and decides a collision the way the
+    schema history ran. A round trip is left out: a hop ``a -> b`` that a later
+    hop ``b -> a`` reverts, with nothing renaming ``b`` in between, renamed a
+    field only to rename it back (``daylight_control`` in 2026.5), so only the
+    reverting hop is kept, for documents that still spell ``b``. The renames
+    of the classes *owner* inherits from are included, as in :func:`step`; a
+    rename that names a ``guard`` is left to its handler.
     """
     hops = [
         (event.old, event.new)
         for event in step(v_from, v_to, owner)
         if event.kind == "rename" and event.guard is None
     ]
-    last_left: dict[str, int] = {}
-    for index, (old, _) in enumerate(hops):
-        last_left[old] = index
-    pairs = []
-    for spelling in sorted(last_left, key=last_left.__getitem__, reverse=True):
-        name = spelling
-        for old, new in hops[last_left[spelling] :]:
-            if name == old:
-                name = new
-        if name != spelling:
-            pairs.append((spelling, name))
-    return tuple(pairs)
+    reverted = set()
+    for index, (old, new) in enumerate(hops):
+        for back_old, back_new in hops[index + 1 :]:
+            if back_old == new:
+                if back_new == old:
+                    reverted.add(index)
+                break
+    return tuple(hop for index, hop in enumerate(hops) if index not in reverted)
 
 
-def first_renames(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], ...]:
+def first_renames(
+    owner: str, v_from: str, v_to: str, ref: str | None = None
+) -> tuple[tuple[str, str], ...]:
     """Return the first unguarded rename after *v_from* of each *v_from* name.
 
     One pair per field of *owner* that *v_from* knows and that is renamed in
     the window: its *v_from* name and the next name it takes. Later hops are
-    left out.
+    left out. With *ref*, only that change's renames count (``"#1256"`` is
+    Category 1 of the naming sweep, which the converter applies on its own
+    step), so a field the change did not rename gives no pair.
     """
     known = _replay(owner, v_from, True).names
     pairs: dict[str, str] = {}
@@ -547,8 +546,8 @@ def first_renames(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str], 
             and event.old not in pairs
             and known.get(event.old) == event.old
         ):
-            pairs[event.old] = event.new
-    return tuple(pairs.items())
+            pairs[event.old] = event.new if ref in {None, event.ref} else ""
+    return tuple((old, new) for old, new in pairs.items() if new)
 
 
 def _held_models(annotation: object) -> list[tuple[type, tuple[str, ...]]]:

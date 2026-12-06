@@ -1,6 +1,7 @@
 {
-  "converter_commit": "24ff640f178280196ef1270fb8f8ad2547b099a0",
+  "converter_commit": "71939fc0ed2aeb0ebdd33bc8107665eb90b581f5",
   "converter_blob": "8bb18b7c5d2342f9bf7d6470c7fc8fdb2835993c",
+  "converter_matches_commit": false,
   "releases": {
     "2025.10.15": {
       "tag_commit": "ea7c5d5310e7f76548f3cab81053960f982aba40",
@@ -29,6 +30,15 @@
     },
     "pascal_controls_2026.6.dev3": {
       "from_ver": "2026.6.dev3"
+    },
+    "daylight_spellings_2026.6.5": {
+      "from_ver": "2026.6.5"
+    },
+    "snow_tau_spellings_2026.4.3": {
+      "from_ver": "2026.4.3"
+    },
+    "fused_physics_2026.5": {
+      "from_ver": "2026.5"
     }
   }
 }

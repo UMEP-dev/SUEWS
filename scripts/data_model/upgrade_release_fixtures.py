@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import inspect
 import io
 import json
 from pathlib import Path
@@ -66,7 +67,7 @@ PASCAL_CONTROLS = {
 
 def _with_pascal_controls(tag: str) -> dict:
     """Return the *tag* release sample with the PascalCase controls in each STEBBS block."""
-    cfg = yaml.safe_load((RELEASES / f"{tag}.yml").read_text(encoding="utf-8"))
+    cfg = _load_release(tag)
     for site in cfg["sites"]:
         site["properties"]["stebbs"].update(PASCAL_CONTROLS)
     return cfg
@@ -80,10 +81,48 @@ def _dev3_pascal_controls() -> dict:
     }
 
 
+def _load_release(tag: str) -> dict:
+    return yaml.safe_load((RELEASES / f"{tag}.yml").read_text(encoding="utf-8"))
+
+
+def _daylight_spellings() -> dict:
+    """Return the 2026.6.5 sample with daylight control spelled two old ways.
+
+    ``DaylightControl`` (before 2026.5.dev3) holds 0 and ``control_daylight``
+    (2026.5.dev11) holds 1; which value survives shows the collision order.
+    """
+    cfg = _load_release("2026.6.5")
+    for site in cfg["sites"]:
+        stebbs = site["properties"]["stebbs"]
+        stebbs.pop("daylight_control", None)
+        stebbs["DaylightControl"] = {"value": 0}
+        stebbs["control_daylight"] = {"value": 1}
+    return cfg
+
+
+def _snow_tau_spellings() -> dict:
+    """Return the 2026.4.3 sample whose snow block also holds ``tau_cold_snow``."""
+    cfg = _load_release("2026.4.3")
+    for site in cfg["sites"]:
+        site["properties"]["snow"]["tau_cold_snow"] = {"value": 0.02}
+    return cfg
+
+
+def _fused_physics_in_2026_5() -> dict:
+    """Return a minimal 2026.5 document still spelling a fused physics option."""
+    return {
+        "schema_version": "2026.5",
+        "model": {"physics": {"netradiationmethod": {"value": 3}}},
+    }
+
+
 # name -> (from_ver, builder): inputs no release sample covers.
 VARIANTS = {
     "pascal_controls_2026.6.5": ("2026.6.5", lambda: _with_pascal_controls("2026.6.5")),
     "pascal_controls_2026.6.dev3": ("2026.6.dev3", _dev3_pascal_controls),
+    "daylight_spellings_2026.6.5": ("2026.6.5", _daylight_spellings),
+    "snow_tau_spellings_2026.4.3": ("2026.4.3", _snow_tau_spellings),
+    "fused_physics_2026.5": ("2026.5", _fused_physics_in_2026_5),
 }
 
 
@@ -111,13 +150,24 @@ def release_tags() -> list[str]:
 
 def main() -> None:
     """Regenerate the upgraded release fixtures and their manifest."""
+    running = Path(inspect.getsourcefile(upgrade_yaml)).resolve()
+    if running != Path(CONVERTER).resolve():
+        sys.exit(
+            f"upgrade_yaml comes from {running}, not this checkout's {CONVERTER}: "
+            "put this checkout's src first on PYTHONPATH"
+        )
     tags = release_tags()
     if not tags:
         sys.exit("no release tags found: fetch them first (git fetch --tags)")
     UPGRADED.mkdir(parents=True, exist_ok=True)
     manifest = {
         "converter_commit": _git("rev-parse", "HEAD").strip(),
-        "converter_blob": _git("hash-object", CONVERTER).strip(),
+        "converter_blob": _git("hash-object", str(running)).strip(),
+        # False when the converter file differs from the one at that commit
+        # (an older converter checked out to pin its outputs); the blob is
+        # then the converter's only identity.
+        "converter_matches_commit": _git("hash-object", str(running)).strip()
+        == _git("rev-parse", f"HEAD:{CONVERTER}").strip(),
         "releases": {},
     }
     for tag in tags:

@@ -46,6 +46,7 @@ def test_every_release_tag_with_a_sample_is_pinned():
     """The manifest covers the five formal releases that ship a YAML sample."""
     assert _TAGS == ("2025.10.15", "2025.11.20", "2026.1.28", "2026.4.3", "2026.6.5")
     assert {path.stem for path in _UPGRADED.glob("*.yml")} == set(_TAGS)
+    assert {path.stem for path in _RELEASES.glob("*.yml")} == set(_TAGS)
     assert {path.stem for path in _VARIANTS.glob("*.yml")} == {
         *_MANIFEST["variants"],
         *(f"{name}.input" for name in _MANIFEST["variants"]),
@@ -67,6 +68,11 @@ def _differences(pinned: object, fresh: object, where: str = "") -> list[str]:
             f"{where or '<root>'}: {type(pinned).__name__} != {type(fresh).__name__}"
         ]
     if isinstance(pinned, dict):
+        key_types = {(type(key), key) for key in pinned} ^ {
+            (type(key), key) for key in fresh
+        }
+        if key_types:
+            return [f"{where or '<root>'}: keys differ: {sorted(map(repr, key_types))}"]
         found = [
             f"{where}/{key}: only in the pinned output"
             for key in pinned
@@ -119,6 +125,7 @@ def test_the_comparison_sees_a_renamed_or_retyped_value():
     assert _differences(pinned, {"a": {"value": True}, "b": [{"c": 1.0}]})
     assert _differences(pinned, {"a": {"valu": 1}, "b": [{"c": 1.0}]})
     assert _differences(pinned, {"a": {"value": 1}, "b": [{"c": 1.0}, {}]})
+    assert _differences({1: "x"}, {True: "x"})
 
 
 @pytest.mark.parametrize("tag", _TAGS)
@@ -154,39 +161,82 @@ def _upgrade_variant(name: str, tmp_path: Path) -> Path:
     return out
 
 
-def test_pascal_controls_in_a_released_file_upgrade_as_before(tmp_path):
-    """A 2026.6.5 file with the STEBBS controls in PascalCase upgrades as before.
+def _renamed_in(block_of, renames):
+    """Return a transform renaming keys of the mappings *block_of* selects."""
 
-    No release sample holds these spellings, so the release oracle cannot see
-    them; the old converter rewrote them to snake_case, and so must this one.
+    def apply(cfg):
+        for block in block_of(cfg):
+            renamed = {renames.get(key, key): value for key, value in block.items()}
+            block.clear()
+            block.update(renamed)
+        return cfg
+
+    return apply
+
+
+# Variants whose upgrade deliberately differs from the old converter's: name ->
+# (why, transform from the old output to the new one). Every other variant
+# must upgrade to the same data as before.
+_CHANGED_VARIANTS = {
+    "pascal_controls_2026.6.dev3": (
+        "the old converter rewrote PascalCase STEBBS controls only on its 2026.5 "
+        "path; the ledger dates the rename at 2026.6.dev4, so any earlier file is "
+        "rewritten",
+        _renamed_in(
+            lambda cfg: [site["properties"]["stebbs"] for site in cfg["sites"]],
+            _PASCAL_TO_SNAKE,
+        ),
+    ),
+    "fused_physics_2026.5": (
+        "the old converter's suffix step skipped the Category 1 hop for a "
+        "2026.5 file; reading the whole 2026.4 -> 2026.5 window, the fused "
+        "spelling is carried to its current name",
+        _renamed_in(
+            lambda cfg: [cfg["model"]["physics"]],
+            {"netradiationmethod": "net_radiation"},
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(_MANIFEST["variants"]))
+def test_a_variant_upgrades_as_before_or_as_stated(name, tmp_path):
+    """Hand-made inputs no release sample covers, pinned with the old converter.
+
+    Each upgrades to the old converter's data, or, for a variant named in
+    ``_CHANGED_VARIANTS``, to that data with exactly the stated change.
     """
-    name = "pascal_controls_2026.6.5"
-    fresh = _upgrade_variant(name, tmp_path)
-    assert _differences(_load(_VARIANTS / f"{name}.yml"), _load(fresh)) == []
-    stebbs = [site["properties"]["stebbs"] for site in _load(fresh)["sites"]]
-    assert all(set(_PASCAL_TO_SNAKE.values()) <= set(block) for block in stebbs)
-    SUEWSConfig.from_yaml(fresh)
-
-
-def test_pascal_controls_in_a_dev3_file_are_now_renamed(tmp_path):
-    """The one deliberate change: a file labelled before 2026.6.dev4 is rewritten too.
-
-    The old converter rewrote the PascalCase spellings only on its 2026.5
-    path, so a 2026.6.dev1 to dev3 file kept them. The ledger dates the
-    rename at 2026.6.dev4, when the fields arrived, so upgrading any earlier
-    file past it rewrites them. The pinned old output and the new output
-    differ by exactly those six keys.
-    """
-    name = "pascal_controls_2026.6.dev3"
     pinned = _load(_VARIANTS / f"{name}.yml")
     fresh = _load(_upgrade_variant(name, tmp_path))
-    old_block = pinned["sites"][0]["properties"]["stebbs"]
-    assert set(_PASCAL_TO_SNAKE) <= set(old_block)
-    expected = {
-        _PASCAL_TO_SNAKE.get(key, key): value for key, value in old_block.items()
-    }
-    pinned["sites"][0]["properties"]["stebbs"] = expected
+    if name in _CHANGED_VARIANTS:
+        _, change = _CHANGED_VARIANTS[name]
+        assert _differences(pinned, fresh), f"{name}: the stated change is gone"
+        pinned = change(pinned)
     assert _differences(pinned, fresh) == []
+
+
+def test_the_old_converter_kept_the_values_the_variants_probe():
+    """The pinned variants hold the old behaviour they are there to pin."""
+    daylight = _load(_VARIANTS / "daylight_spellings_2026.6.5.yml")
+    assert {
+        site["properties"]["stebbs"]["daylight_control"]["value"]
+        for site in daylight["sites"]
+    } == {0}
+    snow = _load(_VARIANTS / "snow_tau_spellings_2026.4.3.yml")
+    assert {
+        site["properties"]["snow"]["tau_cold_snow"]["value"] for site in snow["sites"]
+    } == {0.02}
+    pascal = _load(_VARIANTS / "pascal_controls_2026.6.5.yml")
+    assert all(
+        set(_PASCAL_TO_SNAKE.values()) <= set(site["properties"]["stebbs"])
+        for site in pascal["sites"]
+    )
+
+
+def test_the_full_variants_load(tmp_path):
+    """A variant built from a release sample still loads once upgraded."""
+    for name in ("pascal_controls_2026.6.5", "daylight_spellings_2026.6.5"):
+        SUEWSConfig.from_yaml(_upgrade_variant(name, tmp_path))
 
 
 # Renames the converter applies in handler code rather than by reading the
@@ -197,25 +247,33 @@ _APPLIED_BY_HANDLER_CODE = {
         "_apply_output_subobject_restructure, which moves the whole block"
     ),
 }
+# Hops renames_between leaves out because a later hop reverts them.
+_ROUND_TRIPS = {
+    ("StebbsProperties", "daylight_control", "control_daylight"): (
+        "2026.5.dev11 renamed it and 2026.5.dev12 renamed it back"
+    ),
+}
 
 
 def test_every_ledger_rename_is_read_by_the_converter(monkeypatch, tmp_path):
-    """Upgrading the oldest release asks the ledger for every unguarded rename.
+    """Upgrading the oldest release applies every unguarded rename the ledger holds.
 
-    The converter's handlers ask :func:`field_names.renames_between` (and, for
-    Category 1, :func:`field_names.first_renames`) for each model class they
-    own and each window of versions they cover. Spying on those calls while
-    the oldest release sample (which passes through every handler) is
-    upgraded gives the windows the converter reads; every unguarded rename
-    the ledger records for a class the configuration can hold must fall in a
-    window read for that class, or be named in ``_APPLIED_BY_HANDLER_CODE``.
+    The converter's handlers ask :func:`field_names.renames_between` and, for
+    Category 1, :func:`field_names.first_renames` for the renames of each
+    model class they own. Spying on what those calls return while the oldest
+    release sample (which passes through every handler) is upgraded gives
+    the renames the converter was handed; every unguarded rename the ledger
+    records for a class the configuration can hold must be among them, or be
+    named in ``_APPLIED_BY_HANDLER_CODE`` or ``_ROUND_TRIPS``. Every owner of
+    a rename must also be a class the configuration holds, or a base of one.
     """
-    windows: set[tuple[str, str, str]] = set()
+    handed: set[tuple[str, str, str]] = set()
 
     def spy(view):
-        def read(owner, v_from, v_to):
-            windows.add((owner, v_from, v_to))
-            return view(owner, v_from, v_to)
+        def read(owner, *args):
+            pairs = view(owner, *args)
+            handed.update((owner, old, new) for old, new in pairs)
+            return pairs
 
         return read
 
@@ -224,19 +282,23 @@ def test_every_ledger_rename_is_read_by_the_converter(monkeypatch, tmp_path):
     upgrade_yaml(_RELEASES / f"{_TAGS[0]}.yml", tmp_path / "out.yml", from_ver=_TAGS[0])
 
     first = next(iter(SCHEMA_VERSIONS))
-    read = {
-        (event.owner, event.old, event.new, event.at, cls)
-        for cls, v_from, v_to in windows
-        for event in field_names.step(v_from, v_to, cls)
-    }
+    classes = {cls for _, cls in field_names.containers()}
+    covered = set().union(*(field_names._scope(cls) for cls in classes))
+    renames = [
+        event
+        for event in field_names.step(first, CURRENT_SCHEMA_VERSION)
+        if event.kind == "rename" and event.guard is None
+    ]
+    assert {event.owner for event in renames} <= covered
     unread = set()
-    for cls in {cls for _, cls in field_names.containers()}:
+    for cls in classes:
         for event in field_names.step(first, CURRENT_SCHEMA_VERSION, cls):
             if event.kind != "rename" or event.guard is not None:
                 continue
-            if (event.owner, event.old, event.new, event.at, cls) in read:
+            key = (cls, event.old, event.new)
+            if key in handed or key in _APPLIED_BY_HANDLER_CODE:
                 continue
-            if (cls, event.old, event.new) in _APPLIED_BY_HANDLER_CODE:
+            if (event.owner, event.old, event.new) in _ROUND_TRIPS:
                 continue
             unread.add((cls, event.old, event.new, event.at))
     assert unread == set()

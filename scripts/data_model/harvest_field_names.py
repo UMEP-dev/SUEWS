@@ -65,7 +65,12 @@ def _git(*args: str) -> str:
 
 
 def _show(sha: str, path: str) -> str:
-    """Return *path* as it stood at *sha*, or ``""`` when it did not exist then."""
+    """Return *path* as it stood at *sha*, or ``""`` when it did not exist then.
+
+    A missing commit is an error, not an absent file: the commit is checked
+    first, so a shallow clone or a mistyped sha cannot read as "no file".
+    """
+    _git("cat-file", "-e", f"{sha}^{{commit}}")
     absent = subprocess.run(
         ["git", "cat-file", "-e", f"{sha}:{path}"], capture_output=True, check=False
     ).returncode

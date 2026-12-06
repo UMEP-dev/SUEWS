@@ -6,10 +6,10 @@ invariants), against the released sample configurations (each consecutive
 pair of release fixtures must agree with the ledger's names) and against
 named cases from the schema history.
 
-They make no claim that the views equal the rename tables readers and writers
-use today: nothing reads the views yet, so today's readers are the oracle for
-that, and the comparison moves to #2690 PR 2, where each reader switches to
-the views and its own tests run against them.
+The YAML converter's upgrade step is the first reader of the views; its
+output is checked against the previous converter's in
+``test_field_names_converter.py``. Readers that still keep their own rename
+tables are not compared here: each is checked when it switches to the views.
 """
 
 import ast
@@ -515,13 +515,19 @@ def test_every_field_has_an_origin_in_the_schema_history():
     """
     harvest = _harvest()
     first = harvest["first_fields"]
+    models = _models_by_name()
     created = {}
     for event in fn.EVENTS:
         if event.kind == "retire":
             continue
         target = event.new.split(".")
         created.setdefault(event.owner, set()).add(target[0])
-        created.setdefault("*", set()).add(target[-1])
+        if len(target) > 1:  # a fold: the leaf is created in the class that holds it
+            holder = models.get(event.owner)
+            for part in target[:-1]:
+                holder = None if holder is None else _model_of(holder, part)
+            assert holder is not None, (event.owner, event.new)
+            created.setdefault(holder.__name__, set()).add(target[-1])
     orphans = []
     for cls, names in harvest["last_fields"].items():
         if cls not in first:
@@ -531,8 +537,6 @@ def test_every_field_has_an_origin_in_the_schema_history():
             if name in first[cls]:
                 continue
             if any(name in created.get(owner, ()) for owner in scope):
-                continue
-            if name in created["*"]:
                 continue
             orphans.append((cls, name))
     assert orphans == []
@@ -555,6 +559,24 @@ _NOT_RECORDED = {
 _ABSENT = object()
 
 
+def _models_by_name():
+    """Every data-model class reachable from ``SUEWSConfig``, by class name."""
+    found, pending = {}, [SUEWSConfig]
+    while pending:
+        cls = pending.pop()
+        if cls.__name__ in found:
+            continue
+        found[cls.__name__] = cls
+        for field in cls.model_fields.values():
+            annotations = [field.annotation]
+            while annotations:
+                annotation = annotations.pop()
+                if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+                    pending.append(annotation)
+                annotations.extend(typing.get_args(annotation))
+    return found
+
+
 def _model_of(cls, name):
     """The data-model class of field *name* of *cls*, through containers."""
     field = cls.model_fields.get(name)
@@ -568,16 +590,33 @@ def _model_of(cls, name):
 
 
 def _fold_outcome(new, key, target):
-    """``matched`` if the dotted *target* leaf is in *new*, ``gone`` if neither
-    it nor its block nor *key* is, else ``contradiction``."""
+    """``matched`` if the dotted *target* leaf is in *new* and the flat *key*
+    is not, ``gone`` if neither the leaf, its block nor *key* is, else
+    ``contradiction`` (an old flat key surviving beside its leaf included)."""
     node = new
     for part in target.split("."):
         node = node.get(part, _ABSENT) if isinstance(node, dict) else _ABSENT
-    if node is not _ABSENT:
+    if node is not _ABSENT and key not in new:
         return "matched"
     if target.split(".")[0] in new or key in new:
         return "contradiction"
     return "gone"
+
+
+def _kept_and_stale(owner, new, name, target, version):
+    """Split the spellings of *target* in *new* into kept and stale ones.
+
+    A spelling is kept when it is the current name or a public alias; any
+    other spelling of the same field that survives is stale, whether or not
+    a kept spelling sits beside it.
+    """
+    spellings = [k for k in new if name(k) == target]
+    kept = [
+        k
+        for k in spellings
+        if k == target or fn.rank(owner, k, version)[1] == fn.ROLE_PUBLIC
+    ]
+    return kept, [k for k in spellings if k not in kept]
 
 
 def _compare(cls, old, new, version, path, found):
@@ -616,13 +655,11 @@ def _compare(cls, old, new, version, path, found):
             else:
                 found["contradictions"].append((path, owner, key, target))
             continue
-        spellings = [k for k in new if name(k) == target]
-        kept = [
-            k
-            for k in spellings
-            if k == target or fn.rank(owner, k, version)[1] == fn.ROLE_PUBLIC
-        ]
-        if kept:
+        kept, stale = _kept_and_stale(owner, new, name, target, version)
+        if stale:
+            matched.update((*kept, *stale))
+            found["contradictions"].append((path, owner, key, target))
+        elif kept:
             matched.add(kept[0])
             _compare(
                 _model_of(cls, fn.name_at(owner, key)),
@@ -632,9 +669,6 @@ def _compare(cls, old, new, version, path, found):
                 f"{path}.{target}",
                 found,
             )
-        elif spellings:
-            matched.update(spellings)
-            found["contradictions"].append((path, owner, key, target))
         else:
             gone.add(key)
     if gone and set(new) - matched:
@@ -854,7 +888,28 @@ def test_fixture_walk_rejects_a_kept_spelling_and_a_missing_fold_leaf():
         "",
         found,
     )
-    assert [c[2] for c in found["contradictions"]] == ["Wallx1", "rcmethod"]
+    _compare(
+        ArchetypeProperties,
+        {"Wallx1": 1},
+        {"Wallx1": 1, "WallOuterCapFrac": 2},
+        "2026.1",
+        "",
+        found,
+    )
+    _compare(
+        ModelPhysics,
+        {"rcmethod": 1},
+        {"rcmethod": 1, "stebbs": {"capacitance": 1}},
+        "2026.5",
+        "",
+        found,
+    )
+    assert [c[2] for c in found["contradictions"]] == [
+        "Wallx1",
+        "rcmethod",
+        "Wallx1",
+        "rcmethod",
+    ]
 
 
 def test_continuation_and_cross_facet_retirements_are_dated():

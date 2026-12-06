@@ -1,0 +1,5 @@
+schema_version: '2026.5'
+model:
+  physics:
+    netradiationmethod:
+      value: 3

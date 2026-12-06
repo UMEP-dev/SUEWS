@@ -1,25 +1,24 @@
-"""Unused biogenic CO2 fields are kept out of the dry-run schema check.
+"""The dry run's activation field-name sets name real fields of the models they gate.
 
-The dry run removes fields the model does not read before the JSON Schema
-check, so an unused field is judged by the typed check alone. Whether a field
-is read is its read condition on the schema (``validation.read_conditions``).
-Before gh#2686 the dry run used hand-written sets of field names instead, and
-three biogenic CO2 names in one set carried an extra underscore (gh#2660), so
-those fields reached the schema check although biogenic CO2 was off. The read
-conditions name fields by schema path and the compiler refuses an unknown one,
-so the name check this module once held has no counterpart; the behaviour it
-protected is still pinned below, for the three formerly misspelt fields and a
-control field.
+The dry run (``cmd/validate_config.py``) keeps hand-written sets of field
+names that it removes when a scheme is switched off; they were Phase A's
+until the pre-check moved to the read conditions on the schema (gh#2686). A name that is not a field of the gated model matches
+nothing, so the gate silently stops covering the field it was written for
+(gh#2660: three biogenic CO2 names carried an extra underscore).
 
 Verifies:
+- every name in each set is a field of every model class the set gates, either
+  directly or through a legacy spelling registered in ``RAW_YAML_FIELD_RENAMES``;
 - with biogenic CO2 switched off, the dry-run library path reports a malformed
-  value in each of the fields once, through the typed check alone; with
-  biogenic CO2 on the schema check reports it as well, at the field's own path;
+  value in each formerly misspelt field once, through the typed check alone, as
+  it does for a correctly listed field; with biogenic CO2 on the schema check
+  reports it as well, at the field's own path;
 - a quoted number, which the typed check coerces and the schema check rejects,
   is therefore accepted in those fields with biogenic CO2 off and rejected with
-  it on;
+  it on, again as for a correctly listed field;
 - the two commands that run that path, ``suews validate --dry-run`` and
-  ``suews validate -p C --dry-run``, give the same outcome for each field.
+  ``suews validate -p C --dry-run``, give the same outcome for the formerly
+  misspelt fields as for a correctly listed one.
 """
 
 from __future__ import annotations
@@ -36,6 +35,21 @@ from supy.cmd.suews_cli import cli
 from supy.cmd.validate_config import validate_single_file
 from supy.data_model.configuration.publisher import generate_json_schema
 from supy.data_model.core._yaml_io import safe_dump_yaml, safe_load_yaml
+from supy.data_model.core.field_renames import RAW_YAML_FIELD_RENAMES
+from supy.data_model.core.model import ModelPhysics
+from supy.data_model.core.site import (
+    DectrProperties,
+    EvetrProperties,
+    GrassProperties,
+)
+from supy.data_model.core.surface import (
+    BldgsProperties,
+    BsoilProperties,
+    PavedProperties,
+    VerticalLayers,
+    WaterProperties,
+)
+from supy.cmd import validate_config as dry_run_module
 
 pytestmark = [
     pytest.mark.unit,
@@ -43,29 +57,56 @@ pytestmark = [
     pytest.mark.contract("C-VALID", "C-ERROR"),
 ]
 
-# A biogenic CO2 field the old name set always listed correctly, and the
-# three that gh#2660 found listed under names the schema does not have.
+_VEGETATED = (EvetrProperties, DectrProperties, GrassProperties)
+_ALL_SURFACES = (
+    PavedProperties,
+    BldgsProperties,
+    *_VEGETATED,
+    BsoilProperties,
+    WaterProperties,
+)
+
+# Each Phase A activation set with the model classes whose fields it gates.
+_GATED_MODELS = {
+    "_BIOGENIC_CO2_SURFACE_FIELDS": _VEGETATED,
+    "_OHM_SURFACE_FIELDS": _ALL_SURFACES,
+    "_SNOW_SURFACE_FIELDS": _ALL_SURFACES,
+    "_EHC_IMPLICIT_PHYSICS_FIELDS": (ModelPhysics,),
+    "_SPARTACUS_ONLY_VL_FIELDS": (VerticalLayers,),
+}
+_SET_MEMBERS = [
+    pytest.param(set_name, name, models, id=f"{set_name}:{name}")
+    for set_name, models in _GATED_MODELS.items()
+    for name in sorted(getattr(dry_run_module, set_name))
+]
+
+# A biogenic CO2 field the set has always listed correctly, and the three
+# that gh#2660 found listed under names the schema does not have.
 _CONTROL_FIELD = "alpha_bio_co2"
 _FORMERLY_MISSPELT_FIELDS = ("alpha_enh_bioco2", "beta_enh_bioco2", "min_res_bioco2")
 _EMISSIONS_BIOGENIC_OFF = 2
 _EMISSIONS_BIOGENIC_ON = 11
-# The enhanced pair is read only by the enhanced biogenic methods (31 to 36);
-# under 11 the model does not read it, so the dry run removes it.
-_EMISSIONS_ENHANCED_BIOGENIC_ON = 31
-_ENHANCED_PAIR = ("alpha_enh_bioco2", "beta_enh_bioco2")
-
-
-def _emissions_reading(field: str) -> int:
-    """Return an emissions method under which the model reads *field*."""
-    if field in _ENHANCED_PAIR:
-        return _EMISSIONS_ENHANCED_BIOGENIC_ON
-    return _EMISSIONS_BIOGENIC_ON
-
-
 _MALFORMED = "not-a-number"
 # A string the typed float field coerces but the JSON Schema check rejects.
 _QUOTED_NUMBER = "0.9"
 _BIOGENIC_FIELDS = (_CONTROL_FIELD, *_FORMERLY_MISSPELT_FIELDS)
+
+
+@pytest.mark.parametrize(("set_name", "name", "models"), _SET_MEMBERS)
+def test_activation_set_name_is_a_field_of_the_gated_models(set_name, name, models):
+    """A name is a schema field, or a registered legacy spelling of one."""
+    current = RAW_YAML_FIELD_RENAMES.get(name, name)
+
+    missing = [cls.__name__ for cls in models if current not in cls.model_fields]
+
+    assert not missing, (
+        f"validate_config.{set_name} lists {name!r} (current spelling {current!r}), "
+        f"which is not a field of {', '.join(missing)}"
+    )
+    assert current in getattr(dry_run_module, set_name), (
+        f"validate_config.{set_name} lists the legacy spelling {name!r} without its "
+        f"current name {current!r}, which is the one a normalised document carries"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -78,16 +119,8 @@ def _write_sample(tmp_path: Path, *, emissions: int, field: str, value: str) -> 
     sample = trv_supy_module / "sample_data" / "sample_config.yml"
     config = safe_load_yaml(sample.read_text(encoding="utf-8"))
     config["model"]["physics"]["emissions"] = {"value": emissions}
-    land_cover = config["sites"][0]["properties"]["land_cover"]
-    grass = land_cover["grass"]
+    grass = config["sites"][0]["properties"]["land_cover"]["grass"]
     assert field in grass, f"sample config lacks grass.{field}"
-    if field in _ENHANCED_PAIR and emissions == _EMISSIONS_ENHANCED_BIOGENIC_ON:
-        # The model reads the enhanced pair of the first present tree surface
-        # (evergreen, then deciduous) and grass only when both are absent, so
-        # the deciduous fraction is moved to grass to make grass the reader.
-        assert not land_cover["evetr"]["sfr"]["value"]
-        grass["sfr"]["value"] += land_cover["dectr"]["sfr"]["value"]
-        land_cover["dectr"]["sfr"]["value"] = 0.0
     grass[field] = {"value": value}
     path = tmp_path / f"{field}_{emissions}.yml"
     path.write_text(safe_dump_yaml(config), encoding="utf-8")
@@ -163,31 +196,13 @@ def test_dry_run_schema_check_sees_biogenic_field_when_biogenic_is_on(
     is_valid, schema_errors, typed_errors = _dry_run(
         tmp_path,
         json_schema,
-        emissions=_emissions_reading(field),
-        field=field,
-        value=_MALFORMED,
-    )
-
-    assert not is_valid
-    _assert_one_schema_error_at(field, schema_errors)
-    _assert_one_typed_error_naming(field, typed_errors)
-
-
-@pytest.mark.parametrize("field", _ENHANCED_PAIR)
-def test_dry_run_keeps_enhanced_pair_out_of_schema_check_under_basic_biogenic(
-    tmp_path, json_schema, field
-):
-    """Under basic biogenic CO2 the enhanced pair is unread: typed check only."""
-    is_valid, schema_errors, typed_errors = _dry_run(
-        tmp_path,
-        json_schema,
         emissions=_EMISSIONS_BIOGENIC_ON,
         field=field,
         value=_MALFORMED,
     )
 
     assert not is_valid
-    assert schema_errors == []
+    _assert_one_schema_error_at(field, schema_errors)
     _assert_one_typed_error_naming(field, typed_errors)
 
 
@@ -217,7 +232,7 @@ def test_dry_run_rejects_quoted_number_in_biogenic_field_when_biogenic_is_on(
     is_valid, schema_errors, typed_errors = _dry_run(
         tmp_path,
         json_schema,
-        emissions=_emissions_reading(field),
+        emissions=_EMISSIONS_BIOGENIC_ON,
         field=field,
         value=_QUOTED_NUMBER,
     )

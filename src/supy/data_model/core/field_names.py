@@ -31,12 +31,30 @@ Event kinds
 value-dependent migration check that stays as handler code in
 ``util/converter/yaml_upgrade.py``; the key mapping itself is recorded here.
 
-Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``) are out of
-scope: they never reach the YAML surface.
+``owner`` also covers the model classes that inherit from it: the views of
+``GrassProperties`` include the ``SurfaceProperties`` events.
+
+Scope
+-----
+Recorded: renames, public aliases, folds and retirements of YAML field names
+from the lineage root to the current schema, each with the schema version
+whose handler or release introduced it. Not recorded:
+
+- Fortran-internal TYPE member renames (``FORTRAN_INTERNAL_RENAMES``); they
+  never reach the YAML surface.
+- Changes to accepted *values* (selector strings such as the retired
+  ``frontal_area_index`` synonyms at ``2026.6.dev14``, profile key forms);
+  those stay in the handlers.
+- Fields still accepted but ignored ahead of removal (``gdd_full``,
+  ``sdd_full``, ``lai_type`` at ``2026.6.dev23``); they get a ``retire`` when
+  a schema drops them.
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from functools import cache, lru_cache
+from importlib import import_module
+
+from pydantic import BaseModel
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
@@ -129,12 +147,17 @@ def _folds(owner, at, ref, pairs, *, guard=None):
     )
 
 
-def _retires(owner, at, ref, pairs):
+def _retires(owner, at, ref, pairs, *, guard=None):
     return tuple(
-        Event(owner, at, "retire", old, None, reason=reason, ref=ref)
+        Event(owner, at, "retire", old, None, guard=guard, reason=reason, ref=ref)
         for old, reason in pairs
     )
 
+
+_CONTINUATION = (
+    "continuation state: formed internally on a cold start and restored only "
+    "from a complete checkpoint"
+)
 
 EVENTS: tuple[Event, ...] = (
     # -- 2025.12 (lineage root) ---------------------------------------------------
@@ -152,6 +175,12 @@ EVENTS: tuple[Event, ...] = (
             ("kkanohm", "k_anohm"),
         ),
     ),
+    # Thermal-layer heat capacity. DATE NOT SETTLED: every release fixture from
+    # 2025.10.15 on already spells rho_cp, so the rename predates the first
+    # formal schema. Only the Phase A validator accepts cp today, and it does so
+    # at any depth; scoping it to thermal layers is settled in #2690 PR 2
+    # (Ting Sun, 6 Dec 2026).
+    *_renames("ThermalLayers", "2025.12", None, (("cp", "rho_cp"),)),
     # -- 2026.1 (2026.1.28 release; #879 STEBBS clean-up) -------------------------
     # Source: yaml_upgrade._migrate_2025_12_to_2026_1 and SCHEMA_VERSIONS["2026.1"];
     # release fixtures 2025.11.20 (Wallx1) and 2026.1.28 (WallOuterCapFrac).
@@ -1082,6 +1111,57 @@ EVENTS: tuple[Event, ...] = (
         (("soil_moisture_deficit", "soil_moisture"),),
         guard="soil_observed_contract",
     ),
+    # #2003: continuation-only initial states leave fresh-run YAML. Legacy
+    # placeholder values are dropped and any other value is refused; that value
+    # check stays in the handlers (yaml_upgrade._drop_legacy_radiation_memory_zeros
+    # and the dev13 -> dev14 step).
+    *_retires(
+        "InitialStates",
+        "2026.6.dev13",
+        "#2003",
+        tuple((name, _CONTINUATION) for name in ("qn_surfs", "dqndt_surf")),
+        guard="radiation_memory_placeholder",
+    ),
+    *_retires(
+        "InitialStates",
+        "2026.6.dev14",
+        "#2003",
+        tuple(
+            (name, _CONTINUATION)
+            for name in (
+                "dt_since_start",
+                "tair_av",
+                "tstep_prev",
+                "l_mod",
+                "ustar",
+                "ra_h",
+                "rb",
+                "rs",
+            )
+        ),
+        guard="continuation_placeholder",
+    ),
+    *_retires(
+        "InitialStateVeg",
+        "2026.6.dev14",
+        "#2003",
+        (("wu", _CONTINUATION),),
+        guard="continuation_placeholder",
+    ),
+    # #2085: each SPARTACUS optical multiplier belongs to one facet; the
+    # cross-facet copy is dropped (2026.6.dev22).
+    *_retires(
+        "RoofLayer",
+        "2026.6.dev22",
+        "#2085",
+        (("wall_specular_frac", "belongs to walls only (#2085)"),),
+    ),
+    *_retires(
+        "WallLayer",
+        "2026.6.dev22",
+        "#2085",
+        (("roof_albedo_dir_mult_fact", "belongs to roofs only (#2085)"),),
+    ),
 )
 
 _LINEAGE: tuple[str, ...] = tuple(SCHEMA_VERSIONS)
@@ -1099,6 +1179,46 @@ def _index(version: str) -> int:
 def _ordered() -> tuple[Event, ...]:
     """Return the events in lineage order, keeping list order within a version."""
     return tuple(sorted(EVENTS, key=lambda event: _index(event.at)))
+
+
+@cache
+def _model_classes() -> dict[str, type]:
+    """Map each data-model class name to its class, for inherited owners.
+
+    Imported lazily: the data-model modules may come to read this ledger, so
+    importing them at module level would make an import cycle.
+    """
+    import_module(".config", __package__)  # defines every model class
+    found: dict[str, list[type]] = {}
+    pending = [BaseModel]
+    while pending:
+        cls = pending.pop()
+        for sub in cls.__subclasses__():
+            pending.append(sub)
+            if sub.__module__.startswith("supy.data_model."):
+                found.setdefault(sub.__name__, []).append(sub)
+    clashes = {
+        name: classes for name, classes in found.items() if len(set(classes)) > 1
+    }
+    if clashes:
+        raise LedgerError(f"model class names are not unique: {sorted(clashes)}")
+    return {name: classes[0] for name, classes in found.items()}
+
+
+@cache
+def _scope(owner: str) -> frozenset[str]:
+    """Return *owner* and every base class of it that owns events.
+
+    A model class accepts the names its base classes accept (``GrassProperties``
+    inherits the ``SurfaceProperties`` renames), so the views of an owner
+    replay the events of its bases too. An owner that is not a data-model
+    class (a test fixture) stands alone.
+    """
+    cls = _model_classes().get(owner)
+    if cls is None:
+        return frozenset({owner})
+    recorded = {event.owner for event in EVENTS}
+    return frozenset({owner} | {base.__name__ for base in cls.__mro__} & recorded)
 
 
 @dataclass(frozen=True)
@@ -1131,8 +1251,9 @@ def _replay_events(
     fields: dict[str, int] = {}
     public: set[str] = set()
     reasons: dict[str, str] = {}
+    scope = _scope(owner)
     for event in events:
-        if event.owner != owner or _index(event.at) > stop:
+        if event.owner not in scope or _index(event.at) > stop:
             continue
         if event.kind == "fold" and not folds:
             continue
@@ -1237,26 +1358,26 @@ def name_at(
 
 
 def step(v_from: str, v_to: str, owner: str | None = None) -> tuple[Event, ...]:
-    """Return the events after *v_from* up to *v_to*, with targets at *v_to*.
+    """Return the events after *v_from* up to *v_to*, in the order they apply.
 
-    Each returned event's ``new`` is the name its field carries at *v_to*
-    (``None`` once the field is retired), so one pass over the result takes a
-    *v_from* document to *v_to*.
+    The events are returned as recorded, not composed: replaying them one by
+    one takes a *v_from* document to *v_to*. Composing a chain straight to its
+    final spelling is not equivalent, because a field retired or folded later
+    in the interval would become a rename without a valid target, and because
+    when a document supplies two spellings of one field, which value survives
+    depends on the order the steps run in. That choice belongs to the consumer
+    applying the events. With *owner* the events of the owner and of the
+    model classes it inherits from are returned.
     """
     start, stop = _index(v_from), _index(v_to)
     if start >= stop:
         raise LedgerError(f"{v_from!r} does not precede {v_to!r}")
-    selected = []
-    for event in _ordered():
-        if owner is not None and event.owner != owner:
-            continue
-        if not start < _index(event.at) <= stop:
-            continue
-        if event.kind != "retire":
-            selected.append(replace(event, new=name_at(event.owner, event.old, v_to)))
-        else:
-            selected.append(event)
-    return tuple(selected)
+    scope = None if owner is None else _scope(owner)
+    return tuple(
+        event
+        for event in _ordered()
+        if (scope is None or event.owner in scope) and start < _index(event.at) <= stop
+    )
 
 
 def rank(
@@ -1292,9 +1413,10 @@ def bridge_name(owner: str, current: str) -> str:
     oldest spelling recorded for it.
     """
     epoch = _index(BRIDGE_EPOCH)
+    scope = _scope(owner)
     name = current
     for event in reversed(_ordered()):
-        if event.owner != owner or event.kind not in {"rename", "fold"}:
+        if event.owner not in scope or event.kind not in {"rename", "fold"}:
             continue
         if _index(event.at) > epoch and event.new == name:
             name = event.old
@@ -1310,5 +1432,5 @@ def history(owner: str, spelling: str) -> tuple[Event, ...]:
     return tuple(
         event
         for event in _ordered()
-        if event.owner == owner and fields.get(event.old) == field
+        if event.owner in _scope(owner) and fields.get(event.old) == field
     )

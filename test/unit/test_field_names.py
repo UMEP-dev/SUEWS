@@ -11,6 +11,10 @@ it. The equivalence test fails when a new difference appears and when a listed
 one disappears, so the list cannot go stale.
 """
 
+from itertools import pairwise
+import json
+from pathlib import Path
+
 import pytest
 
 from supy.data_model.configuration.version import (
@@ -228,14 +232,14 @@ LISTED_DIFFERENCES: dict[tuple[str, str], tuple[str, str]] = {
     ),
     **_listed("RAW_YAML_FIELD_RENAMES", _PUBLIC_ALIASES, _PUBLIC_KEPT),
     **_listed("RAW_YAML_FIELD_RENAMES", _PRE_2026_4, _MIGRATION_ONLY),
+    **_listed(
+        "RAW_YAML_FIELD_RENAMES",
+        ("cp",),
+        "only the Phase A validator accepts thermal-layer cp, at any depth; "
+        "where it applies is a visible change (Ting Sun, 6 Dec 2026)",
+    ),
     **_listed("phase_a.RENAMED_PARAMS", _PUBLIC_ALIASES, _PUBLIC_KEPT),
     **_listed("phase_a.RENAMED_PARAMS", _PRE_2026_4, _MIGRATION_ONLY),
-    **_listed(
-        "phase_a.RENAMED_PARAMS",
-        ("cp",),
-        "cp -> rho_cp applies at any depth today; scoping it to ThermalLayers "
-        "is a visible change (Ting Sun, 6 Dec 2026)",
-    ),
     **_listed(
         "phase_a.RENAMED_PARAMS",
         ("diagmethod", "localclimatemethod"),
@@ -295,6 +299,18 @@ def _bridge_by_spelling(owner):
         if bridge != spelling:
             view[spelling] = bridge
     return view
+
+
+def _own_view(view, owner):
+    """The entries of *owner*'s view that its base classes do not already give.
+
+    A per-class table holds only that class's own names; the loader applies
+    the base classes' tables too (see the per-owner loaders below).
+    """
+    inherited = {}
+    for base in fn._scope(owner) - {owner}:
+        inherited.update(view(base))
+    return {k: v for k, v in view(owner).items() if inherited.get(k, _MISSING) != v}
 
 
 def _public(owner):
@@ -384,17 +400,17 @@ def _specs():
         ),
         "VEGETATEDSURFACEPROPERTIES_RENAMES": (
             fr.VEGETATEDSURFACEPROPERTIES_RENAMES,
-            _bridge_inverse("VegetatedSurfaceProperties"),
+            _own_view(_bridge_inverse, "VegetatedSurfaceProperties"),
             True,
         ),
         "EVETRPROPERTIES_RENAMES": (
             fr.EVETRPROPERTIES_RENAMES,
-            _bridge_inverse("EvetrProperties"),
+            _own_view(_bridge_inverse, "EvetrProperties"),
             True,
         ),
         "DECTRPROPERTIES_RENAMES": (
             fr.DECTRPROPERTIES_RENAMES,
-            _bridge_inverse("DectrProperties"),
+            _own_view(_bridge_inverse, "DectrProperties"),
             True,
         ),
         "ARCHETYPEPROPERTIES_RENAMES": (
@@ -570,6 +586,8 @@ def _specs():
         ),
     }
     # The per-owner loaders: the Pydantic shims apply their tables in order.
+    surface = (fr.SURFACEPROPERTIES_RENAMES, fr.SURFACEPROPERTIES_ANOHM_RENAMES)
+    vegetated = (*surface, fr.VEGETATEDSURFACEPROPERTIES_RENAMES)
     loaders = {
         mp: (
             pf.PHYSICS_PUBLIC_KEY_ALIASES,
@@ -583,9 +601,15 @@ def _specs():
             fr.SURFACEPROPERTIES_ANOHM_RENAMES,
         ),
         "LAIParams": (fr.LAIPARAMS_RENAMES,),
-        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
-        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
-        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
+        # Subclasses inherit their bases' rename validators.
+        "VegetatedSurfaceProperties": (*surface, fr.VEGETATEDSURFACEPROPERTIES_RENAMES),
+        "EvetrProperties": (*vegetated, fr.EVETRPROPERTIES_RENAMES),
+        "DectrProperties": (*vegetated, fr.DECTRPROPERTIES_RENAMES),
+        "GrassProperties": vegetated,
+        "PavedProperties": surface,
+        "BldgsProperties": surface,
+        "BsoilProperties": surface,
+        "WaterProperties": surface,
         arch: (
             fr.ARCHETYPEPROPERTIES_RENAMES,
             fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
@@ -613,8 +637,36 @@ _SPECS = _specs()
 
 
 def _differences(table, view, full):
+    """Map each differing key to ``(table target, view target)``.
+
+    Without ``full`` only the table's own keys are compared; the table's key
+    set is then pinned separately, so a deleted entry still shows.
+    """
     keys = set(table) | (set(view) if full else set())
-    return {key for key in keys if table.get(key, _MISSING) != view.get(key, _MISSING)}
+    return {
+        key: (_shown(table.get(key, _MISSING)), _shown(view.get(key, _MISSING)))
+        for key in sorted(keys)
+        if table.get(key, _MISSING) != view.get(key, _MISSING)
+    }
+
+
+def _shown(value):
+    return ABSENT if value is _MISSING else value
+
+
+ABSENT = "<absent>"
+PINNED_PATH = Path(__file__).with_name("field_names_pinned.json")
+
+
+def _pinned():
+    """The current differences and partial key sets, as written to PINNED_PATH."""
+    pinned = {}
+    for label, (table, view, full) in sorted(_SPECS.items()):
+        entry = {"differences": _differences(table, view, full)}
+        if not full:
+            entry["keys"] = sorted(table)
+        pinned[label] = entry
+    return json.loads(json.dumps(pinned))
 
 
 # -- Invariants -----------------------------------------------------------------
@@ -706,12 +758,27 @@ def test_table_matches_its_ledger_view(label):
     """
     table, view, full = _SPECS[label]
     listed = {key for table_name, key in LISTED_DIFFERENCES if table_name == label}
-    assert _differences(table, view, full) == listed
+    assert set(_differences(table, view, full)) == listed
+
+
+@pytest.mark.parametrize("label", sorted(_SPECS))
+def test_targets_and_key_sets_are_pinned(label):
+    """Each listed difference keeps both targets, and each partial table its keys.
+
+    Changing a target on either side, or deleting an entry from a table that
+    is compared on its own keys only, fails here. After an intended change,
+    rewrite the file with ``python test/unit/test_field_names.py`` and review
+    the diff.
+    """
+    expected = json.loads(PINNED_PATH.read_text(encoding="utf-8"))
+    assert set(expected) == set(_SPECS)
+    assert _pinned()[label] == expected[label]
 
 
 def test_yaml_upgrade_soil_forks_are_the_2026_5_view():
     """The forked historical tables target the name the selector had at 2026.5."""
     at_2026_5 = fn.renames_for("ModelPhysics", "2026.5")
+    assert set(yu.ALL_FIELD_RENAMES) == set(fr.ALL_FIELD_RENAMES)
     own = _own_entries(yu.ALL_FIELD_RENAMES, fr.ALL_FIELD_RENAMES)
     assert own == {"smdmethod": at_2026_5["smdmethod"]}
     assert yu.MODELPHYSICS_SUFFIX_RENAMES["smd_method"] == at_2026_5["smd_method"]
@@ -778,8 +845,56 @@ def test_fold_and_retire_views():
     )
 
 
+def test_step_returns_the_recorded_events_in_order():
+    """``step`` builds across every interval and composes nothing.
+
+    Composing to the final spelling turned ``BuildingType`` (renamed, then
+    retired within 2026.4 -> 2026.5) into a rename with no target.
+    """
+    for v_from, v_to in pairwise(_LINEAGE):
+        fn.step(v_from, v_to)
+    whole = fn.step(_LINEAGE[0], CURRENT_SCHEMA_VERSION)
+    assert whole == tuple(e for e in fn._ordered() if e.at != _LINEAGE[0])
+    events = fn.step("2026.4", "2026.5", "ArchetypeProperties")
+    building = [
+        (e.kind, e.old, e.new)
+        for e in events
+        if e.old in {"BuildingType", "building_type"}
+    ]
+    assert building == [
+        ("rename", "BuildingType", "building_type"),
+        ("retire", "building_type", None),
+    ]
+
+
+def test_step_keeps_each_hop_of_a_chain():
+    """A document holding two spellings of one field meets each hop in turn."""
+    hops = [
+        (e.old, e.new)
+        for e in fn.step("2025.12", CURRENT_SCHEMA_VERSION, "ArchetypeProperties")
+        if e.old in {"Wallx1", "WallOuterCapFrac"}
+    ]
+    assert hops == [
+        ("Wallx1", "WallOuterCapFrac"),
+        ("WallOuterCapFrac", "wall_outer_heat_capacity_fraction"),
+    ]
+
+
+def test_inherited_owners_accept_their_bases_names():
+    """``GrassProperties`` accepts ``soildepth`` through ``SurfaceProperties``."""
+    assert fn.renames_for("GrassProperties")["soildepth"] == "soil_depth"
+    assert fn.renames_for("DectrProperties")["soildepth"] == "soil_depth"
+    assert fn._scope("Demo") == frozenset({"Demo"})
+
+
 def test_views_reject_an_unknown_version():
     with pytest.raises(fn.LedgerError, match="unknown schema version"):
         fn.renames_for("ModelPhysics", "2099.1")
     with pytest.raises(fn.LedgerError, match="does not precede"):
         fn.step(CURRENT_SCHEMA_VERSION, "2026.4")
+
+
+if __name__ == "__main__":
+    PINNED_PATH.write_text(
+        json.dumps(_pinned(), indent=1, sort_keys=True) + "\n", encoding="utf-8"
+    )

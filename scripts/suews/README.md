@@ -27,35 +27,51 @@ xdist workers (for example `-m "(<lane expression>) and serial" -n 0` after
 `-m "(<lane expression>) and not serial"`, with the same shard option), so
 that a module whose fixtures are heavy does not share the runner's CPUs with
 other workers (gh#2705). The consumers of a lane's metrics expect one
-document per lane and shard, so the second pass writes its document outside
+document per lane and shard, so both passes write their documents outside
 `ci-metrics/` and
 
 ```bash
-python scripts/suews/pytest_ci_metrics.py merge LANE_DOCUMENT SERIAL_DOCUMENT
+python scripts/suews/pytest_ci_metrics.py merge --output LANE_DOCUMENT \
+  PARALLEL_DOCUMENT SERIAL_DOCUMENT
 ```
 
-folds it into the lane's document in place:
+writes the lane's document from the two:
 
 - `tests`, `result.outcomes` and `inventory` cover both passes;
   `result.exit_code` is the larger status of the passes that selected tests,
   or 5 when neither did.
 - `phases`, process-tree CPU seconds and `resources.sample_count` add, since
-  the passes run one after the other; peak RSS values take the larger;
-  warnings with the same category and normalised message add their counts.
+  the passes run one after the other; each peak RSS field takes the larger
+  of the two passes' values; warnings with the same category and normalised
+  message add their counts.
 - `execution` keeps describing the first (xdist) pass and gains
   `execution.serial_pass`: its exit status, node count, session and test
   durations, worker count and xdist flag.
 - A second pass that selected nothing (exit status 5) adds no tests or
   outcomes and leaves the exit status to the first, but its collection time
   and resource use still count.
-- The merge refuses, and leaves the document as the first pass wrote it,
-  when the schema versions differ, when either document's per-test records
-  do not reproduce its inventory (an interrupted session), or when a node id
-  is in both. It exits 1 then, and when either document is missing.
 
-When `GITHUB_STEP_SUMMARY` is set the command appends the summary table of the
-document it leaves, so a lane that runs both passes with the step summary off
-gets one table.
+Before merging, each document must describe a finished session, whatever its
+exit status: every per-test record has a terminal outcome (one of `passed`,
+`failed`, `skipped`, `xfailed`, `xpassed`), those outcomes add up to
+`result.outcomes`, and the records reproduce the inventory. A session that
+stopped part-way can list every collected test while the last has no
+outcome, so all three are checked. The merge also refuses documents of
+another schema version, documents lacking a field it reads or carrying it
+with the wrong type, and a node id that ran in both passes.
+
+`LANE_DOCUMENT` is written only when the merge succeeds. On any failure (an
+input missing, unreadable or not JSON, a refused merge, a failed write) the
+command exits 1 and leaves no file at `LANE_DOCUMENT`, removing one left there
+earlier, so the lane publishes no metrics rather than a document that covers
+one pass. It refuses an output path that names either input.
+
+When `GITHUB_STEP_SUMMARY` is set the command appends one block: after a
+merge, the lane document's table, whose worker rows are labelled as the
+parallel pass's and which adds the serial pass's test count and session
+time; after a failure, a "not merged" heading with the reason, followed by
+the parallel pass's own table when that document can be read. A lane that
+runs both passes with the step summary off so gets one block.
 
 ### Pytest schema version 2
 

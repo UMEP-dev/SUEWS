@@ -815,6 +815,12 @@ def _descendants(graph: rc.ActivationGraph, stop: str) -> list[str]:
 
 @pytest.fixture(scope="module")
 def evaluation() -> dict:
+    """The sweep's result, shared by the module's tests: read it, never edit it.
+
+    Settings that give the same document share that document's outcome, so
+    one snapshot mapping in ``answers`` can be filed under several settings;
+    editing it would change every setting that shares it.
+    """
     return evaluate()
 
 

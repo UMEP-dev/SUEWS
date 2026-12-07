@@ -163,8 +163,36 @@ jobs:
           if [[ -n "$SHARD" ]]; then
             SHARD_ARGS=(-p scripts.suews.pytest_shard --suews-shard "${SHARD/-of-//}")
           fi
-          python -m pytest -p scripts.suews.pytest_ci_metrics test \
-            -m "$MARKER_EXPR" -v --tb=short --durations=25 -n 4 --dist worksteal "${SHARD_ARGS[@]}"
+          # Two passes over one selection (gh#2705). The parallel pass runs
+          # everything but `serial` modules on four xdist workers; the serial
+          # pass then runs the `serial` modules in one process, so a heavy
+          # module fixture has the runner to itself. The shard plugin splits
+          # by node-id hash, so both passes take their tests from the same
+          # shard and together run exactly what one pass over "$MARKER_EXPR"
+          # would. Both passes run even if the first fails. Exit status 5
+          # (nothing selected) is expected of a pass whose half of the
+          # selection is empty, and fails the step only when both are empty,
+          # as one pass would. The serial pass's metrics are folded into the
+          # lane's document, which also writes the one step-summary table.
+          SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
+          parallel_status=0
+          GITHUB_STEP_SUMMARY='' python -m pytest -p scripts.suews.pytest_ci_metrics test \
+            -m "($MARKER_EXPR) and not serial" -v --tb=short --durations=25 -n 4 --dist worksteal \
+            "${SHARD_ARGS[@]}" || parallel_status=$?
+          serial_status=0
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$SERIAL_METRICS" \
+            python -m pytest -p scripts.suews.pytest_ci_metrics test \
+            -m "($MARKER_EXPR) and serial" -v --tb=short --durations=25 -n 0 \
+            "${SHARD_ARGS[@]}" || serial_status=$?
+          if (( parallel_status == 5 && serial_status != 5 )); then parallel_status=0; fi
+          if (( serial_status == 5 )); then serial_status=0; fi
+          merge_status=0
+          python scripts/suews/pytest_ci_metrics.py merge "$SUEWS_CI_METRICS" "$SERIAL_METRICS" \
+            || merge_status=$?
+          echo "parallel pass: ${parallel_status}; serial pass: ${serial_status}; metrics merge: ${merge_status}"
+          if (( parallel_status != 0 )); then exit "$parallel_status"; fi
+          if (( serial_status != 0 )); then exit "$serial_status"; fi
+          exit "$merge_status"
 
       - name: Upload source-lane test metrics
         if: always()

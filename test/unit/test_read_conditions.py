@@ -123,6 +123,10 @@ pytestmark = [
     pytest.mark.unit,
     pytest.mark.cfg,
     pytest.mark.contract("C-VALID"),
+    # Beside three other xdist workers, the setup of the module fixture
+    # `evaluation` took 193 to 296 s on the source lane, against the 300 s
+    # faulthandler_timeout; the lane runs `serial` modules alone (gh#2705).
+    pytest.mark.serial,
 ]
 
 _STEP = 0.05

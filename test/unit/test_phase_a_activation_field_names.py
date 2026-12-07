@@ -1,7 +1,8 @@
-"""Phase A activation field-name sets name real fields of the models they gate.
+"""The dry run's activation field-name sets name real fields of the models they gate.
 
-``phase_a.py`` keeps hand-written sets of field names that are skipped when a
-scheme is switched off. A name that is not a field of the gated model matches
+The dry run (``cmd/validate_config.py``) keeps hand-written sets of field
+names that it removes when a scheme is switched off; they were Phase A's
+until the pre-check moved to the read conditions on the schema (gh#2686). A name that is not a field of the gated model matches
 nothing, so the gate silently stops covering the field it was written for
 (gh#2660: three biogenic CO2 names carried an extra underscore).
 
@@ -48,7 +49,7 @@ from supy.data_model.core.surface import (
     VerticalLayers,
     WaterProperties,
 )
-from supy.data_model.validation.pipeline import phase_a
+from supy.cmd import validate_config as dry_run_module
 
 pytestmark = [
     pytest.mark.unit,
@@ -76,7 +77,7 @@ _GATED_MODELS = {
 _SET_MEMBERS = [
     pytest.param(set_name, name, models, id=f"{set_name}:{name}")
     for set_name, models in _GATED_MODELS.items()
-    for name in sorted(getattr(phase_a, set_name))
+    for name in sorted(getattr(dry_run_module, set_name))
 ]
 
 # A biogenic CO2 field the set has always listed correctly, and the three
@@ -99,11 +100,11 @@ def test_activation_set_name_is_a_field_of_the_gated_models(set_name, name, mode
     missing = [cls.__name__ for cls in models if current not in cls.model_fields]
 
     assert not missing, (
-        f"phase_a.{set_name} lists {name!r} (current spelling {current!r}), "
+        f"validate_config.{set_name} lists {name!r} (current spelling {current!r}), "
         f"which is not a field of {', '.join(missing)}"
     )
-    assert current in getattr(phase_a, set_name), (
-        f"phase_a.{set_name} lists the legacy spelling {name!r} without its "
+    assert current in getattr(dry_run_module, set_name), (
+        f"validate_config.{set_name} lists the legacy spelling {name!r} without its "
         f"current name {current!r}, which is the one a normalised document carries"
     )
 

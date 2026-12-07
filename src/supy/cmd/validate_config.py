@@ -103,6 +103,45 @@ def _status_text(message: str, ok: bool) -> Text:
     return _console_text(f"{marker} {message}", "green" if ok else "red")
 
 
+# Field names the dry run removes from its copy when their scheme is off
+# (gh#2363). The Phase A pre-check reads the read conditions declared on the
+# schema instead (gh#2686); moving the dry run onto them is outside that
+# change, so these sets are the dry run's own until it does.
+_EHC_IMPLICIT_PHYSICS_FIELDS = frozenset(
+    {
+        "control_ehc_stability",
+        "control_ehc_initial_profile",
+        "resistance_ehc_indoor_roof",
+        "resistance_ehc_indoor_wall",
+    }
+)
+_BIOGENIC_CO2_SURFACE_FIELDS = frozenset(
+    {
+        "alpha_bio_co2",
+        "beta_bio_co2",
+        "beta_enh_bioco2",
+        "alpha_enh_bioco2",
+        "resp_a",
+        "resp_b",
+        "min_res_bioco2",
+        "theta_bio_co2",
+    }
+)
+_OHM_SURFACE_FIELDS = frozenset(
+    {
+        "ohm_coef",
+        "ohm_threshsw",
+        "ohm_threshwd",
+        "ohm_threshold_summer_winter",
+        "ohm_threshold_wet_dry",
+    }
+)
+_SNOW_SURFACE_FIELDS = frozenset({"snowpacklimit", "snowpack_limit"})
+_SPARTACUS_ONLY_VL_FIELDS = frozenset(
+    {"veg_frac", "veg_scale", "veg_ext", "roofs", "walls"}
+)
+
+
 def _normalise_config_for_current_schema(config: object) -> object:
     """Normalise accepted legacy physics/rename forms and numeric-string ``sfr`` on a copy.
 
@@ -123,11 +162,6 @@ def _normalise_config_for_current_schema(config: object) -> object:
         site_runoff_to_water_active,
     )
     from ..data_model.validation.pipeline.phase_a import (
-        _BIOGENIC_CO2_SURFACE_FIELDS,
-        _EHC_IMPLICIT_PHYSICS_FIELDS,
-        _OHM_SURFACE_FIELDS,
-        _SNOW_SURFACE_FIELDS,
-        _SPARTACUS_ONLY_VL_FIELDS,
         _resolve_phase_a_physics_context,
         _surface_thermal_layer_contract,
     )

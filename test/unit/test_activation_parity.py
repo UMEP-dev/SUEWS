@@ -2,9 +2,11 @@
 
 Whether a field is read under a given set of model switches is stated twice in
 the validator: by ``engine._is_live_model_field_inactive`` on the constructed
-model, and by ``phase_a._is_phase_a_field_inactive`` on the document. The
-two were written separately and do not agree everywhere (gh#2662). Until one
-statement replaces both, this module keeps the difference from moving
+model, and by ``phase_a._phase_a_field_unread`` on the document, which since
+gh#2686 reads the read conditions declared on the schema
+(``validation.read_conditions``). The engine predicate was written separately
+and the two do not agree everywhere (gh#2662). Until the engine reads the same
+declarations (gh#2687), this module keeps the difference from moving
 unnoticed.
 
 How each side is traced. Neither walker is re-implemented here. For every
@@ -279,7 +281,7 @@ class _Recorder:
         self._walk = engine._validate_live_model_shapes
         self._field = engine._is_live_model_field_inactive
         self._guard = engine._is_live_model_entirely_inactive
-        self._precheck = phase_a._is_phase_a_field_inactive
+        self._precheck = phase_a._phase_a_field_unread
 
     def reset(self) -> None:
         self.engine_field, self.engine_guard, self.precheck_field = {}, {}, {}
@@ -309,8 +311,8 @@ class _Recorder:
         self.engine_guard.setdefault(path, set()).add(answer)
         return answer
 
-    def precheck(self, full_path, field_name, ctx):
-        answer = self._precheck(full_path, field_name, ctx)
+    def precheck(self, view, full_path):
+        answer = self._precheck(view, full_path)
         self.precheck_field.setdefault(full_path, set()).add(answer)
         return answer
 
@@ -318,7 +320,7 @@ class _Recorder:
         patcher.setattr(engine, "_validate_live_model_shapes", self.walk)
         patcher.setattr(engine, "_is_live_model_field_inactive", self.field)
         patcher.setattr(engine, "_is_live_model_entirely_inactive", self.guard)
-        patcher.setattr(phase_a, "_is_phase_a_field_inactive", self.precheck)
+        patcher.setattr(phase_a, "_phase_a_field_unread", self.precheck)
 
 
 def _parent(path: str) -> str:

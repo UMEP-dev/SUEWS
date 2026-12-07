@@ -25,8 +25,8 @@ The converter's upgrade step (``util/converter/yaml_upgrade.py``) reads its
 renames from here (:func:`renames_between`, :func:`first_renames`,
 :func:`containers`) and applies each one through :func:`rename_key`, which
 never overwrites a held key: a document that spells one field twice raises
-:class:`SpellingClashError` (Ting Sun, 6 Dec 2026), found up front by
-:func:`rename_collisions`; its output on every released sample is pinned by
+:class:`SpellingClashError` (Ting Sun, 6 Dec 2026), naming the spellings the
+document wrote; its output on every released sample is pinned by
 ``test/unit/test_field_names_converter.py``. The other rename tables
 (``field_renames.py``, ``physics_families.py`` and the key pre-check in
 ``validation/pipeline/phase_a.py``) are meant to become views of these events
@@ -728,38 +728,6 @@ def spellings_by_age(
     return tuple(described)
 
 
-def rename_collisions(
-    owner: str, keys: typing.Iterable[str], v_from: str, v_to: str
-) -> tuple[SpellingClash, ...]:
-    """Return where renaming *keys* from *v_from* to *v_to* would meet a key.
-
-    The hops of :func:`renames_between` are replayed, in order, on the string
-    keys of one mapping: a hop whose target is already held there meets the
-    spelling that holds it. Each clash names the spellings as they appear in
-    *keys*, so a key renamed earlier in the window is still reported by the
-    spelling the document uses, ordered by :func:`spellings_by_age`. This is the same replay the converter applies, so a clash here is
-    exactly a rename that would otherwise have to drop a value.
-    """
-    held = {key: key for key in keys if isinstance(key, str)}
-    met: dict[str, tuple[str, list[str]]] = {}
-    for old, new in renames_between(owner, v_from, v_to):
-        if old not in held:
-            continue
-        origin = held.pop(old)
-        if new in held:
-            met.setdefault(held[new], (new, []))[1].append(origin)
-        else:
-            held[new] = origin
-    return tuple(
-        SpellingClash(
-            owner,
-            field,
-            spellings_by_age(owner, (holder, *older)),
-        )
-        for holder, (field, older) in met.items()
-    )
-
-
 def _describe_spelling(spelling: Spelling) -> str:
     if spelling.role == "newer":
         return f"'{spelling.spelling}' (newer spelling)"
@@ -802,24 +770,39 @@ class SpellingClashError(LedgerError):
         )
 
 
-def rename_key(node: dict, owner: str, old: str, new: str, where: str = "") -> bool:
+def rename_key(
+    node: dict,
+    owner: str,
+    old: str,
+    new: str,
+    where: str = "",
+    written: dict[str, str] | None = None,
+) -> bool:
     """Rename key *old* to *new* in *node*, a mapping of *owner*, in place.
 
     The one way a reader applies a ledger rename. The new key takes the old
     key's place in the mapping. A rename never overwrites or drops a value:
     when *new* is already held, the mapping spells one field twice and
-    :class:`SpellingClashError` names both spellings, the held one as the
-    newer. Returns whether a rename happened (``False`` when *old* is
-    absent).
+    :class:`SpellingClashError` names both spellings, aged by
+    :func:`spellings_by_age`. Returns whether a rename happened (``False``
+    when *old* is absent).
+
+    *written*, kept by the caller for this mapping across the renames of one
+    upgrade, maps a key to the spelling the document wrote for it; the
+    rename carries it to the new key, so a clash met after earlier renames
+    still names the document's own spellings. A key it does not list was
+    written as it stands.
     """
     if old not in node:
         return False
+    written = {} if written is None else written
     if new in node:
+        spellings = (written.get(new, new), written.get(old, old))
         raise SpellingClashError(
-            where,
-            (SpellingClash(owner, new, spellings_by_age(owner, (new, old))),),
+            where, (SpellingClash(owner, new, spellings_by_age(owner, spellings)),)
         )
     items = list(node.items())
     node.clear()
     node.update((new if key == old else key, value) for key, value in items)
+    written[new] = written.pop(old, old)
     return True

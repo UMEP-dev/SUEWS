@@ -1000,14 +1000,34 @@ def test_an_accepted_spelling_is_described_as_accepted():
     assert "replaced" not in message
 
 
-def test_rename_collisions_replay_the_window_on_the_documents_keys():
-    """A collision is found by the same hops, named by the keys as written."""
-    keys = ["DeepSoilTemperature", "temperature_air_annual_mean", "other"]
-    [clash] = fn.rename_collisions(
-        "StebbsProperties", keys, "2026.1", CURRENT_SCHEMA_VERSION
+def test_rename_key_carries_the_spelling_the_document_wrote():
+    """After earlier renames a clash still names the document's own spelling."""
+    node = {"DeepSoilTemperature": 1, "temperature_air_annual_mean": 2}
+    written = {}
+    owner = "StebbsProperties"
+    fn.rename_key(
+        node, owner, "DeepSoilTemperature", "AnnualMeanAirTemperature", "", written
     )
+    fn.rename_key(
+        node,
+        owner,
+        "AnnualMeanAirTemperature",
+        "annual_mean_air_temperature",
+        "",
+        written,
+    )
+    assert written == {"annual_mean_air_temperature": "DeepSoilTemperature"}
+    with pytest.raises(fn.SpellingClashError) as caught:
+        fn.rename_key(
+            node,
+            owner,
+            "annual_mean_air_temperature",
+            "temperature_air_annual_mean",
+            "stebbs",
+            written,
+        )
+    [clash] = caught.value.clashes
     assert [s.spelling for s in clash.spellings] == [
         "temperature_air_annual_mean",
         "DeepSoilTemperature",
     ]
-    assert fn.rename_collisions("StebbsProperties", keys[1:], "2026.1", "2026.4") == ()

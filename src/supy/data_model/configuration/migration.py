@@ -181,34 +181,33 @@ class SchemaMigrator:
                 f"No migration path available from schema {from_version} to {to_version}"
             )
 
-        # A document that spells one field twice is refused before any step
-        # runs, by the spellings it uses (Ting Sun, 6 Dec 2026).
         from ...util.converter.yaml_upgrade import (
             apply_migration_handler,
-            reject_rename_collisions,
+            spellings_as_written,
         )
 
-        reject_rename_collisions(config, from_version, to_version)
-
-        # Apply migrations in sequence
-        current_version = from_version
-        for next_version in migration_path:
-            handler_key = (current_version, next_version)
-            if handler_key in self.migration_handlers:
-                logger.info(f"Migrating from {current_version} to {next_version}")
-                config = apply_migration_handler(
-                    self.migration_handlers[handler_key],
-                    config,
-                    migration_context=migration_context,
-                )
-                current_version = next_version
-            else:
-                # Provide generic migration for compatible versions
-                logger.info(
-                    f"Using generic migration from {current_version} to {next_version}"
-                )
-                config = self._generic_migration(config, current_version, next_version)
-                current_version = next_version
+        # Each rename names the spellings the document wrote when it meets a
+        # second spelling of one field (Ting Sun, 6 Dec 2026).
+        with spellings_as_written():
+            # Apply migrations in sequence
+            current_version = from_version
+            for next_version in migration_path:
+                handler_key = (current_version, next_version)
+                if handler_key in self.migration_handlers:
+                    logger.info(f"Migrating from {current_version} to {next_version}")
+                    config = apply_migration_handler(
+                        self.migration_handlers[handler_key],
+                        config,
+                        migration_context=migration_context,
+                    )
+                    current_version = next_version
+                else:
+                    # Provide generic migration for compatible versions
+                    logger.info(
+                        f"Using generic migration from {current_version} to {next_version}"
+                    )
+                    config = self._generic_migration(config, current_version, next_version)
+                    current_version = next_version
 
         # Set the target schema version
         config["schema_version"] = to_version

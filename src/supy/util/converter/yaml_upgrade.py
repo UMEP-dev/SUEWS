@@ -11,8 +11,9 @@ See gh#1301, gh#1304.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Iterable, Mapping
-from contextlib import suppress
+from collections.abc import Generator, Iterable, Mapping
+from contextlib import contextmanager, suppress
+from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache, wraps
@@ -155,18 +156,53 @@ def _walk_site_container(cfg: dict, name: str) -> Iterable[dict]:
             yield container
 
 
+# For each mapping an upgrade renames: the spelling the document wrote for
+# each of its renamed keys (see ``spellings_as_written``). Keyed by ``id``;
+# the mapping itself is kept beside it so a reused id is never mistaken.
+_WRITTEN: ContextVar[dict[int, tuple[dict, dict[str, str]]] | None] = ContextVar(
+    "_WRITTEN", default=None
+)
+
+
+@contextmanager
+def spellings_as_written() -> Generator[None, None, None]:
+    """Remember, for one upgrade, the spelling the document wrote for each key.
+
+    ``upgrade_yaml`` and ``SchemaMigrator.migrate`` run their steps inside it,
+    so a clash met after earlier renames names the document's own spellings
+    (:func:`ledger.rename_key`). A key moved by handler code, not by a ledger
+    rename, is reported as it then stands.
+    """
+    token = _WRITTEN.set({})
+    try:
+        yield
+    finally:
+        _WRITTEN.reset(token)
+
+
+def _written(node: dict) -> dict[str, str] | None:
+    registry = _WRITTEN.get()
+    if registry is None:
+        return None
+    held = registry.get(id(node))
+    if held is None or held[0] is not node:
+        held = registry[id(node)] = (node, {})
+    return held[1]
+
+
 def _rename_field(
     arch: dict, old_name: str, new_name: str, cls: str, where: str
 ) -> bool:
     """Apply one ledger rename through :func:`ledger.rename_key` and log it.
 
     A rename never overwrites or drops a value: a held target raises
-    :class:`SpellingClashError`. :func:`reject_rename_collisions` reports such
-    a document before any handler runs, by the spellings the document uses;
-    this refusal is the guarantee behind it.
+    :class:`SpellingClashError`, naming the spellings the document wrote
+    (inside :func:`spellings_as_written`).
     """
     try:
-        renamed = ledger.rename_key(arch, cls, old_name, new_name, where)
+        renamed = ledger.rename_key(
+            arch, cls, old_name, new_name, where, _written(arch)
+        )
     except ledger.SpellingClashError as clash:
         raise SpellingClashError(clash.location, clash.clashes) from None
     if renamed:
@@ -274,28 +310,6 @@ def _apply_ledger_renames(
     for cls, where, node in _ledger_containers(cfg, owners):
         for old, new in ledger.renames_between(cls, v_from, v_to):
             _rename_field(node, old, new, cls, where)
-
-
-def reject_rename_collisions(cfg: dict, v_from: str, v_to: str) -> None:
-    """Refuse a document whose upgrade would rename a key onto another key.
-
-    Replays, for every mapping the model tree holds, the ledger's renames
-    from *v_from* to *v_to* on its keys (:func:`ledger.rename_collisions`),
-    before any handler runs, so the error names the spellings the document
-    uses. A document must hold one spelling per field (Ting Sun,
-    6 Dec 2026): the converter never picks between two values. Labels the
-    ledger does not order are left to ``_rename_field``'s own refusal.
-    """
-    if v_from == "2026.5":
-        # A file labelled 2026.5 takes every rename dated 2026.5 (that release
-        # collapsed its development cycle; see ``_migrate_2026_5_to_current``).
-        v_from = "2026.4"
-    if not ledger.precedes(v_from, v_to):
-        return
-    for cls, where, node in _ledger_containers(cfg, _all_owners()):
-        clashes = ledger.rename_collisions(cls, node, v_from, v_to)
-        if clashes:
-            raise SpellingClashError(where, clashes)
 
 
 def _apply_first_ledger_renames_strict(
@@ -627,28 +641,7 @@ def _apply_modelphysics_suffix_renames(cfg: dict) -> None:
     the ``TestNoSilentFieldDrops`` audit (the same reason the ext rename
     uses this helper rather than ``rename_keys_recursive``).
     """
-    _reject_stebbs_physics_alias_conflicts(cfg)
     _apply_ledger_renames(cfg, "2026.4", "2026.5", _PHYSICS)
-
-
-def _reject_stebbs_physics_alias_conflicts(cfg: dict) -> None:
-    """Refuse flat STEBBS switches under ``model.physics`` spelled twice.
-
-    Runs before any ``model.physics`` rename, so that two spellings of one
-    STEBBS switch are reported as such rather than as a rename collision.
-    """
-    model = cfg.get("model")
-    physics = model.get("physics") if isinstance(model, dict) else None
-    if not isinstance(physics, dict):
-        return
-    _reject_duplicate_stebbs_master_aliases(physics)
-    leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
-    if leaf_conflicts:
-        raise YamlUpgradeError(
-            "Multiple flat STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
-        )
 
 
 # gh#1456: dev12 -> dev13 STEBBS flat -> nested fold.
@@ -874,7 +867,6 @@ def _migrate_2026_4_to_2026_5(cfg: dict) -> dict:
     place; the handlers that follow take the later hops.
     """
     cfg = _strip_internal_only_fields(cfg)
-    _reject_stebbs_physics_alias_conflicts(cfg)
     _apply_first_ledger_renames_strict(
         cfg, "2026.4", "2026.5", _CATEGORY1_OWNERS, "#1256"
     )
@@ -3648,12 +3640,12 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    reject_rename_collisions(cfg, source_schema, target_schema)
-    for (from_s, to_s), handler in _resolve_handler_chain(
-        source_schema, target_schema
-    ):
-        _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
-        cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
+    with spellings_as_written():
+        for (from_s, to_s), handler in _resolve_handler_chain(
+            source_schema, target_schema
+        ):
+            _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
+            cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
     cfg["schema_version"] = target_schema
 
@@ -3688,7 +3680,7 @@ def upgrade_soil_observation(
 __all__ = [
     "SoilMigrationContext",
     "SpellingClashError",
-    "reject_rename_collisions",
+    "spellings_as_written",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

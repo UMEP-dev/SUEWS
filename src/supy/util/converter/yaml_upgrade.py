@@ -676,7 +676,7 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     # no move below meets a value already in place.
     _refuse_node_clashes(physics, "ModelPhysics", "model.physics")
     existing = physics.get("stebbs")
-    nested = isinstance(existing, dict) and not ledger.is_value_wrapper(existing)
+    nested = ledger.holds_block("ModelPhysics", "stebbs", existing)
     stebbs_block = existing if nested else {}
     masters = [
         key
@@ -3424,6 +3424,19 @@ def _resolve_handler_chain(
 Step = tuple[tuple[str, str], Handler]
 
 
+def _unshared(node: object) -> object:
+    """Return a copy of *node* in which no mapping or list is shared.
+
+    ``copy.deepcopy`` keeps a YAML alias's sharing (one object at several
+    places); this copy gives each place its own.
+    """
+    if isinstance(node, dict):
+        return {key: _unshared(value) for key, value in node.items()}
+    if isinstance(node, list):
+        return [_unshared(value) for value in node]
+    return node
+
+
 def migrate_document(
     document: dict,
     from_schema: str,
@@ -3450,8 +3463,11 @@ def migrate_document(
     *migration_context* is callable it is called with the checked document,
     before any step, and returns the context the handlers receive. *log*, if
     given, is told each step as ``"<from> -> <to>: <handler>"``. The caller
-    writes ``schema_version``.
+    writes ``schema_version``. The steps work on a copy in which every
+    mapping and list stands at one place only, so a step that renames a key
+    inside a mapping a YAML alias also put elsewhere changes that one place.
     """
+    document = _unshared(document)
     _refuse_spelling_clashes(document)
     if callable(migration_context):
         migration_context = migration_context(document)

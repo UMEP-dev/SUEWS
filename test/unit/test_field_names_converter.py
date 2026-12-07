@@ -21,6 +21,7 @@ compared exactly.
 
 import ast
 from copy import deepcopy
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -1175,9 +1176,77 @@ def test_a_wrapped_switch_is_a_spelling_not_a_block(label, tmp_path):
             ),
             ("snow_use", [("snow", "public", None), ("snow_use", "current", None)]),
         ]
-    assert field_names.is_value_wrapper({"value": 1, "ref": {"desc": "x"}})
-    assert not field_names.is_value_wrapper({"enabled": {"value": True}})
-    assert not field_names.is_value_wrapper({"ref": {"desc": "x"}})
+    holds = partial(field_names.holds_block, "ModelPhysics", "stebbs")
+    assert not holds({"value": 1, "ref": {"desc": "x"}})
+    assert not holds({"value": 0, "units": "1"})
+    assert holds({"enabled": {"value": True}})
+    assert holds({"rcmethod": {"value": 1}})
+    assert not field_names.holds_block("ModelPhysics", "snow_use", {"enabled": 1})
+
+
+def test_a_switch_written_with_units_upgrades_as_the_release_sample_does(tmp_path):
+    """``stebbsmethod: {value: 0, units: "1"}`` is the switch, not a block.
+
+    The 2026.4.3 release sample with only its STEBBS switch given a
+    ``units`` key upgrades to the pinned upgrade of that sample, and the
+    loader accepts it (the rule the fold applied before the ledger: a
+    mapping is a block when it holds a field the fold moved there).
+    """
+    cfg = _load(_RELEASES / "2026.4.3.yml")
+    switch = cfg["model"]["physics"]["stebbsmethod"]
+    cfg["model"]["physics"]["stebbsmethod"] = {**switch, "units": "1"}
+    upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml", from_ver="2026.4.3")
+    fresh = _load(tmp_path / "out.yml")
+    assert _differences(_load(_UPGRADED / "2026.4.3.yml"), fresh) == []
+    SUEWSConfig.from_yaml(tmp_path / "out.yml")
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        lambda node: field_names.rename_key(
+            node, "ModelPhysics", "rcmethod", "rc_method", "model.physics"
+        ),
+        lambda node: field_names.drop_key(
+            node, "ModelPhysics", "rcmethod", "model.physics"
+        ),
+    ],
+    ids=["rename_key", "drop_key"],
+)
+def test_a_step_refuses_what_the_document_check_reports(step):
+    """The rename and drop steps group spellings as ``node_clashes`` does.
+
+    A flat ``rcmethod`` beside a ``stebbs`` block holding ``capacitance`` is
+    one field spelt twice; each step, called on its own, refuses it with the
+    clash the document check reports and leaves the mapping unchanged.
+    """
+    node = {"rcmethod": {"value": 1}, "stebbs": {"capacitance": {"value": 2}}}
+    before = deepcopy(node)
+    (reported,) = field_names.node_clashes(node, "ModelPhysics", "model.physics")
+    with pytest.raises(field_names.SpellingClashError) as caught:
+        step(node)
+    assert caught.value.clashes == (reported,)
+    assert node == before
+
+
+def test_the_output_move_leaves_another_place_of_a_yaml_alias_alone(tmp_path):
+    """A mapping a YAML alias puts at two places is renamed at one only."""
+    source = tmp_path / "in.yml"
+    source.write_text(
+        "schema_version: '2026.4'\n"
+        "model:\n"
+        "  control:\n"
+        "    output_file: &dest {path: old-dir}\n"
+        "metadata: *dest\n",
+        encoding="utf-8",
+    )
+    upgrade_yaml(source, tmp_path / "out.yml")
+    for document in (
+        SchemaMigrator().migrate(_load(source), from_version="2026.4"),
+        _load(tmp_path / "out.yml"),
+    ):
+        assert document["model"]["control"]["output"] == {"dir": "old-dir"}
+        assert document["metadata"] == {"path": "old-dir"}
 
 
 @pytest.mark.parametrize(

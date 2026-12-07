@@ -894,32 +894,59 @@ def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingCl
     return SpellingClash(owner, name or spellings[0].spelling, spellings, where)
 
 
-@cache
-def _wrapper_keys() -> frozenset[str]:
-    """Return the keys of a value wrapper (``RefValue``: ``value``, ``ref``)."""
-    wrappers = import_module(_VALUE_WRAPPERS)
-    return frozenset(wrappers.RefValue.model_fields)
-
-
-def is_value_wrapper(value: object) -> bool:
-    """Return whether *value* is a wrapped scalar (``{value: 1, ref: ...}``).
-
-    The one test that tells a wrapped value from a block of fields: a
-    mapping holding ``value`` and no key a value wrapper lacks. A block a
-    fold moved fields into (``stebbs: {enabled: ..., capacitance: ...}``)
-    is not a wrapper, and the flat switch it replaced, written wrapped
-    (``stebbs: {value: 1}``), is one. Readers that move such a switch use
-    this test, so they and the spelling check read a mapping the same way.
-    """
-    return (
-        isinstance(value, dict) and "value" in value and set(value) <= _wrapper_keys()
-    )
-
-
 def _fold_blocks(owner: str) -> frozenset[str]:
     """Return the keys of *owner* that hold a block a fold moved fields into."""
     names = _replay(owner, _LINEAGE[-1], True).names.values()
     return frozenset(name.split(".", 1)[0] for name in names if name and "." in name)
+
+
+def holds_block(owner: str, key: object, value: object) -> bool:
+    """Return whether *key* of *owner* holds a block a fold moved fields into.
+
+    The one test that tells a block of fields from a value: *key* is a key
+    a fold moved fields under (``stebbs`` under ``model.physics``) and
+    *value* is a mapping holding at least one field the fold moved there,
+    written as the field's leaf or one of its flat spellings. Anything else
+    under that key (``stebbs: {value: 1}``, ``stebbs: {value: 0, units:
+    "1"}``) is the flat switch the fold replaced, written as a value. This
+    is the rule the converter's STEBBS fold applied before the ledger. The
+    spelling check, the rename and drop steps and the fold all use it.
+    """
+    if key not in _fold_blocks(owner) or not isinstance(value, dict):
+        return False
+    replayed = _replay(owner, _LINEAGE[-1], True)
+    return any(
+        _field_named(owner, replayed, f"{key}.{leaf}") is not None
+        for leaf in value
+        if isinstance(leaf, str)
+    )
+
+
+def _spellings_written(owner: str, key: object, value: object) -> list[str]:
+    """Return the spellings *key* (holding *value*) writes in a mapping of *owner*.
+
+    A key holding a fold's block writes each of its keys as the dotted
+    spelling ``<key>.<leaf>``; any other key writes itself.
+    """
+    if holds_block(owner, key, value):
+        return [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
+    return [key] if isinstance(key, str) else []
+
+
+def _field_named(owner: str, replayed: _Replay, spelling: str) -> int | None:
+    """Return the field *spelling* names in a mapping of *owner*, or ``None``.
+
+    The one place a spelling is mapped to a field: by the ledger's identity
+    over the whole lineage, a dotted spelling inside a fold's block naming
+    the field the fold moved there.
+    """
+    recorded = _as_recorded(owner, spelling)
+    name = replayed.names.get(recorded)
+    if recorded != spelling and not (
+        name and name.startswith(spelling.split(".", 1)[0] + ".")
+    ):
+        return None
+    return replayed.fields.get(recorded)
 
 
 def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
@@ -935,23 +962,10 @@ def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
     order the mapping holds them.
     """
     replayed = _replay(owner, _LINEAGE[-1], True)
-    blocks = _fold_blocks(owner)
     groups: dict[int, list[str]] = {}
     for key, value in node.items():
-        if not isinstance(key, str):
-            continue
-        if key in blocks and isinstance(value, dict) and not is_value_wrapper(value):
-            written = [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
-        else:
-            written = [key]
-        for spelling in written:
-            recorded = _as_recorded(owner, spelling)
-            name = replayed.names.get(recorded)
-            if recorded != spelling and not (
-                name and name.startswith(spelling.split(".", 1)[0] + ".")
-            ):
-                continue
-            field = replayed.fields.get(recorded)
+        for spelling in _spellings_written(owner, key, value):
+            field = _field_named(owner, replayed, spelling)
             if field is not None:
                 groups.setdefault(field, []).append(spelling)
     return groups
@@ -1038,30 +1052,17 @@ def refuse_spelling_clashes(document: object) -> None:
         raise SpellingClashError(clashes[0].location, clashes)
 
 
-def _spellings_held(node: dict, owner: str, spelling: str) -> list[str]:
-    """Return the keys of *node* naming the field *spelling* names, in order."""
-    fields = _replay(owner, _LINEAGE[-1], True).fields
-    field = fields.get(spelling)
-    return [
-        key
-        for key in node
-        if not _holds_block(owner, key, node[key])
-        and (key == spelling or (field is not None and fields.get(key) == field))
-    ]
-
-
-def _holds_block(owner: str, key: object, value: object) -> bool:
-    """Return whether *key* of *owner* holds a block a fold moved fields into."""
-    return (
-        key in _fold_blocks(owner)
-        and isinstance(value, dict)
-        and not is_value_wrapper(value)
-    )
-
-
 def _guard(node: dict, owner: str, spelling: str, extra: str, where: str) -> None:
-    """Refuse when *node* holds another spelling of *spelling*'s field."""
-    held = _spellings_held(node, owner, spelling)
+    """Refuse when *node* holds another spelling of *spelling*'s field.
+
+    The spellings are grouped exactly as the document check groups them
+    (:func:`_fields_in`), so a step refuses whatever :func:`node_clashes`
+    reports for the field, and *extra* (the key a rename writes) besides.
+    """
+    field = _field_named(owner, _replay(owner, _LINEAGE[-1], True), spelling)
+    held = _fields_in(owner, node).get(field, []) if field is not None else []
+    if spelling not in held:
+        held = [spelling, *held]
     if extra in node and extra not in held:
         held.append(extra)
     if len(held) > 1:
@@ -1083,7 +1084,7 @@ def rename_key(node: dict, owner: str, old: str, new: str, where: str = "") -> b
     moves the switch into that block. Returns whether a rename happened
     (``False`` when *old* is absent or left for the fold).
     """
-    if old not in node or (new in node and _holds_block(owner, new, node[new])):
+    if old not in node or (new in node and holds_block(owner, new, node[new])):
         return False
     _guard(node, owner, old, new, where)
     items = list(node.items())

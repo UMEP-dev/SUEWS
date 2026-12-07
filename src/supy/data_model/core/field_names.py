@@ -815,13 +815,17 @@ class SpellingClashError(LedgerError):
             clash if clash.location else replace(clash, location=self.location)
             for clash in clashes
         )
-        parts: dict[str, list[str]] = {}
+        # Clashes are described in their own order; consecutive ones at the
+        # same location share one heading, so the text never reorders them.
+        parts: list[tuple[str, list[str]]] = []
         for clash in self.clashes:
-            parts.setdefault(clash.location, []).append(_describe_clash(clash))
+            if not parts or parts[-1][0] != clash.location:
+                parts.append((clash.location, []))
+            parts[-1][1].append(_describe_clash(clash))
         super().__init__(
             "; ".join(
                 f"More than one spelling of a field at {where}: " + "; ".join(text)
-                for where, text in parts.items()
+                for where, text in parts
             )
             + "."
         )
@@ -1041,8 +1045,18 @@ def _spellings_held(node: dict, owner: str, spelling: str) -> list[str]:
     return [
         key
         for key in node
-        if key == spelling or (field is not None and fields.get(key) == field)
+        if not _holds_block(owner, key, node[key])
+        and (key == spelling or (field is not None and fields.get(key) == field))
     ]
+
+
+def _holds_block(owner: str, key: object, value: object) -> bool:
+    """Return whether *key* of *owner* holds a block a fold moved fields into."""
+    return (
+        key in _fold_blocks(owner)
+        and isinstance(value, dict)
+        and not is_value_wrapper(value)
+    )
 
 
 def _guard(node: dict, owner: str, spelling: str, extra: str, where: str) -> None:
@@ -1064,9 +1078,12 @@ def rename_key(node: dict, owner: str, old: str, new: str, where: str = "") -> b
     all and nothing changes. A route checks the whole document first
     (:func:`refuse_spelling_clashes`), so this guard meets only spellings that
     handler code brought together after that, reported as they then stand.
-    Returns whether a rename happened (``False`` when *old* is absent).
+    When *new* holds a block a fold moved fields into (``stebbs`` beside the
+    old switch ``stebbs_method``), *old* is left in place for the fold, which
+    moves the switch into that block. Returns whether a rename happened
+    (``False`` when *old* is absent or left for the fold).
     """
-    if old not in node:
+    if old not in node or (new in node and _holds_block(owner, new, node[new])):
         return False
     _guard(node, owner, old, new, where)
     items = list(node.items())

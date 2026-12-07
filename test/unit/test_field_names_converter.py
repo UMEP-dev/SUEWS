@@ -980,6 +980,8 @@ _STEP_OWNER = (_CONVERTER, "migrate_document")
 _STEP_CALLS = {
     "_resolve_handler_chain": {_STEP_OWNER},
     "_refuse_spelling_clashes": {_STEP_OWNER},
+    # The ledger's own refusal, wrapped once by the converter.
+    "refuse_spelling_clashes": {(_CONVERTER, "_refuse_spelling_clashes")},
     "apply_migration_handler": {_STEP_OWNER, (_CONVERTER, "_with_*")},
 }
 
@@ -1043,7 +1045,8 @@ def test_only_migrate_document_runs_the_migration_steps():
 
     Read from every module under ``src/supy``: the handler chain
     (``_resolve_handler_chain``) and the clash check are reached only from
-    ``migrate_document``; a step is applied (``apply_migration_handler``)
+    ``migrate_document`` (the ledger's own check only through the converter's
+    wrapper of it); a step is applied (``apply_migration_handler``)
     only there, or inside the wrappers that compose one step from several
     (``_with_*`` in ``yaml_upgrade``); a function is known by its module and
     name, so a namesake in another module is not allowed; no registry entry
@@ -1064,6 +1067,7 @@ def test_the_guard_finds_a_route_that_runs_the_steps_itself():
     """The source check fails on each way a route could bypass the owner."""
     route = (
         "def route(cfg, migrator):\n"
+        "    field_names.refuse_spelling_clashes(cfg)\n"
         "    _refuse_spelling_clashes(cfg)\n"
         "    for _, handler in yaml_upgrade._resolve_handler_chain('a', 'b'):\n"
         "        cfg = apply_migration_handler(handler, cfg)\n"
@@ -1085,6 +1089,7 @@ def test_the_guard_finds_a_route_that_runs_the_steps_itself():
         (_CONVERTER, wrapper),
     ])
     assert [(name, call) for name, _, call in found] == [
+        ("route.py", "refuse_spelling_clashes"),
         ("route.py", "_refuse_spelling_clashes"),
         ("route.py", "_resolve_handler_chain"),
         ("route.py", "apply_migration_handler"),
@@ -1251,3 +1256,67 @@ def test_a_code_move_never_chooses_between_two_values(event):
         handler(cfg)
     assert caught.value.location == location
     assert cfg == {"model": model}
+
+
+def test_the_old_switch_beside_a_block_of_other_fields_moves_into_it(tmp_path):
+    """``stebbs_method`` beside ``stebbs: {capacitance: ...}`` is not a clash.
+
+    The block sets other fields, so the switch is folded into it rather than
+    renamed onto it.
+    """
+    cfg = {
+        "schema_version": "2026.5",
+        "model": {
+            "physics": {
+                "stebbs_method": {"value": 1},
+                "stebbs": {"capacitance": {"value": 1}},
+            }
+        },
+    }
+    upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+    physics = yaml.safe_load((tmp_path / "out.yml").read_text(encoding="utf-8"))[
+        "model"
+    ]["physics"]
+    assert "stebbs_method" not in physics
+    assert physics["stebbs"] == {
+        "capacitance": {"value": 1},
+        "enabled": {"value": True},
+        "parameters": {"value": 1},
+    }
+
+
+def test_a_spelling_the_collapsed_label_renamed_is_still_renamed(tmp_path):
+    """A 2026.5 file may hold spellings renamed during that cycle."""
+    cfg = {
+        "schema_version": "2026.5",
+        "model": {"physics": {"snowuse": {"value": 0}}},
+    }
+    upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+    physics = yaml.safe_load((tmp_path / "out.yml").read_text(encoding="utf-8"))[
+        "model"
+    ]["physics"]
+    assert "snowuse" not in physics
+
+
+def test_the_message_keeps_interleaved_clashes_in_file_order():
+    """Clashes at one place, then another, then the first again stay in order."""
+    physics = {
+        "snow": {"value": 0},
+        "snow_use": {"value": 0},
+        "stebbs": {"parameter_source": {"value": 1}, "parameters": {"value": 1}},
+        "netradiationmethod": {"value": 3},
+        "net_radiation": {"value": 3},
+    }
+    clashes = field_names.find_spelling_clashes({"model": {"physics": physics}})
+    assert [clash.location for clash in clashes] == [
+        "model.physics",
+        "model.physics.stebbs",
+        "model.physics",
+    ]
+    text = str(field_names.SpellingClashError(clashes[0].location, clashes))
+    described = [field_names._describe_clash(clash) for clash in clashes]
+    assert text == (
+        f"More than one spelling of a field at model.physics: {described[0]}; "
+        f"More than one spelling of a field at model.physics.stebbs: {described[1]}; "
+        f"More than one spelling of a field at model.physics: {described[2]}."
+    )

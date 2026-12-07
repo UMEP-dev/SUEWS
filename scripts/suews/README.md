@@ -20,6 +20,28 @@ SUEWS_CI_METRICS=ci-metrics.json \
 
 When `GITHUB_STEP_SUMMARY` is set, the plugin also appends a Markdown summary.
 
+### Serial pass
+
+The source lanes run modules marked `serial` in a second pytest invocation
+without xdist workers (`-m "(<lane expression>) and serial" -n 0`), after the
+parallel pass over `-m "(<lane expression>) and not serial"`, with the same
+shard option (gh#2705). The second pass writes its document outside
+`ci-metrics/`, and
+
+```bash
+python scripts/suews/pytest_ci_metrics.py merge LANE_DOCUMENT SERIAL_DOCUMENT
+```
+
+folds it into the lane's document, so each lane and shard still publishes one
+file. In the merged document `tests`, `result`, `inventory` and `warnings`
+cover both passes, `phases` and process-tree CPU seconds add, peak RSS values
+take the larger, and `execution` keeps describing the parallel pass and gains
+`execution.serial_pass` (its exit code, node count, durations and xdist flag).
+A serial pass that selected nothing (exit status 5) leaves the document
+unchanged. The merge refuses documents whose per-test records do not reproduce
+their inventory (an interrupted session) or that share a node id. Both passes
+run with the step summary off; the merge command writes the one summary table.
+
 ### Pytest schema version 2
 
 Schema version 2 retains the version 1 top-level fields and adds execution,

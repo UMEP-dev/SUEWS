@@ -34,6 +34,7 @@ permissions: {}
 jobs:
   remind:
     name: Check duration baseline drift
+    if: github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -64,6 +65,43 @@ jobs:
           REMINDER_ASSIGNEE: sunt05
           REMINDER_REF: ${{ github.ref }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_FORCE_ISSUE: ${{ inputs.force_issue }}
+          INPUT_SAMPLE_RUNS: ${{ inputs.sample_runs }}
+        run: python3 .github/scripts/duration_baseline_reminder.py
+
+  preview:
+    name: Preview duration baseline drift (dry-run)
+    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: duration-baseline-reminder-preview-${{ github.ref }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          sparse-checkout: |
+            scripts/lint/check_cost_markers.py
+            scripts/lint/check_test_duration.py
+            scripts/lint/test_duration_baseline.json
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Preview drift on non-default ref without issue-write permission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REMINDER_ASSIGNEE: sunt05
+          REMINDER_REF: ${{ github.ref }}
+          INPUT_DRY_RUN: 'true'
           INPUT_FORCE_ISSUE: ${{ inputs.force_issue }}
           INPUT_SAMPLE_RUNS: ${{ inputs.sample_runs }}
         run: python3 .github/scripts/duration_baseline_reminder.py

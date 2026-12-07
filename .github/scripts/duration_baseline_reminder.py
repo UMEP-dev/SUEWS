@@ -44,6 +44,8 @@ DEFAULT_SAMPLE_RUNS = 5
 DEFAULT_MAX_SOURCE_RUNS = 35
 DEFAULT_MAX_NIGHTLY_RUNS = 5
 DEFAULT_MAX_QUIET_DRIFT_PERCENT = 1.0
+MIN_BASELINE_MERGE_RUNS = 6
+MAX_SHARD_TOTAL = 64
 
 REMINDER_MARKER = "<!-- duration-baseline-reminder -->"
 REMINDER_TITLE = "Test duration baseline drift summary (weekly reminder)"
@@ -56,6 +58,7 @@ REMINDER_LABELS = (
 )
 
 LINUX_LANES = ("tooling", "unit", "native", "physics")
+MERGE_GROUP_SHARDED_LANES = ("unit", "native", "physics")
 _DIGITS_RE = re.compile(r"^\d+$")
 _LANE_RE = re.compile(r"^[a-z0-9_]+$")
 _SAFE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -71,6 +74,7 @@ class BaselineMeta:
     lane_measured_counts: dict[str, int]
     lane_reference_counts: dict[str, int]
     all_tier_runs: tuple[str, ...]
+    has_all_tier: bool = False
 
     def lanes_order(self) -> tuple[str, ...]:
         """Return lane names in canonical Linux order followed by any extras."""
@@ -416,9 +420,12 @@ def load_baseline_meta(path: Path) -> BaselineMeta:
         lane_measured[lane] = int(entry["measured_test_count"])
         lane_refs[lane] = len(entry.get("reference_tests") or {})
     tiers = payload.get("tiers") or {}
-    all_tier = tiers.get("all") or {}
-    all_tier_runs = tuple(
-        str(item) for item in all_tier.get("generated_from_runs") or ()
+    all_tier = tiers.get("all") if isinstance(tiers, dict) else None
+    has_all_tier = isinstance(all_tier, dict)
+    all_tier_runs = (
+        tuple(str(item) for item in all_tier.get("generated_from_runs") or ())
+        if isinstance(all_tier, dict)
+        else ()
     )
     return BaselineMeta(
         schema_version=schema_version,
@@ -427,6 +434,7 @@ def load_baseline_meta(path: Path) -> BaselineMeta:
         lane_measured_counts=lane_measured,
         lane_reference_counts=lane_refs,
         all_tier_runs=all_tier_runs,
+        has_all_tier=has_all_tier,
     )
 
 
@@ -436,7 +444,7 @@ def filter_merge_group_runs(
     default_branch: str,
     now: datetime,
     retention_days: int,
-    limit: int,
+    limit: int | None = None,
 ) -> list[WorkflowRun]:
     """Keep green ``merge_group`` runs targeting ``default_branch`` within artefact retention."""
     prefix = f"gh-readonly-queue/{default_branch}/"
@@ -473,7 +481,7 @@ def filter_merge_group_runs(
         key=lambda run: (_parse_iso_utc(run.created_at), int(run.run_id)),
         reverse=True,
     )
-    return selected[:limit]
+    return selected if limit is None else selected[:limit]
 
 
 def filter_nightly_runs(
@@ -482,7 +490,7 @@ def filter_nightly_runs(
     default_branch: str,
     now: datetime,
     retention_days: int,
-    limit: int,
+    limit: int | None = None,
 ) -> list[WorkflowRun]:
     """Keep green scheduled nightly runs on ``default_branch`` within artefact retention."""
     cutoff = now - timedelta(days=retention_days)
@@ -518,19 +526,23 @@ def filter_nightly_runs(
         key=lambda run: (_parse_iso_utc(run.created_at), int(run.run_id)),
         reverse=True,
     )
-    return selected[:limit]
+    return selected if limit is None else selected[:limit]
 
 
 def _lane_artifacts_complete(
     all_names: Sequence[str],
     live_names: Sequence[str],
     lane: str,
+    *,
+    require_sharded: bool = False,
 ) -> bool:
     """Return True when ``lane`` has a complete unexpired unsharded or sharded artefact set.
 
-    When a lane uploads sharded artefacts (even alongside an unsharded witness
-    artefact, as ``physics`` does on ``merge_group`` runs), every shard ``1..N``
-    must be present and unexpired with one consistent shard total ``N >= 2``.
+    When a lane uploads sharded artefacts (or ``require_sharded`` is True, as on
+    split Linux ``merge_group`` runs where the wheel job uploads an untested
+    unsharded physics bundle alongside the split shards), every shard ``1..N``
+    must be present, unique and unexpired with one consistent shard total
+    ``2 <= N <= MAX_SHARD_TOTAL``.
     """
     exact = f"ci-metrics-{lane}-cp312-manylinux-x86_64"
     shard_prefix = f"{exact}-shard-"
@@ -538,7 +550,7 @@ def _lane_artifacts_complete(
 
     all_shard_names = [name for name in all_names if name.startswith(shard_prefix)]
     if not all_shard_names:
-        return exact in live_names
+        return False if require_sharded else (exact in live_names)
 
     live_shard_names = [name for name in live_names if name.startswith(shard_prefix)]
     if not live_shard_names:
@@ -552,19 +564,23 @@ def _lane_artifacts_complete(
             return False
         shard_idx = int(match.group(1))
         shard_total = int(match.group(2))
-        if shard_total < 2 or not (1 <= shard_idx <= shard_total):
+        if (
+            shard_total < 2
+            or shard_total > MAX_SHARD_TOTAL
+            or not (1 <= shard_idx <= shard_total)
+            or shard_idx in indices
+        ):
             return False
         totals.add(shard_total)
         indices.add(shard_idx)
-    if len(totals) != 1:
-        return False
-    expected_total = next(iter(totals))
-    return indices == set(range(1, expected_total + 1))
+    return len(totals) == 1 and len(indices) == next(iter(totals))
 
 
 def has_required_lane_artifacts(
     artifacts: Sequence[dict[str, Any]],
     lanes: Sequence[str] = LINUX_LANES,
+    *,
+    require_sharded_lanes: Sequence[str] = (),
 ) -> bool:
     """Return True when every Linux cp312 lane has a complete unexpired artefact set."""
     all_names = [str(art.get("name") or "") for art in artifacts]
@@ -573,7 +589,13 @@ def has_required_lane_artifacts(
         for art in artifacts
         if not bool(art.get("expired", False))
     ]
-    return all(_lane_artifacts_complete(all_names, live_names, lane) for lane in lanes)
+    sharded_set = set(require_sharded_lanes)
+    return all(
+        _lane_artifacts_complete(
+            all_names, live_names, lane, require_sharded=(lane in sharded_set)
+        )
+        for lane in lanes
+    )
 
 
 def evaluate_run_dir(
@@ -721,6 +743,7 @@ def should_skip_reminder(
     lane_summaries: Sequence[LaneDriftSummary],
     *,
     max_quiet_drift_percent: float,
+    no_new_candidates: bool = False,
 ) -> tuple[bool, str, bool]:
     """Return ``(skip, reason, baseline_is_fresh)``.
 
@@ -728,6 +751,13 @@ def should_skip_reminder(
     baseline already covering the latest runs or reading within bounds, so an
     existing open reminder issue can be closed cleanly.
     """
+    if no_new_candidates:
+        return (
+            True,
+            "No new green merge_group runs since the committed baseline.",
+            True,
+        )
+
     if not available_merge_runs:
         return (
             True,
@@ -834,6 +864,7 @@ def build_regeneration_snippet(
     merge_run_ids: Sequence[str],
     nightly_run_ids: Sequence[str],
     require_nightly: bool = False,
+    min_merge_runs: int = MIN_BASELINE_MERGE_RUNS,
 ) -> str:
     """Build a fail-fast, isolated regeneration command for the committed schema version."""
     validated_merge = [_require_run_id(r) for r in merge_run_ids]
@@ -843,6 +874,15 @@ def build_regeneration_snippet(
         return (
             "# No unexpired green merge_group runs with complete metrics artefacts were found.\n"
             "# Baseline regeneration command suppressed until complete runs are available."
+        )
+
+    if len(validated_merge) < min_merge_runs:
+        merge_list = " ".join(validated_merge)
+        return (
+            f"# Found only {len(validated_merge)} unexpired green merge_group run(s) with complete\n"
+            f"# metrics artefacts; at least {min_merge_runs} are recommended before rewriting the baseline.\n"
+            "# Baseline regeneration command suppressed until enough runs accumulate.\n"
+            f"# Verified merge_group runs: {merge_list}"
         )
 
     if require_nightly and not validated_nightly:
@@ -943,7 +983,7 @@ def render_issue_body(
         schema_version=baseline.schema_version,
         merge_run_ids=merge_ids,
         nightly_run_ids=nightly_ids,
-        require_nightly=bool(baseline.all_tier_runs),
+        require_nightly=baseline.has_all_tier,
     )
 
     committed_count = len(baseline.generated_from_runs)
@@ -1047,6 +1087,16 @@ def render_close_comment(
     )
 
 
+@dataclass(frozen=True)
+class _CollectionResult:
+    available_merge: list[WorkflowRun]
+    available_nightly: list[WorkflowRun]
+    evaluated_run_ids: list[str]
+    evaluations: list[LaneEvaluation]
+    no_new_candidates: bool
+    availability_checked: bool
+
+
 def _verify_runs_with_artifacts(
     client: GitHubClient,
     repo: str,
@@ -1054,13 +1104,16 @@ def _verify_runs_with_artifacts(
     *,
     lanes: Sequence[str],
     limit: int,
+    require_sharded_lanes: Sequence[str] = (),
 ) -> list[WorkflowRun]:
     verified: list[WorkflowRun] = []
     for run in candidates:
         if len(verified) >= limit:
             break
         artifacts = client.list_run_artifacts(repo, run.run_id)
-        if has_required_lane_artifacts(artifacts, lanes):
+        if has_required_lane_artifacts(
+            artifacts, lanes, require_sharded_lanes=require_sharded_lanes
+        ):
             verified.append(run)
     return verified
 
@@ -1081,7 +1134,7 @@ def _collect_and_evaluate_runs(
     force_issue: bool,
     checked_at: datetime,
     evaluator,
-) -> tuple[list[WorkflowRun], list[WorkflowRun], list[str], list[LaneEvaluation]]:
+) -> _CollectionResult:
     raw_merge = client.list_workflow_runs(
         repo, workflow_file, event="merge_group", max_pages=3
     )
@@ -1090,7 +1143,7 @@ def _collect_and_evaluate_runs(
         default_branch=default_branch,
         now=checked_at,
         retention_days=retention_days,
-        limit=max(max_source_runs * 2, max_source_runs),
+        limit=None,
     )
     raw_nightly = client.list_workflow_runs(
         repo, workflow_file, event="schedule", branch=default_branch, max_pages=1
@@ -1100,7 +1153,7 @@ def _collect_and_evaluate_runs(
         default_branch=default_branch,
         now=checked_at,
         retention_days=retention_days,
-        limit=max(max_nightly_runs * 2, 10),
+        limit=None,
     )
 
     lanes_to_download = baseline.lanes_order()
@@ -1116,31 +1169,56 @@ def _collect_and_evaluate_runs(
                 lanes=lanes_to_download,
                 limit=max_nightly_runs,
             )
-            return [], available_nightly, [], []
-        return [], [], [], []
+            return _CollectionResult(
+                [],
+                available_nightly,
+                [],
+                [],
+                no_new_candidates=False,
+                availability_checked=True,
+            )
+        return _CollectionResult(
+            [], [], [], [], no_new_candidates=False, availability_checked=True
+        )
 
     if not raw_has_new and not force_issue:
-        return (
-            candidate_merge[:max_source_runs],
-            [],
-            [],
-            [],
+        return _CollectionResult(
+            [], [], [], [], no_new_candidates=True, availability_checked=False
         )
 
     available_merge = _verify_runs_with_artifacts(
-        client, repo, candidate_merge, lanes=lanes_to_download, limit=max_source_runs
+        client,
+        repo,
+        candidate_merge,
+        lanes=lanes_to_download,
+        limit=max_source_runs,
+        require_sharded_lanes=MERGE_GROUP_SHARDED_LANES,
     )
     available_nightly = _verify_runs_with_artifacts(
         client, repo, candidate_nightly, lanes=lanes_to_download, limit=max_nightly_runs
     )
     if not available_merge:
-        return [], available_nightly, [], []
+        return _CollectionResult(
+            [],
+            available_nightly,
+            [],
+            [],
+            no_new_candidates=False,
+            availability_checked=True,
+        )
 
     has_new_verified = any(
         _is_run_newer_than_baseline(run.run_id, baseline) for run in available_merge
     )
     if not has_new_verified and not force_issue:
-        return available_merge, available_nightly, [], []
+        return _CollectionResult(
+            available_merge,
+            available_nightly,
+            [],
+            [],
+            no_new_candidates=True,
+            availability_checked=True,
+        )
 
     evaluated_run_ids: list[str] = []
     evaluations: list[LaneEvaluation] = []
@@ -1158,7 +1236,14 @@ def _collect_and_evaluate_runs(
                 )
             )
             evaluated_run_ids.append(run.run_id)
-    return available_merge, available_nightly, evaluated_run_ids, evaluations
+    return _CollectionResult(
+        available_merge,
+        available_nightly,
+        evaluated_run_ids,
+        evaluations,
+        no_new_candidates=False,
+        availability_checked=True,
+    )
 
 
 def _handle_skip_decision(
@@ -1175,6 +1260,7 @@ def _handle_skip_decision(
     evaluated_run_ids: Sequence[str],
     available_merge: Sequence[WorkflowRun],
     available_nightly: Sequence[WorkflowRun],
+    availability_checked: bool,
 ) -> ReminderOutcome:
     prefix = "[dry-run] " if dry_run else ""
     if existing_number is not None and baseline_is_fresh:
@@ -1194,12 +1280,16 @@ def _handle_skip_decision(
         )
         action = "close"
     else:
+        avail_line = (
+            f"{len(available_merge)} merge_group, {len(available_nightly)} nightly"
+            if availability_checked
+            else "unchecked (no runs newer than committed baseline)"
+        )
         summary_md = (
             "## Test duration baseline reminder\n\n"
             f"- **Action:** {prefix}skipped (no issue opened)\n"
             f"- **Reason:** {_sanitise_text(reason)}\n"
-            f"- **Available runs:** {len(available_merge)} merge_group, "
-            f"{len(available_nightly)} nightly\n"
+            f"- **Available runs:** {avail_line}\n"
         )
         action = "skip"
     return ReminderOutcome(
@@ -1324,12 +1414,7 @@ def run_reminder(
         effective_dry_run = True
         forced_dry_run_note = f" (dry-run enforced on non-default ref `{_sanitise_text(str(github_ref))}`)"
 
-    (
-        available_merge,
-        available_nightly,
-        evaluated_run_ids,
-        evaluations,
-    ) = _collect_and_evaluate_runs(
+    collected = _collect_and_evaluate_runs(
         client,
         repo=repo,
         workflow_file=workflow_file,
@@ -1346,12 +1431,15 @@ def run_reminder(
         evaluator=evaluator,
     )
 
-    lane_summaries = summarise_lane_drift(baseline, evaluations, evaluated_run_ids)
+    lane_summaries = summarise_lane_drift(
+        baseline, collected.evaluations, collected.evaluated_run_ids
+    )
     skip, reason, baseline_is_fresh = should_skip_reminder(
         baseline,
-        available_merge,
+        collected.available_merge,
         lane_summaries,
         max_quiet_drift_percent=max_quiet_drift_percent,
+        no_new_candidates=collected.no_new_candidates,
     )
     if force_issue and skip:
         skip = False
@@ -1372,9 +1460,10 @@ def run_reminder(
             dry_run=effective_dry_run,
             run_url=run_url,
             checked_at=checked_at,
-            evaluated_run_ids=evaluated_run_ids,
-            available_merge=available_merge,
-            available_nightly=available_nightly,
+            evaluated_run_ids=collected.evaluated_run_ids,
+            available_merge=collected.available_merge,
+            available_nightly=collected.available_nightly,
+            availability_checked=collected.availability_checked,
         )
 
     return _handle_post_decision(
@@ -1388,9 +1477,9 @@ def run_reminder(
         dry_run=effective_dry_run,
         run_url=run_url,
         checked_at=checked_at,
-        evaluated_run_ids=evaluated_run_ids,
-        available_merge=available_merge,
-        available_nightly=available_nightly,
+        evaluated_run_ids=collected.evaluated_run_ids,
+        available_merge=collected.available_merge,
+        available_nightly=collected.available_nightly,
     )
 
 

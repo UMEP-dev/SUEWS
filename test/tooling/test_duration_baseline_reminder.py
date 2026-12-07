@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 import yaml
@@ -369,8 +370,29 @@ def test_filter_runs_enforces_branch_conclusion_retention_and_dedup() -> None:
 
 def test_has_required_lane_artifacts_checks_expiry_and_all_lanes() -> None:
     arts = _complete_artifacts()
-    assert reminder.has_required_lane_artifacts(arts) is True
+    assert (
+        reminder.has_required_lane_artifacts(
+            arts, require_sharded_lanes=reminder.MERGE_GROUP_SHARDED_LANES
+        )
+        is True
+    )
     assert reminder.has_required_lane_artifacts(_complete_nightly_artifacts()) is True
+
+    # Removing every physics shard leaves only the wheel-job witness artefact;
+    # merge_group runs require sharded physics so this must be rejected, while
+    # an unsharded nightly still qualifies when require_sharded_lanes is empty.
+    only_physics_witness = [
+        a
+        for a in arts
+        if not a["name"].startswith("ci-metrics-physics-cp312-manylinux-x86_64-shard-")
+    ]
+    assert (
+        reminder.has_required_lane_artifacts(
+            only_physics_witness,
+            require_sharded_lanes=reminder.MERGE_GROUP_SHARDED_LANES,
+        )
+        is False
+    )
 
     # Missing shard 2-of-2 fails even though shard 1-of-2 survives.
     missing_shard = [
@@ -403,6 +425,30 @@ def test_has_required_lane_artifacts_checks_expiry_and_all_lanes() -> None:
         for a in arts
     ]
     assert reminder.has_required_lane_artifacts(inconsistent) is False
+
+    # Duplicate shard indices are rejected even when count matches total.
+    duplicate_shard = [
+        {
+            "name": "ci-metrics-native-cp312-manylinux-x86_64-shard-1-of-2",
+            "expired": False,
+        }
+        if a["name"] == "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2"
+        else a
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(duplicate_shard) is False
+
+    # Malformed huge shard totals above MAX_SHARD_TOTAL fail without allocating.
+    huge_total = [
+        {
+            "name": "ci-metrics-native-cp312-manylinux-x86_64-shard-1-of-99999999",
+            "expired": False,
+        }
+        if a["name"].startswith("ci-metrics-native-cp312-manylinux-x86_64-shard-")
+        else a
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(huge_total) is False
 
     missing_lane = [a for a in arts if not a["name"].startswith("ci-metrics-native")]
     assert reminder.has_required_lane_artifacts(missing_lane) is False
@@ -444,24 +490,36 @@ def test_find_open_reminder_issue_ignores_prs_spoofs_and_non_line1_markers() -> 
 
 
 def test_build_regeneration_snippet_handles_schema_nightly_and_empty_runs() -> None:
+    six_runs = ("5001", "5002", "5003", "5004", "5005", "5006")
     snippet = reminder.build_regeneration_snippet(
         schema_version=3,
-        merge_run_ids=("5001", "5002"),
+        merge_run_ids=six_runs,
         nightly_run_ids=("9001",),
         require_nightly=True,
     )
     assert "set -euo pipefail" in snippet
     assert 'tmp_dir="$(mktemp -d)"' in snippet
-    assert "for id in 5001 5002; do" in snippet
+    assert "for id in 5001 5002 5003 5004 5005 5006; do" in snippet
     assert "for id in 9001; do" in snippet
     assert "--baseline-schema 3" in snippet
     assert '"${merge_dirs[@]}" --all-tier-runs "${nightly_dirs[@]}"' in snippet
     assert ".context/runs" not in snippet
 
+    # Fewer than 6 merge runs suppresses --write-baseline and reports the shortfall.
+    shortfall = reminder.build_regeneration_snippet(
+        schema_version=2,
+        merge_run_ids=("5001", "5002"),
+        nightly_run_ids=("9001",),
+        require_nightly=True,
+    )
+    assert "--write-baseline" not in shortfall
+    assert "at least 6 are recommended" in shortfall
+    assert "5001 5002" in shortfall
+
     # Committed baseline has tiers["all"], but no nightly runs qualify -> suppress write.
     suppressed = reminder.build_regeneration_snippet(
         schema_version=2,
-        merge_run_ids=("5001",),
+        merge_run_ids=six_runs,
         nightly_run_ids=(),
         require_nightly=True,
     )
@@ -472,7 +530,7 @@ def test_build_regeneration_snippet_handles_schema_nightly_and_empty_runs() -> N
     # Baseline without tiers["all"] may regenerate without nightly runs.
     no_nightly = reminder.build_regeneration_snippet(
         schema_version=2,
-        merge_run_ids=("5001",),
+        merge_run_ids=six_runs,
         nightly_run_ids=(),
         require_nightly=False,
     )
@@ -504,7 +562,7 @@ def test_regeneration_snippet_isolates_runs_and_aborts_on_download_failure(
     """Generated bash snippet ignores pre-existing runs and stops on gh failure."""
     snippet = reminder.build_regeneration_snippet(
         schema_version=2,
-        merge_run_ids=("5001", "5002"),
+        merge_run_ids=("5001", "5002", "5003", "5004", "5005", "5006"),
         nightly_run_ids=("9001",),
         require_nightly=True,
     )
@@ -573,23 +631,28 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
         schema_version=3,
         generated_from_runs=("1001",),
     )
-    # 2002 is a docs-only merge_group run with zero ci-metrics artefacts;
-    # 2001 has complete artefacts and should be sampled and listed.
+    # 2007 is a docs-only merge_group run with zero ci-metrics artefacts;
+    # 2006..2001 are six complete runs so the regeneration command is emitted.
+    complete_ids = ("2006", "2005", "2004", "2003", "2002", "2001")
+    merge_runs = [_raw_merge_run("2007", created_at="2026-12-06T20:00:00Z")] + [
+        _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
+        for idx, run_id in enumerate(reversed(complete_ids))
+    ]
+    artifacts_by_run: dict[str, list[dict[str, Any]]] = {
+        "2007": [],
+        "9002": _complete_nightly_artifacts(),
+        "9001": [],
+    }
+    for run_id in complete_ids:
+        artifacts_by_run[run_id] = _complete_artifacts()
+
     client = FakeGitHubClient(
-        merge_runs=[
-            _raw_merge_run("2002", created_at="2026-12-06T18:00:00Z"),
-            _raw_merge_run("2001", created_at="2026-12-06T12:00:00Z"),
-        ],
+        merge_runs=merge_runs,
         nightly_runs=[
             _raw_nightly_run("9002", created_at="2026-12-06T03:00:00Z"),
             _raw_nightly_run("9001", created_at="2026-12-05T03:00:00Z"),
         ],
-        artifacts_by_run={
-            "2002": [],
-            "2001": _complete_artifacts(),
-            "9002": _complete_artifacts(),
-            "9001": [],
-        },
+        artifacts_by_run=artifacts_by_run,
     )
     outcome = reminder.run_reminder(
         client,
@@ -609,8 +672,8 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     )
     assert outcome.action == "open"
     assert outcome.issue_number == 3001
-    assert outcome.evaluated_run_ids == ("2001",)
-    assert outcome.available_merge_run_ids == ("2001",)
+    assert outcome.evaluated_run_ids == ("2006", "2005", "2004", "2003", "2002")
+    assert outcome.available_merge_run_ids == complete_ids
     assert outcome.available_nightly_run_ids == ("9002",)
     assert len(client.created_issues) == 1
     created = client.created_issues[0]
@@ -624,10 +687,119 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     assert "**Proposed scope / acceptance criteria**" in body
     assert "**Related**" in body
     assert "--baseline-schema 3" in body
-    assert "for id in 2001; do" in body
-    assert "2002" not in body  # docs-only run excluded from regeneration command
+    assert "for id in 2006 2005 2004 2003 2002 2001; do" in body
+    assert "2007" not in body  # docs-only run excluded from regeneration command
     assert "for id in 9002; do" in body
     assert "9001" not in body
+
+
+def test_run_reminder_preserves_tiers_all_even_without_provenance_runs(
+    tmp_path: Path,
+) -> None:
+    """tiers['all'] with populated lanes and omitted generated_from_runs suppresses writes when no nightly qualifies."""
+    baseline_path = tmp_path / "baseline.json"
+    baseline_path.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "generated_from_runs": ["1001"],
+            "lanes": {
+                lane: {
+                    "total_cpu_seconds": 100.0,
+                    "measured_test_count": 50,
+                    "reference_tests": {f"test/{lane}/test_ref.py::test_a": 2.0},
+                }
+                for lane in ("tooling", "unit", "native", "physics")
+            },
+            "tiers": {
+                "all": {
+                    "lanes": {
+                        lane: {
+                            "total_cpu_seconds": 120.0,
+                            "measured_test_count": 60,
+                            "reference_tests": {
+                                f"test/{lane}/test_ref.py::test_a": 2.0
+                            },
+                        }
+                        for lane in ("tooling", "unit", "native", "physics")
+                    }
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    complete_ids = ("2006", "2005", "2004", "2003", "2002", "2001")
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
+            for idx, run_id in enumerate(reversed(complete_ids))
+        ],
+        nightly_runs=[],
+        artifacts_by_run={run_id: _complete_artifacts() for run_id in complete_ids},
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline_path,
+        now=NOW,
+        dry_run=True,
+        evaluator=_make_fake_evaluator(
+            {"tooling": 2.5, "unit": 0.0, "native": 0.0, "physics": 0.0},
+            counts_by_lane={"tooling": 50, "unit": 50, "native": 50, "physics": 50},
+        ),
+    )
+    assert outcome.action == "open"
+    assert "--write-baseline" not in outcome.summary_markdown
+    assert 'tiers["all"]' in outcome.summary_markdown
+
+
+def test_run_reminder_scans_past_many_docs_only_runs_and_reports_unchecked_shortcut(
+    tmp_path: Path,
+) -> None:
+    """More than 2*max_source_runs docs-only runs must not hide a later complete run."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001",)
+    )
+    # 75 docs-only runs followed by 1 complete run (2001) within retention.
+    docs_runs = [
+        _raw_merge_run(str(3000 + i), created_at="2026-12-06T12:00:00Z")
+        for i in range(75)
+    ]
+    complete_run = _raw_merge_run("2001", created_at="2026-12-05T12:00:00Z")
+    client = FakeGitHubClient(
+        merge_runs=[*docs_runs, complete_run],
+        artifacts_by_run={"2001": _complete_artifacts()},
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        dry_run=True,
+        evaluator=_make_fake_evaluator({
+            "tooling": 3.0,
+            "unit": 0.0,
+            "native": 0.0,
+            "physics": 0.0,
+        }),
+    )
+    assert outcome.action == "open"
+    assert outcome.available_merge_run_ids == ("2001",)
+    assert outcome.evaluated_run_ids == ("2001",)
+    # With only 1 complete run (< 6), drift is still reported while --write-baseline is suppressed.
+    assert "--write-baseline" not in outcome.summary_markdown
+    assert "at least 6 are recommended" in outcome.summary_markdown
+
+    # On the no-new-runs shortcut, availability must be reported as unchecked (not counted).
+    fresh_client = FakeGitHubClient(merge_runs=[_raw_merge_run("1001")])
+    fresh_outcome = reminder.run_reminder(
+        fresh_client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+    )
+    assert fresh_outcome.action == "skip"
+    assert fresh_outcome.available_merge_run_ids == ()
+    assert "unchecked" in fresh_outcome.summary_markdown
 
 
 def test_run_reminder_updates_existing_bot_issue_without_duplicating(
@@ -961,16 +1133,23 @@ def test_subprocess_client_paginates_open_issues_and_fails_on_cap(
         }
     ]
 
+    requested_pages: list[str] = []
+
     def _fake_run_gh(args: Sequence[str], *, stdin_json=None) -> str:
         endpoint = args[1]
-        if "page=1" in endpoint:
+        page_vals = parse_qs(urlsplit(endpoint).query).get("page")
+        assert page_vals and len(page_vals) == 1
+        page = page_vals[0]
+        requested_pages.append(page)
+        if page == "1":
             return json.dumps(page1)
-        if "page=2" in endpoint:
+        if page == "2":
             return json.dumps(page2)
         return "[]"
 
     monkeypatch.setattr(client, "_run_gh", _fake_run_gh)
     issues = client.list_open_issues("UMEP-dev/SUEWS", creator="github-actions[bot]")
+    assert requested_pages == ["1", "2"]
     assert len(issues) == 101
     found = reminder.find_open_reminder_issue(issues)
     assert found is not None and found["number"] == 101
@@ -1079,34 +1258,55 @@ def test_workflow_contract_security_permissions_and_pins() -> None:
     assert "workflow_dispatch" in triggers
     assert wf["permissions"] == {}
 
-    job = wf["jobs"]["remind"]
-    assert job["permissions"] == {
+    jobs = wf["jobs"]
+    assert set(jobs) == {"remind", "preview"}
+
+    remind_job = jobs["remind"]
+    assert remind_job["if"] == "github.ref == 'refs/heads/master'"
+    assert remind_job["permissions"] == {
         "contents": "read",
         "actions": "read",
         "issues": "write",
     }
-    assert job["timeout-minutes"] <= 30
-    assert job["concurrency"]["cancel-in-progress"] is False
+    assert remind_job["timeout-minutes"] <= 30
+    assert remind_job["concurrency"]["cancel-in-progress"] is False
 
-    steps = job["steps"]
-    checkout = steps[0]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"]["persist-credentials"] is False
-    sparse = checkout["with"]["sparse-checkout"]
-    for required_path in (
-        "scripts/lint/check_cost_markers.py",
-        "scripts/lint/check_test_duration.py",
-        "scripts/lint/test_duration_baseline.json",
-        ".github/scripts",
-    ):
-        assert required_path in sparse
+    preview_job = jobs["preview"]
+    assert (
+        preview_job["if"]
+        == "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'"
+    )
+    assert preview_job["permissions"] == {
+        "contents": "read",
+        "actions": "read",
+        "issues": "read",
+    }
+    assert preview_job["timeout-minutes"] <= 30
 
-    for step in steps:
-        if "uses" in step:
-            assert _SHA_PIN_RE.fullmatch(step["uses"]), step["uses"]
-        if "run" in step:
-            assert "${{" not in step["run"], "Pass expressions via env:, not run:"
-            assert step["env"]["REMINDER_REF"] == "${{ github.ref }}"
+    for job_name, job in jobs.items():
+        if job_name != "remind":
+            assert job["permissions"].get("issues") != "write"
+        steps = job["steps"]
+        checkout = steps[0]
+        assert checkout["uses"].startswith("actions/checkout@")
+        assert checkout["with"]["persist-credentials"] is False
+        sparse = checkout["with"]["sparse-checkout"]
+        for required_path in (
+            "scripts/lint/check_cost_markers.py",
+            "scripts/lint/check_test_duration.py",
+            "scripts/lint/test_duration_baseline.json",
+            ".github/scripts",
+        ):
+            assert required_path in sparse
+
+        for step in steps:
+            if "uses" in step:
+                assert _SHA_PIN_RE.fullmatch(step["uses"]), step["uses"]
+            if "run" in step:
+                assert "${{" not in step["run"], "Pass expressions via env:, not run:"
+                assert step["env"]["REMINDER_REF"] == "${{ github.ref }}"
+                if job_name == "preview":
+                    assert step["env"]["INPUT_DRY_RUN"] == "true"
 
     path_filters = yaml.safe_load(PATH_FILTERS_PATH.read_text(encoding="utf-8"))
     assert ".github/workflows/duration-baseline-reminder.yml" in path_filters["ci"]

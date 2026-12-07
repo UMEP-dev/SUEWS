@@ -26,10 +26,12 @@ how much each kind of test slows down, not only in overall speed. Each value is
 ``None`` when the platform does not expose it.
 
 A lane that runs its ``serial`` modules in a second pytest invocation, without
-xdist workers, still publishes one document: ``merge`` folds the second
-pass's document into the first (``merge_serial_pass``), so the per-test
-records, outcomes and inventory cover both passes while ``execution`` keeps
-describing the parallel pass and gains an additive ``serial_pass`` summary.
+xdist workers, can still publish one document: ``merge --output`` combines
+the two passes' documents (``merge_serial_pass``) into the lane's document,
+so the per-test records, outcomes and inventory cover both passes while
+``execution`` keeps describing the parallel pass and gains an additive
+``serial_pass`` summary. The lane's document is written only when both
+passes finished and the merge is exact.
 """
 
 from __future__ import annotations
@@ -739,8 +741,38 @@ def _hardware_summary(environment: dict[str, Any]) -> str:
     return f"{model_text} ({logical_cpus} logical)"
 
 
-def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
-    """Append a compact human view to the GitHub Actions step summary."""
+def _max_worker_peak(execution: dict[str, Any]) -> str:
+    """Render the largest worker peak RSS, or ``none`` without measured workers."""
+    worker_peaks = [
+        worker["peak_rss_bytes"]["value"]
+        for worker in execution["workers"]
+        if worker["peak_rss_bytes"]["available"]
+    ]
+    if not worker_peaks:
+        return "none"
+    return f"{max(worker_peaks) / (1024 * 1024):.1f} MiB"
+
+
+def _serial_pass_rows(execution: dict[str, Any]) -> tuple[str, list[str]]:
+    """Return the worker rows' scope label and the serial pass's own rows.
+
+    After a merge the worker rows describe the parallel pass only, while the
+    counts and phases cover both passes; the label says so, and two rows show
+    the second pass.
+    """
+    serial_pass = execution.get("serial_pass")
+    if not serial_pass:
+        return "", []
+    return " (parallel pass)", [
+        f"| Serial pass tests | {serial_pass['node_count']} |",
+        f"| Serial pass session | {serial_pass['session_seconds']:.3f} s |",
+    ]
+
+
+def _summary_lines(
+    metrics: dict[str, Any], heading: str = "## Pytest CI metrics"
+) -> list[str]:
+    """Render a document as the step summary's table and grouped warnings."""
     phases = metrics["phases"]
     inventory = metrics["inventory"]
     execution = metrics["execution"]
@@ -749,32 +781,26 @@ def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
     cpu = resources["process_tree_cpu_seconds"]
     rss = resources["process_tree_peak_rss_bytes"]
     cpu_value = f"{cpu['value']:.3f} s" if cpu["available"] else cpu["status"]
-    rss_value = _format_bytes(rss)
-    controller_value = _format_bytes(resources["controller_peak_rss_bytes"])
-    worker_peaks = [
-        worker["peak_rss_bytes"]["value"]
-        for worker in execution["workers"]
-        if worker["peak_rss_bytes"]["available"]
-    ]
-    worker_value = (
-        f"{max(worker_peaks) / (1024 * 1024):.1f} MiB" if worker_peaks else "none"
-    )
+    scope, serial_rows = _serial_pass_rows(execution)
     lines = [
-        "## Pytest CI metrics",
+        heading,
         "",
         "| Measurement | Value |",
         "|---|---:|",
         f"| Runner CPU | {_hardware_summary(metrics['environment'])} |",
         f"| Collected tests | {inventory['node_count']} |",
-        f"| Effective workers | {execution['effective_worker_count']} |",
+        f"| Effective workers{scope} | {execution['effective_worker_count']} |",
         f"| Collection | {phases['collection']['duration_seconds']:.3f} s |",
         f"| Tests | {phases['tests']['duration_seconds']:.3f} s |",
         f"| Session | {phases['session']['duration_seconds']:.3f} s |",
-        f"| Worker finish skew | {execution['worker_finish_skew_seconds']:.3f} s |",
+        f"| Worker finish skew{scope} | "
+        f"{execution['worker_finish_skew_seconds']:.3f} s |",
+        *serial_rows,
         f"| Process-tree CPU | {cpu_value} |",
-        f"| Process-tree peak RSS | {rss_value} |",
-        f"| Controller peak RSS | {controller_value} |",
-        f"| Max worker peak RSS | {worker_value} |",
+        f"| Process-tree peak RSS | {_format_bytes(rss)} |",
+        "| Controller peak RSS | "
+        f"{_format_bytes(resources['controller_peak_rss_bytes'])} |",
+        f"| Max worker peak RSS{scope} | {_max_worker_peak(execution)} |",
         "",
         f"Coverage fingerprint: `{inventory['node_id_sha256']}`",
         "",
@@ -799,10 +825,19 @@ def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
     else:
         lines.append("No warnings recorded.")
     lines.append("")
+    return lines
 
+
+def _write_step_summary(path: Path, lines: list[str]) -> None:
+    """Append lines to the GitHub Actions step summary."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as summary:
         summary.write("\n".join(lines))
+
+
+def _append_step_summary(path: Path, metrics: dict[str, Any]) -> None:
+    """Append a compact human view to the GitHub Actions step summary."""
+    _write_step_summary(path, _summary_lines(metrics))
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
@@ -1038,8 +1073,10 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 # xdist workers (gh#2705), so that a heavy module fixture does not compete with
 # the other workers for the runner's CPUs. The consumers of a lane's metrics
 # (the core-test guard, the cost-marker and duration checks, the step summary)
-# expect one document per lane and shard, so the second pass's document is
-# folded into the first rather than published beside it.
+# expect one document per lane and shard, so the two passes' documents are
+# merged into it rather than published side by side. The merge writes that
+# document only on success, so a lane whose metrics cannot be merged exactly
+# publishes none and its consumers see it as missing, not as a partial run.
 
 # Pytest's exit status when a run selected no tests.
 NO_TESTS_COLLECTED = int(pytest.ExitCode.NO_TESTS_COLLECTED)
@@ -1049,21 +1086,95 @@ class MetricsMergeError(ValueError):
     """Raised when two metrics documents cannot be merged exactly."""
 
 
-def _recorded_node_ids(document: dict[str, Any], label: str) -> list[str]:
-    """Return a document's node ids, checked against its inventory fingerprint.
+def _field(document: dict[str, Any], label: str, *keys: str, kind: Any) -> Any:
+    """Return ``document[keys[0]][keys[1]]...``, refusing a missing key or wrong type."""
+    value: Any = document
+    for depth, key in enumerate(keys):
+        if not isinstance(value, dict) or key not in value:
+            raise MetricsMergeError(f"{label}: missing {'.'.join(keys[: depth + 1])}")
+        value = value[key]
+    if (isinstance(value, bool) and kind is not bool) or not isinstance(value, kind):
+        raise MetricsMergeError(
+            f"{label}: {'.'.join(keys)} is {type(value).__name__}, "
+            f"expected {getattr(kind, '__name__', kind)}"
+        )
+    return value
+
+
+def _check_structure(document: Any, label: str) -> None:
+    """Refuse a document that lacks a field the merge reads, or has it mistyped."""
+    if not isinstance(document, dict):
+        raise MetricsMergeError(f"{label}: not a JSON object")
+    number = (int, float)
+    _field(document, label, "result", "exit_code", kind=int)
+    _field(document, label, "result", "outcomes", kind=dict)
+    for phase in ("collection", "session", "tests"):
+        _field(document, label, "phases", phase, "duration_seconds", kind=number)
+    _field(document, label, "inventory", "node_count", kind=int)
+    _field(document, label, "inventory", "node_id_sha256", kind=str)
+    _field(document, label, "execution", "effective_worker_count", kind=int)
+    _field(document, label, "execution", "xdist", kind=bool)
+    _field(document, label, "execution", "workers", kind=list)
+    _field(document, label, "execution", "worker_finish_skew_seconds", kind=number)
+    _field(document, label, "resources", "sample_count", kind=int)
+    for name in (
+        "process_tree_cpu_seconds",
+        "process_tree_peak_rss_bytes",
+        "controller_peak_rss_bytes",
+    ):
+        if _field(document, label, "resources", name, "available", kind=bool):
+            _field(document, label, "resources", name, "value", kind=number)
+    _field(document, label, "tests", kind=list)
+    for record in _field(document, label, "warnings", kind=list):
+        if not (
+            isinstance(record, dict)
+            and isinstance(record.get("category"), str)
+            and isinstance(record.get("normalised_message"), str)
+            and isinstance(record.get("count"), int)
+        ):
+            raise MetricsMergeError(f"{label}: malformed warning record {record!r}")
+
+
+def _complete_node_ids(document: dict[str, Any], label: str) -> list[str]:
+    """Return a document's node ids once it is shown to describe a finished session.
 
     The document stores the inventory only as a count and a hash, so the node
-    ids come from the per-test records. They reproduce the inventory exactly
-    when every collected test reported; an interrupted session does not, and
-    is refused rather than merged into a fingerprint nobody can check.
+    ids come from the per-test records. A finished session has one record per
+    collected test, each with a terminal outcome, and those outcomes add up
+    to ``result.outcomes``. A session that stopped part-way can still list
+    every collected node (a record is created at setup) while the last test
+    has no outcome, so all three conditions are checked, and a document that
+    fails any of them is refused rather than merged.
     """
-    node_ids = [str(record["node_id"]) for record in document["tests"]]
+    node_ids: list[str] = []
+    recorded: Counter[str] = Counter()
+    for record in document["tests"]:
+        node_id = record.get("node_id") if isinstance(record, dict) else None
+        if not isinstance(node_id, str):
+            raise MetricsMergeError(f"{label}: malformed per-test record {record!r}")
+        outcome = record.get("outcome")
+        if outcome not in OUTCOME_NAMES:
+            raise MetricsMergeError(
+                f"{label}: {node_id} has no terminal outcome ({outcome!r}); "
+                "the session did not finish every collected test"
+            )
+        node_ids.append(node_id)
+        recorded[outcome] += 1
     if len(set(node_ids)) != len(node_ids):
         raise MetricsMergeError(f"{label}: per-test records repeat a node id")
+    reported = document["result"]["outcomes"]
+    counted = {name: recorded[name] for name in OUTCOME_NAMES}
+    if counted != {name: reported.get(name, 0) for name in OUTCOME_NAMES} or any(
+        name not in OUTCOME_NAMES and count for name, count in reported.items()
+    ):
+        raise MetricsMergeError(
+            f"{label}: the per-test outcomes {counted} do not add up to "
+            f"result.outcomes {reported}"
+        )
     if _inventory(node_ids) != document["inventory"]:
         raise MetricsMergeError(
             f"{label}: the per-test records ({len(node_ids)}) do not reproduce the "
-            f"inventory ({document['inventory'].get('node_count')} collected); "
+            f"inventory ({document['inventory']['node_count']} collected); "
             "the session did not report every collected test"
         )
     return node_ids
@@ -1143,18 +1254,26 @@ def merge_serial_pass(
     Raises
     ------
     MetricsMergeError
-        If the schema versions differ, either document's per-test records do
-        not reproduce its inventory, or a node id ran in both passes.
+        If either document has another schema version, lacks a field the
+        merge reads or has it mistyped, or does not describe a finished
+        session (a per-test record without a terminal outcome, outcomes that
+        do not add up to ``result.outcomes``, or records that do not
+        reproduce the inventory); or if a node id ran in both passes. Both
+        documents are checked whatever their exit status, so a pass that
+        selected nothing cannot carry an inconsistent partner through.
     """
     for label, payload in (("parallel pass", document), ("serial pass", serial)):
+        if not isinstance(payload, dict):
+            raise MetricsMergeError(f"{label}: not a JSON object")
         if payload.get("schema_version") != SCHEMA_VERSION:
             raise MetricsMergeError(
                 f"{label}: schema version {payload.get('schema_version')!r}, "
                 f"expected {SCHEMA_VERSION}"
             )
+        _check_structure(payload, label)
     serial_exit = serial["result"]["exit_code"]
-    parallel_ids = _recorded_node_ids(document, "parallel pass")
-    serial_ids = _recorded_node_ids(serial, "serial pass")
+    parallel_ids = _complete_node_ids(document, "parallel pass")
+    serial_ids = _complete_node_ids(serial, "serial pass")
     shared = sorted(set(parallel_ids) & set(serial_ids))
     if shared:
         raise MetricsMergeError(
@@ -1225,62 +1344,129 @@ def merge_serial_pass(
     }
 
 
-def _merge_command(document_path: Path, serial_path: Path) -> int:
-    """Fold ``serial_path`` into ``document_path`` and write the step summary.
+def _load_document(path: Path, label: str) -> dict[str, Any]:
+    """Read one pass's metrics, turning every input failure into a refusal."""
+    if not path.is_file():
+        raise MetricsMergeError(f"{label}: {path} was not written")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as error:
+        raise MetricsMergeError(
+            f"{label}: {path} could not be read ({error})"
+        ) from error
+    except ValueError as error:
+        raise MetricsMergeError(
+            f"{label}: {path} is not valid JSON ({error})"
+        ) from error
+    if not isinstance(document, dict):
+        raise MetricsMergeError(f"{label}: {path} does not hold a JSON object")
+    return document
+
+
+def _failure_summary(
+    output: Path, reason: str, parallel: dict[str, Any] | None
+) -> list[str]:
+    """Explain a refused merge, then show the parallel pass alone if it renders."""
+    lines = [
+        "## Pytest CI metrics: not merged",
+        "",
+        f"[X] The two passes' metrics were not merged, so `{output}` was not "
+        f"written: {reason}",
+        "",
+    ]
+    if parallel is None:
+        return lines
+    try:
+        table = _summary_lines(parallel, heading="### Parallel pass only")
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return [*lines, "The parallel pass's document could not be rendered.", ""]
+    return [
+        *lines,
+        "The parallel pass's own measurements follow; they leave out the serial pass.",
+        "",
+        *table,
+    ]
+
+
+def _merge_into(
+    output: Path, parallel: dict[str, Any], serial_path: Path
+) -> dict[str, Any]:
+    """Merge the serial pass's document into ``parallel`` and write ``output``."""
+    merged = merge_serial_pass(parallel, _load_document(serial_path, "serial pass"))
+    _write_json(output, merged)
+    return merged
+
+
+def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
+    """Merge two passes' documents into ``output`` and write the step summary.
 
     Both pytest passes run with the step summary switched off, so the lane
-    gets one summary table, of the document it publishes. Returns 1 when
-    there is nothing to merge into, when the serial pass wrote no document,
-    or when the merge is refused; the document is then left as the parallel
-    pass wrote it.
+    gets one summary block from here. ``output`` is written only when the
+    merge succeeds. Any failure (an input missing, unreadable, not JSON, or
+    lacking or mistyping a field; a refused merge; a failed write) returns 1,
+    leaves no file at ``output`` (one left there earlier is removed), and
+    writes a summary block that says why.
     """
-    if not document_path.is_file():
-        print(
-            f"[X] {document_path}: the parallel pass wrote no metrics", file=sys.stderr
-        )
-        return 1
-    document = json.loads(document_path.read_text(encoding="utf-8"))
-    status = 0
-    merged = document
-    if not serial_path.is_file():
-        print(f"[X] {serial_path}: the serial pass wrote no metrics", file=sys.stderr)
-        status = 1
+    parallel: dict[str, Any] | None = None
+    reason = ""
+    merged: dict[str, Any] = {}
+    overwrites_input = output.resolve() in {
+        parallel_path.resolve(),
+        serial_path.resolve(),
+    }
+    if overwrites_input:
+        reason = f"the output {output} must differ from both input documents"
     else:
-        serial = json.loads(serial_path.read_text(encoding="utf-8"))
         try:
-            merged = merge_serial_pass(document, serial)
+            parallel = _load_document(parallel_path, "parallel pass")
+            merged = _merge_into(output, parallel, serial_path)
         except MetricsMergeError as error:
-            print(f"[X] metrics not merged: {error}", file=sys.stderr)
-            status = 1
-    if merged is not document:
-        _write_json(document_path, merged)
-        print(
-            f"[OK] merged the serial pass ({merged['execution']['serial_pass']['node_count']} "
-            f"tests, exit status {merged['execution']['serial_pass']['exit_code']}) into "
-            f"{document_path} ({merged['inventory']['node_count']} tests in all)"
-        )
+            reason = str(error)
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            reason = f"malformed metrics document ({type(error).__name__}: {error})"
+        except OSError as error:
+            reason = f"{output} could not be written ({error})"
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if reason:
+        if not overwrites_input:
+            output.unlink(missing_ok=True)
+        print(f"[X] metrics not merged: {reason}", file=sys.stderr)
+        if summary:
+            _write_step_summary(
+                Path(summary), _failure_summary(output, reason, parallel)
+            )
+        return 1
+    serial_pass = merged["execution"]["serial_pass"]
+    print(
+        f"[OK] merged the serial pass ({serial_pass['node_count']} tests, exit "
+        f"status {serial_pass['exit_code']}) with the parallel pass into {output} "
+        f"({merged['inventory']['node_count']} tests in all)"
+    )
     if summary:
         _append_step_summary(Path(summary), merged)
-    return status
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Command-line entry point: ``merge DOCUMENT SERIAL``."""
+    """Command-line entry point: ``merge --output CANONICAL PARALLEL SERIAL``."""
     parser = argparse.ArgumentParser(
         description="Tools for the pytest CI metrics documents this plugin writes."
     )
     commands = parser.add_subparsers(dest="command", required=True)
     merge = commands.add_parser(
         "merge",
-        help="Fold a serial pass's metrics into the lane's document, in place.",
+        help="Merge a lane's parallel and serial passes into one document.",
     )
     merge.add_argument(
-        "document", type=Path, help="metrics of the parallel pass (rewritten)"
+        "--output",
+        type=Path,
+        required=True,
+        help="the lane's document, written only if the merge succeeds",
     )
+    merge.add_argument("parallel", type=Path, help="metrics of the parallel pass")
     merge.add_argument("serial", type=Path, help="metrics of the serial pass")
     args = parser.parse_args(argv)
-    return _merge_command(args.document, args.serial)
+    return _merge_command(args.output, args.parallel, args.serial)
 
 
 if __name__ == "__main__":

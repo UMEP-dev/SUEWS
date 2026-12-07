@@ -707,7 +707,7 @@ def test_evaluate_run_dir_invokes_real_check_test_duration_script(
             "lane": lane,
             "tests": [
                 {
-                    "nodeid": nodeid,
+                    "node_id": node_id,
                     "outcome": "passed",
                     "markers": [lane],
                     "marker_reasons": {},
@@ -718,8 +718,14 @@ def test_evaluate_run_dir_invokes_real_check_test_duration_script(
                         "teardown": 0.0,
                         "total": 2.0,
                     },
+                    "wall_seconds": {
+                        "setup": 0.0,
+                        "call": 2.4,
+                        "teardown": 0.0,
+                        "total": 2.4,
+                    },
                 }
-                for nodeid in refs
+                for node_id in refs
             ],
         }
         (lane_dir / f"{lane}.json").write_text(

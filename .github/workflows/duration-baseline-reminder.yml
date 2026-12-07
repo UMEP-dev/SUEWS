@@ -1,0 +1,67 @@
+name: Test duration baseline reminder
+
+# Weekly maintainer reminder for the Gate G6 CI test-duration baseline (#2700).
+# Evaluates recent green merge_group runs on master against
+# scripts/lint/test_duration_baseline.json and opens or updates one rolling
+# reminder issue assigned to and tagging the maintainer when the baseline has
+# drifted or measured-test counts have changed. Uses the default GITHUB_TOKEN
+# (no extra secrets, no automated PRs). Failure alerts for this workflow itself
+# are still handled by scheduled-run-tracker.yml.
+on:
+  schedule:
+    - cron: '30 6 * * 1'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Evaluate recent runs and print summary without opening or editing an issue'
+        required: false
+        type: boolean
+        default: false
+      force_issue:
+        description: 'Open or update the reminder issue even when drift is within threshold'
+        required: false
+        type: boolean
+        default: false
+      sample_runs:
+        description: 'Number of recent green merge_group runs to sample (1-15)'
+        required: false
+        type: string
+        default: '5'
+
+permissions: {}
+
+jobs:
+  remind:
+    name: Check duration baseline drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: duration-baseline-reminder
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          sparse-checkout: |
+            scripts/lint/check_cost_markers.py
+            scripts/lint/check_test_duration.py
+            scripts/lint/test_duration_baseline.json
+            .github/scripts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
+        with:
+          python-version: '3.12'
+
+      - name: Evaluate recent master merge-queue runs and post reminder if drifted
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REMINDER_ASSIGNEE: sunt05
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_FORCE_ISSUE: ${{ inputs.force_issue }}
+          INPUT_SAMPLE_RUNS: ${{ inputs.sample_runs }}
+        run: python3 .github/scripts/duration_baseline_reminder.py

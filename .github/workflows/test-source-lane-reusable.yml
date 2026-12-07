@@ -174,12 +174,17 @@ jobs:
           # selection is empty, and counts only when both are empty, as one
           # pass would. The step exits with the larger pytest status of the
           # passes that selected tests (5 when neither did), the status the
-          # merged metrics record; if that is 0, with the merge's status. The
-          # serial pass's metrics are folded into the lane's document, which
-          # also writes the one step-summary table.
+          # merged metrics record; if that is 0, with the merge's status. Each
+          # pass writes its metrics under $RUNNER_TEMP, and the merge writes the
+          # lane's document under ci-metrics/ only if it succeeds, so a lane whose
+          # metrics cannot be merged uploads none and the guards downstream see
+          # it as missing rather than as a document of one pass. The merge also
+          # writes the one step-summary block.
+          PARALLEL_METRICS="$RUNNER_TEMP/ci-metrics-parallel-pass.json"
           SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
           parallel_status=0
-          GITHUB_STEP_SUMMARY='' python -m pytest -p scripts.suews.pytest_ci_metrics test \
+          GITHUB_STEP_SUMMARY='' SUEWS_CI_METRICS="$PARALLEL_METRICS" \
+            python -m pytest -p scripts.suews.pytest_ci_metrics test \
             -m "($MARKER_EXPR) and not serial" -v --tb=short --durations=25 -n 4 --dist worksteal \
             "${SHARD_ARGS[@]}" || parallel_status=$?
           serial_status=0
@@ -196,8 +201,8 @@ jobs:
             test_status=$(( parallel_status > serial_status ? parallel_status : serial_status ))
           fi
           merge_status=0
-          python scripts/suews/pytest_ci_metrics.py merge "$SUEWS_CI_METRICS" "$SERIAL_METRICS" \
-            || merge_status=$?
+          python scripts/suews/pytest_ci_metrics.py merge --output "$SUEWS_CI_METRICS" \
+            "$PARALLEL_METRICS" "$SERIAL_METRICS" || merge_status=$?
           echo "tests: ${test_status}; metrics merge: ${merge_status}"
           if (( test_status != 0 )); then exit "$test_status"; fi
           exit "$merge_status"

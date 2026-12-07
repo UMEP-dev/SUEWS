@@ -7,7 +7,9 @@ from ``test-source-lane-reusable.yml`` under bash, with stub ``python`` and
 ``uv`` commands on ``PATH`` that return controlled exit statuses, and check
 the status the step exits with against the rule the merged document records:
 the larger pytest status of the passes that selected tests, 5 when neither
-did, and otherwise the merge's status.
+did, and otherwise the merge's status. They also check what each call is
+given: the worker count of each pass, the shared shard, the metrics path of
+each pass under ``$RUNNER_TEMP``, and the merge's inputs and ``--output``.
 """
 
 from __future__ import annotations
@@ -34,11 +36,17 @@ _BASH_SKIP = pytest.mark.skipif(
     reason="the workflow step is a bash script; it runs on Linux CI runners",
 )
 
-# Each pytest pass is told apart by its marker expression; the merge and the
-# dependency export by their script paths. Anything else is a call the step
-# should not make, and fails loudly.
+# Each call is logged as the metrics path it was given in SUEWS_CI_METRICS
+# and its arguments, separated by the ASCII unit separator, so the test reads
+# back the exact argument vectors. Each pytest pass is told apart by its
+# marker expression; the merge and the dependency export by their script
+# paths. Anything else is a call the step should not make, and fails loudly.
 _PYTHON_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$*" >> "$STUB_LOG"
+{
+  printf '%s' "${SUEWS_CI_METRICS:-}"
+  for argument in "$@"; do printf '\\037%s' "$argument"; done
+  printf '\\n'
+} >> "$STUB_LOG"
 case "$*" in
   *"-m pytest"*"and not serial"*) exit "$STUB_PARALLEL" ;;
   *"-m pytest"*"and serial"*) exit "$STUB_SERIAL" ;;
@@ -51,9 +59,10 @@ exit 99
 """
 
 _UV_STUB = """#!/usr/bin/env bash
-printf 'uv %s\\n' "$*" >> "$STUB_LOG"
 exit 0
 """
+
+Call = tuple[str, list[str]]
 
 
 def _step_script() -> str:
@@ -74,8 +83,11 @@ def _write_stub(directory: Path, name: str, body: str) -> None:
 
 def _run_step(
     tmp_path: Path, parallel: int, serial: int, merge: int = 0
-) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Run the step with stubbed statuses; return the result and the call log."""
+) -> tuple[subprocess.CompletedProcess[str], list[Call]]:
+    """Run the step with stubbed statuses; return the result and the calls.
+
+    Each call is the ``SUEWS_CI_METRICS`` value it saw and its arguments.
+    """
     stubs = tmp_path / "bin"
     stubs.mkdir()
     _write_stub(stubs, "python", _PYTHON_STUB)
@@ -109,7 +121,26 @@ def _run_step(
         check=False,
         timeout=60,
     )
-    return result, log.read_text(encoding="utf-8").splitlines()
+    calls = []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        metrics, *argv = line.split("\x1f")
+        calls.append((metrics, argv))
+    return result, calls
+
+
+def _pytest_calls(calls: list[Call]) -> list[Call]:
+    return [call for call in calls if call[1][:2] == ["-m", "pytest"]]
+
+
+def _merge_calls(calls: list[Call]) -> list[Call]:
+    return [call for call in calls if call[1][1:2] == ["merge"]]
+
+
+def _after(argv: list[str], flag: str, count: int = 1) -> list[str]:
+    """Return the ``count`` arguments that follow ``flag``."""
+    assert flag in argv, argv
+    start = argv.index(flag) + 1
+    return argv[start : start + count]
 
 
 @_BASH_SKIP
@@ -133,11 +164,8 @@ def test_step_exits_with_the_larger_pytest_status(
     result, calls = _run_step(tmp_path, parallel, serial)
 
     assert result.returncode == expected, result.stdout + result.stderr
-    pytest_calls = [call for call in calls if "-m pytest" in call]
-    assert len(pytest_calls) == 2
-    assert "(unit) and not serial" in pytest_calls[0]
-    assert "(unit) and serial" in pytest_calls[1]
-    assert "pytest_ci_metrics.py merge" in calls[-1]
+    assert len(_pytest_calls(calls)) == 2
+    assert _merge_calls(calls) == [calls[-1]]
     # The raw statuses are reported before 5 is read as "selected nothing".
     assert f"parallel pass {parallel}, serial pass {serial}" in result.stdout
 
@@ -148,7 +176,7 @@ def test_step_fails_when_only_the_merge_fails(tmp_path: Path) -> None:
     result, calls = _run_step(tmp_path, 0, 0, merge=1)
 
     assert result.returncode == 1, result.stdout + result.stderr
-    assert sum("pytest_ci_metrics.py merge" in call for call in calls) == 1
+    assert len(_merge_calls(calls)) == 1
 
 
 @_BASH_SKIP
@@ -157,3 +185,40 @@ def test_a_failing_pass_outranks_a_failing_merge(tmp_path: Path) -> None:
     result, _ = _run_step(tmp_path, 0, 2, merge=1)
 
     assert result.returncode == 2, result.stdout + result.stderr
+
+
+@_BASH_SKIP
+def test_step_runs_the_passes_and_the_merge_with_the_right_arguments(
+    tmp_path: Path,
+) -> None:
+    """Worker counts, shard, metrics paths and merge paths, call by call."""
+    _, calls = _run_step(tmp_path, 0, 0)
+    runner_temp = tmp_path / "runner"
+    parallel_metrics = str(runner_temp / "ci-metrics-parallel-pass.json")
+    serial_metrics = str(runner_temp / "ci-metrics-serial-pass.json")
+
+    (parallel_env, parallel_argv), (serial_env, serial_argv) = _pytest_calls(calls)
+    # The parallel pass runs on four xdist workers, the serial pass on none.
+    assert parallel_argv[parallel_argv.index("-m", 2) + 1] == "(unit) and not serial"
+    assert _after(parallel_argv, "-n") == ["4"]
+    assert _after(parallel_argv, "--dist") == ["worksteal"]
+    assert serial_argv[serial_argv.index("-m", 2) + 1] == "(unit) and serial"
+    assert _after(serial_argv, "-n") == ["0"]
+    assert "--dist" not in serial_argv
+    # Both passes take their tests from the same shard.
+    shard = ["scripts.suews.pytest_shard", "--suews-shard", "1/2"]
+    assert parallel_argv[parallel_argv.index("scripts.suews.pytest_shard") :] == shard
+    assert serial_argv[serial_argv.index("scripts.suews.pytest_shard") :] == shard
+    # Each pass writes its metrics under RUNNER_TEMP, outside ci-metrics/.
+    assert parallel_env == parallel_metrics
+    assert serial_env == serial_metrics
+    # The merge reads both and writes the lane's document under ci-metrics/.
+    ((_, merge_argv),) = _merge_calls(calls)
+    assert merge_argv == [
+        "scripts/suews/pytest_ci_metrics.py",
+        "merge",
+        "--output",
+        "ci-metrics/unit.json",
+        parallel_metrics,
+        serial_metrics,
+    ]

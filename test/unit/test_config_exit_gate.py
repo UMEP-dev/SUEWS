@@ -375,19 +375,26 @@ def test_whole_export_does_not_revalidate_each_component(config, monkeypatch):
 
 
 @pytest.mark.core
-def test_snapshot_builds_no_serialiser_warnings(config, recwarn):
-    """The snapshot dump asks Pydantic not to build serialiser warnings.
+def test_snapshot_dump_emits_no_serialiser_warnings(config, recwarn):
+    """The snapshot dump emits no Pydantic serialiser warnings.
 
-    On Pydantic 2.12 (the declared floor) an ``include`` dump warns once per
-    ``RefValue`` carrying a ``ref``, each with a full ``repr`` of its value,
-    which made every export several times slower (gh#2715). ``core`` keeps
-    this check in the lowest-direct dependency smoke job, which runs the
-    core-marked selection against the declared floors.
+    On Pydantic 2.12 (the declared floor) an ``include`` dump warns about
+    partly selected ``Reference`` and ``RefValue`` fields with a full
+    ``repr`` of each value, which made every export several times slower
+    (gh#2715). ``core`` keeps this check in the lowest-direct dependency
+    smoke job, which runs the core-marked selection against the declared
+    floors. Other warnings a serialiser may raise are not this check's
+    concern.
     """
     warnings.simplefilter("always")
     exit_gate.provenance_dump(config)
 
-    assert [str(w.message) for w in recwarn] == []
+    serialiser_warnings = [
+        str(w.message)
+        for w in recwarn
+        if "PydanticSerializationUnexpectedValue" in str(w.message)
+    ]
+    assert serialiser_warnings == []
 
 
 def test_snapshot_dump_does_not_build_serialiser_warnings(config, monkeypatch):

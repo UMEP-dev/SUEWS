@@ -1029,10 +1029,12 @@ def test_forcing_file_list_migrates_to_forcing_subobject():
     assert out["model"]["control"]["forcing"] == {"file": ["a.txt", "b.txt"]}
 
 
-def test_forcing_both_keys_new_wins():
-    """If both ``forcing_file`` and ``forcing.file`` exist, the new shape
-    wins and the legacy key is dropped — mirrors the output handler
-    precedence and the in-memory ``_coerce_legacy_forcing_file`` semantics."""
+def test_forcing_both_keys_are_refused():
+    """``forcing_file`` beside ``forcing.file`` is refused, not resolved.
+
+    Two spellings of one field are an error (gh#2690); the handler checks
+    before it moves, so neither value is kept and nothing changes.
+    """
     from supy.util.converter.yaml_upgrade import _apply_forcing_subobject_restructure
 
     cfg = {
@@ -1044,9 +1046,11 @@ def test_forcing_both_keys_new_wins():
             },
         },
     }
-    out = _apply_forcing_subobject_restructure(cfg)
-    assert "forcing_file" not in out["model"]["control"]
-    assert out["model"]["control"]["forcing"] == {"file": "new.txt"}
+    before = deepcopy(cfg)
+    with pytest.raises(SpellingClashError) as caught:
+        _apply_forcing_subobject_restructure(cfg)
+    assert caught.value.location == "model.control"
+    assert cfg == before
 
 
 class TestOutputSubobjectRestructure:
@@ -1127,7 +1131,8 @@ class TestOutputSubobjectRestructure:
             "dir": "./out",
         }
 
-    def test_both_keys_output_wins(self):
+    def test_both_keys_are_refused(self):
+        """``output_file`` beside ``output`` is refused, not resolved (gh#2690)."""
         cfg = {
             "schema_version": "2026.5.dev7",
             "model": {
@@ -1137,10 +1142,9 @@ class TestOutputSubobjectRestructure:
                 },
             },
         }
-        out = self._migrate(cfg)
-        assert "output_file" not in out["model"]["control"]
-        assert out["model"]["control"]["output"]["dir"] == "./new"
-        assert out["model"]["control"]["output"]["format"] == "parquet"
+        with pytest.raises(SpellingClashError) as caught:
+            self._migrate(cfg)
+        assert caught.value.location == "model.control"
 
 
 class TestSoilSchemaMigration:

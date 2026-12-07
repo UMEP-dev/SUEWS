@@ -20,6 +20,7 @@ compared exactly.
 """
 
 import ast
+from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
@@ -813,25 +814,45 @@ def _entry_document(case: str, reverse: bool) -> dict:
     return {"schema_version": label, **mapping}
 
 
+def _convert_cli(tmp_path, source, outputs, *, forcing):
+    """Run ``suews convert`` on *source*; return (exit code, stderr)."""
+    args = ["-i", str(source), "-o", str(outputs[0])]
+    if forcing:
+        args += [
+            "--forcing",
+            str(_SOIL / "canonical.txt"),
+            "--forcing-output",
+            str(outputs[1]),
+            "--manifest",
+            str(outputs[2]),
+        ]
+    result = CliRunner().invoke(convert_table_cmd, args)
+    return result.exit_code, result.stderr
+
+
 @pytest.mark.parametrize("reverse", [False, True], ids=["written", "reversed"])
 @pytest.mark.parametrize("case", sorted(_ENTRY_CASES))
 @pytest.mark.parametrize(
     "route",
     [
-        "suews_convert",
-        "suews_convert_forcing",
-        "suews_convert_forcing_dry_run",
-        "schema_migrator",
-        "schema_cli",
+        "upgrade_yaml",
+        "upgrade_soil_observation",
+        "upgrade_soil_observation_dry_run",
+        "SchemaMigrator.migrate",
+        "suews convert",
+        "suews convert --forcing",
+        "suews schema migrate",
     ],
 )
 def test_every_route_refuses_two_spellings_at_entry(route, case, reverse, tmp_path):
     """Each route refuses the document as written, whatever its label.
 
-    The clash data is the same for every route and both key orders: the key
-    order in a document never decides which spelling is kept. The paired
+    The Python routes raise the same clash data for both key orders: the key
+    order in a document never decides which spelling is kept. The routes
+    that report only text (the dry run's error list and the three commands'
+    error output) carry the full message of that same refusal. The paired
     YAML and forcing conversion refuses before it reads the forcing or makes
-    any soil decision, and its dry run reports the same refusal.
+    any soil decision, and nothing is written.
     """
     cfg = _entry_document(case, reverse)
     *_, expected = _ENTRY_CASES[case]
@@ -840,37 +861,44 @@ def test_every_route_refuses_two_spellings_at_entry(route, case, reverse, tmp_pa
         for part in _ENTRY_CASES[case][1]
     ).replace(".[", "[")
     outputs = [tmp_path / name for name in ("out.yml", "out.txt", "manifest.json")]
-    if route == "suews_convert_forcing_dry_run":
+    with pytest.raises(SpellingClashError) as owner:
+        yaml_upgrade.migrate_document(deepcopy(cfg), cfg["schema_version"])
+    assert owner.value.location == location
+    assert _clash_data(owner.value) == [expected]
+    message = str(owner.value)
+    source = _write(tmp_path, cfg)
+    if route == "upgrade_soil_observation_dry_run":
         report = yaml_upgrade.upgrade_soil_observation(
-            _write(tmp_path, cfg), _SOIL / "canonical.txt", *outputs, dry_run=True
+            source, _SOIL / "canonical.txt", *outputs, dry_run=True
         )
-        assert [error.split(":")[0] for error in report["errors"]] == [
-            f"More than one spelling of a field at {location}"
-        ]
-        assert not any(path.exists() for path in outputs)
-        return
-    if route == "schema_cli":
-        source = _write(tmp_path, cfg)
+        assert report["errors"] == [message]
+    elif route.startswith("suews convert"):
+        code, stderr = _convert_cli(
+            tmp_path, source, outputs, forcing=route.endswith("--forcing")
+        )
+        assert code == 1
+        assert message in stderr
+    elif route == "suews schema migrate":
         result = CliRunner().invoke(
             schema_cli,
             ["--quiet", "migrate", str(source), "--output-dir", str(tmp_path / "out")],
         )
         assert result.exit_code == 1, result.output
-        assert f"More than one spelling of a field at {location}" in result.stderr
+        assert message in result.stderr
         out = tmp_path / "out"
         assert not out.exists() or not any(out.iterdir())
-        return
-    with pytest.raises(SpellingClashError) as caught:
-        if route == "suews_convert":
-            upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
-        elif route == "suews_convert_forcing":
-            yaml_upgrade.upgrade_soil_observation(
-                _write(tmp_path, cfg), _SOIL / "canonical.txt", *outputs
-            )
-        else:
-            SchemaMigrator().migrate(cfg)
-    assert caught.value.location == location
-    assert _clash_data(caught.value) == [expected]
+    else:
+        with pytest.raises(SpellingClashError) as caught:
+            if route == "upgrade_yaml":
+                upgrade_yaml(source, outputs[0])
+            elif route == "upgrade_soil_observation":
+                yaml_upgrade.upgrade_soil_observation(
+                    source, _SOIL / "canonical.txt", *outputs
+                )
+            else:
+                SchemaMigrator().migrate(cfg)
+        assert caught.value.location == location
+        assert _clash_data(caught.value) == [expected]
     assert not any(path.exists() for path in outputs)
 
 
@@ -943,13 +971,27 @@ def test_the_nested_block_itself_is_not_a_spelling_of_its_switch():
     assert field_names.find_spelling_clashes(cfg) == ()
 
 
-_STEP_OWNER = "migrate_document"
-# Each call that runs migration steps, and the functions it may sit in.
+_CONVERTER = "util/converter/yaml_upgrade.py"
+_STEP_OWNER = (_CONVERTER, "migrate_document")
+# Each call that runs migration steps, and the top-level functions (module,
+# name) it may sit in: the owner, and for applying a handler the converter's
+# own wrappers that compose one step from several (``_with_*`` in that
+# module only; a trailing ``*`` matches a name prefix).
 _STEP_CALLS = {
     "_resolve_handler_chain": {_STEP_OWNER},
     "_refuse_spelling_clashes": {_STEP_OWNER},
-    "apply_migration_handler": {_STEP_OWNER, "_with_*"},
+    "apply_migration_handler": {_STEP_OWNER, (_CONVERTER, "_with_*")},
 }
+
+
+def _allowed(module, function, rules):
+    return any(
+        module == rule_module
+        and (
+            function == rule or (rule.endswith("*") and function.startswith(rule[:-1]))
+        )
+        for rule_module, rule in rules
+    )
 
 
 def _steps_run_outside_the_owner(sources):
@@ -983,11 +1025,8 @@ def _steps_run_outside_the_owner(sources):
                     if isinstance(func, ast.Name)
                     else getattr(func, "attr", None)
                 )
-                if called in _STEP_CALLS and not any(
-                    frame == rule
-                    or (rule.endswith("*") and frame.startswith(rule[:-1]))
-                    for frame in stack
-                    for rule in _STEP_CALLS[called]
+                if called in _STEP_CALLS and (
+                    not stack or not _allowed(name, stack[0], _STEP_CALLS[called])
                 ):
                     found.append((name, node.lineno, called))
             for child in ast.iter_child_nodes(node):
@@ -1006,13 +1045,15 @@ def test_only_migrate_document_runs_the_migration_steps():
     (``_resolve_handler_chain``) and the clash check are reached only from
     ``migrate_document``; a step is applied (``apply_migration_handler``)
     only there, or inside the wrappers that compose one step from several
-    (``_with_*`` in ``yaml_upgrade``); no registry entry is called directly.
+    (``_with_*`` in ``yaml_upgrade``); a function is known by its module and
+    name, so a namesake in another module is not allowed; no registry entry
+    is called directly.
     So every route that migrates a document goes through the one function
     that checks it first.
     """
     src = Path(__file__).parents[2] / "src" / "supy"
     sources = [
-        (str(path.relative_to(src)), path.read_text(encoding="utf-8"))
+        (path.relative_to(src).as_posix(), path.read_text(encoding="utf-8"))
         for path in sorted(src.rglob("*.py"))
     ]
     assert len(sources) > 100
@@ -1031,12 +1072,182 @@ def test_the_guard_finds_a_route_that_runs_the_steps_itself():
         "def migrate_document(cfg):\n"
         "    return apply_migration_handler(None, cfg)\n"
     )
-    assert [
-        call for *_, call in _steps_run_outside_the_owner([("route.py", route)])
-    ] == [
-        "_refuse_spelling_clashes",
-        "_resolve_handler_chain",
-        "apply_migration_handler",
-        "_HANDLERS[...]",
-        "migration_handlers[...]",
+    wrapper = (
+        "def _with_other_delta(handler):\n"
+        "    def run(cfg):\n"
+        "        return apply_migration_handler(handler, cfg)\n"
+        "    return run\n"
+        "def _compose(handler):\n"
+        "    return apply_migration_handler(handler, {})\n"
+    )
+    found = _steps_run_outside_the_owner([
+        ("route.py", route + wrapper),
+        (_CONVERTER, wrapper),
+    ])
+    assert [(name, call) for name, _, call in found] == [
+        ("route.py", "_refuse_spelling_clashes"),
+        ("route.py", "_resolve_handler_chain"),
+        ("route.py", "apply_migration_handler"),
+        ("route.py", "_HANDLERS[...]"),
+        ("route.py", "migration_handlers[...]"),
+        ("route.py", "apply_migration_handler"),
+        ("route.py", "apply_migration_handler"),
+        ("route.py", "apply_migration_handler"),
+        (_CONVERTER, "apply_migration_handler"),
     ]
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["path_first", "dir_first"])
+def test_an_old_output_block_spelling_its_directory_twice_is_refused(reverse, tmp_path):
+    """``output_file`` holding ``path`` and ``dir`` keeps neither silently.
+
+    The block is still written under its old key, so the check walks it as
+    the output block it becomes. Before this change the converter kept
+    ``dir`` and dropped ``path`` without a word.
+    """
+    block = {"path": "old-dir", "dir": "new-dir"}
+    if reverse:
+        block = dict(reversed(block.items()))
+    cfg = {"schema_version": "2026.4", "model": {"control": {"output_file": block}}}
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+    assert caught.value.location == "model.control.output_file"
+    assert _clash_data(caught.value) == [
+        ("dir", [("dir", "newer", None), ("path", "old", "2026.5")])
+    ]
+    code, stderr = _convert_cli(
+        tmp_path, _write(tmp_path, cfg), [tmp_path / "cli.yml"], forcing=False
+    )
+    assert code == 1
+    assert str(caught.value) in stderr
+    assert not (tmp_path / "out.yml").exists()
+    assert not (tmp_path / "cli.yml").exists()
+
+
+def test_an_old_output_block_moves_with_its_keys_in_place(tmp_path):
+    """One spelling each: the block moves to ``output`` and ``path`` to ``dir``."""
+    cfg = {
+        "schema_version": "2026.4",
+        "model": {"control": {"output_file": {"format": "txt", "path": "out-dir"}}},
+    }
+    upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+    control = yaml.safe_load((tmp_path / "out.yml").read_text(encoding="utf-8"))[
+        "model"
+    ]["control"]
+    assert "output_file" not in control
+    assert list(control["output"].items()) == [("format", "txt"), ("dir", "out-dir")]
+
+
+@pytest.mark.parametrize("label", ["2026.4", CURRENT_SCHEMA_VERSION])
+def test_a_wrapped_switch_is_a_spelling_not_a_block(label, tmp_path):
+    """``stebbs: {value: 1}`` is the old switch, so it clashes with ``stebbs_method``.
+
+    A second clash in the same node is reported with it, so the refusal is
+    complete.
+    """
+    cfg = {
+        "schema_version": label,
+        "model": {
+            "physics": {
+                "stebbs": {"value": 1},
+                "stebbs_method": {"value": 2},
+                "snow_use": {"value": 0},
+                "snow": {"value": 0},
+            }
+        },
+    }
+    for run in (
+        lambda: upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml"),
+        lambda: SchemaMigrator().migrate(deepcopy(cfg)),
+    ):
+        with pytest.raises(SpellingClashError) as caught:
+            run()
+        assert caught.value.location == "model.physics"
+        assert _clash_data(caught.value) == [
+            (
+                "stebbs.enabled",
+                [("stebbs", "newer", None), ("stebbs_method", "old", "2026.5")],
+            ),
+            ("snow_use", [("snow", "public", None), ("snow_use", "current", None)]),
+        ]
+    assert field_names.is_value_wrapper({"value": 1, "ref": {"desc": "x"}})
+    assert not field_names.is_value_wrapper({"enabled": {"value": True}})
+    assert not field_names.is_value_wrapper({"ref": {"desc": "x"}})
+
+
+@pytest.mark.parametrize(
+    "block_first", [True, False], ids=["block_first", "block_last"]
+)
+def test_a_clash_inside_a_block_keeps_its_place_in_the_file(block_first):
+    """A nested block's clash comes before a later clash of the node around it."""
+    stebbs = {"parameter_source": {"value": 1}, "parameters": {"value": 1}}
+    snow = {"snow": {"value": 0}, "snow_use": {"value": 0}}
+    physics = {"stebbs": stebbs, **snow} if block_first else {**snow, "stebbs": stebbs}
+    clashes = field_names.find_spelling_clashes({"model": {"physics": physics}})
+    places = ["model.physics.stebbs", "model.physics"]
+    assert [clash.location for clash in clashes] == (
+        places if block_first else places[::-1]
+    )
+
+
+_TSV = Path(__file__).parents[2] / "src" / "supy" / "data_model" / "core"
+
+
+def _code_move_rows():
+    """Return ``(owner, old, new, guard)`` for each ledger event moved by code."""
+    text = (_TSV / "field_names.tsv").read_text(encoding="utf-8").splitlines()
+    header = text[0].split("\t")
+    rows = [dict(zip(header, line.split("\t"))) for line in text[1:] if line]
+    return {
+        (row["owner"], row["old"], row["new"]): row["guard"] or None
+        for row in rows
+        if row["source"].startswith("code move")
+    }
+
+
+# Each ledger event that handler code moves, the converter handler that
+# moves it, and a document holding two spellings of the field at the place
+# that handler reads.
+_CODE_MOVES = {
+    ("ModelControl", "forcing_file", "forcing.file"): (
+        yaml_upgrade._apply_forcing_subobject_restructure,
+        {"control": {"forcing_file": "a.txt", "forcing": {"file": "b.txt"}}},
+        "model.control",
+    ),
+    ("ModelControl", "output_file", "output"): (
+        yaml_upgrade._apply_output_subobject_restructure,
+        {"control": {"output_file": {"dir": "a"}, "output": {"dir": "b"}}},
+        "model.control",
+    ),
+    ("OutputControl", "path", "dir"): (
+        yaml_upgrade._apply_output_subobject_restructure,
+        {"control": {"output_file": {"path": "a", "dir": "b"}}},
+        "model.control.output_file",
+    ),
+    ("ModelPhysics", "stebbs", "stebbs.enabled"): (
+        yaml_upgrade._apply_stebbs_physics_fold,
+        {"physics": {"stebbs": {"value": 1}, "stebbs_method": {"value": 2}}},
+        "model.physics",
+    ),
+}
+# Value-dependent moves that stay handler code under a named guard; the
+# entry check is what refuses their two spellings.
+_GUARDED_MOVES = {("SoilObservationConfig", "depth", "layer_depth")}
+
+
+def test_every_code_move_is_listed():
+    """Each ledger event moved by handler code has a refusal case here."""
+    rows = _code_move_rows()
+    assert set(rows) == set(_CODE_MOVES) | _GUARDED_MOVES
+    assert all(rows[key] for key in _GUARDED_MOVES)
+
+
+@pytest.mark.parametrize("event", sorted(_CODE_MOVES), ids="-".join)
+def test_a_code_move_never_chooses_between_two_values(event):
+    """Called on its own, the handler refuses two spellings and changes nothing."""
+    handler, model, location = _CODE_MOVES[event]
+    cfg = {"model": deepcopy(model)}
+    with pytest.raises(SpellingClashError) as caught:
+        handler(cfg)
+    assert caught.value.location == location
+    assert cfg == {"model": model}

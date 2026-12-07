@@ -184,6 +184,18 @@ def _refuse_spelling_clashes(cfg: dict) -> None:
         raise SpellingClashError(clash.location, clash.clashes) from None
 
 
+def _refuse_node_clashes(node: dict, owner: str, where: str) -> None:
+    """Refuse when *node*, a mapping of *owner*, spells one field twice.
+
+    For handler code that moves a field across mappings (a fold, a block
+    lifted to a new key): it checks before moving, so a move never meets a
+    value already in place and never chooses between two values.
+    """
+    clashes = ledger.node_clashes(node, owner, where)
+    if clashes:
+        raise SpellingClashError(where, clashes)
+
+
 def _apply_co2params_renames(cfg: dict) -> None:
     """Apply the gh#1688 CO2Params naming-convention completion."""
     _apply_ledger_renames(cfg, "2026.6.dev2", "2026.6.dev3", frozenset({"CO2Params"}))
@@ -368,17 +380,6 @@ _STEBBS_MASTER_ALIAS_KEYS: tuple[str, ...] = (
 def _stebbs_master_aliases(physics: dict) -> list[str]:
     """Return present flat STEBBS master-toggle spellings."""
     return [key for key in _STEBBS_MASTER_ALIAS_KEYS if key in physics]
-
-
-def _reject_duplicate_stebbs_master_aliases(physics: dict) -> list[str]:
-    """Reject ambiguous STEBBS master-toggle aliases and return the winner."""
-    aliases = _stebbs_master_aliases(physics)
-    if len(aliases) > 1:
-        raise YamlUpgradeError(
-            "Multiple legacy STEBBS master aliases "
-            f"({', '.join(aliases)}) are present. Use only one spelling."
-        )
-    return aliases
 
 
 # Fields dropped at dev10 -> dev11 (D. Hertwig col D, 2026-05). Each drop carries
@@ -612,39 +613,6 @@ def _stebbs_physics_leaf_renames() -> tuple[tuple[str, str], ...]:
     )
 
 
-def _stebbs_flat_leaf_siblings(physics: dict) -> list[str]:
-    """Return flat STEBBS leaf keys present beside a nested ``stebbs`` block."""
-    return sorted(
-        {
-            old_key
-            for old_key, _leaf in _stebbs_physics_leaf_renames()
-            if old_key in physics
-        }
-    )
-
-
-def _stebbs_leaf_alias_conflicts(physics: dict) -> list[tuple[str, list[str]]]:
-    """Return flat STEBBS alias groups that would collide after folding."""
-    present_by_leaf: dict[str, list[str]] = {}
-    for old_key, nested_leaf in _stebbs_physics_leaf_renames():
-        if old_key in physics:
-            present_by_leaf.setdefault(nested_leaf, []).append(old_key)
-    return [
-        (leaf, sorted(keys))
-        for leaf, keys in sorted(present_by_leaf.items())
-        if len(keys) > 1
-    ]
-
-
-def _format_stebbs_leaf_alias_conflicts(
-    conflicts: list[tuple[str, list[str]]],
-) -> str:
-    """Format colliding flat STEBBS aliases for migration errors."""
-    return "; ".join(
-        f"{', '.join(keys)} -> stebbs.{leaf}" for leaf, keys in conflicts
-    )
-
-
 def _decompose_stebbs_master_value(entry):
     """Decompose a legacy flat `stebbs` master toggle into (enabled, params).
 
@@ -702,88 +670,49 @@ def _apply_stebbs_physics_fold(cfg: dict) -> None:
     if not isinstance(physics, dict):
         return
 
-    master_aliases = _reject_duplicate_stebbs_master_aliases(physics)
-    master_alias = master_aliases[0] if master_aliases else None
+    # One check before any move: the flat switches, the master toggle's
+    # spellings and the keys of a nested block are read as fields of
+    # ModelPhysics, so any two spellings of one field are refused here and
+    # no move below meets a value already in place.
+    _refuse_node_clashes(physics, "ModelPhysics", "model.physics")
     existing = physics.get("stebbs")
-    nested_keys = {
-        "enabled",
-        "parameters",
-        *[old for old, _new in _stebbs_physics_leaf_renames()],
-        *[new for _old, new in _stebbs_physics_leaf_renames()],
-    }
-    already_nested = isinstance(existing, dict) and any(
-        k in existing for k in nested_keys
-    )
-
-    if already_nested:
-        flat_conflicts = _stebbs_flat_leaf_siblings(physics)
-        if flat_conflicts:
+    nested = isinstance(existing, dict) and not ledger.is_value_wrapper(existing)
+    stebbs_block = existing if nested else {}
+    masters = [
+        key
+        for key in _stebbs_master_aliases(physics)
+        if not (nested and key == "stebbs")
+    ]
+    if masters:
+        # The toggle's value sets two fields; a block that already sets the
+        # second one is refused rather than overwritten.
+        if any(key in stebbs_block for key in ("parameters", "parameter_source")):
             raise YamlUpgradeError(
-                "Both nested 'stebbs' and flat STEBBS physics switches "
-                f"({', '.join(flat_conflicts)}) are present. Use only the "
-                "nested 'stebbs' form."
+                f"model.physics.{masters[0]} sets both 'stebbs.enabled' and "
+                "'stebbs.parameters', and model.physics.stebbs already sets "
+                "the parameters; keep only the nested block."
             )
-        stebbs_block = existing
-    else:
-        stebbs_block = {}
-        if master_alias is not None:
-            enabled, parameters = _decompose_stebbs_master_value(
-                physics.pop(master_alias)
-            )
-            stebbs_block["enabled"] = enabled
-            stebbs_block["parameters"] = parameters
-            _log(
-                f"[yaml-upgrade]   decomposed {master_alias!r} master toggle -> "
-                "'stebbs.enabled' + 'stebbs.parameters'"
-            )
-
-    nested_conflicts = _stebbs_leaf_alias_conflicts(stebbs_block)
-    if nested_conflicts:
-        raise YamlUpgradeError(
-            "Multiple nested STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(nested_conflicts)}). Use only "
-            "one spelling."
-        )
-
-    leaf_conflicts = _stebbs_leaf_alias_conflicts(physics)
-    if leaf_conflicts:
-        raise YamlUpgradeError(
-            "Multiple flat STEBBS physics switches map to the same nested leaf "
-            f"({_format_stebbs_leaf_alias_conflicts(leaf_conflicts)}). Use only "
-            "one spelling."
+        enabled, parameters = _decompose_stebbs_master_value(physics.pop(masters[0]))
+        stebbs_block["enabled"] = enabled
+        stebbs_block["parameters"] = parameters
+        _log(
+            f"[yaml-upgrade]   decomposed {masters[0]!r} master toggle -> "
+            "'stebbs.enabled' + 'stebbs.parameters'"
         )
 
     for old_nested, nested_leaf in _stebbs_physics_leaf_renames():
         if old_nested == nested_leaf or old_nested not in stebbs_block:
             continue
-        if nested_leaf in stebbs_block:
-            stebbs_block.pop(old_nested)
-            _log(
-                f"[yaml-upgrade]   rename 'stebbs.{old_nested}' -> "
-                f"'stebbs.{nested_leaf}' skipped (target already present, "
-                f"dropping stale 'stebbs.{old_nested}' value)"
-            )
-        else:
-            stebbs_block[nested_leaf] = stebbs_block.pop(old_nested)
-            _log(
-                f"[yaml-upgrade]   renamed 'stebbs.{old_nested}' -> "
-                f"'stebbs.{nested_leaf}'"
-            )
+        stebbs_block[nested_leaf] = stebbs_block.pop(old_nested)
+        _log(
+            f"[yaml-upgrade]   renamed 'stebbs.{old_nested}' -> "
+            f"'stebbs.{nested_leaf}'"
+        )
 
     for old_flat, nested_leaf in _stebbs_physics_leaf_renames():
         if old_flat in physics:
-            if nested_leaf in stebbs_block:
-                physics.pop(old_flat)
-                _log(
-                    f"[yaml-upgrade]   rename {old_flat!r} -> "
-                    f"'stebbs.{nested_leaf}' skipped (target already present, "
-                    f"dropping stale {old_flat!r} value)"
-                )
-            else:
-                stebbs_block[nested_leaf] = physics.pop(old_flat)
-                _log(
-                    f"[yaml-upgrade]   moved {old_flat!r} -> 'stebbs.{nested_leaf}'"
-                )
+            stebbs_block[nested_leaf] = physics.pop(old_flat)
+            _log(f"[yaml-upgrade]   moved {old_flat!r} -> 'stebbs.{nested_leaf}'")
 
     if stebbs_block:
         physics["stebbs"] = stebbs_block
@@ -860,27 +789,15 @@ def _apply_forcing_subobject_restructure(cfg: dict) -> dict:
         return cfg
     if "forcing_file" not in control:
         return cfg
-
-    old_value = control.pop("forcing_file")
-    forcing = control.setdefault("forcing", {})
+    _refuse_node_clashes(control, "ModelControl", "model.control")
+    forcing = control.get("forcing", {})
     if not isinstance(forcing, dict):
-        # User has manually set forcing to a non-dict; replace with a
-        # dict so the legacy value has somewhere to land.
-        forcing = {"file": old_value}
-        control["forcing"] = forcing
-        _log(
-            "Migrated model.control.forcing_file -> model.control.forcing.file (gh#1372)"
+        raise YamlUpgradeError(
+            "model.control.forcing is not a mapping, so 'forcing_file' has no "
+            "'forcing.file' to move to; remove one of them."
         )
-        return cfg
-    if "file" in forcing:
-        # Both keys present: the new shape wins; mirror the symmetric
-        # _apply_output_subobject_restructure semantics.
-        _log(
-            "[yaml-upgrade]   dropped 'forcing_file' (already migrated; "
-            "'forcing.file' wins)"
-        )
-        return cfg
-    forcing["file"] = old_value
+    control["forcing"] = forcing
+    forcing["file"] = control.pop("forcing_file")
     _log("Migrated model.control.forcing_file -> model.control.forcing.file (gh#1372)")
     return cfg
 
@@ -890,11 +807,12 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
 
     gh#1372 follow-up: introduces an OutputControl sub-object so the
     ``model.control`` surface is uniform with the new ``forcing:`` block.
-    The dict form is preserved verbatim under ``output``, with the inner
-    ``path`` field renamed to ``dir`` (clarifies it as a directory).
-    The legacy string form (silently ignored since 2025.10.15) is
-    dropped with a logged reason. If both ``output_file`` and ``output``
-    are present, ``output`` wins and the legacy key is dropped.
+    The dict form keeps its place and keys under ``output``, with the inner
+    ``path`` field renamed to ``dir`` (clarifies it as a directory); both
+    moves go through the ledger's rename step, so ``output_file`` beside
+    ``output``, or ``path`` beside ``dir``, is refused rather than one value
+    kept. The legacy string form (silently ignored since 2025.10.15) is
+    dropped with a logged reason.
     """
     model = cfg.get("model")
     if not isinstance(model, dict):
@@ -905,21 +823,13 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
     if "output_file" not in control:
         return cfg
 
-    legacy = control.pop("output_file")
-
-    if "output" in control:
-        _log(
-            "[yaml-upgrade]   dropped 'output_file' (already migrated; "
-            "'output' key wins)"
-        )
-        return cfg
-
+    _refuse_node_clashes(control, "ModelControl", "model.control")
+    legacy = control["output_file"]
     if isinstance(legacy, dict):
-        migrated = {k: v for k, v in legacy.items() if k != "path"}
-        if "path" in legacy and "dir" not in migrated:
-            migrated["dir"] = legacy["path"]
-            _log("[yaml-upgrade]   renamed 'output_file.path' -> 'output.dir'")
-        control["output"] = migrated
+        where = "model.control.output_file"
+        _refuse_node_clashes(legacy, "OutputControl", where)
+        _rename_field(control, "output_file", "output", "ModelControl", "model.control")
+        _rename_field(legacy, "path", "dir", "OutputControl", where)
         _log(
             "[yaml-upgrade]   migrated 'output_file' (dict) -> 'output' "
             "sub-object (gh#1372)"
@@ -927,6 +837,7 @@ def _apply_output_subobject_restructure(cfg: dict) -> dict:
         return cfg
 
     # Legacy string form (e.g. output_file: "output.txt"): drop with reason.
+    control.pop("output_file")
     _log(
         "[yaml-upgrade]   dropped 'output_file' string value "
         f"({legacy!r}); use the 'output:' sub-object"

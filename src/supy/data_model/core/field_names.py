@@ -832,7 +832,10 @@ def nodes(document: object) -> typing.Iterator[tuple[str, str, dict]]:
 
     The document is walked as written, mappings in key order and lists in
     item order, and each mapping at a place :func:`containers` lists is
-    yielded before the nodes inside it. The location names the list index or
+    yielded before the nodes inside it. A key of a model node is followed by
+    the field it names over the whole lineage, so a block still written
+    under an older spelling (``model.control.output_file``) is walked as the
+    class its field holds today. The location names the list index or
     mapping key actually taken (``sites[1].properties.stebbs``).
     """
     yield from _nodes_in(document, (), "")
@@ -851,16 +854,30 @@ def _nodes_in(
 ) -> typing.Iterator[tuple[str, str, dict]]:
     classes, prefixes = _places()
     if isinstance(node, dict):
-        if path in classes:
-            yield classes[path], where, node
+        owner = classes.get(path)
+        if owner is not None:
+            yield owner, where, node
         for key, child in node.items():
-            for step in (str(key), "{}"):
+            for step in (_field_step(owner, key), "{}"):
                 if (*path, step) in prefixes:
                     yield from _nodes_in(child, (*path, step), _join(where, str(key)))
                     break
     elif isinstance(node, list) and (*path, "[]") in prefixes:
         for index, child in enumerate(node):
             yield from _nodes_in(child, (*path, "[]"), f"{where}[{index}]")
+
+
+def _field_step(owner: str | None, key: object) -> str:
+    """Return the key of today's layout that *key*, written in *owner*, names.
+
+    A spelling the ledger renamed (``output_file``) names its field's name
+    today (``output``); a spelling folded into a block, and any key the
+    ledger does not know, is taken as written.
+    """
+    if owner is None or not isinstance(key, str):
+        return str(key)
+    name = _replay(owner, _LINEAGE[-1], True).names.get(key)
+    return name if name and "." not in name else key
 
 
 def _join(where: str, key: str) -> str:
@@ -871,6 +888,28 @@ def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingCl
     spellings = spellings_by_age(owner, keys)
     name = name_at(owner, _as_recorded(owner, keys[0]), _LINEAGE[-1])
     return SpellingClash(owner, name or spellings[0].spelling, spellings, where)
+
+
+@cache
+def _wrapper_keys() -> frozenset[str]:
+    """Return the keys of a value wrapper (``RefValue``: ``value``, ``ref``)."""
+    wrappers = import_module(_VALUE_WRAPPERS)
+    return frozenset(wrappers.RefValue.model_fields)
+
+
+def is_value_wrapper(value: object) -> bool:
+    """Return whether *value* is a wrapped scalar (``{value: 1, ref: ...}``).
+
+    The one test that tells a wrapped value from a block of fields: a
+    mapping holding ``value`` and no key a value wrapper lacks. A block a
+    fold moved fields into (``stebbs: {enabled: ..., capacitance: ...}``)
+    is not a wrapper, and the flat switch it replaced, written wrapped
+    (``stebbs: {value: 1}``), is one. Readers that move such a switch use
+    this test, so they and the spelling check read a mapping the same way.
+    """
+    return (
+        isinstance(value, dict) and "value" in value and set(value) <= _wrapper_keys()
+    )
 
 
 def _fold_blocks(owner: str) -> frozenset[str]:
@@ -897,7 +936,7 @@ def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
     for key, value in node.items():
         if not isinstance(key, str):
             continue
-        if key in blocks and isinstance(value, dict):
+        if key in blocks and isinstance(value, dict) and not is_value_wrapper(value):
             written = [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
         else:
             written = [key]
@@ -924,15 +963,64 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
     including retired fields, public aliases, accepted spellings and a field
     a fold moved into a nested block. It needs no schema label: the ledger
     never gives one spelling of a class to two fields (its replay refuses
-    such an event). The clashes come in document order, each with its
-    location.
+    such an event). The clashes come in the order the file holds them: by
+    the place of the first of their keys, so a clash inside a nested block
+    written before a sibling clash of the enclosing node comes first.
     """
+    order = _key_order(document)
     found = []
     for owner, where, node in nodes(document):
         for keys in _fields_in(owner, node).values():
             if len(keys) > 1:
-                found.append(_clash_in(node, owner, keys, where))
-    return tuple(found)
+                place = min(_key_place(order, where, node, key) for key in keys)
+                found.append((place, _clash_in(node, owner, keys, where)))
+    return tuple(clash for _, clash in sorted(found, key=lambda item: item[0]))
+
+
+def node_clashes(node: dict, owner: str, where: str = "") -> tuple[SpellingClash, ...]:
+    """Return every field that *node*, one mapping of *owner*, spells twice.
+
+    The check :func:`find_spelling_clashes` runs on each node, for handler
+    code that moves a field out of a mapping or into a block (a fold, a
+    block lifted to a new key) and must not choose between two values.
+    """
+    return tuple(
+        _clash_in(node, owner, keys, where)
+        for keys in _fields_in(owner, node).values()
+        if len(keys) > 1
+    )
+
+
+def _key_order(document: object) -> dict[tuple[str, str], int]:
+    """Return the place of every mapping key of *document*, in file order.
+
+    Keys are named by the location of their mapping (as :func:`nodes` names
+    it) rather than by the mapping object, since a YAML alias puts one
+    mapping at several places.
+    """
+    order: dict[tuple[str, str], int] = {}
+
+    def visit(node: object, where: str) -> None:
+        if isinstance(node, dict):
+            for key, child in node.items():
+                order[where, str(key)] = len(order)
+                visit(child, _join(where, str(key)))
+        elif isinstance(node, list):
+            for index, child in enumerate(node):
+                visit(child, f"{where}[{index}]")
+
+    visit(document, "")
+    return order
+
+
+def _key_place(
+    order: dict[tuple[str, str], int], where: str, node: dict, key: str
+) -> int:
+    """Return the file place of *key*, a spelling read in *node* at *where*."""
+    if key in node:
+        return order[where, key]
+    block, leaf = key.split(".", 1)
+    return order.get((_join(where, block), leaf), order[where, block])
 
 
 def refuse_spelling_clashes(document: object) -> None:

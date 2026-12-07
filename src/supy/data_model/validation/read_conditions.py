@@ -507,7 +507,7 @@ def pattern_of(path: str) -> str:
 
 @lru_cache(maxsize=1 << 16)
 def _parse_path(path: str) -> tuple[tuple[str, ...], str]:
-    """Return the dotted segments of *path* and its pattern, parsed once per path."""
+    """Return the dotted segments of *path* and its pattern (cached, bounded LRU)."""
     concrete = _INDEX.sub(r".\1", path)
     pattern = re.sub(r"(?<=\.)\d+(?=\.|$)", "*", concrete)
     return tuple(concrete.split(".")), pattern

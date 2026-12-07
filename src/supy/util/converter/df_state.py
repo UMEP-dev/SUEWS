@@ -46,7 +46,7 @@ def load_df_state_file(file_path: Path) -> pd.DataFrame:
     logger.info(f"Loading df_state from: {file_path}")
 
     try:
-        if file_path.suffix in {".pkl", ".pickle"}:
+        if file_path.suffix.lower() in {".pkl", ".pickle"}:
             df = pd.read_pickle(file_path)
         else:  # CSV
             # Try multi-index header format first (standard df_state)

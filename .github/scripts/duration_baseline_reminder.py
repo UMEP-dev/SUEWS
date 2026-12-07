@@ -8,8 +8,9 @@ logic).  When the baseline has drifted or new tests have been added, opens or
 updates one rolling reminder issue assigned to and tagging the maintainer, with
 the per-lane drift summary, available recent source run IDs and the exact
 regeneration command using the committed baseline's schema version.  When the
-baseline is already current and within bounds, skips quietly and closes any
-open bot-authored reminder issue.
+baseline is already current and within bounds, skips quietly without opening
+or closing any issue (the maintainer closes the reminder once they refresh the
+baseline).
 
 Designed to run under the built-in ``GITHUB_TOKEN`` with zero extra secrets
 (``contents: read``, ``actions: read``, ``issues: write``).
@@ -43,6 +44,7 @@ DEFAULT_RETENTION_DAYS = 13
 DEFAULT_SAMPLE_RUNS = 5
 DEFAULT_MAX_SOURCE_RUNS = 35
 DEFAULT_MAX_NIGHTLY_RUNS = 5
+DEFAULT_MAX_RUN_PAGES = 20
 DEFAULT_MAX_QUIET_DRIFT_PERCENT = 1.0
 MIN_BASELINE_MERGE_RUNS = 6
 MAX_SHARD_TOTAL = 64
@@ -129,7 +131,7 @@ class LaneDriftSummary:
 class ReminderOutcome:
     """Decision and rendered output from one reminder check."""
 
-    action: str  # "open", "update", "close", "skip"
+    action: str  # "open", "update", "skip"
     reason: str
     issue_number: int | None
     summary_markdown: str
@@ -148,9 +150,14 @@ class GitHubClient(Protocol):
         *,
         event: str,
         branch: str | None = None,
-        max_pages: int = 3,
-    ) -> list[dict[str, Any]]:
-        """List successful workflow runs matching ``event`` and optional ``branch``."""
+        created_after: datetime | None = None,
+        max_pages: int = DEFAULT_MAX_RUN_PAGES,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """List successful workflow runs matching ``event`` within ``created_after``.
+
+        Returns ``(runs, truncated)`` where ``truncated`` is True if ``max_pages``
+        was exhausted before reaching ``created_after`` or the end of the listing.
+        """
         ...
 
     def list_run_artifacts(self, repo: str, run_id: str) -> list[dict[str, Any]]:
@@ -185,10 +192,9 @@ class GitHubClient(Protocol):
         issue_number: int,
         *,
         body: str | None = None,
-        state: str | None = None,
         assignees: Sequence[str] | None = None,
     ) -> None:
-        """Update an existing issue's body, state or assignees."""
+        """Update an existing issue's body or assignees."""
         ...
 
     def comment_issue(self, repo: str, issue_number: int, body: str) -> None:
@@ -228,9 +234,10 @@ class SubprocessGhClient:
         *,
         event: str,
         branch: str | None = None,
-        max_pages: int = 3,
-    ) -> list[dict[str, Any]]:
-        """List successful workflow runs matching ``event`` and optional ``branch``."""
+        created_after: datetime | None = None,
+        max_pages: int = DEFAULT_MAX_RUN_PAGES,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """List successful workflow runs matching ``event`` within ``created_after``."""
         runs: list[dict[str, Any]] = []
         for page in range(1, max_pages + 1):
             params: dict[str, str | int] = {
@@ -246,11 +253,19 @@ class SubprocessGhClient:
                 f"?{urlencode(params)}"
             )
             payload = json.loads(self._run_gh(["api", endpoint]))
-            batch = payload.get("workflow_runs") or []
+            batch = list(payload.get("workflow_runs") or [])
             runs.extend(batch)
             if len(batch) < 100:
-                break
-        return runs
+                return runs, False
+            if created_after is not None:
+                timestamps = [
+                    _parse_iso_utc(str(item["created_at"]))
+                    for item in batch
+                    if item.get("created_at")
+                ]
+                if timestamps and all(ts < created_after for ts in timestamps):
+                    return runs, False
+        return runs, True
 
     def list_run_artifacts(self, repo: str, run_id: str) -> list[dict[str, Any]]:
         """List artefacts uploaded by workflow run ``run_id``."""
@@ -338,15 +353,12 @@ class SubprocessGhClient:
         issue_number: int,
         *,
         body: str | None = None,
-        state: str | None = None,
         assignees: Sequence[str] | None = None,
     ) -> None:
-        """Update an existing issue's body, state or assignees."""
+        """Update an existing issue's body or assignees."""
         payload: dict[str, Any] = {}
         if body is not None:
             payload["body"] = body
-        if state is not None:
-            payload["state"] = state
         if assignees is not None:
             payload["assignees"] = list(assignees)
         if not payload:
@@ -744,25 +756,25 @@ def should_skip_reminder(
     *,
     max_quiet_drift_percent: float,
     no_new_candidates: bool = False,
-) -> tuple[bool, str, bool]:
-    """Return ``(skip, reason, baseline_is_fresh)``.
-
-    ``baseline_is_fresh`` is True when the skip is due to the committed
-    baseline already covering the latest runs or reading within bounds, so an
-    existing open reminder issue can be closed cleanly.
-    """
+    merge_scan_truncated: bool = False,
+) -> tuple[bool, str]:
+    """Return ``(skip, reason)`` deciding whether to post or skip the weekly reminder."""
     if no_new_candidates:
         return (
             True,
-            "No new green merge_group runs since the committed baseline.",
-            True,
+            "No new measurable green merge_group runs since the committed baseline.",
         )
 
     if not available_merge_runs:
+        suffix = (
+            " (merge_group run listing hit pagination cap; scan incomplete)"
+            if merge_scan_truncated
+            else ""
+        )
         return (
             True,
-            "No green merge_group runs with complete unexpired Linux cp312 metrics artefacts found within artefact retention.",
-            False,
+            "No green merge_group runs with complete unexpired Linux cp312 metrics artefacts "
+            f"found within artefact retention{suffix}.",
         )
 
     new_runs = [
@@ -773,12 +785,11 @@ def should_skip_reminder(
     if not new_runs:
         return (
             True,
-            "No new green merge_group runs since the committed baseline.",
-            True,
+            "No new measurable green merge_group runs since the committed baseline.",
         )
 
     if not lane_summaries or any(s.sample_count == 0 for s in lane_summaries):
-        return False, "Missing lane samples; attention needed.", False
+        return False, "Missing lane samples; attention needed."
 
     all_quiet = True
     for summary in lane_summaries:
@@ -799,7 +810,6 @@ def should_skip_reminder(
         return (
             True,
             f"All lanes within +-{max_quiet_drift_percent:g}% of baseline with unchanged measured-test counts.",
-            True,
         )
 
     reasons: list[str] = []
@@ -820,7 +830,7 @@ def should_skip_reminder(
         elif summary.measured_delta:
             reasons.append(f"{summary.lane} tests {summary.measured_delta:+d}")
     reason_text = "; ".join(reasons) if reasons else "Baseline drift detected."
-    return False, f"Drift or suite growth detected ({reason_text}).", False
+    return False, f"Drift or suite growth detected ({reason_text})."
 
 
 def find_open_reminder_issue(
@@ -863,12 +873,17 @@ def build_regeneration_snippet(
     schema_version: int,
     merge_run_ids: Sequence[str],
     nightly_run_ids: Sequence[str],
+    lanes: Sequence[str] = LINUX_LANES,
     require_nightly: bool = False,
     min_merge_runs: int = MIN_BASELINE_MERGE_RUNS,
 ) -> str:
     """Build a fail-fast, isolated regeneration command for the committed schema version."""
     validated_merge = [_require_run_id(r) for r in merge_run_ids]
     validated_nightly = [_require_run_id(r) for r in nightly_run_ids]
+    validated_lanes = [_require_lane(lane) for lane in lanes]
+    if not validated_lanes:
+        raise ValueError("Expected at least one lane name")
+    lanes_list = " ".join(validated_lanes)
 
     if not validated_merge:
         return (
@@ -902,7 +917,7 @@ def build_regeneration_snippet(
         "  trap 'rm -rf \"$tmp_dir\"' EXIT",
         "  merge_dirs=()",
         f"  for id in {merge_list}; do",
-        "    for lane in tooling unit native physics; do",
+        f"    for lane in {lanes_list}; do",
         '      mkdir -p "$tmp_dir/merge_group/$id/$lane"',
         '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/merge_group/$id/$lane"',
         "    done",
@@ -915,7 +930,7 @@ def build_regeneration_snippet(
         lines.extend([
             "  nightly_dirs=()",
             f"  for id in {nightly_list}; do",
-            "    for lane in tooling unit native physics; do",
+            f"    for lane in {lanes_list}; do",
             '      mkdir -p "$tmp_dir/nightly/$id/$lane"',
             '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/nightly/$id/$lane"',
             "    done",
@@ -942,6 +957,7 @@ def render_issue_body(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
+    scan_incomplete: bool = False,
 ) -> str:
     """Render the reminder issue body matching ``.github/ISSUE_TEMPLATE/general.md``."""
     date_str = checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -983,6 +999,7 @@ def render_issue_body(
         schema_version=baseline.schema_version,
         merge_run_ids=merge_ids,
         nightly_run_ids=nightly_ids,
+        lanes=baseline.lanes_order(),
         require_nightly=baseline.has_all_tier,
     )
 
@@ -1022,7 +1039,8 @@ def render_issue_body(
         "",
         (
             f"Available unexpired green source runs within the retention window: "
-            f"{len(merge_ids)} `merge_group` run(s) and {len(nightly_ids)} nightly run(s)."
+            f"{len(merge_ids)} `merge_group` run(s) and {len(nightly_ids)} nightly run(s)"
+            f"{' (run listing hit pagination cap; older runs inside retention may be omitted)' if scan_incomplete else ''}."
         ),
         "",
         "<details><summary>Copy-pasteable baseline regeneration command and run IDs</summary>",
@@ -1036,7 +1054,7 @@ def render_issue_body(
         "**Proposed scope / acceptance criteria**",
         "",
         "- Decide whether the drift above warrants refreshing `scripts/lint/test_duration_baseline.json` now or waiting for the next batch of changes.",
-        "- If refreshing, regenerate the baseline from the listed runs (or current green `merge_group` and nightly runs), open a PR and close this reminder issue once merged (the next weekly check will also close it automatically once the baseline is back within bounds).",
+        "- If refreshing, regenerate the baseline from the listed runs (or current green `merge_group` and nightly runs), open a PR and close this reminder issue once merged.",
         "",
         "**Related**",
         "",
@@ -1053,6 +1071,7 @@ def render_update_comment(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
+    scan_incomplete: bool = False,
 ) -> str:
     """Render a concise weekly ping comment on an existing open reminder issue."""
     date_str = checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -1070,23 +1089,6 @@ def render_update_comment(
     )
 
 
-def render_close_comment(
-    *,
-    baseline: BaselineMeta,
-    reason: str,
-    run_url: str | None,
-    checked_at: datetime,
-) -> str:
-    """Render the closing comment when the committed baseline is back within bounds."""
-    date_str = checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    run_note = f" ([workflow run]({run_url}))" if run_url else ""
-    return (
-        f"Closing reminder automatically ({date_str}){run_note}: {_sanitise_text(reason)} "
-        f"Committed baseline (schema {baseline.schema_version}, {len(baseline.generated_from_runs)} "
-        "source run(s)) is current.\n"
-    )
-
-
 @dataclass(frozen=True)
 class _CollectionResult:
     available_merge: list[WorkflowRun]
@@ -1094,7 +1096,10 @@ class _CollectionResult:
     evaluated_run_ids: list[str]
     evaluations: list[LaneEvaluation]
     no_new_candidates: bool
-    availability_checked: bool
+    merge_availability_checked: bool
+    nightly_availability_checked: bool
+    merge_scan_truncated: bool
+    nightly_scan_truncated: bool
 
 
 def _verify_runs_with_artifacts(
@@ -1135,8 +1140,13 @@ def _collect_and_evaluate_runs(
     checked_at: datetime,
     evaluator,
 ) -> _CollectionResult:
-    raw_merge = client.list_workflow_runs(
-        repo, workflow_file, event="merge_group", max_pages=3
+    cutoff = checked_at - timedelta(days=retention_days)
+    raw_merge, merge_truncated = client.list_workflow_runs(
+        repo,
+        workflow_file,
+        event="merge_group",
+        created_after=cutoff,
+        max_pages=DEFAULT_MAX_RUN_PAGES,
     )
     candidate_merge = filter_merge_group_runs(
         raw_merge,
@@ -1145,8 +1155,13 @@ def _collect_and_evaluate_runs(
         retention_days=retention_days,
         limit=None,
     )
-    raw_nightly = client.list_workflow_runs(
-        repo, workflow_file, event="schedule", branch=default_branch, max_pages=1
+    raw_nightly, nightly_truncated = client.list_workflow_runs(
+        repo,
+        workflow_file,
+        event="schedule",
+        branch=default_branch,
+        created_after=cutoff,
+        max_pages=DEFAULT_MAX_RUN_PAGES,
     )
     candidate_nightly = filter_nightly_runs(
         raw_nightly,
@@ -1175,15 +1190,34 @@ def _collect_and_evaluate_runs(
                 [],
                 [],
                 no_new_candidates=False,
-                availability_checked=True,
+                merge_availability_checked=True,
+                nightly_availability_checked=True,
+                merge_scan_truncated=merge_truncated,
+                nightly_scan_truncated=nightly_truncated,
             )
         return _CollectionResult(
-            [], [], [], [], no_new_candidates=False, availability_checked=True
+            [],
+            [],
+            [],
+            [],
+            no_new_candidates=False,
+            merge_availability_checked=True,
+            nightly_availability_checked=False,
+            merge_scan_truncated=merge_truncated,
+            nightly_scan_truncated=nightly_truncated,
         )
 
     if not raw_has_new and not force_issue:
         return _CollectionResult(
-            [], [], [], [], no_new_candidates=True, availability_checked=False
+            [],
+            [],
+            [],
+            [],
+            no_new_candidates=True,
+            merge_availability_checked=False,
+            nightly_availability_checked=False,
+            merge_scan_truncated=merge_truncated,
+            nightly_scan_truncated=nightly_truncated,
         )
 
     available_merge = _verify_runs_with_artifacts(
@@ -1204,7 +1238,10 @@ def _collect_and_evaluate_runs(
             [],
             [],
             no_new_candidates=False,
-            availability_checked=True,
+            merge_availability_checked=True,
+            nightly_availability_checked=True,
+            merge_scan_truncated=merge_truncated,
+            nightly_scan_truncated=nightly_truncated,
         )
 
     has_new_verified = any(
@@ -1217,7 +1254,10 @@ def _collect_and_evaluate_runs(
             [],
             [],
             no_new_candidates=True,
-            availability_checked=True,
+            merge_availability_checked=True,
+            nightly_availability_checked=True,
+            merge_scan_truncated=merge_truncated,
+            nightly_scan_truncated=nightly_truncated,
         )
 
     evaluated_run_ids: list[str] = []
@@ -1242,64 +1282,49 @@ def _collect_and_evaluate_runs(
         evaluated_run_ids,
         evaluations,
         no_new_candidates=False,
-        availability_checked=True,
+        merge_availability_checked=True,
+        nightly_availability_checked=True,
+        merge_scan_truncated=merge_truncated,
+        nightly_scan_truncated=nightly_truncated,
     )
 
 
 def _handle_skip_decision(
-    client: GitHubClient,
     *,
-    repo: str,
-    baseline: BaselineMeta,
-    existing_number: int | None,
-    baseline_is_fresh: bool,
     reason: str,
     dry_run: bool,
-    run_url: str | None,
-    checked_at: datetime,
-    evaluated_run_ids: Sequence[str],
-    available_merge: Sequence[WorkflowRun],
-    available_nightly: Sequence[WorkflowRun],
-    availability_checked: bool,
+    collected: _CollectionResult,
 ) -> ReminderOutcome:
     prefix = "[dry-run] " if dry_run else ""
-    if existing_number is not None and baseline_is_fresh:
-        close_text = render_close_comment(
-            baseline=baseline,
-            reason=reason,
-            run_url=run_url,
-            checked_at=checked_at,
-        )
-        if not dry_run:
-            client.comment_issue(repo, existing_number, close_text)
-            client.update_issue(repo, existing_number, state="closed")
-        summary_md = (
-            "## Test duration baseline reminder\n\n"
-            f"- **Action:** {prefix}closed reminder issue #{existing_number}\n"
-            f"- **Reason:** {_sanitise_text(reason)}\n"
-        )
-        action = "close"
-    else:
-        avail_line = (
-            f"{len(available_merge)} merge_group, {len(available_nightly)} nightly"
-            if availability_checked
-            else "unchecked (no runs newer than committed baseline)"
-        )
-        summary_md = (
-            "## Test duration baseline reminder\n\n"
-            f"- **Action:** {prefix}skipped (no issue opened)\n"
-            f"- **Reason:** {_sanitise_text(reason)}\n"
-            f"- **Available runs:** {avail_line}\n"
-        )
-        action = "skip"
+    merge_part = (
+        f"{len(collected.available_merge)} merge_group"
+        if collected.merge_availability_checked
+        else "merge_group unchecked"
+    )
+    nightly_part = (
+        f"{len(collected.available_nightly)} nightly"
+        if collected.nightly_availability_checked
+        else "nightly unchecked"
+    )
+    truncated_note = (
+        " (run listing hit pagination cap; scan incomplete)"
+        if collected.merge_scan_truncated or collected.nightly_scan_truncated
+        else ""
+    )
+    summary_md = (
+        "## Test duration baseline reminder\n\n"
+        f"- **Action:** {prefix}skipped (no issue opened or updated)\n"
+        f"- **Reason:** {_sanitise_text(reason)}\n"
+        f"- **Available runs:** {merge_part}, {nightly_part}{truncated_note}\n"
+    )
     return ReminderOutcome(
-        action=action,
+        action="skip",
         reason=reason,
-        issue_number=existing_number,
+        issue_number=None,
         summary_markdown=summary_md,
-        evaluated_run_ids=tuple(evaluated_run_ids),
-        available_merge_run_ids=tuple(r.run_id for r in available_merge),
-        available_nightly_run_ids=tuple(r.run_id for r in available_nightly),
+        evaluated_run_ids=tuple(collected.evaluated_run_ids),
+        available_merge_run_ids=tuple(r.run_id for r in collected.available_merge),
+        available_nightly_run_ids=tuple(r.run_id for r in collected.available_nightly),
     )
 
 
@@ -1315,27 +1340,28 @@ def _handle_post_decision(
     dry_run: bool,
     run_url: str | None,
     checked_at: datetime,
-    evaluated_run_ids: Sequence[str],
-    available_merge: Sequence[WorkflowRun],
-    available_nightly: Sequence[WorkflowRun],
+    collected: _CollectionResult,
 ) -> ReminderOutcome:
     issue_body = render_issue_body(
         baseline=baseline,
         lane_summaries=lane_summaries,
-        evaluated_run_ids=evaluated_run_ids,
-        available_merge_runs=available_merge,
-        available_nightly_runs=available_nightly,
+        evaluated_run_ids=collected.evaluated_run_ids,
+        available_merge_runs=collected.available_merge,
+        available_nightly_runs=collected.available_nightly,
         reason=reason,
         assignee=assignee,
         run_url=run_url,
         checked_at=checked_at,
+        scan_incomplete=(
+            collected.merge_scan_truncated or collected.nightly_scan_truncated
+        ),
     )
     prefix = "[dry-run] " if dry_run else ""
     assignees = [assignee] if assignee else []
     if existing_number is not None:
         update_comment = render_update_comment(
             lane_summaries=lane_summaries,
-            evaluated_run_ids=evaluated_run_ids,
+            evaluated_run_ids=collected.evaluated_run_ids,
             reason=reason,
             assignee=assignee,
             run_url=run_url,
@@ -1377,9 +1403,9 @@ def _handle_post_decision(
         reason=reason,
         issue_number=issue_number,
         summary_markdown=summary_md,
-        evaluated_run_ids=tuple(evaluated_run_ids),
-        available_merge_run_ids=tuple(r.run_id for r in available_merge),
-        available_nightly_run_ids=tuple(r.run_id for r in available_nightly),
+        evaluated_run_ids=tuple(collected.evaluated_run_ids),
+        available_merge_run_ids=tuple(r.run_id for r in collected.available_merge),
+        available_nightly_run_ids=tuple(r.run_id for r in collected.available_nightly),
     )
 
 
@@ -1434,37 +1460,28 @@ def run_reminder(
     lane_summaries = summarise_lane_drift(
         baseline, collected.evaluations, collected.evaluated_run_ids
     )
-    skip, reason, baseline_is_fresh = should_skip_reminder(
+    skip, reason = should_skip_reminder(
         baseline,
         collected.available_merge,
         lane_summaries,
         max_quiet_drift_percent=max_quiet_drift_percent,
         no_new_candidates=collected.no_new_candidates,
+        merge_scan_truncated=collected.merge_scan_truncated,
     )
     if force_issue and skip:
         skip = False
         reason = f"Forced reminder dispatch ({reason})"
 
+    if skip:
+        return _handle_skip_decision(
+            reason=f"{reason}{forced_dry_run_note}",
+            dry_run=effective_dry_run,
+            collected=collected,
+        )
+
     open_issues = client.list_open_issues(repo, creator=bot_login)
     existing = find_open_reminder_issue(open_issues, bot_login=bot_login)
     existing_number = int(existing["number"]) if existing is not None else None
-
-    if skip:
-        return _handle_skip_decision(
-            client,
-            repo=repo,
-            baseline=baseline,
-            existing_number=existing_number,
-            baseline_is_fresh=baseline_is_fresh,
-            reason=f"{reason}{forced_dry_run_note}",
-            dry_run=effective_dry_run,
-            run_url=run_url,
-            checked_at=checked_at,
-            evaluated_run_ids=collected.evaluated_run_ids,
-            available_merge=collected.available_merge,
-            available_nightly=collected.available_nightly,
-            availability_checked=collected.availability_checked,
-        )
 
     return _handle_post_decision(
         client,
@@ -1477,9 +1494,7 @@ def run_reminder(
         dry_run=effective_dry_run,
         run_url=run_url,
         checked_at=checked_at,
-        evaluated_run_ids=collected.evaluated_run_ids,
-        available_merge=collected.available_merge,
-        available_nightly=collected.available_nightly,
+        collected=collected,
     )
 
 

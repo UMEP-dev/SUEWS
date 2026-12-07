@@ -183,11 +183,15 @@ class FakeGitHubClient:
         nightly_runs: Sequence[dict[str, Any]] = (),
         artifacts_by_run: dict[str, list[dict[str, Any]]] | None = None,
         open_issues: Sequence[dict[str, Any]] = (),
+        merge_truncated: bool = False,
+        nightly_truncated: bool = False,
     ) -> None:
         self.merge_runs = list(merge_runs)
         self.nightly_runs = list(nightly_runs)
         self.artifacts_by_run = dict(artifacts_by_run or {})
         self.open_issues = list(open_issues)
+        self.merge_truncated = merge_truncated
+        self.nightly_truncated = nightly_truncated
         self.artifact_list_calls: list[str] = []
         self.downloads: list[tuple[str, str]] = []
         self.created_issues: list[dict[str, Any]] = []
@@ -201,13 +205,14 @@ class FakeGitHubClient:
         *,
         event: str,
         branch: str | None = None,
-        max_pages: int = 3,
-    ) -> list[dict[str, Any]]:
+        created_after: datetime | None = None,
+        max_pages: int = reminder.DEFAULT_MAX_RUN_PAGES,
+    ) -> tuple[list[dict[str, Any]], bool]:
         if event == "merge_group":
-            return list(self.merge_runs)
+            return list(self.merge_runs), self.merge_truncated
         if event == "schedule":
-            return list(self.nightly_runs)
-        return []
+            return list(self.nightly_runs), self.nightly_truncated
+        return [], False
 
     def list_run_artifacts(self, repo: str, run_id: str) -> list[dict[str, Any]]:
         self.artifact_list_calls.append(run_id)
@@ -247,13 +252,11 @@ class FakeGitHubClient:
         issue_number: int,
         *,
         body: str | None = None,
-        state: str | None = None,
         assignees: Sequence[str] | None = None,
     ) -> None:
         self.updated_issues.append({
             "number": issue_number,
             "body": body,
-            "state": state,
             "assignees": None if assignees is None else list(assignees),
         })
 
@@ -495,15 +498,25 @@ def test_build_regeneration_snippet_handles_schema_nightly_and_empty_runs() -> N
         schema_version=3,
         merge_run_ids=six_runs,
         nightly_run_ids=("9001",),
+        lanes=("tooling", "unit", "native", "physics", "extra"),
         require_nightly=True,
     )
     assert "set -euo pipefail" in snippet
     assert 'tmp_dir="$(mktemp -d)"' in snippet
     assert "for id in 5001 5002 5003 5004 5005 5006; do" in snippet
     assert "for id in 9001; do" in snippet
+    assert snippet.count("for lane in tooling unit native physics extra; do") == 2
     assert "--baseline-schema 3" in snippet
     assert '"${merge_dirs[@]}" --all-tier-runs "${nightly_dirs[@]}"' in snippet
     assert ".context/runs" not in snippet
+
+    with pytest.raises(ValueError, match="safe lane name"):
+        reminder.build_regeneration_snippet(
+            schema_version=2,
+            merge_run_ids=six_runs,
+            nightly_run_ids=(),
+            lanes=("tooling; rm -rf /",),
+        )
 
     # Fewer than 6 merge runs suppresses --write-baseline and reports the shortfall.
     shortfall = reminder.build_regeneration_snippet(
@@ -868,12 +881,20 @@ def test_run_reminder_skips_with_zero_artifact_calls_when_no_new_runs(
 def test_run_reminder_skips_downloads_when_only_docs_only_runs_are_new(
     tmp_path: Path,
 ) -> None:
+    """New docs-only merge runs skip downloads and leave any open reminder untouched."""
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
     client = FakeGitHubClient(
         merge_runs=[_raw_merge_run("2001"), _raw_merge_run("1001")],
         artifacts_by_run={"2001": [], "1001": _complete_artifacts()},
+        open_issues=[
+            {
+                "number": 4242,
+                "user": {"login": "github-actions[bot]"},
+                "body": f"{reminder.REMINDER_MARKER}\nExisting open reminder",
+            }
+        ],
     )
     outcome = reminder.run_reminder(
         client,
@@ -884,11 +905,14 @@ def test_run_reminder_skips_downloads_when_only_docs_only_runs_are_new(
     assert outcome.action == "skip"
     assert client.downloads == []
     assert client.created_issues == []
+    assert client.updated_issues == []
+    assert client.comments == []
 
 
-def test_run_reminder_autocloses_existing_issue_when_back_within_bounds(
+def test_run_reminder_skips_without_closing_existing_issue_when_back_within_bounds(
     tmp_path: Path,
 ) -> None:
+    """Quiet runs skip without closing an existing reminder (maintainer closes manually)."""
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
@@ -915,23 +939,24 @@ def test_run_reminder_autocloses_existing_issue_when_back_within_bounds(
             "physics": -0.5,
         }),
     )
-    assert outcome.action == "close"
-    assert outcome.issue_number == 4242
-    assert len(client.comments) == 1
-    assert "Closing reminder automatically" in client.comments[0]["body"]
-    assert client.updated_issues == [
-        {"number": 4242, "body": None, "state": "closed", "assignees": None}
-    ]
+    assert outcome.action == "skip"
+    assert outcome.issue_number is None
+    assert client.created_issues == []
+    assert client.updated_issues == []
+    assert client.comments == []
 
 
-def test_run_reminder_does_not_autoclose_when_zero_runs_available(
+def test_run_reminder_empty_merge_reports_nightly_unchecked_and_preserves_open_issue(
     tmp_path: Path,
 ) -> None:
+    """Empty merge listing skips without falsely reporting 0 nightly or touching open issues."""
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
     client = FakeGitHubClient(
         merge_runs=[],
+        nightly_runs=[_raw_nightly_run("9002", created_at="2026-12-06T03:00:00Z")],
+        artifacts_by_run={"9002": _complete_nightly_artifacts()},
         open_issues=[
             {
                 "number": 4242,
@@ -947,8 +972,118 @@ def test_run_reminder_does_not_autoclose_when_zero_runs_available(
         now=NOW,
     )
     assert outcome.action == "skip"
+    assert "nightly unchecked" in outcome.summary_markdown
+    assert "0 nightly" not in outcome.summary_markdown
+    assert client.artifact_list_calls == []
     assert client.updated_issues == []
     assert client.comments == []
+
+
+def test_subprocess_client_list_workflow_runs_pages_through_retention_and_flags_cap(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Production client reads past page 3 within retention and reports cap truncation."""
+    client = reminder.SubprocessGhClient()
+    cutoff = datetime(2026, 11, 24, 6, 30, tzinfo=UTC)
+    requested_pages: list[str] = []
+
+    def _make_page(
+        start_id: int, created_at: str, count: int = 100
+    ) -> list[dict[str, Any]]:
+        return [
+            _raw_merge_run(str(start_id - i), created_at=created_at)
+            for i in range(count)
+        ]
+
+    # Pages 1-3 hold 300 recent runs; page 4 holds the first qualifying run + older runs.
+    pages = {
+        "1": _make_page(4000, "2026-12-06T12:00:00Z", 100),
+        "2": _make_page(3900, "2026-12-05T12:00:00Z", 100),
+        "3": _make_page(3800, "2026-12-04T12:00:00Z", 100),
+        "4": [_raw_merge_run("3700", created_at="2026-12-03T12:00:00Z")],
+    }
+
+    def _fake_run_gh(args: Sequence[str], *, stdin_json=None) -> str:
+        page = parse_qs(urlsplit(args[1]).query)["page"][0]
+        requested_pages.append(page)
+        return json.dumps({"workflow_runs": pages.get(page, [])})
+
+    monkeypatch.setattr(client, "_run_gh", _fake_run_gh)
+    runs, truncated = client.list_workflow_runs(
+        "UMEP-dev/SUEWS",
+        "build-publish_to_pypi.yml",
+        event="merge_group",
+        created_after=cutoff,
+    )
+    assert requested_pages == ["1", "2", "3", "4"]
+    assert truncated is False
+    assert any(str(item["id"]) == "3700" for item in runs)
+
+    # Stopping early once every run on a full page is strictly older than cutoff.
+    requested_pages.clear()
+    pages_old = {
+        "1": _make_page(4000, "2026-12-06T12:00:00Z", 100),
+        "2": _make_page(3900, "2026-11-01T12:00:00Z", 100),
+        "3": _make_page(3800, "2026-10-01T12:00:00Z", 100),
+    }
+    monkeypatch.setattr(
+        client,
+        "_run_gh",
+        lambda args, *, stdin_json=None: (
+            requested_pages.append(parse_qs(urlsplit(args[1]).query)["page"][0]),
+            json.dumps({
+                "workflow_runs": pages_old.get(
+                    parse_qs(urlsplit(args[1]).query)["page"][0], []
+                )
+            }),
+        )[1],
+    )
+    _, truncated_old = client.list_workflow_runs(
+        "UMEP-dev/SUEWS",
+        "build-publish_to_pypi.yml",
+        event="merge_group",
+        created_after=cutoff,
+        max_pages=5,
+    )
+    assert requested_pages == ["1", "2"]
+    assert truncated_old is False
+
+    # Hitting max_pages while runs are still inside retention sets truncated=True
+    # and run_reminder surfaces the incomplete scan clearly.
+    monkeypatch.setattr(
+        client,
+        "_run_gh",
+        lambda args, *, stdin_json=None: json.dumps({
+            "workflow_runs": _make_page(4000, "2026-12-06T12:00:00Z", 100)
+        }),
+    )
+    _, truncated_cap = client.list_workflow_runs(
+        "UMEP-dev/SUEWS",
+        "build-publish_to_pypi.yml",
+        event="merge_group",
+        created_after=cutoff,
+        max_pages=2,
+    )
+    assert truncated_cap is True
+
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001",)
+    )
+    truncated_client = FakeGitHubClient(
+        merge_runs=[_raw_merge_run("2001")],
+        artifacts_by_run={"2001": []},
+        merge_truncated=True,
+    )
+    outcome = reminder.run_reminder(
+        truncated_client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+    )
+    assert outcome.action == "skip"
+    assert "scan incomplete" in outcome.reason
+    assert "scan incomplete" in outcome.summary_markdown
 
 
 def test_run_reminder_dry_run_and_force_issue(tmp_path: Path) -> None:

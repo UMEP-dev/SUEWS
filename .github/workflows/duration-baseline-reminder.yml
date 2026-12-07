@@ -33,9 +33,28 @@ on:
 permissions: {}
 
 jobs:
+  route:
+    name: Check dispatch ref
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      is_default_branch: ${{ steps.ref.outputs.is_default_branch }}
+    steps:
+      - id: ref
+        env:
+          CURRENT_REF: ${{ github.ref }}
+        run: |
+          if [ "$CURRENT_REF" = "refs/heads/master" ]; then
+            echo "is_default_branch=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_default_branch=false" >> "$GITHUB_OUTPUT"
+          fi
+
   remind:
     name: Check duration baseline drift
-    if: github.ref == 'refs/heads/master'
+    needs: route
+    if: needs.route.outputs.is_default_branch == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:
@@ -48,6 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
+          ref: refs/heads/master
           sparse-checkout: |
             scripts/lint/check_cost_markers.py
             scripts/lint/check_test_duration.py
@@ -72,7 +92,8 @@ jobs:
 
   preview:
     name: Preview duration baseline drift (dry-run)
-    if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'
+    needs: route
+    if: github.event_name == 'workflow_dispatch' && needs.route.outputs.is_default_branch != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     concurrency:

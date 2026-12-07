@@ -358,6 +358,8 @@ def test_filter_runs_enforces_branch_conclusion_retention_and_dedup() -> None:
 
     raw_nightly = [
         _raw_nightly_run("9003", created_at="2026-12-06T03:00:00Z"),
+        # 13.5 days old: still within the 15-day lookback covering 14-day artefact retention.
+        _raw_nightly_run("9004", created_at="2026-11-23T18:30:00Z"),
         _raw_nightly_run("9002", created_at="2026-12-05T03:00:00Z", branch="dev"),
         _raw_nightly_run("9001", created_at="2026-11-01T03:00:00Z"),
     ]
@@ -365,10 +367,10 @@ def test_filter_runs_enforces_branch_conclusion_retention_and_dedup() -> None:
         raw_nightly,
         default_branch="master",
         now=NOW,
-        retention_days=13,
+        retention_days=reminder.DEFAULT_RETENTION_DAYS,
         limit=5,
     )
-    assert [r.run_id for r in kept_nightly] == ["9003"]
+    assert [r.run_id for r in kept_nightly] == ["9003", "9004"]
 
 
 def test_has_required_lane_artifacts_checks_expiry_and_all_lanes() -> None:
@@ -700,7 +702,7 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     assert "**Proposed scope / acceptance criteria**" in body
     assert "**Related**" in body
     assert "--baseline-schema 3" in body
-    assert "Selected unexpired green source runs for regeneration (capped at 35" in body
+    assert "Selected unexpired green source runs (capped at 35" in body
     assert "for id in 2006 2005 2004 2003 2002 2001; do" in body
     assert "2007" not in body  # docs-only run excluded from regeneration command
     assert "for id in 9002; do" in body
@@ -856,6 +858,70 @@ def test_run_reminder_updates_existing_bot_issue_without_duplicating(
     assert client.updated_issues[0]["assignees"] == ["sunt05"]
     assert len(client.comments) == 1
     assert "@sunt05 " in client.comments[0]["body"]
+
+
+def test_run_reminder_preserves_existing_co_assignees_on_update(
+    tmp_path: Path,
+) -> None:
+    """Weekly update preserves co-assignees and omits PATCH assignees when maintainer is present."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001",)
+    )
+    # Case 1: sunt05 and helper-dev are already assigned -> omit assignees from PATCH.
+    client_both = FakeGitHubClient(
+        merge_runs=[_raw_merge_run("2001")],
+        artifacts_by_run={"2001": _complete_artifacts()},
+        open_issues=[
+            {
+                "number": 4242,
+                "user": {"login": "github-actions[bot]"},
+                "assignees": [{"login": "sunt05"}, {"login": "helper-dev"}],
+                "body": f"{reminder.REMINDER_MARKER}\nPrevious weekly summary",
+            }
+        ],
+    )
+    reminder.run_reminder(
+        client_both,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        evaluator=_make_fake_evaluator({
+            "tooling": 3.0,
+            "unit": 0.0,
+            "native": 0.0,
+            "physics": 0.0,
+        }),
+    )
+    assert len(client_both.updated_issues) == 1
+    assert client_both.updated_issues[0]["assignees"] is None
+
+    # Case 2: only helper-dev is assigned -> preserve helper-dev and add sunt05.
+    client_other = FakeGitHubClient(
+        merge_runs=[_raw_merge_run("2001")],
+        artifacts_by_run={"2001": _complete_artifacts()},
+        open_issues=[
+            {
+                "number": 4242,
+                "user": {"login": "github-actions[bot]"},
+                "assignees": [{"login": "helper-dev"}],
+                "body": f"{reminder.REMINDER_MARKER}\nPrevious weekly summary",
+            }
+        ],
+    )
+    reminder.run_reminder(
+        client_other,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        evaluator=_make_fake_evaluator({
+            "tooling": 3.0,
+            "unit": 0.0,
+            "native": 0.0,
+            "physics": 0.0,
+        }),
+    )
+    assert len(client_other.updated_issues) == 1
+    assert client_other.updated_issues[0]["assignees"] == ["helper-dev", "sunt05"]
 
 
 def test_run_reminder_skips_with_zero_artifact_calls_when_no_new_runs(
@@ -1073,6 +1139,32 @@ def test_subprocess_client_list_workflow_runs_pages_through_retention_and_flags_
     assert truncated_cap is True
     assert requested_pages == [str(i) for i in range(1, 11)]
 
+    # A mixed 10th page containing both retained and older-than-cutoff timestamps
+    # has already crossed the cutoff and must report truncated=False.
+    requested_pages.clear()
+
+    def _mixed_tenth_page(args: Sequence[str], *, stdin_json=None) -> str:
+        page = parse_qs(urlsplit(args[1]).query)["page"][0]
+        requested_pages.append(page)
+        if int(page) < 10:
+            batch = _make_page(5000 - int(page) * 100, "2026-12-06T12:00:00Z", 100)
+        else:
+            batch = [
+                *_make_page(4000, "2026-12-01T12:00:00Z", 50),
+                *_make_page(3950, "2026-11-01T12:00:00Z", 50),
+            ]
+        return json.dumps({"workflow_runs": batch})
+
+    monkeypatch.setattr(client, "_run_gh", _mixed_tenth_page)
+    _, truncated_mixed_10 = client.list_workflow_runs(
+        "UMEP-dev/SUEWS",
+        "build-publish_to_pypi.yml",
+        event="merge_group",
+        created_after=cutoff,
+    )
+    assert truncated_mixed_10 is False
+    assert requested_pages == [str(i) for i in range(1, 11)]
+
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
@@ -1136,6 +1228,78 @@ def test_run_reminder_evaluates_only_newer_runs_so_baseline_runs_cannot_mask_dri
     assert outcome.action == "open"
     assert len(client.created_issues) == 1
     assert "+4.0%" in client.created_issues[0]["body"]
+
+
+def test_run_reminder_refresh_cohort_excludes_older_runs_until_six_newer_runs_exist(
+    tmp_path: Path,
+) -> None:
+    """Older baselined runs must not count toward the 6-run refresh minimum or enter --write-baseline."""
+    older_ids = ("1005", "1004", "1003", "1002", "1001")
+    baseline = _write_baseline(
+        tmp_path / "baseline.json",
+        generated_from_runs=older_ids,
+        lane_counts={"tooling": 100, "unit": 100, "native": 100, "physics": 100},
+    )
+    # 5 older runs (100 tests) + 1 newer run (110 tests) -> drift reported, write suppressed.
+    mixed_ids = ("2001", *older_ids)
+    client_short = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
+            for idx, run_id in enumerate(reversed(mixed_ids))
+        ],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            **{run_id: _complete_artifacts() for run_id in mixed_ids},
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    short_outcome = reminder.run_reminder(
+        client_short,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        dry_run=True,
+        evaluator=_make_fake_evaluator(
+            {"tooling": 0.0, "unit": 0.0, "native": 0.0, "physics": 0.0},
+            counts_by_lane={"tooling": 110, "unit": 100, "native": 100, "physics": 100},
+        ),
+    )
+    assert short_outcome.action == "open"
+    assert short_outcome.evaluated_run_ids == ("2001",)
+    assert "+10" in short_outcome.summary_markdown
+    assert "--write-baseline" not in short_outcome.summary_markdown
+    assert "at least 6 are recommended" in short_outcome.summary_markdown
+
+    # Once 6 newer runs accumulate alongside older runs, --write-baseline lists ONLY the 6 newer runs.
+    newer_six = ("2006", "2005", "2004", "2003", "2002", "2001")
+    full_ids = (*newer_six, *older_ids)
+    client_full = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run(run_id, created_at=f"2026-12-06T{10 + idx:02d}:00:00Z")
+            for idx, run_id in enumerate(reversed(full_ids))
+        ],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            **{run_id: _complete_artifacts() for run_id in full_ids},
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    full_outcome = reminder.run_reminder(
+        client_full,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        dry_run=True,
+        evaluator=_make_fake_evaluator(
+            {"tooling": 0.0, "unit": 0.0, "native": 0.0, "physics": 0.0},
+            counts_by_lane={"tooling": 110, "unit": 100, "native": 100, "physics": 100},
+        ),
+    )
+    assert full_outcome.action == "open"
+    assert (
+        "for id in 2006 2005 2004 2003 2002 2001; do" in full_outcome.summary_markdown
+    )
+    assert "1005" not in full_outcome.summary_markdown.split("```bash", 1)[1]
 
 
 def test_subprocess_client_list_run_artifacts_pages_past_page_3_and_fails_on_cap(
@@ -1479,6 +1643,41 @@ def test_main_rejects_invalid_sample_runs_and_env(
 
 @pytest.mark.smoke
 @pytest.mark.core
+def test_workflow_route_job_rejects_case_variant_master(tmp_path: Path) -> None:
+    """Checkout-free route job must match refs/heads/master case-sensitively."""
+    wf = yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
+    route_job = wf["jobs"]["route"]
+    assert route_job["permissions"] == {}
+    assert route_job["timeout-minutes"] <= 10
+    assert all("uses" not in step for step in route_job["steps"])
+    route_step = route_job["steps"][0]
+    assert route_step["env"]["CURRENT_REF"] == "${{ github.ref }}"
+    assert "${{" not in route_step["run"]
+
+    if shutil.which("bash") is None:
+        pytest.skip("requires bash")
+
+    for ref, expected in (
+        ("refs/heads/master", "is_default_branch=true"),
+        ("refs/heads/MASTER", "is_default_branch=false"),
+        ("refs/heads/feature-branch", "is_default_branch=false"),
+    ):
+        gh_out = tmp_path / f"gh_out_{ref.rsplit('/', 1)[-1]}.txt"
+        gh_out.write_text("", encoding="utf-8")
+        proc = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", route_step["run"]],
+            env=dict(os.environ, CURRENT_REF=ref, GITHUB_OUTPUT=str(gh_out)),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            check=False,
+        )
+        assert proc.returncode == 0, proc.stderr
+        assert gh_out.read_text(encoding="utf-8").strip() == expected
+
+
+@pytest.mark.smoke
+@pytest.mark.core
 def test_workflow_contract_security_permissions_and_pins() -> None:
     raw_text = WORKFLOW_PATH.read_text(encoding="utf-8")
     wf = yaml.safe_load(raw_text)
@@ -1488,10 +1687,11 @@ def test_workflow_contract_security_permissions_and_pins() -> None:
     assert wf["permissions"] == {}
 
     jobs = wf["jobs"]
-    assert set(jobs) == {"remind", "preview"}
+    assert set(jobs) == {"route", "remind", "preview"}
 
     remind_job = jobs["remind"]
-    assert remind_job["if"] == "github.ref == 'refs/heads/master'"
+    assert remind_job["needs"] == "route"
+    assert remind_job["if"] == "needs.route.outputs.is_default_branch == 'true'"
     assert remind_job["permissions"] == {
         "contents": "read",
         "actions": "read",
@@ -1499,11 +1699,13 @@ def test_workflow_contract_security_permissions_and_pins() -> None:
     }
     assert remind_job["timeout-minutes"] <= 30
     assert remind_job["concurrency"]["cancel-in-progress"] is False
+    assert remind_job["steps"][0]["with"]["ref"] == "refs/heads/master"
 
     preview_job = jobs["preview"]
+    assert preview_job["needs"] == "route"
     assert (
         preview_job["if"]
-        == "github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/master'"
+        == "github.event_name == 'workflow_dispatch' && needs.route.outputs.is_default_branch != 'true'"
     )
     assert preview_job["permissions"] == {
         "contents": "read",
@@ -1512,7 +1714,8 @@ def test_workflow_contract_security_permissions_and_pins() -> None:
     }
     assert preview_job["timeout-minutes"] <= 30
 
-    for job_name, job in jobs.items():
+    for job_name in ("remind", "preview"):
+        job = jobs[job_name]
         if job_name != "remind":
             assert job["permissions"].get("issues") != "write"
         steps = job["steps"]

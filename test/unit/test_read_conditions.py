@@ -76,9 +76,10 @@ reason. Engine answers at the listed source differences do not count, and a
 declaration used only there is not swept: the engine cannot confirm it, and
 its evidence is the source lines cited in the pull request.
 
-Cost: the settings are evaluated once, in a module fixture (about 45 CPU-s);
-each test body is under two seconds, so by the cost rule in
-``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
+Cost: the settings are evaluated once, in a module fixture (about 90 CPU-s
+locally; each distinct document is built and traced once); each test body
+is under two seconds, so by the cost rule in ``tests/patterns.md`` (the
+``call`` phase) no cost marker applies.
 """
 
 from copy import deepcopy
@@ -818,8 +819,10 @@ def evaluation() -> dict:
 
 
 def test_every_spy_recorded_calls_in_every_setting(evaluation):
-    """Both engine predicates were called in each accepted setting.
+    """Both engine predicates were called for each accepted document.
 
+    A setting that gives the same document as an earlier one takes that
+    document's trace, so the check is made once per distinct document.
     Without this, a predicate renamed or inlined in the engine would read as
     a setting with nothing to compare, and the parity test would pass.
     """

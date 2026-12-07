@@ -791,6 +791,15 @@ def _run_merge(
     )
 
 
+def _session_and_tests_seconds(path: Path) -> dict[str, float]:
+    """Return a pass's session and test-phase durations as ``serial_pass`` keys."""
+    phases = json.loads(path.read_text(encoding="utf-8"))["phases"]
+    return {
+        "session_seconds": phases["session"]["duration_seconds"],
+        "tests_seconds": phases["tests"]["duration_seconds"],
+    }
+
+
 def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     tmp_path: Path,
 ) -> None:
@@ -814,21 +823,24 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     assert merged_run.returncode == 0, merged_run.stdout + merged_run.stderr
     one_pass = json.loads(single_path.read_text(encoding="utf-8"))
     merged = json.loads(lane_path.read_text(encoding="utf-8"))
-    serial_doc = json.loads(serial_path.read_text(encoding="utf-8"))
 
     assert merged["schema_version"] == 2
     assert merged["inventory"] == one_pass["inventory"]
     assert merged["inventory"]["node_count"] == 7
-    assert merged["result"] == one_pass["result"] == {
-        "exit_code": 1,
-        "outcomes": {
-            "failed": 1,
-            "passed": 5,
-            "skipped": 1,
-            "xfailed": 0,
-            "xpassed": 0,
-        },
-    }
+    assert (
+        merged["result"]
+        == one_pass["result"]
+        == {
+            "exit_code": 1,
+            "outcomes": {
+                "failed": 1,
+                "passed": 5,
+                "skipped": 1,
+                "xfailed": 0,
+                "xpassed": 0,
+            },
+        }
+    )
     node_ids = [record["node_id"] for record in merged["tests"]]
     assert node_ids == sorted(record["node_id"] for record in one_pass["tests"])
     by_node = {record["node_id"]: record for record in merged["tests"]}
@@ -840,7 +852,9 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     execution = merged["execution"]
     assert execution["xdist"] is True
     assert execution["effective_worker_count"] == 2
-    worker_nodes = {node for worker in execution["workers"] for node in worker["node_ids"]}
+    worker_nodes = {
+        node for worker in execution["workers"] for node in worker["node_ids"]
+    }
     assert worker_nodes == set(node_ids) - {
         "test_split.py::test_heavy",
         "test_split.py::test_heavy_skipped",
@@ -849,8 +863,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
         "effective_worker_count": 1,
         "exit_code": 0,
         "node_count": 2,
-        "session_seconds": serial_doc["phases"]["session"]["duration_seconds"],
-        "tests_seconds": serial_doc["phases"]["tests"]["duration_seconds"],
+        **_session_and_tests_seconds(serial_path),
         "xdist": False,
     }
     _assert_resource_contract(merged["resources"])
@@ -862,10 +875,10 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     assert "| Collected tests | 7 |" in summary
 
 
-def test_a_serial_pass_that_selects_nothing_leaves_the_document_unchanged(
+def test_a_serial_pass_that_selects_nothing_adds_only_its_overhead(
     tmp_path: Path,
 ) -> None:
-    """Exit status 5 from the serial pass (no serial test in the shard) is not merged."""
+    """Exit status 5 from the serial pass adds no tests but still counts its run."""
     (tmp_path / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
     lane_path = tmp_path / "unit.json"
     serial_path = tmp_path / "serial.json"
@@ -875,13 +888,30 @@ def test_a_serial_pass_that_selects_nothing_leaves_the_document_unchanged(
     serial = _run_metrics_pass(
         tmp_path, serial_path, "-m", "serial and not serial", "-n", "0"
     )
-    before = lane_path.read_bytes()
+    before = json.loads(lane_path.read_text(encoding="utf-8"))
+    serial_doc = json.loads(serial_path.read_text(encoding="utf-8"))
     merged_run = _run_merge(lane_path, serial_path, summary_path)
 
     assert parallel.returncode == 1, parallel.stdout + parallel.stderr
     assert serial.returncode == 5, serial.stdout + serial.stderr
     assert merged_run.returncode == 0, merged_run.stdout + merged_run.stderr
-    assert lane_path.read_bytes() == before
+    merged = json.loads(lane_path.read_text(encoding="utf-8"))
+    assert merged["tests"] == before["tests"]
+    assert merged["inventory"] == before["inventory"]
+    assert merged["result"] == before["result"]
+    assert merged["result"]["exit_code"] == 1
+    assert merged["execution"]["workers"] == before["execution"]["workers"]
+    assert merged["execution"]["serial_pass"]["exit_code"] == 5
+    assert merged["execution"]["serial_pass"]["node_count"] == 0
+    for name in ("collection", "session", "tests"):
+        assert merged["phases"][name]["duration_seconds"] == pytest.approx(
+            before["phases"][name]["duration_seconds"]
+            + serial_doc["phases"][name]["duration_seconds"],
+            abs=1e-5,
+        )
+    assert merged["resources"]["sample_count"] == (
+        before["resources"]["sample_count"] + serial_doc["resources"]["sample_count"]
+    )
     assert "| Collected tests | 5 |" in summary_path.read_text(encoding="utf-8")
 
 
@@ -941,7 +971,7 @@ def _pass_document(
 
 @pytest.mark.parametrize(
     ("parallel_exit", "serial_exit", "expected"),
-    [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 2, 2), (3, 1, 3)],
+    [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 2, 2), (2, 1, 2), (3, 1, 3)],
 )
 def test_merged_exit_status_keeps_the_worse_pass(
     parallel_exit: int, serial_exit: int, expected: int
@@ -955,7 +985,8 @@ def test_merged_exit_status_keeps_the_worse_pass(
     assert merged["result"]["exit_code"] == expected
     assert merged["result"]["outcomes"]["passed"] == 2
     assert merged["phases"]["session"] == {"duration_seconds": 3.0}
-    assert merged["resources"]["process_tree_cpu_seconds"]["value"] == 4.0
+    cpu = merged["resources"]["process_tree_cpu_seconds"]
+    assert cpu["value"] == pytest.approx(4.0)
     assert merged["resources"]["sample_count"] == 6
 
 
@@ -968,6 +999,45 @@ def test_a_parallel_pass_that_selected_nothing_defers_to_the_serial_pass() -> No
 
     assert merged["result"]["exit_code"] == 0
     assert merged["inventory"]["node_count"] == 1
+
+
+def test_an_empty_serial_pass_keeps_the_parallel_status_and_adds_its_overhead() -> None:
+    """Status 5 from a serial pass with no tests neither fails nor hides the run."""
+    merged = pytest_ci_metrics.merge_serial_pass(
+        _pass_document(["a.py::t1"], exit_code=0),
+        _pass_document([], exit_code=5),
+    )
+
+    assert merged["result"]["exit_code"] == 0
+    assert merged["result"]["outcomes"]["passed"] == 1
+    assert merged["inventory"]["node_count"] == 1
+    assert [record["node_id"] for record in merged["tests"]] == ["a.py::t1"]
+    assert merged["phases"]["collection"] == {"duration_seconds": 3.0}
+    cpu = merged["resources"]["process_tree_cpu_seconds"]
+    assert cpu["value"] == pytest.approx(4.0)
+    assert merged["execution"]["serial_pass"]["exit_code"] == 5
+    assert merged["execution"]["serial_pass"]["node_count"] == 0
+
+
+def test_two_passes_that_selected_nothing_report_status_five() -> None:
+    """An empty selection in both halves fails as one empty pass would."""
+    merged = pytest_ci_metrics.merge_serial_pass(
+        _pass_document([], exit_code=5), _pass_document([], exit_code=5)
+    )
+
+    assert merged["result"]["exit_code"] == 5
+    assert merged["inventory"]["node_count"] == 0
+
+
+def test_an_inconsistent_document_is_refused_beside_an_empty_serial_pass() -> None:
+    """Validation runs before the empty-serial case, so it cannot be bypassed."""
+    with pytest.raises(
+        pytest_ci_metrics.MetricsMergeError, match="do not reproduce the inventory"
+    ):
+        pytest_ci_metrics.merge_serial_pass(
+            _pass_document(["a.py::t1"], inventory_ids=["a.py::t1", "a.py::t9"]),
+            _pass_document([], exit_code=5),
+        )
 
 
 def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:

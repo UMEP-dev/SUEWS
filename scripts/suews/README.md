@@ -20,27 +20,42 @@ SUEWS_CI_METRICS=ci-metrics.json \
 
 When `GITHUB_STEP_SUMMARY` is set, the plugin also appends a Markdown summary.
 
-### Serial pass
+### Merging a second, serial pass
 
-The source lanes run modules marked `serial` in a second pytest invocation
-without xdist workers (`-m "(<lane expression>) and serial" -n 0`), after the
-parallel pass over `-m "(<lane expression>) and not serial"`, with the same
-shard option (gh#2705). The second pass writes its document outside
-`ci-metrics/`, and
+A lane may run part of its selection in a second pytest invocation without
+xdist workers (for example `-m "(<lane expression>) and serial" -n 0` after
+`-m "(<lane expression>) and not serial"`, with the same shard option), so
+that a module whose fixtures are heavy does not share the runner's CPUs with
+other workers (gh#2705). The consumers of a lane's metrics expect one
+document per lane and shard, so the second pass writes its document outside
+`ci-metrics/` and
 
 ```bash
 python scripts/suews/pytest_ci_metrics.py merge LANE_DOCUMENT SERIAL_DOCUMENT
 ```
 
-folds it into the lane's document, so each lane and shard still publishes one
-file. In the merged document `tests`, `result`, `inventory` and `warnings`
-cover both passes, `phases` and process-tree CPU seconds add, peak RSS values
-take the larger, and `execution` keeps describing the parallel pass and gains
-`execution.serial_pass` (its exit code, node count, durations and xdist flag).
-A serial pass that selected nothing (exit status 5) leaves the document
-unchanged. The merge refuses documents whose per-test records do not reproduce
-their inventory (an interrupted session) or that share a node id. Both passes
-run with the step summary off; the merge command writes the one summary table.
+folds it into the lane's document in place:
+
+- `tests`, `result.outcomes` and `inventory` cover both passes;
+  `result.exit_code` is the larger status of the passes that selected tests,
+  or 5 when neither did.
+- `phases`, process-tree CPU seconds and `resources.sample_count` add, since
+  the passes run one after the other; peak RSS values take the larger;
+  warnings with the same category and normalised message add their counts.
+- `execution` keeps describing the first (xdist) pass and gains
+  `execution.serial_pass`: its exit status, node count, session and test
+  durations, worker count and xdist flag.
+- A second pass that selected nothing (exit status 5) adds no tests or
+  outcomes and leaves the exit status to the first, but its collection time
+  and resource use still count.
+- The merge refuses, and leaves the document as the first pass wrote it,
+  when the schema versions differ, when either document's per-test records
+  do not reproduce its inventory (an interrupted session), or when a node id
+  is in both. It exits 1 then, and when either document is missing.
+
+When `GITHUB_STEP_SUMMARY` is set the command appends the summary table of the
+document it leaves, so a lane that runs both passes with the step summary off
+gets one table.
 
 ### Pytest schema version 2
 

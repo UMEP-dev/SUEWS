@@ -1077,6 +1077,16 @@ def _selected_nothing(document: dict[str, Any]) -> bool:
     )
 
 
+def _combined_exit_code(document: dict[str, Any], serial: dict[str, Any]) -> int:
+    """Return the larger exit status of the passes that selected tests, else 5."""
+    codes = [
+        int(payload["result"]["exit_code"])
+        for payload in (document, serial)
+        if not _selected_nothing(payload)
+    ]
+    return max(codes) if codes else int(document["result"]["exit_code"])
+
+
 def _combined_measurement(
     first: dict[str, Any], second: dict[str, Any], combine: Any
 ) -> dict[str, Any]:
@@ -1117,15 +1127,18 @@ def merge_serial_pass(
     -------
     dict
         One schema-2 document. ``tests`` and ``inventory`` cover the node ids of
-        both passes; ``result`` adds the outcomes and keeps the worse exit
-        status (the larger pytest code, so 1 over 0 and any of 2 to 4 over
-        both; a parallel pass that selected nothing, status 5, defers to the
-        serial pass's status); ``phases`` add, since the passes run one after the other;
-        process-tree CPU seconds add and peak RSS values take the larger.
+        both passes; ``result`` adds the outcomes and keeps the larger exit
+        status of the passes that selected tests (so 1 over 0, and any of 2
+        to 4 over both), or status 5 when neither did; ``phases`` add, since
+        the passes run one after the other; process-tree CPU seconds and
+        sample counts add, peak RSS values take the larger, and warnings with
+        the same category and normalised message add their counts.
         ``execution`` still describes the parallel pass (its xdist workers and
         their finish spread) and gains ``serial_pass``, a summary of the
-        second invocation. A serial pass that selected nothing (exit status 5
-        with no tests) leaves ``document`` unchanged.
+        second invocation. A serial pass that selected nothing (exit status 5,
+        no tests) adds no tests or outcomes and leaves the exit status to the
+        parallel pass, but its collection time and resource use are still
+        counted: it was a real pytest invocation on the runner.
 
     Raises
     ------
@@ -1140,9 +1153,6 @@ def merge_serial_pass(
                 f"expected {SCHEMA_VERSION}"
             )
     serial_exit = serial["result"]["exit_code"]
-    if _selected_nothing(serial):
-        return document
-
     parallel_ids = _recorded_node_ids(document, "parallel pass")
     serial_ids = _recorded_node_ids(serial, "serial pass")
     shared = sorted(set(parallel_ids) & set(serial_ids))
@@ -1171,11 +1181,7 @@ def merge_serial_pass(
         **document,
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "result": {
-            "exit_code": (
-                int(serial_exit)
-                if _selected_nothing(document)
-                else max(int(document["result"]["exit_code"]), int(serial_exit))
-            ),
+            "exit_code": _combined_exit_code(document, serial),
             "outcomes": outcomes,
         },
         "phases": {name: phase_sum(name) for name in document["phases"]},
@@ -1193,7 +1199,8 @@ def merge_serial_pass(
         },
         "resources": {
             **resources,
-            "sample_count": resources["sample_count"] + serial_resources["sample_count"],
+            "sample_count": resources["sample_count"]
+            + serial_resources["sample_count"],
             "process_tree_cpu_seconds": _combined_measurement(
                 resources["process_tree_cpu_seconds"],
                 serial_resources["process_tree_cpu_seconds"],
@@ -1228,7 +1235,9 @@ def _merge_command(document_path: Path, serial_path: Path) -> int:
     pass wrote it.
     """
     if not document_path.is_file():
-        print(f"[X] {document_path}: the parallel pass wrote no metrics", file=sys.stderr)
+        print(
+            f"[X] {document_path}: the parallel pass wrote no metrics", file=sys.stderr
+        )
         return 1
     document = json.loads(document_path.read_text(encoding="utf-8"))
     status = 0
@@ -1246,8 +1255,9 @@ def _merge_command(document_path: Path, serial_path: Path) -> int:
     if merged is not document:
         _write_json(document_path, merged)
         print(
-            f"[OK] merged {merged['execution']['serial_pass']['node_count']} serial-pass "
-            f"tests into {document_path} ({merged['inventory']['node_count']} in all)"
+            f"[OK] merged the serial pass ({merged['execution']['serial_pass']['node_count']} "
+            f"tests, exit status {merged['execution']['serial_pass']['exit_code']}) into "
+            f"{document_path} ({merged['inventory']['node_count']} tests in all)"
         )
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:

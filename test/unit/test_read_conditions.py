@@ -78,9 +78,12 @@ its evidence is the source lines cited in the pull request.
 
 Cost: the settings are evaluated once, in a module fixture, measured at
 about 100 CPU-s on a local machine after #2707 and #2708 (a measurement, not
-a bound; hosted runners have taken longer); each test body is under two
-seconds, so by the cost rule in
-``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
+a bound; hosted runners have taken longer). The cost rule in
+``tests/patterns.md`` reads the ``call`` phase, so the fixture sets no
+marker. The mutation sweep
+(``test_every_small_change_to_a_declaration_is_caught``) is the one test
+body above two seconds and carries ``medium``; the other test bodies stay
+under two seconds and need no cost marker.
 """
 
 from copy import deepcopy

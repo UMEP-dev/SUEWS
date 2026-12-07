@@ -171,9 +171,12 @@ jobs:
           # shard and together run exactly what one pass over "$MARKER_EXPR"
           # would. Both passes run even if the first fails. Exit status 5
           # (nothing selected) is expected of a pass whose half of the
-          # selection is empty, and fails the step only when both are empty,
-          # as one pass would. The serial pass's metrics are folded into the
-          # lane's document, which also writes the one step-summary table.
+          # selection is empty, and counts only when both are empty, as one
+          # pass would. The step exits with the larger pytest status of the
+          # passes that selected tests (5 when neither did), the status the
+          # merged metrics record; if that is 0, with the merge's status. The
+          # serial pass's metrics are folded into the lane's document, which
+          # also writes the one step-summary table.
           SERIAL_METRICS="$RUNNER_TEMP/ci-metrics-serial-pass.json"
           parallel_status=0
           GITHUB_STEP_SUMMARY='' python -m pytest -p scripts.suews.pytest_ci_metrics test \
@@ -184,14 +187,19 @@ jobs:
             python -m pytest -p scripts.suews.pytest_ci_metrics test \
             -m "($MARKER_EXPR) and serial" -v --tb=short --durations=25 -n 0 \
             "${SHARD_ARGS[@]}" || serial_status=$?
-          if (( parallel_status == 5 && serial_status != 5 )); then parallel_status=0; fi
-          if (( serial_status == 5 )); then serial_status=0; fi
+          echo "pytest exit status: parallel pass ${parallel_status}, serial pass ${serial_status}"
+          if (( parallel_status == 5 && serial_status == 5 )); then
+            test_status=5
+          else
+            if (( parallel_status == 5 )); then parallel_status=0; fi
+            if (( serial_status == 5 )); then serial_status=0; fi
+            test_status=$(( parallel_status > serial_status ? parallel_status : serial_status ))
+          fi
           merge_status=0
           python scripts/suews/pytest_ci_metrics.py merge "$SUEWS_CI_METRICS" "$SERIAL_METRICS" \
             || merge_status=$?
-          echo "parallel pass: ${parallel_status}; serial pass: ${serial_status}; metrics merge: ${merge_status}"
-          if (( parallel_status != 0 )); then exit "$parallel_status"; fi
-          if (( serial_status != 0 )); then exit "$serial_status"; fi
+          echo "tests: ${test_status}; metrics merge: ${merge_status}"
+          if (( test_status != 0 )); then exit "$test_status"; fi
           exit "$merge_status"
 
       - name: Upload source-lane test metrics

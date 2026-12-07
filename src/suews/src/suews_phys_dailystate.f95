@@ -417,8 +417,10 @@ CONTAINS
                END IF
 
                ! --------------------------------------------------------------------------------
-               !> assign Tair with either the forcing air temperature or the local diagnostic air temperature
-               IF (config%RSLLevel == 1) THEN
+               ! On a cold start there is no previous RSL diagnosis for DailyState.
+               IF (first_tstep_run_Q) THEN
+                  Tair = Temp_C
+               ELSE IF (config%RSLLevel == 1) THEN
                   Tair = atmState%t2_C
                ELSE IF (config%RSLLevel == 2) THEN
                   Tair = atmState%T_half_bldg_C

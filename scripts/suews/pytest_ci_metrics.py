@@ -1390,11 +1390,16 @@ def _failure_summary(
 
 def _merge_into(
     output: Path, parallel: dict[str, Any], serial_path: Path
-) -> dict[str, Any]:
-    """Merge the serial pass's document into ``parallel`` and write ``output``."""
+) -> tuple[dict[str, Any], list[str]]:
+    """Merge the serial pass's document into ``parallel`` and write ``output``.
+
+    The summary is rendered before ``output`` is written, so a document the
+    summary cannot render is refused like any other, not published first.
+    """
     merged = merge_serial_pass(parallel, _load_document(serial_path, "serial pass"))
+    lines = _summary_lines(merged)
     _write_json(output, merged)
-    return merged
+    return merged, lines
 
 
 def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
@@ -1403,13 +1408,15 @@ def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
     Both pytest passes run with the step summary switched off, so the lane
     gets one summary block from here. ``output`` is written only when the
     merge succeeds. Any failure (an input missing, unreadable, not JSON, or
-    lacking or mistyping a field; a refused merge; a failed write) returns 1,
+    lacking or mistyping a field, including one only the summary reads; a
+    refused merge; a failed write) returns 1,
     leaves no file at ``output`` (one left there earlier is removed), and
     writes a summary block that says why.
     """
     parallel: dict[str, Any] | None = None
     reason = ""
     merged: dict[str, Any] = {}
+    lines: list[str] = []
     overwrites_input = output.resolve() in {
         parallel_path.resolve(),
         serial_path.resolve(),
@@ -1419,7 +1426,7 @@ def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
     else:
         try:
             parallel = _load_document(parallel_path, "parallel pass")
-            merged = _merge_into(output, parallel, serial_path)
+            merged, lines = _merge_into(output, parallel, serial_path)
         except MetricsMergeError as error:
             reason = str(error)
         except (KeyError, TypeError, ValueError, AttributeError) as error:
@@ -1443,7 +1450,7 @@ def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
         f"({merged['inventory']['node_count']} tests in all)"
     )
     if summary:
-        _append_step_summary(Path(summary), merged)
+        _write_step_summary(Path(summary), lines)
     return 0
 
 

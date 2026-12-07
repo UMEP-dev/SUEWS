@@ -1233,6 +1233,12 @@ def _with_node_count(document: dict[str, Any], value: Any) -> dict[str, Any]:
     return {**document, "inventory": {**document["inventory"], "node_count": value}}
 
 
+def _with_bare_warning(document: dict[str, Any]) -> dict[str, Any]:
+    """Add a warning record with only the fields the merge itself reads."""
+    warning = {"category": "UserWarning", "normalised_message": "w", "count": 1}
+    return {**document, "warnings": [warning]}
+
+
 _PARALLEL = _pass_document(["a.py::t1"])
 _SERIAL = _pass_document(["b.py::t2"])
 
@@ -1252,6 +1258,8 @@ _SERIAL = _pass_document(["b.py::t2"])
         (_PARALLEL, _PARALLEL, "ran in both passes", True),
         (_interrupted_document(), _SERIAL, "has no terminal outcome", True),
         (_PARALLEL, _interrupted_document(), "has no terminal outcome", True),
+        (_PARALLEL, _with_bare_warning(_SERIAL), "KeyError: 'fingerprint'", True),
+        (_without(_PARALLEL, "environment"), _SERIAL, "KeyError: 'environment'", False),
     ],
     ids=[
         "parallel-missing",
@@ -1266,6 +1274,8 @@ _SERIAL = _pass_document(["b.py::t2"])
         "refused-merge",
         "parallel-interrupted",
         "serial-interrupted",
+        "serial-warning-the-summary-cannot-render",
+        "parallel-without-environment",
     ],
 )
 def test_a_failed_merge_writes_no_lane_document_and_says_why(

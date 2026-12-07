@@ -60,8 +60,9 @@ outcome, so all three are checked. The merge also refuses documents of
 another schema version, documents lacking a field it reads or carrying it
 with the wrong type, and a node id that ran in both passes.
 
-`LANE_DOCUMENT` is written only when the merge succeeds. On any failure (an
-input missing, unreadable or not JSON, a refused merge, a failed write) the
+`LANE_DOCUMENT` is written only when the merge succeeds and its summary
+renders. On any failure (an input missing, unreadable or not JSON, a field the
+summary reads missing, a refused merge, a failed write) the
 command exits 1 and leaves no file at `LANE_DOCUMENT`, removing one left there
 earlier, so the lane publishes no metrics rather than a document that covers
 one pass. It refuses an output path that names either input.

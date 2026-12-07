@@ -76,16 +76,13 @@ reason. Engine answers at the listed source differences do not count, and a
 declaration used only there is not swept: the engine cannot confirm it, and
 its evidence is the source lines cited in the pull request.
 
-Cost: the settings are evaluated once, in a module fixture (about 90 CPU-s
-locally; each distinct document is built and traced once); each test body
-is under two seconds, so by the cost rule in ``tests/patterns.md`` (the
-``call`` phase) no cost marker applies.
+Cost: the settings are evaluated once, in a module fixture (about 100 CPU-s);
+each test body is under two seconds, so by the cost rule in
+``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
 """
 
 from copy import deepcopy
-from dataclasses import dataclass, field
 from enum import Enum
-import hashlib
 import itertools
 import math
 import pickle
@@ -624,28 +621,24 @@ def evaluate() -> dict:
     }
     recorder = _Recorder()
     records: list[tuple[tuple, set[str]]] = []
-    # Different edits can give the same document (an edit that writes the
-    # value the sample already holds, or a companion another setting also
-    # sets). Building the model and tracing the engine depend on the
-    # document only, so each distinct document is traced once and its
-    # outcome recorded again under every setting that gives it.
-    outcomes: dict[bytes, _Outcome | None] = {}
 
-    def run(edits: tuple) -> bool:
-        mapping = _mapping(frozen, edits)
-        key = hashlib.blake2b(pickle.dumps(mapping)).digest()
-        if key not in outcomes:
-            outcomes[key] = _trace(graph, recorder, switches, mapping)
-        outcome = outcomes[key]
-        if outcome is None:
+    def run(edits: tuple):
+        try:
+            config = SUEWSConfig(**_mapping(frozen, edits))
+        except ValidationError:
             result["refused"].append(edits)
-            return False
+            return None
         result["accepted"] += 1
-        if outcome.untraced:
+        recorder.field, recorder.guard = {}, {}
+        engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
+        if not recorder.field or not recorder.guard:
             result["untraced"].append(edits)
-        _record(result, outcome, edits)
-        records.append((outcome.switch_setting, outcome.asked))
-        return True
+        _compare(graph, config, recorder, edits, result)
+        records.append((
+            _switch_setting(config, switches),
+            {rc.pattern_of(p) for p in recorder.field},
+        ))
+        return config
 
     with pytest.MonkeyPatch.context() as patcher:
         recorder.install(patcher)
@@ -659,73 +652,32 @@ def evaluate() -> dict:
         contexts = _choose_contexts(records, gated, sample)
         result["gated"], result["contexts"] = gated, contexts
         for edits, tags in _context_settings(contexts, switches, baseline):
-            accepted = run(edits)
+            config = run(edits)
             for index, axis in tags:
-                result["in_context"].append((index, axis, edits, accepted))
-            if accepted:
+                result["in_context"].append((index, axis, edits, config is not None))
+            if config is not None:
                 result["context_asked"] |= records[-1][1]
     return result
 
 
-@dataclass
-class _Outcome:
-    """What tracing one accepted document gave, before it is filed by setting."""
-
-    untraced: bool
-    switch_setting: tuple
-    asked: set[str]
-    # (pattern, compiled answer, answers entry)
-    answers: list[tuple[str, bool | None, tuple]] = field(default_factory=list)
-    # (family, pattern)
-    source_differences: list[tuple[str, str]] = field(default_factory=list)
-    # (path, engine answer, compiled answer)
-    mismatches: list[tuple] = field(default_factory=list)
-
-
-def _trace(graph, recorder: _Recorder, switches, mapping: dict) -> _Outcome | None:
-    """Build *mapping* and trace the engine on it; None when the model refuses it."""
-    try:
-        config = SUEWSConfig(**mapping)
-    except ValidationError:
-        return None
-    recorder.field, recorder.guard = {}, {}
-    engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
-    outcome = _Outcome(
-        untraced=not recorder.field or not recorder.guard,
-        switch_setting=_switch_setting(config, switches),
-        asked={rc.pattern_of(p) for p in recorder.field},
-    )
-    _compare(graph, config, recorder, outcome)
-    return outcome
-
-
-def _record(result: dict, outcome: _Outcome, edits: tuple) -> None:
-    """File one setting's outcome in *result* under its edits."""
-    for pattern, compiled, entry in outcome.answers:
-        result["asked"].setdefault(pattern, set()).add(compiled)
-        result["answers"].setdefault(pattern, []).append(entry)
-    for family, pattern in outcome.source_differences:
-        result["source_differences"].setdefault(family, set()).add(pattern)
-    for mismatch in outcome.mismatches:
-        result["mismatches"].append((edits, *mismatch))
-
-
-def _compare(graph, config, recorder: _Recorder, outcome: _Outcome) -> None:
+def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
     """Compare one setting's engine answers with the compiled graph."""
     for path, inactive in recorder.field.items():
         compiled = graph.is_read(config, path)
-        pattern, dotted = rc.pattern_of(path), _dotted(path)
-        outcome.answers.append((
-            pattern,
-            compiled,
-            (_snapshot(graph, pattern, dotted, config), dotted, not inactive),
+        result["asked"].setdefault(rc.pattern_of(path), set()).add(compiled)
+        result["answers"].setdefault(rc.pattern_of(path), []).append((
+            _snapshot(graph, rc.pattern_of(path), _dotted(path), config),
+            _dotted(path),
+            not inactive,
         ))
         if compiled is not (not inactive):
-            family = _source_difference(pattern)
+            family = _source_difference(rc.pattern_of(path))
             if family is not None and not inactive and compiled is False:
-                outcome.source_differences.append((family, pattern))
+                result["source_differences"].setdefault(family, set()).add(
+                    rc.pattern_of(path)
+                )
             else:
-                outcome.mismatches.append((path, not inactive, compiled))
+                result["mismatches"].append((edits, path, not inactive, compiled))
     # Below a field the engine skips, or a model its guard skips whole, the
     # engine reads nothing: the graph must say unread (False, not None) for
     # every position at any depth below it.
@@ -735,7 +687,8 @@ def _compare(graph, config, recorder: _Recorder, outcome: _Outcome) -> None:
         for concrete in _descendants(graph, _dotted(stop)):
             compiled = graph.is_read(config, concrete)
             if compiled is not False:
-                outcome.mismatches.append((
+                result["mismatches"].append((
+                    edits,
                     concrete,
                     f"unread (below {stop})",
                     compiled,
@@ -819,10 +772,8 @@ def evaluation() -> dict:
 
 
 def test_every_spy_recorded_calls_in_every_setting(evaluation):
-    """Both engine predicates were called for each accepted document.
+    """Both engine predicates were called in each accepted setting.
 
-    A setting that gives the same document as an earlier one takes that
-    document's trace, so the check is made once per distinct document.
     Without this, a predicate renamed or inlined in the engine would read as
     a setting with nothing to compare, and the parity test would pass.
     """

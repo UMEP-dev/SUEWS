@@ -821,7 +821,7 @@ def evaluation() -> dict:
 # --- parity --------------------------------------------------------------
 
 
-def test_every_spy_recorded_calls_in_every_setting(evaluation):
+def test_every_spy_recorded_calls_for_every_accepted_document(evaluation):
     """Both engine predicates were called for each accepted document.
 
     A setting that gives the same document as an earlier one takes that

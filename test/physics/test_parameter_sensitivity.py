@@ -471,7 +471,13 @@ def test_anthropogenic_heat_qfa_sensitivity_increases_qf_and_qh(sensitivity_env)
 def test_spartacus_roof_albedo_sensitivity_increases_kup_and_reduces_qn(
     sensitivity_env,
 ):
-    """Higher SPARTACUS roof albedo must raise daytime Kup and reduce QN."""
+    """Higher SPARTACUS roof albedo must raise daytime Kup and reduce QN.
+
+    With STEBBS as the facet model, SPARTACUS takes its roof albedo from the
+    STEBBS roof absorptivity (albedo = 1 - absorptivity, gh#1101), so the roof
+    is made more reflective through that absorptivity rather than through the
+    vertical-layer roof albedo, which STEBBS mode ignores.
+    """
     # ARRANGE
     cfg_base = copy.deepcopy(sensitivity_env["base_cfg"])
     cfg_base.model.physics.net_radiation = NetRadiationMethod.LDOWN_SS_AIR
@@ -483,8 +489,8 @@ def test_spartacus_roof_albedo_sensitivity_increases_kup_and_reduces_qn(
     ].properties.land_cover.bldgs.sfr.value
 
     cfg_pert = copy.deepcopy(cfg_base)
-    for roof in cfg_pert.sites[0].properties.vertical_layers.roofs:
-        roof.alb.value = 0.80
+    building = cfg_pert.sites[0].properties.building_archetype
+    building.absorptivity_roof_external.value = 1.0 - 0.80  # roof albedo 0.80
     df_dry = sensitivity_env["df_dry_day"]
     daytime = (df_dry["kdown"] > 50.0).to_numpy()
 

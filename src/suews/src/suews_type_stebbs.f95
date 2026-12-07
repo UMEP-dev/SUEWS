@@ -326,8 +326,8 @@ module module_type_stebbs
       REAL(KIND(1D0)), DIMENSION(3) :: hw_power_average = 0.0D0
       REAL(KIND(1D0)), DIMENSION(45) :: energy_exchanges = 0.0D0
 
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textwall_C  ! Wall external surface temperature from STEBBS[K]
-      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textroof_C ! Roof external surface temperature from STEBBS[K]
+      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textwall_C  ! Wall external surface temperature from STEBBS [degC]
+      REAL(KIND(1D0)), DIMENSION(:), ALLOCATABLE :: Textroof_C ! Roof external surface temperature from STEBBS [degC]
       LOGICAL :: wall_surface_active = .TRUE. ! depends on WWR
       LOGICAL :: window_surface_active = .TRUE.! depends on WWR
       ! flag for iteration safety - YES

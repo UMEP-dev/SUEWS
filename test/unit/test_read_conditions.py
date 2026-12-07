@@ -625,9 +625,13 @@ def evaluate() -> dict:
     records: list[tuple[tuple, set[str]]] = []
     # Different edits can give the same document (an edit that writes the
     # value the sample already holds, or a companion another setting also
-    # sets). Building the model and tracing the engine depend on the
-    # document only, so each distinct document is traced once and its
-    # outcome recorded again under every setting that gives it.
+    # sets). Each distinct document is built, traced and compared with the
+    # graph once, and its outcome (a refusal included) is recorded again
+    # under every setting that gives it. This assumes the constructor, the
+    # engine walk and the graph answer the same on every visit to an
+    # identical document: every test that reads this fixture sees one
+    # observation per distinct document, and an answer that changed on a
+    # second visit would not be seen.
     outcomes: dict[bytes, _Outcome | None] = {}
 
     def run(edits: tuple) -> bool:
@@ -837,7 +841,9 @@ def test_compiled_graph_equals_engine(evaluation):
 
     Except on the positions listed in ``_SOURCE_DIFFERENCES``, where the
     declarations follow the model source: there only "engine read, graph
-    unread" is accepted.
+    unread" is accepted. Each distinct document is compared once and its
+    mismatches are filed under every setting that gives it (see
+    ``evaluate``).
     """
     mismatches = evaluation["mismatches"]
     assert evaluation["accepted"] > 0, "no setting was accepted by the constructor"

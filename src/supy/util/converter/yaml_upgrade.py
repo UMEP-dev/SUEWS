@@ -11,9 +11,8 @@ See gh#1301, gh#1304.
 from __future__ import annotations
 
 import calendar
-from collections.abc import Generator, Iterable, Mapping
-from contextlib import contextmanager, suppress
-from contextvars import ContextVar
+from collections.abc import Iterable, Mapping
+from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, field
 from functools import cache, wraps
@@ -156,58 +155,33 @@ def _walk_site_container(cfg: dict, name: str) -> Iterable[dict]:
             yield container
 
 
-# For each mapping an upgrade renames: the spelling the document wrote for
-# each of its renamed keys (see ``spellings_as_written``). Keyed by ``id``;
-# the mapping itself is kept beside it so a reused id is never mistaken.
-_WRITTEN: ContextVar[dict[int, tuple[dict, dict[str, str]]] | None] = ContextVar(
-    "_WRITTEN", default=None
-)
-
-
-@contextmanager
-def spellings_as_written() -> Generator[None, None, None]:
-    """Remember, for one upgrade, the spelling the document wrote for each key.
-
-    ``upgrade_yaml`` and ``SchemaMigrator.migrate`` run their steps inside it,
-    so a clash met after earlier renames names the document's own spellings
-    (:func:`ledger.rename_key`). A key moved by handler code, not by a ledger
-    rename, is reported as it then stands.
-    """
-    token = _WRITTEN.set({})
-    try:
-        yield
-    finally:
-        _WRITTEN.reset(token)
-
-
-def _written(node: dict) -> dict[str, str] | None:
-    registry = _WRITTEN.get()
-    if registry is None:
-        return None
-    held = registry.get(id(node))
-    if held is None or held[0] is not node:
-        held = registry[id(node)] = (node, {})
-    return held[1]
-
-
 def _rename_field(
     arch: dict, old_name: str, new_name: str, cls: str, where: str
 ) -> bool:
     """Apply one ledger rename through :func:`ledger.rename_key` and log it.
 
-    A rename never overwrites or drops a value: a held target raises
-    :class:`SpellingClashError`, naming the spellings the document wrote
-    (inside :func:`spellings_as_written`).
+    A rename never overwrites or drops a value: a mapping holding another
+    spelling of the field raises :class:`SpellingClashError`.
     """
     try:
-        renamed = ledger.rename_key(
-            arch, cls, old_name, new_name, where, _written(arch)
-        )
+        renamed = ledger.rename_key(arch, cls, old_name, new_name, where)
     except ledger.SpellingClashError as clash:
         raise SpellingClashError(clash.location, clash.clashes) from None
     if renamed:
         _log(f"[yaml-upgrade]   renamed {old_name!r} -> {new_name!r}")
     return renamed
+
+
+def refuse_spelling_clashes(cfg: dict) -> None:
+    """Refuse a document that spells one field more than one way.
+
+    The converter's form of :func:`ledger.refuse_spelling_clashes`, run on the
+    document as written before any step, whatever its label.
+    """
+    try:
+        ledger.refuse_spelling_clashes(cfg)
+    except ledger.SpellingClashError as clash:
+        raise SpellingClashError(clash.location, clash.clashes) from None
 
 
 def _apply_co2params_renames(cfg: dict) -> None:
@@ -248,54 +222,13 @@ def _all_owners() -> frozenset[str]:
     return frozenset(cls for _, cls in ledger.containers())
 
 
-def _nodes_at(
-    node: object, path: tuple[str, ...], where: str = ""
-) -> Iterable[tuple[str, dict]]:
-    """Yield ``(location, mapping)`` for every mapping *path* reaches from *node*.
-
-    ``"[]"`` in *path* steps into every item of a list and ``"{}"`` into every
-    value of a mapping, as in :func:`ledger.containers`. The location names
-    the list index or mapping key actually taken (``sites[1].properties``).
-    """
-    if not path:
-        if isinstance(node, dict):
-            yield where, node
-        return
-    key, rest = path[0], path[1:]
-    if key == "[]":
-        children = (
-            [(f"{where}[{index}]", child) for index, child in enumerate(node)]
-            if isinstance(node, list)
-            else []
-        )
-    elif key == "{}":
-        children = (
-            [(_join(where, str(name)), child) for name, child in node.items()]
-            if isinstance(node, dict)
-            else []
-        )
-    else:
-        children = (
-            [(_join(where, key), node[key])]
-            if isinstance(node, dict) and key in node
-            else []
-        )
-    for location, child in children:
-        yield from _nodes_at(child, rest, location)
-
-
-def _join(where: str, key: str) -> str:
-    return f"{where}.{key}" if where else key
-
-
 def _ledger_containers(
     cfg: dict, owners: frozenset[str]
 ) -> Iterable[tuple[str, str, dict]]:
     """Yield ``(class name, location, mapping)`` for each held *owners* node."""
-    for path, cls in ledger.containers():
+    for cls, where, node in ledger.nodes(cfg):
         if cls in owners:
-            for where, node in _nodes_at(cfg, path):
-                yield cls, where, node
+            yield cls, where, node
 
 
 def _apply_ledger_renames(
@@ -342,7 +275,7 @@ def _drop_obsolete_field(
     way raises :class:`SpellingClashError` instead of losing both values.
     """
     try:
-        dropped = ledger.drop_key(arch, cls, name, where, _written(arch))
+        dropped = ledger.drop_key(arch, cls, name, where)
     except ledger.SpellingClashError as clash:
         raise SpellingClashError(clash.location, clash.clashes) from None
     if dropped:
@@ -3637,12 +3570,12 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    with spellings_as_written():
-        for (from_s, to_s), handler in _resolve_handler_chain(
-            source_schema, target_schema
-        ):
-            _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
-            cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
+    refuse_spelling_clashes(cfg)
+    for (from_s, to_s), handler in _resolve_handler_chain(
+        source_schema, target_schema
+    ):
+        _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
+        cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
     cfg["schema_version"] = target_schema
 
@@ -3677,7 +3610,7 @@ def upgrade_soil_observation(
 __all__ = [
     "SoilMigrationContext",
     "SpellingClashError",
-    "spellings_as_written",
+    "refuse_spelling_clashes",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

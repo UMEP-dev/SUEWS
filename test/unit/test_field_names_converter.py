@@ -231,7 +231,7 @@ _REFUSED_VARIANTS = {
     ),
     "tank_volume_spellings_2026.6.5": (
         "sites[0].properties.building_archetype",
-        "water_tank_water_volume",
+        "volume_hot_water_tank",
         (
             ("water_tank_water_volume", "newer", None),
             ("WaterTankWaterVolume", "old", "2026.5"),
@@ -455,7 +455,7 @@ def test_an_intermediate_target_names_only_the_documents_spellings():
     assert caught.value.location == "sites[0].properties.stebbs"
     assert _clash_data(caught.value) == [
         (
-            "AnnualMeanAirTemperature",
+            "temperature_air_annual_mean",
             [
                 ("AnnualMeanAirTemperature", "newer", None),
                 ("DeepSoilTemperature", "old", "2026.4"),
@@ -463,6 +463,39 @@ def test_an_intermediate_target_names_only_the_documents_spellings():
         )
     ]
     assert "temperature_air_annual_mean" not in str(caught.value)
+
+
+def test_spellings_that_never_meet_in_one_hop_are_refused():
+    """Two spellings far apart in the field's history are refused at entry.
+
+    Migrating 2026.1 -> 2026.4 renames ``DeepSoilTemperature`` once and stops;
+    ``temperature_air_annual_mean`` is a later name of the same field, so no
+    hop of this migration would reach it.
+    """
+    cfg = {
+        "schema_version": "2026.1",
+        "sites": [
+            {
+                "properties": {
+                    "stebbs": {
+                        "DeepSoilTemperature": {"value": 10.0},
+                        "temperature_air_annual_mean": {"value": 11.0},
+                    }
+                }
+            }
+        ],
+    }
+    with pytest.raises(SpellingClashError) as caught:
+        SchemaMigrator().migrate(cfg, from_version="2026.1", to_version="2026.4")
+    assert _clash_data(caught.value) == [
+        (
+            "temperature_air_annual_mean",
+            [
+                ("temperature_air_annual_mean", "newer", None),
+                ("DeepSoilTemperature", "old", "2026.4"),
+            ],
+        )
+    ]
 
 
 def test_a_spelling_renamed_earlier_in_the_upgrade_is_reported_as_written(tmp_path):
@@ -505,7 +538,10 @@ def test_two_flat_stebbs_spellings_raise_the_structured_error(tmp_path):
         upgrade_yaml(source, tmp_path / "out.yml")
     assert caught.value.location == "model.physics"
     assert _clash_data(caught.value) == [
-        ("rc_method", [("rc_method", "newer", None), ("rcmethod", "old", "2026.5")])
+        (
+            "stebbs.capacitance",
+            [("rc_method", "newer", None), ("rcmethod", "old", "2026.5")],
+        )
     ]
 
 
@@ -699,3 +735,109 @@ def test_every_rename_owner_is_held_by_the_configuration():
         for event in field_names.EVENTS
         if event.kind in {"rename", "accept"} and event.guard is None
     } <= covered
+
+
+# One document per case: (label, path to the mapping, the spellings it
+# holds, the clash data every route must report). Each runs in both key
+# orders through every route that reads a labelled document.
+_ENTRY_CASES = {
+    "retired_field_at_current_label": (
+        CURRENT_SCHEMA_VERSION,
+        ("sites", 0, "properties", "building_archetype"),
+        ("BuildingType", "building_type"),
+        (
+            "building_type",
+            [("building_type", "newer", None), ("BuildingType", "old", "2026.5")],
+        ),
+    ),
+    "adjacent_spellings": (
+        "2026.4",
+        ("sites", 0, "properties", "building_archetype"),
+        ("WaterTankWaterVolume", "water_tank_water_volume"),
+        (
+            "volume_hot_water_tank",
+            [
+                ("water_tank_water_volume", "newer", None),
+                ("WaterTankWaterVolume", "old", "2026.5"),
+            ],
+        ),
+    ),
+    "spellings_far_apart": (
+        "2026.1",
+        ("sites", 0, "properties", "stebbs"),
+        ("DeepSoilTemperature", "temperature_air_annual_mean"),
+        (
+            "temperature_air_annual_mean",
+            [
+                ("temperature_air_annual_mean", "newer", None),
+                ("DeepSoilTemperature", "old", "2026.4"),
+            ],
+        ),
+    ),
+    "public_alias_beside_current_name": (
+        "2026.5",
+        ("model", "physics"),
+        ("snow_use", "snow"),
+        ("snow_use", [("snow", "public", None), ("snow_use", "current", None)]),
+    ),
+}
+
+
+def _entry_document(case: str, reverse: bool) -> dict:
+    label, path, spellings, _ = _ENTRY_CASES[case]
+    mapping = {
+        spelling: {"value": index}
+        for index, spelling in enumerate(reversed(spellings) if reverse else spellings)
+    }
+    for key in reversed(path):
+        mapping = [mapping] if key == 0 else {key: mapping}
+    return {"schema_version": label, **mapping}
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["written", "reversed"])
+@pytest.mark.parametrize("case", sorted(_ENTRY_CASES))
+@pytest.mark.parametrize("route", ["suews_convert", "schema_migrator", "schema_cli"])
+def test_every_route_refuses_two_spellings_at_entry(route, case, reverse, tmp_path):
+    """Each route refuses the document as written, whatever its label.
+
+    The clash data is the same for every route and both key orders: the key
+    order in a document never decides which spelling is kept.
+    """
+    cfg = _entry_document(case, reverse)
+    *_, expected = _ENTRY_CASES[case]
+    location = ".".join(
+        f"{part}" if isinstance(part, str) else f"[{part}]"
+        for part in _ENTRY_CASES[case][1]
+    ).replace(".[", "[")
+    if route == "schema_cli":
+        source = _write(tmp_path, cfg)
+        result = CliRunner().invoke(
+            schema_cli,
+            ["--quiet", "migrate", str(source), "--output-dir", str(tmp_path / "out")],
+        )
+        assert result.exit_code == 1, result.output
+        assert f"More than one spelling of a field at {location}" in result.stderr
+        out = tmp_path / "out"
+        assert not out.exists() or not any(out.iterdir())
+        return
+    with pytest.raises(SpellingClashError) as caught:
+        if route == "suews_convert":
+            upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+        else:
+            SchemaMigrator().migrate(cfg)
+    assert caught.value.location == location
+    assert _clash_data(caught.value) == [expected]
+    assert not (tmp_path / "out.yml").exists()
+
+
+def test_every_clash_in_a_document_is_reported_in_document_order(tmp_path):
+    """One refusal lists each mapping's clashes, in the order the file holds them."""
+    cfg = _entry_document("public_alias_beside_current_name", False)
+    cfg["sites"] = _entry_document("adjacent_spellings", False)["sites"]
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+    assert [clash.location for clash in caught.value.clashes] == [
+        "model.physics",
+        "sites[0].properties.building_archetype",
+    ]
+    assert caught.value.location == "model.physics"

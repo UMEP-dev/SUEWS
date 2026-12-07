@@ -141,19 +141,25 @@ class SchemaMigrator:
 
         older_warning = get_older_target_warning(to_version)
 
+        from ...util.converter.yaml_upgrade import (  # noqa: PLC0415
+            _advise_land_cover_and_dst_policy,
+            _check_and_normalise_integer_doys,
+            _check_and_normalise_ten_minute_profile_keys,
+            _migrate_day_night_hourly_profiles,
+            _strip_non_owning_vertical_layer_optical_keys,
+            refuse_spelling_clashes,
+            validate_active_soil_depth_raw,
+            validate_vegetation_sdd_raw,
+        )
+
+        # A document must spell each field one way (Ting Sun, 6 Dec 2026):
+        # checked on the document as written, before any step and whatever
+        # its label, by the field-name ledger.
+        refuse_spelling_clashes(config)
+
         # No migration needed if versions match
         if from_version == to_version:
             if to_version in SCHEMA_VERSIONS:
-                from ...util.converter.yaml_upgrade import (  # noqa: PLC0415
-                    _advise_land_cover_and_dst_policy,
-                    _check_and_normalise_integer_doys,
-                    _check_and_normalise_ten_minute_profile_keys,
-                    _migrate_day_night_hourly_profiles,
-                    _strip_non_owning_vertical_layer_optical_keys,
-                    validate_active_soil_depth_raw,
-                    validate_vegetation_sdd_raw,
-                )
-
                 target_ver = Version(to_version)
                 if target_ver >= Version("2026.6.dev11"):
                     validate_active_soil_depth_raw(config)
@@ -181,33 +187,27 @@ class SchemaMigrator:
                 f"No migration path available from schema {from_version} to {to_version}"
             )
 
-        from ...util.converter.yaml_upgrade import (
-            apply_migration_handler,
-            spellings_as_written,
-        )
+        # Apply migrations in sequence
+        current_version = from_version
+        for next_version in migration_path:
+            handler_key = (current_version, next_version)
+            if handler_key in self.migration_handlers:
+                logger.info(f"Migrating from {current_version} to {next_version}")
+                from ...util.converter.yaml_upgrade import apply_migration_handler
 
-        # Each rename names the spellings the document wrote when it meets a
-        # second spelling of one field (Ting Sun, 6 Dec 2026).
-        with spellings_as_written():
-            # Apply migrations in sequence
-            current_version = from_version
-            for next_version in migration_path:
-                handler_key = (current_version, next_version)
-                if handler_key in self.migration_handlers:
-                    logger.info(f"Migrating from {current_version} to {next_version}")
-                    config = apply_migration_handler(
-                        self.migration_handlers[handler_key],
-                        config,
-                        migration_context=migration_context,
-                    )
-                    current_version = next_version
-                else:
-                    # Provide generic migration for compatible versions
-                    logger.info(
-                        f"Using generic migration from {current_version} to {next_version}"
-                    )
-                    config = self._generic_migration(config, current_version, next_version)
-                    current_version = next_version
+                config = apply_migration_handler(
+                    self.migration_handlers[handler_key],
+                    config,
+                    migration_context=migration_context,
+                )
+                current_version = next_version
+            else:
+                # Provide generic migration for compatible versions
+                logger.info(
+                    f"Using generic migration from {current_version} to {next_version}"
+                )
+                config = self._generic_migration(config, current_version, next_version)
+                current_version = next_version
 
         # Set the target schema version
         config["schema_version"] = to_version

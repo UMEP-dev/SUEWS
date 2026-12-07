@@ -1832,7 +1832,8 @@ def test_dev20_migration_and_cli_cover_legacy_ten_minute_profile_aliases(
         ]
     )
     with pytest.raises(
-        YamlUpgradeError, match=r"conflicting aliases for 'profile_metabolism'"
+        YamlUpgradeError,
+        match=r"'profile_metabolism' \(newer spelling\) and 'MetabolismProfile' \(old spelling",
     ):
         migrator.migrate(conflict_cfg, to_version="2026.6.dev20")
 

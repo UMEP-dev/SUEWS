@@ -23,7 +23,6 @@ repository root::
 """
 
 import ast
-import contextlib
 from itertools import pairwise
 import json
 import re
@@ -154,18 +153,14 @@ def table_pairs(source: str, module: str) -> set[tuple[str, str, str]]:
                     _mappings(child, f"{module}:{scope or '<module>'}.<inline>", found)
                 visit(child, scope)
 
-    with contextlib.suppress(SyntaxError):
-        visit(ast.parse(source), "")
+    visit(ast.parse(source, filename=module), "")
     return found
 
 
 def code_moves(source: str) -> set[str]:
     """Return the keys a converter pops by literal name (``x.pop("key")``)."""
     found = set()
-    try:
-        tree = ast.parse(source)
-    except SyntaxError:
-        return found
+    tree = ast.parse(source)
     for node in ast.walk(tree):
         if (
             isinstance(node, ast.Call)
@@ -183,7 +178,10 @@ def _first_seen(paths, extract) -> dict:
     current: set = set()
     for path in paths:
         for sha, where in _history(path):
-            now = extract(_show(sha, where) if where else "", where)
+            try:
+                now = extract(_show(sha, where) if where else "", where)
+            except SyntaxError as error:
+                sys.exit(f"cannot parse {where} at {sha[:9]}: {error}")
             for item in now - current:
                 seen.setdefault(item, {"sha": sha[:9], "version": version_at(sha)})
             current = now
@@ -200,7 +198,10 @@ def _model_fields(sha: str) -> dict:
         for p in _git("ls-tree", "-r", "--name-only", sha, MODEL_DIR).split()
         if p.endswith(".py")
     ]
-    return model_fields({path: _git("show", f"{sha}:{path}") for path in paths})
+    try:
+        return model_fields({path: _git("show", f"{sha}:{path}") for path in paths})
+    except SyntaxError as error:
+        sys.exit(f"cannot parse {error.filename} at {sha[:9]}: {error}")
 
 
 def _class_fields(node: ast.ClassDef) -> tuple[list[str], dict[str, set[str]]]:
@@ -261,11 +262,8 @@ def model_fields(sources: dict[str, str]) -> dict:
     own: dict[str, list[str]] = {}
     bases: dict[str, list[str]] = {}
     refs: dict[str, dict[str, set[str]]] = {}
-    for source in sources.values():
-        try:
-            tree = ast.parse(source)
-        except SyntaxError:
-            continue
+    for path, source in sources.items():
+        tree = ast.parse(source, filename=path)
         for node in tree.body:
             if isinstance(node, ast.ClassDef):
                 own[node.name], refs[node.name] = _class_fields(node)

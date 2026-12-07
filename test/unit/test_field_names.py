@@ -1000,37 +1000,46 @@ def test_an_accepted_spelling_is_described_as_accepted():
     assert "replaced" not in message
 
 
-def test_rename_key_carries_the_spelling_the_document_wrote():
-    """After earlier renames a clash still names the document's own spelling."""
+def test_rename_key_refuses_a_later_spelling_its_hop_never_reaches():
+    """The guard checks the whole field, not only the hop's target."""
     node = {"DeepSoilTemperature": 1, "temperature_air_annual_mean": 2}
-    written = {}
-    owner = "StebbsProperties"
-    fn.rename_key(
-        node, owner, "DeepSoilTemperature", "AnnualMeanAirTemperature", "", written
-    )
-    fn.rename_key(
-        node,
-        owner,
-        "AnnualMeanAirTemperature",
-        "annual_mean_air_temperature",
-        "",
-        written,
-    )
-    assert written == {"annual_mean_air_temperature": "DeepSoilTemperature"}
     with pytest.raises(fn.SpellingClashError) as caught:
         fn.rename_key(
-            node,
-            owner,
-            "annual_mean_air_temperature",
-            "temperature_air_annual_mean",
-            "stebbs",
-            written,
+            node, "StebbsProperties", "DeepSoilTemperature", "AnnualMeanAirTemperature"
         )
     [clash] = caught.value.clashes
     assert [s.spelling for s in clash.spellings] == [
         "temperature_air_annual_mean",
         "DeepSoilTemperature",
     ]
+    assert node == {"DeepSoilTemperature": 1, "temperature_air_annual_mean": 2}
+
+
+def test_find_spelling_clashes_ignores_key_order_and_ranks_live_spellings():
+    """A public alias outranks the current name; key order never decides."""
+    for physics in (
+        {"snow_use": 1, "snow": 2, "snowuse": 3},
+        {"snowuse": 3, "snow": 2, "snow_use": 1},
+    ):
+        [clash] = fn.find_spelling_clashes({"model": {"physics": physics}})
+        assert clash.location == "model.physics"
+        assert clash.field == "snow_use"
+        assert [(s.spelling, s.role, s.changed_at) for s in clash.spellings] == [
+            ("snow", "public", None),
+            ("snow_use", "current", None),
+            ("snowuse", "old", "2026.5"),
+        ]
+    assert fn.find_spelling_clashes({"model": {"physics": {"snow": 1}}}) == ()
+
+
+def test_spellings_the_ledger_cannot_rank_keep_neither():
+    """Equal preference proposes no spelling to keep, whatever the key order."""
+    aged = fn.spellings_by_age("StebbsProperties", ["zz", "aa"])
+    assert [(s.spelling, s.role) for s in aged] == [("aa", "old"), ("zz", "old")]
+    error = fn.SpellingClashError(
+        "x", (fn.SpellingClash("StebbsProperties", "f", aged),)
+    )
+    assert "(keep only one of them)" in str(error)
 
 
 def test_rename_key_names_every_spelling_of_the_field_once():

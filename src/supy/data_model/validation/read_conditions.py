@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from functools import cache
+from functools import cache, lru_cache
 import math
 import re
 import types
@@ -496,14 +496,21 @@ class ActivationGraph:
         boolean switch written as ``1`` (which the model and the bridge accept
         as on) is not a boolean here, so a condition on it answers None.
         """
-        concrete = _INDEX.sub(r".\1", path)
-        node = self.nodes[pattern_of(concrete)]
-        return _evaluate(node.condition, config, concrete.split("."))
+        segments, pattern = _parse_path(path)
+        return _evaluate(self.nodes[pattern].condition, config, list(segments))
 
 
 def pattern_of(path: str) -> str:
     """Return the pattern of a concrete path (list indices become ``*``)."""
-    return re.sub(r"(?<=\.)\d+(?=\.|$)", "*", _INDEX.sub(r".\1", path))
+    return _parse_path(path)[1]
+
+
+@lru_cache(maxsize=1 << 16)
+def _parse_path(path: str) -> tuple[tuple[str, ...], str]:
+    """Return the dotted segments of *path* and its pattern (cached, bounded LRU)."""
+    concrete = _INDEX.sub(r".\1", path)
+    pattern = re.sub(r"(?<=\.)\d+(?=\.|$)", "*", concrete)
+    return tuple(concrete.split(".")), pattern
 
 
 def _positions(

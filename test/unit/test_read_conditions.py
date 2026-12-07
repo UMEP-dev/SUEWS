@@ -76,7 +76,7 @@ reason. Engine answers at the listed source differences do not count, and a
 declaration used only there is not swept: the engine cannot confirm it, and
 its evidence is the source lines cited in the pull request.
 
-Cost: the settings are evaluated once, in a module fixture (about 45 CPU-s);
+Cost: the settings are evaluated once, in a module fixture (about 100 CPU-s);
 each test body is under two seconds, so by the cost rule in
 ``tests/patterns.md`` (the ``call`` phase) no cost marker applies.
 """

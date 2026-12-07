@@ -44,7 +44,11 @@ DEFAULT_RETENTION_DAYS = 13
 DEFAULT_SAMPLE_RUNS = 5
 DEFAULT_MAX_SOURCE_RUNS = 35
 DEFAULT_MAX_NIGHTLY_RUNS = 5
-DEFAULT_MAX_RUN_PAGES = 20
+# GitHub's filtered workflow-runs endpoint caps responses at 1,000 results
+# (10 pages x 100). Stopping here lets us mark the scan incomplete reliably
+# instead of requesting page 11 beyond the service boundary.
+DEFAULT_MAX_RUN_PAGES = 10
+DEFAULT_MAX_ARTIFACT_PAGES = 20
 DEFAULT_MAX_QUIET_DRIFT_PERCENT = 1.0
 MIN_BASELINE_MERGE_RUNS = 6
 MAX_SHARD_TOTAL = 64
@@ -267,19 +271,24 @@ class SubprocessGhClient:
                     return runs, False
         return runs, True
 
-    def list_run_artifacts(self, repo: str, run_id: str) -> list[dict[str, Any]]:
-        """List artefacts uploaded by workflow run ``run_id``."""
+    def list_run_artifacts(
+        self, repo: str, run_id: str, *, max_pages: int = DEFAULT_MAX_ARTIFACT_PAGES
+    ) -> list[dict[str, Any]]:
+        """List artefacts uploaded by workflow run ``run_id`` across all pages."""
         _require_run_id(run_id)
         artifacts: list[dict[str, Any]] = []
-        for page in range(1, 4):
+        for page in range(1, max_pages + 1):
             params = urlencode({"per_page": 100, "page": page})
             endpoint = f"repos/{repo}/actions/runs/{run_id}/artifacts?{params}"
             payload = json.loads(self._run_gh(["api", endpoint]))
             batch = list(payload.get("artifacts") or [])
             artifacts.extend(batch)
             if len(batch) < 100:
-                break
-        return artifacts
+                return artifacts
+        raise RuntimeError(
+            f"Artefact listing for run {run_id} exceeded {max_pages} pages; "
+            "refusing to treat a truncated artefact inventory as complete."
+        )
 
     def download_lane_artifacts(
         self, repo: str, run_id: str, lane: str, dest_dir: Path
@@ -957,6 +966,8 @@ def render_issue_body(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
+    max_source_runs: int = DEFAULT_MAX_SOURCE_RUNS,
+    max_nightly_runs: int = DEFAULT_MAX_NIGHTLY_RUNS,
     scan_incomplete: bool = False,
 ) -> str:
     """Render the reminder issue body matching ``.github/ISSUE_TEMPLATE/general.md``."""
@@ -1038,9 +1049,11 @@ def render_issue_body(
         *table_lines,
         "",
         (
-            f"Available unexpired green source runs within the retention window: "
-            f"{len(merge_ids)} `merge_group` run(s) and {len(nightly_ids)} nightly run(s)"
-            f"{' (run listing hit pagination cap; older runs inside retention may be omitted)' if scan_incomplete else ''}."
+            f"Selected unexpired green source runs for regeneration (capped at "
+            f"{max_source_runs} `merge_group` and {max_nightly_runs} nightly within "
+            f"the retention window): {len(merge_ids)} `merge_group` run(s) and "
+            f"{len(nightly_ids)} nightly run(s)"
+            f"{' (run listing hit the GitHub 1,000-run query cap; older runs inside retention may be omitted)' if scan_incomplete else ''}."
         ),
         "",
         "<details><summary>Copy-pasteable baseline regeneration command and run IDs</summary>",
@@ -1071,6 +1084,8 @@ def render_update_comment(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
+    max_source_runs: int = DEFAULT_MAX_SOURCE_RUNS,
+    max_nightly_runs: int = DEFAULT_MAX_NIGHTLY_RUNS,
     scan_incomplete: bool = False,
 ) -> str:
     """Render a concise weekly ping comment on an existing open reminder issue."""
@@ -1244,10 +1259,12 @@ def _collect_and_evaluate_runs(
             nightly_scan_truncated=nightly_truncated,
         )
 
-    has_new_verified = any(
-        _is_run_newer_than_baseline(run.run_id, baseline) for run in available_merge
-    )
-    if not has_new_verified and not force_issue:
+    newer_verified = [
+        run
+        for run in available_merge
+        if _is_run_newer_than_baseline(run.run_id, baseline)
+    ]
+    if not newer_verified and not force_issue:
         return _CollectionResult(
             available_merge,
             available_nightly,
@@ -1260,10 +1277,13 @@ def _collect_and_evaluate_runs(
             nightly_scan_truncated=nightly_truncated,
         )
 
+    # Evaluate only runs newer than the committed baseline so older baselined
+    # runs cannot dilute drift medians; fall back to available_merge only on a
+    # forced dispatch with no newer runs.
     evaluated_run_ids: list[str] = []
     evaluations: list[LaneEvaluation] = []
     with tempfile.TemporaryDirectory() as tmp_root:
-        for run in available_merge[:sample_runs]:
+        for run in (newer_verified or available_merge)[:sample_runs]:
             run_dir = Path(tmp_root) / run.run_id
             for lane in lanes_to_download:
                 client.download_lane_artifacts(repo, run.run_id, lane, run_dir / lane)
@@ -1340,6 +1360,8 @@ def _handle_post_decision(
     dry_run: bool,
     run_url: str | None,
     checked_at: datetime,
+    max_source_runs: int,
+    max_nightly_runs: int,
     collected: _CollectionResult,
 ) -> ReminderOutcome:
     issue_body = render_issue_body(
@@ -1352,6 +1374,8 @@ def _handle_post_decision(
         assignee=assignee,
         run_url=run_url,
         checked_at=checked_at,
+        max_source_runs=max_source_runs,
+        max_nightly_runs=max_nightly_runs,
         scan_incomplete=(
             collected.merge_scan_truncated or collected.nightly_scan_truncated
         ),
@@ -1494,6 +1518,8 @@ def run_reminder(
         dry_run=effective_dry_run,
         run_url=run_url,
         checked_at=checked_at,
+        max_source_runs=max_source_runs,
+        max_nightly_runs=max_nightly_runs,
         collected=collected,
     )
 

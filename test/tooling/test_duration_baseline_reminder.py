@@ -700,6 +700,7 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     assert "**Proposed scope / acceptance criteria**" in body
     assert "**Related**" in body
     assert "--baseline-schema 3" in body
+    assert "Selected unexpired green source runs for regeneration (capped at 35" in body
     assert "for id in 2006 2005 2004 2003 2002 2001; do" in body
     assert "2007" not in body  # docs-only run excluded from regeneration command
     assert "for id in 9002; do" in body
@@ -1049,23 +1050,28 @@ def test_subprocess_client_list_workflow_runs_pages_through_retention_and_flags_
     assert requested_pages == ["1", "2"]
     assert truncated_old is False
 
-    # Hitting max_pages while runs are still inside retention sets truncated=True
-    # and run_reminder surfaces the incomplete scan clearly.
-    monkeypatch.setattr(
-        client,
-        "_run_gh",
-        lambda args, *, stdin_json=None: json.dumps({
-            "workflow_runs": _make_page(4000, "2026-12-06T12:00:00Z", 100)
-        }),
-    )
+    # Hitting the GitHub 1,000-run (10-page) boundary inside retention stops at
+    # page 10, sets truncated=True, and never requests page 11.
+    requested_pages.clear()
+
+    def _ten_full_pages(args: Sequence[str], *, stdin_json=None) -> str:
+        page = parse_qs(urlsplit(args[1]).query)["page"][0]
+        requested_pages.append(page)
+        return json.dumps({
+            "workflow_runs": _make_page(
+                5000 - int(page) * 100, "2026-12-06T12:00:00Z", 100
+            )
+        })
+
+    monkeypatch.setattr(client, "_run_gh", _ten_full_pages)
     _, truncated_cap = client.list_workflow_runs(
         "UMEP-dev/SUEWS",
         "build-publish_to_pypi.yml",
         event="merge_group",
         created_after=cutoff,
-        max_pages=2,
     )
     assert truncated_cap is True
+    assert requested_pages == [str(i) for i in range(1, 11)]
 
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
@@ -1084,6 +1090,94 @@ def test_subprocess_client_list_workflow_runs_pages_through_retention_and_flags_
     assert outcome.action == "skip"
     assert "scan incomplete" in outcome.reason
     assert "scan incomplete" in outcome.summary_markdown
+
+
+def test_run_reminder_evaluates_only_newer_runs_so_baseline_runs_cannot_mask_drift(
+    tmp_path: Path,
+) -> None:
+    """Two drifted newer runs plus three 0% baseline runs must not dilute median drift to 0%."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001", "1002", "1003")
+    )
+    all_ids = ("2002", "2001", "1003", "1002", "1001")
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
+            for idx, run_id in enumerate(reversed(all_ids))
+        ],
+        artifacts_by_run={run_id: _complete_artifacts() for run_id in all_ids},
+    )
+
+    def _per_run_eval(
+        run_id: str,
+        run_dir: Path,
+        *,
+        baseline_path: Path,
+        check_script: Path,
+    ) -> list[Any]:
+        drift = 4.0 if run_id in {"2002", "2001"} else 0.0
+        return _make_fake_evaluator({
+            "tooling": drift,
+            "unit": 0.0,
+            "native": 0.0,
+            "physics": 0.0,
+        })(run_id, run_dir, baseline_path=baseline_path, check_script=check_script)
+
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        sample_runs=5,
+        now=NOW,
+        evaluator=_per_run_eval,
+    )
+    assert outcome.evaluated_run_ids == ("2002", "2001")
+    assert outcome.available_merge_run_ids == all_ids
+    assert outcome.action == "open"
+    assert len(client.created_issues) == 1
+    assert "+4.0%" in client.created_issues[0]["body"]
+
+
+def test_subprocess_client_list_run_artifacts_pages_past_page_3_and_fails_on_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Artefact lookup follows pagination past page 3 and fails closed if capped."""
+    client = reminder.SubprocessGhClient()
+    complete = _complete_artifacts()
+    head_arts, tail_art = complete[:-1], complete[-1]
+    noise = lambda prefix: [  # noqa: E731
+        {"name": f"{prefix}-{i}", "expired": False} for i in range(100)
+    ]
+    pages = {
+        "1": [*head_arts, *noise("p1")[: 100 - len(head_arts)]],
+        "2": noise("p2"),
+        "3": noise("p3"),
+        "4": [tail_art],
+    }
+    requested_pages: list[str] = []
+
+    def _fake_run_gh(args: Sequence[str], *, stdin_json=None) -> str:
+        page = parse_qs(urlsplit(args[1]).query)["page"][0]
+        requested_pages.append(page)
+        return json.dumps({"artifacts": pages.get(page, [])})
+
+    monkeypatch.setattr(client, "_run_gh", _fake_run_gh)
+    artifacts = client.list_run_artifacts("UMEP-dev/SUEWS", "5001")
+    assert requested_pages == ["1", "2", "3", "4"]
+    assert (
+        reminder.has_required_lane_artifacts(
+            artifacts, require_sharded_lanes=reminder.MERGE_GROUP_SHARDED_LANES
+        )
+        is True
+    )
+
+    monkeypatch.setattr(
+        client,
+        "_run_gh",
+        lambda args, *, stdin_json=None: json.dumps({"artifacts": noise("cap")}),
+    )
+    with pytest.raises(RuntimeError, match="exceeded 2 pages"):
+        client.list_run_artifacts("UMEP-dev/SUEWS", "5001", max_pages=2)
 
 
 def test_run_reminder_dry_run_and_force_issue(tmp_path: Path) -> None:

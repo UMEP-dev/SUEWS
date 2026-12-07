@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 from importlib.resources import files
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pytest
@@ -371,3 +372,19 @@ def test_whole_export_does_not_revalidate_each_component(config, monkeypatch):
     monkeypatch.setattr(exit_gate, "revalidate", counting)
     config.to_df_state()
     assert calls == ["SUEWSConfig"]
+
+
+@pytest.mark.core
+def test_snapshot_builds_no_serialiser_warnings(config, recwarn):
+    """The snapshot dump asks Pydantic not to build serialiser warnings.
+
+    On Pydantic 2.12 (the declared floor) an ``include`` dump warns once per
+    ``RefValue`` carrying a ``ref``, each with a full ``repr`` of its value,
+    which made every export several times slower (gh#2715). ``core`` keeps
+    this check in the lowest-direct dependency lane, which installs the
+    declared floors.
+    """
+    warnings.simplefilter("always")
+    exit_gate.provenance_dump(config)
+
+    assert [str(w.message) for w in recwarn] == []

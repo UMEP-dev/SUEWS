@@ -6,8 +6,12 @@ from collections.abc import Sequence
 from datetime import UTC, datetime
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
+import shutil
+import stat
+import subprocess
 import sys
 from typing import Any
 
@@ -19,6 +23,7 @@ pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / ".github/scripts/duration_baseline_reminder.py"
 WORKFLOW_PATH = REPO_ROOT / ".github/workflows/duration-baseline-reminder.yml"
+PATH_FILTERS_PATH = REPO_ROOT / ".github/path-filters.yml"
 CHECK_SCRIPT_PATH = REPO_ROOT / "scripts/lint/check_test_duration.py"
 
 _SHA_PIN_RE = re.compile(r"^[^@]+@[0-9a-f]{40}$")
@@ -84,6 +89,7 @@ def _write_baseline(
 
 
 def _complete_artifacts() -> list[dict[str, Any]]:
+    """Return a genuinely complete merge_group Linux cp312 artefact set."""
     return [
         {"name": "ci-metrics-tooling-cp312-manylinux-x86_64", "expired": False},
         {
@@ -99,9 +105,30 @@ def _complete_artifacts() -> list[dict[str, Any]]:
             "expired": False,
         },
         {
+            "name": "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2",
+            "expired": False,
+        },
+        {"name": "ci-metrics-physics-cp312-manylinux-x86_64", "expired": False},
+        {
             "name": "ci-metrics-physics-cp312-manylinux-x86_64-shard-1-of-3",
             "expired": False,
         },
+        {
+            "name": "ci-metrics-physics-cp312-manylinux-x86_64-shard-2-of-3",
+            "expired": False,
+        },
+        {
+            "name": "ci-metrics-physics-cp312-manylinux-x86_64-shard-3-of-3",
+            "expired": False,
+        },
+    ]
+
+
+def _complete_nightly_artifacts() -> list[dict[str, Any]]:
+    """Return a complete unsharded nightly Linux cp312 artefact set."""
+    return [
+        {"name": f"ci-metrics-{lane}-cp312-manylinux-x86_64", "expired": False}
+        for lane in ("tooling", "unit", "native", "physics")
     ]
 
 
@@ -343,14 +370,42 @@ def test_filter_runs_enforces_branch_conclusion_retention_and_dedup() -> None:
 def test_has_required_lane_artifacts_checks_expiry_and_all_lanes() -> None:
     arts = _complete_artifacts()
     assert reminder.has_required_lane_artifacts(arts) is True
+    assert reminder.has_required_lane_artifacts(_complete_nightly_artifacts()) is True
 
-    expired = [
-        dict(a, expired=(a["name"].startswith("ci-metrics-physics"))) for a in arts
+    # Missing shard 2-of-2 fails even though shard 1-of-2 survives.
+    missing_shard = [
+        a
+        for a in arts
+        if a["name"] != "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2"
     ]
-    assert reminder.has_required_lane_artifacts(expired) is False
+    assert reminder.has_required_lane_artifacts(missing_shard) is False
 
-    missing = [a for a in arts if not a["name"].startswith("ci-metrics-native")]
-    assert reminder.has_required_lane_artifacts(missing) is False
+    # Expiring one physics shard fails even though the unsharded physics witness survives.
+    expired_shard = [
+        dict(
+            a,
+            expired=(
+                a["name"] == "ci-metrics-physics-cp312-manylinux-x86_64-shard-2-of-3"
+            ),
+        )
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(expired_shard) is False
+
+    # Inconsistent shard totals fail (e.g. 1-of-2 mixed with 2-of-3).
+    inconsistent = [
+        {
+            "name": "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-3",
+            "expired": False,
+        }
+        if a["name"] == "ci-metrics-native-cp312-manylinux-x86_64-shard-2-of-2"
+        else a
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(inconsistent) is False
+
+    missing_lane = [a for a in arts if not a["name"].startswith("ci-metrics-native")]
+    assert reminder.has_required_lane_artifacts(missing_lane) is False
 
 
 def test_find_open_reminder_issue_ignores_prs_spoofs_and_non_line1_markers() -> None:
@@ -388,30 +443,49 @@ def test_find_open_reminder_issue_ignores_prs_spoofs_and_non_line1_markers() -> 
     assert found["number"] == 18
 
 
-def test_build_regeneration_snippet_handles_schema_version_and_empty_runs() -> None:
+def test_build_regeneration_snippet_handles_schema_nightly_and_empty_runs() -> None:
     snippet = reminder.build_regeneration_snippet(
         schema_version=3,
         merge_run_ids=("5001", "5002"),
         nightly_run_ids=("9001",),
+        require_nightly=True,
     )
+    assert "set -euo pipefail" in snippet
+    assert 'tmp_dir="$(mktemp -d)"' in snippet
     assert "for id in 5001 5002; do" in snippet
     assert "for id in 9001; do" in snippet
     assert "--baseline-schema 3" in snippet
-    assert "--all-tier-runs .context/runs/nightly/*" in snippet
+    assert '"${merge_dirs[@]}" --all-tier-runs "${nightly_dirs[@]}"' in snippet
+    assert ".context/runs" not in snippet
 
+    # Committed baseline has tiers["all"], but no nightly runs qualify -> suppress write.
+    suppressed = reminder.build_regeneration_snippet(
+        schema_version=2,
+        merge_run_ids=("5001",),
+        nightly_run_ids=(),
+        require_nightly=True,
+    )
+    assert "--write-baseline" not in suppressed
+    assert 'tiers["all"]' in suppressed
+    assert "5001" in suppressed
+
+    # Baseline without tiers["all"] may regenerate without nightly runs.
     no_nightly = reminder.build_regeneration_snippet(
         schema_version=2,
         merge_run_ids=("5001",),
         nightly_run_ids=(),
+        require_nightly=False,
     )
-    assert "--baseline-schema 2" in no_nightly
+    assert "--write-baseline --baseline-schema 2" in no_nightly
     assert "--all-tier-runs" not in no_nightly
 
     empty_merge = reminder.build_regeneration_snippet(
         schema_version=2,
         merge_run_ids=(),
         nightly_run_ids=(),
+        require_nightly=True,
     )
+    assert "--write-baseline" not in empty_merge
     assert "for id in ; do" not in empty_merge
     assert "No unexpired green merge_group runs" in empty_merge
 
@@ -421,6 +495,74 @@ def test_build_regeneration_snippet_handles_schema_version_and_empty_runs() -> N
             merge_run_ids=("5001; rm -rf /",),
             nightly_run_ids=(),
         )
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="requires bash")
+def test_regeneration_snippet_isolates_runs_and_aborts_on_download_failure(
+    tmp_path: Path,
+) -> None:
+    """Generated bash snippet ignores pre-existing runs and stops on gh failure."""
+    snippet = reminder.build_regeneration_snippet(
+        schema_version=2,
+        merge_run_ids=("5001", "5002"),
+        nightly_run_ids=("9001",),
+        require_nightly=True,
+    )
+    # Plant a stale pre-existing directory under .context/runs to confirm isolation.
+    stale_dir = tmp_path / ".context/runs/merge_group/9999"
+    stale_dir.mkdir(parents=True)
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    invoked_log = tmp_path / "python_args.txt"
+
+    gh_stub = bin_dir / "gh"
+    gh_stub.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "${FAIL_RUN_ID:-}" == "$3" ]]; then exit 1; fi\n'
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
+
+    py_stub = bin_dir / "python"
+    py_stub.write_text(
+        f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "{invoked_log}"\n',
+        encoding="utf-8",
+    )
+    py_stub.chmod(py_stub.stat().st_mode | stat.S_IXUSR)
+
+    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH', '')}")
+    ok_proc = subprocess.run(
+        ["bash", "-c", snippet],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert ok_proc.returncode == 0, ok_proc.stderr
+    recorded_args = invoked_log.read_text(encoding="utf-8").splitlines()
+    assert "--write-baseline" in recorded_args
+    assert any(arg.endswith("/merge_group/5001") for arg in recorded_args)
+    assert any(arg.endswith("/merge_group/5002") for arg in recorded_args)
+    assert any(arg.endswith("/nightly/9001") for arg in recorded_args)
+    assert not any("9999" in arg for arg in recorded_args)
+
+    # Now make gh fail on run 5002 and confirm --write-baseline is NOT invoked.
+    invoked_log.unlink()
+    fail_proc = subprocess.run(
+        ["bash", "-c", snippet],
+        cwd=tmp_path,
+        env=dict(env, FAIL_RUN_ID="5002"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert fail_proc.returncode != 0
+    assert not invoked_log.exists()
 
 
 def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
@@ -667,22 +809,180 @@ def test_run_reminder_dry_run_and_force_issue(tmp_path: Path) -> None:
     assert client.comments == []
 
 
-def test_run_reminder_raises_when_all_candidate_runs_lack_artifacts(
+def test_run_reminder_skips_when_only_older_omitted_run_is_uncommitted(
     tmp_path: Path,
 ) -> None:
+    """An older retained run omitted from generated_from_runs must not trigger a reminder."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001", "1002")
+    )
+    # Supply runs out of order with an older omitted run (1000 < newest committed 1002).
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run("1000", created_at="2026-12-04T12:00:00Z"),
+            _raw_merge_run("1002", created_at="2026-12-06T12:00:00Z"),
+            _raw_merge_run("1001", created_at="2026-12-05T12:00:00Z"),
+        ],
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+    )
+    assert outcome.action == "skip"
+    assert client.artifact_list_calls == []
+    assert client.downloads == []
+    assert client.created_issues == []
+
+
+def test_run_reminder_enforces_dry_run_on_non_default_branch_ref(
+    tmp_path: Path,
+) -> None:
+    """Manual dispatch from a non-master ref must never mutate master's rolling issue."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001",)
+    )
+    client = FakeGitHubClient(
+        merge_runs=[_raw_merge_run("2001")],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            "2001": _complete_artifacts(),
+            "9002": _complete_nightly_artifacts(),
+        },
+        open_issues=[
+            {
+                "number": 4242,
+                "user": {"login": "github-actions[bot]"},
+                "body": f"{reminder.REMINDER_MARKER}\nLive master reminder",
+            }
+        ],
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        dry_run=False,
+        github_ref="refs/heads/feature-branch",
+        evaluator=_make_fake_evaluator({
+            "tooling": 3.0,
+            "unit": 0.0,
+            "native": 0.0,
+            "physics": 0.0,
+        }),
+    )
+    assert outcome.action == "update"
+    assert "dry-run enforced on non-default ref" in outcome.reason
+    assert "[dry-run]" in outcome.summary_markdown
+    assert client.created_issues == []
+    assert client.updated_issues == []
+    assert client.comments == []
+
+
+def test_run_reminder_skips_quietly_during_docs_only_period(
+    tmp_path: Path,
+) -> None:
+    """Candidate runs lacking metrics artefacts skip without failing or closing open reminders."""
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
     client = FakeGitHubClient(
         merge_runs=[_raw_merge_run("2001")],
         artifacts_by_run={"2001": []},
+        open_issues=[
+            {
+                "number": 4242,
+                "user": {"login": "github-actions[bot]"},
+                "body": f"{reminder.REMINDER_MARKER}\nExisting open reminder",
+            }
+        ],
     )
-    with pytest.raises(RuntimeError, match="complete unexpired Linux cp312"):
-        reminder.run_reminder(
-            client,
-            repo="UMEP-dev/SUEWS",
-            baseline_path=baseline,
-            now=NOW,
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+    )
+    assert outcome.action == "skip"
+    assert client.created_issues == []
+    assert client.updated_issues == []
+    assert client.comments == []
+
+
+def test_run_reminder_force_issue_with_zero_merge_runs_verifies_nightly_and_renders_no_data(
+    tmp_path: Path,
+) -> None:
+    """Forced dry-run with zero merge runs filters expired nightlies and marks lanes no data."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json", generated_from_runs=("1001",)
+    )
+    expired_nightly = [dict(a, expired=True) for a in _complete_nightly_artifacts()]
+    client = FakeGitHubClient(
+        merge_runs=[],
+        nightly_runs=[
+            _raw_nightly_run("9003", created_at="2026-12-06T03:00:00Z"),
+            _raw_nightly_run("9002", created_at="2026-12-05T03:00:00Z"),
+        ],
+        artifacts_by_run={
+            "9003": expired_nightly,
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        now=NOW,
+        dry_run=True,
+        force_issue=True,
+    )
+    assert outcome.action == "open"
+    assert outcome.available_merge_run_ids == ()
+    assert outcome.available_nightly_run_ids == ("9002",)
+    assert "| no data |" in outcome.summary_markdown
+    assert "| ok |" not in outcome.summary_markdown
+    assert "9003" not in outcome.summary_markdown
+
+
+def test_subprocess_client_paginates_open_issues_and_fails_on_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SubprocessGhClient reads across pages and fails closed if pagination cap is hit."""
+    client = reminder.SubprocessGhClient()
+    page1 = [
+        {"number": i, "user": {"login": "github-actions[bot]"}} for i in range(1, 101)
+    ]
+    page2 = [
+        {
+            "number": 101,
+            "user": {"login": "github-actions[bot]"},
+            "body": f"{reminder.REMINDER_MARKER}\nOn page 2",
+        }
+    ]
+
+    def _fake_run_gh(args: Sequence[str], *, stdin_json=None) -> str:
+        endpoint = args[1]
+        if "page=1" in endpoint:
+            return json.dumps(page1)
+        if "page=2" in endpoint:
+            return json.dumps(page2)
+        return "[]"
+
+    monkeypatch.setattr(client, "_run_gh", _fake_run_gh)
+    issues = client.list_open_issues("UMEP-dev/SUEWS", creator="github-actions[bot]")
+    assert len(issues) == 101
+    found = reminder.find_open_reminder_issue(issues)
+    assert found is not None and found["number"] == 101
+
+    monkeypatch.setattr(
+        client,
+        "_run_gh",
+        lambda args, *, stdin_json=None: json.dumps(page1),
+    )
+    with pytest.raises(RuntimeError, match="exceeded 2 pages"):
+        client.list_open_issues(
+            "UMEP-dev/SUEWS", creator="github-actions[bot]", max_pages=2
         )
 
 
@@ -806,3 +1106,7 @@ def test_workflow_contract_security_permissions_and_pins() -> None:
             assert _SHA_PIN_RE.fullmatch(step["uses"]), step["uses"]
         if "run" in step:
             assert "${{" not in step["run"], "Pass expressions via env:, not run:"
+            assert step["env"]["REMINDER_REF"] == "${{ github.ref }}"
+
+    path_filters = yaml.safe_load(PATH_FILTERS_PATH.read_text(encoding="utf-8"))
+    assert ".github/workflows/duration-baseline-reminder.yml" in path_filters["ci"]

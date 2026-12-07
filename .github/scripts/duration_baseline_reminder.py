@@ -282,10 +282,12 @@ class SubprocessGhClient:
             str(dest_dir),
         ])
 
-    def list_open_issues(self, repo: str, *, creator: str) -> list[dict[str, Any]]:
-        """List open issues created by ``creator``."""
+    def list_open_issues(
+        self, repo: str, *, creator: str, max_pages: int = 50
+    ) -> list[dict[str, Any]]:
+        """List open issues created by ``creator`` across all pages."""
         issues: list[dict[str, Any]] = []
-        for page in range(1, 6):
+        for page in range(1, max_pages + 1):
             params = urlencode({
                 "state": "open",
                 "creator": creator,
@@ -297,8 +299,11 @@ class SubprocessGhClient:
             batch = list(payload) if isinstance(payload, list) else []
             issues.extend(batch)
             if len(batch) < 100:
-                break
-        return issues
+                return issues
+        raise RuntimeError(
+            f"Open issue lookup for creator={creator!r} exceeded {max_pages} pages; "
+            "refusing to risk creating a duplicate reminder issue."
+        )
 
     def create_issue(
         self,
@@ -464,9 +469,11 @@ def filter_merge_group_runs(
                 event="merge_group",
             )
         )
-        if len(selected) >= limit:
-            break
-    return selected
+    selected.sort(
+        key=lambda run: (_parse_iso_utc(run.created_at), int(run.run_id)),
+        reverse=True,
+    )
+    return selected[:limit]
 
 
 def filter_nightly_runs(
@@ -507,26 +514,66 @@ def filter_nightly_runs(
                 event="schedule",
             )
         )
-        if len(selected) >= limit:
-            break
-    return selected
+    selected.sort(
+        key=lambda run: (_parse_iso_utc(run.created_at), int(run.run_id)),
+        reverse=True,
+    )
+    return selected[:limit]
+
+
+def _lane_artifacts_complete(
+    all_names: Sequence[str],
+    live_names: Sequence[str],
+    lane: str,
+) -> bool:
+    """Return True when ``lane`` has a complete unexpired unsharded or sharded artefact set.
+
+    When a lane uploads sharded artefacts (even alongside an unsharded witness
+    artefact, as ``physics`` does on ``merge_group`` runs), every shard ``1..N``
+    must be present and unexpired with one consistent shard total ``N >= 2``.
+    """
+    exact = f"ci-metrics-{lane}-cp312-manylinux-x86_64"
+    shard_prefix = f"{exact}-shard-"
+    shard_re = re.compile(rf"^{re.escape(exact)}-shard-(\d+)-of-(\d+)$")
+
+    all_shard_names = [name for name in all_names if name.startswith(shard_prefix)]
+    if not all_shard_names:
+        return exact in live_names
+
+    live_shard_names = [name for name in live_names if name.startswith(shard_prefix)]
+    if not live_shard_names:
+        return False
+
+    totals: set[int] = set()
+    indices: set[int] = set()
+    for name in live_shard_names:
+        match = shard_re.fullmatch(name)
+        if match is None:
+            return False
+        shard_idx = int(match.group(1))
+        shard_total = int(match.group(2))
+        if shard_total < 2 or not (1 <= shard_idx <= shard_total):
+            return False
+        totals.add(shard_total)
+        indices.add(shard_idx)
+    if len(totals) != 1:
+        return False
+    expected_total = next(iter(totals))
+    return indices == set(range(1, expected_total + 1))
 
 
 def has_required_lane_artifacts(
     artifacts: Sequence[dict[str, Any]],
     lanes: Sequence[str] = LINUX_LANES,
 ) -> bool:
-    """Return True when every Linux cp312 lane has at least one unexpired artefact."""
+    """Return True when every Linux cp312 lane has a complete unexpired artefact set."""
+    all_names = [str(art.get("name") or "") for art in artifacts]
     live_names = [
         str(art.get("name") or "")
         for art in artifacts
         if not bool(art.get("expired", False))
     ]
-    for lane in lanes:
-        prefix = f"ci-metrics-{lane}-cp312-manylinux-x86_64"
-        if not any(name.startswith(prefix) for name in live_names):
-            return False
-    return True
+    return all(_lane_artifacts_complete(all_names, live_names, lane) for lane in lanes)
 
 
 def evaluate_run_dir(
@@ -644,6 +691,30 @@ def summarise_lane_drift(
     return summaries
 
 
+def _newest_committed_run_id(baseline: BaselineMeta) -> int | None:
+    numeric = [
+        int(run_id)
+        for run_id in baseline.generated_from_runs
+        if _DIGITS_RE.fullmatch(run_id)
+    ]
+    return max(numeric) if numeric else None
+
+
+def _is_run_newer_than_baseline(run_id: str, baseline: BaselineMeta) -> bool:
+    """Return True when ``run_id`` is strictly newer than the newest committed run."""
+    newest_committed = _newest_committed_run_id(baseline)
+    if newest_committed is not None and _DIGITS_RE.fullmatch(run_id):
+        return int(run_id) > newest_committed
+    return run_id not in set(baseline.generated_from_runs)
+
+
+def _is_non_default_ref(github_ref: str | None, default_branch: str) -> bool:
+    """Return True when running in Actions on a ref other than ``refs/heads/<default_branch>``."""
+    if not github_ref or not github_ref.strip():
+        return False
+    return github_ref.strip() != f"refs/heads/{default_branch}"
+
+
 def should_skip_reminder(
     baseline: BaselineMeta,
     available_merge_runs: Sequence[WorkflowRun],
@@ -657,11 +728,18 @@ def should_skip_reminder(
     baseline already covering the latest runs or reading within bounds, so an
     existing open reminder issue can be closed cleanly.
     """
-    committed = set(baseline.generated_from_runs)
     if not available_merge_runs:
-        return True, "No green merge_group runs found within artefact retention.", False
+        return (
+            True,
+            "No green merge_group runs with complete unexpired Linux cp312 metrics artefacts found within artefact retention.",
+            False,
+        )
 
-    new_runs = [run for run in available_merge_runs if run.run_id not in committed]
+    new_runs = [
+        run
+        for run in available_merge_runs
+        if _is_run_newer_than_baseline(run.run_id, baseline)
+    ]
     if not new_runs:
         return (
             True,
@@ -755,40 +833,61 @@ def build_regeneration_snippet(
     schema_version: int,
     merge_run_ids: Sequence[str],
     nightly_run_ids: Sequence[str],
+    require_nightly: bool = False,
 ) -> str:
-    """Build a copy-pasteable regeneration command for the committed schema version."""
-    lines: list[str] = []
-    if merge_run_ids:
-        merge_list = " ".join(_require_run_id(r) for r in merge_run_ids)
-        lines.extend([
-            f"for id in {merge_list}; do",
-            "  for lane in tooling unit native physics; do",
-            '    mkdir -p ".context/runs/merge_group/$id/$lane"',
-            '    gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D ".context/runs/merge_group/$id/$lane"',
-            "  done",
-            "done",
-        ])
-    else:
-        lines.append(
-            "# No unexpired green merge_group runs with complete metrics artefacts were found."
+    """Build a fail-fast, isolated regeneration command for the committed schema version."""
+    validated_merge = [_require_run_id(r) for r in merge_run_ids]
+    validated_nightly = [_require_run_id(r) for r in nightly_run_ids]
+
+    if not validated_merge:
+        return (
+            "# No unexpired green merge_group runs with complete metrics artefacts were found.\n"
+            "# Baseline regeneration command suppressed until complete runs are available."
         )
-    all_tier_flag = ""
-    if nightly_run_ids:
-        nightly_list = " ".join(_require_run_id(r) for r in nightly_run_ids)
-        lines.extend([
-            f"for id in {nightly_list}; do",
-            "  for lane in tooling unit native physics; do",
-            '    mkdir -p ".context/runs/nightly/$id/$lane"',
-            '    gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D ".context/runs/nightly/$id/$lane"',
-            "  done",
-            "done",
-        ])
-        all_tier_flag = " --all-tier-runs .context/runs/nightly/*"
-    if merge_run_ids:
-        lines.append(
-            f"python scripts/lint/check_test_duration.py --write-baseline "
-            f"--baseline-schema {schema_version} .context/runs/merge_group/*{all_tier_flag}"
+
+    if require_nightly and not validated_nightly:
+        merge_list = " ".join(validated_merge)
+        return (
+            '# Committed baseline includes tiers["all"], but no unexpired green nightly runs\n'
+            "# with complete metrics artefacts were found within artefact retention.\n"
+            '# Baseline regeneration command suppressed so tiers["all"] is not erased.\n'
+            f"# Verified merge_group runs: {merge_list}"
         )
+
+    merge_list = " ".join(validated_merge)
+    lines = [
+        "(",
+        "  set -euo pipefail",
+        '  tmp_dir="$(mktemp -d)"',
+        "  trap 'rm -rf \"$tmp_dir\"' EXIT",
+        "  merge_dirs=()",
+        f"  for id in {merge_list}; do",
+        "    for lane in tooling unit native physics; do",
+        '      mkdir -p "$tmp_dir/merge_group/$id/$lane"',
+        '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/merge_group/$id/$lane"',
+        "    done",
+        '    merge_dirs+=("$tmp_dir/merge_group/$id")',
+        "  done",
+    ]
+    all_tier_args = ""
+    if validated_nightly:
+        nightly_list = " ".join(validated_nightly)
+        lines.extend([
+            "  nightly_dirs=()",
+            f"  for id in {nightly_list}; do",
+            "    for lane in tooling unit native physics; do",
+            '      mkdir -p "$tmp_dir/nightly/$id/$lane"',
+            '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/nightly/$id/$lane"',
+            "    done",
+            '    nightly_dirs+=("$tmp_dir/nightly/$id")',
+            "  done",
+        ])
+        all_tier_args = ' --all-tier-runs "${nightly_dirs[@]}"'
+    lines.extend([
+        "  python scripts/lint/check_test_duration.py --write-baseline "
+        f'--baseline-schema {schema_version} "${{merge_dirs[@]}}"{all_tier_args}',
+        ")",
+    ])
     return "\n".join(lines)
 
 
@@ -824,7 +923,9 @@ def render_issue_body(
             if s.latest_measured_count is not None
             else f"{s.baseline_measured_count} (n/a)"
         )
-        if s.any_regressed:
+        if s.sample_count == 0:
+            status = "no data"
+        elif s.any_regressed:
             status = "regressed (> +10%)"
         elif s.incomplete_count > 0:
             status = f"incomplete ({s.incomplete_count}/{s.sample_count})"
@@ -842,6 +943,7 @@ def render_issue_body(
         schema_version=baseline.schema_version,
         merge_run_ids=merge_ids,
         nightly_run_ids=nightly_ids,
+        require_nightly=bool(baseline.all_tier_runs),
     )
 
     committed_count = len(baseline.generated_from_runs)
@@ -1001,17 +1103,30 @@ def _collect_and_evaluate_runs(
         limit=max(max_nightly_runs * 2, 10),
     )
 
-    committed_set = set(baseline.generated_from_runs)
-    raw_has_new = any(run.run_id not in committed_set for run in candidate_merge)
-    if not candidate_merge or (not raw_has_new and not force_issue):
+    lanes_to_download = baseline.lanes_order()
+    raw_has_new = any(
+        _is_run_newer_than_baseline(run.run_id, baseline) for run in candidate_merge
+    )
+    if not candidate_merge:
+        if force_issue:
+            available_nightly = _verify_runs_with_artifacts(
+                client,
+                repo,
+                candidate_nightly,
+                lanes=lanes_to_download,
+                limit=max_nightly_runs,
+            )
+            return [], available_nightly, [], []
+        return [], [], [], []
+
+    if not raw_has_new and not force_issue:
         return (
             candidate_merge[:max_source_runs],
-            candidate_nightly[:max_nightly_runs],
+            [],
             [],
             [],
         )
 
-    lanes_to_download = baseline.lanes_order()
     available_merge = _verify_runs_with_artifacts(
         client, repo, candidate_merge, lanes=lanes_to_download, limit=max_source_runs
     )
@@ -1019,11 +1134,11 @@ def _collect_and_evaluate_runs(
         client, repo, candidate_nightly, lanes=lanes_to_download, limit=max_nightly_runs
     )
     if not available_merge:
-        raise RuntimeError(
-            "No recent green merge_group runs had complete unexpired Linux cp312 metrics artefacts."
-        )
+        return [], available_nightly, [], []
 
-    has_new_verified = any(run.run_id not in committed_set for run in available_merge)
+    has_new_verified = any(
+        _is_run_newer_than_baseline(run.run_id, baseline) for run in available_merge
+    )
     if not has_new_verified and not force_issue:
         return available_merge, available_nightly, [], []
 
@@ -1196,12 +1311,18 @@ def run_reminder(
     dry_run: bool = False,
     force_issue: bool = False,
     run_url: str | None = None,
+    github_ref: str | None = None,
     now: datetime | None = None,
     evaluator=evaluate_run_dir,
 ) -> ReminderOutcome:
     """Execute one weekly baseline-drift check and optional issue update."""
     checked_at = now or datetime.now(UTC)
     baseline = load_baseline_meta(baseline_path)
+    effective_dry_run = dry_run
+    forced_dry_run_note = ""
+    if _is_non_default_ref(github_ref, default_branch) and not effective_dry_run:
+        effective_dry_run = True
+        forced_dry_run_note = f" (dry-run enforced on non-default ref `{_sanitise_text(str(github_ref))}`)"
 
     (
         available_merge,
@@ -1247,8 +1368,8 @@ def run_reminder(
             baseline=baseline,
             existing_number=existing_number,
             baseline_is_fresh=baseline_is_fresh,
-            reason=reason,
-            dry_run=dry_run,
+            reason=f"{reason}{forced_dry_run_note}",
+            dry_run=effective_dry_run,
             run_url=run_url,
             checked_at=checked_at,
             evaluated_run_ids=evaluated_run_ids,
@@ -1262,9 +1383,9 @@ def run_reminder(
         baseline=baseline,
         lane_summaries=lane_summaries,
         existing_number=existing_number,
-        reason=reason,
+        reason=f"{reason}{forced_dry_run_note}",
         assignee=assignee,
-        dry_run=dry_run,
+        dry_run=effective_dry_run,
         run_url=run_url,
         checked_at=checked_at,
         evaluated_run_ids=evaluated_run_ids,
@@ -1407,6 +1528,7 @@ def main(argv: list[str] | None = None) -> int:
         else None
     )
 
+    github_ref = os.environ.get("REMINDER_REF") or os.environ.get("GITHUB_REF")
     outcome = run_reminder(
         SubprocessGhClient(),
         repo=args.repo,
@@ -1423,6 +1545,7 @@ def main(argv: list[str] | None = None) -> int:
         dry_run=args.dry_run,
         force_issue=args.force_issue,
         run_url=run_url,
+        github_ref=github_ref,
     )
 
     if args.summary_path is not None:

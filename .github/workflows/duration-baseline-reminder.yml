@@ -4,9 +4,10 @@ name: Test duration baseline reminder
 # Evaluates recent green merge_group runs on master against
 # scripts/lint/test_duration_baseline.json and opens or updates one rolling
 # reminder issue assigned to and tagging the maintainer when the baseline has
-# drifted or measured-test counts have changed. Uses the default GITHUB_TOKEN
-# (no extra secrets, no automated PRs). Failure alerts for this workflow itself
-# are still handled by scheduled-run-tracker.yml.
+# Uses the default GITHUB_TOKEN (no extra secrets, no automated PRs). Manual
+# dispatches from non-master refs are automatically forced into dry-run mode
+# so a feature branch cannot overwrite master's rolling reminder issue. Failure
+# alerts for this workflow itself are still handled by scheduled-run-tracker.yml.
 on:
   schedule:
     - cron: '30 6 * * 1'
@@ -61,6 +62,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REMINDER_ASSIGNEE: sunt05
+          REMINDER_REF: ${{ github.ref }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           INPUT_FORCE_ISSUE: ${{ inputs.force_issue }}
           INPUT_SAMPLE_RUNS: ${{ inputs.sample_runs }}

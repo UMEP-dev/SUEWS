@@ -1,4 +1,4 @@
-"""The Phase A pre-check asks only for fields the schema says the model reads.
+"""The pre-check asks only for fields the schema says the model reads.
 
 Since gh#2686 the pre-check decides whether a field is read from the read
 conditions declared on the schema (``read_when``), not from hand-written field
@@ -16,13 +16,19 @@ beside it, so a test passes only while the gate holds in both directions:
   reported when omitted, while ``capacitance`` is;
 - an irrigation day written as ``false``, ``0.0`` or ``"0"`` is read as no
   irrigation that day, as the model reads it, and ``1`` or ``true`` as
-  irrigation;
+  irrigation; a day the model refuses (``2``, ``"2"``) is unknown, so the
+  fields it governs stay required;
 - a snow parameter omitted while ``snow_use`` is omitted (its default is off)
   is not reported; with ``snow_use`` on it is;
 - a roof or wall entry beyond its site's ``nlayer`` is a list-length error
   only: a field omitted there is not reported, while the same field omitted
   inside ``nlayer`` is (two sites with different ``nlayer``); an ``nlayer``
-  the model refuses bounds nothing.
+  the model refuses bounds nothing, and one it accepts in another spelling
+  (``true``, which it holds as 1) bounds the lists at the value it holds.
+
+Each source value is read as the model reads it by one reader
+(``supy.data_model.validation.source_values``), which
+``test_source_values.py`` compares with the built model.
 """
 
 from __future__ import annotations
@@ -176,7 +182,15 @@ def test_stebbs_on_reports_only_switches_the_model_reads(
 
 @pytest.mark.parametrize(
     ("monday", "reported"),
-    [(False, False), (0.0, False), ("0", False), (1, True), (True, True)],
+    [
+        (False, False),
+        (0.0, False),
+        ("0", False),
+        (1, True),
+        (True, True),
+        (2, True),
+        ("2", True),
+    ],
 )
 def test_irrigation_day_read_as_the_model_reads_it(sample, monday, reported):
     """With water use modelled, the irrigation start is read only when some day
@@ -281,3 +295,32 @@ def test_refused_nlayer_bounds_no_layer(sample, nlayer):
     missing = _missing(_report(mapping))
 
     assert "sites[0].properties.vertical_layers.roofs[2].soil_store_capacity" in missing
+
+
+@pytest.mark.parametrize("nlayer", [True, {"value": True}])
+def test_nlayer_in_another_spelling_bounds_layers_at_the_value_the_model_holds(
+    sample, nlayer
+):
+    """The model holds ``nlayer: true`` as 1, so only the first roof is read:
+    the omission at index 2 is not reported, and the extra entries are
+    refused for their count at the list."""
+    from supy.data_model.validation.source_values import NLAYER, read_source
+
+    assert read_source(NLAYER, nlayer) == 1
+    mapping = copy.deepcopy(sample)
+    physics = mapping["model"]["physics"]
+    _set(physics, "net_radiation", 1003)
+    _set(physics, "storage_heat", 5)
+    layers = _properties(mapping)["vertical_layers"]
+    layers["nlayer"] = nlayer
+    del layers["roofs"][2]["soil_store_capacity"]
+
+    report = _report(mapping)
+
+    roofs = "sites[0].properties.vertical_layers.roofs"
+    assert f"{roofs}[2].soil_store_capacity" not in _missing(report)
+    assert roofs in {
+        issue.yaml_path
+        for issue in report.errors
+        if issue.code == "A.DIMENSION_MISMATCH"
+    }

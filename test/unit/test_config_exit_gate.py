@@ -381,10 +381,29 @@ def test_snapshot_builds_no_serialiser_warnings(config, recwarn):
     On Pydantic 2.12 (the declared floor) an ``include`` dump warns once per
     ``RefValue`` carrying a ``ref``, each with a full ``repr`` of its value,
     which made every export several times slower (gh#2715). ``core`` keeps
-    this check in the lowest-direct dependency lane, which installs the
-    declared floors.
+    this check in the lowest-direct dependency smoke job, which runs the
+    core-marked selection against the declared floors.
     """
     warnings.simplefilter("always")
     exit_gate.provenance_dump(config)
 
     assert [str(w.message) for w in recwarn] == []
+
+
+def test_snapshot_dump_does_not_build_serialiser_warnings(config, monkeypatch):
+    """The dump turns warnings off at their source, not by filtering them.
+
+    Filtering would hide the warnings but keep the cost of building them
+    (gh#2715), so the check is on the argument, on every Pydantic version.
+    """
+    calls: list[dict] = []
+    original = SUEWSConfig.model_dump
+
+    def spy(self, **kwargs):
+        calls.append(kwargs)
+        return original(self, **kwargs)
+
+    monkeypatch.setattr(SUEWSConfig, "model_dump", spy)
+    exit_gate.provenance_dump(config)
+
+    assert [call.get("warnings") for call in calls] == [False]

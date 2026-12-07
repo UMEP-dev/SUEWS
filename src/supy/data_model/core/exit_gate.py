@@ -160,11 +160,13 @@ def provenance_include(value: Any) -> Any:
 def provenance_dump(model: BaseModel) -> dict[str, Any]:
     """Dump ``model`` as the loader would have received it, keeping what was given.
 
-    Serialiser warnings are not built (``warnings=False``). The snapshot is
-    validated next, and validation reports anything a warning would; building
-    them is costly on Pydantic 2.12, where an ``include`` tree makes every
-    ``RefValue`` carrying a ``ref`` warn with a full ``repr`` of its value
-    (about 1000 warnings and 0.4 s per dump of the sample configuration).
+    Serialiser warnings are not built (``warnings=False``). :func:`revalidate`
+    discarded them already, and the loader still refuses an invalid snapshot
+    under the gate's own rules; the flag only saves the cost of building
+    them. That cost is large on Pydantic 2.12, where an ``include`` tree
+    makes every ``RefValue`` carrying a ``ref`` warn with a full ``repr`` of
+    its value (about 1000 warnings and 0.4 s per dump of the sample
+    configuration).
     """
     include = provenance_include(model) or {}
     return model.model_dump(

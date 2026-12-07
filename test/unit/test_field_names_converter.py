@@ -27,6 +27,7 @@ from click.testing import CliRunner
 import pytest
 import yaml
 
+from supy.cmd.schema_cli import cli as schema_cli
 from supy.cmd.table_converter import convert_table_cmd
 from supy.data_model.configuration.migration import SchemaMigrator
 from supy.data_model.configuration.version import (
@@ -362,6 +363,74 @@ def test_a_later_retired_field_spelt_twice_is_refused(tmp_path):
     ]
 
 
+def test_a_retired_field_spelt_twice_in_a_current_file_is_refused(tmp_path):
+    """The drop of a retired field refuses two spellings too, at any label.
+
+    A file labelled with the current schema takes no renames, but its retired
+    keys are still dropped; both spellings of ``building_type`` would go.
+    """
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": CURRENT_SCHEMA_VERSION,
+            "sites": [
+                {
+                    "properties": {
+                        "building_archetype": {
+                            "BuildingType": {"value": "A"},
+                            "building_type": {"value": "B"},
+                        }
+                    }
+                }
+            ],
+        },
+    )
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(source, tmp_path / "out.yml")
+    assert caught.value.location == "sites[0].properties.building_archetype"
+    assert _clash_data(caught.value) == [
+        (
+            "building_type",
+            [("building_type", "newer", None), ("BuildingType", "old", "2026.5")],
+        )
+    ]
+    assert not (tmp_path / "out.yml").exists()
+
+
+def test_three_spellings_of_one_field_are_named_in_one_clash(tmp_path):
+    """A field written three ways is reported once, with one newest spelling."""
+    source = _write(
+        tmp_path,
+        {
+            "schema_version": "2026.4",
+            "sites": [
+                {
+                    "properties": {
+                        "building_archetype": {
+                            "WaterTankWaterVolume": {"value": 1.0},
+                            "water_tank_water_volume": {"value": 2.0},
+                            "hot_water_tank_volume": {"value": 3.0},
+                        }
+                    }
+                }
+            ],
+        },
+    )
+    with pytest.raises(SpellingClashError) as caught:
+        upgrade_yaml(source, tmp_path / "out.yml")
+    (clash,) = caught.value.clashes
+    roles = [(s.spelling, s.role) for s in clash.spellings]
+    assert roles[0] == ("hot_water_tank_volume", "newer")
+    assert sorted(roles[1:]) == [
+        ("WaterTankWaterVolume", "old"),
+        ("water_tank_water_volume", "old"),
+    ]
+    message = str(caught.value)
+    assert "remove 'water_tank_water_volume' and 'WaterTankWaterVolume'" in message or (
+        "remove 'WaterTankWaterVolume' and 'water_tank_water_volume'" in message
+    )
+
+
 def test_an_intermediate_target_names_only_the_documents_spellings():
     """Migrating 2026.1 -> 2026.4 names the two spellings the file holds.
 
@@ -475,6 +544,27 @@ def test_suews_convert_reports_two_spellings(output_format, tmp_path):
     ):
         assert part in message
     assert not (tmp_path / "out.yml").exists()
+
+
+def test_suews_schema_migrate_reports_two_spellings(tmp_path):
+    """``suews schema migrate`` stops on the same refusal and writes nothing."""
+    name = "tank_volume_spellings_2026.6.5"
+    source = tmp_path / "in.yml"
+    source.write_bytes((_VARIANTS / f"{name}.input.yml").read_bytes())
+    result = CliRunner().invoke(
+        schema_cli,
+        ["--quiet", "migrate", str(source), "--output-dir", str(tmp_path / "out")],
+    )
+    assert result.exit_code == 1, result.output
+    for part in (
+        "sites[0].properties.building_archetype",
+        "'water_tank_water_volume' (newer spelling)",
+        "'WaterTankWaterVolume' (old spelling, replaced at schema 2026.5)",
+        "remove 'WaterTankWaterVolume'",
+    ):
+        assert part in result.stderr
+    out = tmp_path / "out"
+    assert not out.exists() or not any(out.iterdir())
 
 
 def test_the_layer_renames_reach_roofs_and_walls_only(tmp_path):

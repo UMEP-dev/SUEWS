@@ -521,9 +521,9 @@ def renames_between(owner: str, v_from: str, v_to: str) -> tuple[tuple[str, str]
     the accepted spelling as the field's name.
 
     The pairs come one hop each, in the order they apply, so applying them
-    one by one (keeping the value already held under a hop's target) takes a
-    *v_from* spelling to its *v_to* name and decides a collision the way the
-    schema history ran. A round trip is left out: a hop ``a -> b`` that a later
+    one by one takes a *v_from* spelling to its *v_to* name. Apply each with
+    :func:`rename_key`, which refuses a hop whose target is already held
+    rather than keep one value and drop the other. A round trip is left out: a hop ``a -> b`` that a later
     hop ``b -> a`` reverts, with nothing renaming ``b`` in between, renamed a
     field only to rename it back (``daylight_control`` in 2026.5), so only the
     reverting hop is kept, for documents that still spell ``b``. The renames
@@ -764,7 +764,7 @@ class SpellingClashError(LedgerError):
         self.location = location or "<root>"
         self.clashes = clashes
         super().__init__(
-            f"Two spellings of one field at {self.location}: "
+            f"More than one spelling of a field at {self.location}: "
             + "; ".join(_describe_clash(clash) for clash in clashes)
             + "."
         )
@@ -791,18 +791,75 @@ def rename_key(
     upgrade, maps a key to the spelling the document wrote for it; the
     rename carries it to the new key, so a clash met after earlier renames
     still names the document's own spellings. A key it does not list was
-    written as it stands.
+    written as it stands. The error names every key of the mapping that
+    spells the field, not only the two the hop met, so a field written three
+    ways is reported once, with one newest spelling.
     """
     if old not in node:
         return False
     written = {} if written is None else written
     if new in node:
-        spellings = (written.get(new, new), written.get(old, old))
-        raise SpellingClashError(
-            where, (SpellingClash(owner, new, spellings_by_age(owner, spellings)),)
-        )
+        _refuse_spellings(node, owner, new, (old, new), where, written)
     items = list(node.items())
     node.clear()
     node.update((new if key == old else key, value) for key, value in items)
     written[new] = written.pop(old, old)
     return True
+
+
+def drop_key(
+    node: dict,
+    owner: str,
+    spelling: str,
+    where: str = "",
+    written: dict[str, str] | None = None,
+) -> bool:
+    """Remove the retired field *spelling* from *node*, a mapping of *owner*.
+
+    The one way a reader drops a field the ledger retired. Like
+    :func:`rename_key` it never chooses between two values: when another key
+    of the mapping spells the same field, :class:`SpellingClashError` names
+    them all and nothing is removed. Returns whether a key was removed.
+    """
+    if spelling not in node:
+        return False
+    written = {} if written is None else written
+    if len(_spellings_held(node, owner, spelling, (spelling,))) > 1:
+        _refuse_spellings(node, owner, spelling, (spelling,), where, written)
+    node.pop(spelling)
+    written.pop(spelling, None)
+    return True
+
+
+def _spellings_held(
+    node: dict, owner: str, spelling: str, known: tuple[str, ...]
+) -> list[str]:
+    """Return the keys of *node* that name the field *spelling* names.
+
+    The field is the ledger's field identity (see :func:`history`); *known*
+    are keys already known to spell it, kept even when the ledger has no
+    record of them. Keys keep the mapping's order.
+    """
+    fields = _replay(owner, _LINEAGE[-1], True).fields
+    field = fields.get(spelling)
+    return [
+        key
+        for key in node
+        if key in known or (field is not None and fields.get(key) == field)
+    ]
+
+
+def _refuse_spellings(
+    node: dict,
+    owner: str,
+    spelling: str,
+    known: tuple[str, ...],
+    where: str,
+    written: dict[str, str],
+) -> typing.NoReturn:
+    """Raise :class:`SpellingClashError` for every key of *node* spelling one field."""
+    held = _spellings_held(node, owner, spelling, (*known, spelling))
+    spellings = [written.get(key, key) for key in held]
+    raise SpellingClashError(
+        where, (SpellingClash(owner, spelling, spellings_by_age(owner, spellings)),)
+    )

@@ -1031,3 +1031,50 @@ def test_rename_key_carries_the_spelling_the_document_wrote():
         "temperature_air_annual_mean",
         "DeepSoilTemperature",
     ]
+
+
+def test_rename_key_names_every_spelling_of_the_field_once():
+    """A field written three ways gives one clash with one newer spelling."""
+    node = {
+        "WaterTankWaterVolume": 1,
+        "water_tank_water_volume": 2,
+        "hot_water_tank_volume": 3,
+        "unrelated": 4,
+    }
+    with pytest.raises(fn.SpellingClashError) as caught:
+        fn.rename_key(
+            node,
+            "ArchetypeProperties",
+            "WaterTankWaterVolume",
+            "water_tank_water_volume",
+        )
+    [clash] = caught.value.clashes
+    assert [(s.spelling, s.role) for s in clash.spellings] == [
+        ("hot_water_tank_volume", "newer"),
+        ("water_tank_water_volume", "old"),
+        ("WaterTankWaterVolume", "old"),
+    ]
+    assert list(node) == [
+        "WaterTankWaterVolume",
+        "water_tank_water_volume",
+        "hot_water_tank_volume",
+        "unrelated",
+    ]
+
+
+def test_drop_key_removes_one_spelling_and_refuses_two():
+    """Dropping a retired field never removes two values of one field."""
+    node = {"building_type": 1, "other": 2}
+    assert fn.drop_key(node, "ArchetypeProperties", "building_type")
+    assert node == {"other": 2}
+    assert not fn.drop_key(node, "ArchetypeProperties", "building_type")
+    node = {"BuildingType": 1, "building_type": 2}
+    with pytest.raises(fn.SpellingClashError) as caught:
+        fn.drop_key(node, "ArchetypeProperties", "building_type", "arch")
+    assert caught.value.location == "arch"
+    [clash] = caught.value.clashes
+    assert [(s.spelling, s.role, s.changed_at) for s in clash.spellings] == [
+        ("building_type", "newer", None),
+        ("BuildingType", "old", "2026.5"),
+    ]
+    assert node == {"BuildingType": 1, "building_type": 2}

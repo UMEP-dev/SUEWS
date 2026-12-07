@@ -29,9 +29,16 @@ later checkout to reproduce the same data (mapping key order aside, and the
 changes it names) and the loader to accept it. Regenerate only when an
 upgrade's output is meant to change, and say why in the pull request.
 
-Run from the repository root of a clone that has the release tags::
+The releases pinned are the ones the manifest already records, each checked
+against its recorded tag commit, so a clone missing a tag stops rather than
+writing a shorter manifest, and a newer tag in the clone is not fed silently
+to an older baseline. Adding a release is a separate, named step
+(``--add-release``); a clone's tags are listed only when no manifest exists
+yet. Run from the repository root of a clone that has the release tags::
 
     python scripts/data_model/upgrade_release_fixtures.py --baseline <commit>
+    python scripts/data_model/upgrade_release_fixtures.py --baseline <commit> \
+        --add-release <tag>
 """
 
 from __future__ import annotations
@@ -162,19 +169,58 @@ def _git(*args: str) -> str:
     ).stdout
 
 
+def _holds_sample(tag: str) -> bool:
+    """Return whether *tag*'s tree holds the sample configuration."""
+    probe = subprocess.run(
+        ["git", "cat-file", "-e", f"{tag}:{SAMPLE}"], capture_output=True, check=False
+    )
+    return probe.returncode == 0
+
+
+def _by_version(tags: list[str]) -> list[str]:
+    return sorted(tags, key=lambda tag: tuple(int(part) for part in tag.split(".")))
+
+
 def release_tags() -> list[str]:
-    """Return the release tags whose tree holds the sample configuration."""
+    """Return the clone's release tags whose tree holds the sample configuration."""
     tags = [tag for tag in _git("tag", "--list").split() if _RELEASE_TAG.match(tag)]
-    held = []
-    for tag in tags:
-        probe = subprocess.run(
-            ["git", "cat-file", "-e", f"{tag}:{SAMPLE}"],
-            capture_output=True,
-            check=False,
-        )
-        if probe.returncode == 0:
-            held.append(tag)
-    return sorted(held, key=lambda tag: tuple(int(part) for part in tag.split(".")))
+    return _by_version([tag for tag in tags if _holds_sample(tag)])
+
+
+def _tag_commit(tag: str) -> str | None:
+    probe = subprocess.run(
+        ["git", "rev-list", "-n", "1", tag], capture_output=True, text=True, check=False
+    )
+    return probe.stdout.strip() if probe.returncode == 0 else None
+
+
+def pinned_releases(added: list[str]) -> list[str]:
+    """Return the releases to pin: the manifest's own, plus each of *added*.
+
+    Each recorded release must resolve to its recorded tag commit. Without a
+    manifest, the clone's release tags are listed (the first generation).
+    """
+    manifest = UPGRADED / "manifest.json"
+    if not manifest.exists():
+        tags = release_tags()
+    else:
+        recorded = json.loads(manifest.read_text(encoding="utf-8"))["releases"]
+        for tag, entry in recorded.items():
+            if _tag_commit(tag) != entry["tag_commit"]:
+                sys.exit(
+                    f"release {tag} is missing or moved (recorded commit "
+                    f"{entry['tag_commit']}): fetch the tags (git fetch --tags)"
+                )
+        tags = list(recorded)
+    for tag in added:
+        if not _RELEASE_TAG.match(tag) or not _holds_sample(tag):
+            sys.exit(f"{tag} is not a release tag holding {SAMPLE}")
+        if tag not in tags:
+            tags.append(tag)
+    unpinned = sorted(set(release_tags()) - set(tags))
+    if unpinned:
+        print(f"not pinned (add with --add-release): {', '.join(unpinned)}")
+    return _by_version(tags)
 
 
 # Runs in the child interpreter: drop the editable install's import hook so
@@ -224,10 +270,16 @@ def main() -> None:
         required=True,
         help="commit whose converter produces the pinned outputs",
     )
-    baseline = _git(
-        "rev-parse", "--verify", parser.parse_args().baseline + "^{commit}"
-    ).strip()
-    tags = release_tags()
+    parser.add_argument(
+        "--add-release",
+        action="append",
+        default=[],
+        metavar="TAG",
+        help="pin a release tag the manifest does not record yet",
+    )
+    args = parser.parse_args()
+    baseline = _git("rev-parse", "--verify", args.baseline + "^{commit}").strip()
+    tags = pinned_releases(args.add_release)
     if not tags:
         sys.exit("no release tags found: fetch them first (git fetch --tags)")
     UPGRADED.mkdir(parents=True, exist_ok=True)

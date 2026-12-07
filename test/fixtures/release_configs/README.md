@@ -57,7 +57,10 @@ before it switched to the field-name ledger (#2690), written by
 runs the converter of the baseline commit from a clean worktree of that
 commit. `upgraded/manifest.json` records each tag's commit, the SHA-256 of its
 sample (the fixture must match it), the baseline commit and the blob id of the
-generator script, so the outputs can be regenerated from the record alone.
+generator script, so the outputs can be regenerated from the record alone:
+the generator pins the releases the manifest records (checking each tag still
+resolves to its recorded commit) and adds a new release only when named with
+`--add-release <tag>`.
 `test/unit/test_field_names_converter.py` requires today's converter to
 reproduce the same data (mapping key order aside, and the changes it names)
 and the loader to accept it. `upgraded/variants/` holds hand-made inputs that

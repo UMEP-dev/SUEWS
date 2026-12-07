@@ -222,6 +222,7 @@ _ARCH = frozenset({"ArchetypeProperties"})
 _STEBBS = frozenset({"StebbsProperties"})
 _PHYSICS = frozenset({"ModelPhysics"})
 _ARCH_AND_STEBBS = _ARCH | _STEBBS
+_VEGETATED = frozenset({"EvetrProperties", "DectrProperties", "GrassProperties"})
 _ARCH_STEBBS_SNOW = _ARCH_AND_STEBBS | frozenset({"SnowParams"})
 # Category 1 of #1256: the fused names of the physics options, the land-cover
 # surfaces, their LAI blocks, the snow parameters and the roof and wall layers
@@ -328,19 +329,34 @@ def _apply_first_ledger_renames_strict(
             _rename_field(node, old, new, cls, where)
 
 
-def _drop_obsolete_field(arch: dict, name: str, reason: str) -> bool:
-    """Drop `name` from `arch` and log the removal with `reason`.
+def _drop_obsolete_field(
+    arch: dict, name: str, reason: str, cls: str, where: str
+) -> bool:
+    """Drop `name` from `arch`, a mapping of model class `cls`, and log why.
 
     Use when the current schema no longer carries the field at all. Logging
     is the contract: the alternative (Pydantic `extra="ignore"`) silently
     swallows user data without trace, which is exactly the bug this helper
-    exists to make impossible.
+    exists to make impossible. The drop goes through
+    :func:`ledger.drop_key`, so a mapping that also spells the field another
+    way raises :class:`SpellingClashError` instead of losing both values.
     """
-    if name not in arch:
-        return False
-    arch.pop(name)
-    _log(f"[yaml-upgrade]   dropped {name!r} ({reason})")
-    return True
+    try:
+        dropped = ledger.drop_key(arch, cls, name, where, _written(arch))
+    except ledger.SpellingClashError as clash:
+        raise SpellingClashError(clash.location, clash.clashes) from None
+    if dropped:
+        _log(f"[yaml-upgrade]   dropped {name!r} ({reason})")
+    return dropped
+
+
+def _drop_obsolete_fields(
+    cfg: dict, owners: frozenset[str], drops: tuple[tuple[str, str], ...]
+) -> None:
+    """Drop each ``(name, reason)`` of *drops* from every node of *owners*."""
+    for cls, where, node in _ledger_containers(cfg, owners):
+        for name, reason in drops:
+            _drop_obsolete_field(node, name, reason, cls, where)
 
 
 # ---------------------------------------------------------------------------
@@ -500,12 +516,8 @@ def _identity(cfg: dict) -> dict:
     """Return the config after the defensive strip (schema version matches)."""
     validate_active_soil_depth_raw(cfg)
     cfg = _strip_internal_only_fields(cfg)
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for name, reason in _ARCH_DROPS_TO_DEV11:
-            _drop_obsolete_field(arch, name, reason)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_TO_DEV11:
-            _drop_obsolete_field(stebbs, name, reason)
+    _drop_obsolete_fields(cfg, _ARCH, _ARCH_DROPS_TO_DEV11)
+    _drop_obsolete_fields(cfg, _STEBBS, _STEBBS_DROPS_TO_DEV11)
     return cfg
 
 
@@ -569,18 +581,12 @@ def _migrate_2025_12_to_2026_1(cfg: dict) -> dict:
     """
     cfg = _strip_internal_only_fields(cfg)
     _apply_ledger_renames(cfg, "2025.12", "2026.1", _ARCH_AND_STEBBS)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_2025_12_TO_2026_1:
-            _drop_obsolete_field(stebbs, name, reason)
-    for land_cover in _walk_site_container(cfg, "land_cover"):
-        for surface_name in ("evetr", "dectr", "grass"):
-            surface = land_cover.get(surface_name)
-            if isinstance(surface, dict):
-                _drop_obsolete_field(
-                    surface,
-                    "alb",
-                    "replaced by alb_min/alb_max and initial-state alb_id",
-                )
+    _drop_obsolete_fields(cfg, _STEBBS, _STEBBS_DROPS_2025_12_TO_2026_1)
+    _drop_obsolete_fields(
+        cfg,
+        _VEGETATED,
+        (("alb", "replaced by alb_min/alb_max and initial-state alb_id"),),
+    )
     return cfg
 
 
@@ -614,9 +620,7 @@ def _migrate_2026_1_to_current(cfg: dict) -> dict:
         if _split_profile_fields(arch):
             any_profile_split = True
     _apply_ledger_renames(cfg, "2026.1", "2026.4", _STEBBS)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(stebbs, name, reason)
+    _drop_obsolete_fields(cfg, _STEBBS, _STEBBS_DROPS_2026_1_TO_CURRENT)
     if any_profile_split:
         physics = cfg.setdefault("model", {}).setdefault("physics", {})
         physics["setpointmethod"] = {"value": 2}
@@ -1029,12 +1033,8 @@ def _apply_naming_completion_renames(cfg: dict) -> None:
     is emitted (``TestNoSilentFieldDrops`` enforces this).
     """
     _apply_ledger_renames(cfg, "2026.4", "2026.5", _ARCH_AND_STEBBS)
-    for arch in _walk_site_container(cfg, "building_archetype"):
-        for name, reason in _ARCH_DROPS_TO_DEV11:
-            _drop_obsolete_field(arch, name, reason)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_TO_DEV11:
-            _drop_obsolete_field(stebbs, name, reason)
+    _drop_obsolete_fields(cfg, _ARCH, _ARCH_DROPS_TO_DEV11)
+    _drop_obsolete_fields(cfg, _STEBBS, _STEBBS_DROPS_TO_DEV11)
 
 
 def _apply_stebbs_straggler_renames(cfg: dict) -> None:
@@ -1561,12 +1561,9 @@ def _migrate_2026_1_to_2026_4(cfg: dict) -> dict:
     for arch in _walk_site_container(cfg, "building_archetype"):
         if _split_profile_fields(arch):
             any_profile_split = True
-        for name, reason in _ARCH_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(arch, name, reason)
+    _drop_obsolete_fields(cfg, _ARCH, _ARCH_DROPS_2026_1_TO_CURRENT)
     _apply_ledger_renames(cfg, "2026.1", "2026.4", _STEBBS)
-    for stebbs in _walk_site_container(cfg, "stebbs"):
-        for name, reason in _STEBBS_DROPS_2026_1_TO_CURRENT:
-            _drop_obsolete_field(stebbs, name, reason)
+    _drop_obsolete_fields(cfg, _STEBBS, _STEBBS_DROPS_2026_1_TO_CURRENT)
     if any_profile_split:
         physics = cfg.setdefault("model", {}).setdefault("physics", {})
         physics["setpointmethod"] = {"value": 2}

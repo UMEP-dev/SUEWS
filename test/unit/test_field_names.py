@@ -121,7 +121,7 @@ _ROOT = Path(__file__).parents[2]
 _HARVEST = _ROOT / "test" / "fixtures" / "field_names" / "harvest.json"
 _REGENERATE = (
     "the harvest is stale: run "
-    "`python scripts/data_model/harvest_field_names.py > "
+    "`python scripts/data_model/harvest_field_names.py --revision HEAD > "
     "test/fixtures/field_names/harvest.json` with full git history, then "
     "record what it proposes in src/supy/data_model/core/field_names.tsv"
 )

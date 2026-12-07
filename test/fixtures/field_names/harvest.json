@@ -111,7 +111,6 @@
   "WaterUse": ["ref", "wu_auto", "wu_manual", "wu_total"],
   "WeeklyProfile": ["friday", "monday", "ref", "saturday", "sunday", "thursday", "tuesday", "wednesday"]
 },
-"head": "19747788c878a2897a5edd0af874735da67c26d0",
 "last_fields": {
   "AnthropogenicEmissions": ["co2", "enddls", "heat", "ref", "startdls"],
   "AnthropogenicHeat": ["ah_min", "ah_slope_cooling", "ah_slope_heating", "ahprof_24hr", "baset_cooling", "baset_heating", "popdensdaytime", "popdensnighttime", "popprof_24hr", "qf0_beu", "qf_a", "qf_b", "qf_c", "ref"],
@@ -219,8 +218,9 @@
   ["2026.6.dev21", "2026.6.dev21", "5df121a71"],
   ["2026.6.dev22", "2026.6.dev22", "e0a90f7c7"],
   ["2026.6.dev23", "2026.6.dev23", "4e1df7ab2"],
-  ["2026.6.dev24", "2026.6.dev24", "19747788c"]
+  ["2026.6.dev24", "2026.6.dev24", "447313799"]
 ],
+"revision": "447313799c7d500015f96ec648591963bc2367a8",
 "sample_changes": [
   ["2025.12", "2025.11.20", "new", "model.physics.rcmethod"],
   ["2026.1", "2026.1.28", "gone", "sites[].properties.building_archetype.Wallx1"],

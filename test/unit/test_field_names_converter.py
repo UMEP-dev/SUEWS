@@ -1010,7 +1010,7 @@ def test_only_migrate_document_runs_the_migration_steps():
     So every route that migrates a document goes through the one function
     that checks it first.
     """
-    src = Path(yaml_upgrade.__file__).parents[2]
+    src = Path(__file__).parents[2] / "src" / "supy"
     sources = [
         (str(path.relative_to(src)), path.read_text(encoding="utf-8"))
         for path in sorted(src.rglob("*.py"))

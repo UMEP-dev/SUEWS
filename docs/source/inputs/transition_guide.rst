@@ -1341,32 +1341,10 @@ route to ``2026.1`` and cannot migrate configurations to an older schema
 Preserving Your Values Through Renames
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The rename handlers preserve the user's value. A YAML must spell each
-field one way only: when an old and a newer spelling of the same field
-are both present (for example after a partial hand edit), the converter
-does not choose between the two values. ``suews convert`` and
-``suews schema migrate`` stop with an error, write nothing, and list the
-spellings as your file writes them, saying which is the newer spelling,
-which are old (with the schema version that replaced each), and which
-keys to remove. The same applies when both spellings belong to a field
-that has since been retired. For example, a 2026.4 file whose
-``building_archetype`` holds both of
-
-.. code-block:: yaml
-
-   building_archetype:
-     WaterTankWaterVolume: {value: 0.2}
-     water_tank_water_volume: {value: 0.25}
-
-stops with::
-
-   More than one spelling of a field at sites[0].properties.building_archetype:
-   'water_tank_water_volume' (newer spelling) and 'WaterTankWaterVolume'
-   (old spelling, replaced at schema 2026.5) name the same field
-   (remove 'WaterTankWaterVolume').
-
-To resume, keep the value you mean under one spelling (the newer one is
-safest), delete the other keys, and run the same command again.
+The rename handlers preserve the user's value. When both the old and
+the new key happen to be present in the same YAML (for example if
+you've partially hand-edited), the newer value wins and the stale
+key is logged and dropped so you can spot the intent conflict.
 
 For a dry-run that shows every rename and drop without writing the
 upgraded file, pass ``--dry-run``:

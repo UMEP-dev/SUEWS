@@ -298,12 +298,13 @@ def test_refused_nlayer_bounds_no_layer(sample, nlayer):
 
 
 @pytest.mark.parametrize("nlayer", [True, {"value": True}])
+@pytest.mark.parametrize(("index", "reported"), [(0, True), (1, False)])
 def test_nlayer_in_another_spelling_bounds_layers_at_the_value_the_model_holds(
-    sample, nlayer
+    sample, nlayer, index, reported
 ):
     """The model holds ``nlayer: true`` as 1, so only the first roof is read:
-    the omission at index 2 is not reported, and the extra entries are
-    refused for their count at the list."""
+    an omission there is reported, one in the second roof is not, and the
+    extra entries are refused for their count at the list."""
     from supy.data_model.validation.source_values import NLAYER, read_source
 
     assert read_source(NLAYER, nlayer) == 1
@@ -313,12 +314,12 @@ def test_nlayer_in_another_spelling_bounds_layers_at_the_value_the_model_holds(
     _set(physics, "storage_heat", 5)
     layers = _properties(mapping)["vertical_layers"]
     layers["nlayer"] = nlayer
-    del layers["roofs"][2]["soil_store_capacity"]
+    del layers["roofs"][index]["soil_store_capacity"]
 
     report = _report(mapping)
 
     roofs = "sites[0].properties.vertical_layers.roofs"
-    assert f"{roofs}[2].soil_store_capacity" not in _missing(report)
+    assert (f"{roofs}[{index}].soil_store_capacity" in _missing(report)) is reported
     assert roofs in {
         issue.yaml_path
         for issue in report.errors

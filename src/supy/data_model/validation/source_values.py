@@ -17,7 +17,13 @@ A value is judged by the model's own validation of the field that holds it
 block, where checks on the block's values live (for example the irrigation
 day flags, refused unless 0 or 1). Nothing here restates a rule of the model;
 ``test/unit/test_source_values.py`` compares every source and spelling with
-the built ``SUEWSConfig``.
+the built ``SUEWSConfig`` in a setting where the model reads that source.
+
+A block is judged on its own, outside the configuration it sits in. Where the
+model relaxes a block check by context, the reader keeps the strict check:
+the irrigation day flags are refused unless 0 or 1 even with water use
+observed, where the model holds any number; no read condition reads them
+there.
 
 The input is a mapping in the shape the model is built from: canonical field
 names, ``model.physics`` flattened to one value per switch.
@@ -26,14 +32,13 @@ names, ``model.physics`` flattened to one value per switch.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from functools import cache
 from typing import Any
 
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticUndefined
 
 from ..core.type import RefValue
-from .read_conditions import _held_model, compile_activation_graph
+from .read_conditions import compile_activation_graph
 
 __all__ = ["NLAYER", "REFUSED", "read_source", "source_view"]
 
@@ -51,23 +56,18 @@ class _Refused:
 REFUSED = _Refused()
 
 
-@cache
 def _holders(
     pattern: str,
 ) -> tuple[tuple[type[BaseModel], str], tuple[type[BaseModel], str]]:
-    """Return (parent class, field holding the block) and (class, field) for *pattern*."""
-    from ..core.config import SUEWSConfig  # ruff: ignore[import-outside-top-level]
+    """Return (parent class, field holding the block) and (class, field) for *pattern*.
 
-    chain: list[tuple[type[BaseModel], str]] = []
-    cls: type[BaseModel] | None = SUEWSConfig
-    for seg in pattern.split("."):
-        if seg == "*":
-            continue
-        if cls is None or seg not in cls.model_fields:
-            raise KeyError(pattern)
-        chain.append((cls, seg))
-        cls, _ = _held_model(cls.model_fields[seg].annotation)
-    return chain[-2], chain[-1]
+    Both come from the compiled read conditions, which record each field's
+    owner and the field holding its block.
+    """
+    graph = compile_activation_graph()
+    node = graph.nodes[pattern]
+    parent = graph.nodes[node.parent]
+    return (parent.owner, parent.name), (node.owner, node.name)
 
 
 def _default(owner: type[BaseModel], name: str) -> Any:

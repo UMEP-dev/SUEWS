@@ -32,11 +32,10 @@ from .yaml_upgrade import (
     SoilMigrationContext,
     YamlUpgradeError,
     _detect_signature,
-    _resolve_handler_chain,
     _resolve_package_to_schema,
     _soil_method,
     _soil_raw,
-    apply_migration_handler,
+    migrate_document,
 )
 
 SOURCE_CONTRACTS = ("1.0.0", "1.1.0", "1.2.0", "2.0.0")
@@ -205,7 +204,7 @@ def _conversion_parameters(cfg, method, source_unit, layer_top, layer_depth):
 
 
 # The paired contract branches are kept together to make refusal order explicit.
-def _prepare(  # ruff: ignore[too-many-branches, too-many-locals, too-many-statements]
+def _prepare(  # ruff: ignore[too-many-statements]
     cfg,
     text,
     *,
@@ -217,123 +216,130 @@ def _prepare(  # ruff: ignore[too-many-branches, too-many-locals, too-many-state
     legacy_depth_is_thickness,
     drop_legacy,
 ):
-    lines, header_line, rows, header, frame = _read_table(text, source_contract)
-    physics = cfg.get("model", {}).get("physics", {})
-    names = [
-        k
-        for k in ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
-        if k in physics
-    ]
-    if len(names) > 1:
-        raise YamlUpgradeError(CONFLICT)
-    method = _soil_method(physics[names[0]]) if names else 0
-    canonical = not _predates_observed_soil_layers(source_schema)
-    legacy = "xsmd" in header
-    changes, context, parameters = [], None, []
-    original_method = method
-    if drop_legacy and (method != 0 or not legacy):
-        raise YamlUpgradeError(
-            "--drop-legacy is only available for legacy xsmd forcing paired with "
-            "modelled soil moisture (method 0)."
-        )
-    if legacy:
-        if canonical:
-            raise YamlUpgradeError(CONFLICT)
-        expected_unit = LEGACY_UNITS.get(method)
-        if method == "observed":
-            if source_unit not in set(LEGACY_UNITS.values()):
-                given = (
-                    "no --source-unit was given"
-                    if source_unit is None
-                    else f"--source-unit {source_unit} is not a legacy observation unit"
-                )
-                raise YamlUpgradeError(
-                    "The ambiguous observed selector does not say whether xsmd is "
-                    f"volumetric or gravimetric and {given}: pass "
-                    "--source-unit 'm3 m-3' (volumetric) or --source-unit 'kg kg-1' "
-                    "(gravimetric)."
-                )
-            method = 1 if source_unit == "m3 m-3" else 2
-            expected_unit = source_unit
-        if expected_unit and source_unit not in {None, expected_unit}:
+    # The migration owner checks the document (one spelling per field) before
+    # anything reads it; the soil decisions below read the checked document
+    # and give the handlers their context.
+    lines = frame = names = method = original_method = None
+    legacy, changes, parameters, context = False, [], [], None
+
+    def plan(cfg):  # ruff: ignore[too-many-branches, too-many-locals, too-many-statements]
+        nonlocal lines, frame, names, method, original_method, source_unit
+        nonlocal legacy, changes, parameters, context
+        lines, header_line, rows, header, frame = _read_table(text, source_contract)
+        physics = cfg.get("model", {}).get("physics", {})
+        names = [
+            k
+            for k in ("soil_moisture", "soil_moisture_deficit", "smdmethod", "smd_method")
+            if k in physics
+        ]
+        method = _soil_method(physics[names[0]]) if names else 0
+        canonical = not _predates_observed_soil_layers(source_schema)
+        legacy = "xsmd" in header
+        changes, context, parameters = [], None, []
+        original_method = method
+        if drop_legacy and (method != 0 or not legacy):
             raise YamlUpgradeError(
-                f"--source-unit {source_unit} conflicts with the legacy soil-moisture "
-                f"method {method}, whose xsmd unit is {expected_unit}; omit "
-                "--source-unit or correct the method in the YAML."
+                "--drop-legacy is only available for legacy xsmd forcing paired with "
+                "modelled soil moisture (method 0)."
             )
-        source_unit = source_unit or expected_unit
-        values = frame["xsmd"]
-        present = values.notna() & values.ne(-999)
-        if method == 0 and drop_legacy:
-            converted = pd.Series(np.nan, index=frame.index)
-            changes.append(
-                "Archived non-missing legacy xsmd without unit provenance; values replaced by -999 by explicit request"
-            )
-        elif method == 0 and not present.any():
-            converted = values.copy()
-        else:
-            if source_unit not in MODELLED_XSMD_UNITS:
-                given = (
-                    "" if source_unit is None
-                    else f" (--source-unit {source_unit} does not apply to xsmd)"
-                )
+        if legacy:
+            if canonical:
+                raise YamlUpgradeError(CONFLICT)
+            expected_unit = LEGACY_UNITS.get(method)
+            if method == "observed":
+                if source_unit not in set(LEGACY_UNITS.values()):
+                    given = (
+                        "no --source-unit was given"
+                        if source_unit is None
+                        else f"--source-unit {source_unit} is not a legacy observation unit"
+                    )
+                    raise YamlUpgradeError(
+                        "The ambiguous observed selector does not say whether xsmd is "
+                        f"volumetric or gravimetric and {given}: pass "
+                        "--source-unit 'm3 m-3' (volumetric) or --source-unit 'kg kg-1' "
+                        "(gravimetric)."
+                    )
+                method = 1 if source_unit == "m3 m-3" else 2
+                expected_unit = source_unit
+            if expected_unit and source_unit not in {None, expected_unit}:
                 raise YamlUpgradeError(
-                    "The YAML uses modelled soil moisture but the forcing carries "
-                    f"xsmd values{given}; modelled xsmd values require an explicit "
-                    "unit or archival drop: pass --source-unit 'm3 m-3', 'kg kg-1' "
-                    "or mm to convert them, or --drop-legacy to replace them with -999."
+                    f"--source-unit {source_unit} conflicts with the legacy soil-moisture "
+                    f"method {method}, whose xsmd unit is {expected_unit}; omit "
+                    "--source-unit or correct the method in the YAML."
                 )
-            parameters = _conversion_parameters(
-                cfg, method, source_unit, layer_top, layer_depth
-            )
-            converted = soil_moisture_to_content(values, **parameters[0])
-        column = header.index("xsmd")
-        for n, row in enumerate(rows):
-            if present.iloc[n]:
-                token = (
-                    "-999"
-                    if pd.isna(converted.iloc[n])
-                    else format(converted.iloc[n], ".17g")
+            source_unit = source_unit or expected_unit
+            values = frame["xsmd"]
+            present = values.notna() & values.ne(-999)
+            if method == 0 and drop_legacy:
+                converted = pd.Series(np.nan, index=frame.index)
+                changes.append(
+                    "Archived non-missing legacy xsmd without unit provenance; values replaced by -999 by explicit request"
                 )
-                lines[row] = _replace_token(lines[row], column, token)
-        if header_line is None:
-            new_header = header.copy()
-            new_header[column] = "sm"
-            lines.insert(0, " ".join(new_header) + "\n")
-        else:
-            lines[header_line] = _replace_token(lines[header_line], column, "sm")
-        frame = frame.rename(columns={"xsmd": "sm"})
-        frame["sm"] = converted.to_numpy()
-        changes.append(
-            "xsmd -> sm; canonical liquid-water content in kg m-2; no clipping"
-        )
-        if method != 0:
-            forcing_manifest = {
-                "completed": True,
-                "original_method": method,
-                "source_unit": source_unit,
-                "input_sha256": sha256(text.encode()).hexdigest(),
-                "output_sha256": sha256("".join(lines).encode()).hexdigest(),
-            }
-            context = SoilMigrationContext(
-                dict.fromkeys(
-                    range(len(cfg.get("sites", []))), (layer_top, layer_depth)
-                ),
-                method,
-                forcing_manifest,
-                legacy_depth_is_thickness,
+            elif method == 0 and not present.any():
+                converted = values.copy()
+            else:
+                if source_unit not in MODELLED_XSMD_UNITS:
+                    given = (
+                        "" if source_unit is None
+                        else f" (--source-unit {source_unit} does not apply to xsmd)"
+                    )
+                    raise YamlUpgradeError(
+                        "The YAML uses modelled soil moisture but the forcing carries "
+                        f"xsmd values{given}; modelled xsmd values require an explicit "
+                        "unit or archival drop: pass --source-unit 'm3 m-3', 'kg kg-1' "
+                        "or mm to convert them, or --drop-legacy to replace them with -999."
+                    )
+                parameters = _conversion_parameters(
+                    cfg, method, source_unit, layer_top, layer_depth
+                )
+                converted = soil_moisture_to_content(values, **parameters[0])
+            column = header.index("xsmd")
+            for n, row in enumerate(rows):
+                if present.iloc[n]:
+                    token = (
+                        "-999"
+                        if pd.isna(converted.iloc[n])
+                        else format(converted.iloc[n], ".17g")
+                    )
+                    lines[row] = _replace_token(lines[row], column, token)
+            if header_line is None:
+                new_header = header.copy()
+                new_header[column] = "sm"
+                lines.insert(0, " ".join(new_header) + "\n")
+            else:
+                lines[header_line] = _replace_token(lines[header_line], column, "sm")
+            frame = frame.rename(columns={"xsmd": "sm"})
+            frame["sm"] = converted.to_numpy()
+            changes.append(
+                "xsmd -> sm; canonical liquid-water content in kg m-2; no clipping"
             )
-    elif not canonical and method != 0:
-        raise YamlUpgradeError(CONFLICT)
-    elif source_unit not in {None, "kg m-2"}:
-        raise YamlUpgradeError(
-            f"--source-unit {source_unit} does not apply to a canonical sm column, "
-            "which is always kg m-2; omit --source-unit, or convert volumetric or "
-            "gravimetric observations before writing them as sm."
-        )
-    result = deepcopy(cfg)
-    for _, handler in _resolve_handler_chain(source_schema, CURRENT_SCHEMA_VERSION):
-        result = apply_migration_handler(handler, result, migration_context=context)
+            if method != 0:
+                forcing_manifest = {
+                    "completed": True,
+                    "original_method": method,
+                    "source_unit": source_unit,
+                    "input_sha256": sha256(text.encode()).hexdigest(),
+                    "output_sha256": sha256("".join(lines).encode()).hexdigest(),
+                }
+                context = SoilMigrationContext(
+                    dict.fromkeys(
+                        range(len(cfg.get("sites", []))), (layer_top, layer_depth)
+                    ),
+                    method,
+                    forcing_manifest,
+                    legacy_depth_is_thickness,
+                )
+        elif not canonical and method != 0:
+            raise YamlUpgradeError(CONFLICT)
+        elif source_unit not in {None, "kg m-2"}:
+            raise YamlUpgradeError(
+                f"--source-unit {source_unit} does not apply to a canonical sm column, "
+                "which is always kg m-2; omit --source-unit, or convert volumetric or "
+                "gravimetric observations before writing them as sm."
+            )
+        return context
+
+    result = migrate_document(deepcopy(cfg), source_schema, migration_context=plan)
     if context is not None:
         changes.extend(context.notes)
     result["schema_version"] = CURRENT_SCHEMA_VERSION

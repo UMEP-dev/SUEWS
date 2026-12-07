@@ -19,9 +19,16 @@ checked against (``test/unit/test_field_names.py``):
 Needs full git history (``git fetch --unshallow``) and PyYAML. Run from the
 repository root::
 
-    python scripts/data_model/harvest_field_names.py > test/fixtures/field_names/harvest.json
+    python scripts/data_model/harvest_field_names.py --revision REV > test/fixtures/field_names/harvest.json
+
+Everything is read from the history up to ``REV`` (default ``HEAD``), never
+from the working tree, and the file records it as ``revision``: the last
+point of the schema history is the newest commit there that touched the
+data model, so the same ``REV`` reproduces the file byte for byte and a
+later one moves that point.
 """
 
+import argparse
 import ast
 from itertools import pairwise
 import json
@@ -76,11 +83,11 @@ def _show(sha: str, path: str) -> str:
     return "" if absent else _git("show", f"{sha}:{path}")
 
 
-def _history(path: str) -> list[tuple[str, str]]:
-    """Return (sha, path at that commit) for *path*, oldest first."""
+def _history(path: str, revision: str) -> list[tuple[str, str]]:
+    """Return (sha, path at that commit) for *path* up to *revision*, oldest first."""
     rows: list[list[str]] = []
     for line in _git(
-        "log", "--follow", "--name-only", "--format=@@%H", "--", path
+        "log", "--follow", "--name-only", "--format=@@%H", revision, "--", path
     ).splitlines():
         if line.startswith("@@"):
             rows.append([line[2:], ""])
@@ -173,11 +180,11 @@ def code_moves(source: str) -> set[str]:
     return found
 
 
-def _first_seen(paths, extract) -> dict:
+def _first_seen(paths, extract, revision) -> dict:
     seen: dict = {}
     current: set = set()
     for path in paths:
-        for sha, where in _history(path):
+        for sha, where in _history(path, revision):
             try:
                 now = extract(_show(sha, where) if where else "", where)
             except SyntaxError as error:
@@ -306,7 +313,7 @@ def _sample_paths(text: str) -> set[str]:
     return walk(yaml.safe_load(text), "") if text else set()
 
 
-def _points() -> list[tuple[str, str, str]]:
+def _points(revision: str) -> list[tuple[str, str, str]]:
     """Return (label, schema version, sha): release tags, then each version's last commit."""
     points = [(tag, at, _git("rev-list", "-n1", tag).strip()) for tag, at in RELEASES]
     last: dict[str, str] = {}
@@ -314,7 +321,7 @@ def _points() -> list[tuple[str, str, str]]:
         "log",
         "--first-parent",
         "--format=%H",
-        "HEAD",
+        revision,
         "--",
         *VERSION_MODULES,
         SAMPLE,
@@ -436,16 +443,24 @@ def _dumps(out: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def main() -> None:
-    """Write the harvest of the current checkout to standard output."""
+def main(argv: list[str] | None = None) -> None:
+    """Write the harvest of the history up to ``--revision`` to standard output."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument(
+        "--revision",
+        default="HEAD",
+        help="commit whose history is read (default HEAD); recorded in the file",
+    )
+    revision = parser.parse_args(argv).revision
     pairs = _first_seen(
         TABLE_MODULES,
         lambda src, where: table_pairs(
             src, where.rsplit("/", 1)[-1].removesuffix(".py")
         ),
+        revision,
     )
-    moves = _first_seen(CODE_MOVES, lambda src, where: code_moves(src))
-    points = _points()
+    moves = _first_seen(CODE_MOVES, lambda src, where: code_moves(src), revision)
+    points = _points(revision)
 
     chains: dict[tuple[str, str], str] = {}
     classes: dict[str, dict[str, list]] = {}
@@ -474,7 +489,7 @@ def main() -> None:
         return {(path,) for path in _sample_paths(_git("show", f"{sha}:{SAMPLE}"))}
 
     out = {
-        "head": _git("rev-parse", "HEAD").strip(),
+        "revision": _git("rev-parse", revision).strip(),
         "points": [[label, at, sha[:9]] for label, at, sha in points],
         "table_pairs": sorted(
             [*key, rec["sha"], rec["version"], rec.get("at_head", False)]

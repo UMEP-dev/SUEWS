@@ -725,8 +725,22 @@ def _preference(owner: str, spelling: str) -> tuple[int, int, int]:
     over legacy), then how late the ledger left the spelling behind (the
     field's name today never was). Key order in a document never enters.
     """
-    shape, role = rank(owner, spelling, _LINEAGE[-1])
-    return shape, role, _leaving(owner, spelling)[0]
+    recorded = _as_recorded(owner, spelling)
+    shape = SHAPE_NESTED if "." in spelling else SHAPE_FLAT
+    _, role = rank(owner, recorded, _LINEAGE[-1])
+    return shape, role, _leaving(owner, recorded)[0]
+
+
+def _as_recorded(owner: str, spelling: str) -> str:
+    """Return the ledger spelling behind *spelling* as a document writes it.
+
+    Inside a block a fold moved fields into, a field may be written as one of
+    its flat spellings (``stebbs.rc_method``), which the ledger records as
+    ``rc_method``; any other spelling is recorded as written.
+    """
+    if "." not in spelling or spelling in _replay(owner, _LINEAGE[-1], True).fields:
+        return spelling
+    return spelling.split(".", 1)[1]
 
 
 def spellings_by_age(
@@ -745,8 +759,9 @@ def spellings_by_age(
     decided = len(scored) < 2 or scored[0][0] != scored[1][0]
     described = []
     for index, (_, spelling) in enumerate(scored):
-        _, role = rank(owner, spelling, _LINEAGE[-1])
-        event = _leaving(owner, spelling)[1]
+        recorded = _as_recorded(owner, spelling)
+        _, role = rank(owner, recorded, _LINEAGE[-1])
+        event = _leaving(owner, recorded)[1]
         if index == 0 and decided:
             kept = "public" if role == ROLE_PUBLIC else "newer"
             described.append(Spelling(spelling, kept, None))
@@ -815,43 +830,37 @@ class SpellingClashError(LedgerError):
 def nodes(document: object) -> typing.Iterator[tuple[str, str, dict]]:
     """Yield ``(class name, location, mapping)`` for each model node in *document*.
 
-    The places are those of :func:`containers`, walked in document order;
-    the location names the list index or mapping key actually taken
-    (``sites[1].properties.stebbs``).
+    The document is walked as written, mappings in key order and lists in
+    item order, and each mapping at a place :func:`containers` lists is
+    yielded before the nodes inside it. The location names the list index or
+    mapping key actually taken (``sites[1].properties.stebbs``).
     """
-    for path, cls in containers():
-        for where, node in _nodes_at(document, path, ""):
-            yield cls, where, node
+    yield from _nodes_in(document, (), "")
 
 
-def _nodes_at(
+@cache
+def _places() -> tuple[dict[tuple[str, ...], str], frozenset[tuple[str, ...]]]:
+    """Return the class at each container path, and every prefix of a path."""
+    classes = dict(containers())
+    prefixes = {path[:end] for path in classes for end in range(len(path) + 1)}
+    return classes, frozenset(prefixes)
+
+
+def _nodes_in(
     node: object, path: tuple[str, ...], where: str
-) -> typing.Iterator[tuple[str, dict]]:
-    if not path:
-        if isinstance(node, dict):
-            yield where, node
-        return
-    key, rest = path[0], path[1:]
-    if key == "[]":
-        children = (
-            [(f"{where}[{index}]", child) for index, child in enumerate(node)]
-            if isinstance(node, list)
-            else []
-        )
-    elif key == "{}":
-        children = (
-            [(_join(where, str(name)), child) for name, child in node.items()]
-            if isinstance(node, dict)
-            else []
-        )
-    else:
-        children = (
-            [(_join(where, key), node[key])]
-            if isinstance(node, dict) and key in node
-            else []
-        )
-    for location, child in children:
-        yield from _nodes_at(child, rest, location)
+) -> typing.Iterator[tuple[str, str, dict]]:
+    classes, prefixes = _places()
+    if isinstance(node, dict):
+        if path in classes:
+            yield classes[path], where, node
+        for key, child in node.items():
+            for step in (str(key), "{}"):
+                if (*path, step) in prefixes:
+                    yield from _nodes_in(child, (*path, step), _join(where, str(key)))
+                    break
+    elif isinstance(node, list) and (*path, "[]") in prefixes:
+        for index, child in enumerate(node):
+            yield from _nodes_in(child, (*path, "[]"), f"{where}[{index}]")
 
 
 def _join(where: str, key: str) -> str:
@@ -860,29 +869,67 @@ def _join(where: str, key: str) -> str:
 
 def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingClash:
     spellings = spellings_by_age(owner, keys)
-    name = name_at(owner, keys[0], _LINEAGE[-1])
+    name = name_at(owner, _as_recorded(owner, keys[0]), _LINEAGE[-1])
     return SpellingClash(owner, name or spellings[0].spelling, spellings, where)
 
 
+def _fold_blocks(owner: str) -> frozenset[str]:
+    """Return the keys of *owner* that hold a block a fold moved fields into."""
+    names = _replay(owner, _LINEAGE[-1], True).names.values()
+    return frozenset(name.split(".", 1)[0] for name in names if name and "." in name)
+
+
+def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
+    """Group the keys of *node*, a mapping of *owner*, by the field each names.
+
+    A key names a field by the ledger's identity over the whole lineage. A
+    key holding a block that a fold moved fields into (``stebbs`` under
+    ``model.physics``) is that block, not a spelling: each key inside it is
+    read as the dotted spelling ``stebbs.<key>`` and names the field the fold
+    moved there, written as the field's leaf or as one of its flat spellings
+    (the fold accepts both). So a folded field spelt twice is found across
+    the flat and the nested form and inside the block. Spellings come in the
+    order the mapping holds them.
+    """
+    replayed = _replay(owner, _LINEAGE[-1], True)
+    blocks = _fold_blocks(owner)
+    groups: dict[int, list[str]] = {}
+    for key, value in node.items():
+        if not isinstance(key, str):
+            continue
+        if key in blocks and isinstance(value, dict):
+            written = [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
+        else:
+            written = [key]
+        for spelling in written:
+            recorded = _as_recorded(owner, spelling)
+            name = replayed.names.get(recorded)
+            if recorded != spelling and not (
+                name and name.startswith(spelling.split(".", 1)[0] + ".")
+            ):
+                continue
+            field = replayed.fields.get(recorded)
+            if field is not None:
+                groups.setdefault(field, []).append(spelling)
+    return groups
+
+
 def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
-    """Return every field that one mapping of *document* spells more than once.
+    """Return every field that one model node of *document* spells more than once.
 
     The one check that a document holds one spelling per field. Each model
-    node (:func:`nodes`) is read as written; its keys are grouped by the
-    ledger's field identity over the whole lineage, so a field is found
-    whatever its spellings' ages, including retired fields, public aliases
-    and accepted spellings. It needs no schema label. The clashes come in
-    document order, each with its location.
+    node (:func:`nodes`) is read as written, in document order; its keys are
+    grouped by the ledger's field identity over the whole lineage
+    (:func:`_fields_in`), so a field is found whatever its spellings' ages,
+    including retired fields, public aliases, accepted spellings and a field
+    a fold moved into a nested block. It needs no schema label: the ledger
+    never gives one spelling of a class to two fields (its replay refuses
+    such an event). The clashes come in document order, each with its
+    location.
     """
     found = []
     for owner, where, node in nodes(document):
-        fields = _replay(owner, _LINEAGE[-1], True).fields
-        groups: dict[int, list[str]] = {}
-        for key in node:
-            field = fields.get(key) if isinstance(key, str) else None
-            if field is not None:
-                groups.setdefault(field, []).append(key)
-        for keys in groups.values():
+        for keys in _fields_in(owner, node).values():
             if len(keys) > 1:
                 found.append(_clash_in(node, owner, keys, where))
     return tuple(found)

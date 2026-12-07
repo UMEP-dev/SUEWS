@@ -19,6 +19,7 @@ here; key sets, nesting, list order, scalar values and scalar types are all
 compared exactly.
 """
 
+import ast
 import hashlib
 import json
 from pathlib import Path
@@ -780,7 +781,25 @@ _ENTRY_CASES = {
         ("snow_use", "snow"),
         ("snow_use", [("snow", "public", None), ("snow_use", "current", None)]),
     ),
+    # A field a fold moved into the nested block, written there twice: the
+    # block's keys are read as spellings of the class that holds the block.
+    "folded_field_inside_its_block": (
+        CURRENT_SCHEMA_VERSION,
+        ("model", "physics", "stebbs"),
+        ("rc_method", "capacitance"),
+        (
+            "stebbs.capacitance",
+            [
+                ("stebbs.capacitance", "newer", None),
+                ("stebbs.rc_method", "old", "2026.5"),
+            ],
+        ),
+    ),
 }
+
+# Where a case's clash is reported, when that is not the mapping it writes.
+_ENTRY_LOCATIONS = {"folded_field_inside_its_block": "model.physics"}
+_SOIL = Path(__file__).parents[1] / "fixtures" / "soil_observation"
 
 
 def _entry_document(case: str, reverse: bool) -> dict:
@@ -796,19 +815,40 @@ def _entry_document(case: str, reverse: bool) -> dict:
 
 @pytest.mark.parametrize("reverse", [False, True], ids=["written", "reversed"])
 @pytest.mark.parametrize("case", sorted(_ENTRY_CASES))
-@pytest.mark.parametrize("route", ["suews_convert", "schema_migrator", "schema_cli"])
+@pytest.mark.parametrize(
+    "route",
+    [
+        "suews_convert",
+        "suews_convert_forcing",
+        "suews_convert_forcing_dry_run",
+        "schema_migrator",
+        "schema_cli",
+    ],
+)
 def test_every_route_refuses_two_spellings_at_entry(route, case, reverse, tmp_path):
     """Each route refuses the document as written, whatever its label.
 
     The clash data is the same for every route and both key orders: the key
-    order in a document never decides which spelling is kept.
+    order in a document never decides which spelling is kept. The paired
+    YAML and forcing conversion refuses before it reads the forcing or makes
+    any soil decision, and its dry run reports the same refusal.
     """
     cfg = _entry_document(case, reverse)
     *_, expected = _ENTRY_CASES[case]
-    location = ".".join(
+    location = _ENTRY_LOCATIONS.get(case) or ".".join(
         f"{part}" if isinstance(part, str) else f"[{part}]"
         for part in _ENTRY_CASES[case][1]
     ).replace(".[", "[")
+    outputs = [tmp_path / name for name in ("out.yml", "out.txt", "manifest.json")]
+    if route == "suews_convert_forcing_dry_run":
+        report = yaml_upgrade.upgrade_soil_observation(
+            _write(tmp_path, cfg), _SOIL / "canonical.txt", *outputs, dry_run=True
+        )
+        assert [error.split(":")[0] for error in report["errors"]] == [
+            f"More than one spelling of a field at {location}"
+        ]
+        assert not any(path.exists() for path in outputs)
+        return
     if route == "schema_cli":
         source = _write(tmp_path, cfg)
         result = CliRunner().invoke(
@@ -823,21 +863,180 @@ def test_every_route_refuses_two_spellings_at_entry(route, case, reverse, tmp_pa
     with pytest.raises(SpellingClashError) as caught:
         if route == "suews_convert":
             upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
+        elif route == "suews_convert_forcing":
+            yaml_upgrade.upgrade_soil_observation(
+                _write(tmp_path, cfg), _SOIL / "canonical.txt", *outputs
+            )
         else:
             SchemaMigrator().migrate(cfg)
     assert caught.value.location == location
     assert _clash_data(caught.value) == [expected]
-    assert not (tmp_path / "out.yml").exists()
+    assert not any(path.exists() for path in outputs)
 
 
-def test_every_clash_in_a_document_is_reported_in_document_order(tmp_path):
+@pytest.mark.parametrize(
+    "sites_first", [False, True], ids=["model_first", "sites_first"]
+)
+def test_every_clash_in_a_document_is_reported_in_document_order(sites_first, tmp_path):
     """One refusal lists each mapping's clashes, in the order the file holds them."""
-    cfg = _entry_document("public_alias_beside_current_name", False)
-    cfg["sites"] = _entry_document("adjacent_spellings", False)["sites"]
+    model = _entry_document("public_alias_beside_current_name", False)["model"]
+    archetype = _entry_document("adjacent_spellings", False)["sites"][0]
+    stebbs = _entry_document("spellings_far_apart", False)["sites"][0]
+    sites = [
+        archetype,
+        {"properties": {**stebbs["properties"], **archetype["properties"]}},
+    ]
+    parts = {"sites": sites, "model": model}
+    order = ("sites", "model") if sites_first else ("model", "sites")
+    cfg = {"schema_version": "2026.1", **{key: parts[key] for key in order}}
     with pytest.raises(SpellingClashError) as caught:
         upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml")
-    assert [clash.location for clash in caught.value.clashes] == [
-        "model.physics",
+    in_sites = [
         "sites[0].properties.building_archetype",
+        "sites[1].properties.stebbs",
+        "sites[1].properties.building_archetype",
     ]
-    assert caught.value.location == "model.physics"
+    expected = (
+        [*in_sites, "model.physics"] if sites_first else ["model.physics", *in_sites]
+    )
+    assert [clash.location for clash in caught.value.clashes] == expected
+    assert caught.value.location == expected[0]
+
+
+def test_a_folded_field_written_flat_and_nested_is_one_clash(tmp_path):
+    """A field a fold moved into a block may not stay flat beside the block."""
+    cfg = {
+        "schema_version": CURRENT_SCHEMA_VERSION,
+        "model": {
+            "physics": {
+                "rc_method": {"value": 1},
+                "stebbs": {"enabled": {"value": True}, "capacitance": {"value": 2}},
+            }
+        },
+    }
+    for run in (
+        lambda: upgrade_yaml(_write(tmp_path, cfg), tmp_path / "out.yml"),
+        lambda: SchemaMigrator().migrate(cfg),
+    ):
+        with pytest.raises(SpellingClashError) as caught:
+            run()
+        assert caught.value.location == "model.physics"
+        assert _clash_data(caught.value) == [
+            (
+                "stebbs.capacitance",
+                [("stebbs.capacitance", "newer", None), ("rc_method", "old", "2026.5")],
+            )
+        ]
+
+
+def test_the_nested_block_itself_is_not_a_spelling_of_its_switch():
+    """``stebbs`` holding a block is the block, not the old master switch."""
+    cfg = {
+        "model": {
+            "physics": {
+                "stebbs": {"enabled": {"value": True}, "parameters": {"value": 1}},
+                "snow_use": {"value": 0},
+            },
+            "control": {"forcing": {"file": {"value": "a.txt"}}},
+        }
+    }
+    assert field_names.find_spelling_clashes(cfg) == ()
+
+
+_STEP_OWNER = "migrate_document"
+# Each call that runs migration steps, and the functions it may sit in.
+_STEP_CALLS = {
+    "_resolve_handler_chain": {_STEP_OWNER},
+    "_refuse_spelling_clashes": {_STEP_OWNER},
+    "apply_migration_handler": {_STEP_OWNER, "_with_*"},
+}
+
+
+def _steps_run_outside_the_owner(sources):
+    """Return ``(file, line, call)`` for each step run outside its owner.
+
+    *sources* holds ``(file name, source text)`` pairs. A registry entry
+    (``_HANDLERS[...]``, ``migration_handlers[...]``) called directly counts
+    as running a step anywhere.
+    """
+    found = []
+    for name, text in sources:
+        stack: list[str] = []
+
+        def visit(node, stack=stack, name=name):
+            is_def = isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            if is_def:
+                stack.append(node.name)
+            if isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Subscript):
+                    held = func.value
+                    held = (
+                        held.id
+                        if isinstance(held, ast.Name)
+                        else getattr(held, "attr", "")
+                    )
+                    if held in {"_HANDLERS", "migration_handlers"}:
+                        found.append((name, node.lineno, f"{held}[...]"))
+                called = (
+                    func.id
+                    if isinstance(func, ast.Name)
+                    else getattr(func, "attr", None)
+                )
+                if called in _STEP_CALLS and not any(
+                    frame == rule
+                    or (rule.endswith("*") and frame.startswith(rule[:-1]))
+                    for frame in stack
+                    for rule in _STEP_CALLS[called]
+                ):
+                    found.append((name, node.lineno, called))
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+            if is_def:
+                stack.pop()
+
+        visit(ast.parse(text, name))
+    return found
+
+
+def test_only_migrate_document_runs_the_migration_steps():
+    """No code but ``migrate_document`` runs a migration step on a document.
+
+    Read from every module under ``src/supy``: the handler chain
+    (``_resolve_handler_chain``) and the clash check are reached only from
+    ``migrate_document``; a step is applied (``apply_migration_handler``)
+    only there, or inside the wrappers that compose one step from several
+    (``_with_*`` in ``yaml_upgrade``); no registry entry is called directly.
+    So every route that migrates a document goes through the one function
+    that checks it first.
+    """
+    src = Path(yaml_upgrade.__file__).parents[2]
+    sources = [
+        (str(path.relative_to(src)), path.read_text(encoding="utf-8"))
+        for path in sorted(src.rglob("*.py"))
+    ]
+    assert len(sources) > 100
+    assert _steps_run_outside_the_owner(sources) == []
+
+
+def test_the_guard_finds_a_route_that_runs_the_steps_itself():
+    """The source check fails on each way a route could bypass the owner."""
+    route = (
+        "def route(cfg, migrator):\n"
+        "    _refuse_spelling_clashes(cfg)\n"
+        "    for _, handler in yaml_upgrade._resolve_handler_chain('a', 'b'):\n"
+        "        cfg = apply_migration_handler(handler, cfg)\n"
+        "    cfg = _HANDLERS['a', 'b'](cfg)\n"
+        "    return migrator.migration_handlers['a', 'b'](cfg)\n"
+        "def migrate_document(cfg):\n"
+        "    return apply_migration_handler(None, cfg)\n"
+    )
+    assert [
+        call for *_, call in _steps_run_outside_the_owner([("route.py", route)])
+    ] == [
+        "_refuse_spelling_clashes",
+        "_resolve_handler_chain",
+        "apply_migration_handler",
+        "_HANDLERS[...]",
+        "migration_handlers[...]",
+    ]

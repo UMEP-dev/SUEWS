@@ -172,11 +172,11 @@ def _rename_field(
     return renamed
 
 
-def refuse_spelling_clashes(cfg: dict) -> None:
+def _refuse_spelling_clashes(cfg: dict) -> None:
     """Refuse a document that spells one field more than one way.
 
-    The converter's form of :func:`ledger.refuse_spelling_clashes`, run on the
-    document as written before any step, whatever its label.
+    The converter's form of :func:`ledger.refuse_spelling_clashes`; only
+    :func:`migrate_document` calls it, on the document as written.
     """
     try:
         ledger.refuse_spelling_clashes(cfg)
@@ -3510,6 +3510,52 @@ def _resolve_handler_chain(
     )
 
 
+Step = tuple[tuple[str, str], Handler]
+
+
+def migrate_document(
+    document: dict,
+    from_schema: str,
+    to_schema: str = CURRENT_SCHEMA_VERSION,
+    *,
+    steps: Iterable[Step] | None = None,
+    migration_context: object = None,
+    log: Callable[[str], None] | None = None,
+) -> dict:
+    """Migrate *document* from schema *from_schema* to *to_schema*.
+
+    The one way a document is migrated: ``upgrade_yaml`` (``suews
+    convert``), ``SchemaMigrator.migrate`` (``suews schema migrate``) and the
+    paired YAML and forcing conversion (``suews convert --forcing``) all call
+    it, also when the document is already at *to_schema*, and a test fails if
+    any other code runs the migration steps.
+
+    It first refuses a document that spells one field more than one way
+    (:class:`SpellingClashError`, decision: Ting Sun, 6 Dec 2026), on the
+    document as written, before any step reads it; then it applies each step
+    in order and returns the result. *steps* are ``((from, to), handler)``
+    pairs and default to the converter's handler chain between the two
+    versions; ``SchemaMigrator`` passes the path it resolves. When
+    *migration_context* is callable it is called with the checked document,
+    before any step, and returns the context the handlers receive. *log*, if
+    given, is told each step as ``"<from> -> <to>: <handler>"``. The caller
+    writes ``schema_version``.
+    """
+    _refuse_spelling_clashes(document)
+    if callable(migration_context):
+        migration_context = migration_context(document)
+    if steps is None:
+        steps = _resolve_handler_chain(from_schema, to_schema)
+    for (step_from, step_to), handler in steps:
+        if log is not None:
+            name = getattr(handler, "__name__", type(handler).__name__)
+            log(f"{step_from} -> {step_to}: {name}")
+        document = apply_migration_handler(
+            handler, document, migration_context=migration_context
+        )
+    return document
+
+
 def upgrade_yaml(
     input_path: str | Path,
     output_path: str | Path,
@@ -3570,12 +3616,13 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    refuse_spelling_clashes(cfg)
-    for (from_s, to_s), handler in _resolve_handler_chain(
-        source_schema, target_schema
-    ):
-        _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
-        cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
+    cfg = migrate_document(
+        cfg,
+        source_schema,
+        target_schema,
+        migration_context=migration_context,
+        log=lambda step: _log(f"[yaml-upgrade] Applying handler {step}"),
+    )
 
     cfg["schema_version"] = target_schema
 
@@ -3610,7 +3657,7 @@ def upgrade_soil_observation(
 __all__ = [
     "SoilMigrationContext",
     "SpellingClashError",
-    "refuse_spelling_clashes",
+    "migrate_document",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

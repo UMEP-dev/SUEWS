@@ -7,6 +7,7 @@ handlers, and validation.
 """
 
 from copy import deepcopy
+from functools import partial
 import logging
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
@@ -141,40 +142,18 @@ class SchemaMigrator:
 
         older_warning = get_older_target_warning(to_version)
 
-        from ...util.converter.yaml_upgrade import (  # noqa: PLC0415
-            _advise_land_cover_and_dst_policy,
-            _check_and_normalise_integer_doys,
-            _check_and_normalise_ten_minute_profile_keys,
-            _migrate_day_night_hourly_profiles,
-            _strip_non_owning_vertical_layer_optical_keys,
-            refuse_spelling_clashes,
-            validate_active_soil_depth_raw,
-            validate_vegetation_sdd_raw,
-        )
+        from ...util.converter.yaml_upgrade import migrate_document  # noqa: PLC0415
 
-        # A document must spell each field one way (Ting Sun, 6 Dec 2026):
-        # checked on the document as written, before any step and whatever
-        # its label, by the field-name ledger.
-        refuse_spelling_clashes(config)
-
-        # No migration needed if versions match
+        # No migration needed if versions match: the document is still
+        # checked (one spelling per field) and given the current raw checks.
         if from_version == to_version:
-            if to_version in SCHEMA_VERSIONS:
-                target_ver = Version(to_version)
-                if target_ver >= Version("2026.6.dev11"):
-                    validate_active_soil_depth_raw(config)
-                if target_ver >= Version("2026.6.dev16"):
-                    validate_vegetation_sdd_raw(config)
-                if target_ver >= Version("2026.6.dev17"):
-                    config = _check_and_normalise_integer_doys(config)
-                if target_ver >= Version("2026.6.dev20"):
-                    config = _check_and_normalise_ten_minute_profile_keys(config)
-                if target_ver >= Version("2026.6.dev21"):
-                    config = _advise_land_cover_and_dst_policy(config)
-                if target_ver >= Version("2026.6.dev22"):
-                    config = _strip_non_owning_vertical_layer_optical_keys(config)
-                if target_ver >= Version("2026.6.dev24"):
-                    config = _migrate_day_night_hourly_profiles(config)
+            config = migrate_document(
+                config,
+                from_version,
+                to_version,
+                steps=[((from_version, to_version), self._raw_checks(to_version))],
+                migration_context=migration_context,
+            )
             logger.info(f"Configuration already at schema version {to_version}")
             if older_warning is not None:
                 warnings.warn(older_warning, UserWarning, stacklevel=2)
@@ -187,27 +166,28 @@ class SchemaMigrator:
                 f"No migration path available from schema {from_version} to {to_version}"
             )
 
-        # Apply migrations in sequence
+        # Apply migrations in sequence; a hop without a registered handler
+        # takes the generic migration.
+        steps = []
         current_version = from_version
         for next_version in migration_path:
-            handler_key = (current_version, next_version)
-            if handler_key in self.migration_handlers:
-                logger.info(f"Migrating from {current_version} to {next_version}")
-                from ...util.converter.yaml_upgrade import apply_migration_handler
-
-                config = apply_migration_handler(
-                    self.migration_handlers[handler_key],
-                    config,
-                    migration_context=migration_context,
+            handler = self.migration_handlers.get((current_version, next_version))
+            if handler is None:
+                handler = partial(
+                    self._generic_migration,
+                    from_version=current_version,
+                    to_version=next_version,
                 )
-                current_version = next_version
-            else:
-                # Provide generic migration for compatible versions
-                logger.info(
-                    f"Using generic migration from {current_version} to {next_version}"
-                )
-                config = self._generic_migration(config, current_version, next_version)
-                current_version = next_version
+            steps.append(((current_version, next_version), handler))
+            current_version = next_version
+        config = migrate_document(
+            config,
+            from_version,
+            to_version,
+            steps=steps,
+            migration_context=migration_context,
+            log=lambda step: logger.info(f"Migrating {step}"),
+        )
 
         # Set the target schema version
         config["schema_version"] = to_version
@@ -216,6 +196,41 @@ class SchemaMigrator:
             warnings.warn(older_warning, UserWarning, stacklevel=2)
 
         return config
+
+    @staticmethod
+    def _raw_checks(version: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Return the step that gives a document already at *version* its raw checks."""
+        from ...util.converter.yaml_upgrade import (  # ruff: ignore[import-outside-top-level]
+            _advise_land_cover_and_dst_policy,
+            _check_and_normalise_integer_doys,
+            _check_and_normalise_ten_minute_profile_keys,
+            _migrate_day_night_hourly_profiles,
+            _strip_non_owning_vertical_layer_optical_keys,
+            validate_active_soil_depth_raw,
+            validate_vegetation_sdd_raw,
+        )
+
+        def raw_checks(config: dict[str, Any]) -> dict[str, Any]:
+            if version not in SCHEMA_VERSIONS:
+                return config
+            target_ver = Version(version)
+            if target_ver >= Version("2026.6.dev11"):
+                validate_active_soil_depth_raw(config)
+            if target_ver >= Version("2026.6.dev16"):
+                validate_vegetation_sdd_raw(config)
+            if target_ver >= Version("2026.6.dev17"):
+                config = _check_and_normalise_integer_doys(config)
+            if target_ver >= Version("2026.6.dev20"):
+                config = _check_and_normalise_ten_minute_profile_keys(config)
+            if target_ver >= Version("2026.6.dev21"):
+                config = _advise_land_cover_and_dst_policy(config)
+            if target_ver >= Version("2026.6.dev22"):
+                config = _strip_non_owning_vertical_layer_optical_keys(config)
+            if target_ver >= Version("2026.6.dev24"):
+                config = _migrate_day_night_hourly_profiles(config)
+            return config
+
+        return raw_checks
 
     def _find_migration_path(
         self, from_version: str, to_version: str

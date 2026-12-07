@@ -331,8 +331,14 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match="flat STEBBS physics switches"):
+        # One field written flat and nested is two spellings of it: refused
+        # with the clash data before any step (one spelling per field).
+        with pytest.raises(SpellingClashError) as caught:
             upgrade_yaml(input_path=source, output_path=target)
+        assert [
+            (c.location, c.field, [s.spelling for s in c.spellings])
+            for c in caught.value.clashes
+        ] == [("model.physics", "stebbs.capacitance", ["stebbs.capacitance", flat_key])]
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
     @pytest.mark.parametrize(
@@ -371,15 +377,14 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        # Either the nested-leaf collision is caught by the STEBBS fold, or
-        # a fused/snake legacy pair (e.g. rcmethod/rc_method) is caught one
-        # stage earlier by the Category 1 rename conflict guard. Both reject
-        # the ambiguous input rather than silently resolving it.
-        with pytest.raises(
-            YamlUpgradeError,
-            match=r"Multiple nested STEBBS|Both '\w+' \(deprecated\)",
-        ):
+        # Two spellings of one folded field inside the nested block are
+        # refused with the clash data before any step (one spelling per field).
+        with pytest.raises(SpellingClashError) as caught:
             upgrade_yaml(input_path=source, output_path=target)
+        assert [
+            (c.location, sorted(s.spelling for s in c.spellings))
+            for c in caught.value.clashes
+        ] == [("model.physics", sorted([f"stebbs.{left}", f"stebbs.{right}"]))]
 
     @pytest.mark.parametrize(
         "schema_version",

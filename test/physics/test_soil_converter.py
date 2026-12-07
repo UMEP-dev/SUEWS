@@ -139,7 +139,9 @@ def test_dry_run_never_stamps_or_writes(tmp_path):
     "case,match",
     [
         ("ambiguous", "ambiguous observed selector"),
-        ("conflict", "Both legacy and canonical"),
+        # Two spellings of the soil selector: the migration refuses the
+        # document before any soil decision (one spelling per field).
+        ("conflict", "More than one spelling of a field at model.physics"),
         ("depth", "full configured soil store|layer_depth"),
         ("missing_fc", "soil_field_capacity"),
         ("density", "Gravimetric conversion requires"),

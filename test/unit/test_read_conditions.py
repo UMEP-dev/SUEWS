@@ -82,7 +82,9 @@ each test body is under two seconds, so by the cost rule in
 """
 
 from copy import deepcopy
+from dataclasses import dataclass, field
 from enum import Enum
+import hashlib
 import itertools
 import math
 import pickle
@@ -621,24 +623,32 @@ def evaluate() -> dict:
     }
     recorder = _Recorder()
     records: list[tuple[tuple, set[str]]] = []
+    # Different edits can give the same document (an edit that writes the
+    # value the sample already holds, or a companion another setting also
+    # sets). Each distinct document is built, traced and compared with the
+    # graph once, and its outcome (a refusal included) is recorded again
+    # under every setting that gives it. This assumes the constructor, the
+    # engine walk and the graph answer the same on every visit to an
+    # identical document: every test that reads this fixture sees one
+    # observation per distinct document, and an answer that changed on a
+    # second visit would not be seen.
+    outcomes: dict[bytes, _Outcome | None] = {}
 
-    def run(edits: tuple):
-        try:
-            config = SUEWSConfig(**_mapping(frozen, edits))
-        except ValidationError:
+    def run(edits: tuple) -> bool:
+        mapping = _mapping(frozen, edits)
+        key = hashlib.blake2b(pickle.dumps(mapping)).digest()
+        if key not in outcomes:
+            outcomes[key] = _trace(graph, recorder, switches, mapping)
+        outcome = outcomes[key]
+        if outcome is None:
             result["refused"].append(edits)
-            return None
+            return False
         result["accepted"] += 1
-        recorder.field, recorder.guard = {}, {}
-        engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
-        if not recorder.field or not recorder.guard:
+        if outcome.untraced:
             result["untraced"].append(edits)
-        _compare(graph, config, recorder, edits, result)
-        records.append((
-            _switch_setting(config, switches),
-            {rc.pattern_of(p) for p in recorder.field},
-        ))
-        return config
+        _record(result, outcome, edits)
+        records.append((outcome.switch_setting, outcome.asked))
+        return True
 
     with pytest.MonkeyPatch.context() as patcher:
         recorder.install(patcher)
@@ -652,32 +662,73 @@ def evaluate() -> dict:
         contexts = _choose_contexts(records, gated, sample)
         result["gated"], result["contexts"] = gated, contexts
         for edits, tags in _context_settings(contexts, switches, baseline):
-            config = run(edits)
+            accepted = run(edits)
             for index, axis in tags:
-                result["in_context"].append((index, axis, edits, config is not None))
-            if config is not None:
+                result["in_context"].append((index, axis, edits, accepted))
+            if accepted:
                 result["context_asked"] |= records[-1][1]
     return result
 
 
-def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
+@dataclass
+class _Outcome:
+    """What tracing one accepted document gave, before it is filed by setting."""
+
+    untraced: bool
+    switch_setting: tuple
+    asked: set[str]
+    # (pattern, compiled answer, answers entry)
+    answers: list[tuple[str, bool | None, tuple]] = field(default_factory=list)
+    # (family, pattern)
+    source_differences: list[tuple[str, str]] = field(default_factory=list)
+    # (path, engine answer, compiled answer)
+    mismatches: list[tuple] = field(default_factory=list)
+
+
+def _trace(graph, recorder: _Recorder, switches, mapping: dict) -> _Outcome | None:
+    """Build *mapping* and trace the engine on it; None when the model refuses it."""
+    try:
+        config = SUEWSConfig(**mapping)
+    except ValidationError:
+        return None
+    recorder.field, recorder.guard = {}, {}
+    engine._validate_live_model_shapes(config, ref_value_cls=RefValue)
+    outcome = _Outcome(
+        untraced=not recorder.field or not recorder.guard,
+        switch_setting=_switch_setting(config, switches),
+        asked={rc.pattern_of(p) for p in recorder.field},
+    )
+    _compare(graph, config, recorder, outcome)
+    return outcome
+
+
+def _record(result: dict, outcome: _Outcome, edits: tuple) -> None:
+    """File one setting's outcome in *result* under its edits."""
+    for pattern, compiled, entry in outcome.answers:
+        result["asked"].setdefault(pattern, set()).add(compiled)
+        result["answers"].setdefault(pattern, []).append(entry)
+    for family, pattern in outcome.source_differences:
+        result["source_differences"].setdefault(family, set()).add(pattern)
+    for mismatch in outcome.mismatches:
+        result["mismatches"].append((edits, *mismatch))
+
+
+def _compare(graph, config, recorder: _Recorder, outcome: _Outcome) -> None:
     """Compare one setting's engine answers with the compiled graph."""
     for path, inactive in recorder.field.items():
         compiled = graph.is_read(config, path)
-        result["asked"].setdefault(rc.pattern_of(path), set()).add(compiled)
-        result["answers"].setdefault(rc.pattern_of(path), []).append((
-            _snapshot(graph, rc.pattern_of(path), _dotted(path), config),
-            _dotted(path),
-            not inactive,
+        pattern, dotted = rc.pattern_of(path), _dotted(path)
+        outcome.answers.append((
+            pattern,
+            compiled,
+            (_snapshot(graph, pattern, dotted, config), dotted, not inactive),
         ))
         if compiled is not (not inactive):
-            family = _source_difference(rc.pattern_of(path))
+            family = _source_difference(pattern)
             if family is not None and not inactive and compiled is False:
-                result["source_differences"].setdefault(family, set()).add(
-                    rc.pattern_of(path)
-                )
+                outcome.source_differences.append((family, pattern))
             else:
-                result["mismatches"].append((edits, path, not inactive, compiled))
+                outcome.mismatches.append((path, not inactive, compiled))
     # Below a field the engine skips, or a model its guard skips whole, the
     # engine reads nothing: the graph must say unread (False, not None) for
     # every position at any depth below it.
@@ -687,8 +738,7 @@ def _compare(graph, config, recorder: _Recorder, edits, result: dict) -> None:
         for concrete in _descendants(graph, _dotted(stop)):
             compiled = graph.is_read(config, concrete)
             if compiled is not False:
-                result["mismatches"].append((
-                    edits,
+                outcome.mismatches.append((
                     concrete,
                     f"unread (below {stop})",
                     compiled,
@@ -765,15 +815,23 @@ def _descendants(graph: rc.ActivationGraph, stop: str) -> list[str]:
 
 @pytest.fixture(scope="module")
 def evaluation() -> dict:
+    """The sweep's result, shared by the module's tests: read it, never edit it.
+
+    Settings that give the same document share that document's outcome, so
+    one snapshot mapping in ``answers`` can be filed under several settings;
+    editing it would change every setting that shares it.
+    """
     return evaluate()
 
 
 # --- parity --------------------------------------------------------------
 
 
-def test_every_spy_recorded_calls_in_every_setting(evaluation):
-    """Both engine predicates were called in each accepted setting.
+def test_every_spy_recorded_calls_for_every_accepted_document(evaluation):
+    """Both engine predicates were called for each accepted document.
 
+    A setting that gives the same document as an earlier one takes that
+    document's trace, so the check is made once per distinct document.
     Without this, a predicate renamed or inlined in the engine would read as
     a setting with nothing to compare, and the parity test would pass.
     """
@@ -789,7 +847,9 @@ def test_compiled_graph_equals_engine(evaluation):
 
     Except on the positions listed in ``_SOURCE_DIFFERENCES``, where the
     declarations follow the model source: there only "engine read, graph
-    unread" is accepted.
+    unread" is accepted. Each distinct document is compared once and its
+    mismatches are filed under every setting that gives it (see
+    ``evaluate``).
     """
     mismatches = evaluation["mismatches"]
     assert evaluation["accepted"] > 0, "no setting was accepted by the constructor"

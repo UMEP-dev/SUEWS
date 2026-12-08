@@ -312,13 +312,19 @@ _LONGITUDE_SPELLINGS = (
     "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
 )
 _VALIDATION_MODES = ("public", "dev")
+# The Click command and its standalone module share one implementation per
+# pipeline, so each standalone entry starts on the opposite mode to its CLI
+# twin: together they run every spelling in both modes through that pipeline.
+_LONGITUDE_MODE_OFFSET = {
+    "cli-C": 0, "standalone-C": 1, "cli-ABC": 1, "standalone-ABC": 0, "orchestrator-ABC": 0,
+}
 # Each case runs a whole validation pipeline. Every entry point meets every
 # spelling (each entry normalises the input on its own path), while the mode
 # alternates so that each entry and each spelling still runs in both modes:
 # 40 cases instead of the 80 of the full product.
 _LONGITUDE_CASES = [
-    (entry, _VALIDATION_MODES[(i + j) % 2], spelling)
-    for i, entry in enumerate(_LONGITUDE_ENTRIES)
+    (entry, _VALIDATION_MODES[(_LONGITUDE_MODE_OFFSET[entry] + j) % 2], spelling)
+    for entry in _LONGITUDE_ENTRIES
     for j, spelling in enumerate(_LONGITUDE_SPELLINGS)
 ]
 
@@ -585,12 +591,15 @@ _SOIL_FORMS = ("valid", "null", "wrapped-null")
 _SOIL_PIPELINES = ("C", "ABC")
 # Each case runs a whole validation pipeline. Field, spelling and value form
 # are crossed in full (the alias-and-null combination per field is what this
-# test guards); pipeline and mode are assigned so that every pair of values
-# from any two of the five axes still appears: 12 cases instead of 48.
+# test guards). An alias runs through both pipelines, because ABC renames it
+# to the canonical key before C sees it and C receives it as written; the
+# canonical spelling takes one pipeline in turn. Mode is assigned so that
+# every pair of values from any two of the five axes still appears: 18 cases
+# instead of 48.
 _SOIL_ALIAS_CASES = [
     (
-        _VALIDATION_MODES[(s + k) % 2],
-        _SOIL_PIPELINES[(f + s + k) % 2],
+        _VALIDATION_MODES[(s + k + p) % 2],
+        _SOIL_PIPELINES[p],
         spelling,
         form,
         canonical,
@@ -599,6 +608,7 @@ _SOIL_ALIAS_CASES = [
     for f, (canonical, alias) in enumerate(_SOIL_ALIASES)
     for s, spelling in enumerate(_SOIL_SPELLINGS)
     for k, form in enumerate(_SOIL_FORMS)
+    for p in (range(len(_SOIL_PIPELINES)) if spelling == "alias" else [(f + k) % 2])
 ]
 
 
@@ -621,6 +631,11 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
     assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
         (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
     }
+    for pipeline in ("C", "ABC"):
+        twins = {f"cli-{pipeline}", f"standalone-{pipeline}"}
+        assert {(m, s) for e, m, s in _LONGITUDE_CASES if e in twins} == {
+            (m, s) for m in _VALIDATION_MODES for s in _LONGITUDE_SPELLINGS
+        }
     soil = [(m, p, s, f, c) for m, p, s, f, c, _ in _SOIL_ALIAS_CASES]
     assert _covers_all_pairs(
         soil,
@@ -635,6 +650,12 @@ def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
     assert {(s, f, c) for _, _, s, f, c in soil} == {
         (s, f, c)
         for s in _SOIL_SPELLINGS
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+    assert {(p, f, c) for _, p, s, f, c in soil if s == "alias"} == {
+        (p, f, c)
+        for p in _SOIL_PIPELINES
         for f in _SOIL_FORMS
         for c, _ in _SOIL_ALIASES
     }

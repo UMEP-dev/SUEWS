@@ -304,14 +304,29 @@ def test_site_longitude_source_compatibility(tmp_path, pipeline):
             assert envelope["errors"] == []
 
 
-@pytest.mark.parametrize(
-    "entry", ["cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC"]
+_LONGITUDE_ENTRIES = (
+    "cli-C", "cli-ABC", "standalone-C", "standalone-ABC", "orchestrator-ABC",
 )
-@pytest.mark.parametrize("mode", ["public", "dev"])
+_LONGITUDE_SPELLINGS = (
+    "canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
+    "duplicate-null", "duplicate-invalid-both", "canonical-invalid",
+)
+_VALIDATION_MODES = ("public", "dev")
+# Each case runs a whole validation pipeline. Every entry point meets every
+# spelling (each entry normalises the input on its own path), while the mode
+# alternates so that each entry and each spelling still runs in both modes:
+# 40 cases instead of the 80 of the full product.
+_LONGITUDE_CASES = [
+    (entry, _VALIDATION_MODES[(i + j) % 2], spelling)
+    for i, entry in enumerate(_LONGITUDE_ENTRIES)
+    for j, spelling in enumerate(_LONGITUDE_SPELLINGS)
+]
+
+
 @pytest.mark.parametrize(
-    "spelling",
-    ["canonical", "alias", "alias-null", "alias-wrapped-null", "duplicate",
-     "duplicate-null", "duplicate-invalid-both", "canonical-invalid"],
+    "entry,mode,spelling",
+    _LONGITUDE_CASES,
+    ids=["-".join(case) for case in _LONGITUDE_CASES],
 )
 def test_site_longitude_normal_pipeline(
     tmp_path, monkeypatch, capsys, entry, mode, spelling
@@ -561,14 +576,75 @@ def test_supported_alias_atomic_report_repeats_once_per_section(
     assert snapshots[0] == snapshots[1]
 
 
-@pytest.mark.parametrize("mode", ["public", "dev"])
-@pytest.mark.parametrize("pipeline", ["C", "ABC"])
-@pytest.mark.parametrize("spelling", ["canonical", "alias"])
-@pytest.mark.parametrize("form", ["valid", "null", "wrapped-null"])
-@pytest.mark.parametrize("canonical,alias", [
+_SOIL_ALIASES = (
     ("soil_depth", "soildepth"),
     ("soil_store_capacity", "soilstorecap"),
-])
+)
+_SOIL_SPELLINGS = ("canonical", "alias")
+_SOIL_FORMS = ("valid", "null", "wrapped-null")
+_SOIL_PIPELINES = ("C", "ABC")
+# Each case runs a whole validation pipeline. Field, spelling and value form
+# are crossed in full (the alias-and-null combination per field is what this
+# test guards); pipeline and mode are assigned so that every pair of values
+# from any two of the five axes still appears: 12 cases instead of 48.
+_SOIL_ALIAS_CASES = [
+    (
+        _VALIDATION_MODES[(s + k) % 2],
+        _SOIL_PIPELINES[(f + s + k) % 2],
+        spelling,
+        form,
+        canonical,
+        alias,
+    )
+    for f, (canonical, alias) in enumerate(_SOIL_ALIASES)
+    for s, spelling in enumerate(_SOIL_SPELLINGS)
+    for k, form in enumerate(_SOIL_FORMS)
+]
+
+
+def _covers_all_pairs(cases, axes):
+    """True when every pair of values from two axes appears in some case."""
+    for i in range(len(axes)):
+        for j in range(i + 1, len(axes)):
+            seen = {(case[i], case[j]) for case in cases}
+            if any((a, b) not in seen for a in axes[i] for b in axes[j]):
+                return False
+    return True
+
+
+def test_reduced_pipeline_case_lists_keep_pairwise_coverage():
+    """The thinned longitude and soil-alias lists still cover every pair of axis values."""
+    assert _covers_all_pairs(
+        _LONGITUDE_CASES,
+        (_LONGITUDE_ENTRIES, _VALIDATION_MODES, _LONGITUDE_SPELLINGS),
+    )
+    assert {(e, s) for e, _, s in _LONGITUDE_CASES} == {
+        (e, s) for e in _LONGITUDE_ENTRIES for s in _LONGITUDE_SPELLINGS
+    }
+    soil = [(m, p, s, f, c) for m, p, s, f, c, _ in _SOIL_ALIAS_CASES]
+    assert _covers_all_pairs(
+        soil,
+        (
+            _VALIDATION_MODES,
+            _SOIL_PIPELINES,
+            _SOIL_SPELLINGS,
+            _SOIL_FORMS,
+            tuple(c for c, _ in _SOIL_ALIASES),
+        ),
+    )
+    assert {(s, f, c) for _, _, s, f, c in soil} == {
+        (s, f, c)
+        for s in _SOIL_SPELLINGS
+        for f in _SOIL_FORMS
+        for c, _ in _SOIL_ALIASES
+    }
+
+
+@pytest.mark.parametrize(
+    "mode,pipeline,spelling,form,canonical,alias",
+    _SOIL_ALIAS_CASES,
+    ids=["-".join(case[:5]) for case in _SOIL_ALIAS_CASES],
+)
 def test_supported_soil_aliases_preserve_required_null_rejection(
     tmp_path, mode, pipeline, spelling, form, canonical, alias
 ):

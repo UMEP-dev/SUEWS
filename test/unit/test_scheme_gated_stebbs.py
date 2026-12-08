@@ -102,26 +102,48 @@ def _disable_stebbs(data: dict) -> None:
 # =============================================================================
 
 
-@pytest.mark.parametrize("switch_name", REQUIRED_STEBBS_SWITCHES)
-@pytest.mark.parametrize(
-    "relaxed_value",
-    [
-        None,
-        {"value": None},
-        "TBD",
-        {"value": "TBD"},
-        "",
-        -999,
-        {"value": 99},
-    ],
+_RELAXED_SWITCH_VALUES = (
+    None,
+    {"value": None},
+    "TBD",
+    {"value": "TBD"},
+    "",
+    -999,
+    {"value": 99},
 )
+_RELAXED_VALUE_IDS = (
+    "null", "wrapped-null", "tbd", "wrapped-tbd", "empty", "neg999", "wrapped-99",
+)
+# Each case runs the loader, engine export and both round trips (about 2 CPU
+# seconds). Relaxing every switch at once with each value covers every
+# (switch, value) pair in seven cases; one case per switch with only that
+# switch relaxed (values rotating) keeps each switch's lone relaxation next to
+# valid siblings: 13 cases instead of the 42 of the full product.
+_STEBBS_RELAX_CASES = [
+    pytest.param(tuple(REQUIRED_STEBBS_SWITCHES), value, id=f"all-{value_id}")
+    for value, value_id in zip(_RELAXED_SWITCH_VALUES, _RELAXED_VALUE_IDS)
+] + [
+    pytest.param(
+        (switch_name,),
+        _RELAXED_SWITCH_VALUES[i % len(_RELAXED_SWITCH_VALUES)],
+        id=f"{switch_name}-{_RELAXED_VALUE_IDS[i % len(_RELAXED_VALUE_IDS)]}",
+    )
+    for i, switch_name in enumerate(REQUIRED_STEBBS_SWITCHES)
+]
+
+
+@pytest.mark.parametrize("switch_names,relaxed_value", _STEBBS_RELAX_CASES)
 def test_inactive_stebbs_relaxes_subordinate_switches(
-    sample_dict: dict, tmp_path: Path, switch_name: str, relaxed_value: object
+    sample_dict: dict,
+    tmp_path: Path,
+    switch_names: tuple[str, ...],
+    relaxed_value: object,
 ) -> None:
     """When ``stebbs.enabled`` is False, subordinate switches accept null/placeholder/relaxed values."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"][switch_name] = relaxed_value
+    for switch_name in switch_names:
+        data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(relaxed_value)
 
     cfg = SUEWSConfig.from_dict(data)
     cfg.validate_for_engine()
@@ -130,15 +152,16 @@ def test_inactive_stebbs_relaxes_subordinate_switches(
     assert isinstance(yaml_text, str) and yaml_text
 
     # YAML round-trip preserves explicit nulls and placeholders without error.
-    out_yaml = tmp_path / f"{switch_name}.yml"
+    out_yaml = tmp_path / "stebbs.yml"
     cfg.to_yaml(str(out_yaml))
     reloaded = SUEWSConfig.from_yaml(str(out_yaml))
     reloaded.validate_for_engine()
-    if relaxed_value is None:
-        assert getattr(reloaded.model.physics.stebbs, switch_name) is None
-    elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
-        raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
-        assert isinstance(raw_val, RefValue) and raw_val.value is None
+    for switch_name in switch_names:
+        if relaxed_value is None:
+            assert getattr(reloaded.model.physics.stebbs, switch_name) is None
+        elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
+            raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
+            assert isinstance(raw_val, RefValue) and raw_val.value is None
 
     # DataFrame state round-trip succeeds cleanly.
     df_state = cfg.to_df_state()

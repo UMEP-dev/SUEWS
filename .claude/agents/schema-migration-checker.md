@@ -22,12 +22,7 @@ git diff origin/master...HEAD -- src/supy/data_model/ src/supy/sample_data/
 git diff -- src/supy/data_model/ src/supy/sample_data/
 ```
 
-If nothing under `src/supy/data_model/` or
-`src/supy/sample_data/sample_config.yml` changed, Steps 2--4 do not
-apply; still check the diff under `src/suews/src/` and `src/supy/` and
-run Step 5 whenever it changes code consuming a published YAML value,
-otherwise report `Schema bump required: no` and stop.
-[procedure: Principle 1, 2]
+If nothing under `src/supy/data_model/` or `src/supy/sample_data/sample_config.yml` changed, the schema gate is not engaged: report `Schema bump required: no` and stop.
 
 ## Step 2 -- Classify the change
 
@@ -78,36 +73,9 @@ Check each of these is present in the SAME diff. A missing required artefact is 
 
 ## Step 5 -- Check for in-place changes at the same YAML path
 
-Review procedure for Rule 7 of `.claude/rules/naming-convention.md`:
-that rule states that a published YAML key, identified by its full YAML
-path, never changes its type, unit or meaning under the same name.
-[fact: git grep -n -A 4 "^## Rule 7" .claude/rules/naming-convention.md]
+Apply Rule 7 of `.claude/rules/naming-convention.md`: for each YAML path whose annotation, unit metadata or allowed values change in the diff, compare the merge base with the head to attribute the change to this PR, and use the latest released schema (the frozen artefact once issue #2733 adds it; until then the release fixtures under `test/fixtures/release_configs/` and the release's package) to decide whether the path is published. Apply `.claude/rules/python/schema-versioning.md`'s distinctions: a private refactor leaving the published YAML surface unchanged is no finding; narrowing a scientifically invalid range is exempt; tightening an enum or literal requires a schema bump, but is not by itself a change of meaning for retained values. Report `[blocking]` (yielding `Verdict: needs-attention`) only for a demonstrated change of type, unit or meaning at a published path without a new key name and a migration handler in `src/supy/util/converter/yaml_upgrade.py`. [procedure: Principle 1, 2]
 
-- **When to run:** apply this step even when Step 1 found no data-model
-  diff, whenever the diff changes code in `src/suews/src/` or
-  `src/supy/` that consumes a published YAML value (such as dispatch on
-  a method code, a unit conversion, or the meaning of a code). Identify
-  the consuming code and compare old and new behaviour for retained
-  values at that full YAML path. [procedure: Principle 1, 2]
-- **Prompts vs. distinctions:** treat a changed annotation, unit
-  metadata or allowed-value set at the same full YAML path under
-  `src/supy/data_model/` as a prompt to compare old and new public
-  behaviour, applying `.claude/rules/python/schema-versioning.md`: a
-  private refactor leaving the published YAML surface unchanged is no
-  finding; narrowing a scientifically invalid range is exempt;
-  tightening an enum or literal requires a schema bump, but is not by
-  itself a change of meaning for retained codes.
-  [procedure: Principle 1, 2]
-- **Frozen artefacts:** once issue `#2733`'s frozen configuration
-  artefacts exist, compare the head's export at each changed full YAML
-  path against the latest released artefact for that path only, so only
-  transitions the PR introduces are flagged; until then, the diff is
-  the evidence. [procedure: Principle 1, 2]
-- **Blocking threshold:** report `[blocking]` (yielding
-  `Verdict: needs-attention`) only for a demonstrated change of type,
-  unit or meaning at the same full YAML path without a new key name and
-  a migration handler in `src/supy/util/converter/yaml_upgrade.py`.
-  [procedure: Principle 1, 2]
+Known limit: a change in code that consumes a retained value (Fortran, the Rust bridge in `src/suews_bridge`, or Python) while the schema stays the same is not visible to this step; it is left to code review. [procedure: Principle 1, 2]
 
 ## Output -- emit this block verbatim, then a short rationale
 

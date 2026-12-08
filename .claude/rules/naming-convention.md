@@ -350,21 +350,28 @@ its type, unit or meaning under the same name; any such change takes a
 new key name plus a migration handler in
 `src/supy/util/converter/yaml_upgrade.py` (with the accompanying
 `CURRENT_SCHEMA_VERSION` bump under
-`.claude/rules/python/schema-versioning.md`).
-[decision: software maintainer, 2026-12-08]
+`.claude/rules/python/schema-versioning.md`). Here "published" means
+present at that full YAML path in the configuration schema of a formal
+release (a release tag; issue #2733 freezes one schema per release);
+development labels (`.devN`) may still change before a release freezes
+them. This rule is revisited if a needed change cannot be carried by a
+new key name plus a migration handler without costing users more than
+reusing the name would. [decision: software maintainer, 2026-12-08]
 
 - **Origin:**
-  - In `src/supy/util/converter/yaml_upgrade.py`, the legacy `stebbs`
-    integer `0`/`1`/`2` master toggle was decomposed into
-    `stebbs.enabled` + `stebbs.parameters` and folded into the nested
-    `model.physics.stebbs` block.
-    [fact: git grep -n "Legacy 'stebbs' master toggle expects integer 0, 1, or 2" src/supy/util/converter/yaml_upgrade.py && git grep -n "'stebbs.enabled' + 'stebbs.parameters'" src/supy/util/converter/yaml_upgrade.py && git grep -n "Fold the flat STEBBS physics switches under model.physics.stebbs" src/supy/util/converter/yaml_upgrade.py]
-  - Soil observation depth shows the rule followed (new key name plus
-    handler): `yaml_upgrade.py` replaces the legacy `depth` key in `mm`
-    with the separate key `layer_depth` in `m`, converting from `mm` to
-    `m` only after `legacy_depth_is_thickness` confirms the old value
-    was a thickness.
-    [fact: git grep -n "legacy soil_observation depth" src/supy/util/converter/yaml_upgrade.py && git grep -n -B 1 "confirmed thickness, mm to m, scale 0.001" src/supy/util/converter/yaml_upgrade.py]
+  - **Violation:**
+    `sites[].properties.building_archetype.HeatingSetpointTemperature`
+    was a `working_day` profile mapping in the `2026.1.28` release
+    fixture and a scalar `{value: 18.0}` in the `2026.4.3` release
+    fixture, under the same name and path.
+    [fact: git grep -n -A 2 -e ' HeatingSetpointTemperature:' test/fixtures/release_configs/2026.1.28.yml test/fixtures/release_configs/2026.4.3.yml]
+  - **Rule followed:** the legacy soil observation `depth` in `mm`
+    became the separate key `layer_depth` in `m` behind a handler in
+    `src/supy/util/converter/yaml_upgrade.py`; the handler scales the
+    legacy value by `0.001` and retains it only when
+    `legacy_depth_is_thickness` confirms it was a thickness, otherwise
+    the supplied layer depth replaces it.
+    [fact: git grep -n -A 16 "_scaled_soil_value(.*0.001)" src/supy/util/converter/yaml_upgrade.py]
 - **Review gate:** Step 5 of `.claude/agents/schema-migration-checker.md`
   holds the review procedure for Rule 7.
   [fact: git grep -n -A 2 "^## Step 5" .claude/agents/schema-migration-checker.md]

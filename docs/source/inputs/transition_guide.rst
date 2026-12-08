@@ -304,6 +304,38 @@ the run period.
 If your file does have a ``schema_version`` line, ``suews schema migrate``
 applies, as shown in the sections below.
 
+.. _schema_dev25_field_name_ledger:
+
+Upgrading to Schema 2026.6.dev25
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``2026.6.dev25`` changes how a configuration's old field names are read, not
+the configuration's shape. The loader now takes every old spelling of a field
+from one record of field names, so:
+
+- **One spelling per field**: a configuration that names one field twice,
+  under two of its spellings (for example ``netradiationmethod`` beside
+  ``net_radiation``, or ``model.control.forcing_file`` beside
+  ``model.control.forcing.file``), is refused before validation. The message
+  names each spelling and says which one is old; remove the old one. Before,
+  some of these pairs were refused and others loaded with one value silently
+  dropped.
+- **Seven old names load again**: ``Wallx1`` and ``Roofx1`` (building
+  archetype), ``DeepSoilTemperature``, ``IndoorAirStartTemperature`` and
+  ``OutdoorAirStartTemperature`` (STEBBS), and ``diagmethod`` and
+  ``localclimatemethod`` (model physics) now load their value with a
+  deprecation warning naming today's field, instead of being refused as
+  unknown keys.
+- **One warning per old name**: each old spelling raises one
+  ``DeprecationWarning`` naming the field's current name.
+
+``suews schema migrate`` only updates the ``schema_version`` line for this
+step:
+
+.. code-block:: bash
+
+   suews schema migrate site.yml
+
 .. _schema_dev24_day_night_profile_scale:
 
 Upgrading to Schema 2026.6.dev24

@@ -23,7 +23,7 @@ import warnings
 # between releases bumps the dev counter instead of consuming a new
 # CalVer label. The 2026.5 cycle (dev1..dev14) was collapsed to the
 # plain `2026.5` label in the 2026.6.5 release PR.
-CURRENT_SCHEMA_VERSION = "2026.6.dev24"
+CURRENT_SCHEMA_VERSION = "2026.6.dev25"
 
 # Schema version history and descriptions.
 #
@@ -340,6 +340,22 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "661/662 profiles with 801/802 and 55663/55664 with explicit logs, "
         "and raises YamlUpgradeError for custom out-of-range profiles so "
         "users rescale them explicitly."
+    ),
+    "2026.6.dev25": (
+        "The YAML loader reads old field spellings from the field-name "
+        "ledger (field_names.tsv; #2690, #2718) instead of per-class rename "
+        "tables. A configuration that spells one field two ways (for "
+        "example netradiationmethod beside net_radiation, or forcing_file "
+        "beside forcing.file) is refused before validation with a message "
+        "naming each spelling's role; before, the loader raised for some "
+        "pairs and silently dropped one value for others. Seven old "
+        "spellings the YAML loader refused as unknown keys and the dict "
+        "route silently dropped now load their value with a deprecation "
+        "warning: Wallx1, Roofx1, DeepSoilTemperature, "
+        "IndoorAirStartTemperature, OutdoorAirStartTemperature, diagmethod, "
+        "localclimatemethod. No field is added, removed, renamed or "
+        "reshaped, so the (2026.6.dev24 -> 2026.6.dev25) migration changes "
+        "nothing in the file."
     ),
 }
 

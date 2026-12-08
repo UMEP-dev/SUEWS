@@ -53,6 +53,7 @@ def _write_baseline(
     all_tier_runs: Sequence[str] = ("9001",),
     lane_totals: dict[str, float] | None = None,
     lane_counts: dict[str, int] | None = None,
+    use_cohorts: bool = False,
 ) -> Path:
     totals = lane_totals or {
         "tooling": 280.0,
@@ -66,21 +67,23 @@ def _write_baseline(
         "native": 900,
         "physics": 500,
     }
+    lanes_block = {
+        lane: {
+            "total_cpu_seconds": totals[lane],
+            "measured_test_count": counts[lane],
+            "reference_tests": {f"test/{lane}/test_ref.py::test_a": 2.0},
+        }
+        for lane in totals
+    }
+    lanes_key = "cohorts" if use_cohorts else "lanes"
     payload = {
         "schema_version": schema_version,
         "generated_from_runs": list(generated_from_runs),
-        "lanes": {
-            lane: {
-                "total_cpu_seconds": totals[lane],
-                "measured_test_count": counts[lane],
-                "reference_tests": {f"test/{lane}/test_ref.py::test_a": 2.0},
-            }
-            for lane in totals
-        },
+        lanes_key: lanes_block,
         "tiers": {
             "all": {
                 "generated_from_runs": list(all_tier_runs),
-                "lanes": {},
+                lanes_key: lanes_block,
             }
         },
     }
@@ -1327,6 +1330,270 @@ def test_subprocess_client_paginates_open_issues_and_fails_on_cap(
         client.list_open_issues(
             "UMEP-dev/SUEWS", creator="github-actions[bot]", max_pages=2
         )
+
+
+def test_load_baseline_meta_supports_cohorts_and_rejects_empty_or_ambiguous_lanes(
+    tmp_path: Path,
+) -> None:
+    """Schema 2 ``cohorts`` loads cleanly; ambiguous or empty lanes fail closed."""
+    cohorts_path = _write_baseline(
+        tmp_path / "cohorts.json",
+        schema_version=2,
+        generated_from_runs=("2001",),
+        use_cohorts=True,
+    )
+    meta = reminder.load_baseline_meta(cohorts_path, check_script=CHECK_SCRIPT_PATH)
+    assert meta.schema_version == 2
+    assert meta.lanes_order() == ("tooling", "unit", "native", "physics")
+    assert meta.lane_measured_counts["physics"] == 500
+
+    both_payload = json.loads(cohorts_path.read_text(encoding="utf-8"))
+    both_payload["lanes"] = both_payload["cohorts"]
+    both_path = tmp_path / "both.json"
+    both_path.write_text(json.dumps(both_payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="cannot define both 'lanes' and 'cohorts'"):
+        reminder.load_baseline_meta(both_path, check_script=CHECK_SCRIPT_PATH)
+
+    empty_path = tmp_path / "empty.json"
+    empty_path.write_text(
+        json.dumps({"schema_version": 2, "lanes": {}}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="must define required lanes"):
+        reminder.load_baseline_meta(empty_path, check_script=CHECK_SCRIPT_PATH)
+
+    # Empty lane sequence must never vacuously validate as complete artefacts.
+    assert reminder.has_required_lane_artifacts([], ()) is False
+
+
+def _make_per_run_evaluator(
+    by_run: dict[str, dict[str, tuple[float | None, int, str, bool]]],
+):
+    def _eval(
+        run_id: str,
+        run_dir: Path,
+        *,
+        baseline_path: Path,
+        check_script: Path,
+    ) -> list[Any]:
+        per_lane = by_run[run_id]
+        return [
+            reminder.LaneEvaluation(
+                run_id=run_id,
+                lane=lane,
+                status=status,
+                delta_percent=delta,
+                scaled_total_seconds=100.0 if delta is not None else None,
+                baseline_total_seconds=100.0,
+                measured_count=measured,
+                regressed=regressed,
+            )
+            for lane, (delta, measured, status, regressed) in per_lane.items()
+        ]
+
+    return _eval
+
+
+def test_run_reminder_with_cohorts_baseline_rejects_docs_only_run_and_samples_complete_run(
+    tmp_path: Path,
+) -> None:
+    """With a Schema 2 ``cohorts`` baseline, docs-only runs are skipped and complete runs sampled."""
+    baseline = _write_baseline(
+        tmp_path / "baseline_cohorts.json",
+        schema_version=2,
+        generated_from_runs=("1001", "1002"),
+        use_cohorts=True,
+    )
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run("1006", created_at="2026-12-06T20:00:00Z"),
+            _raw_merge_run("1005", created_at="2026-12-06T12:00:00Z"),
+        ],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            "1006": [{"name": "docs-html-preview", "expired": False}],
+            "1005": _complete_artifacts(),
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        check_script=CHECK_SCRIPT_PATH,
+        now=NOW,
+        evaluator=_make_per_run_evaluator({
+            "1005": {
+                "tooling": (2.5, 1600, "ok", False),
+                "unit": (0.2, 2400, "ok", False),
+                "native": (0.1, 900, "ok", False),
+                "physics": (0.0, 500, "ok", False),
+            }
+        }),
+    )
+    assert outcome.action == "open"
+    assert outcome.available_merge_run_ids == ("1005",)
+    assert outcome.evaluated_run_ids == ("1005",)
+    assert "1006" not in outcome.available_merge_run_ids
+    assert all(run_id == "1005" for run_id, _lane in client.downloads)
+    assert len(client.downloads) == 4
+
+
+def test_incomplete_newest_sample_renders_na_count_delta_in_table_and_comment(
+    tmp_path: Path,
+) -> None:
+    """When the newest sample is incomplete, count delta renders as n/a, not -baseline."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json",
+        generated_from_runs=("1001", "1002"),
+    )
+    existing = {
+        "number": 88,
+        "user": {"login": "github-actions[bot]"},
+        "body": f"{reminder.REMINDER_MARKER}\nPrior reminder body",
+        "assignees": [{"login": "sunt05"}],
+    }
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run("1006", created_at="2026-12-06T20:00:00Z"),
+            _raw_merge_run("1005", created_at="2026-12-06T12:00:00Z"),
+        ],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            "1006": _complete_artifacts(),
+            "1005": _complete_artifacts(),
+            "9002": _complete_nightly_artifacts(),
+        },
+        open_issues=[existing],
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        check_script=CHECK_SCRIPT_PATH,
+        now=NOW,
+        evaluator=_make_per_run_evaluator({
+            "1006": {
+                "tooling": (0.1, 1600, "ok", False),
+                "unit": (0.1, 2400, "ok", False),
+                "native": (0.1, 900, "ok", False),
+                "physics": (None, 0, "missing", False),
+            },
+            "1005": {
+                "tooling": (0.1, 1600, "ok", False),
+                "unit": (0.1, 2400, "ok", False),
+                "native": (0.1, 900, "ok", False),
+                "physics": (1.2, 500, "ok", False),
+            },
+        }),
+    )
+    assert outcome.action == "update"
+    assert len(client.updated_issues) == 1
+    assert len(client.comments) == 1
+    body = client.updated_issues[0]["body"]
+    comment = client.comments[0]["body"]
+    assert (
+        "| `physics` | 400.00 | +1.2% | +1.2%..+1.2% | 500 (n/a) | incomplete (1/2) |"
+        in body
+    )
+    assert "0 (-500)" not in body
+    assert "`physics` +1.2% (tests n/a)" in comment
+    assert "tests -500" not in comment
+
+
+def test_subprocess_client_rejects_non_list_open_issues_and_blocks_creation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Non-list JSON from the open-issues endpoint fails closed and prevents duplicate creation."""
+    client = reminder.SubprocessGhClient()
+    monkeypatch.setattr(
+        client,
+        "_run_gh",
+        lambda args, *, stdin_json=None: json.dumps({"message": "unexpected object"}),
+    )
+    with pytest.raises(RuntimeError, match="Expected JSON list"):
+        client.list_open_issues("UMEP-dev/SUEWS", creator="github-actions[bot]")
+    with pytest.raises(RuntimeError, match="workflow_runs"):
+        client.list_workflow_runs(
+            "UMEP-dev/SUEWS", "build-publish_to_pypi.yml", event="merge_group"
+        )
+    with pytest.raises(RuntimeError, match="artifacts"):
+        client.list_run_artifacts("UMEP-dev/SUEWS", "1005")
+
+    baseline = _write_baseline(tmp_path / "baseline.json")
+
+    bad_client = FakeGitHubClient(
+        merge_runs=[_raw_merge_run("1005")],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            "1005": _complete_artifacts(),
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    monkeypatch.setattr(bad_client, "list_open_issues", client.list_open_issues)
+    with pytest.raises(RuntimeError, match="Expected JSON list"):
+        reminder.run_reminder(
+            bad_client,
+            repo="UMEP-dev/SUEWS",
+            baseline_path=baseline,
+            check_script=CHECK_SCRIPT_PATH,
+            now=NOW,
+            evaluator=_make_per_run_evaluator({
+                "1005": {
+                    "tooling": (3.0, 1600, "ok", False),
+                    "unit": (0.0, 2400, "ok", False),
+                    "native": (0.0, 900, "ok", False),
+                    "physics": (0.0, 500, "ok", False),
+                }
+            }),
+        )
+    assert bad_client.created_issues == []
+
+
+def test_unrounded_median_boundary_triggers_reminder_on_even_sample(
+    tmp_path: Path,
+) -> None:
+    """An even-sized sample with exact median +1.005% exceeds 1.0% without banker-rounding away."""
+    baseline = _write_baseline(
+        tmp_path / "baseline.json",
+        generated_from_runs=("1001", "1002"),
+    )
+    client = FakeGitHubClient(
+        merge_runs=[
+            _raw_merge_run("1006", created_at="2026-12-06T20:00:00Z"),
+            _raw_merge_run("1005", created_at="2026-12-06T12:00:00Z"),
+        ],
+        nightly_runs=[_raw_nightly_run("9002")],
+        artifacts_by_run={
+            "1006": _complete_artifacts(),
+            "1005": _complete_artifacts(),
+            "9002": _complete_nightly_artifacts(),
+        },
+    )
+    outcome = reminder.run_reminder(
+        client,
+        repo="UMEP-dev/SUEWS",
+        baseline_path=baseline,
+        check_script=CHECK_SCRIPT_PATH,
+        max_quiet_drift_percent=1.0,
+        now=NOW,
+        evaluator=_make_per_run_evaluator({
+            "1006": {
+                "tooling": (1.01, 1600, "ok", False),
+                "unit": (0.0, 2400, "ok", False),
+                "native": (0.0, 900, "ok", False),
+                "physics": (0.0, 500, "ok", False),
+            },
+            "1005": {
+                "tooling": (1.00, 1600, "ok", False),
+                "unit": (0.0, 2400, "ok", False),
+                "native": (0.0, 900, "ok", False),
+                "physics": (0.0, 500, "ok", False),
+            },
+        }),
+    )
+    assert outcome.action == "open"
+    assert "tooling median" in outcome.reason
 
 
 def test_evaluate_run_dir_invokes_real_check_test_duration_script(

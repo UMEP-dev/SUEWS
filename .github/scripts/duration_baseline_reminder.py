@@ -22,6 +22,7 @@ import argparse
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -30,6 +31,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from types import ModuleType
 from typing import Any, Protocol
 from urllib.parse import urlencode
 
@@ -71,6 +73,7 @@ MERGE_GROUP_SHARDED_LANES = ("unit", "native", "physics")
 _DIGITS_RE = re.compile(r"^\d+$")
 _LANE_RE = re.compile(r"^[a-z0-9_]+$")
 _SAFE_CONTROL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_CHECK_DURATION_MODULES: dict[Path, ModuleType] = {}
 
 
 @dataclass(frozen=True)
@@ -267,7 +270,13 @@ class SubprocessGhClient:
                 f"?{urlencode(params)}"
             )
             payload = json.loads(self._run_gh(["api", endpoint]))
-            batch = list(payload.get("workflow_runs") or [])
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("workflow_runs"), list
+            ):
+                raise RuntimeError(
+                    f"Expected JSON object with 'workflow_runs' list from {endpoint}."
+                )
+            batch = list(payload["workflow_runs"])
             runs.extend(batch)
             if len(batch) < 100:
                 return runs, False
@@ -291,7 +300,13 @@ class SubprocessGhClient:
             params = urlencode({"per_page": 100, "page": page})
             endpoint = f"repos/{repo}/actions/runs/{run_id}/artifacts?{params}"
             payload = json.loads(self._run_gh(["api", endpoint]))
-            batch = list(payload.get("artifacts") or [])
+            if not isinstance(payload, dict) or not isinstance(
+                payload.get("artifacts"), list
+            ):
+                raise RuntimeError(
+                    f"Expected JSON object with 'artifacts' list from {endpoint}."
+                )
+            batch = list(payload["artifacts"])
             artifacts.extend(batch)
             if len(batch) < 100:
                 return artifacts
@@ -334,7 +349,12 @@ class SubprocessGhClient:
             })
             endpoint = f"repos/{repo}/issues?{params}"
             payload = json.loads(self._run_gh(["api", endpoint]))
-            batch = list(payload) if isinstance(payload, list) else []
+            if not isinstance(payload, list):
+                raise RuntimeError(
+                    f"Expected JSON list from {endpoint}, got {type(payload).__name__}; "
+                    "refusing to risk creating a duplicate reminder issue."
+                )
+            batch = list(payload)
             issues.extend(batch)
             if len(batch) < 100:
                 return issues
@@ -450,19 +470,58 @@ def _parse_iso_utc(raw: str) -> datetime:
     return dt.astimezone(UTC)
 
 
-def load_baseline_meta(path: Path) -> BaselineMeta:
-    """Read schema version, source runs and per-lane totals from the baseline JSON."""
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    schema_version = int(payload.get("schema_version", 2))
+def _load_check_duration_module(check_script: Path) -> ModuleType | None:
+    """Dynamically load ``check_test_duration.py`` to reuse its baseline loader."""
+    resolved = check_script.resolve()
+    if not resolved.is_file():
+        return None
+    cached = _CHECK_DURATION_MODULES.get(resolved)
+    if cached is not None:
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        "_suews_check_test_duration", resolved
+    )
+    if spec is None or spec.loader is None:
+        return None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    _CHECK_DURATION_MODULES[resolved] = module
+    return module
+
+
+def _load_baseline_meta_fallback(
+    payload: dict[str, Any],
+    schema_version: int,
+    path: Path,
+) -> BaselineMeta:
+    """Parse a future baseline schema not yet handled by ``check_test_duration.py``."""
+    has_lanes = "lanes" in payload
+    has_cohorts = "cohorts" in payload
+    if schema_version == 1:
+        raw_lanes = payload.get("lanes")
+    else:
+        if has_lanes and has_cohorts:
+            raise ValueError(
+                f"{path}: baseline schema {schema_version} cannot define both "
+                "'lanes' and 'cohorts'"
+            )
+        raw_lanes = payload.get("lanes") if has_lanes else payload.get("cohorts")
+    if not isinstance(raw_lanes, dict) or not raw_lanes:
+        raise ValueError(
+            f"{path}: baseline must define a non-empty 'lanes' or 'cohorts' mapping"
+        )
     generated = tuple(str(item) for item in payload.get("generated_from_runs") or ())
-    raw_lanes = payload.get("lanes") or {}
     lane_totals: dict[str, float] = {}
     lane_measured: dict[str, int] = {}
     lane_refs: dict[str, int] = {}
     for lane, entry in raw_lanes.items():
-        lane_totals[lane] = float(entry["total_cpu_seconds"])
-        lane_measured[lane] = int(entry["measured_test_count"])
-        lane_refs[lane] = len(entry.get("reference_tests") or {})
+        safe_lane = _require_lane(str(lane))
+        if not isinstance(entry, dict):
+            raise ValueError(f"{path}: lane {safe_lane!r} must be an object")
+        lane_totals[safe_lane] = float(entry["total_cpu_seconds"])
+        lane_measured[safe_lane] = int(entry["measured_test_count"])
+        lane_refs[safe_lane] = len(entry.get("reference_tests") or {})
     tiers = payload.get("tiers") or {}
     all_tier = tiers.get("all") if isinstance(tiers, dict) else None
     all_tier_runs = (
@@ -478,6 +537,66 @@ def load_baseline_meta(path: Path) -> BaselineMeta:
         lane_reference_counts=lane_refs,
         all_tier_runs=all_tier_runs,
     )
+
+
+def load_baseline_meta(
+    path: Path,
+    *,
+    check_script: Path = DEFAULT_CHECK_SCRIPT,
+) -> BaselineMeta:
+    """Read schema version, source runs and per-lane totals from the baseline JSON.
+
+    Uses ``check_test_duration.load_baseline`` for schemas supported by the
+    estimator (including Schema 2 ``cohorts`` baselines) and falls back to
+    strict schema-agnostic validation for future schemas (such as Schema 3).
+    """
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"{path}: baseline root must be a JSON object")
+    schema_version = payload.get("schema_version")
+    if (
+        not isinstance(schema_version, int)
+        or isinstance(schema_version, bool)
+        or schema_version < 1
+    ):
+        raise ValueError(
+            f"{path}: baseline schema_version must be a positive integer, got {schema_version!r}"
+        )
+
+    guard = _load_check_duration_module(check_script)
+    supported = (
+        getattr(guard, "SUPPORTED_BASELINE_SCHEMA_VERSIONS", ())
+        if guard is not None
+        else ()
+    )
+    if guard is not None and schema_version in supported:
+        parsed = guard.load_baseline(path)
+        lane_totals = {
+            _require_lane(str(lane)): float(entry.total_cpu_seconds)
+            for lane, entry in parsed.lanes.items()
+        }
+        lane_measured = {
+            str(lane): int(entry.measured_test_count)
+            for lane, entry in parsed.lanes.items()
+        }
+        lane_refs = {
+            str(lane): len(entry.reference_tests)
+            for lane, entry in parsed.lanes.items()
+        }
+        if not lane_totals:
+            raise ValueError(f"{path}: baseline contains no lanes")
+        all_tier = parsed.tiers.get("all")
+        all_tier_runs = tuple(all_tier.generated_from_runs) if all_tier else ()
+        return BaselineMeta(
+            schema_version=int(parsed.schema_version),
+            generated_from_runs=tuple(str(item) for item in parsed.generated_from_runs),
+            lane_totals=lane_totals,
+            lane_measured_counts=lane_measured,
+            lane_reference_counts=lane_refs,
+            all_tier_runs=all_tier_runs,
+        )
+
+    return _load_baseline_meta_fallback(payload, schema_version, path)
 
 
 def filter_merge_group_runs(
@@ -625,6 +744,8 @@ def has_required_lane_artifacts(
     require_sharded_lanes: Sequence[str] = (),
 ) -> bool:
     """Return True when every Linux cp312 lane has a complete unexpired artefact set."""
+    if not lanes:
+        return False
     all_names = [str(art.get("name") or "") for art in artifacts]
     live_names = [
         str(art.get("name") or "")
@@ -727,8 +848,11 @@ def summarise_lane_drift(
         incomplete_count = sum(
             1 for item in lane_items_sorted if item.status not in {"ok", "regressed"}
         )
+        newest_item = lane_items_sorted[0] if lane_items_sorted else None
         latest_measured = (
-            lane_items_sorted[0].measured_count if lane_items_sorted else None
+            newest_item.measured_count
+            if newest_item is not None and newest_item.status in {"ok", "regressed"}
+            else None
         )
         baseline_measured = baseline.lane_measured_counts[lane]
         summaries.append(
@@ -739,10 +863,10 @@ def summarise_lane_drift(
                 sample_count=len(lane_items_sorted),
                 incomplete_count=incomplete_count,
                 median_delta_percent=(
-                    round(statistics.median(deltas), 2) if deltas else None
+                    float(statistics.median(deltas)) if deltas else None
                 ),
-                min_delta_percent=round(min(deltas), 2) if deltas else None,
-                max_delta_percent=round(max(deltas), 2) if deltas else None,
+                min_delta_percent=float(min(deltas)) if deltas else None,
+                max_delta_percent=float(max(deltas)) if deltas else None,
                 latest_measured_count=latest_measured,
                 measured_delta=(
                     None
@@ -1423,7 +1547,7 @@ def run_reminder(
 ) -> ReminderOutcome:
     """Execute one weekly baseline-drift check and optional issue update."""
     checked_at = now or datetime.now(UTC)
-    baseline = load_baseline_meta(baseline_path)
+    baseline = load_baseline_meta(baseline_path, check_script=check_script)
     effective_dry_run = dry_run
     forced_dry_run_note = ""
     if _is_non_default_ref(github_ref, default_branch) and not effective_dry_run:

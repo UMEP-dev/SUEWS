@@ -976,6 +976,77 @@ def test_subtest_reports_are_not_repeated_phases(tmp_path: Path, workers: str) -
     assert document["certification"] == {"complete": True, "reasons": []}
 
 
+_FAILING_SUBTEST_SOURCES = {
+    "unittest-subtest": """\
+import unittest
+
+
+class TestCases(unittest.TestCase):
+    def test_cases(self):
+        for case in range(2):
+            with self.subTest(case=case):
+                self.assertEqual(case, 0)
+
+
+def test_fine():
+    pass
+""",
+    "subtests-fixture": """\
+def test_cases(subtests):
+    for case in range(2):
+        with subtests.test(case=case):
+            assert case == 0
+
+
+def test_fine():
+    pass
+""",
+}
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(
+    not hasattr(pytest, "SubtestReport"), reason="pytest 9 reports subtests"
+)
+@pytest.mark.parametrize("workers", ["0", "2"])
+@pytest.mark.parametrize("kind", sorted(_FAILING_SUBTEST_SOURCES))
+def test_a_failing_subtest_fails_its_test(
+    tmp_path: Path, kind: str, workers: str
+) -> None:
+    """A test with a failing subtest is recorded as failed, and the run certifies.
+
+    A unittest ``subTest`` that fails leaves the test's own call report
+    passed; the ``subtests`` fixture fails the call as well. Either way the
+    document counts one failed test beside the session's exit status 1.
+    """
+    (tmp_path / "test_subtests.py").write_text(
+        _FAILING_SUBTEST_SOURCES[kind], encoding="utf-8"
+    )
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "test_subtests.py", "-n", workers)
+
+    _assert_status(run, 1)
+    document = _json(metrics_path)
+    outcomes = {record["node_id"]: record["outcome"] for record in document["tests"]}
+    failing = (
+        "test_subtests.py::TestCases::test_cases"
+        if kind == "unittest-subtest"
+        else "test_subtests.py::test_cases"
+    )
+    assert outcomes == {failing: "failed", "test_subtests.py::test_fine": "passed"}
+    assert document["result"]["exit_code"] == 1
+    assert document["result"]["outcomes"] == {
+        "failed": 1,
+        "passed": 1,
+        "skipped": 0,
+        "xfailed": 0,
+        "xpassed": 0,
+    }
+    assert document["result"]["repeated_nodes"] == []
+    assert document["certification"] == {"complete": True, "reasons": []}
+
+
 def test_a_complete_document_has_no_reasons() -> None:
     """The fixture builder makes what the plugin certifies, so it validates clean."""
     document = _pass_document(["a.py::t1", "b.py::t2"])
@@ -1146,6 +1217,10 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         ),
         (_make_failed_beside_exit_zero, "exit status 0 beside 1 failed tests"),
         (
+            lambda d: d["result"].update(exit_code=1),
+            "exit status 1 with no failed test and no collection error recorded",
+        ),
+        (
             lambda d: d["phases"].update(setup={"duration_seconds": 0.5}),
             "phases has keys ['collection', 'session', 'setup', 'tests']",
         ),
@@ -1185,6 +1260,7 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         "repeated-nodes-not-recorded",
         "repeated-node-without-detail",
         "exit-zero-with-a-failure",
+        "exit-one-with-nothing-failed",
         "extra-phase",
         "missing-phase",
         "sidecar-kind",
@@ -1601,12 +1677,15 @@ def _pass_document(
     tree_rss: int = 100,
     controller_rss: int = 100,
 ) -> dict[str, Any]:
-    """Build a schema-2 document whose tests all passed, certified as the plugin would.
+    """Build a schema-2 document certified as the plugin would.
 
-    Each per-test record carries every field the lane's consumers read, so the
-    document is complete unless an argument makes it otherwise (an exit
-    status of 2 to 4, or an inventory the records do not reproduce).
+    Its tests all passed, except that with exit status 1 the first one failed,
+    as a session that exits 1 has a failure to show for it. Each per-test
+    record carries every field the lane's consumers read, so the document is
+    complete unless an argument makes it otherwise (an exit status of 2 to 4,
+    or an inventory the records do not reproduce).
     """
+    failed = int(exit_code == 1 and bool(node_ids))
     inventory_ids = node_ids if inventory_ids is None else inventory_ids
     document = {
         "schema_version": 2,
@@ -1625,8 +1704,8 @@ def _pass_document(
             "exit_code": exit_code,
             "interrupted": False,
             "outcomes": {
-                "failed": 0,
-                "passed": len(node_ids),
+                "failed": failed,
+                "passed": len(node_ids) - failed,
                 "skipped": 0,
                 "xfailed": 0,
                 "xpassed": 0,
@@ -1663,7 +1742,10 @@ def _pass_document(
                 "bytes", controller_rss
             ),
         },
-        "tests": [_test_record(node) for node in sorted(node_ids)],
+        "tests": [
+            _test_record(node, "failed" if index < failed else "passed")
+            for index, node in enumerate(sorted(node_ids))
+        ],
         "warnings": [],
     }
     document["certification"] = pytest_ci_metrics.certification(document)
@@ -1782,7 +1864,9 @@ def test_merged_exit_status_keeps_the_worse_pass(
     )
 
     assert merged["result"]["exit_code"] == expected
-    assert merged["result"]["outcomes"]["passed"] == 2
+    failed = parallel_exit + serial_exit
+    assert merged["result"]["outcomes"]["failed"] == failed
+    assert merged["result"]["outcomes"]["passed"] == 2 - failed
     assert merged["phases"]["session"] == {"duration_seconds": 3.0}
     cpu = merged["resources"]["process_tree_cpu_seconds"]
     assert cpu["value"] == pytest.approx(4.0)

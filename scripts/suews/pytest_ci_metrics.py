@@ -139,6 +139,7 @@ class _MetricsState:
     warning_samples: dict[tuple[str, str], str] = field(default_factory=dict)
     node_outcomes: dict[str, str] = field(default_factory=dict)
     teardown_logged: set[str] = field(default_factory=set)
+    subtest_failures: set[str] = field(default_factory=set)
     phase_reports: Counter[tuple[str, str]] = field(default_factory=Counter)
     collection_errors: dict[str, str] = field(default_factory=dict)
     workers_lost: dict[str, str] = field(default_factory=dict)
@@ -162,6 +163,7 @@ class _MetricsState:
         self.warning_samples.clear()
         self.node_outcomes.clear()
         self.teardown_logged.clear()
+        self.subtest_failures.clear()
         self.phase_reports.clear()
         self.collection_errors.clear()
         self.workers_lost.clear()
@@ -1181,10 +1183,19 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
     """Record outcomes, per-test measurements and xdist assignments.
 
     A subtest's report (``pytest.SubtestReport``, pytest 9) is one of several
-    call reports a test may log, so it is not counted as a repeated phase.
+    call reports a test may log. It is not counted as a repeated phase, and
+    its timing is part of its test's call, so only a failure is taken from
+    it: the test is then recorded as failed (`_record_outcome`), as pytest
+    counts it and as its exit status says, even when the test's own call
+    passed (a unittest ``subTest`` that fails leaves the test's call passed).
     """
-    if _SUBTEST_REPORT is None or not isinstance(report, _SUBTEST_REPORT):
-        _STATE.phase_reports[report.nodeid, report.when] += 1
+    if _SUBTEST_REPORT is not None and isinstance(report, _SUBTEST_REPORT):
+        if report.failed:
+            _STATE.subtest_failures.add(report.nodeid)
+            if report.nodeid in _STATE.node_outcomes:
+                _STATE.node_outcomes[report.nodeid] = "failed"
+        return
+    _STATE.phase_reports[report.nodeid, report.when] += 1
     _record_outcome(report)
     _record_test(report)
     worker_id = getattr(report, "worker_id", None)
@@ -1224,6 +1235,8 @@ def _record_outcome(report: pytest.TestReport) -> None:
             outcome = "xpassed"
         else:
             outcome = report.outcome
+        if report.nodeid in _STATE.subtest_failures:
+            outcome = "failed"
         _STATE.node_outcomes[report.nodeid] = outcome
     elif report.when == "teardown" and report.failed:
         _STATE.node_outcomes[report.nodeid] = "failed"
@@ -1439,10 +1452,18 @@ def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
     )
     # A session that exited 0 failed nothing: pytest exits 1 when a test fails
     # (scripts/suews/compare_scheduler_runs.py `_validate_result` reads the two
-    # together the same way).
+    # together the same way). Conversely a session that exited 1 failed a test
+    # or a collector; an error in setup or teardown counts as failed here
+    # (`_record_outcome`), so with neither recorded the document has missed
+    # what failed, and it is refused rather than published as passing.
     failed = outcomes.get("failed") if isinstance(outcomes, dict) else None
     if exit_code == 0 and _is_count(failed) and failed > 0:
         reasons.append(f"exit status 0 beside {failed} failed tests")
+    errors = _member(document, "result", "collection_errors")
+    if exit_code == 1 and failed == 0 and errors == []:
+        reasons.append(
+            "exit status 1 with no failed test and no collection error recorded"
+        )
     # collection_errors, interrupted: the plugin's own record of how the
     # session ended (`pytest_collectreport`, `pytest_keyboard_interrupt`).
     collection_errors = reasons.field(
@@ -1695,8 +1716,9 @@ def validate_lane_document(document: Any) -> list[str]:
         One short reason per defect; empty when the document is complete. A
         complete document comes from a session with no collection errors, no
         lost xdist workers and no node collected or reported more than once,
-        that was not interrupted and exited 0 (with no failed tests) or 1 (or
-        5, having collected nothing); has one per-test record per inventory
+        that was not interrupted and exited 0 (with no failed tests) or 1
+        (with a failed test or a collection error recorded) or 5 (having
+        collected nothing); has one per-test record per inventory
         node, each with a terminal outcome and a logged teardown; has outcome
         counts equal to ``result.outcomes``; has exactly the
         ``SESSION_PHASES``; carries no top-level ``kind``; and carries every

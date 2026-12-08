@@ -338,12 +338,15 @@ from one record of field names, so:
   ``roughness_sublayer_level`` by today's names: a file that spells them
   ``diagmethod`` or ``localclimatemethod`` is reported as missing a required
   physics parameter, so rename those two.
-- **One warning per old name**: an old field name that is renamed in place
-  (for example ``netradiationmethod``) raises one ``DeprecationWarning``
-  naming the field's current name each time the configuration is loaded,
-  even where the field was renamed more than once. ``suews validate`` loads
-  the file more than once, so it can show the same warning more than once.
-  An old spelling that moves into a block, such as
+- **One warning per old name**: loading the configuration in Python, for
+  example with ``supy.SUEWSSimulation("site.yml")``, issues one
+  ``DeprecationWarning`` for each old field name that is renamed in place
+  (for example ``netradiationmethod``), naming the field's current name, even
+  where the field was renamed more than once. The command line hides
+  deprecation warnings unless Python is told to show them
+  (``PYTHONWARNINGS=always::DeprecationWarning``), and ``suews validate``
+  loads the file more than once, so it can then show the same warning more
+  than once. An old spelling that moves into a block, such as
   ``model.control.forcing_file``, is still moved without a warning.
 
 ``suews schema migrate`` moves no key for this step: it updates the

@@ -114,7 +114,13 @@ _RELAXED_SWITCH_VALUES = (
 # The ids pytest gave each value under the former stacked parametrisation, so
 # the per-switch cases keep their recorded node ids ("<value>-<switch>").
 _RELAXED_VALUE_IDS = (
-    "None", "relaxed_value1", "TBD", "relaxed_value3", "", "-999", "relaxed_value6",
+    "None",
+    "relaxed_value1",
+    "TBD",
+    "relaxed_value3",
+    "",
+    "-999",
+    "relaxed_value6",
 )
 # Each case runs the loader, engine export and both round trips (about 2 CPU
 # seconds). Relaxing every switch at once with each value covers every

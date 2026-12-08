@@ -327,9 +327,19 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
   those triggers due to runner scarcity), and skipped on the merge queue
   (`abi3_smoke_buildplat=[]`, since ready-PR CI already exercises the newest
   bookend). [decision: software maintainer, 2026-11-26] [fact: git grep -n "ABI3_SMOKE_EXPRESSION" scripts/suews/ci_tiers.py && git grep -n "abi3_smoke_python=" .github/scripts/determine-matrix.sh]
-- **`os_compat` on built OSes.** The `os_compat` slice runs on `cp312` across
-  every built platform (Windows and macOS as well as Linux); the rest of
-  `tooling` and `unit` runs on Linux only. [decision: software maintainer, 2026-11-26] [fact: git grep -n "run_os_compat:" .github/workflows/build-publish_to_pypi.yml]
+- **`os_compat` on built non-Linux OSes.** The `os_compat` slice runs on
+  `cp312` on every built Windows and macOS platform and never on Linux; the
+  rest of `tooling` and `unit` runs on Linux only. A Linux-only matrix (the
+  default pull request, a tests-only merge queue) therefore schedules no
+  `os_compat` cell. On Linux an `os_compat` test runs only where its primary
+  lane (`tooling`, `unit` or `native`) selects it, under that lane's tier
+  filter and the test's own platform skips (the UMEP tests, for example, run
+  only on Windows). The Linux `tooling` and `unit` lanes run from the source
+  tree, so the installed-wheel runs that the Linux cell gave those tests are
+  not repeated on Linux; installed-wheel coverage there is the `native` lane's,
+  and the installed `suews` and `suews-validate` console-script runs in
+  `test/unit/test_validate_config.py` run against an installed wheel on
+  Windows and macOS only. [decision: software maintainer, 2026-11-26; Linux cell dropped by the software maintainer, 2026-12-08: in the nightly of 7 Dec 2026 (run 47733040820) every Linux `os_compat` node id was also selected in a primary lane on the same runner, about 1,700 CPU seconds per pull request (#2725); overturn if an OS-dependent regression reaches `master` that only a Linux `os_compat` cell would have caught] [fact: git grep -n "run_os_compat:" .github/workflows/build-publish_to_pypi.yml]
 - **Full `physics` selected automatically on exactly four triggers:** (1) pull
   requests that touch Fortran, Rust or the build (the `fortran`, `rust` and
   `build` filter categories); (2) pull requests labelled `0-physics:change` or
@@ -420,7 +430,8 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
 - `fortran`, `rust`, or `build`-system changes: test tier **physics-full**
   (`full_physics=true`, `physics_full_trigger=compiled_or_build_change`). [fact: git grep -n "PHYSICS_FULL_TRIGGER=compiled_or_build_change" .github/scripts/determine-matrix.sh]
 - `python`, `util`, `tests`, or `ci` changes: test tier **physics-core**
-  (`tooling`, `unit`, `native`, and `os_compat` run their full ready suites;
+  (`tooling`, `unit`, and `native` run their full ready suites, and so does
+  `os_compat` where the matrix has a non-Linux platform;
   `physics` runs smoke + exact sample-output check). [fact: git grep -n "TIER=physics-core" .github/scripts/determine-matrix.sh]
 - **`0-physics:change` / `0-numerics:change` label override (gh#1576):** forces
   `build_wheels` (even when `needs-build` is false) and test tier
@@ -436,8 +447,8 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
 - Package, build, or CI changes (`fortran`, `rust`, `build`, `python`, `util`,
   or `ci`), or PRs carrying `0-physics:change` / `0-numerics:change`:
   `MERGE_QUEUE_PLATFORMS` (2: Linux x86_64 and Windows AMD64). Linux runs the
-  full **physics-full** tier (split into 3 shards) plus `native` and
-  `os_compat`; Windows builds its wheel with **smoke** physics while
+  full **physics-full** tier (split into 3 shards) plus `native`; Windows
+  builds its wheel with **smoke** physics while
   `lane_test_tier` keeps **physics-full** for Windows `native` and `os_compat`. [fact: git grep -n 'MERGE_PLATFORMS="$MERGE_QUEUE_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n "lane_test_tier:" .github/workflows/build-publish_to_pypi.yml && git grep -n "event_name == 'merge_group'.*'smoke'" .github/workflows/build-publish_to_pypi.yml]
 - Tests-only or other non-package changes across the queued group (without a
   classification label): `MINIMAL_PLATFORMS` (1: Linux x86_64), test tier
@@ -447,8 +458,8 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
 - Under `GATE_AXIS_SCHEMA=2`, the merge queue is one of the four automatic
   full-physics coverage triggers (`MERGE_TIER=physics-full`); `abi3_smoke` is
   skipped (`abi3_smoke_buildplat=[]`) because ready-PR CI already exercises the
-  newest Python bookend, while `tooling`, `unit`, `native`, `os_compat`, and
-  `physics` run on the abi3 build floor (`cp312`). [fact: git grep -n "MERGE_TIER=physics-full" .github/scripts/determine-matrix.sh && git grep -n 'ABI3_SMOKE_BUILDPLAT=' .github/scripts/determine-matrix.sh]
+  newest Python bookend, while `tooling`, `unit`, `native`, `os_compat` (on
+  Windows), and `physics` run on the abi3 build floor (`cp312`). [fact: git grep -n "MERGE_TIER=physics-full" .github/scripts/determine-matrix.sh && git grep -n 'ABI3_SMOKE_BUILDPLAT=' .github/scripts/determine-matrix.sh]
 - **Classification-label attribution (gh#1576):** when the queued PR carries
   `0-physics:change` or `0-numerics:change`, `build_wheels` is forced on
   `MERGE_QUEUE_PLATFORMS` (2) even if no build-filtered code paths changed.
@@ -461,16 +472,16 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
 
 Always: `FULL_PLATFORMS` (4), `ALL_PYTHON` (4, clamped to the `>=3.12` floor --
 `cp312`/`cp313`/`cp314`/`cp315`), test tier **all**. `tooling` and `unit` run
-on Linux `cp312`; `native` and `os_compat` run on all four `FULL_PLATFORMS`
-(`cp312`); `abi3_smoke` runs on non-floor CPythons (`cp313`/`cp314`/`cp315`). [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
+on Linux `cp312`; `native` runs on all four `FULL_PLATFORMS` and `os_compat`
+on the three non-Linux ones (`cp312`); `abi3_smoke` runs on non-floor CPythons (`cp313`/`cp314`/`cp315`). [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 **`macos-15-intel` trim for `abi3_smoke` (runs 28990965739 and 43734399764):**
 on the nightly schedule, `full` manual dispatch, and tag releases,
 `abi3_smoke_buildplat` uses `NIGHTLY_API_PLATFORMS` (`FULL_PLATFORMS` minus
 `macos-15-intel`). This avoids `macos-15-intel` runner scarcity and timeouts
 that previously stalled or cancelled runs before publish jobs could execute.
-Wheel builds, `physics`, `native`, and `os_compat` still run on all four
-`FULL_PLATFORMS` (including macOS Intel), so Intel wheels keep shipping with
+Wheel builds, `physics` and `native` still run on all four `FULL_PLATFORMS`,
+and `os_compat` on the three non-Linux ones (both including macOS Intel), so Intel wheels keep shipping with
 full single-Python OS and physics coverage. [fact: git grep -n 'ABI3_SMOKE_BUILDPLAT="$NIGHTLY_API_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'NATIVE_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
 
 ### Manual dispatch (`workflow_dispatch`)

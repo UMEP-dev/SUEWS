@@ -9,7 +9,8 @@ YAML Configuration Schema Versioning
    Schema versioning tracks changes to the YAML configuration
    *structure* independently of model code releases. The first released
    schema, ``2025.10``, shipped with SUEWS 2025.10.15 (a label added
-   retrospectively; the release itself wrote ``0.1``). The concrete version labels use SUEWS' CalVer convention
+   retrospectively; the release itself carried ``CURRENT_SCHEMA_VERSION``
+   ``0.1``). The concrete version labels use SUEWS' CalVer convention
    (``YYYY.M``), aligned with the release that first shipped each
    shape.
 
@@ -543,9 +544,10 @@ the schema that shipped with it in the model-version registry,
    wall composition (``Roofx1`` arrived in 2025.12), ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)
-   so that each label names one shape. 2025.10.15 and 2025.11.20 wrote
-   ``schema_version: 0.1``, and so did 2026.1.28 and 2026.4.3 on some
-   save paths, so a ``0.1`` file may come from any of those four.
+   so that each label names one shape. 2025.10.15 and 2025.11.20 both
+   carried ``CURRENT_SCHEMA_VERSION`` ``0.1``, and 2026.1.28 and 2026.4.3
+   both carried ``2025.12``, so neither ``0.1`` nor ``2025.12`` in a file
+   names one release on its own.
 
 For developer-side guidance on when a bump is required and which docs
 must move with it, see :doc:`schema-developer`; the full contributor rule

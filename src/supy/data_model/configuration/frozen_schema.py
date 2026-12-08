@@ -96,8 +96,8 @@ def schema(label: str) -> dict[str, Any]:
 
     ``label`` is a lineage label (``"2025.12"``) or a release tag
     (``"2025.11.20"``). Raises ``FrozenSchemaError`` for any other label,
-    including labels a release wrote into ``schema_version`` that are not
-    lineage labels (such as ``"0.1"``), and when the artefact does not
+    including a release's ``CURRENT_SCHEMA_VERSION`` when it is not a
+    lineage label (such as ``"0.1"``), and when the artefact does not
     verify against its digests.
     """
     lineages = _lineages()

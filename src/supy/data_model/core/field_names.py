@@ -34,8 +34,10 @@ done by the converter's own version steps, unchanged. The clash check reads
 keys by name and joins two spellings only through events without a guard
 (a guarded event, such as a sensor depth in mm becoming a layer thickness
 in m, joins different quantities); the one key whose shape changed
-(``stebbs``, the old switch, now the STEBBS block) and everything under it
-are left to the converter's STEBBS step and the model. The loader, the key pre-check
+(``model.physics.stebbs``, the old switch, now the STEBBS block) and
+everything under it are left to the converter's STEBBS step and the model,
+while a site's ``sites[].properties.stebbs`` block is checked like any
+other. The loader, the key pre-check
 (``validation/pipeline/phase_a.py``), ``physics_families.py`` and the bridge
 column maps still read their own tables until later steps of #2690. This
 module imports nothing from them.
@@ -986,7 +988,11 @@ def _fields_in(owner: str, node: dict) -> dict[str, list[str]]:
 
 @cache
 def _pruned() -> frozenset[tuple[str, str]]:
-    """Return the ``(class, key)`` pairs whose values the clash check leaves out."""
+    """Return the ``(class, key)`` pairs whose values the clash check leaves out.
+
+    A pair names a key of one class, so ``("ModelPhysics", "stebbs")`` leaves
+    out ``model.physics.stebbs`` only, not a site's ``properties.stebbs``.
+    """
     return frozenset(
         (owner, block) for owner in owners() for block in _reused_blocks(owner)
     )
@@ -1002,9 +1008,9 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
     join, whatever their ages, retired fields included, and a field a fold
     moved into a new block (``forcing_file`` beside ``forcing.file``). Two
     spellings a guarded event joins are different quantities and are not a
-    clash. The ``stebbs`` key and everything under it are left to the
-    converter's STEBBS step and the model (:func:`_reused_blocks`,
-    :func:`_pruned`). It needs no schema label. The clashes come in the order the file holds them: by
+    clash. The ``model.physics.stebbs`` key and everything under it are
+    left to the converter's STEBBS step and the model (:func:`_reused_blocks`,
+    :func:`_pruned`); a site's ``sites[].properties.stebbs`` is checked. It needs no schema label. The clashes come in the order the file holds them: by
     the place of the first of their keys, so a clash inside a nested node
     written before a sibling clash of the enclosing node comes first.
     """

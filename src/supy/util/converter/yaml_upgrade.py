@@ -1280,6 +1280,8 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     * 2026.5.dev8 -> 2026.5.dev9 (gh#1372): cumulative model.control
       restructure - forcing_file -> forcing.file, then output_file ->
       output (with inner path -> dir, legacy string form dropped).
+    * 2026.5 -> 2026.6.dev1 (#1570): the SPARTACUS direct fraction copied
+      from ``sites[*].properties.spartacus`` to ``model.physics``.
     * 2026.6.dev2 -> 2026.6.dev3 (gh#1688): the omitted CO2Params fields
       renamed to convention-compliant identifiers while preserving values.
     * 2026.6.dev4 -> 2026.6.dev5 (#1832): the shortwave text selector
@@ -1315,17 +1317,122 @@ def _migrate_2026_5_to_current(cfg: dict) -> dict:
     _apply_stebbs_physics_fold(cfg)
     _apply_fai_alias_canonicalisation(cfg)
     _apply_co2params_renames(cfg)
+    cfg = _migrate_2026_5_to_2026_6_dev1(cfg)
     return _migrate_2026_6_dev3_to_current(cfg)
 
 
-def _migrate_2026_5_to_2026_6_dev1(cfg: dict) -> dict:
-    """Stamp the SPARTACUS direct/diffuse dev schema.
+def _raw_refvalue(value):
+    """Unwrap a YAML RefValue-shaped mapping without normalising nested blocks."""
+    if isinstance(value, dict) and "value" in value:
+        return value["value"]
+    return value
 
-    The 2026.6.dev1 YAML delta adds only default-backed SPARTACUS controls
-    (`kdown_split_method`, forest stream settings, and `vertical_layers.veg_ext`),
-    so 2026.5 YAML content does not need reshaping.
+
+def _normalise_legacy_kdown_direct_fraction(value):
+    """Return a comparable key for raw legacy direct-fraction values."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        try:
+            hash(value)
+        except TypeError:
+            return repr(value)
+        return value
+
+
+def _find_legacy_spartacus_kdown_direct_fractions(values):
+    """Return legacy SPARTACUS direct-fraction values in raw YAML."""
+    fractions = []
+    sites = values.get("sites") if isinstance(values, dict) else None
+    if not isinstance(sites, list):
+        return fractions
+    for site in sites:
+        if not isinstance(site, dict):
+            continue
+        spartacus = (
+            site.get("properties", {})
+            .get("spartacus", {})
+            if isinstance(site.get("properties"), dict)
+            else {}
+        )
+        if isinstance(spartacus, dict) and "sw_dn_direct_frac" in spartacus:
+            fractions.append(_raw_refvalue(spartacus["sw_dn_direct_frac"]))
+    return fractions
+
+
+def _raw_physics_has_kdown_direct_fraction(physics):
+    """Detect new direct-fraction spellings in a raw ``model.physics`` dict."""
+    if not isinstance(physics, dict):
+        return False
+    if any(
+        key in physics
+        for key in (
+            "kdown_split_constant_direct_fraction",
+            "sw_dn_direct_frac",
+        )
+    ):
+        return True
+    split = physics.get("kdown_split_method")
+    if not isinstance(split, dict):
+        return False
+    constant = split.get("constant")
+    return isinstance(constant, dict) and any(
+        key in constant
+        for key in ("sw_dn_direct_frac",)
+    )
+
+
+def _apply_spartacus_kdown_direct_fraction_move(cfg: dict) -> dict:
+    """Copy the 2026.5 ``spartacus.sw_dn_direct_frac`` into ``model.physics``.
+
+    2026.6.dev1 (#1570) moved the direct/diffuse split fraction from
+    ``sites[*].properties.spartacus`` to ``model.physics``. Until this step
+    existed the loader made the copy at parse time; the logic is that
+    validator's, unchanged: a value already under ``model.physics`` wins,
+    distinct per-site values are refused, and one value is written to the
+    flat ``model.physics.sw_dn_direct_frac`` field.
     """
+    if not isinstance(cfg, dict):
+        return cfg
+    model = cfg.setdefault("model", {})
+    if not isinstance(model, dict):
+        return cfg
+    physics = model.setdefault("physics", {})
+    if not isinstance(physics, dict) or _raw_physics_has_kdown_direct_fraction(
+        physics
+    ):
+        return cfg
+
+    legacy_fractions = _find_legacy_spartacus_kdown_direct_fractions(cfg)
+    if legacy_fractions:
+        distinct_fractions = {
+            _normalise_legacy_kdown_direct_fraction(fraction)
+            for fraction in legacy_fractions
+        }
+        if len(distinct_fractions) > 1:
+            raise YamlUpgradeError(
+                "Legacy sites[*].properties.spartacus.sw_dn_direct_frac "
+                "contains multiple distinct values. Set the shared "
+                "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
+                "value explicitly before migrating."
+            )
+        physics["sw_dn_direct_frac"] = legacy_fractions[0]
+        _log(
+            "[yaml-upgrade] copied sites[*].properties.spartacus.sw_dn_direct_frac "
+            "-> model.physics.sw_dn_direct_frac (#1570)"
+        )
     return cfg
+
+
+def _migrate_2026_5_to_2026_6_dev1(cfg: dict) -> dict:
+    """Move the SPARTACUS direct fraction for the 2026.6.dev1 schema.
+
+    The 2026.6.dev1 YAML delta adds default-backed SPARTACUS controls
+    (`kdown_split_method`, forest stream settings, and `vertical_layers.veg_ext`)
+    and moves the direct/diffuse split fraction from
+    ``sites[*].properties.spartacus`` to ``model.physics``.
+    """
+    return _apply_spartacus_kdown_direct_fraction_move(cfg)
 
 
 def _migrate_2026_6_dev1_to_2026_6_dev2(cfg: dict) -> dict:

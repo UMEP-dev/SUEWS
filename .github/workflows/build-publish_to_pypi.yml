@@ -852,7 +852,9 @@ jobs:
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          sparse-checkout: scripts/lint/check_cost_markers.py
+          sparse-checkout: |
+            scripts/lint/check_cost_markers.py
+            scripts/lint/known_parametrised_over_budget.json
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -971,6 +973,7 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           sparse-checkout: |
             scripts/lint/check_cost_markers.py
+            scripts/lint/known_parametrised_over_budget.json
             .github/scripts
           sparse-checkout-cone-mode: false
           persist-credentials: false

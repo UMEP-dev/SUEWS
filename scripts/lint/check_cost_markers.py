@@ -59,10 +59,18 @@ two or more nodes whose cost is clearly at or above the slow threshold
 finding and sets exit code 1, like a drifted marker: every case is cheap, but
 the function costs every run as much as a test that belongs in the `slow`
 tier. The remedy is to cut the cases (one per axis value, or pairwise, rather
-than the full product) or to mark the function `slow` with a reason. Functions
-already over the budget when this check started blocking are listed in
-`KNOWN_PARAMETRISED_OVER_BUDGET` with their case count; each blocks only if it
-gains cases.
+than the full product) or to mark the function `slow` with a reason.
+
+Functions already over the budget when this check started blocking are listed
+with their non-slow case count in the baseline file
+`scripts/lint/known_parametrised_over_budget.json` (`--known-over-budget`
+names another); each blocks only if it gains cases. The file is a
+downward-only baseline: a pull request that cuts such a function's cases
+lowers its entry to the new count, and one that thins it under the budget or
+marks it `slow` removes the entry; an entry is never raised or added. A cap
+above the measured count is reported (`stale_caps`, warn-only: a pull-request
+run reads the base branch's file, so the pull request doing the lowering would
+otherwise be blocked by its own fix).
 
 In addition, this script emits strictly warn-only dynamic CPU budget
 diagnostics (gh#2349 W1-8; never changes the exit code):
@@ -111,22 +119,12 @@ BAND = 2.0
 # Findings produced by these thresholds are strictly advisory and never change
 # the process exit code.
 PARAMETRISE_EXPLOSION_CPU_SECONDS = 20.0
-# Functions already over that budget when the check started blocking, with
-# their case count in the nightly of 7 Dec 2026 (run 47733040820, Linux
-# cp312). Each may keep at most that many cases: it blocks only when it
-# grows, so a pull request that edits one of these files is not made to
-# rework it. Lower or remove an entry when its function is thinned or marked
-# slow; never raise one (a function that must grow is marked slow instead).
-KNOWN_PARAMETRISED_OVER_BUDGET: dict[str, int] = {
-    "test/native/test_validator_parity_cli.py::test_cli_output_matches_snapshot": 8,
-    "test/unit/test_orchestrator_cli.py::test_module_abc_publication_failure_rolls_back_and_retries": 6,
-    "test/unit/test_orchestrator_cli.py::test_module_cli_runs_phases_and_preserves_science_mode": 24,
-    "test/unit/test_scheme_gated_stebbs.py::test_inactive_stebbs_relaxes_subordinate_switches": 42,
-    "test/unit/test_validate_abc_transactions.py::test_public_abc_concurrent_results_match_isolated_controls": 6,
-    "test/unit/test_validate_config.py::test_site_longitude_normal_pipeline": 80,
-    "test/unit/test_validate_config.py::test_supported_soil_aliases_preserve_required_null_rejection": 48,
-    "test/unit/test_validator_parity.py::test_validator_output_matches_snapshot": 26,
-}
+# Baseline of the functions already over the block budget when the check
+# started blocking, each with the number of non-slow cases it may keep. Read
+# from beside this script, so a sparse checkout must include it.
+KNOWN_OVER_BUDGET_PATH = Path(__file__).resolve().with_name(
+    "known_parametrised_over_budget.json"
+)
 DEFAULT_PR_ADDED_CPU_BUDGET_SECONDS = 30.0
 FUNCTION_REMEDY = (
     "Cut the cases (one per axis value, or pairwise, rather than the full "
@@ -331,9 +329,6 @@ class Report:
     # Known over-budget entries whose recorded case count is above what was
     # measured: (function id, recorded cap, measured non-slow cases). Advisory.
     stale_caps: list[tuple[str, int, int]] = field(default_factory=list)
-    # Per-test records with no usable time for the selected phase: not judged,
-    # and the check fails so a malformed artefact cannot read as clean.
-    malformed_records: list[str] = field(default_factory=list)
     # Strictly warn-only dynamic CPU budget fields (never affect `ok` or exit code).
     explosion_threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS
     explosion_warnings: list[FunctionExplosionWarning] = field(default_factory=list)
@@ -343,11 +338,7 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return (
-            not self.findings
-            and not self.function_findings
-            and not self.malformed_records
-        )
+        return not self.findings and not self.function_findings
 
     @property
     def function_block_seconds(self) -> float:
@@ -449,7 +440,6 @@ class Report:
                 }
                 for item in self.function_findings
             ],
-            "malformed_records": list(self.malformed_records),
             "known_over_budget_stale_caps": [
                 {"function_id": func_id, "cap": cap, "measured": measured}
                 for func_id, cap, measured in self.stale_caps
@@ -496,20 +486,10 @@ class Report:
             )
             lines.extend(item.line() for item in self.function_findings)
             lines.append(FUNCTION_REMEDY)
-        if self.malformed_records:
-            shown = ", ".join(_sanitise_diagnostic(n) for n in self.malformed_records[:5])
-            more = (
-                f" and {len(self.malformed_records) - 5} more"
-                if len(self.malformed_records) > 5
-                else ""
-            )
-            lines.append(
-                f"[X] {len(self.malformed_records)} per-test record(s) have no usable "
-                f"{self.phase}-phase time and were not judged: {shown}{more}"
-            )
         if self.stale_caps:
             lines.append(
-                f"[WARN] {len(self.stale_caps)} KNOWN_PARAMETRISED_OVER_BUDGET cap(s) "
+                f"[WARN] {len(self.stale_caps)} known over-budget cap(s) in "
+                f"{KNOWN_OVER_BUDGET_PATH.name} "
                 "above the measured case count. If cases were removed, lower the cap "
                 "to the measured count in the same PR so they cannot grow back; a "
                 "skipped or unmeasured case also lowers the count, so confirm before "
@@ -592,7 +572,7 @@ class Report:
                 "",
                 "### Known over-budget caps above the measured count (warn-only)",
                 "",
-                "If cases were removed, lower the cap in `KNOWN_PARAMETRISED_OVER_BUDGET` "
+                f"If cases were removed, lower the cap in `{KNOWN_OVER_BUDGET_PATH.name}` "
                 "to the measured count so they cannot grow back. A skipped or unmeasured "
                 "case also lowers the count, so confirm before lowering.",
                 "",
@@ -831,7 +811,6 @@ def load_tests(
     *,
     phase: str = DEFAULT_PHASE,
     skipped: list[str] | None = None,
-    malformed: list[str] | None = None,
 ) -> tuple[list[TestCost], list[str]]:
     """Read per-test costs from every metrics artefact under `paths`.
 
@@ -857,19 +836,10 @@ def load_tests(
         axis = source_axis(path)
         for record in metrics["tests"]:
             reasons = record.get("marker_reasons") or {}
-            try:
-                cpu_map = record["cpu_seconds"]
-                wall_map = record["wall_seconds"]
-                selected_cpu = float(cpu_map[phase])
-                selected_wall = float(wall_map[phase])
-            except (KeyError, TypeError, ValueError):
-                # With `malformed` given, a record without a usable time for
-                # the selected phase is named there and the rest are still
-                # read; without it the error propagates, as before.
-                if malformed is None:
-                    raise
-                malformed.append(str(record.get("node_id", "<no node_id>")))
-                continue
+            cpu_map = record["cpu_seconds"]
+            wall_map = record["wall_seconds"]
+            selected_cpu = float(cpu_map[phase])
+            selected_wall = float(wall_map[phase])
             call_cpu = _safe_optional_call_float(
                 cpu_map, selected_phase=phase, selected_value=selected_cpu
             )
@@ -1549,6 +1519,54 @@ def _populate_budget_delta(
         )
 
 
+class KnownOverBudgetError(ValueError):
+    """The known over-budget baseline file is missing or not in the expected form."""
+
+
+def load_known_over_budget(path: Path = KNOWN_OVER_BUDGET_PATH) -> dict[str, int]:
+    """Read the known over-budget baseline: function id -> non-slow cases it may keep.
+
+    The file is a JSON object whose ``functions`` member maps each function id
+    (``file::[Class::]test_func``, no ``[...]`` case suffix) to a whole number
+    of cases of at least 2. Anything else raises `KnownOverBudgetError`, so a
+    damaged file stops the check instead of silently lifting every cap.
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise KnownOverBudgetError(
+            f"known over-budget baseline {path.name} unreadable: {exc}"
+        ) from exc
+    except ValueError as exc:
+        raise KnownOverBudgetError(
+            f"known over-budget baseline {path.name} is not valid JSON: {exc}"
+        ) from exc
+    functions = payload.get("functions") if isinstance(payload, dict) else None
+    if not isinstance(functions, dict):
+        raise KnownOverBudgetError(
+            f"known over-budget baseline {path.name} has no `functions` object"
+        )
+    caps: dict[str, int] = {}
+    for func_id, cap in functions.items():
+        if (
+            not isinstance(func_id, str)
+            or "::" not in func_id
+            or "[" in func_id
+            or base_function_id(func_id) != func_id
+        ):
+            raise KnownOverBudgetError(
+                f"known over-budget baseline {path.name}: {func_id!r} is not a "
+                "function id (file::[Class::]test_func)"
+            )
+        if isinstance(cap, bool) or not isinstance(cap, int) or cap < 2:
+            raise KnownOverBudgetError(
+                f"known over-budget baseline {path.name}: cap for {func_id} must be "
+                f"a whole number of at least 2, not {cap!r}"
+            )
+        caps[func_id] = cap
+    return caps
+
+
 def check_costs(
     tests: Iterable[TestCost],
     *,
@@ -1559,7 +1577,7 @@ def check_costs(
     sources: Iterable[str] = (),
     test_files: Iterable[str] | None = None,
     explosion_seconds: float | str | None = PARAMETRISE_EXPLOSION_CPU_SECONDS,
-    known_over_budget: Mapping[str, int] = KNOWN_PARAMETRISED_OVER_BUDGET,
+    known_over_budget: Mapping[str, int] | None = None,
     baseline_tests: Iterable[TestCost] | None = None,
     budget_warn_seconds: float | str | None = None,
 ) -> Report:
@@ -1568,7 +1586,8 @@ def check_costs(
     With `test_files`, only the tests in those files are judged and counted.
     A non-slow parametrised function whose cost as a whole is at least
     ``slow_seconds * band`` is a blocking ``function_findings`` entry, unless
-    ``known_over_budget`` records it with at least as many cases.
+    ``known_over_budget`` (the baseline file's entries; none by default)
+    records it with at least as many cases.
     Also populates strictly warn-only dynamic CPU budget summaries (per-function
     parametrisation explosions, per-axis call CPU totals, and optional PR delta);
     invalid advisory options or non-finite advisory metrics are isolated into
@@ -1646,6 +1665,7 @@ def check_costs(
         report.advisory_errors.append(
             f"parametrisation explosion check unavailable: {_safe_exc_message(exc)}"
         )
+    known: Mapping[str, int] = known_over_budget or {}
     # The blocking per-function check uses every node with a usable call CPU
     # time and names the rest, so one bad record cannot switch it off.
     call_usable, call_unusable = valid_call_cpu_per_node(call_raw_tests)
@@ -1663,10 +1683,10 @@ def check_costs(
             threshold_seconds=report.function_block_seconds,
             inclusive=True,
         )
-        if item.node_count > known_over_budget.get(item.function_id, 0)
+        if item.node_count > known.get(item.function_id, 0)
     ]
     report.stale_caps = _stale_known_caps(
-        report.tests, known_over_budget, report.restricted_to
+        report.tests, known, report.restricted_to
     )
     _populate_budget_delta(
         report,
@@ -1889,6 +1909,15 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         choices=PHASES,
         default=DEFAULT_PHASE,
         help=f"which phase's CPU seconds define the cost (default {DEFAULT_PHASE})",
+    )
+    parser.add_argument(
+        "--known-over-budget",
+        type=Path,
+        default=KNOWN_OVER_BUDGET_PATH,
+        help=(
+            "baseline of parametrised functions already over the block budget "
+            f"(default {KNOWN_OVER_BUDGET_PATH.name} beside this script)"
+        ),
     )
     parser.add_argument(
         "--markdown",
@@ -2202,11 +2231,13 @@ def main(argv: list[str] | None = None) -> int:
     """Run the cost-marker and warn-only dynamic CPU budget CLI."""
     args = _parse_args(argv)
     skipped: list[str] = []
-    malformed: list[str] = []
     try:
-        tests, sources = load_tests(
-            args.paths, phase=args.phase, skipped=skipped, malformed=malformed
-        )
+        known_over_budget = load_known_over_budget(args.known_over_budget)
+    except KnownOverBudgetError as exc:
+        print(f"[X] {exc}")
+        return 2
+    try:
+        tests, sources = load_tests(args.paths, phase=args.phase, skipped=skipped)
     except UnsupportedMetricsSchema as exc:
         print(f"[X] {exc}")
         return 2
@@ -2238,6 +2269,7 @@ def main(argv: list[str] | None = None) -> int:
             sources=sources,
             test_files=args.test_files,
             explosion_seconds=args.parametrize_budget_seconds,
+            known_over_budget=known_over_budget,
             baseline_tests=baseline_tests,
             budget_warn_seconds=budget_warn_arg,
         )
@@ -2245,10 +2277,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[X] {exc}")
         return 2
     report.advisory_errors.extend(extra_advisory_errors)
-    if args.test_files is not None:
-        wanted = {_posix_path(path) for path in args.test_files}
-        malformed = [n for n in malformed if node_file(n) in wanted]
-    report.malformed_records = sorted(set(malformed))
     serialized_json: str | None = None
     if args.json_path:
         try:

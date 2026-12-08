@@ -1,0 +1,12 @@
+{
+  "description": "Non-slow parametrised test functions already over the per-function CPU budget (slow * band, 60 CPU-s) when scripts/lint/check_cost_markers.py started blocking, each with the number of non-slow cases it may keep. Counts from the Linux cp312 nightly of 7 Dec 2026 (run 47733040820), lowered where a later pull request cut the cases. Counts may only go down: lower an entry when its function's cases are cut, remove it when the function is thinned under the budget or marked slow, and never raise or add one.",
+  "functions": {
+    "test/native/test_validator_parity_cli.py::test_cli_output_matches_snapshot": 8,
+    "test/unit/test_orchestrator_cli.py::test_module_abc_publication_failure_rolls_back_and_retries": 6,
+    "test/unit/test_orchestrator_cli.py::test_module_cli_runs_phases_and_preserves_science_mode": 24,
+    "test/unit/test_validate_abc_transactions.py::test_public_abc_concurrent_results_match_isolated_controls": 6,
+    "test/unit/test_validate_config.py::test_site_longitude_normal_pipeline": 40,
+    "test/unit/test_validate_config.py::test_supported_soil_aliases_preserve_required_null_rejection": 18,
+    "test/unit/test_validator_parity.py::test_validator_output_matches_snapshot": 26
+  }
+}

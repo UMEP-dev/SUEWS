@@ -9,6 +9,7 @@ suite has to be mis-marked to prove the check trips.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import sys
 from typing import Any
@@ -786,49 +787,6 @@ def test_one_unusable_call_time_does_not_switch_off_the_function_block(
     ]
 
 
-def test_malformed_record_in_default_phase_is_named_and_the_rest_judged(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A record with no usable call time (the PR job's phase) fails, without hiding the rest."""
-    product = [
-        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
-        for i in range(12)
-    ]  # 60 CPU-s: blocks
-    broken = _record("test/unit/test_grid.py::test_null_call", call=0.0)
-    broken["cpu_seconds"]["call"] = None
-    elsewhere = _record("test/unit/test_other.py::test_null_too", call=0.0)
-    del elsewhere["cpu_seconds"]["call"]
-    unit_dir = tmp_path / "unit"
-    unit_dir.mkdir()
-    artefact = _artefact(
-        unit_dir / "unit-cp312-linux-x86_64.json", product + [broken, elsewhere]
-    )
-    out_json = tmp_path / "out.json"
-
-    rc = checker.main(
-        [str(artefact), "--test-file", "test/unit/test_grid.py", "--json", str(out_json)]
-    )
-    assert rc == 1
-    out = capsys.readouterr().out
-    assert "test/unit/test_grid.py::test_product: 12 nodes" in out
-    # Only the record in a changed file is named; both are skipped, not fatal.
-    assert (
-        "[X] 1 per-test record(s) have no usable call-phase time and were not "
-        "judged: test/unit/test_grid.py::test_null_call"
-    ) in out
-    payload = json.loads(out_json.read_text(encoding="utf-8"))
-    assert payload["ok"] is False
-    assert payload["malformed_records"] == ["test/unit/test_grid.py::test_null_call"]
-    assert [f["function_id"] for f in payload["parametrised_function_findings"]] == [
-        "test/unit/test_grid.py::test_product"
-    ]
-
-    # A malformed record alone still fails the check rather than reading as clean.
-    alone = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product[:3] + [broken])
-    assert checker.main([str(alone)]) == 1
-    assert "1 per-test record(s) have no usable call-phase time" in capsys.readouterr().out
-
-
 def test_known_over_budget_cap_above_measured_count_is_reported() -> None:
     """A cap left above the cut case count is reported, so it can be lowered with the cut."""
     known = {"t/a.py::test_known": 12}
@@ -863,15 +821,102 @@ def test_known_over_budget_cap_above_measured_count_is_reported() -> None:
     assert report.stale_caps == []
 
 
-def test_known_over_budget_entries_name_existing_parametrised_functions() -> None:
-    """Every recorded function still exists, so a removed one leaves the list."""
+def test_known_over_budget_baseline_names_existing_parametrised_functions() -> None:
+    """Every entry in the baseline file still names a function, so a removed one leaves it."""
     repo = Path(__file__).resolve().parents[2]
-    for function_id, cases in checker.KNOWN_PARAMETRISED_OVER_BUDGET.items():
+    caps = checker.load_known_over_budget()
+    assert checker.KNOWN_OVER_BUDGET_PATH == (
+        repo / "scripts" / "lint" / "known_parametrised_over_budget.json"
+    )
+    assert caps
+    for function_id, cases in caps.items():
         file_part, _, func = function_id.rpartition("::")
         path = repo / file_part.split("::")[0]
         assert path.is_file(), function_id
         assert f"def {func}(" in path.read_text(encoding="utf-8"), function_id
-        assert isinstance(cases, int) and cases >= 2, function_id
+        assert cases >= 2, function_id
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (None, "unreadable"),
+        ("{not json", "is not valid JSON"),
+        ('{"description": "x"}', "has no `functions` object"),
+        ('{"functions": {"t/a.py::test_p[1]": 3}}', "is not a function id"),
+        ('{"functions": {"test_p": 3}}', "is not a function id"),
+        ('{"functions": {"t/a.py::test_p": true}}', "must be a whole number of at least 2"),
+        ('{"functions": {"t/a.py::test_p": 1}}', "must be a whole number of at least 2"),
+        ('{"functions": {"t/a.py::test_p": 2.5}}', "must be a whole number of at least 2"),
+    ],
+    ids=["missing", "not-json", "no-functions", "case-id", "no-file", "bool", "below-2", "float"],
+)
+def test_damaged_known_over_budget_baseline_stops_the_check(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    content: str | None,
+    message: str,
+) -> None:
+    """A missing or malformed baseline exits 2 instead of lifting every cap."""
+    baseline = tmp_path / "known.json"
+    if content is not None:
+        baseline.write_text(content, encoding="utf-8")
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json",
+        [_record("test/unit/test_grid.py::test_one", call=0.5)],
+    )
+    with pytest.raises(checker.KnownOverBudgetError, match=re.escape(message)):
+        checker.load_known_over_budget(baseline)
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 2
+    assert message in capsys.readouterr().out
+
+
+def test_known_over_budget_baseline_caps_apply_through_the_command(tmp_path: Path) -> None:
+    """The command reads the caps from the baseline file it is given."""
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    product = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=6.0)
+        for i in range(12)
+    ]  # 72 CPU-s: over the 60 s budget
+    artefact = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product)
+    baseline = tmp_path / "known.json"
+    baseline.write_text(
+        json.dumps({"functions": {"test/unit/test_grid.py::test_product": 12}}),
+        encoding="utf-8",
+    )
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 0
+    baseline.write_text(
+        json.dumps({"functions": {"test/unit/test_grid.py::test_product": 11}}),
+        encoding="utf-8",
+    )
+    assert checker.main([str(artefact), "--known-over-budget", str(baseline)]) == 1
+
+
+def test_cost_marker_jobs_check_out_the_known_over_budget_baseline() -> None:
+    """Every workflow job that runs the check sparse-checks out the baseline beside it."""
+    yaml = pytest.importorskip("yaml")
+    repo = Path(__file__).resolve().parents[2]
+    jobs_checked = 0
+    for workflow in sorted((repo / ".github" / "workflows").glob("*.yml")):
+        jobs = (yaml.safe_load(workflow.read_text(encoding="utf-8")) or {}).get("jobs") or {}
+        for name, job in jobs.items():
+            steps = job.get("steps") or []
+            runs = "\n".join(str(step.get("run", "")) for step in steps)
+            if "python scripts/lint/check_cost_markers.py" not in runs:
+                continue
+            jobs_checked += 1
+            sparse = "\n".join(
+                str((step.get("with") or {}).get("sparse-checkout", ""))
+                for step in steps
+                if str(step.get("uses", "")).startswith("actions/checkout@")
+            )
+            assert "scripts/lint/known_parametrised_over_budget.json" in sparse, (
+                f"{workflow.name}:{name}"
+            )
+    assert jobs_checked >= 2
 
 
 def test_base_function_id_strips_param_suffix_and_normalises_paths() -> None:

@@ -345,30 +345,29 @@ add information.
 
 ## Rule 7 -- published keys never change type, unit or meaning
 
-A published YAML key never changes its type, unit or meaning under the
-same name. Any change of type, unit or meaning needs a new key name
-plus a migration handler in `src/supy/util/converter/yaml_upgrade.py`
-(with the accompanying `CURRENT_SCHEMA_VERSION` bump under
-`.claude/rules/python/schema-versioning.md`), never a reused name.
+A published YAML key, identified by its full YAML path, never changes
+its type, unit or meaning under the same name; any such change takes a
+new key name plus a migration handler in
+`src/supy/util/converter/yaml_upgrade.py` (with the accompanying
+`CURRENT_SCHEMA_VERSION` bump under
+`.claude/rules/python/schema-versioning.md`).
 [decision: software maintainer, 2026-12-08]
 
-- **Origin:** issues `#2735`, `#2733`, `#2718` and the `#2618`
-  decomposition comment (`issuecomment-7518445087`) -- recording
-  lessons from the `stebbs` key that was a `0`/`1`/`2` switch and later
-  became the STEBBS block, `faimethod` values whose meaning changed,
-  and soil observation depth in `mm` versus `layer_depth` in `m`.
-  [decision: software maintainer, 2026-12-08]
-- **How it is recognised:** a key whose type changes between two frozen
-  configuration artefacts (`#2733` adds them under
-  `src/supy/data_model/configuration/artefacts/<label>/<release>/schema.json`),
-  or, in a diff, a data-model field under `src/supy/data_model/` whose
-  annotation, unit or allowed values change while its name stays.
-  [decision: software maintainer, 2026-12-08]
-- **Review gate:** `.claude/agents/schema-migration-checker.md` checks
-  for in-place changes of type, unit or meaning under the same key name
-  and reports them as `[blocking]` unless the PR renames the key with a
-  migration handler.
-  [fact: git grep -n "same key name" .claude/agents/schema-migration-checker.md]
+- **Origin:**
+  - In `src/supy/util/converter/yaml_upgrade.py`, the legacy `stebbs`
+    integer `0`/`1`/`2` master toggle was decomposed into
+    `stebbs.enabled` + `stebbs.parameters` and folded into the nested
+    `model.physics.stebbs` block.
+    [fact: git grep -n "Legacy 'stebbs' master toggle expects integer 0, 1, or 2" src/supy/util/converter/yaml_upgrade.py && git grep -n "'stebbs.enabled' + 'stebbs.parameters'" src/supy/util/converter/yaml_upgrade.py && git grep -n "Fold the flat STEBBS physics switches under model.physics.stebbs" src/supy/util/converter/yaml_upgrade.py]
+  - Soil observation depth shows the rule followed (new key name plus
+    handler): `yaml_upgrade.py` replaces the legacy `depth` key in `mm`
+    with the separate key `layer_depth` in `m`, converting from `mm` to
+    `m` only after `legacy_depth_is_thickness` confirms the old value
+    was a thickness.
+    [fact: git grep -n "legacy soil_observation depth" src/supy/util/converter/yaml_upgrade.py && git grep -n -B 1 "confirmed thickness, mm to m, scale 0.001" src/supy/util/converter/yaml_upgrade.py]
+- **Review gate:** Step 5 of `.claude/agents/schema-migration-checker.md`
+  holds the review procedure for Rule 7.
+  [fact: git grep -n -A 2 "^## Step 5" .claude/agents/schema-migration-checker.md]
 
 ---
 

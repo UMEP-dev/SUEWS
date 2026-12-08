@@ -757,6 +757,69 @@ def test_known_over_budget_function_blocks_only_when_it_grows() -> None:
     assert not report.ok
 
 
+def test_one_unusable_call_time_does_not_switch_off_the_function_block(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A record without a usable call CPU time is named and left out; the rest are judged."""
+    product = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
+        for i in range(12)
+    ]  # 60 CPU-s: blocks
+    broken = _record("test/unit/test_other.py::test_null_call", call=0.0)
+    broken["cpu_seconds"]["call"] = None
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product + [broken])
+    out_json = tmp_path / "out.json"
+
+    rc = checker.main([str(artefact), "--phase", "setup", "--json", str(out_json)])
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "test/unit/test_grid.py::test_product: 12 nodes" in out
+    assert (
+        "1 node(s) without a usable call-phase CPU time left out of the "
+        "parametrised-function budget check: test/unit/test_other.py::test_null_call"
+    ) in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert [f["function_id"] for f in payload["parametrised_function_findings"]] == [
+        "test/unit/test_grid.py::test_product"
+    ]
+
+
+def test_known_over_budget_cap_above_measured_count_is_reported() -> None:
+    """A cap left above the cut case count is reported, so it can be lowered with the cut."""
+    known = {"t/a.py::test_known": 12}
+    cut = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(8)]
+    report = checker.check_costs(
+        cut, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.stale_caps == [("t/a.py::test_known", 12, 8)]
+    assert report.ok  # warn-only
+    assert report.to_dict()["known_over_budget_stale_caps"] == [
+        {"function_id": "t/a.py::test_known", "cap": 12, "measured": 8}
+    ]
+    assert "t/a.py::test_known: cap 12, measured 8" in report.message()
+    # A run restricted to other files says nothing about it, nor does a
+    # restricted run in which its lane measured no case.
+    for files in (["t/b.py"], ["t/a.py"]):
+        tests = cut if files == ["t/b.py"] else []
+        restricted = checker.check_costs(
+            tests,
+            medium_seconds=MEDIUM,
+            slow_seconds=SLOW,
+            band=BAND,
+            known_over_budget=known,
+            test_files=files,
+        )
+        assert restricted.stale_caps == []
+    # At the cap it is not stale.
+    full = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(12)]
+    report = checker.check_costs(
+        full, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.stale_caps == []
+
+
 def test_known_over_budget_entries_name_existing_parametrised_functions() -> None:
     """Every recorded function still exists, so a removed one leaves the list."""
     repo = Path(__file__).resolve().parents[2]
@@ -2076,7 +2139,13 @@ def test_python_api_setup_phase_omitted_call_fields_and_huge_int_advisory_thresh
     assert report_setup.axis_summary == []
     assert report_setup.explosion_warnings == []
     assert report_setup.budget_delta is None
-    assert len(report_setup.advisory_errors) == 3
+    # Three advisory diagnostics are unavailable, and the blocking per-function
+    # check names the two nodes it had to leave out.
+    assert len(report_setup.advisory_errors) == 4
+    assert any(
+        err.startswith("2 node(s) without a usable call-phase CPU time left out")
+        for err in report_setup.advisory_errors
+    )
 
     # 2) Huge integer (exceeding Python 3.12 int_max_str_digits) and broken __repr__
     #    objects must not raise while formatting advisory error diagnostics.

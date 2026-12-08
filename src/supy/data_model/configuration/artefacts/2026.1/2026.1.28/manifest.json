@@ -1,5 +1,6 @@
 {
- "export": "SUEWSConfig.model_json_schema(), closed by frozen_schema.close_schema",
+ "current_schema_version": "2025.12",
+ "export": "SUEWSConfig.model_json_schema(), closed by freeze_configuration_schema_inner.close_schema",
  "files": {
   "schema.json": "sha256:ab434c5c5a19da76afd83beb24f7cd7e5e1ea6a6de63a683f3aeb56bdd982a9d"
  },
@@ -18,18 +19,5 @@
  "pydantic": "2.12.5",
  "pydantic_core": "2.41.5",
  "python": "3.12.12",
- "release": "2026.1.28",
- "underscore_keys_sample": "test/fixtures/release_configs/2026.1.28.yml",
- "underscore_keys_written": {
-  "from_df_state then to_yaml": [],
-  "from_yaml then to_yaml": [
-   "_auto_generate_annotated",
-   "_yaml_path"
-  ]
- },
- "written_label": "2025.12",
- "written_labels": [
-  "0.1",
-  "2025.12"
- ]
+ "release": "2026.1.28"
 }

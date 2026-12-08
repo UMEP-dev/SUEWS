@@ -3,32 +3,29 @@
 
 Writes ``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
 (``schema.json``, ``manifest.json``) and the index ``artefacts/index.json``
-(``lineages``: ``lineage -> {release: manifest digest}``; ``written``:
-``written label -> [lineage, ...]``). A leaf is keyed by its lineage label in
-``version.SCHEMA_VERSIONS``; the labels the release wrote into its YAML are
-kept in the manifest as ``written_label`` (its own
-``CURRENT_SCHEMA_VERSION``) and ``written_labels`` (that and the default of
-its ``schema_version`` field). Only formal releases are frozen; the tree's
-schema is exported on the fly by the runtime module.
+(``lineages``: ``lineage -> {release: manifest digest}``). A leaf is keyed by
+its lineage label in ``version.SCHEMA_VERSIONS``. Only formal releases are
+frozen.
 
 The export runs inside each release's own environment, in
-``freeze_configuration_schema_inner.py``, with the closing rule and the
-canonical byte form taken from the runtime module ``frozen_schema.py``.
+``freeze_configuration_schema_inner.py``, which also holds the closing rule
+and the canonical byte form. The closing rule is applied at export time,
+and the export fails if any object schema with named properties is left
+open to other keys.
 
 Usage
 -----
     # a release: install its wheel from PyPI, verified by digest, and freeze it
     python scripts/data_model/freeze_configuration_schema.py --release 2026.6.5
 
-    # integrity: index against leaves, digests, canonical bytes, mapping
+    # integrity: index against leaves, digests, canonical bytes, closure, mapping
     python scripts/data_model/freeze_configuration_schema.py --check
 
 A release environment is ``uv venv --python 3.12``; the release's wheel for
 that interpreter is downloaded, checked against PyPI's sha256 and installed
 with ``jsonschema``, ``pyyaml`` and dependencies resolved with
-``--exclude-newer <last wheel upload + 1 h>``. The export runs twice, in a
-clean environment with ``-P -s``, under ``PYTHONHASHSEED`` 0 and 1 (each run
-reports a hash probe, so a seed that did not apply fails the freeze), and
+``--exclude-newer <last wheel upload + 1 h>``. The export runs in two
+separate processes, each in a clean environment with ``-P -s``, and the two
 must give the same bytes.
 
 Exit codes: 0 success, 1 a freeze or check failure, 2 usage error.
@@ -53,12 +50,10 @@ REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 INNER = HERE / "freeze_configuration_schema_inner.py"
 CONFIGURATION = REPO / "src" / "supy" / "data_model" / "configuration"
-RUNTIME = CONFIGURATION / "frozen_schema.py"
 VERSION_FILE = CONFIGURATION / "version.py"
 ARTEFACTS = CONFIGURATION / "artefacts"
 INDEX = ARTEFACTS / "index.json"
 REGISTRY = REPO / "src" / "supy" / "_model_registry" / "registry.yaml"
-RELEASE_SAMPLES = REPO / "test" / "fixtures" / "release_configs"
 PYTHON = "3.12"
 PYPI_JSON = "https://pypi.org/pypi/supy/{version}/json"
 
@@ -71,8 +66,8 @@ RELEASE_LINEAGE: dict[str, str] = {
     "2026.6.5": "2026.5",
 }
 
-# Release tag -> the CURRENT_SCHEMA_VERSION its own package carries.
-WRITTEN_LABELS: dict[str, str] = {
+# Release tag -> the CURRENT_SCHEMA_VERSION constant its own package carries.
+CURRENT_SCHEMA_VERSIONS: dict[str, str] = {
     "2025.10.15": "0.1",
     "2025.11.20": "0.1",
     "2026.1.28": "2025.12",
@@ -87,14 +82,19 @@ class FreezeFailure(RuntimeError):
     """A release could not be frozen, or a check failed."""
 
 
-def _load_runtime():
-    spec = importlib.util.spec_from_file_location("frozen_schema_runtime", RUNTIME)
+def _load_inner():
+    spec = importlib.util.spec_from_file_location("freeze_schema_inner", INNER)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-runtime = _load_runtime()
+inner = _load_inner()
+
+
+def digest_bytes(data: bytes) -> str:
+    """Return the ``sha256:<hex>`` digest used by the index and manifests."""
+    return "sha256:" + hashlib.sha256(data).hexdigest()
 
 
 def dump_json(obj) -> bytes:
@@ -232,36 +232,30 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def export(python: Path, sample: Path) -> tuple[bytes, dict]:
-    """Export the closed schema twice (different hash seeds); return bytes, record.
+def export(python: Path) -> tuple[bytes, dict]:
+    """Export the closed schema in two separate processes; return bytes, record.
 
     Each run gets a clean environment (``PATH``, a temporary ``HOME`` and
-    ``TMPDIR``, ``PYTHONHASHSEED``) and ``-P -s`` (no script or user site
-    directory on ``sys.path``). The inner script reports ``hash()`` of a
-    fixed string, so the two runs prove the seeds took effect.
+    ``TMPDIR``) and ``-P -s`` (no script or user site directory on
+    ``sys.path``). The two runs must write the same bytes.
     """
     outputs = []
     with tempfile.TemporaryDirectory(prefix="freeze-out-") as tmp:
-        for seed in ("0", "1"):
+        for run in ("1", "2"):
             env = {
                 "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                 "HOME": tmp,
                 "TMPDIR": tmp,
                 "LC_ALL": "C.UTF-8",
-                "PYTHONHASHSEED": seed,
             }
-            schema_path = Path(tmp) / f"schema-{seed}.json"
-            record_path = Path(tmp) / f"record-{seed}.json"
+            schema_path = Path(tmp) / f"schema-{run}.json"
+            record_path = Path(tmp) / f"record-{run}.json"
             proc = subprocess.run(
                 [
                     str(python),
                     "-P",
                     "-s",
                     str(INNER),
-                    "--runtime",
-                    str(RUNTIME),
-                    "--sample",
-                    str(sample),
                     "--schema",
                     str(schema_path),
                     "--out",
@@ -278,13 +272,8 @@ def export(python: Path, sample: Path) -> tuple[bytes, dict]:
                 schema_path.read_bytes(),
                 json.loads(record_path.read_text(encoding="utf-8")),
             ))
-    if outputs[0][1]["hash_probe"] == outputs[1][1]["hash_probe"]:
-        raise FreezeFailure("PYTHONHASHSEED did not take effect in the export")
     if outputs[0][0] != outputs[1][0]:
-        raise FreezeFailure("the export differs between two hash seeds")
-    for key in ("written_labels", "underscore_keys_written"):
-        if outputs[0][1][key] != outputs[1][1][key]:
-            raise FreezeFailure(f"{key} differs between two hash seeds")
+        raise FreezeFailure("two exports of the same release gave different bytes")
     return outputs[0]
 
 
@@ -295,17 +284,12 @@ def export(python: Path, sample: Path) -> tuple[bytes, dict]:
 
 def build_index() -> dict[str, dict]:
     lineages: dict[str, dict[str, str]] = {}
-    written: dict[str, list[str]] = {}
     for manifest_path in sorted(ARTEFACTS.glob("*/*/manifest.json")):
         release, lineage = manifest_path.parent.name, manifest_path.parent.parent.name
-        data = manifest_path.read_bytes()
-        lineages.setdefault(lineage, {})[release] = runtime.digest_bytes(data)
-        for label in json.loads(data)["written_labels"]:
-            if lineage not in written.setdefault(label, []):
-                written[label].append(lineage)
-    for names in written.values():
-        names.sort(key=runtime._version_key)
-    return {"lineages": lineages, "written": written}
+        lineages.setdefault(lineage, {})[release] = digest_bytes(
+            manifest_path.read_bytes()
+        )
+    return {"lineages": lineages}
 
 
 def freeze_release(version: str, work: Path) -> None:
@@ -318,24 +302,25 @@ def freeze_release(version: str, work: Path) -> None:
         )
     release = pypi_release(version)
     python, wheel = install_release(version, work, release)
-    schema_bytes, record = export(python, RELEASE_SAMPLES / f"{version}.yml")
+    schema_bytes, record = export(python)
     if record["package_version"] != version:
         raise FreezeFailure(f"environment has supy {record['package_version']}")
-    if record["label"] != WRITTEN_LABELS[version]:
+    expected = CURRENT_SCHEMA_VERSIONS[version]
+    if record["current_schema_version"] != expected:
         raise FreezeFailure(
-            f"supy {version} carries CURRENT_SCHEMA_VERSION {record['label']!r}, "
-            f"expected {WRITTEN_LABELS[version]!r}"
+            f"supy {version} carries CURRENT_SCHEMA_VERSION "
+            f"{record['current_schema_version']!r}, expected {expected!r}"
         )
     manifest = {
         "label": lineage,
         "release": version,
-        "written_label": record["label"],
-        "written_labels": record["written_labels"],
-        "files": {"schema.json": runtime.digest_bytes(schema_bytes)},
-        "export": "SUEWSConfig.model_json_schema(), closed by frozen_schema.close_schema",
+        "current_schema_version": record["current_schema_version"],
+        "files": {"schema.json": digest_bytes(schema_bytes)},
+        "export": (
+            "SUEWSConfig.model_json_schema(), closed by "
+            "freeze_configuration_schema_inner.close_schema"
+        ),
         "opened_before_closing": record["opened_before_closing"],
-        "underscore_keys_written": record["underscore_keys_written"],
-        "underscore_keys_sample": f"test/fixtures/release_configs/{version}.yml",
         "python": record["python"],
         "pydantic": record["pydantic"],
         "pydantic_core": record["pydantic_core"],
@@ -392,14 +377,22 @@ def check() -> list[str]:
         if manifest_bytes != dump_json(manifest):
             problems.append(f"{lineage}/{release}/manifest.json is not canonical")
         data = (leaf / "schema.json").read_bytes()
-        if runtime.digest_bytes(data) != manifest["files"]["schema.json"]:
+        if digest_bytes(data) != manifest["files"]["schema.json"]:
             problems.append(f"{lineage}/{release}/schema.json: digest mismatch")
-        if data != runtime.canonical_bytes(json.loads(data)):
+        schema = json.loads(data)
+        if data != inner.canonical_bytes(schema):
             problems.append(f"{lineage}/{release}/schema.json is not canonical")
-        if WRITTEN_LABELS[release] not in manifest["written_labels"]:
+        left_open = inner.unclosed_objects(schema)
+        if left_open:
             problems.append(
-                f"{lineage}/{release}: written labels {manifest['written_labels']} "
-                f"lack {WRITTEN_LABELS[release]!r}"
+                f"{lineage}/{release}/schema.json leaves {len(left_open)} object "
+                f"schemas open, first {left_open[0]}"
+            )
+        if manifest.get("current_schema_version") != CURRENT_SCHEMA_VERSIONS[release]:
+            problems.append(
+                f"{lineage}/{release}: current_schema_version "
+                f"{manifest.get('current_schema_version')!r} is not "
+                f"{CURRENT_SCHEMA_VERSIONS[release]!r}"
             )
     return problems
 

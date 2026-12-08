@@ -533,9 +533,9 @@ the schema that shipped with it in the model-version registry,
    The 2025.10 shape with 26 fields added and none removed. 2025.11.20
    also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
    ``MomentumRoughnessMethod``, tightened some bounds (for example
-   ``popdensnighttime`` must be non-negative and ``faut`` lie in 0 to 1)
-   and changed some defaults, so a 2025.10 file can hold values 2025.12
-   refuses. The layout is unchanged, so every 2025.12 migration route
+   ``popdensnighttime`` must be non-negative, which the 2025.12 schema
+   states as ``minimum: 0`` and the 2025.10 schema does not) and changed
+   some defaults, so a 2025.10 file can hold values 2025.12 refuses. The layout is unchanged, so every 2025.12 migration route
    also serves 2025.10.
 
 **Schema 2025.10** (shipped with 2025.10.15)

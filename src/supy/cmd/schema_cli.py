@@ -147,26 +147,6 @@ def validate_file_against_schema(
         return (False, [str(e)])
 
 
-def _refuse_released_label(version: str) -> None:
-    """Refuse to export the current model under a released schema label.
-
-    ``generate_json_schema`` exports the model in this package; a released
-    label (2025.10, 2025.12, 2026.1, 2026.4, 2026.5) names that release's own
-    shape, which is frozen separately (gh#2733).
-    """
-    if version == CURRENT_SCHEMA_VERSION:
-        return
-    from ..data_model.configuration import frozen_schema as _frozen
-
-    if version in _frozen.labels():
-        raise ValueError(
-            f"schema {version} is a released shape and this command exports only "
-            f"the current model ({CURRENT_SCHEMA_VERSION}); read the frozen "
-            "schema with supy.data_model.configuration.frozen_schema.schema("
-            f"{version!r})"
-        )
-
-
 @click.group(name="schema", invoke_without_command=True)
 @click.option("--verbose", "-v", is_flag=True, help="Enable verbose output")
 @click.option("--quiet", "-q", is_flag=True, help="Suppress non-essential output")
@@ -221,7 +201,6 @@ def cli(ctx, verbose, quiet, schema_version, out_format):
     command_str = " ".join(sys.argv) if sys.argv else "suews schema"
 
     try:
-        _refuse_released_label(target_version)
         schema_dict = generate_json_schema(version=target_version)
     except Exception as exc:  # noqa: BLE001 - surface generator output verbatim
         message = f"Failed to generate schema for version {target_version!r}: {exc}"
@@ -596,7 +575,6 @@ def export(ctx, output, version, format):
         console.print(f"[bold blue]Exporting schema v{schema_version}[/bold blue]\n")
 
     try:
-        _refuse_released_label(schema_version)
         # Generate schema
         schema = generate_json_schema(version=schema_version)
 

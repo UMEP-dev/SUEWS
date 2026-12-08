@@ -326,13 +326,27 @@ jobs:
                       "\n".join(preamble_inject) + "\n\\begin{document}",
                       1,
                   )
-          # Split oversized sphinxVerbatim blocks (>350 lines) into consecutive
-          # chunks so framed.sty does not overflow TeX's 16383pt max dimension
-          # on historical releases with huge verbatim dumps (e.g. 2026.4.3).
+          # Truncate pathological single lines (>4000 chars, e.g. 100k-element
+          # notebook dumps on 2025.10.15/2025.11.20) and split oversized
+          # sphinxVerbatim blocks (>350 lines) so neither TeX main_memory nor
+          # framed.sty's 16383pt max dimension overflows on historical releases.
           def _chunk_verbatim(match: re.Match[str]) -> str:
               opener, body, closer = match.group(1), match.group(2), match.group(3)
-              lines = body.splitlines(keepends=True)
-              if len(lines) <= 350:
+              raw_lines = body.splitlines(keepends=True)
+              lines = []
+              changed = False
+              for ln in raw_lines:
+                  if len(ln) > 4000:
+                      plain = re.sub(r"\\PYG\{[^}]*\}\{([^}]*)\}", r"\1", ln)
+                      plain = re.sub(r"\\[A-Za-z]+(?:\[[^\]]*\])?\{([^}]*)\}", r"\1", plain)
+                      plain = re.sub(r"[\\{}]", "", plain).strip()
+                      ln = (
+                          f"{plain[:240]} ... [output truncated for PDF; "
+                          f"{len(plain):,} chars] ... {plain[-80:]}\n"
+                      )
+                      changed = True
+                  lines.append(ln)
+              if len(lines) <= 350 and not changed:
                   return match.group(0)
               chunks = [
                   f"{opener}\n{''.join(lines[i : i + 350]).rstrip(chr(10))}\n{closer}"
@@ -345,6 +359,26 @@ jobs:
               _chunk_verbatim,
               text,
               flags=re.DOTALL,
+          )
+          # Drop missing or extensionless external badge images (e.g. remote
+          # shields/Zenodo hashes in 2025.10.15) that XeLaTeX cannot embed.
+          latex_dir = tex_path.parent
+          valid_exts = {".pdf", ".png", ".jpg", ".jpeg", ".eps"}
+
+          def _drop_missing_image(match: re.Match[str]) -> str:
+              target = match.group(1).replace("{", "").replace("}", "").strip()
+              cand = latex_dir / target
+              if cand.is_file() and cand.suffix.lower() in valid_exts:
+                  return match.group(0)
+              for ext in valid_exts:
+                  if (latex_dir / f"{target}{ext}").is_file():
+                      return match.group(0)
+              return ""
+
+          text = re.sub(
+              r"\\sphinxincludegraphics(?:\[[^\]]*\])?\{(\{[^{}]*\}[^{}]*|[^{}]+)\}",
+              _drop_missing_image,
+              text,
           )
           text = re.sub(
               r"\\cleardoublepage\s*\\begingroup\s*\\renewcommand\\chapter\[1\]\{\\endgroup\}\s*\\phantomsection",

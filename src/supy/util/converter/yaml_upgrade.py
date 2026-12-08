@@ -25,6 +25,8 @@ from typing import Callable, Optional, Union
 import yaml
 
 from ...constants import C2K
+from ...data_model.core import field_names
+from ...data_model.core.field_names import SpellingClashError
 from ...data_model.core.field_renames import (
     ALL_FIELD_RENAMES,
     ARCHETYPEPROPERTIES_RENAMES,
@@ -3685,6 +3687,49 @@ class YamlUpgradeError(RuntimeError):
     """Raised when a YAML cannot be upgraded (no handler, missing signature, ...)."""
 
 
+class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
+    """Raised when the input YAML spells one field more than one way.
+
+    A document holds one spelling per field (Ting Sun, 6 Dec 2026), so the
+    converter refuses such a file before any step runs rather than choose
+    between two values; the message names every spelling and which is old.
+    """
+
+
+def _refuse_spelling_clashes(cfg: dict) -> None:
+    """Refuse *cfg*, as written, if it spells a field twice (by ledger identity)."""
+    clashes = field_names.find_spelling_clashes(cfg)
+    if clashes:
+        raise YamlSpellingClashError(clashes[0].location, clashes)
+
+
+def _rename_old_spellings(cfg: dict) -> list[tuple[str, str, str]]:
+    """Rename every old spelling still left in *cfg* to its name today.
+
+    Runs after the version steps, so it meets only what they left: spellings
+    the steps for the file's label do not rename (an old name in a file
+    labelled later than the rename, or one no step covers). It reads the
+    ledger's old spellings for each model node, needs no label, leaves the
+    fields only handler code may move (:func:`field_names.handler_names`:
+    ``output_file``, ``soil_moisture_deficit``, the soil ``depth``) as
+    written, and renames
+    through :func:`field_names.rename_key`, which keeps the key's place and
+    never overwrites. Returns ``(location, old, new)`` for each rename.
+    """
+    renamed = []
+    for owner, where, node in list(field_names.nodes(cfg)):
+        handled = field_names.handler_names(owner)
+        spellings = {
+            old: new
+            for old, new in field_names.old_spellings(owner).items()
+            if new not in handled
+        }
+        for key in [k for k in node if isinstance(k, str) and k in spellings]:
+            if field_names.rename_key(node, owner, key, spellings[key], where):
+                renamed.append((where, key, spellings[key]))
+    return renamed
+
+
 def _detect_signature(cfg: dict) -> str | None:
     """Return the raw schema signature from the YAML dict, or None if missing.
 
@@ -3743,6 +3788,7 @@ def upgrade_yaml(
         cfg = yaml.safe_load(f) or {}
 
     signature = _detect_signature(cfg)
+    _refuse_spelling_clashes(cfg)
 
     if from_ver is None:
         if signature is None:
@@ -3783,6 +3829,9 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
+    for where, old, new in _rename_old_spellings(cfg):
+        _log(f"[yaml-upgrade] Renamed old field name {where or '<root>'}.{old} -> {new}")
+
     cfg["schema_version"] = target_schema
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -3815,6 +3864,7 @@ def upgrade_soil_observation(
 
 __all__ = [
     "SoilMigrationContext",
+    "YamlSpellingClashError",
     "YamlUpgradeError",
     "upgrade_yaml",
     "upgrade_soil_observation",

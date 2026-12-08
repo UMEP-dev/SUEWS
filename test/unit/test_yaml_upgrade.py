@@ -288,7 +288,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match=r"Both 'snowuse'.*'snow_use'"):
+        with pytest.raises(YamlUpgradeError, match=r"(?=.*'snowuse')(?=.*'snow_use')^More than one spelling of a field"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize(
@@ -323,7 +323,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match="flat STEBBS physics switches"):
+        with pytest.raises(YamlUpgradeError, match=r"^More than one spelling of a field"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
@@ -369,7 +369,7 @@ class TestYamlUpgradeModule:
         # the ambiguous input rather than silently resolving it.
         with pytest.raises(
             YamlUpgradeError,
-            match=r"Multiple nested STEBBS|Both '\w+' \(deprecated\)",
+            match=r"^More than one spelling of a field",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 
@@ -411,7 +411,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match="same nested leaf"):
+        with pytest.raises(YamlUpgradeError, match=r"^More than one spelling of a field"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
@@ -439,7 +439,7 @@ class TestYamlUpgradeModule:
 
         with pytest.raises(
             YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
+            match=r"^More than one spelling of a field",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 
@@ -468,7 +468,7 @@ class TestYamlUpgradeModule:
 
         with pytest.raises(
             YamlUpgradeError,
-            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
+            match=r"^More than one spelling of a field",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 

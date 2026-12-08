@@ -25,17 +25,16 @@ A document must spell each field one way (Ting Sun, 6 Dec 2026).
 :func:`find_spelling_clashes` is the one check: it groups each model node's
 keys by the field they name over the whole lineage, and a route refuses a
 document it finds anything in (:class:`SpellingClashError`).
-:meth:`SUEWSConfig.from_yaml <supy.data_model.core.config.SUEWSConfig.from_yaml>`
-runs it once on the document as read, before any model validator.
 
-The loader is the ledger's first reader. Each model class whose validators
-used to apply ``field_renames`` tables now calls :func:`rename_old_spellings`,
-which reads :func:`old_spellings` and moves each key through
-:func:`rename_key`; that step refuses rather than overwrite or drop a second
-spelling. The converter (``util/converter/yaml_upgrade.py``), the key
-pre-check (``validation/pipeline/phase_a.py``), ``physics_families.py`` and
-the bridge column maps still read their own tables until later steps of
-#2690. This module imports nothing from them.
+The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``)
+is the ledger's first reader. It runs the check once on the document as read,
+before any version step; after its version steps (which still read their own
+tables), it renames every old spelling left in place to its name today,
+reading :func:`old_spellings` and moving each key through :func:`rename_key`,
+which refuses rather than overwrite or drop a second spelling. The loader,
+the key pre-check (``validation/pipeline/phase_a.py``),
+``physics_families.py`` and the bridge column maps still read their own
+tables until later steps of #2690. This module imports nothing from them.
 
 Event kinds
 -----------
@@ -118,11 +117,9 @@ from functools import cache, lru_cache
 from importlib import import_module, resources
 from importlib.resources.abc import Traversable
 import typing
-import warnings
 
 from pydantic import BaseModel
 
-from ..._env import _user_warning_stacklevel
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
 KINDS: tuple[str, ...] = ("add", "rename", "alias", "accept", "fold", "retire")
@@ -475,13 +472,13 @@ def renames_for(
 def old_spellings(owner: str) -> dict[str, str]:
     """Map every older spelling of a field of *owner* to its name today.
 
-    The view the loader reads: the renames the ledger records for *owner*
+    The view a reader renames by: the renames the ledger records for *owner*
     (and the classes it inherits from), followed to today's name, without
     the live public aliases, which the physics families fold first, and
-    without retired spellings. Only the model classes whose validators call
-    :func:`rename_old_spellings` read it; a class whose old spellings move by
-    value-dependent handler code (``output_file``, the soil ``depth``) does
-    not. A folded field maps to its flat name today
+    without retired spellings. It includes the spellings of fields that
+    value-dependent handler code moves (``output_file``, the soil ``depth``;
+    see :func:`handler_names`), which a reader must not rename by key. A
+    folded field maps to its flat name today
     (``rcmethod`` -> ``capacitance``); the fold that moves it into its block
     is handler code.
     """
@@ -493,29 +490,20 @@ def old_spellings(owner: str) -> dict[str, str]:
     }
 
 
-def rename_old_spellings(values: dict, owner: str, where: str = "") -> dict:
-    """Rename every older spelling in *values*, a mapping of *owner*, in place.
+def handler_names(owner: str) -> frozenset[str]:
+    """Return today's names of fields of *owner* that only handler code moves.
 
-    The loader's rename step: each key that :func:`old_spellings` maps is
-    renamed to its name today by :func:`rename_key`, keeping its place, with
-    a :class:`DeprecationWarning` naming both. Two spellings of one field
-    are refused (:class:`SpellingClashError`) and nothing is renamed. Returns
-    *values*.
+    A rename recorded with a ``guard`` is value-dependent (``output_file`` as
+    a string, the soil ``depth`` contract): a reader renames none of its
+    spellings by key, whatever their age, and leaves them to that handler.
     """
-    renames = old_spellings(owner)
-    held = [key for key in values if isinstance(key, str) and key in renames]
-    if not held:
-        return values
-    for key in held:
-        _guard(values, owner, key, renames[key], where)
-    for key in held:
-        rename_key(values, owner, key, renames[key], where)
-        warnings.warn(
-            f"{owner}: field '{key}' is deprecated, use '{renames[key]}' instead.",
-            DeprecationWarning,
-            stacklevel=_user_warning_stacklevel(),
-        )
-    return values
+    scope = _scope(owner)
+    today = renames_for(owner)
+    return frozenset(
+        today.get(event.new, event.new)
+        for event in EVENTS
+        if event.guard and event.kind == "rename" and event.owner in scope
+    )
 
 
 def folds_for(owner: str, version: str = CURRENT_SCHEMA_VERSION) -> dict[str, str]:

@@ -350,12 +350,10 @@ _BORROWED_TABLES = {
 }
 
 
-# The rename tables the loader applied before it read the ledger (master at
-# c0c11ac8c, the last revision whose model validators called
-# ``apply_field_renames``): table -> model classes that applied it. The loader
-# must read none of them now (``test_the_loader_reads_no_rename_table``); the
-# coverage test below still checks that the ledger records every spelling
-# they gave each class, so moving the loader onto the ledger lost nothing.
+# The rename tables the loader applies (model validators calling
+# ``apply_field_renames``): table -> model classes that apply it. The coverage
+# test below checks that the ledger records every spelling they give each
+# class, so a reader moved from these tables onto the ledger loses nothing.
 LOADER_TABLES_BEFORE_THE_LEDGER = {
     "ARCHETYPEPROPERTIES_DEV12_RENAMES": {"ArchetypeProperties"},
     "ARCHETYPEPROPERTIES_DEV3_RENAMES": {"ArchetypeProperties"},
@@ -385,8 +383,7 @@ LOADER_TABLES_BEFORE_THE_LEDGER = {
 def _class_applied_tables():
     """Map each rename table a model class read to the classes that read it.
 
-    The loader's tables as they were before it read the ledger
-    (:data:`LOADER_TABLES_BEFORE_THE_LEDGER`), plus any table a class of
+    The loader's tables (:data:`LOADER_TABLES_BEFORE_THE_LEDGER`), plus any table a class of
     ``supy.data_model.core`` still names in its own body today (the bridge
     column maps). Tables applied by module-level functions (the STEBBS fold,
     the key pre-check, the converter) have no owner this can read, so they

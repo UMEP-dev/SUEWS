@@ -64,6 +64,18 @@ def test_in_run_report_no_longer_writes_issues() -> None:
     assert caller["jobs"]["report_scheduled_run"]["permissions"] == {}
 
 
+# Scheduled workflows whose business purpose writes to issues (not failure
+# alerts): build-publish_to_pypi.yml comments on PRs; duration-baseline-reminder
+# posts a weekly baseline-drift reminder issue. Both still rely on
+# scheduled-run-tracker.yml for run-failure alerts.
+_ISSUE_WRITING_SCHEDULED_WORKFLOWS = frozenset(
+    {
+        "build-publish_to_pypi.yml",
+        "duration-baseline-reminder.yml",
+    }
+)
+
+
 @pytest.mark.smoke
 @pytest.mark.core
 def test_watched_workflows_do_not_open_issues_themselves() -> None:
@@ -71,6 +83,9 @@ def test_watched_workflows_do_not_open_issues_themselves() -> None:
     issue would report a red run twice and leave one issue unclosed."""
     for path in sorted(WORKFLOWS.glob("*.yml")):
         wf = _load(path)
-        if "schedule" not in _triggers(wf) or path.name == "build-publish_to_pypi.yml":
+        if (
+            "schedule" not in _triggers(wf)
+            or path.name in _ISSUE_WRITING_SCHEDULED_WORKFLOWS
+        ):
             continue
         assert "issues: write" not in path.read_text(encoding="utf-8"), path.name

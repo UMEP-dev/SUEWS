@@ -192,7 +192,10 @@ jobs:
                   )
           print(f"CLI and MCP executables available in {active_bin_dir}; suews-mcp={command}")
           PY
-            if [[ "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" ]]; then
+            # The protocol handshake is checked on every tier of every lane
+            # that runs it, native included: Linux has no os_compat cell, so
+            # native is where it must be shown to collect on Linux.
+            if [[ "$LANE" == "os_compat" || "$LANE" == "abi3_smoke" || "$LANE" == "native" ]]; then
               protocol_witness="test/e2e/test_protocol_handshake.py"
               if [[ ! -f "$protocol_witness" ]]; then
                 echo "::error::Installed-CLI witness not found: ${protocol_witness}" >&2

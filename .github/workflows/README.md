@@ -51,8 +51,10 @@ Python line. Both use Python 3.12 on Windows; the runtime pin is
 - **Wheel-backed lanes (`native`, `os_compat`, `abi3_smoke`)** are chained
   behind each platform's own wheel build inside `build-wheels-reusable.yml` via
   `test-wheel-lane-reusable.yml`, so each platform starts as soon as its own
-  wheel exists. `native` and `os_compat` run on the build Python (`cp312`) per
-  built OS; `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
+  wheel exists. `native` runs on the build Python (`cp312`) per built OS and
+  `os_compat` per built Windows and macOS platform (on Linux every `os_compat`
+  test is already selected in its primary lane, so a default Linux-only pull
+  request has no `os_compat` job); `abi3_smoke` installs the `cp312-abi3` wheel onto non-floor CPython
   versions (`cp315` on PRs; `cp313`..`cp315` nightly and on tag releases;
   skipped in the merge queue).
 - **Three layers.** Pull requests build and test on Linux only (add

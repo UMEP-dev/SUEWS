@@ -332,7 +332,7 @@ by `test/tooling/test_core_guard.py`. [fact: git grep -n "GATE_AXIS_SCHEMA: '2'"
   of `tooling` and `unit` runs on Linux only. Linux has no `os_compat` cell, so
   a Linux-only matrix (the default pull request, a tests-only merge queue)
   schedules none; an `os_compat` test still runs on Linux wherever another
-  lane's marker selection picks it. [decision: software maintainer, 2026-11-26; Linux cell dropped by the software maintainer, 2026-12-08: in the nightly of 7 Dec 2026 (run 47733040820) every Linux `os_compat` node id was also selected in a primary lane on the same runner, about 1,700 CPU seconds per pull request (#2725); overturn if an OS-dependent regression reaches `master` that only a Linux `os_compat` cell would have caught] [fact: git grep -n "run_os_compat:" .github/workflows/build-publish_to_pypi.yml]
+  lane's marker selection picks it. [decision: software maintainer, 2026-11-26; Linux cell dropped by the software maintainer, 2026-12-08: in the nightly of 7 Dec 2026 (run 47733040820) every Linux `os_compat` node id was also selected in a primary lane on the same runner, about 1,700 CPU seconds per pull request (#2725); overturn if an OS-dependent regression reaches `master` that only a Linux `os_compat` cell would have caught] [fact: git grep -n 'OS_COMPAT_BUILDPLAT="$(drop_linux_platform' .github/scripts/determine-matrix.sh && git grep -n "run_os_compat:" .github/workflows/build-publish_to_pypi.yml]
 - **Full `physics` selected automatically on exactly four triggers:** (1) pull
   requests that touch Fortran, Rust or the build (the `fortran`, `rust` and
   `build` filter categories); (2) pull requests labelled `0-physics:change` or
@@ -466,7 +466,7 @@ same automatic trigger rules with no draft exemption: [fact: git grep -n "PR_KIN
 Always: `FULL_PLATFORMS` (4), `ALL_PYTHON` (4, clamped to the `>=3.12` floor --
 `cp312`/`cp313`/`cp314`/`cp315`), test tier **all**. `tooling` and `unit` run
 on Linux `cp312`; `native` runs on all four `FULL_PLATFORMS` and `os_compat`
-on the same platforms less Linux (the `os_compat` entry above) (`cp312`); `abi3_smoke` runs on non-floor CPythons (`cp313`/`cp314`/`cp315`). [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh]
+on the same platforms less Linux (the `os_compat` entry above) (`cp312`); `abi3_smoke` runs on non-floor CPythons (`cp313`/`cp314`/`cp315`). [fact: git grep -n "test_tier=all" .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$FULL_PLATFORMS"' .github/scripts/determine-matrix.sh && git grep -n 'OS_COMPAT_BUILDPLAT="$(drop_linux_platform' .github/scripts/determine-matrix.sh]
 
 **`macos-15-intel` trim for `abi3_smoke` (runs 28990965739 and 43734399764):**
 on the nightly schedule, `full` manual dispatch, and tag releases,

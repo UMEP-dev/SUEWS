@@ -49,9 +49,16 @@
 #   UNIT_RESULT                  -- Schema 2: source-checkout unit lane result
 #   NATIVE_RESULT                -- Schema 2: per-OS cp312 native lane result
 #   PHYSICS_RESULT               -- Schema 2: physics lane result
-#   OS_COMPAT_RESULT             -- Schema 2: Windows/macOS/Linux os_compat lane result
+#   OS_COMPAT_RESULT             -- Schema 2: Windows/macOS os_compat lane result
 #   OS_COMPAT_REQUIRED           -- Schema 2: optional 'true'|'false' (defaults to
 #                                   'true' when NEEDS_BUILD=true, 'false' otherwise)
+#   OS_COMPAT_BUILDPLAT          -- Schema 2: optional JSON list of scheduled os_compat
+#                                   cells (needs.determine_matrix.outputs.os_compat_buildplat);
+#                                   an empty list is reported as "none scheduled"
+#   BUILT_PLATFORMS              -- Schema 2: optional JSON list of the platforms built
+#                                   (needs.determine_matrix.outputs.buildplat); with
+#                                   OS_COMPAT_BUILDPLAT, every non-Linux entry must
+#                                   have an os_compat cell
 #   ABI3_SMOKE_RESULT            -- Schema 2: cross-CPython installed-wheel smoke result
 #   ABI3_SMOKE_PYTHON            -- Schema 2: optional trusted JSON list from
 #                                   determine_matrix (needs.determine_matrix.outputs.abi3_smoke_python);
@@ -121,6 +128,15 @@ if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
   PHYSICS_RESULT="${PHYSICS_RESULT-unset}"
   OS_COMPAT_RESULT="${OS_COMPAT_RESULT-unset}"
   OS_COMPAT_REQUIRED="${OS_COMPAT_REQUIRED-unset}"
+  OS_COMPAT_BUILDPLAT="${OS_COMPAT_BUILDPLAT-unset}"
+  # An empty value (determine_matrix did not report) falls back to the result alone.
+  if [[ -z "${OS_COMPAT_BUILDPLAT}" ]]; then
+    OS_COMPAT_BUILDPLAT="unset"
+  fi
+  BUILT_PLATFORMS="${BUILT_PLATFORMS-unset}"
+  if [[ -z "${BUILT_PLATFORMS}" ]]; then
+    BUILT_PLATFORMS="unset"
+  fi
   ABI3_SMOKE_RESULT="${ABI3_SMOKE_RESULT-unset}"
   ABI3_SMOKE_PYTHON="${ABI3_SMOKE_PYTHON-unset}"
   ABI3_SMOKE_REQUIRED="${ABI3_SMOKE_REQUIRED-unset}"
@@ -140,7 +156,7 @@ if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
   echo "unit: ${UNIT_RESULT}"
   echo "native: ${NATIVE_RESULT}"
   echo "physics: ${PHYSICS_RESULT}"
-  echo "os_compat: ${OS_COMPAT_RESULT} (required=${OS_COMPAT_REQUIRED})"
+  echo "os_compat: ${OS_COMPAT_RESULT} (required=${OS_COMPAT_REQUIRED}, cells=${OS_COMPAT_BUILDPLAT})"
   echo "abi3_smoke: ${ABI3_SMOKE_RESULT} (python=${ABI3_SMOKE_PYTHON}, required=${ABI3_SMOKE_REQUIRED})"
 else
   echo "api cross-CPython lanes: ${TEST_BRIDGE_RESULT}"
@@ -315,6 +331,89 @@ check_schema2_lane() {
   fi
 }
 
+# os_compat cells run inside build_wheels, so OS_COMPAT_RESULT is that job's
+# result. With OS_COMPAT_BUILDPLAT (the scheduled cells as JSON) an empty list
+# is reported as "none scheduled" rather than a success no cell earned. With
+# BUILT_PLATFORMS as well, a non-Linux platform that was built but has no
+# os_compat cell fails, so a matrix that lost a cell cannot read as "none
+# scheduled". Without them the lane is judged on its result alone, as before.
+check_os_compat_lane() {
+  local status="$1"
+  local required="$2"
+  local cells="unset"
+  if [[ "${OS_COMPAT_BUILDPLAT}" != "unset" ]] && [[ "${BUILT_PLATFORMS}" != "unset" ]]; then
+    local missing
+    missing="$(python3 -c '
+import json, sys
+try:
+    built = json.loads(sys.argv[1])
+    cells = json.loads(sys.argv[2])
+except Exception:
+    print("invalid")
+    sys.exit(0)
+if not isinstance(built, list) or not isinstance(cells, list):
+    print("invalid")
+    sys.exit(0)
+def key(p):
+    return json.dumps(p, sort_keys=True)
+scheduled = {key(p) for p in cells}
+built_keys = {key(p) for p in built}
+lost = [p for p in built
+        if not (isinstance(p, list) and len(p) > 1 and p[1] == "manylinux")
+        and key(p) not in scheduled]
+unbuilt = [p for p in cells if key(p) not in built_keys]
+if lost:
+    print("lost " + json.dumps(lost))
+elif unbuilt:
+    print("unbuilt " + json.dumps(unbuilt))
+' "${BUILT_PLATFORMS}" "${OS_COMPAT_BUILDPLAT}")"
+    if [[ "${missing}" == "invalid" ]]; then
+      echo "[X] Schema 2 received invalid BUILT_PLATFORMS='${BUILT_PLATFORMS}' or OS_COMPAT_BUILDPLAT (expected JSON arrays)"
+      VALIDATION_PASSED=false
+      return
+    elif [[ "${missing}" == lost* ]]; then
+      echo "[X] Schema 2 lane 'os_compat' has no cell for non-Linux platform(s) built: ${missing#lost }"
+      VALIDATION_PASSED=false
+      return
+    elif [[ "${missing}" == unbuilt* ]]; then
+      # A cell for a platform that was never built cannot have run, so the
+      # build result would otherwise stand in for it.
+      echo "[X] Schema 2 lane 'os_compat' lists cell(s) for platform(s) not built: ${missing#unbuilt }"
+      VALIDATION_PASSED=false
+      return
+    fi
+  fi
+  if [[ "${OS_COMPAT_BUILDPLAT}" != "unset" ]]; then
+    cells="$(python3 -c '
+import json, sys
+try:
+    items = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(1)
+if not isinstance(items, list):
+    sys.exit(1)
+print(len(items))
+' "${OS_COMPAT_BUILDPLAT}" 2>/dev/null || echo "invalid")"
+  fi
+  if [[ "${cells}" == "invalid" ]]; then
+    echo "[X] Schema 2 received invalid OS_COMPAT_BUILDPLAT='${OS_COMPAT_BUILDPLAT}' (expected a JSON array)"
+    VALIDATION_PASSED=false
+  elif [[ "${cells}" == "0" ]]; then
+    if [[ "${status}" == "success" ]] || [[ "${status}" == "skipped" ]]; then
+      if [[ "${BUILT_PLATFORMS}" != "unset" ]]; then
+        echo "[OK] os_compat: none scheduled (no non-Linux platform built)"
+      else
+        echo "[OK] os_compat: none scheduled"
+      fi
+    else
+      echo "[X] Schema 2 lane 'os_compat' had no cell scheduled but its job finished with status '${status}'"
+      VALIDATION_PASSED=false
+    fi
+  else
+    check_schema2_lane "os_compat" "${status}" "${required}"
+  fi
+}
+
 if [[ "${AXIS_SCHEMA}" -eq 2 ]]; then
   WHEEL_REQUIRED=false
   if [[ "${NEEDS_BUILD}" == "true" ]] || [[ "${PHYSICS_CHANGE}" == "true" ]]; then
@@ -396,7 +495,7 @@ print(len(items))
     check_schema2_lane "unit" "${UNIT_RESULT}" "true"
     check_schema2_lane "native" "${NATIVE_RESULT}" "true"
     check_schema2_lane "physics" "${PHYSICS_RESULT}" "true"
-    check_schema2_lane "os_compat" "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
+    check_os_compat_lane "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
     check_schema2_lane "abi3_smoke" "${ABI3_SMOKE_RESULT}" "${EFFECTIVE_ABI3_SMOKE_REQUIRED}"
 
   elif [[ "${PHYSICS_CHANGE}" == "true" ]]; then
@@ -420,7 +519,7 @@ print(len(items))
     check_schema2_lane "unit" "${UNIT_RESULT}" "false"
     check_schema2_lane "native" "${NATIVE_RESULT}" "true"
     check_schema2_lane "physics" "${PHYSICS_RESULT}" "true"
-    check_schema2_lane "os_compat" "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
+    check_os_compat_lane "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
     check_schema2_lane "abi3_smoke" "${ABI3_SMOKE_RESULT}" "${EFFECTIVE_ABI3_SMOKE_REQUIRED}"
 
   elif [[ "${NEEDS_BUILD}" == "false" ]]; then
@@ -439,7 +538,7 @@ print(len(items))
     check_schema2_lane "unit" "${UNIT_RESULT}" "false"
     check_schema2_lane "native" "${NATIVE_RESULT}" "false"
     check_schema2_lane "physics" "${PHYSICS_RESULT}" "false"
-    check_schema2_lane "os_compat" "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
+    check_os_compat_lane "${OS_COMPAT_RESULT}" "${EFFECTIVE_OS_COMPAT_REQUIRED}"
     check_schema2_lane "abi3_smoke" "${ABI3_SMOKE_RESULT}" "${EFFECTIVE_ABI3_SMOKE_REQUIRED}"
   fi
 

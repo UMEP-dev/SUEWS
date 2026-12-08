@@ -523,6 +523,7 @@ def _build_two_grid_grass_doc(
     return doc
 
 
+@pytest.mark.medium  # 23.6-25.0 CPU-s on the Linux cp312 physics-full lane (CI cost-marker check)
 @pytest.mark.parametrize("active_first", [False, True])
 def test_cli_two_grid_inactive_and_active_both_orders(
     sample_dict: dict, tmp_path: Path, active_first: bool

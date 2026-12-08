@@ -29,7 +29,9 @@ xdist workers), the xdist workers that went down with an error
 (`result.workers_lost`, worker id and the error xdist reported, for example a
 crashed worker process), the node ids collected more than once or reported
 more than once for one phase (`result.repeated_nodes`, node id and what
-repeated; a subtest's report, `pytest.SubtestReport`, is not counted), whether
+repeated; a subtest's report, `pytest.SubtestReport`, is not counted there,
+but a failed subtest records its test as failed even when the test's own call
+passed, as a unittest `subTest` leaves it), whether
 the session was interrupted
 (`result.interrupted`), and per test whether pytest logged its teardown
 report (`tests[].teardown_finished`): a test counts as finished only then,
@@ -38,7 +40,8 @@ outcome. `certification` holds `complete` and the `reasons` it is not, from
 `validate_lane_document`, the one statement of what a complete lane document
 carries. A complete document comes from a session with no collection errors,
 no lost workers and no repeated nodes, not interrupted, that exited 0 (with
-no failed tests) or 1 (or 5, having collected nothing); every inventory node has a record with a terminal outcome
+no failed tests) or 1 (with a failed test or a collection error recorded) or 5
+(having collected nothing); every inventory node has a record with a terminal outcome
 and a logged teardown; the records' outcomes add up to `result.outcomes`;
 `phases` holds exactly `collection`, `session` and `tests`; there is no
 top-level `kind` (the lint readers skip a document that carries one, as a

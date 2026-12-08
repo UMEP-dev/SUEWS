@@ -530,17 +530,22 @@ the schema that shipped with it in the model-version registry,
    volume bounds still present.
 
 **Schema 2025.12** (shipped with 2025.11.20)
-   The 2025.10 shape plus the fields 2025.11.20 added (additive only;
-   some defaults differ). Every 2025.12 migration route also serves
-   2025.10.
+   The 2025.10 shape with 26 fields added and none removed. 2025.11.20
+   also split ``RoughnessMethod`` into ``HeatRoughnessMethod`` and
+   ``MomentumRoughnessMethod``, tightened some bounds (for example
+   ``popdensnighttime`` must be non-negative and ``faut`` lie in 0 to 1)
+   and changed some defaults, so a 2025.10 file can hold values 2025.12
+   refuses. The layout is unchanged, so every 2025.12 migration route
+   also serves 2025.10.
 
 **Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1`` /
    ``Roofx1`` wall/roof compositions, ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
    runtime-state slots. The label was added retrospectively (gh#2733)
-   so that each label names one shape; both 2025.10.15 and 2025.11.20
-   wrote ``schema_version: 0.1``.
+   so that each label names one shape. 2025.10.15 and 2025.11.20 wrote
+   ``schema_version: 0.1``, and so did 2026.1.28 and 2026.4.3 on some
+   save paths, so a ``0.1`` file may come from any of those four.
 
 For developer-side guidance on when a bump is required and which docs
 must move with it, see :doc:`schema-developer`; the full contributor rule
@@ -570,9 +575,9 @@ FAQ
 
 **Q: How often do schema versions change?**
    A released schema label changes at most once per SUEWS release, and
-   sometimes less often -- 2025.10.15 and 2025.11.20 share schema
-   ``2025.12`` because no breaking changes landed between them. Between
-   releases the ``.devN`` label moves with every structural change.
+   sometimes less often, when a release changes nothing structural.
+   Every release since 2025.10.15 has its own label. Between releases
+   the ``.devN`` label moves with every structural change.
 
 **Q: What if I pin a schema that this SUEWS does not know about?**
    If the label is *older* and a migration handler is registered, the

@@ -1,41 +1,26 @@
 {
+ "export": "SUEWSConfig.model_json_schema(), closed by frozen_schema.close_schema",
  "files": {
-  "before_forms.json": "sha256:63dd26c5b2aeab6160e4757ebde630b422e8eb51c9889d690dcf0060b7baef37",
-  "schema.json": "sha256:d7c997c0891d1142af38801ae816544ce01c3a7d4e5b73cafb5a20ad3a6e547b"
+  "schema.json": "sha256:f6888817c522f5b57e12327b77cf4bc429ed0cfd6ee0f54f0b6ef7d92c6eee15"
  },
  "generator": "scripts/data_model/freeze_configuration_schema.py",
- "helpers": {
-  "supy.data_model.core.timezone_enum": "7708192a95f70d7d231ae74e1c058cea1cd512bff0a6c31b24296ffa6536d6e2"
- },
  "label": "2025.12",
  "opened_before_closing": [
   "#"
  ],
  "package": {
   "exclude_newer": "2025-11-20T16:41:59Z",
-  "index": "https://pypi.org/pypi/supy/2025.11.20/json",
   "name": "supy",
   "version": "2025.11.20",
   "wheel": "supy-2025.11.20-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
   "wheel_sha256": "2f6ce237f245616935b26a528e99df696df03201bf3effa5b921abe8aa679bae"
  },
- "policy": "sha256:46cdc7c94f381e4681f2ad84201a863aa8e78c2ebc3d6a13de0c006a913ca1bc",
  "pydantic": "2.12.4",
- "python": "3.12",
+ "pydantic_core": "2.41.5",
+ "python": "3.12.12",
  "release": "2025.11.20",
- "sample": "test/fixtures/release_configs/2025.11.20.yml",
- "summary": {
-  "dispositions": {
-   "declared": 4,
-   "no-input-form": 1
-  },
-  "forms": 6,
-  "forms_checked": 6,
-  "forms_not_merged": 0,
-  "forms_partial": 3,
-  "forms_unexercised": 0,
-  "functions": 5,
-  "loads": 11
- },
- "written_label": "0.1"
+ "written_label": "0.1",
+ "written_labels": [
+  "0.1"
+ ]
 }

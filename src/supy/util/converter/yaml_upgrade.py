@@ -91,9 +91,10 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # labels.
 #
 # * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
-#   shape (both pre-#879 STEBBS layout). 2025.10.15 lacks a few fields
-#   present in 2025.11.20; those are additive, so every `2025.12` route
-#   also serves `2025.10` (gh#2733 gave each release its own label).
+#   shape (both pre-#879 STEBBS layout). 2025.11.20 added fields and
+#   removed none, and its other changes (an enum split, tighter bounds,
+#   new defaults) leave the layout alone, so every `2025.12` route also
+#   serves `2025.10` (gh#2733 gave each release its own label).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
@@ -3677,8 +3678,8 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     )
 )
 
-# 2025.10 (the 2025.10.15 shape) is a structural subset of 2025.12 (the
-# 2025.11.20 shape: additive fields only), so it takes every 2025.12 route.
+# 2025.10 (the 2025.10.15 shape) has the 2025.12 layout less the fields
+# 2025.11.20 added, so it takes every 2025.12 route.
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _source == "2025.12":
         _HANDLERS.setdefault(("2025.10", _target), _handler)

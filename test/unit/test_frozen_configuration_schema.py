@@ -1,11 +1,15 @@
 """Frozen configuration schemas, one per release (gh#2733).
 
 These checks read the committed artefacts under
-``src/supy/data_model/configuration/artefacts/`` through the runtime module
-and need no build. The released leaves are pinned by digest here, so a
-change to any of them fails until the pin is changed with it; the current
-label must carry a ``source`` leaf, so a schema bump that adds no artefact
-fails as well.
+``src/supy/data_model/configuration/artefacts/`` through the runtime module.
+The released leaves are pinned by digest here, so a change to any of them
+fails until the pin is changed with it.
+
+The artefacts are the releases' exports alone, without the input forms
+their loaders also accepted (gh#2734 adds those). Each release's own sample
+uses some of those forms, so it does not fit its bare export: the places
+where it does not are pinned below, and must shrink to nothing once the
+forms are added.
 """
 
 from __future__ import annotations
@@ -16,10 +20,11 @@ import json
 from pathlib import Path
 
 import pytest
+from jsonschema import Draft202012Validator
 import yaml
 
 from supy._model_registry import list_model_versions
-from supy.data_model.configuration import frozen_schema
+import supy.data_model.configuration.frozen_schema as frozen_schema
 from supy.data_model.configuration.version import (
     CURRENT_SCHEMA_VERSION,
     SCHEMA_VERSIONS,
@@ -31,7 +36,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ARTEFACTS = PROJECT_ROOT / "src" / "supy" / "data_model" / "configuration" / "artefacts"
 RELEASE_SAMPLES = PROJECT_ROOT / "test" / "fixtures" / "release_configs"
 SOURCE_SAMPLE = PROJECT_ROOT / "src" / "supy" / "sample_data" / "sample_config.yml"
-POLICY = PROJECT_ROOT / "scripts" / "data_model" / "configuration_freeze_policy.json"
 
 # Release -> lineage label (the leaf key) and the label it wrote itself.
 RELEASE_LINEAGE = {
@@ -53,20 +57,60 @@ WRITTEN_LABELS = {
 # changes: regenerate it only to fix the generator, and say so in the PR.
 RELEASED_DIGESTS = {
     "2025.10": {
-        "2025.10.15": "sha256:19dc6da5c8a9907bc6abc35e8d0d9831e1bf3cd01ef043a34d6d329b4adfc810"
+        "2025.10.15": "sha256:5d83af8a4f24ab58c86a4455a29e0da49590e81846fffe93fe61de28d25d9ad4"
     },
     "2025.12": {
-        "2025.11.20": "sha256:5c11c0aec99825f99c748d46d27feb9a2e6415f0de4f293c7e1fee58a1a4d811"
+        "2025.11.20": "sha256:57ccf803c8dd88ae2ccb4224d266dda1b6edd31ef109b437de1b91223215963c"
     },
     "2026.1": {
-        "2026.1.28": "sha256:2a261ff401de1cafb0a9976ccfd4094ee996080835b282b47f35d56c953237cb"
+        "2026.1.28": "sha256:f2ab50fbda20ad6dd8a7aa34327aa168b9c9fa2391c3fea60ce168cdca591ecb"
     },
     "2026.4": {
-        "2026.4.3": "sha256:25b7532a48053e1ff31fd2096392e102c7ad857ed574a12a666a55e3a50cd7be"
+        "2026.4.3": "sha256:e85b0910ee23255c00132a4a86849c27d5f914d052b7536b0c94e845214c6e71"
     },
     "2026.5": {
-        "2026.6.5": "sha256:1fe218b0d540d6c775828b5271c5f1488538ce28311a86de4be111a8566c4733"
+        "2026.6.5": "sha256:cb823143a50747c15f2b61c81583e3d5601cbe9e3254f7582de1ec4feb7de46f"
     },
+}
+
+# Where each release's own sample does not fit its bare export, as
+# (path, JSON Schema keyword): the sample uses an input form there.
+SAMPLE_FORM_USES = {
+    "2025.10.15": [
+        ("sites.0.initial_states.hdd_id", "type"),
+    ],
+    "2025.11.20": [
+        ("sites.0.initial_states.hdd_id", "type"),
+    ],
+    "2026.1.28": [
+        ("sites.0.initial_states.hdd_id", "type"),
+    ],
+    "2026.4.3": [
+        ("sites.0.initial_states.hdd_id", "type"),
+    ],
+    "2026.6.5": [
+        ("model.physics", "additionalProperties"),
+        ("model.physics.emissions", "anyOf"),
+        ("model.physics.frontal_area_index", "anyOf"),
+        ("model.physics.net_radiation", "anyOf"),
+        ("model.physics.roughness_length_heat", "anyOf"),
+        ("model.physics.roughness_length_momentum", "anyOf"),
+        ("model.physics.roughness_sublayer", "anyOf"),
+        ("model.physics.roughness_sublayer_level", "anyOf"),
+        ("model.physics.soil_moisture_deficit", "anyOf"),
+        ("model.physics.stability", "anyOf"),
+        ("model.physics.stebbs", "additionalProperties"),
+        ("model.physics.stebbs.capacitance", "anyOf"),
+        ("model.physics.stebbs.same_albedo_roof", "anyOf"),
+        ("model.physics.stebbs.same_albedo_wall", "anyOf"),
+        ("model.physics.stebbs.same_emissivity_roof", "anyOf"),
+        ("model.physics.stebbs.same_emissivity_wall", "anyOf"),
+        ("model.physics.stebbs.setpoint", "anyOf"),
+        ("model.physics.storage_heat", "anyOf"),
+        ("model.physics.surface_conductance", "anyOf"),
+        ("model.physics.water_use", "anyOf"),
+        ("sites.0.initial_states.hdd_id", "type"),
+    ],
 }
 
 
@@ -91,9 +135,13 @@ def test_index_matches_leaves_and_digests() -> None:
             manifest = json.loads(manifest_bytes)
             assert manifest["label"] == lineage_dir.name
             assert manifest["release"] == leaf.name
-            for name, expected in manifest["files"].items():
-                assert _digest((leaf / name).read_bytes()) == expected, f"{leaf}/{name}"
-            written.setdefault(manifest["written_label"], set()).add(lineage_dir.name)
+            schema_bytes = (leaf / "schema.json").read_bytes()
+            assert _digest(schema_bytes) == manifest["files"]["schema.json"]
+            assert schema_bytes == frozen_schema.canonical_bytes(
+                json.loads(schema_bytes)
+            )
+            for label in manifest["written_labels"]:
+                written.setdefault(label, set()).add(lineage_dir.name)
             # load_leaf repeats the index and manifest checks in the runtime.
             frozen_schema.load_leaf(lineage_dir.name, leaf.name)
     assert index["lineages"] == on_disk
@@ -113,31 +161,27 @@ def test_release_mapping_is_pinned() -> None:
 
 
 def test_released_artefacts_are_unchanged() -> None:
-    lineages = frozen_schema.load_index()["lineages"]
-    released = {lineage: lineages[lineage] for lineage in RELEASED_DIGESTS}
-    assert released == RELEASED_DIGESTS
+    assert frozen_schema.load_index()["lineages"] == RELEASED_DIGESTS
 
 
-def test_current_label_has_the_only_source_leaf() -> None:
+def test_only_releases_are_frozen() -> None:
     lineages = frozen_schema.load_index()["lineages"]
-    assert frozen_schema.SOURCE_RELEASE in lineages.get(CURRENT_SCHEMA_VERSION, {}), (
-        f"CURRENT_SCHEMA_VERSION {CURRENT_SCHEMA_VERSION} has no frozen artefact; run "
-        "scripts/data_model/freeze_configuration_schema.py --source"
-    )
-    holders = [
-        label
-        for label, leaves in lineages.items()
-        if frozen_schema.SOURCE_RELEASE in leaves
-    ]
-    assert holders == [CURRENT_SCHEMA_VERSION]
-    released = set(RELEASE_LINEAGE.values())
-    assert set(lineages) == released | {CURRENT_SCHEMA_VERSION}
+    assert set(lineages) == set(RELEASE_LINEAGE.values())
+    if CURRENT_SCHEMA_VERSION not in lineages:
+        assert frozen_schema.candidates(CURRENT_SCHEMA_VERSION)[-1] == (
+            CURRENT_SCHEMA_VERSION,
+            frozen_schema.LIVE,
+        )
 
 
 def test_written_labels_resolve_to_candidates() -> None:
+    # Every release up to 2026.4.3 writes "0.1" on some save path (the
+    # schema_version field default), so a "0.1" file may come from any of them.
     assert frozen_schema.candidates("0.1") == [
         ("2025.10", "2025.10.15"),
         ("2025.12", "2025.11.20"),
+        ("2026.1", "2026.1.28"),
+        ("2026.4", "2026.4.3"),
     ]
     assert frozen_schema.candidates("2025.12") == [
         ("2025.12", "2025.11.20"),
@@ -150,43 +194,36 @@ def test_written_labels_resolve_to_candidates() -> None:
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
-def test_release_sample_fits_its_artefact(release: str) -> None:
+def test_release_sample_fits_except_where_it_uses_a_form(release: str) -> None:
+    document = frozen_schema.as_json_document(_yaml(RELEASE_SAMPLES / f"{release}.yml"))
+    schema = frozen_schema.schema(RELEASE_LINEAGE[release], release)
+    found = sorted({
+        (".".join(map(str, error.absolute_path)), error.validator)
+        for error in Draft202012Validator(schema).iter_errors(document)
+    })
+    assert found == sorted(map(tuple, SAMPLE_FORM_USES[release]))
+
+
+@pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
+def test_unknown_key_is_refused_by_each_release(release: str) -> None:
     document = _yaml(RELEASE_SAMPLES / f"{release}.yml")
-    lineage = RELEASE_LINEAGE[release]
-    assert frozen_schema.validate(document, lineage, release) == []
-    assert (lineage, release) in frozen_schema.fits(document, WRITTEN_LABELS[release])
+    document["model"]["control"]["not_a_key"] = 1
+    document["not_a_section"] = {}
+    errors = frozen_schema.validate(document, RELEASE_LINEAGE[release], release)
+    assert any("not_a_key" in message for message in errors)
+    assert any("not_a_section" in message for message in errors)
 
 
-def test_sample_config_fits_the_source_artefact() -> None:
-    document = _yaml(SOURCE_SAMPLE)
-    assert (
-        frozen_schema.validate(
-            document, CURRENT_SCHEMA_VERSION, frozen_schema.SOURCE_RELEASE
-        )
-        == []
-    )
-
-
-def test_unknown_key_is_refused() -> None:
+def test_unknown_key_is_refused_by_the_live_schema() -> None:
     document = copy.deepcopy(_yaml(SOURCE_SAMPLE))
     document["model"]["control"]["not_a_key"] = 1
     errors = frozen_schema.validate(
-        document, CURRENT_SCHEMA_VERSION, frozen_schema.SOURCE_RELEASE
+        document, CURRENT_SCHEMA_VERSION, frozen_schema.LIVE
     )
     assert any("not_a_key" in message for message in errors)
 
 
-def test_every_function_has_a_disposition() -> None:
-    policy = json.loads(POLICY.read_text(encoding="utf-8"))
-    kinds = set(policy["kinds"])
-    mapped = {(entry["qualname"], entry["sha256"]) for entry in policy["functions"]}
-    for lineage in frozen_schema.labels():
-        for release in frozen_schema.releases(lineage):
-            leaf = frozen_schema.load_leaf(lineage, release)
-            functions = leaf["forms"]["functions"]
-            assert len(functions) == leaf["manifest"]["summary"]["functions"]
-            for function in functions:
-                assert function["disposition"] in kinds, (
-                    f"{lineage}/{release}: {function}"
-                )
-                assert (function["qualname"], function["sha256"]) in mapped
+def test_non_string_keys_are_reported_not_raised() -> None:
+    document = _yaml(RELEASE_SAMPLES / "2026.6.5.yml")
+    document[1] = "x"
+    assert frozen_schema.validate(document, "2026.5", "2026.6.5")

@@ -43,10 +43,12 @@ SCHEMA_VERSIONS: dict[str, str] = {
         "0.1."
     ),
     "2025.12": (
-        "2025.11.20 release shape: the 2025.10 shape plus the fields "
-        "2025.11.20 added (additive only, so every 2025.10 file is also a "
-        "2025.12 file in structure, though some defaults differ). The "
-        "release itself wrote schema_version 0.1."
+        "2025.11.20 release shape: the 2025.10 shape with 26 fields added "
+        "and none removed, RoughnessMethod split into HeatRoughnessMethod "
+        "and MomentumRoughnessMethod, some bounds tightened and some "
+        "defaults changed. The layout is unchanged, so the 2025.12 "
+        "migration routes also serve 2025.10, but a 2025.10 file can hold "
+        "values 2025.12 refuses. The release itself wrote schema_version 0.1."
     ),
     "2026.1": (
         "2026.1.28 release shape: #879 STEBBS clean-up landed "

@@ -10,12 +10,17 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from scripts.lint import check_cost_markers, check_test_duration
-from scripts.suews import check_core_guard, pytest_ci_metrics
+from scripts.suews import (
+    check_core_guard,
+    pytest_ci_metrics,
+    pytest_ci_metrics_merge,
+)
 from scripts.suews.pytest_ci_metrics import (
     HARDWARE_TEXT_LIMIT,
     ProcfsSampler,
@@ -41,6 +46,7 @@ CPU_CLOCK_TICK_SECONDS = 0.015625
 
 
 @pytest.mark.smoke
+@pytest.mark.e2e
 def test_plugin_writes_parseable_metrics_and_step_summary(tmp_path: Path) -> None:
     """A pytest run records its stable inventory, timings, workers and warnings."""
     test_file = tmp_path / "test_sample.py"
@@ -126,6 +132,7 @@ def test_skipped():
             "xfailed": 0,
             "xpassed": 0,
         },
+        "workers_lost": [],
     }
     assert metrics["inventory"] == {
         "node_count": 4,
@@ -373,6 +380,7 @@ def test_procfs_sampler_aggregates_tree_and_retains_exited_child_cpu(
     assert second["process_tree_peak_rss_bytes"]["value"] == 100 * 4096
 
 
+@pytest.mark.e2e
 def test_xdist_records_assignments_busy_duration_and_finish_skew(
     tmp_path: Path,
 ) -> None:
@@ -510,6 +518,7 @@ def test_warning_b():
 """
 
 
+@pytest.mark.e2e
 def test_warning_fingerprint_normalises_only_volatile_components(
     tmp_path: Path,
 ) -> None:
@@ -781,12 +790,14 @@ def test_a_collection_error_is_recorded_and_never_certified(
     assert certification["reasons"] == validate_lane_document(document)
 
     serial_path = _write(tmp_path / "serial.json", _pass_document(["z.py::t9"]))
-    lane_path = tmp_path / "ci-metrics" / "unit.json"
-    merge = _run_merge(lane_path, metrics_path, serial_path, tmp_path / "summary.md")
-    _assert_status(merge, 1)
-    assert "parallel pass: not certified complete (" in merge.stderr
-    assert "collection errors (1): test_broken.py: " in merge.stderr
-    assert not lane_path.exists()
+    staged = tmp_path / "staged.json"
+    merge = _run_merge(
+        staged, metrics_path, serial_path, tmp_path / "summary.md", (run.returncode, 0)
+    )
+    line = _assert_one_error_line(merge)
+    assert "parallel pass: not certified complete (" in line
+    assert "collection errors (1): test_broken.py: " in line
+    assert not staged.exists()
 
 
 @pytest.mark.e2e
@@ -873,6 +884,63 @@ def test_a_failed_or_skipped_setup_still_finishes_its_test(
         "xpassed": 0,
     }
     assert document["certification"] == {"complete": True, "reasons": []}
+
+
+def test_a_worker_lost_to_an_error_is_recorded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``pytest_testnodedown`` with an error records the worker; without, it does not."""
+    monkeypatch.setattr(pytest_ci_metrics, "_STATE", pytest_ci_metrics._MetricsState())
+
+    def node(worker_id: str) -> SimpleNamespace:
+        return SimpleNamespace(gateway=SimpleNamespace(id=worker_id), workeroutput=None)
+
+    pytest_ci_metrics.pytest_testnodedown(node("gw1"), "Not properly\nterminated")
+    pytest_ci_metrics.pytest_testnodedown(node("gw0"), None)
+
+    assert pytest_ci_metrics._worker_lost_records() == [
+        {"error": "Not properly terminated", "worker_id": "gw1"}
+    ]
+    pytest_ci_metrics._STATE.reset(collect_resources=False)
+    assert pytest_ci_metrics._worker_lost_records() == []
+
+
+_CRASH_SOURCE = """\
+import os
+
+import pytest
+
+
+@pytest.mark.parametrize("case", range(4))
+def test_fine(case):
+    assert case >= 0
+
+
+def test_crash():
+    os._exit(1)
+"""
+
+
+@pytest.mark.e2e
+def test_a_crashed_worker_is_recorded_and_never_certified(tmp_path: Path) -> None:
+    """A worker process that dies mid-run leaves the document uncertified."""
+    (tmp_path / "test_crash.py").write_text(_CRASH_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "-n", "2")
+
+    _assert_status(run, 1)
+    document = json.loads(metrics_path.read_text(encoding="utf-8"))
+    lost = document["result"]["workers_lost"]
+    assert len(lost) == 1, lost
+    assert lost[0]["worker_id"].startswith("gw")
+    assert lost[0]["error"]
+    certification = document["certification"]
+    assert certification["complete"] is False
+    assert any(
+        reason.startswith(f"workers lost (1): {lost[0]['worker_id']}: ")
+        for reason in certification["reasons"]
+    )
 
 
 def test_a_complete_document_has_no_reasons() -> None:
@@ -1008,6 +1076,27 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
             lambda d: d["resources"]["controller_peak_rss_bytes"].update(value=None),
             "resources.controller_peak_rss_bytes is",
         ),
+        (
+            lambda d: d["result"]["workers_lost"].append({
+                "error": "Not properly terminated",
+                "worker_id": "gw1",
+            }),
+            "workers lost (1): gw1: Not properly terminated",
+        ),
+        (lambda d: _drop(d["result"], "workers_lost"), "missing result.workers_lost"),
+        (
+            lambda d: d["phases"].update(setup={"duration_seconds": 0.5}),
+            "phases has keys ['collection', 'session', 'setup', 'tests']",
+        ),
+        (lambda d: _drop(d["phases"], "tests"), "phases has keys"),
+        (
+            lambda d: d.update(kind="wheel-job-ci-metrics"),
+            "a top-level kind ('wheel-job-ci-metrics')",
+        ),
+        (
+            lambda d: d["phases"]["session"].update(duration_seconds=10**400),
+            "phases.session.duration_seconds is 1000",
+        ),
     ],
     ids=[
         "teardown-not-logged",
@@ -1029,6 +1118,12 @@ def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
         "inventory-mismatch",
         "schema-mismatch",
         "measurement-without-value",
+        "worker-lost",
+        "workers-lost-not-recorded",
+        "extra-phase",
+        "missing-phase",
+        "sidecar-kind",
+        "integer-duration-too-large-for-a-float",
     ],
 )
 def test_the_validator_names_each_defect(edit: Any, reason: str) -> None:
@@ -1133,18 +1228,33 @@ def _run_plugin(
 
 
 def _run_merge(
-    output: Path, parallel: Path, serial: Path, summary: Path
+    output: Path,
+    parallel: Path,
+    serial: Path,
+    summary: Path,
+    statuses: tuple[int, int],
+    **kwargs: Any,
 ) -> subprocess.CompletedProcess[str]:
-    """Run the merge command as the workflow does."""
+    """Run the merge command by its script path, as the workflow does.
+
+    ``GITHUB_STEP_SUMMARY`` names a file beside ``summary`` that the merge
+    must never write (`_github_summary`).
+    """
     env = os.environ.copy()
-    env["GITHUB_STEP_SUMMARY"] = str(summary)
+    env["GITHUB_STEP_SUMMARY"] = str(_github_summary(summary))
     return subprocess.run(
         [
             sys.executable,
-            str(PROJECT_ROOT / "scripts/suews/pytest_ci_metrics.py"),
+            str(PROJECT_ROOT / "scripts/suews/pytest_ci_metrics_merge.py"),
             "merge",
             "--output",
             str(output),
+            "--summary-output",
+            str(summary),
+            "--parallel-status",
+            str(statuses[0]),
+            "--serial-status",
+            str(statuses[1]),
             str(parallel),
             str(serial),
         ],
@@ -1152,7 +1262,31 @@ def _run_merge(
         check=False,
         capture_output=True,
         text=True,
+        **kwargs,
     )
+
+
+def _github_summary(summary: Path) -> Path:
+    """Return the ``GITHUB_STEP_SUMMARY`` path `_run_merge` sets for ``summary``."""
+    return summary.with_name(summary.name + ".github-step-summary")
+
+
+def _assert_one_error_line(run: subprocess.CompletedProcess[str]) -> str:
+    """Check a refused merge: status 1 and one plain line on stderr; return it."""
+    assert run.returncode == 1, run.stdout + run.stderr
+    lines = run.stderr.splitlines()
+    assert len(lines) == 1, run.stderr
+    assert lines[0].startswith("metrics not merged: "), lines[0]
+    return lines[0]
+
+
+def _run_both_passes(
+    tmp_path: Path, parallel_path: Path, serial_path: Path
+) -> tuple[int, int]:
+    """Run the parallel then the serial pass; return their raw exit statuses."""
+    parallel = _run_metrics_pass(tmp_path, parallel_path, "-m", "not serial", "-n", "2")
+    serial = _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0")
+    return parallel.returncode, serial.returncode
 
 
 def _assert_status(run: subprocess.CompletedProcess[str], expected: int) -> None:
@@ -1180,6 +1314,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     parallel_path = tmp_path / "parallel.json"
     serial_path = tmp_path / "serial.json"
     summary_path = tmp_path / "summary.md"
+    lane_path.parent.mkdir()
 
     _assert_status(_run_metrics_pass(tmp_path, single_path, "-n", "2"), 1)
     _assert_status(
@@ -1198,7 +1333,9 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     _assert_status(
         _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0"), 0
     )
-    _assert_status(_run_merge(lane_path, parallel_path, serial_path, summary_path), 0)
+    _assert_status(
+        _run_merge(lane_path, parallel_path, serial_path, summary_path, (1, 0)), 0
+    )
     one_pass = json.loads(single_path.read_text(encoding="utf-8"))
     merged = json.loads(lane_path.read_text(encoding="utf-8"))
 
@@ -1219,6 +1356,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
                 "xfailed": 0,
                 "xpassed": 0,
             },
+            "workers_lost": [],
         }
     )
     assert merged["certification"] == {"complete": True, "reasons": []}
@@ -1249,7 +1387,9 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     }
     _assert_resource_contract(merged["resources"])
 
-    # Both passes ran with the summary off; the merge writes one table.
+    # Both passes ran with the summary off; the merge writes one table, to its
+    # own summary file and never to GITHUB_STEP_SUMMARY.
+    assert not _github_summary(summary_path).exists()
     summary = summary_path.read_text(encoding="utf-8")
     assert summary.count("## Pytest CI metrics") == 1
     assert merged["inventory"]["node_id_sha256"] in summary
@@ -1275,9 +1415,14 @@ def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
     serial_path = tmp_path / "serial.json"
     lane_dir = tmp_path / "ci-metrics"
     lane_path = lane_dir / "unit-cp312-manylinux-x86_64.json"
-    _run_metrics_pass(tmp_path, parallel_path, "-m", "not serial", "-n", "2")
-    _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0")
-    merge = _run_merge(lane_path, parallel_path, serial_path, tmp_path / "summary.md")
+    lane_dir.mkdir()
+    merge = _run_merge(
+        lane_path,
+        parallel_path,
+        serial_path,
+        tmp_path / "summary.md",
+        _run_both_passes(tmp_path, parallel_path, serial_path),
+    )
     _assert_status(merge, 0)
     merged = json.loads(lane_path.read_text(encoding="utf-8"))
     assert merged["certification"] == {"complete": True, "reasons": []}
@@ -1326,7 +1471,13 @@ def test_a_serial_pass_that_selects_nothing_adds_only_its_overhead(
     )
     before = json.loads(parallel_path.read_text(encoding="utf-8"))
     serial_doc = json.loads(serial_path.read_text(encoding="utf-8"))
-    merged_run = _run_merge(lane_path, parallel_path, serial_path, summary_path)
+    merged_run = _run_merge(
+        lane_path,
+        parallel_path,
+        serial_path,
+        summary_path,
+        (parallel.returncode, serial.returncode),
+    )
 
     assert parallel.returncode == 1, parallel.stdout + parallel.stderr
     assert serial.returncode == 5, serial.stdout + serial.stderr
@@ -1392,6 +1543,7 @@ def _pass_document(
                 "xfailed": 0,
                 "xpassed": 0,
             },
+            "workers_lost": [],
         },
         "phases": {
             name: {"duration_seconds": 1.5}
@@ -1464,14 +1616,14 @@ def _interrupted_document() -> dict[str, Any]:
 def _with_outcome_counts(document: dict[str, Any], **counts: Any) -> dict[str, Any]:
     """Return ``document`` with some ``result.outcomes`` counts replaced.
 
-    The certification is left as it was, as a hand edit would leave it.
+    The certification is left as it was, so only revalidation can refuse it.
     """
     outcomes = {**document["result"]["outcomes"], **counts}
     return {**document, "result": {**document["result"], "outcomes": outcomes}}
 
 
 def _with_unlogged_teardown(document: dict[str, Any]) -> dict[str, Any]:
-    """Return ``document`` with its last teardown unlogged but still certified."""
+    """Return ``document`` with its last teardown unlogged but still stamped complete."""
     edited = copy.deepcopy(document)
     edited["tests"][-1]["teardown_finished"] = False
     return edited
@@ -1491,6 +1643,42 @@ def _without(document: dict[str, Any], key: str) -> dict[str, Any]:
     return {name: value for name, value in document.items() if name != key}
 
 
+def _with_extra_phase(document: dict[str, Any]) -> dict[str, Any]:
+    """Return ``document`` with a fourth session phase, still stamped complete."""
+    edited = copy.deepcopy(document)
+    edited["phases"]["setup"] = {"duration_seconds": 0.5}
+    return edited
+
+
+def _without_phase(document: dict[str, Any], phase: str) -> dict[str, Any]:
+    edited = copy.deepcopy(document)
+    del edited["phases"][phase]
+    return edited
+
+
+def _with_worker_lost(document: dict[str, Any]) -> dict[str, Any]:
+    """Return ``document`` as the plugin certifies it after losing a worker."""
+    edited = copy.deepcopy(document)
+    edited["result"]["workers_lost"] = [
+        {"error": "Not properly terminated", "worker_id": "gw1"}
+    ]
+    edited["certification"] = pytest_ci_metrics.certification(edited)
+    return edited
+
+
+def test_the_phases_are_exactly_the_named_ones() -> None:
+    """Validator and merge share one rule: exactly the SESSION_PHASES."""
+    document = _pass_document(["a.py::t1"])
+    assert set(document["phases"]) == set(pytest_ci_metrics.SESSION_PHASES)
+    for edited in (_with_extra_phase(document), _without_phase(document, "tests")):
+        reasons = validate_lane_document(edited)
+        assert any(reason.startswith("phases has keys ") for reason in reasons)
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
+        document, _pass_document(["b.py::t2"])
+    )
+    assert set(merged["phases"]) == set(pytest_ci_metrics.SESSION_PHASES)
+
+
 @pytest.mark.parametrize(
     ("parallel_exit", "serial_exit", "expected"),
     [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)],
@@ -1499,7 +1687,7 @@ def test_merged_exit_status_keeps_the_worse_pass(
     parallel_exit: int, serial_exit: int, expected: int
 ) -> None:
     """A failure in either pass survives the merge."""
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document(["a.py::t1"], exit_code=parallel_exit),
         _pass_document(["b.py::t2"], exit_code=serial_exit),
     )
@@ -1526,16 +1714,16 @@ def test_a_pass_that_did_not_run_its_selection_is_refused(
     }
 
     with pytest.raises(
-        pytest_ci_metrics.MetricsMergeError,
+        pytest_ci_metrics_merge.MetricsMergeError,
         match=rf"{interrupted_pass} pass: not certified complete "
         rf"\(result\.exit_code is {status}",
     ):
-        pytest_ci_metrics.merge_serial_pass(passes["parallel"], passes["serial"])
+        pytest_ci_metrics_merge.merge_serial_pass(passes["parallel"], passes["serial"])
 
 
 def test_a_parallel_pass_that_selected_nothing_defers_to_the_serial_pass() -> None:
     """A shard whose selection is all serial reports the serial pass's status."""
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document([], exit_code=5),
         _pass_document(["b.py::t2"], exit_code=0),
     )
@@ -1546,7 +1734,7 @@ def test_a_parallel_pass_that_selected_nothing_defers_to_the_serial_pass() -> No
 
 def test_an_empty_serial_pass_keeps_the_parallel_status_and_adds_its_overhead() -> None:
     """Status 5 from a serial pass with no tests neither fails nor hides the run."""
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document(["a.py::t1"], exit_code=0),
         _pass_document([], exit_code=5),
     )
@@ -1564,7 +1752,7 @@ def test_an_empty_serial_pass_keeps_the_parallel_status_and_adds_its_overhead() 
 
 def test_two_passes_that_selected_nothing_report_status_five() -> None:
     """An empty selection in both halves fails as one empty pass would."""
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document([], exit_code=5), _pass_document([], exit_code=5)
     )
 
@@ -1575,9 +1763,10 @@ def test_two_passes_that_selected_nothing_report_status_five() -> None:
 def test_an_inconsistent_document_is_refused_beside_an_empty_serial_pass() -> None:
     """Validation runs before the empty-serial case, so it cannot be bypassed."""
     with pytest.raises(
-        pytest_ci_metrics.MetricsMergeError, match="do not reproduce the inventory"
+        pytest_ci_metrics_merge.MetricsMergeError,
+        match="do not reproduce the inventory",
     ):
-        pytest_ci_metrics.merge_serial_pass(
+        pytest_ci_metrics_merge.merge_serial_pass(
             _pass_document(["a.py::t1"], inventory_ids=["a.py::t1", "a.py::t9"]),
             _pass_document([], exit_code=5),
         )
@@ -1585,7 +1774,7 @@ def test_an_inconsistent_document_is_refused_beside_an_empty_serial_pass() -> No
 
 def test_merged_peaks_take_the_larger_value_of_each_field() -> None:
     """Each RSS peak comes from whichever pass reached it, field by field."""
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document(["a.py::t1"], tree_rss=900, controller_rss=200),
         _pass_document(["b.py::t2"], tree_rss=300, controller_rss=700),
     )
@@ -1599,7 +1788,7 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
     """CPU seconds are summed only when both passes measured them."""
     missing = pytest_ci_metrics._unavailable("seconds", "no procfs")
 
-    merged = pytest_ci_metrics.merge_serial_pass(
+    merged = pytest_ci_metrics_merge.merge_serial_pass(
         _pass_document(["a.py::t1"]),
         _pass_document(["b.py::t2"], cpu=missing),
     )
@@ -1623,7 +1812,7 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         (
             _pass_document(["a.py::t1"]),
             {**_pass_document(["b.py::t2"]), "schema_version": 3},
-            "serial pass: certified complete, but fails validation "
+            "serial pass: certified complete, but fails revalidation "
             r"\(schema_version is 3",
         ),
         (
@@ -1654,7 +1843,7 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         (
             _pass_document(["a.py::t1"]),
             _with_unlogged_teardown(_pass_document(["b.py::t2"])),
-            "serial pass: certified complete, but fails validation "
+            "serial pass: certified complete, but fails revalidation "
             r"\(tests whose teardown report was never logged",
         ),
         (
@@ -1667,6 +1856,23 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
             _with_collection_error(_pass_document(["b.py::t2"])),
             r"serial pass: not certified complete \(collection errors \(1\)",
         ),
+        (
+            _pass_document(["a.py::t1"]),
+            _with_extra_phase(_pass_document(["b.py::t2"])),
+            r"serial pass: certified complete, but fails revalidation "
+            r"\(phases has keys",
+        ),
+        (
+            {**_pass_document(["a.py::t1"]), "kind": "wheel-job-ci-metrics"},
+            _pass_document(["b.py::t2"]),
+            r"parallel pass: certified complete, but fails revalidation "
+            r"\(a top-level kind \('wheel-job-ci-metrics'\)",
+        ),
+        (
+            _pass_document(["a.py::t1"]),
+            _with_worker_lost(_pass_document(["b.py::t2"])),
+            r"serial pass: not certified complete \(workers lost \(1\): gw1: ",
+        ),
     ],
     ids=[
         "duplicate-node",
@@ -1677,66 +1883,20 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         "outcome-count-mismatch",
         "unknown-outcome-count",
         "record-without-outcome",
-        "hand-edited-after-certification",
+        "teardown-unlogged-beside-a-complete-stamp",
         "uncertified",
         "collection-error",
+        "extra-phase",
+        "sidecar-kind",
+        "worker-lost",
     ],
 )
 def test_a_merge_that_cannot_be_exact_is_refused(
     parallel: dict[str, Any], serial: dict[str, Any], message: str
 ) -> None:
     """The merge never writes an inventory or record set it cannot reproduce."""
-    with pytest.raises(pytest_ci_metrics.MetricsMergeError, match=message):
-        pytest_ci_metrics.merge_serial_pass(parallel, serial)
-
-
-@pytest.mark.e2e
-def test_merge_command_writes_no_lane_document_when_the_serial_pass_wrote_nothing(
-    tmp_path: Path,
-) -> None:
-    """A serial pass that crashed before writing metrics leaves no lane document."""
-    parallel_path = tmp_path / "parallel.json"
-    parallel_path.write_text(json.dumps(_pass_document(["a.py::t1"])), encoding="utf-8")
-    output = tmp_path / "ci-metrics" / "unit.json"
-    summary_path = tmp_path / "summary.md"
-
-    result = _run_merge(output, parallel_path, tmp_path / "missing.json", summary_path)
-
-    assert result.returncode == 1
-    assert "serial pass" in result.stderr
-    assert "was not written" in result.stderr
-    assert not output.exists()
-    summary = summary_path.read_text(encoding="utf-8")
-    assert "## Pytest CI metrics: not merged" in summary
-    assert "### Parallel pass only" in summary
-
-
-def _write(path: Path, payload: Any) -> Path:
-    """Write ``payload`` as JSON, or as raw text when it is a string."""
-    text = payload if isinstance(payload, str) else json.dumps(payload)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def _run_merge_in_process(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    parallel: Any,
-    serial: Any,
-) -> tuple[int, Path, str]:
-    """Run ``main(["merge", ...])``; ``None`` leaves an input unwritten."""
-    summary_path = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
-    paths = []
-    for name, payload in (("parallel", parallel), ("serial", serial)):
-        path = tmp_path / f"{name}.json"
-        if payload is not None:
-            _write(path, payload)
-        paths.append(str(path))
-    output = tmp_path / "ci-metrics" / "unit.json"
-    status = pytest_ci_metrics.main(["merge", "--output", str(output), *paths])
-    summary = summary_path.read_text(encoding="utf-8") if summary_path.exists() else ""
-    return status, output, summary
+    with pytest.raises(pytest_ci_metrics_merge.MetricsMergeError, match=message):
+        pytest_ci_metrics_merge.merge_serial_pass(parallel, serial)
 
 
 def _with_node_count(document: dict[str, Any], value: Any) -> dict[str, Any]:
@@ -1753,40 +1913,147 @@ _PARALLEL = _pass_document(["a.py::t1"])
 _SERIAL = _pass_document(["b.py::t2"])
 
 
+def _write(path: Path, payload: Any) -> Path:
+    """Write ``payload`` as JSON, or as raw text when it is a string."""
+    text = payload if isinstance(payload, str) else json.dumps(payload)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _merge_paths(tmp_path: Path) -> dict[str, Path]:
+    """Name the merge's four paths in ``tmp_path``, as the workflow stages them."""
+    return {
+        "parallel": tmp_path / "parallel.json",
+        "serial": tmp_path / "serial.json",
+        "output": tmp_path / "staged-metrics.json",
+        "summary": tmp_path / "staged-summary.md",
+    }
+
+
+def _merge_in_process(
+    paths: dict[str, Path], statuses: tuple[int, int] = (0, 0)
+) -> int:
+    """Run ``main(["merge", ...])`` over ``paths`` with the observed ``statuses``."""
+    return pytest_ci_metrics_merge.main([
+        "merge",
+        "--output",
+        str(paths["output"]),
+        "--summary-output",
+        str(paths["summary"]),
+        "--parallel-status",
+        str(statuses[0]),
+        "--serial-status",
+        str(statuses[1]),
+        str(paths["parallel"]),
+        str(paths["serial"]),
+    ])
+
+
+def _one_error_line(capsys: pytest.CaptureFixture[str]) -> str:
+    """Return the one plain stderr line a refused in-process merge printed."""
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1, lines
+    assert lines[0].startswith("metrics not merged: "), lines[0]
+    return lines[0]
+
+
+@pytest.mark.e2e
+def test_merge_command_writes_nothing_when_the_serial_pass_wrote_nothing(
+    tmp_path: Path,
+) -> None:
+    """A serial pass that crashed before writing metrics leaves no staged files."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+
+    result = _run_merge(
+        paths["output"], paths["parallel"], paths["serial"], paths["summary"], (0, 0)
+    )
+
+    line = _assert_one_error_line(result)
+    assert "serial pass" in line
+    assert "was not written" in line
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+    assert not _github_summary(paths["summary"]).exists()
+
+
+@pytest.mark.e2e
+def test_an_observed_status_that_differs_from_its_document_is_refused(
+    tmp_path: Path,
+) -> None:
+    """The merge refuses a document whose pass was seen to exit otherwise."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+
+    result = _run_merge(
+        paths["output"], paths["parallel"], paths["serial"], paths["summary"], (1, 0)
+    )
+
+    line = _assert_one_error_line(result)
+    assert (
+        "parallel pass: pytest exited 1, but its document records exit status 0" in line
+    )
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+
+
 @pytest.mark.parametrize(
-    ("parallel", "serial", "reason", "parallel_table"),
+    ("serial", "statuses", "accepted"),
     [
-        (None, _SERIAL, "parallel pass: ", False),
-        ("{not json", _SERIAL, "is not valid JSON", False),
-        (_PARALLEL, None, "was not written", True),
-        (_PARALLEL, "{not json", "is not valid JSON", True),
-        (_PARALLEL, "[1, 2]", "does not hold a JSON object", True),
-        (_PARALLEL, _without(_SERIAL, "result"), "missing result", True),
-        (_PARALLEL, _without(_SERIAL, "resources"), "missing resources", True),
-        (
-            _PARALLEL,
-            _with_node_count(_SERIAL, "1"),
-            "inventory.node_count is '1'",
-            True,
-        ),
-        (_PARALLEL, {**_SERIAL, "tests": {}}, "tests is {}", True),
-        (_PARALLEL, _PARALLEL, "ran in both passes", True),
-        (_interrupted_document(), _SERIAL, "not certified complete", True),
-        (_PARALLEL, _interrupted_document(), "not certified complete", True),
-        (_PARALLEL, _with_bare_warning(_SERIAL), "warnings is [", True),
-        (_without(_PARALLEL, "environment"), _SERIAL, "missing environment", False),
-        (
-            _PARALLEL,
-            _with_outcome_counts(_SERIAL, passed=True),
-            "result.outcomes is",
-            True,
-        ),
-        (
-            _PARALLEL,
-            _with_node_count(_SERIAL, 1.0),
-            "inventory.node_count is 1.0",
-            True,
-        ),
+        (_pass_document([], exit_code=5), (0, 5), True),
+        (_pass_document([], exit_code=5), (0, 0), False),
+        (_SERIAL, (0, 5), False),
+        (_pass_document(["b.py::t2"], exit_code=1), (0, 1), True),
+        (_pass_document(["b.py::t2"], exit_code=1), (0, 0), False),
+    ],
+    ids=[
+        "five-observed-and-recorded",
+        "five-recorded-zero-observed",
+        "zero-recorded-five-observed",
+        "one-observed-and-recorded",
+        "one-recorded-zero-observed",
+    ],
+)
+def test_each_observed_status_must_equal_the_recorded_one(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    serial: dict[str, Any],
+    statuses: tuple[int, int],
+    accepted: bool,
+) -> None:
+    """Raw statuses are compared exactly, 5 (nothing selected) included."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], serial)
+
+    status = _merge_in_process(paths, statuses)
+
+    assert (status == 0) is accepted
+    assert paths["output"].exists() is accepted
+    if not accepted:
+        assert "serial pass: pytest exited" in _one_error_line(capsys)
+
+
+@pytest.mark.parametrize(
+    ("parallel", "serial", "reason"),
+    [
+        (None, _SERIAL, "parallel pass: "),
+        ("{not json", _SERIAL, "is not valid JSON"),
+        (_PARALLEL, None, "was not written"),
+        (_PARALLEL, "{not json", "is not valid JSON"),
+        (_PARALLEL, "[1, 2]", "does not hold a JSON object"),
+        (_PARALLEL, _without(_SERIAL, "result"), "missing result"),
+        (_PARALLEL, _without(_SERIAL, "resources"), "missing resources"),
+        (_PARALLEL, _with_node_count(_SERIAL, "1"), "inventory.node_count is '1'"),
+        (_PARALLEL, {**_SERIAL, "tests": {}}, "tests is {}"),
+        (_PARALLEL, _PARALLEL, "ran in both passes"),
+        (_interrupted_document(), _SERIAL, "not certified complete"),
+        (_PARALLEL, _interrupted_document(), "not certified complete"),
+        (_PARALLEL, _with_bare_warning(_SERIAL), "warnings is ["),
+        (_without(_PARALLEL, "environment"), _SERIAL, "missing environment"),
+        (_PARALLEL, _with_outcome_counts(_SERIAL, passed=True), "result.outcomes is"),
+        (_PARALLEL, _with_node_count(_SERIAL, 1.0), "inventory.node_count is 1.0"),
     ],
     ids=[
         "parallel-missing",
@@ -1807,200 +2074,359 @@ _SERIAL = _pass_document(["b.py::t2"])
         "serial-node-count-as-float",
     ],
 )
-def test_a_failed_merge_writes_no_lane_document_and_says_why(
+def test_a_failed_merge_writes_nothing_and_says_why_in_one_line(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
     parallel: Any,
     serial: Any,
     reason: str,
-    parallel_table: bool,
 ) -> None:
-    """Any input or merge failure exits 1, writes no output, and is summarised."""
-    status, output, summary = _run_merge_in_process(
-        tmp_path, monkeypatch, parallel, serial
-    )
+    """Any input or merge failure exits 1, stages nothing and prints one line."""
+    github_summary = tmp_path / "github-step-summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(github_summary))
+    paths = _merge_paths(tmp_path)
+    for name, payload in (("parallel", parallel), ("serial", serial)):
+        if payload is not None:
+            _write(paths[name], payload)
+
+    status = _merge_in_process(paths)
 
     assert status == 1
-    assert not output.exists()
-    assert "## Pytest CI metrics: not merged" in summary
-    assert f"`{output}` was not written: " in summary
-    assert reason in summary
-    assert ("### Parallel pass only" in summary) is parallel_table
-    assert summary.count("| Collected tests |") == int(parallel_table)
+    assert reason in _one_error_line(capsys)
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+    assert not github_summary.exists()
 
 
-def test_a_failed_merge_removes_a_stale_lane_document(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("existing", ["output", "summary"])
+def test_an_output_that_exists_already_is_refused_and_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], existing: str
 ) -> None:
-    """A lane document left at the output path never survives a failed merge."""
-    stale = tmp_path / "ci-metrics" / "unit.json"
-    stale.parent.mkdir()
-    stale.write_text("{}", encoding="utf-8")
+    """The merge writes only new files, and never touches one it did not create."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    paths[existing].write_text("left by someone else\n", encoding="utf-8")
 
-    status, output, _ = _run_merge_in_process(
-        tmp_path, monkeypatch, _interrupted_document(), _SERIAL
-    )
+    status = _merge_in_process(paths)
 
     assert status == 1
-    assert output == stale
-    assert not output.exists()
+    assert "exists already" in _one_error_line(capsys)
+    assert paths[existing].read_text(encoding="utf-8") == "left by someone else\n"
+    other = "summary" if existing == "output" else "output"
+    assert not paths[other].exists()
 
 
-def test_the_output_may_not_overwrite_an_input(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.skipif(
+    not hasattr(os, "symlink") or sys.platform == "win32",
+    reason="creating a symlink needs privileges on Windows",
+)
+def test_a_dangling_symlink_at_an_output_is_refused_and_kept(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Naming an input as the output is refused, and the input is kept."""
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
-    parallel = _write(tmp_path / "parallel.json", _PARALLEL)
-    serial = _write(tmp_path / "serial.json", _SERIAL)
-    before = parallel.read_bytes()
+    """A symlink to nowhere still names a file the merge did not create."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    paths["output"].symlink_to(tmp_path / "nowhere.json")
 
-    status = pytest_ci_metrics.main([
-        "merge",
-        "--output",
-        str(parallel),
-        str(parallel),
-        str(serial),
-    ])
+    status = _merge_in_process(paths)
 
     assert status == 1
-    assert parallel.read_bytes() == before
-    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "must differ from both input documents" in summary
-    # The parallel document is still read, so its own table is shown.
-    assert "### Parallel pass only" in summary
-    assert summary.count("| Collected tests | 1 |") == 1
+    assert "exists already" in _one_error_line(capsys)
+    assert paths["output"].is_symlink()
+    assert not (tmp_path / "nowhere.json").exists()
 
 
-def test_an_input_beside_the_output_survives_the_merge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def _alias_output_to_summary(paths: dict[str, Path]) -> None:
+    paths["summary"] = paths["output"].parent / "." / paths["output"].name
+
+
+def _alias_serial_to_parallel(paths: dict[str, Path]) -> None:
+    paths["serial"] = paths["parallel"]
+
+
+def _hard_link_serial_to_parallel(paths: dict[str, Path]) -> None:
+    paths["serial"].unlink()
+    os.link(paths["parallel"], paths["serial"])
+
+
+def _output_names_an_input(paths: dict[str, Path]) -> None:
+    paths["output"] = paths["parallel"]
+
+
+@pytest.mark.parametrize(
+    ("alias", "reason"),
+    [
+        (_alias_output_to_summary, "--output"),
+        (_alias_serial_to_parallel, "parallel"),
+        (_hard_link_serial_to_parallel, "parallel"),
+        (_output_names_an_input, "exists already"),
+    ],
+    ids=[
+        "output-is-summary",
+        "serial-is-parallel",
+        "serial-hard-links-parallel",
+        "output-is-an-input",
+    ],
+)
+def test_two_paths_naming_one_file_are_refused(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    alias: Any,
+    reason: str,
 ) -> None:
-    """An input named like a fixed temporary file (``OUTPUT.tmp``) is never written."""
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
-    output = tmp_path / "x.json"
-    parallel = _write(tmp_path / "x.json.tmp", _PARALLEL)
-    serial = _write(tmp_path / "serial.json", _SERIAL)
-    before = {path: path.read_bytes() for path in (parallel, serial)}
+    """Paths alias by resolved path, or as one existing file (os.path.samefile)."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    alias(paths)
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
 
-    status = pytest_ci_metrics.main([
-        "merge",
-        "--output",
-        str(output),
-        str(parallel),
-        str(serial),
-    ])
-
-    assert status == 0
-    assert {path: path.read_bytes() for path in (parallel, serial)} == before
-    assert json.loads(output.read_text(encoding="utf-8"))["certification"] == {
-        "complete": True,
-        "reasons": [],
-    }
-    assert sorted(path.name for path in tmp_path.iterdir()) == [
-        "serial.json",
-        "summary.md",
-        "x.json",
-        "x.json.tmp",
-    ]
-
-
-def test_a_summary_that_cannot_be_written_fails_the_merge(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The summary is written before the document is published, so its failure
-    leaves no lane document and no temporary file behind."""
-    summary_dir = tmp_path / "summary-is-a-directory"
-    summary_dir.mkdir()
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_dir))
-    parallel = _write(tmp_path / "parallel.json", _PARALLEL)
-    serial = _write(tmp_path / "serial.json", _SERIAL)
-    output = tmp_path / "ci-metrics" / "unit.json"
-
-    status = pytest_ci_metrics.main([
-        "merge",
-        "--output",
-        str(output),
-        str(parallel),
-        str(serial),
-    ])
+    status = _merge_in_process(paths)
 
     assert status == 1
-    assert not output.exists()
-    assert list(output.parent.iterdir()) == []
-    assert list(summary_dir.iterdir()) == []
-    assert f"the step summary {summary_dir} could not be written" in (
-        capsys.readouterr().err
-    )
+    line = _one_error_line(capsys)
+    assert reason in line
+    if reason != "exists already":
+        assert "name the same file" in line
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
 
 
-@pytest.mark.parametrize("refused", [False, True], ids=["publish-fails", "refused"])
+def test_a_failure_after_staging_removes_only_what_the_merge_created(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The document staged before a failed summary write is removed; the rest stay."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    unrelated = _write(tmp_path / "unrelated.json", {"keep": True})
+    paths["summary"] = tmp_path / "no-such-directory" / "summary.md"
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+
+    status = _merge_in_process(paths)
+
+    assert status == 1
+    assert "FileNotFoundError" in _one_error_line(capsys)
+    assert not paths["output"].exists()
+    assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+    assert json.loads(unrelated.read_text(encoding="utf-8")) == {"keep": True}
+
+
 def test_a_cleanup_failure_is_reported_beside_the_reason(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    refused: bool,
 ) -> None:
-    """An output that cannot be removed is reported, and the reason is kept.
+    """A staged file that cannot be removed is named on the same one line."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    paths["summary"] = tmp_path / "no-such-directory" / "summary.md"
 
-    A directory at the output path can be neither replaced nor unlinked. When
-    the inputs merge, the summary has already shown the merged table, so the
-    failure block follows it and says the table was not published.
-    """
-    summary_path = tmp_path / "summary.md"
-    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
-    parallel = _write(
-        tmp_path / "parallel.json", _interrupted_document() if refused else _PARALLEL
-    )
-    serial = _write(tmp_path / "serial.json", _SERIAL)
-    output = tmp_path / "ci-metrics" / "unit.json"
-    (output / "occupied").mkdir(parents=True)
+    def refuse_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError(f"cannot remove {self.name}")
 
-    status = pytest_ci_metrics.main([
-        "merge",
-        "--output",
-        str(output),
-        str(parallel),
-        str(serial),
-    ])
+    monkeypatch.setattr(pytest_ci_metrics_merge.Path, "unlink", refuse_unlink)
+    status = _merge_in_process(paths)
+    monkeypatch.undo()
 
     assert status == 1
-    err = capsys.readouterr().err
-    summary = summary_path.read_text(encoding="utf-8")
-    reason = (
-        "parallel pass: not certified complete"
-        if refused
-        else "the merged table above was not published"
+    line = _one_error_line(capsys)
+    assert "FileNotFoundError" in line
+    assert f"; also: {paths['output']} could not be removed" in line
+
+
+def test_any_exception_at_the_command_boundary_is_one_line(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unexpected error inside the merge is caught, reported and exits 1."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+
+    def explode(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("unexpected\nsecond line")
+
+    monkeypatch.setattr(pytest_ci_metrics_merge, "merge_serial_pass", explode)
+    status = _merge_in_process(paths)
+
+    assert status == 1
+    assert _one_error_line(capsys) == (
+        "metrics not merged: RuntimeError: unexpected second line"
     )
-    assert reason in err
-    assert reason in summary
-    assert f"an earlier {output} could not be removed" in err
-    assert f"[X] Also: an earlier {output} could not be removed" in summary
-    assert summary.count("## Pytest CI metrics: not merged") == 1
-    assert ("## Pytest CI metrics\n" in summary) is not refused
-    assert sorted(path.name for path in output.parent.iterdir()) == ["unit.json"]
+    assert not paths["output"].exists()
 
 
-def test_a_successful_merge_writes_the_lane_document_and_labels_the_passes(
+def _huge_duration_document() -> str:
+    """Return a stamped-complete document whose session took 10**400 seconds."""
+    document = copy.deepcopy(_PARALLEL)
+    document["phases"]["session"]["duration_seconds"] = 10**400
+    return json.dumps(document)
+
+
+def _deeply_nested_document() -> str:
+    """Return JSON nested far deeper than the decoder's recursion limit."""
+    depth = 200_000
+    return '{"tests": ' + "[" * depth + "]" * depth + "}"
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize(
+    ("serial", "reason"),
+    [
+        (_huge_duration_document(), "phases.session.duration_seconds is 1000"),
+        (_deeply_nested_document(), "RecursionError: "),
+    ],
+    ids=["integer-duration-10-to-the-400", "deep-nesting"],
+)
+def test_a_pathological_document_fails_cleanly_through_the_cli(
+    tmp_path: Path, serial: str, reason: str
+) -> None:
+    """Overflow and recursion end as one line, and an unrelated file is untouched."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], serial)
+    unrelated = _write(tmp_path / "unrelated.json", {"keep": True})
+    before = unrelated.read_bytes()
+
+    result = _run_merge(
+        paths["output"], paths["parallel"], paths["serial"], paths["summary"], (0, 0)
+    )
+
+    assert reason in _assert_one_error_line(result)
+    assert unrelated.read_bytes() == before
+    assert not paths["output"].exists()
+    assert not paths["summary"].exists()
+
+
+def test_a_usage_error_is_one_line(capsys: pytest.CaptureFixture[str]) -> None:
+    """argparse's usage text is replaced by one plain line, with exit status 2."""
+    with pytest.raises(SystemExit) as stopped:
+        pytest_ci_metrics_merge.main(["merge", "--output", "x.json"])
+
+    assert stopped.value.code == 2
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1, lines
+    assert "the following arguments are required" in lines[0]
+
+
+@pytest.mark.e2e
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes and umask")
+@pytest.mark.parametrize(("umask", "mode"), [(0o077, 0o600), (0o022, 0o644)])
+def test_staged_files_honour_the_process_umask(
+    tmp_path: Path, umask: int, mode: int
+) -> None:
+    """Both staged files get 0o666 less the umask, and nothing chmods them."""
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+
+    result = _run_merge(
+        paths["output"],
+        paths["parallel"],
+        paths["serial"],
+        paths["summary"],
+        (0, 0),
+        umask=umask,
+    )
+
+    _assert_status(result, 0)
+    for name in ("output", "summary"):
+        assert paths[name].stat().st_mode & 0o777 == mode, name
+
+
+def test_a_successful_merge_stages_the_document_and_its_summary(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The output and the summary describe both passes; the inputs are kept."""
-    status, output, summary = _run_merge_in_process(
-        tmp_path, monkeypatch, _PARALLEL, _SERIAL
-    )
+    """The staged files describe both passes; inputs stay, GITHUB_STEP_SUMMARY too."""
+    github_summary = tmp_path / "github-step-summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(github_summary))
+    paths = _merge_paths(tmp_path)
+    _write(paths["parallel"], _PARALLEL)
+    _write(paths["serial"], _SERIAL)
+    before = {name: paths[name].read_bytes() for name in ("parallel", "serial")}
+
+    status = _merge_in_process(paths)
 
     assert status == 0
-    merged = json.loads(output.read_text(encoding="utf-8"))
+    merged = json.loads(paths["output"].read_text(encoding="utf-8"))
     assert merged["inventory"]["node_count"] == 2
-    assert (tmp_path / "parallel.json").is_file()
+    assert merged["certification"] == {"complete": True, "reasons": []}
+    assert {name: paths[name].read_bytes() for name in ("parallel", "serial")} == before
+    assert not github_summary.exists()
+    summary = paths["summary"].read_text(encoding="utf-8")
     assert summary.count("## Pytest CI metrics") == 1
     assert "| Effective workers (parallel pass) | 1 |" in summary
     assert "| Serial pass tests | 1 |" in summary
     assert "| Serial pass session | 1.500 s |" in summary
 
 
+def test_the_merged_document_carries_only_fields_a_lane_document_owns(
+    tmp_path: Path,
+) -> None:
+    """Unknown keys stay behind, and both lint readers take the merged tests.
+
+    The staged document is moved to a name a source lane uses, as the workflow
+    moves it, so each reader infers the lane and none skips the file.
+    """
+    parallel = copy.deepcopy(_PARALLEL)
+    parallel["unknown_top_level"] = {"kept": False}
+    parallel["execution"]["unknown_execution"] = 1
+    parallel["tests"][0]["unknown_record"] = 1
+    parallel["certification"] = pytest_ci_metrics.certification(parallel)
+    assert parallel["certification"]["complete"] is True
+
+    merged = pytest_ci_metrics_merge.merge_serial_pass(parallel, _SERIAL)
+
+    assert set(merged) == {
+        "certification",
+        "environment",
+        "execution",
+        "generated_at",
+        "inventory",
+        "phases",
+        "resources",
+        "result",
+        "schema_version",
+        "tests",
+        "warnings",
+    }
+    assert "unknown_execution" not in merged["execution"]
+    assert all("unknown_record" not in record for record in merged["tests"])
+
+    lane_dir = tmp_path / "ci-metrics"
+    lane_dir.mkdir()
+    lane_path = _write(lane_dir / "unit-cp312-manylinux-x86_64.json", merged)
+    node_ids = {"a.py::t1", "b.py::t2"}
+    for phase in check_cost_markers.PHASES:
+        skipped: list[str] = []
+        costs, sources = check_cost_markers.load_tests(
+            [lane_dir], phase=phase, skipped=skipped
+        )
+        assert (skipped, sources) == ([], [lane_path.name])
+        assert {cost.node_id for cost in costs} == node_ids
+    skipped = []
+    (artefact,) = check_test_duration.load_artefacts([lane_dir], skipped=skipped)
+    assert skipped == []
+    assert {cost.node_id for cost in artefact.tests} == node_ids
+
+
+def test_a_top_level_kind_is_never_certified() -> None:
+    """The lint readers skip a document with a sidecar kind, so it never validates."""
+    document = {**_PARALLEL, "kind": "wheel-job-ci-metrics"}
+
+    reasons = validate_lane_document(document)
+
+    assert any(reason.startswith("a top-level kind ") for reason in reasons)
+
+
 def test_a_document_from_one_pass_keeps_the_plain_labels() -> None:
     """Without a serial pass the worker rows need no scope."""
-    lines = "\n".join(pytest_ci_metrics._summary_lines(_PARALLEL))
+    lines = "\n".join(pytest_ci_metrics.summary_lines(_PARALLEL))
 
     assert "| Effective workers | 1 |" in lines
     assert "parallel pass" not in lines

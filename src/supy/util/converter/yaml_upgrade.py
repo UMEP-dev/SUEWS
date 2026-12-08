@@ -1843,8 +1843,23 @@ def _migrate_2026_6_dev8_to_2026_6_dev9(cfg: dict, *, migration_context=None) ->
             candidate
         )
         candidate = _clear_pre_dev24_day_night_profiles_for_dev9_candidate(candidate)
+        # The later deltas have not run yet, so bring the throwaway copy the
+        # rest of the way as the 2026.6.dev24 -> dev25 step does (older
+        # spellings, STEBBS and control-file shapes); its messages belong to
+        # that step and are discarded here.
+        token = _LOG_SINK.set([])
+        try:
+            candidate = _migrate_2026_6_dev24_to_2026_6_dev25(candidate)
+        finally:
+            _LOG_SINK.reset(token)
         candidate["schema_version"] = CURRENT_SCHEMA_VERSION
-        SUEWSConfig.model_validate(candidate)
+        try:
+            SUEWSConfig.model_validate(candidate)
+        except ValueError as exc:  # pydantic.ValidationError is a ValueError
+            raise YamlUpgradeError(
+                "The converted configuration does not load under the current "
+                f"schema, so no soil conversion was written: {exc}"
+            ) from exc
         logs.append(f"legacy xsmd conversion confirmed; original method {context.original_method}; "
                     f"input_sha256={context.forcing_manifest['input_sha256']}; "
                     f"output_sha256={context.forcing_manifest['output_sha256']}")
@@ -3926,6 +3941,8 @@ def _loader_rename_tables() -> dict:
             fr.STEBBSPROPERTIES_DEV12_RENAMES,
         ),
         "CO2Params": (fr.CO2PARAMS_RENAMES,),
+        # Roof and wall layers applied the surface renames themselves.
+        "BuildingLayer": (fr.SURFACEPROPERTIES_RENAMES,),
     }
 
 
@@ -4052,11 +4069,17 @@ def _move_loader_control_files(control: dict, path: str) -> None:
     if "forcing_file" in control:
         legacy = control.pop("forcing_file")
         forcing = control.get("forcing")
-        if isinstance(forcing, dict):
-            forcing.setdefault("file", legacy)
+        if isinstance(forcing, dict) and "file" in forcing:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.forcing_file {legacy!r}: "
+                f"{path}.forcing.file is also given and wins"
+            )
         else:
-            control["forcing"] = {"file": legacy}
-        _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
+            if isinstance(forcing, dict):
+                forcing["file"] = legacy
+            else:
+                control["forcing"] = {"file": legacy}
+            _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
     if "output_file" in control:
         legacy = control.pop("output_file")
         if "output" in control:
@@ -4163,8 +4186,9 @@ def _is_routine_message(message: str) -> bool:
 def to_current_schema(document) -> CurrentSchemaDocument:
     """Bring a loaded YAML mapping to the current schema, in memory.
 
-    The one place that decides what an older document means; the loader,
-    ``suews validate`` and ``suews convert`` all read labels through it. An
+    The one place that decides what an older document means for loading:
+    every mapping route of ``SUEWSConfig`` and ``suews validate`` read labels
+    through it. It runs the same conversion routes as ``suews convert``. An
     unlabelled document, or one labelled with the current schema, is
     returned unchanged (the loader reads it strictly). A document labelled
     with an older schema is converted by that schema's route and stamped
@@ -4176,7 +4200,8 @@ def to_current_schema(document) -> CurrentSchemaDocument:
         return CurrentSchemaDocument(document)
     raw_label = document["schema_version"]
     if isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float)):
-        # Not a version at all: the loader's own field check names the error.
+        # Not a version at all: left for the loader to refuse (it is not
+        # converted, and no conversion route is guessed from it).
         return CurrentSchemaDocument(document)
     label = str(raw_label)
     if label == CURRENT_SCHEMA_VERSION:

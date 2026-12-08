@@ -335,54 +335,78 @@ def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
     )
 
 
-def _with_loader_era_spellings(doc: dict) -> tuple[dict, list[str]]:
-    """Put back every per-class old spelling the 2026.6.dev24 loader accepted."""
-    from supy.util.converter.yaml_upgrade import (
-        _loader_rename_tables,
-        _model_classes_in,
-    )
+# Placements of an older spelling that the 2026.6.dev24 loader did not
+# repair either (it read them as something else or refused them), as
+# (parent key, older spelling): checked against master on 8 Dec 2026.
+_NOT_LOADER_REPAIRS = {
+    ("properties", "stebbs_method"),
+    ("properties", "stebbsmethod"),
+    ("snow", "ohm_threshsw"),
+    ("snow", "ohm_threshwd"),
+}
 
-    tables = _loader_rename_tables()
+
+def _older_spellings_by_name() -> dict[str, list[str]]:
+    """Every older spelling in the rename tables, keyed by today's name.
+
+    Read from ``field_renames`` directly, not from the converter's own map
+    of which class applies which table, so a table the converter leaves
+    out shows up as a failed load.
+    """
+    from supy.data_model.core import field_renames
+
+    by_new: dict[str, set[str]] = {}
+    for name in dir(field_renames):
+        table = getattr(field_renames, name)
+        if "RENAME" not in name or not isinstance(table, dict):
+            continue
+        for old, new in table.items():
+            if isinstance(old, str) and isinstance(new, str) and old != new:
+                by_new.setdefault(new, set()).add(old)
+    return {new: sorted(olds) for new, olds in by_new.items()}
+
+
+def _with_loader_era_spellings(doc: dict, pick: int = 0) -> tuple[dict, list[str]]:
+    """Put an older spelling in place of every name that has one, at every node."""
+    by_new = _older_spellings_by_name()
     doc = copy.deepcopy(doc)
     done: list[str] = []
 
-    def walk(node, cls, path):
+    def walk(node, parent, path):
         if isinstance(node, list):
             for index, item in enumerate(node):
-                walk(item, cls, f"{path}[{index}]")
+                walk(item, parent, f"{path}[{index}]")
             return
         if not isinstance(node, dict):
             return
-        inverse: dict = {}
-        for base in reversed(cls.__mro__):
-            for table in tables.get(base.__name__, ()):
-                for old, new in table.items():
-                    inverse.setdefault(new, []).append(old)
-        fields = getattr(cls, "model_fields", {})
         for key in list(node):
-            info = fields.get(key)
-            if info is not None and isinstance(node[key], (dict, list)):
-                for child in _model_classes_in(info.annotation):
-                    if child.__name__ not in {"RefValue", "Reference"}:
-                        walk(node[key], child, f"{path}.{key}")
+            walk(node[key], key, f"{path}.{key}")
         for key in list(node):
-            olds = [o for o in inverse.get(key, []) if o not in node and o != key]
+            olds = [
+                old
+                for old in by_new.get(key, ())
+                if old not in node and (parent, old) not in _NOT_LOADER_REPAIRS
+            ]
             if olds:
-                node[olds[0]] = node.pop(key)
-                done.append(f"{path}.{key}")
+                old = olds[pick if pick < len(olds) else -1]
+                node[old] = node.pop(key)
+                done.append(f"{path}.{key}<-{old}")
 
-    walk(doc, SUEWSConfig, "")
+    walk(doc, None, "")
     return doc, done
 
 
 def test_dev24_file_with_old_spellings_loads_as_current_sample():
     """A dev24-labelled file using the spellings that loader repaired loads unchanged."""
     current = _sample()
-    old, renamed = _with_loader_era_spellings(current)
-    old["schema_version"] = "2026.6.dev24"
+    expected = _dump(SUEWSConfig.from_dict(current))
+    for pick in (0, -1):
+        old, renamed = _with_loader_era_spellings(current, pick)
+        old["schema_version"] = "2026.6.dev24"
 
-    assert len(renamed) > 50
-    assert _dump(SUEWSConfig.from_dict(old)) == _dump(SUEWSConfig.from_dict(current))
+        assert len(renamed) > 300
+        assert any("vertical_layers.roofs[0].state_limit<-" in r for r in renamed)
+        assert _dump(SUEWSConfig.from_dict(old)) == expected, pick
 
 
 def test_dev24_file_with_old_spellings_refused_when_labelled_current():
@@ -486,3 +510,54 @@ def test_refusal_names_the_label_the_file_had(tmp_path):
     message = str(excinfo.value)
     assert "zz_retired_switch" in message
     assert "2026.6.dev24" in message
+
+
+def test_converter_rename_tables_name_live_model_classes():
+    """Each class the dev24 -> dev25 step names is still a configuration class."""
+    from supy.util.converter.yaml_upgrade import (
+        _loader_rename_tables,
+        _model_classes_in,
+    )
+
+    seen: set[str] = set()
+    pending = [SUEWSConfig]
+    while pending:
+        cls = pending.pop()
+        for base in cls.__mro__:
+            seen.add(base.__name__)
+        for info in getattr(cls, "model_fields", {}).values():
+            for child in _model_classes_in(info.annotation):
+                if child.__name__ not in seen:
+                    pending.append(child)
+
+    assert set(_loader_rename_tables()) <= seen
+
+
+def test_model_validate_reads_a_mapping_as_current():
+    """``model_validate`` is the plain Pydantic entry: it does not convert labels."""
+    data = _sample()
+    data["schema_version"] = "2026.5"
+
+    config = SUEWSConfig.model_validate(data)
+
+    assert config.schema_version == "2026.5"
+    with pytest.raises(Exception, match="netradiationmethod"):
+        SUEWSConfig.model_validate(_with_old_physics_spelling(data))
+
+
+def test_dev24_forcing_file_beside_forcing_block_is_reported_as_dropped(caplog):
+    """When both spellings are given, the notice says the older one was dropped."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev24"
+    data["model"]["control"]["forcing_file"] = {"value": "other.txt"}
+
+    with caplog.at_level(logging.WARNING, logger="SuPy"):
+        loaded = SUEWSConfig.from_dict(data)
+
+    notice = next(
+        r.getMessage()
+        for r in caplog.records
+        if "converted in memory" in r.getMessage()
+    )
+    assert "dropped model.control.forcing_file" in notice
+    assert "other.txt" not in str(loaded.model.control.forcing.file)

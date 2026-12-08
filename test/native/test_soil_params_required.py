@@ -334,6 +334,14 @@ def test_cli_convert_refuses_missing_or_null_soil_depth_on_active_positive_capac
     assert result.exit_code == 1, result.output
     assert not output.exists()
     msg = " ".join(result.output.split())
+    if form.startswith("legacy-alias"):
+        # ``soildepth`` was replaced at schema 2026.5, before these labels: the
+        # converter refuses the spelling before any step reads its value (#2718).
+        site_index = 1 if second_site else 0
+        location = f"sites[{site_index}].properties.land_cover.{surface}.soildepth"
+        assert f"'{location}' was replaced at schema 2026.5" in msg
+        assert "today's name is 'soil_depth'" in msg
+        return
     assert site["name"] in msg
     assert str(site["gridiv"]) in msg
     assert surface in msg

@@ -1000,25 +1000,6 @@ def test_building_layers_carry_the_surface_renames():
 # -- One spelling per field ---------------------------------------------------
 
 
-def test_rename_key_keeps_the_place_and_never_overwrites():
-    """The one rename step keeps a key's place and refuses a held target."""
-    node = {"a": 1, "soilstorecap": 2, "z": 3}
-    assert fn.rename_key(node, "RoofLayer", "soilstorecap", "soil_store_capacity")
-    assert list(node) == ["a", "soil_store_capacity", "z"]
-    assert not fn.rename_key(node, "RoofLayer", "soilstorecap", "soil_store_capacity")
-
-    held = {"soilstorecap": 2, "soil_store_capacity": 5}
-    with pytest.raises(fn.SpellingClashError) as caught:
-        fn.rename_key(held, "RoofLayer", "soilstorecap", "soil_store_capacity", "roof")
-    assert held == {"soilstorecap": 2, "soil_store_capacity": 5}
-    assert caught.value.location == "roof"
-    [clash] = caught.value.clashes
-    assert [(s.spelling, s.role, s.changed_at) for s in clash.spellings] == [
-        ("soil_store_capacity", "newer", None),
-        ("soilstorecap", "old", "2026.5"),
-    ]
-
-
 def test_spellings_by_age_follow_the_last_time_a_spelling_was_left():
     """A round trip leaves the name it returned to as the newest spelling."""
     aged = fn.spellings_by_age(
@@ -1049,19 +1030,18 @@ def test_an_accepted_spelling_is_described_as_accepted():
     assert "replaced" not in message
 
 
-def test_rename_key_refuses_a_later_spelling_its_hop_never_reaches():
-    """The guard checks the whole field, not only the hop's target."""
+def _site_node(container: str, node: dict) -> dict:
+    return {"sites": [{"properties": {container: node}}]}
+
+
+def test_a_clash_is_found_across_more_than_one_rename():
+    """Identity covers the whole field, not one rename's two ends."""
     node = {"DeepSoilTemperature": 1, "temperature_air_annual_mean": 2}
-    with pytest.raises(fn.SpellingClashError) as caught:
-        fn.rename_key(
-            node, "StebbsProperties", "DeepSoilTemperature", "AnnualMeanAirTemperature"
-        )
-    [clash] = caught.value.clashes
+    [clash] = fn.find_spelling_clashes(_site_node("stebbs", node))
     assert [s.spelling for s in clash.spellings] == [
         "temperature_air_annual_mean",
         "DeepSoilTemperature",
     ]
-    assert node == {"DeepSoilTemperature": 1, "temperature_air_annual_mean": 2}
 
 
 def test_find_spelling_clashes_ignores_key_order_and_ranks_live_spellings():
@@ -1091,7 +1071,7 @@ def test_spellings_the_ledger_cannot_rank_keep_neither():
     assert "(keep only one of them)" in str(error)
 
 
-def test_rename_key_names_every_spelling_of_the_field_once():
+def test_a_field_written_three_ways_is_one_clash():
     """A field written three ways gives one clash with one newer spelling."""
     node = {
         "WaterTankWaterVolume": 1,
@@ -1099,43 +1079,12 @@ def test_rename_key_names_every_spelling_of_the_field_once():
         "hot_water_tank_volume": 3,
         "unrelated": 4,
     }
-    with pytest.raises(fn.SpellingClashError) as caught:
-        fn.rename_key(
-            node,
-            "ArchetypeProperties",
-            "WaterTankWaterVolume",
-            "water_tank_water_volume",
-        )
-    [clash] = caught.value.clashes
+    [clash] = fn.find_spelling_clashes(_site_node("building_archetype", node))
     assert [(s.spelling, s.role) for s in clash.spellings] == [
         ("hot_water_tank_volume", "newer"),
         ("water_tank_water_volume", "old"),
         ("WaterTankWaterVolume", "old"),
     ]
-    assert list(node) == [
-        "WaterTankWaterVolume",
-        "water_tank_water_volume",
-        "hot_water_tank_volume",
-        "unrelated",
-    ]
-
-
-def test_drop_key_removes_one_spelling_and_refuses_two():
-    """Dropping a retired field never removes two values of one field."""
-    node = {"building_type": 1, "other": 2}
-    assert fn.drop_key(node, "ArchetypeProperties", "building_type")
-    assert node == {"other": 2}
-    assert not fn.drop_key(node, "ArchetypeProperties", "building_type")
-    node = {"BuildingType": 1, "building_type": 2}
-    with pytest.raises(fn.SpellingClashError) as caught:
-        fn.drop_key(node, "ArchetypeProperties", "building_type", "arch")
-    assert caught.value.location == "arch"
-    [clash] = caught.value.clashes
-    assert [(s.spelling, s.role, s.changed_at) for s in clash.spellings] == [
-        ("building_type", "newer", None),
-        ("BuildingType", "old", "2026.5"),
-    ]
-    assert node == {"BuildingType": 1, "building_type": 2}
 
 
 def test_every_shipped_release_is_a_harvested_point():

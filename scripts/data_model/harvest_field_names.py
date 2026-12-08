@@ -10,13 +10,14 @@ checked against (``test/unit/test_field_names.py``):
    pops as code (``props.pop("soil_observation")``) are recorded the same way.
 2. Schema history. The data-model classes are parsed at each formal release
    tag (including 2026.6.5, cut from a release branch after the 2026.5 dev
-   cycle) and at the last commit of every schema version from ``2026.5.dev1``;
-   each field that appears or disappears in a class between two consecutive
+   cycle) and at the last first-parent commit that carried each later label:
+   ``2026.5`` (the label throughout that dev cycle) and every
+   ``2026.6.devN``. Schemas before 2026.5 have their release tags only. Each
+   field that appears or disappears in a class between two consecutive
    points is recorded with the version that changed it.
 3. Sample spellings. The sample configuration (``sample_config.yml``) at
-   each point above (each release tag, and the last commit of each schema
-   version) is walked key by key; each key that appears or disappears is
-   recorded the same way. The release fixtures under ``test/`` are not read.
+   each point above is walked key by key; each key that appears or
+   disappears is recorded the same way. The release fixtures under ``test/`` are not read.
 
 Needs full git history (``git fetch --unshallow``) and PyYAML. Run from the
 repository root::
@@ -337,7 +338,7 @@ def _tags_by(revision: str, tags) -> list[tuple[str, str, str]]:
 
 
 def _points(revision: str) -> list[tuple[str, str, str]]:
-    """Return (label, schema version, sha): release tags, then each version's last commit."""
+    """Return (label, schema version, sha): release tags, then each later label's last commit."""
     points = _tags_by(revision, RELEASES)
     last: dict[str, str] = {}
     log = _git(

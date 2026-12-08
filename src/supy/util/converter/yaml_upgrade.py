@@ -25,8 +25,12 @@ from typing import Callable, Optional, Union
 import yaml
 
 from ...constants import C2K
-from ...data_model.core import field_names
-from ...data_model.core.field_names import SpellingClashError
+from ...data_model.core.field_names import (
+    OldSpellingError,
+    SpellingClashError,
+    find_old_spellings,
+    find_spelling_clashes,
+)
 from ...data_model.core.field_renames import (
     ALL_FIELD_RENAMES,
     ARCHETYPEPROPERTIES_RENAMES,
@@ -3698,33 +3702,77 @@ class YamlSpellingClashError(SpellingClashError, YamlUpgradeError):
 
 def _refuse_spelling_clashes(cfg: dict) -> None:
     """Refuse *cfg*, as written, if it spells a field twice (by ledger identity)."""
-    clashes = field_names.find_spelling_clashes(cfg)
+    clashes = find_spelling_clashes(cfg)
     if clashes:
         raise YamlSpellingClashError(clashes[0].location, clashes)
 
 
-def _rename_to_label(cfg: dict, version: str) -> dict:
-    """Rename every old spelling in *cfg* to its name at the file's label *version*.
+class YamlOldSpellingError(OldSpellingError, YamlUpgradeError):
+    """Raised when the input YAML writes a name replaced before its own label.
 
-    Runs before the version steps, so each old spelling (an old name in a
-    file labelled later than its rename, or one no step covers) becomes the
-    name the steps for that label expect, and the steps then carry key and
-    value to today, value migrations included. The ledger's
-    :func:`field_names.rename_to_version` does the work with the field
-    identity the entry check uses, never overwrites, renames keys only (a
-    spelling of a field a fold moved into a block stays as written, for the
-    steps and the loader), and leaves spellings newer than the label and
-    guarded spellings (whose move changes the value; see
-    :func:`field_names.guarded_spellings`) as written. A second spelling is
-    refused as a :class:`YamlSpellingClashError`.
+    The ledger records when each field name was replaced; a file labelled
+    later than that cannot have been written under the label with the old
+    name, so no version step for the label renames it and the converter does
+    not guess which era the value belongs to (Ting Sun, 8 Dec 2026). The
+    message names the spelling, the label, today's name and the oldest
+    schema the spellings belong to, for ``suews convert -f``.
     """
-    try:
-        cfg, renamed = field_names.rename_to_version(cfg, version)
-    except SpellingClashError as err:
-        raise YamlSpellingClashError(err.location, err.clashes) from None
-    for where, old, new in renamed:
-        _log(f"[yaml-upgrade] Renamed old field name {where or '<root>'}.{old} -> {new}")
-    return cfg
+
+
+def _refuse_old_spellings(cfg: dict, version: str) -> None:
+    """Refuse *cfg* if it writes a spelling replaced at or before *version*."""
+    found = find_old_spellings(cfg, version)
+    if found:
+        raise YamlOldSpellingError(version, found)
+
+
+# How many nodes YAML aliases may add when the document is detached. Sharing
+# a few blocks between sites stays far below it; an alias bomb (nested
+# aliases that each repeat the last level many times) passes it at once.
+_ALIAS_EXPANSION_LIMIT = 1_000_000
+
+
+def _detached(cfg: object) -> object:
+    """Return a copy of *cfg* in which no two places share a mapping or list.
+
+    ``yaml.safe_load`` gives every place a YAML alias names the same Python
+    object, so a step that edits one place in place (the frontal area index
+    selector, say) would also edit every other place the alias reaches. The
+    copy expands each alias into its own nodes. A recursive alias and an
+    alias expansion past :data:`_ALIAS_EXPANSION_LIMIT` nodes are refused.
+    """
+    seen: set[int] = set()
+    open_nodes: set[int] = set()
+    extra = 0
+
+    def copy(node: object) -> object:
+        nonlocal extra
+        if not isinstance(node, (dict, list)):
+            return node
+        key = id(node)
+        if key in open_nodes:
+            raise YamlUpgradeError(
+                "The YAML holds a recursive alias (a mapping or list that "
+                "contains itself); the converter cannot write it out."
+            )
+        if key in seen:
+            extra += 1 + len(node)
+            if extra > _ALIAS_EXPANSION_LIMIT:
+                raise YamlUpgradeError(
+                    "The YAML's aliases expand to more than "
+                    f"{_ALIAS_EXPANSION_LIMIT:,} repeated entries; the "
+                    "converter refuses it rather than expand it."
+                )
+        seen.add(key)
+        open_nodes.add(key)
+        try:
+            if isinstance(node, dict):
+                return {name: copy(value) for name, value in node.items()}
+            return [copy(value) for value in node]
+        finally:
+            open_nodes.discard(key)
+
+    return copy(cfg)
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -3782,7 +3830,7 @@ def upgrade_yaml(
     output_path = Path(output_path)
 
     with input_path.open("r", encoding="utf-8") as f:
-        cfg = yaml.safe_load(f) or {}
+        cfg = _detached(yaml.safe_load(f) or {})
 
     signature = _detect_signature(cfg)
     _refuse_spelling_clashes(cfg)
@@ -3821,7 +3869,7 @@ def upgrade_yaml(
         )
 
     chain = list(_resolve_handler_chain(source_schema, target_schema))
-    cfg = _rename_to_label(cfg, source_schema)
+    _refuse_old_spellings(cfg, source_schema)
 
     for (from_s, to_s), handler in chain:
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
@@ -3859,6 +3907,7 @@ def upgrade_soil_observation(
 
 __all__ = [
     "SoilMigrationContext",
+    "YamlOldSpellingError",
     "YamlSpellingClashError",
     "YamlUpgradeError",
     "upgrade_yaml",

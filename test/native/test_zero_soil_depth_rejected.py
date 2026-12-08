@@ -199,6 +199,18 @@ def _assert_zero_depth_error_tokens(
     assert f"properties.land_cover.{surface}.soil_depth" in message, message
 
 
+def _assert_old_soil_depth_spelling(message: str, *, site_index: int, surface: str) -> None:
+    """Assert that *message* refuses ``soildepth`` as older than the file's label.
+
+    ``soildepth`` was replaced at schema 2026.5, so in a file labelled later
+    the converter refuses the spelling before any step reads its value
+    (#2718); the zero-depth check is not reached on that route.
+    """
+    location = f"sites[{site_index}].properties.land_cover.{surface}.soildepth"
+    assert f"'{location}' was replaced at schema 2026.5" in message, message
+    assert "today's name is 'soil_depth'" in message, message
+
+
 # ---------------------------------------------------------------------------
 # Route (a): Public config loading (from_yaml, from_dict, SUEWSConfig(**...))
 # ---------------------------------------------------------------------------
@@ -554,6 +566,9 @@ def test_cli_convert_refuses_zero_soil_depth_without_writing_output(
     assert not output.exists()
     msg = " ".join(result.output.split())
     site_idx = 1 if second_site else 0
+    if form.startswith("legacy-alias"):
+        _assert_old_soil_depth_spelling(msg, site_index=site_idx, surface=surface)
+        return
     _assert_zero_depth_error_tokens(
         msg,
         site_index=site_idx,
@@ -710,20 +725,10 @@ def test_migration_refusal_is_transactional_across_all_migration_apis(
     envelope = json.loads(res_json.stdout)
     assert envelope["status"] == "error"
     json_msg = " ".join(entry["message"] for entry in envelope["errors"])
-    _assert_zero_depth_error_tokens(
-        json_msg,
-        site_index=0,
-        site_name=site0["name"],
-        gridiv=site0["gridiv"],
-        surface="bldgs",
-    )
-    _assert_zero_depth_error_tokens(
-        json_msg,
-        site_index=1,
-        site_name=site1["name"],
-        gridiv=site1["gridiv"],
-        surface="paved",
-    )
+    # The converter refuses site 1's ``soildepth`` (older than the dev10
+    # label) before any step reads a value (#2718); SchemaMigrator, above,
+    # still reports both sites.
+    _assert_old_soil_depth_spelling(json_msg, site_index=1, surface="paved")
 
     # suews schema --quiet migrate
     schema_out = source.with_suffix(".migrated.yml")

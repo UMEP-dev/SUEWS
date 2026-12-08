@@ -40,10 +40,27 @@ def test_artefacts_are_consistent() -> None:
 
 
 def test_mappings_agree_with_the_tree() -> None:
-    assert set(freezer.RELEASE_LINEAGE) == set(freezer.CURRENT_SCHEMA_VERSIONS)
-    assert set(freezer.RELEASE_LINEAGE.values()) <= set(freezer.lineage_labels())
-    for release in freezer.RELEASE_LINEAGE:
+    lineages = freezer.release_lineages()
+    assert lineages
+    assert set(lineages) == set(freezer.CURRENT_SCHEMA_VERSIONS)
+    assert set(lineages.values()) <= set(freezer.lineage_labels())
+    for release in lineages:
         assert (RELEASE_SAMPLES / f"{release}.yml").is_file()
+
+
+@pytest.mark.parametrize(
+    "text", ["versions: [{tag\n", "versions:\n  - released: 2026\n"], ids=["yaml", "no tag"]
+)
+def test_an_unreadable_registry_is_a_fail_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, text: str
+) -> None:
+    registry = tmp_path / "registry.yaml"
+    registry.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(freezer, "REGISTRY", registry)
+    assert freezer.main(["--check"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("FAIL registry.yaml is not readable: ")
+    assert err.count("\n") == 1
 
 
 def test_generated_files_are_ascii() -> None:
@@ -219,11 +236,12 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the freezer at a copy of the artefacts and its own release maps.
 
     ``ARTEFACTS`` and ``INDEX`` are both patched (``INDEX`` is derived from
-    ``ARTEFACTS`` at import), and so are the two release maps, the registry
-    lookup and the lineage labels, so nothing reads or writes the tree. The
-    release maps and the registry hold the frozen releases (and the
-    pre-schema exceptions) only and ``pending`` starts empty, so a release
-    PR's own entries in the tree do not leak in.
+    ``ARTEFACTS`` at import), and so are ``CURRENT_SCHEMA_VERSIONS``, the
+    registry lookup (from which the release lineages derive) and the lineage
+    labels, so nothing reads or writes the tree. The map and the registry
+    hold the frozen releases (and the pre-schema exceptions) only and
+    ``pending`` starts empty, so a release PR's own entries in the tree do
+    not leak in.
     """
     copied = tmp_path / "artefacts"
     shutil.copytree(freezer.ARTEFACTS, copied)
@@ -236,7 +254,6 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     labels = [*freezer.lineage_labels(), NEW_LINEAGE, DEV_LINEAGE]
     monkeypatch.setattr(freezer, "ARTEFACTS", copied)
     monkeypatch.setattr(freezer, "INDEX", copied / "index.json")
-    monkeypatch.setattr(freezer, "RELEASE_LINEAGE", release_lineage)
     monkeypatch.setattr(freezer, "CURRENT_SCHEMA_VERSIONS", current)
     REGISTRY.clear()
     REGISTRY.update(dict.fromkeys(freezer.PRE_SCHEMA_RELEASES))
@@ -248,9 +265,8 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _add_release(tag: str = NEW_RELEASE, lineage: str = NEW_LINEAGE) -> None:
-    """Add a release as a release PR does: registry and both freezer maps."""
+    """Add a release as a release PR does: registry and CURRENT_SCHEMA_VERSIONS."""
     REGISTRY[tag] = lineage
-    freezer.RELEASE_LINEAGE[tag] = lineage
     freezer.CURRENT_SCHEMA_VERSIONS[tag] = lineage
 
 
@@ -270,7 +286,7 @@ def test_newest_release_orders_calver_and_hotfix_tags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     releases = {"2026.6.5": "2026.5", "2026.10.2": "2026.10", "2026.9.30": "2026.9"}
-    monkeypatch.setattr(freezer, "RELEASE_LINEAGE", releases)
+    monkeypatch.setattr(freezer, "release_lineages", lambda: dict(releases))
     assert freezer.newest_release() == "2026.10.2"
     releases["2026.10.2.1"] = "2026.10"
     assert freezer.newest_release() == "2026.10.2.1"
@@ -414,11 +430,10 @@ def test_check_fails_for_a_pending_release_missing_from_the_maps(
     # A pending release whose lineage is unknown and which has no
     # CURRENT_SCHEMA_VERSIONS entry.
     REGISTRY[NEW_RELEASE] = "9998.1"
-    freezer.RELEASE_LINEAGE[NEW_RELEASE] = "9998.1"
     _write_index([NEW_RELEASE])
     assert freezer.check() == [
-        "RELEASE_LINEAGE and CURRENT_SCHEMA_VERSIONS name different releases: "
-        f"['{NEW_RELEASE}']",
+        "registry.yaml and CURRENT_SCHEMA_VERSIONS name different formal "
+        f"releases: ['{NEW_RELEASE}']",
         f"release {NEW_RELEASE}: lineage label '9998.1' is not in SCHEMA_VERSIONS",
         f"pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS",
     ]
@@ -428,7 +443,7 @@ def test_check_fails_for_a_pending_tag_in_neither_map(isolated: Path) -> None:
     _, newest = _newest_frozen(isolated)
     _write_index([NEW_RELEASE])
     assert freezer.check() == [
-        f"pending release {NEW_RELEASE} is not in RELEASE_LINEAGE or "
+        f"pending release {NEW_RELEASE} is not in registry.yaml or "
         "CURRENT_SCHEMA_VERSIONS",
         f"pending holds {NEW_RELEASE}, which is not the newest formal release "
         f"({newest})",

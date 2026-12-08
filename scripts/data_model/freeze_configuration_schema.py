@@ -7,17 +7,20 @@ Writes ``src/supy/data_model/configuration/artefacts/<lineage>/<release>/``
 release tags not frozen yet). A leaf is keyed by its lineage label in
 ``version.SCHEMA_VERSIONS``. Only formal releases are frozen.
 
-Freezing is a post-publication step, because it installs the release's
-published wheel. The release PR adds the new tag to ``RELEASE_LINEAGE``,
-``CURRENT_SCHEMA_VERSIONS`` and the index's ``pending`` list; once the wheel
-is on PyPI, a follow-up PR runs ``--release <tag>``, which writes the leaf
-and drops the tag from ``pending``. Every registry entry outside
-``PRE_SCHEMA_RELEASES`` is a formal release of the YAML-schema era.
-``--check`` fails if such a release has no ``schema_version`` in the
-registry, if the release maps here disagree with the registry or with each
-other, if a formal release has neither an artefact nor a pending entry, if
-``pending`` holds anything but the newest formal release or a tag missing
-from either map, or if a pending release already has an artefact.
+Every registry entry outside ``PRE_SCHEMA_RELEASES`` is a formal release
+of the YAML-schema era, and its ``schema_version`` in ``registry.yaml`` is
+its lineage label. Freezing is a post-publication step, because it installs
+the release's published wheel. The release PR adds the registry entry, the
+tag's ``CURRENT_SCHEMA_VERSIONS`` entry here and the tag to the index's
+``pending`` list; once the wheel is on PyPI, a follow-up PR runs
+``--release <tag>``, which writes the leaf and drops the tag from
+``pending``. ``--check`` fails if such a release has no
+``schema_version`` in the registry, if ``CURRENT_SCHEMA_VERSIONS`` names
+other releases than the registry, if a formal release has neither an
+artefact nor a pending entry, if ``pending`` holds anything but the newest
+formal release or a tag missing from the registry or
+``CURRENT_SCHEMA_VERSIONS``, or if a pending release already has an
+artefact.
 
 ``--release`` reads and validates the index before it installs anything,
 prepares every file it will write, and then publishes them together:
@@ -79,16 +82,13 @@ REGISTRY = REPO / "src" / "supy" / "_model_registry" / "registry.yaml"
 PYTHON = "3.12"
 PYPI_JSON = "https://pypi.org/pypi/supy/{version}/json"
 
-# Release tag -> its lineage label in version.SCHEMA_VERSIONS (the leaf key).
-RELEASE_LINEAGE: dict[str, str] = {
-    "2025.10.15": "2025.10",
-    "2025.11.20": "2025.12",
-    "2026.1.28": "2026.1",
-    "2026.4.3": "2026.4",
-    "2026.6.5": "2026.5",
-}
+# Each formal release's lineage label (the leaf key) is its schema_version in
+# registry.yaml; release_lineages() reads it there, so the tag-to-label fact
+# is kept in one place.
 
 # Release tag -> the CURRENT_SCHEMA_VERSION constant its own package carries.
+# The registry does not record it; it is checked against each release's own
+# package when the release is frozen.
 CURRENT_SCHEMA_VERSIONS: dict[str, str] = {
     "2025.10.15": "0.1",
     "2025.11.20": "0.1",
@@ -162,9 +162,9 @@ def release_key(tag: str) -> tuple[int, ...]:
 
 
 def newest_release() -> str:
-    """Return the newest formal release in ``RELEASE_LINEAGE``."""
+    """Return the newest formal release in ``registry.yaml``."""
     return max(
-        (tag for tag in RELEASE_LINEAGE if RELEASE_TAG.fullmatch(tag)),
+        (tag for tag in release_lineages() if RELEASE_TAG.fullmatch(tag)),
         key=release_key,
     )
 
@@ -178,19 +178,25 @@ def registry_entries() -> dict[str, str | None]:
     """Release tag -> schema_version (``None`` when absent) for every registry entry."""
     import yaml
 
-    data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
-    return {
-        str(entry["tag"]): (
-            None
-            if entry.get("schema_version") is None
-            else str(entry["schema_version"])
-        )
-        for entry in data.get("versions", [])
-    }
+    try:
+        data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
+        return {
+            str(entry["tag"]): (
+                None
+                if entry.get("schema_version") is None
+                else str(entry["schema_version"])
+            )
+            for entry in data.get("versions", [])
+        }
+    except (OSError, yaml.YAMLError, AttributeError, KeyError, TypeError) as exc:
+        raise FreezeFailure(f"registry.yaml is not readable: {exc!r}") from exc
 
 
-def registry_lineages() -> dict[str, str]:
-    """Release tag -> schema_version for every formal release in the registry."""
+def release_lineages() -> dict[str, str]:
+    """Release tag -> lineage label (its ``schema_version``) for every formal release.
+
+    The leaf key of a release; read from ``registry.yaml``.
+    """
     return {
         tag: version
         for tag, version in registry_entries().items()
@@ -390,9 +396,11 @@ def is_release_label(label: str) -> bool:
 
 def release_lineage(version: str) -> str:
     """Return the lineage of a release to freeze, refusing one the maps do not hold."""
-    lineage = RELEASE_LINEAGE.get(version)
+    lineage = release_lineages().get(version)
     if lineage is None:
-        raise FreezeFailure(f"{version} is not a release in RELEASE_LINEAGE")
+        raise FreezeFailure(
+            f"{version} is not a formal release with a schema_version in registry.yaml"
+        )
     if not is_release_label(lineage):
         raise FreezeFailure(
             f"lineage {lineage!r} of {version} is not a released label (YYYY.M); "
@@ -595,7 +603,7 @@ def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
 
 
 def _map_problems(entries: dict[str, str | None], known: list[str]) -> list[str]:
-    """Check the release maps against the registry, each other and SCHEMA_VERSIONS."""
+    """Check the registry, CURRENT_SCHEMA_VERSIONS and SCHEMA_VERSIONS agree."""
     problems = [
         f"pre-schema release {tag} (PRE_SCHEMA_RELEASES) is not in registry.yaml"
         for tag in sorted(PRE_SCHEMA_RELEASES - set(entries))
@@ -614,26 +622,21 @@ def _map_problems(entries: dict[str, str | None], known: list[str]) -> list[str]
             )
         elif not RELEASE_TAG.fullmatch(tag):
             problems.append(f"release {tag} in registry.yaml is not a CalVer tag")
-    registry = registry_lineages()
-    if registry != RELEASE_LINEAGE:
+    lineages = release_lineages()
+    if set(CURRENT_SCHEMA_VERSIONS) != set(lineages):
         problems.append(
-            "RELEASE_LINEAGE does not match the schema_version entries of "
-            f"registry.yaml: {sorted(set(registry.items()) ^ set(RELEASE_LINEAGE.items()))}"
-        )
-    if set(CURRENT_SCHEMA_VERSIONS) != set(RELEASE_LINEAGE):
-        problems.append(
-            "RELEASE_LINEAGE and CURRENT_SCHEMA_VERSIONS name different releases: "
-            f"{sorted(set(CURRENT_SCHEMA_VERSIONS) ^ set(RELEASE_LINEAGE))}"
+            "registry.yaml and CURRENT_SCHEMA_VERSIONS name different formal "
+            f"releases: {sorted(set(CURRENT_SCHEMA_VERSIONS) ^ set(lineages))}"
         )
     problems += [
         f"release {release}: lineage label {lineage!r} is not in SCHEMA_VERSIONS"
-        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        for release, lineage in sorted(lineages.items())
         if lineage not in known
     ]
     problems += [
         f"release {release}: lineage label {lineage!r} is a development label, "
         "not a released one (YYYY.M)"
-        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        for release, lineage in sorted(lineages.items())
         if not is_release_label(lineage)
     ]
     return problems
@@ -651,13 +654,14 @@ def _pending_problems(
         for lineage, release in sorted(expected - on_disk)
         if release not in pending
     ]
-    newest = newest_release() if RELEASE_LINEAGE else None
+    lineages = release_lineages()
+    newest = newest_release() if lineages else None
     frozen = {release for _, release in on_disk}
     for tag in pending:
         missing = [
             name
             for name, release_map in (
-                ("RELEASE_LINEAGE", RELEASE_LINEAGE),
+                ("registry.yaml", lineages),
                 ("CURRENT_SCHEMA_VERSIONS", CURRENT_SCHEMA_VERSIONS),
             )
             if tag not in release_map
@@ -745,10 +749,13 @@ def check() -> list[str]:
     if INDEX.read_bytes() != dump_json(index):
         problems.append("artefacts/index.json is not in canonical form")
     problems += _map_problems(registry_entries(), lineage_labels())
-    expected = {(lineage, release) for release, lineage in RELEASE_LINEAGE.items()}
+    expected = {(lineage, release) for release, lineage in release_lineages().items()}
     on_disk = {(p.parent.name, p.name) for p in ARTEFACTS.glob("*/*") if p.is_dir()}
     for lineage, release in sorted(on_disk - expected):
-        problems.append(f"{lineage}/{release} is not a release in RELEASE_LINEAGE")
+        problems.append(
+            f"{lineage}/{release} is not a formal release with that schema_version "
+            "in registry.yaml"
+        )
     problems += _pending_problems(pending, expected, on_disk)
     for lineage, release in sorted(on_disk & expected):
         problems += _leaf_problems(lineage, release)

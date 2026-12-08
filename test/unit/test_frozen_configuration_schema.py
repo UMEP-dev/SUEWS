@@ -36,14 +36,26 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ARTEFACTS = PROJECT_ROOT / "src" / "supy" / "data_model" / "configuration" / "artefacts"
 RELEASE_SAMPLES = PROJECT_ROOT / "test" / "fixtures" / "release_configs"
 
-# Release -> lineage label (the leaf key) and its CURRENT_SCHEMA_VERSION.
-RELEASE_LINEAGE = {
-    "2025.10.15": "2025.10",
-    "2025.11.20": "2025.12",
-    "2026.1.28": "2026.1",
-    "2026.4.3": "2026.4",
-    "2026.6.5": "2026.5",
-}
+
+def _frozen_release_lineages() -> dict[str, str]:
+    """Release -> lineage label (the leaf key) of every frozen formal release.
+
+    The label is the release's ``schema_version`` in the model-version
+    registry, the one place that records it. A release PR adds the newest
+    release to the registry and to the index's ``pending`` list before its
+    wheel exists, so pending releases are left out here.
+    """
+    index = json.loads((ARTEFACTS / "index.json").read_text(encoding="utf-8"))
+    return {
+        v.tag: v.schema_version
+        for v in list_model_versions()
+        if v.schema_version is not None and v.tag not in index["pending"]
+    }
+
+
+RELEASE_LINEAGE = _frozen_release_lineages()
+# Each frozen release's own CURRENT_SCHEMA_VERSION constant, which the
+# registry does not record.
 CURRENT_SCHEMA_VERSIONS = {
     "2025.10.15": "0.1",
     "2025.11.20": "0.1",
@@ -176,7 +188,11 @@ def test_index_matches_leaves_and_digests() -> None:
 
 def test_release_mapping_is_pinned() -> None:
     lineages = _index()["lineages"]
+    assert RELEASE_LINEAGE
     assert set(lineages) == set(RELEASE_LINEAGE.values())
+    frozen = {release for releases in lineages.values() for release in releases}
+    assert frozen == set(RELEASE_LINEAGE)
+    assert set(CURRENT_SCHEMA_VERSIONS) == set(RELEASE_LINEAGE)
     for release, lineage in RELEASE_LINEAGE.items():
         assert lineage in SCHEMA_VERSIONS
         assert release in lineages[lineage]
@@ -185,8 +201,6 @@ def test_release_mapping_is_pinned() -> None:
         )
         assert manifest["current_schema_version"] == CURRENT_SCHEMA_VERSIONS[release]
         assert manifest["package"]["version"] == release
-    registry = {v.tag: v.schema_version for v in list_model_versions()}
-    assert {tag: registry[tag] for tag in RELEASE_LINEAGE} == RELEASE_LINEAGE
 
 
 def test_released_artefacts_are_unchanged() -> None:

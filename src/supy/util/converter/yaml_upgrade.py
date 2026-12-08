@@ -26,9 +26,7 @@ import yaml
 
 from ...constants import C2K
 from ...data_model.core.field_names import (
-    OldSpellingError,
     SpellingClashError,
-    find_old_spellings,
     find_spelling_clashes,
 )
 from ...data_model.core.field_renames import (
@@ -3707,27 +3705,6 @@ def _refuse_spelling_clashes(cfg: dict) -> None:
         raise YamlSpellingClashError(clashes[0].location, clashes)
 
 
-class YamlOldSpellingError(OldSpellingError, YamlUpgradeError):
-    """Raised when the input YAML writes a name replaced before its own label.
-
-    The ledger records when each field name was replaced; a file labelled
-    later than that cannot have been written under the label with the old
-    name, so no version step for the label is meant to rename it, and the
-    converter does not guess which era the value belongs to (Ting Sun, 8 Dec
-    2026). The message states only what the ledger records: the spelling,
-    the label, today's name (or the guarded step that moves the value), and
-    the last schema that used the spelling as the name, for
-    ``suews convert -f``.
-    """
-
-
-def _refuse_old_spellings(cfg: dict, version: str) -> None:
-    """Refuse *cfg* if it writes a spelling replaced at or before *version*."""
-    found = find_old_spellings(cfg, version)
-    if found:
-        raise YamlOldSpellingError(version, found)
-
-
 # How many entries YAML aliases (and merge keys) may repeat when a document
 # is read. Sharing a few blocks between sites stays far below it; an alias
 # bomb (nested aliases that each repeat the last level many times) or a long
@@ -3907,10 +3884,9 @@ def upgrade_yaml(
             f"{output_path}."
         )
 
-    chain = list(_resolve_handler_chain(source_schema, target_schema))
-    _refuse_old_spellings(cfg, source_schema)
-
-    for (from_s, to_s), handler in chain:
+    for (from_s, to_s), handler in _resolve_handler_chain(
+        source_schema, target_schema
+    ):
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
@@ -3946,7 +3922,6 @@ def upgrade_soil_observation(
 
 __all__ = [
     "SoilMigrationContext",
-    "YamlOldSpellingError",
     "YamlSpellingClashError",
     "YamlUpgradeError",
     "upgrade_yaml",

@@ -28,16 +28,12 @@ document it finds anything in (:class:`SpellingClashError`).
 
 The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``)
 is the ledger's first reader, and it only checks; it renames nothing (Ting
-Sun, 8 Dec 2026). Before any version step it runs two checks on the document
-as read: :func:`find_spelling_clashes`, and :func:`find_old_spellings` with
-the file's label, which refuses a spelling the ledger records as replaced at
-or before that label (:class:`OldSpellingError`, stating only what the
-ledger records: the spelling, the label, today's name or the guarded step
-that moves its value, and the last schema that used it as the name, so the
-user can convert from that version). Every rename is then done by the
-converter's own version steps, unchanged. A spelling newer than the label
-is left as written, as before. Whether a key holds a block is read from
-today's model (:func:`holds_block`). The loader, the key pre-check
+Sun, 8 Dec 2026). Before any version step it runs
+:func:`find_spelling_clashes` on the document as read; every rename is then
+done by the converter's own version steps, unchanged. The clash check reads
+keys by name; the one key whose shape changed (``stebbs``, the old switch,
+now the STEBBS block) and the fields folded under it are left to the
+converter's STEBBS step and the model. The loader, the key pre-check
 (``validation/pipeline/phase_a.py``), ``physics_families.py`` and the bridge
 column maps still read their own tables until later steps of #2690. This
 module imports nothing from them.
@@ -59,8 +55,7 @@ Event kinds
     Another spelling a reader takes for a field without it ever being the
     field's name in a schema (the PascalCase bridge column names of the
     STEBBS controls added at 2026.6.dev4, which the loader takes). It ranks
-    as a legacy spelling; the older-than-label check lets it pass, since a
-    reader still takes it.
+    as a legacy spelling.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
@@ -126,7 +121,6 @@ from importlib.resources.abc import Traversable
 import typing
 
 from pydantic import BaseModel
-from pydantic.fields import FieldInfo
 
 from ..configuration.version import CURRENT_SCHEMA_VERSION, SCHEMA_VERSIONS
 
@@ -887,107 +881,65 @@ def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingCl
 
 
 @cache
-def _fold_blocks(owner: str) -> frozenset[str]:
-    """Return the keys of *owner* that hold a block a fold moved fields into."""
-    names = _replay(owner, _LINEAGE[-1], True).names.values()
-    return frozenset(name.split(".", 1)[0] for name in names if name and "." in name)
+def _blocks(owner: str) -> tuple[frozenset[str], frozenset[int]]:
+    """Return *owner*'s fold blocks the clash check reads, and the fields it leaves.
 
-
-@cache
-def _today_field(owner: str, name: str) -> FieldInfo | None:
-    """Return today's field of class *owner* written as *name* (or its alias)."""
-    cls = _model_classes().get(owner)
-    for field_name, info in (cls.model_fields if cls is not None else {}).items():
-        if name in {field_name, info.alias}:
-            return info
-    return None
-
-
-@cache
-def _held_class(owner: str, name: str) -> tuple[type, tuple[str, ...]] | None:
-    """Return the model class today's field *name* of *owner* holds, with its hops.
-
-    Value wrappers (``RefValue``) are not classes a document writes as a
-    block, so a field holding only those holds no class. ``None`` when the
-    field is unknown or holds no model class.
+    A fold moves a flat field to a key inside a block (``forcing_file`` ->
+    ``forcing.file``). Where the block's key is new (``forcing``), a mapping
+    under it is the block whatever it holds, so each key inside it is read
+    as the dotted spelling ``forcing.<key>`` and the flat spelling beside it
+    is found. Where the block's key is itself a recorded spelling of a field
+    (``stebbs`` was the 0/1/2 switch before it became the block), a mapping
+    under it may be either, so the clash check reads neither: every field
+    folded into such a block, and the switch itself, is left to the step
+    that moves it and to the model.
     """
-    info = _today_field(owner, name)
-    if info is None:
-        return None
-    held = [
-        (cls, hops)
-        for cls, hops in _held_models(info.annotation)
-        if cls.__module__ != _VALUE_WRAPPERS
-    ]
-    return held[0] if held else None
-
-
-def holds_block(owner: str, key: object, value: object) -> bool:
-    """Return whether *key* of *owner* holds a block a fold moved fields into.
-
-    Decided by today's model, never by the mapping's contents: *key* is a
-    key a fold moved fields under (``stebbs`` under ``model.physics``,
-    ``forcing`` under ``model.control``), today's field *key* is annotated
-    with a model class, and *value* is a mapping. So ``forcing: {}`` is the
-    (empty) block. One key reuses an old spelling with another shape:
-    ``stebbs`` was the 0/1/2 switch the fold replaced, so an older file's
-    ``stebbs: {value: 1}`` reads as a block here; telling the two apart
-    needs the file's label, and the converter's STEBBS step (which has it)
-    owns that case and its duplicate check.
-    """
-    if key not in _fold_blocks(owner) or not isinstance(value, dict):
-        return False
-    held = _held_class(owner, key)
-    return held is not None and held[1] == ()
+    names = _replay(owner, _LINEAGE[-1], True).names
+    fields = _replay(owner, _LINEAGE[-1], True).fields
+    folded = {name for name in names.values() if name and "." in name}
+    blocks = {name.split(".", 1)[0] for name in folded}
+    reused = {block for block in blocks if "." in (names.get(block) or "")}
+    left = frozenset(
+        fields[spelling]
+        for spelling, name in names.items()
+        if spelling in fields and name in folded and name.split(".", 1)[0] in reused
+    )
+    return frozenset(blocks - reused), left
 
 
 def _spellings_written(owner: str, key: object, value: object) -> list[str]:
     """Return the spellings *key* (holding *value*) writes in a mapping of *owner*.
 
-    A key holding a fold's block writes each of its keys as the dotted
-    spelling ``<key>.<leaf>``; any other key writes itself. A key that
-    itself contains a dot (``"stebbs.capacitance"`` written as one key) is
-    no spelling of any field: the dotted form is reserved for a key inside a
-    block, so such a key is left for the model to report as unknown.
+    A mapping under a fold block's key (:func:`_blocks`) writes each of its
+    keys as ``<key>.<leaf>``; any other key writes itself. A key that itself
+    contains a dot is no spelling: the dotted form is reserved for a key
+    inside a block.
     """
-    if holds_block(owner, key, value):
+    if not isinstance(key, str):
+        return []
+    if key in _blocks(owner)[0] and isinstance(value, dict):
         return [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
-    return [key] if isinstance(key, str) and "." not in key else []
-
-
-def _field_named(owner: str, replayed: _Replay, spelling: str) -> int | None:
-    """Return the field *spelling* names in a mapping of *owner*, or ``None``.
-
-    The one place a spelling is mapped to a field: by the ledger's identity
-    over the whole lineage. Only a spelling the ledger records names a field;
-    a dotted spelling inside a fold's block names the field the fold moved
-    there only when the ledger records that dotted spelling (the fold's
-    target, ``stebbs.capacitance``, ``forcing.file``). Nothing is inferred
-    from a prefix, so an unknown key inside a block (``forcing.forcing_file``,
-    or an old leaf such as ``stebbs.rcmethod``) is no spelling of any field.
-    """
-    return replayed.fields.get(spelling)
+    return [key] if "." not in key else []
 
 
 def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
     """Group the keys of *node*, a mapping of *owner*, by the field each names.
 
-    A key names a field by the ledger's identity over the whole lineage. A
-    key holding a block that a fold moved fields into (``stebbs`` under
-    ``model.physics``) is that block, not a spelling: each key inside it is
-    read as the dotted spelling ``stebbs.<key>``, which names a field only
-    when the ledger records it (the leaf a fold moved the field to). So a
-    folded field spelt flat beside its leaf in the block is found; an old
-    spelling inside the block (``stebbs.rcmethod``) names nothing here and
-    is left to the loader's STEBBS fold, which reads and checks it.
-    Spellings come in the order the mapping holds them.
+    A key names a field only by the ledger's identity over the whole
+    lineage; a value is read only to see whether a fold block's key holds a
+    mapping (:func:`_spellings_written`). A key the ledger does not record
+    names nothing, so an unknown key inside a block (``forcing.forcing_file``)
+    is no spelling. The fields of a block whose key was once a field's
+    spelling (``stebbs``) are left out (:func:`_blocks`). Spellings come in
+    the order the mapping holds them.
     """
     replayed = _replay(owner, _LINEAGE[-1], True)
+    left = _blocks(owner)[1]
     groups: dict[int, list[str]] = {}
     for key, value in node.items():
         for spelling in _spellings_written(owner, key, value):
-            field = _field_named(owner, replayed, spelling)
-            if field is not None:
+            field = replayed.fields.get(spelling)
+            if field is not None and field not in left:
                 groups.setdefault(field, []).append(spelling)
     return groups
 
@@ -1000,10 +952,13 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
     grouped by the ledger's field identity over the whole lineage
     (:func:`_fields_in`), so a field is found whatever its spellings' ages,
     including retired fields, public aliases, accepted spellings and a field
-    a fold moved into a nested block. It needs no schema label: the ledger
+    a fold moved into a new block (``forcing_file`` beside ``forcing.file``).
+    The fields of the STEBBS block, whose key was the old switch, are left
+    to the converter's STEBBS step and the model (:func:`_blocks`). It needs
+    no schema label: the ledger
     never gives one spelling of a class to two fields (its replay refuses
     such an event). The clashes come in the order the file holds them: by
-    the place of the first of their keys, so a clash inside a nested block
+    the place of the first of their keys, so a clash inside a nested node
     written before a sibling clash of the enclosing node comes first.
     """
     found = [
@@ -1045,190 +1000,3 @@ def refuse_spelling_clashes(document: object) -> None:
     clashes = find_spelling_clashes(document)
     if clashes:
         raise SpellingClashError(clashes[0].location, clashes)
-
-
-@dataclass(frozen=True)
-class OldSpelling:
-    """A spelling the ledger records as replaced at or before the document's label.
-
-    ``location`` is the mapping it sits in (``""`` for the root),
-    ``replaced_at`` the version of the event that replaced it, and
-    ``name_today`` the field's name today (dotted for a field a fold moved
-    into a block; ``None`` when the field was retired since). ``was_name_at``
-    is the last schema of the lineage at which the spelling was the field's
-    own name, or ``None`` when no schema the converter reads used it as the
-    name (it was replaced at the lineage root, or inside a collapsed dev
-    cycle). ``guard`` names the value-dependent migration on the way from
-    the spelling to today, if any: such a spelling cannot be renamed by
-    hand, because its value changes meaning.
-    """
-
-    owner: str
-    location: str
-    spelling: str
-    replaced_at: str
-    was_name_at: str | None
-    name_today: str | None
-    guard: str | None
-
-
-def _replaced(owner: str, spelling: str, version: str) -> Event | None:
-    """Return the event that replaced *spelling* of *owner* by *version*, if any.
-
-    A spelling is replaced when, replayed to *version*, it names a field
-    under another spelling and is neither a public alias nor an accepted
-    spelling there. The event returned is the first ``rename`` or ``fold``
-    that took *spelling* as its old key.
-    """
-    replayed = _replay(owner, version, True)
-    name = replayed.names.get(spelling)
-    if name is None or name == spelling or spelling in replayed.public:
-        return None
-    scope = _scope(owner)
-    stop = _index(version)
-    events = [
-        event
-        for event in _ordered()
-        if event.owner in scope
-        and event.old == spelling
-        and _index(event.at) <= stop
-    ]
-    if any(event.kind == "accept" for event in events):
-        return None
-    moved = [event for event in events if event.kind in {"rename", "fold"}]
-    return moved[0] if moved else None
-
-
-def _was_name_at(owner: str, spelling: str, replaced: Event) -> str | None:
-    """Return the last lineage schema, before *replaced*, at which *spelling* was the name."""
-    for index in range(_index(replaced.at) - 1, -1, -1):
-        version = _LINEAGE[index]
-        if _replay(owner, version, True).names.get(spelling) == spelling:
-            return version
-    return None
-
-
-def _guard_on_the_way(owner: str, replaced: Event) -> str | None:
-    """Return the guard of the first guarded event from *replaced* on to today."""
-    scope = _scope(owner)
-    events = _ordered()
-    current = replaced.old
-    for event in events[events.index(replaced) :]:
-        if event.owner not in scope or event.old != current:
-            continue
-        if event.kind in {"rename", "fold", "retire"}:
-            if event.guard:
-                return event.guard
-            if event.new is None:
-                return None
-            current = event.new
-    return None
-
-
-def find_old_spellings(document: object, label: str) -> tuple[OldSpelling, ...]:
-    """Return every spelling in *document* replaced at or before the file's *label*.
-
-    The check that a document labelled *label* writes no spelling the
-    ledger shows was replaced at or before that label (Ting Sun, 8 Dec
-    2026): such a file cannot have been written under that label, so no
-    version step for it is meant to rename the spelling, and a reader must
-    not guess the era of its value. Model nodes are read as
-    :func:`find_spelling_clashes` reads them, and only spellings the ledger
-    records are judged; a key it does not know, a spelling newer than
-    *label* and a retired field are left to the version steps and the
-    loader. Spellings come in the order the file holds them. An unknown
-    *label* raises :class:`LedgerError`.
-    """
-    _index(label)
-    found = []
-    for owner, where, node, _, place in _walk(document):
-        today = _replay(owner, _LINEAGE[-1], True)
-        for key, value in node.items():
-            for spelling in _spellings_written(owner, key, value):
-                if today.fields.get(spelling) is None:
-                    continue
-                event = _replaced(owner, spelling, label)
-                if event is None:
-                    continue
-                found.append((
-                    _spelling_place(node, place, [spelling]),
-                    OldSpelling(
-                        owner,
-                        where,
-                        spelling,
-                        event.at,
-                        _was_name_at(owner, spelling, event),
-                        today.names.get(spelling),
-                        _guard_on_the_way(owner, event),
-                    ),
-                ))
-    return tuple(old for _, old in sorted(found, key=lambda item: item[0]))
-
-
-def _describe_old(old: OldSpelling) -> str:
-    where = f"{old.location}.{old.spelling}" if old.location else old.spelling
-    if old.guard:
-        today = (
-            f"a conversion step moves it to today's '{old.name_today}' and "
-            f"changes its value on the way ({old.guard}), so it cannot be "
-            "renamed by hand"
-        )
-    elif old.name_today:
-        today = f"today's name is '{old.name_today}'"
-    else:
-        today = "the field has been retired since"
-    era = (
-        f"it was the field's name at schema {old.was_name_at}"
-        if old.was_name_at
-        else "no schema the converter reads used it as the field's name"
-    )
-    return f"'{where}' was replaced at schema {old.replaced_at} ({today}; {era})"
-
-
-class OldSpellingError(LedgerError):
-    """A document writes spellings replaced at or before its own schema label.
-
-    ``label`` is the label the document was read under and ``spellings``
-    holds one :class:`OldSpelling` per spelling, in document order. The
-    message states, for each spelling, only what the ledger records: where
-    it sits, the version that replaced it, today's name or the guarded
-    step that moves it, and the last schema that used it as the name.
-    """
-
-    def __init__(self, label: str, spellings: tuple[OldSpelling, ...]) -> None:
-        self.label = label
-        self.spellings = tuple(spellings)
-        eras = [old.was_name_at for old in self.spellings if old.was_name_at]
-        advice = []
-        if eras:
-            advice.append(
-                "If the file was written for an older schema, convert it from "
-                f"that version (suews convert -f {min(eras, key=_index)} for the "
-                "oldest schema named above)."
-            )
-        if any(not old.was_name_at and not old.guard for old in self.spellings):
-            advice.append(
-                "A spelling no schema the converter reads used as the name has "
-                "no version to convert from: write today's name for it."
-            )
-        if any(not old.was_name_at and old.guard for old in self.spellings):
-            advice.append(
-                "A guarded spelling with no version to convert from needs its "
-                "value set under today's field by its meaning (see the "
-                "transition guide)."
-            )
-        super().__init__(
-            f"The file is labelled schema {label} but writes "
-            f"{len(self.spellings)} field name(s) replaced at or before that "
-            "label: "
-            + "; ".join(_describe_old(old) for old in self.spellings)
-            + ". "
-            + " ".join(advice)
-        )
-
-
-def refuse_old_spellings(document: object, label: str) -> None:
-    """Raise :class:`OldSpellingError` if *document* writes spellings older than *label*."""
-    found = find_old_spellings(document, label)
-    if found:
-        raise OldSpellingError(label, found)

@@ -323,7 +323,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match=r"^More than one spelling of a field"):
+        with pytest.raises(YamlUpgradeError, match="flat STEBBS physics switches"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
@@ -411,7 +411,7 @@ class TestYamlUpgradeModule:
             encoding="utf-8",
         )
 
-        with pytest.raises(YamlUpgradeError, match=r"^More than one spelling of a field"):
+        with pytest.raises(YamlUpgradeError, match="same nested leaf"):
             upgrade_yaml(input_path=source, output_path=target)
 
     @pytest.mark.parametrize("schema_version", ["2026.4"])
@@ -439,7 +439,7 @@ class TestYamlUpgradeModule:
 
         with pytest.raises(
             YamlUpgradeError,
-            match=r"^More than one spelling of a field",
+            match=r"Multiple legacy STEBBS master aliases|Both '\w+' \(deprecated\)",
         ):
             upgrade_yaml(input_path=source, output_path=target)
 

@@ -3,9 +3,20 @@
 from __future__ import annotations
 
 import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
 
 import pytest
+import yaml
 
+from scripts.suews.check_os_compat_cells import (
+    check as check_os_compat,
+    main as check_os_compat_main,
+    missing_os_compat_platforms,
+)
 from scripts.suews.ci_test_layout import (
     SCHEMA_V2_UNSHARDED_TIERS,
     UNSHARDED_TIERS,
@@ -19,6 +30,11 @@ from scripts.suews.ci_test_layout import (
 )
 
 pytestmark = [pytest.mark.tooling, pytest.mark.contract("C-TOOLING")]
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+WHEELS_WORKFLOW_PATH = REPO_ROOT / ".github/workflows/build-wheels-reusable.yml"
+WINDOWS = ["windows-2025", "win", "AMD64"]
+LINUX = ["ubuntu-latest", "manylinux", "x86_64"]
 
 
 @pytest.fixture(autouse=True)
@@ -324,3 +340,192 @@ def test_schema_validation_and_cross_schema_cli_flags_fail_closed(
         ])
         == 0
     )
+
+
+# ---- A planned os_compat cell must reach the os_compat_tests job (#2728) ----
+
+
+def test_os_compat_check_names_planned_platforms_without_a_cell() -> None:
+    """A Windows plan is covered by an os_compat cell and by nothing else."""
+    windows_cells = os_compat_cells("cp312", "physics-full")
+    plan = json.dumps([WINDOWS])
+
+    assert missing_os_compat_platforms([WINDOWS], windows_cells) == []
+    assert missing_os_compat_platforms([WINDOWS], []) == [WINDOWS]
+    # A cell of another lane would run that lane's tests, not os_compat's.
+    assert missing_os_compat_platforms(
+        [WINDOWS], native_cells("cp312", "physics-full")
+    ) == [WINDOWS]
+
+    assert check_os_compat("true", plan, json.dumps(windows_cells)) == []
+    assert check_os_compat("true", plan, "[]") == ["win AMD64 (windows-2025)"]
+    # An absent step output arrives as an empty string and covers nothing.
+    assert check_os_compat("true", plan, "") == ["win AMD64 (windows-2025)"]
+    # Every call that plans no os_compat cell (Linux, the checked nightly
+    # build, ci-metrics-overhead) passes whatever its layout emitted.
+    assert check_os_compat("false", json.dumps([LINUX]), "[]") == []
+
+
+def test_os_compat_check_cli_fails_closed(capsys) -> None:
+    """Exit 1 names the uncovered platform; input that cannot be judged exits 2."""
+    plan = json.dumps([WINDOWS])
+    args = ["--run-os-compat", "true", "--buildplat", plan, "--cells"]
+
+    assert check_os_compat_main([*args, "[]"]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("::error::[X] ")
+    assert "win AMD64 (windows-2025)" in out
+    assert out.isascii()
+
+    windows_cells = json.dumps(os_compat_cells("cp312", "physics-full"))
+    assert check_os_compat_main([*args, windows_cells]) == 0
+    assert "[OK] os_compat: a cell is laid out for win AMD64" in capsys.readouterr().out
+
+    linux_args = ["--buildplat", json.dumps([LINUX]), "--cells", "[]"]
+    assert check_os_compat_main(["--run-os-compat", "false", *linux_args]) == 0
+    assert "[OK] os_compat: not planned" in capsys.readouterr().out
+
+    for bad in (
+        ["--run-os-compat", "", *linux_args],
+        ["--run-os-compat", "True", *linux_args],
+        [*args, "{}"],
+        [*args, "not json"],
+        ["--run-os-compat", "true", "--buildplat", "[]", "--cells", "[]"],
+    ):
+        assert check_os_compat_main(bad) == 2, bad
+        assert capsys.readouterr().out.startswith("::error::[X] ")
+
+
+def _write_layout_stub(path: Path, *, os_compat_line: str | None) -> None:
+    """Write a layout script that has lost the os_compat cell for every call."""
+    lines = [
+        "api_cells=[]",
+        'native_cells=[{"python_version":"cp312","shard":"","tier":"physics-full","lane":"native"}]',
+        "abi3_smoke_cells=[]",
+        'physics_shards=[""]',
+        "effective_split_tests=false",
+    ]
+    if os_compat_line is not None:
+        lines.append(os_compat_line)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "import os\n"
+        "with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:\n"
+        f"    out.write({chr(10).join(lines)!r} + '\\n')\n",
+        encoding="utf-8",
+    )
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or shutil.which("bash") is None,
+    reason="the layout job's steps run under bash on Linux CI",
+)
+@pytest.mark.parametrize(
+    "dropped_as",
+    [
+        pytest.param("os_compat_cells=[]", id="layout-emits-empty-list"),
+        pytest.param(None, id="layout-emits-no-os-compat-output"),
+    ],
+)
+def test_layout_job_fails_when_a_planned_os_compat_cell_is_dropped(
+    tmp_path: Path, dropped_as: str | None
+) -> None:
+    """The layout job runs its real steps in order and fails, naming Windows, when the cell is lost.
+
+    Without this check the os_compat_tests job is skipped, the reusable
+    workflow succeeds, and the build gate reports os_compat as passed.
+    """
+    wheels = yaml.safe_load(WHEELS_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    layout_job = wheels["jobs"]["layout"]
+    steps = layout_job["steps"]
+    layout_index = next(i for i, s in enumerate(steps) if s.get("id") == "layout")
+    checks = [
+        (i, s)
+        for i, s in enumerate(steps)
+        if "scripts/suews/check_os_compat_cells.py" in s.get("run", "")
+    ]
+    assert len(checks) == 1, (
+        "the layout job must check its os_compat cells against run_os_compat (#2728)"
+    )
+    check_index, check_step = checks[0]
+    assert check_index > layout_index
+    assert "if" not in check_step
+    assert "scripts/suews" in steps[0]["with"]["sparse-checkout"]
+
+    # The check reads the value os_compat_tests reads: the job output, which is
+    # the layout step's output with '[]' when the step emitted none.
+    cells_expr = layout_job["outputs"]["os_compat_cells"]
+    assert cells_expr == "${{ steps.layout.outputs.os_compat_cells || '[]' }}"
+    assert check_step["env"] == {
+        "RUN_OS_COMPAT": "${{ inputs.run_os_compat }}",
+        "BUILDPLAT_JSON": "${{ inputs.buildplat_json }}",
+        "OS_COMPAT_CELLS": cells_expr,
+    }
+    assert wheels["jobs"]["os_compat_tests"]["if"] == (
+        "inputs.run_os_compat && needs.layout.outputs.os_compat_cells != '[]'"
+    )
+
+    def run_layout_job(workdir: Path, plan: list, run_os_compat: str):
+        gh_out = workdir / "layout_out.txt"
+        gh_out.write_text("", encoding="utf-8")
+        # The Windows merge_group call: smoke physics in the wheel job, the
+        # ready tier for the wheel-backed lanes.
+        layout = subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", steps[layout_index]["run"]],
+            cwd=workdir,
+            env={
+                **os.environ,
+                "GITHUB_OUTPUT": str(gh_out),
+                "TIER": "smoke",
+                "LANE_TIER": "physics-full",
+                "FULL_PYTHON": "cp312",
+                "SPLIT_TESTS": "false",
+                "PHYSICS_SHARDS": "2",
+                "NATIVE_SHARDS": "1",
+                "ABI3_SMOKE_PYTHON": "[]",
+                "RUN_OS_COMPAT": run_os_compat,
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert layout.returncode == 0, layout.stdout + layout.stderr
+        outputs = dict(
+            line.split("=", 1)
+            for line in gh_out.read_text(encoding="utf-8").splitlines()
+            if "=" in line
+        )
+        return subprocess.run(
+            ["bash", "-euo", "pipefail", "-c", check_step["run"]],
+            cwd=workdir,
+            env={
+                **os.environ,
+                "RUN_OS_COMPAT": run_os_compat,
+                "BUILDPLAT_JSON": json.dumps(plan),
+                "OS_COMPAT_CELLS": outputs.get("os_compat_cells") or "[]",
+            },
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    # The real layout gives the planned Windows call its cell, and a Linux
+    # call, which plans none, passes with none.
+    real = run_layout_job(REPO_ROOT, [WINDOWS], "true")
+    assert real.returncode == 0, real.stdout + real.stderr
+    linux = run_layout_job(REPO_ROOT, [LINUX], "false")
+    assert linux.returncode == 0, linux.stdout + linux.stderr
+
+    # A layout that loses the cell is caught by the job that emitted it.
+    broken = tmp_path / "broken"
+    _write_layout_stub(
+        broken / "scripts/suews/ci_test_layout.py", os_compat_line=dropped_as
+    )
+    shutil.copy(
+        REPO_ROOT / "scripts/suews/check_os_compat_cells.py",
+        broken / "scripts/suews/check_os_compat_cells.py",
+    )
+    dropped = run_layout_job(broken, [WINDOWS], "true")
+    assert dropped.returncode == 1, dropped.stdout + dropped.stderr
+    assert "win AMD64 (windows-2025)" in dropped.stdout
+    assert "no os_compat cell" in dropped.stdout

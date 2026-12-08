@@ -113,6 +113,7 @@ PRE_SCHEMA_RELEASES: frozenset[str] = frozenset({
 
 LEAF_FILES = ("schema.json", "manifest.json")
 RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
+RELEASE_LABEL = re.compile(r"\d{4}\.\d{1,2}")
 
 
 class FreezeFailure(RuntimeError):
@@ -379,11 +380,21 @@ def build_index(
     return {"lineages": lineages, "pending": sorted(set(pending), key=release_key)}
 
 
+def is_release_label(label: str) -> bool:
+    """True for a released lineage label (``YYYY.M``), false for a dev label."""
+    return RELEASE_LABEL.fullmatch(label) is not None
+
+
 def release_lineage(version: str) -> str:
     """Return the lineage of a release to freeze, refusing one the maps do not hold."""
     lineage = RELEASE_LINEAGE.get(version)
     if lineage is None:
         raise FreezeFailure(f"{version} is not a release in RELEASE_LINEAGE")
+    if not is_release_label(lineage):
+        raise FreezeFailure(
+            f"lineage {lineage!r} of {version} is not a released label (YYYY.M); "
+            "development labels are not frozen"
+        )
     if version not in CURRENT_SCHEMA_VERSIONS:
         raise FreezeFailure(f"{version} is not a release in CURRENT_SCHEMA_VERSIONS")
     if lineage not in lineage_labels():
@@ -475,8 +486,12 @@ def _stage(path: Path, data: bytes, made: list[Path]) -> Path:
         directory.mkdir()
         made.append(directory)
     handle, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
-    with os.fdopen(handle, "wb") as stream:
-        stream.write(data)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(data)
+    except BaseException:
+        Path(name).unlink(missing_ok=True)
+        raise
     return Path(name)
 
 
@@ -496,7 +511,17 @@ def _roll_back(
 
 
 def freeze_releases(versions: list[str], work: Path) -> None:
-    """Freeze ``versions``: validate, prepare every leaf, then publish them together."""
+    """Freeze ``versions``: validate, prepare every leaf, then publish them together.
+
+    The committed artefacts must pass ``check()`` first, so a damaged index or
+    leaf is reported before any wheel is fetched and is never rewritten.
+    """
+    problems = check()
+    if problems:
+        raise FreezeFailure(
+            "the committed artefacts do not pass --check; fix them before "
+            "freezing: " + "; ".join(problems)
+        )
     pending = read_pending()
     for version in versions:
         release_lineage(version)
@@ -569,6 +594,12 @@ def _map_problems(entries: dict[str, str | None], known: list[str]) -> list[str]
         f"release {release}: lineage label {lineage!r} is not in SCHEMA_VERSIONS"
         for release, lineage in sorted(RELEASE_LINEAGE.items())
         if lineage not in known
+    ]
+    problems += [
+        f"release {release}: lineage label {lineage!r} is a development label, "
+        "not a released one (YYYY.M)"
+        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        if not is_release_label(lineage)
     ]
     return problems
 
@@ -649,7 +680,12 @@ def check() -> list[str]:
     if not INDEX.is_file():
         return ["artefacts/index.json is missing"]
     problems: list[str] = []
-    index = json.loads(INDEX.read_text(encoding="utf-8"))
+    try:
+        index = json.loads(INDEX.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return [f"artefacts/index.json is not readable JSON: {exc}"]
+    if not isinstance(index, dict):
+        return ["artefacts/index.json is not a JSON object"]
     pending = _read_pending_entries(index, problems)
     if index != build_index(pending):
         problems.append("artefacts/index.json does not match the leaves on disk")

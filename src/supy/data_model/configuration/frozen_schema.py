@@ -74,7 +74,24 @@ def _digest(data: bytes) -> str:
 
 
 def _lineages() -> dict[str, dict[str, str]]:
-    return json.loads(_read(INDEX_FILENAME).decode("utf-8"))["lineages"]
+    """Return the index's ``lineages`` map, refusing an index that is not one."""
+    try:
+        index = json.loads(_read(INDEX_FILENAME).decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise FrozenSchemaError(f"{INDEX_FILENAME} is not readable JSON: {exc}") from exc
+    lineages = index.get("lineages") if isinstance(index, dict) else None
+    if not isinstance(lineages, dict) or not all(
+        isinstance(releases, dict)
+        and all(
+            isinstance(release, str) and isinstance(digest, str)
+            for release, digest in releases.items()
+        )
+        for releases in lineages.values()
+    ):
+        raise FrozenSchemaError(
+            f"{INDEX_FILENAME} does not map each lineage to {{release: digest}}"
+        )
+    return lineages
 
 
 def _manifest(

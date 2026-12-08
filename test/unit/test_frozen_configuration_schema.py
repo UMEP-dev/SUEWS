@@ -194,11 +194,29 @@ def test_released_artefacts_are_unchanged() -> None:
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))
-def test_schema_reads_by_lineage_label_or_release(release: str) -> None:
+def test_schema_reads_by_release_tag(release: str) -> None:
     lineage = RELEASE_LINEAGE[release]
     expected = json.loads((ARTEFACTS / lineage / release / "schema.json").read_bytes())
-    assert frozen_schema.schema(lineage) == expected
     assert frozen_schema.schema(release) == expected
+
+
+@pytest.mark.parametrize("lineage", sorted(set(RELEASE_LINEAGE.values())))
+def test_schema_reads_by_lineage_label(lineage: str) -> None:
+    # The expectation follows the leaves: one shared schema digest reads by
+    # lineage, several (a hotfix that changed the shape) must be refused.
+    releases = sorted(_index()["lineages"][lineage])
+    schemas = {
+        release: (ARTEFACTS / lineage / release / "schema.json").read_bytes()
+        for release in releases
+    }
+    if len({_digest(data) for data in schemas.values()}) == 1:
+        expected = json.loads(schemas[releases[0]])
+        assert frozen_schema.schema(lineage) == expected
+    else:
+        with pytest.raises(frozen_schema.FrozenSchemaError) as caught:
+            frozen_schema.schema(lineage)
+        for release in releases:
+            assert release in str(caught.value)
 
 
 def test_schema_returns_the_callers_own_copy() -> None:
@@ -226,6 +244,20 @@ def test_schema_refuses_a_pending_release(
     monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
     with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
         frozen_schema.schema("9999.1.1")
+
+
+@pytest.mark.parametrize(
+    "index_bytes", [b"{}", b'{"lineages": [', b"[]", b'{"lineages": {"2025.10": 1}}']
+)
+def test_schema_reports_a_damaged_index_as_its_own_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index_bytes: bytes
+) -> None:
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    (copied / "index.json").write_bytes(index_bytes)
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    with pytest.raises(frozen_schema.FrozenSchemaError, match="index.json"):
+        frozen_schema.schema("2025.10")
 
 
 HOTFIX = "2026.6.5.1"

@@ -186,6 +186,8 @@ def test_closed_draft_07_forms_refuse_unknown_keys(schema, instance) -> None:
         ({"properties": {"a": "x"}}, "#/$defs/Node/properties/a"),
         ({"dependencies": {"n": 3}}, "#/$defs/Node/dependencies/n"),
         ({"prefixItems": OPEN}, "#/$defs/Node/prefixItems"),
+        # draft-07 takes one schema here, never an array (unlike items).
+        ({"additionalItems": [OPEN]}, "#/$defs/Node/additionalItems"),
     ],
 )
 def test_walker_refuses_a_form_its_table_does_not_handle(node, pointer) -> None:
@@ -295,6 +297,46 @@ def test_check_fails_when_a_release_has_no_artefact_and_no_pending_entry(
         f"release {NEW_RELEASE} has neither an artefact under {NEW_LINEAGE}/ "
         "nor a pending entry"
     ]
+
+
+def test_check_and_freeze_refuse_a_development_lineage(isolated: Path) -> None:
+    dev = next(label for label in freezer.lineage_labels() if ".dev" in label)
+    _add_release(NEW_RELEASE, dev)
+    _write_index([NEW_RELEASE])
+    assert freezer.check() == [
+        f"release {NEW_RELEASE}: lineage label {dev!r} is a development label, "
+        "not a released one (YYYY.M)"
+    ]
+    with pytest.raises(freezer.FreezeFailure, match="development labels"):
+        freezer.release_lineage(NEW_RELEASE)
+
+
+def test_publish_removes_a_temporary_file_whose_write_fails(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lineage, release = _newest_frozen(isolated)
+    target = isolated / lineage / release / "manifest.json"
+    before = _snapshot(isolated)
+    real_fdopen = os.fdopen
+
+    class FailingStream:
+        def __init__(self, handle, mode):
+            self._stream = real_fdopen(handle, mode)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self._stream.close()
+            return False
+
+        def write(self, data):
+            raise OSError("simulated failure writing a temporary file")
+
+    monkeypatch.setattr(freezer.os, "fdopen", FailingStream)
+    with pytest.raises(freezer.FreezeFailure, match="artefacts left as they were"):
+        freezer._publish_files({target: b"replacement"})
+    assert _snapshot(isolated) == before
 
 
 def test_check_fails_when_pending_holds_an_older_release(isolated: Path) -> None:
@@ -494,6 +536,29 @@ def test_main_refuses_a_malformed_index_before_installing(
     argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
     assert freezer.main(argv) == 1
     assert "not release tags: ['not-a-tag']" in capsys.readouterr().err
+    assert _snapshot(isolated) == before
+
+
+def test_main_refuses_a_broken_digest_pin_before_installing(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    # A valid pending list, but the index pins a manifest that is not on
+    # disk: --release must stop before fetching a wheel, and must not
+    # rebuild the index over the evidence.
+    _add_release()
+    index = freezer.build_index([NEW_RELEASE])
+    lineage, release = _newest_frozen(isolated)
+    index["lineages"][lineage][release] = "sha256:" + "0" * 64
+    freezer.INDEX.write_bytes(freezer.dump_json(index))
+    before = _snapshot(isolated)
+
+    def no_install(*args):
+        pytest.fail("the artefacts must be checked before anything is installed")
+
+    monkeypatch.setattr(freezer, "pypi_release", no_install)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 1
+    assert "does not match the leaves on disk" in capsys.readouterr().err
     assert _snapshot(isolated) == before
 
 

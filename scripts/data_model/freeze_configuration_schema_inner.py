@@ -39,14 +39,14 @@ ROOT = "#"
 #   schema       one schema (an object or a boolean);
 #   list         an array of schemas;
 #   map          an object of name -> schema;
-#   schema|list  items and additionalItems: one schema, or draft-07's array;
+#   schema|list  items: one schema, or draft-07's array of schemas;
 #   dependencies draft-07: name -> a schema, or an array of property names.
 # The walker follows these keywords only, so literal data (default,
 # examples, const, enum) and the exports' own annotations (unit,
 # display_name, ...) are never read as schemas. A keyword of this table
 # whose value takes any other form is refused, not skipped.
 SCHEMA_FORMS: dict[str, str] = {
-    "additionalItems": "schema|list",
+    "additionalItems": "schema",
     "additionalProperties": "schema",
     "allOf": "list",
     "anyOf": "list",

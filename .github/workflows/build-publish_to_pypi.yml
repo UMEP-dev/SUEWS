@@ -849,6 +849,7 @@ jobs:
     outputs:
       status: ${{ steps.outcome.outputs.status }}
       flagged: ${{ steps.outcome.outputs.flagged }}
+      functions: ${{ steps.outcome.outputs.functions }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
@@ -922,6 +923,7 @@ jobs:
           fi
           echo "status=${status}" >> "$GITHUB_OUTPUT"
           echo "flagged=${flagged}" >> "$GITHUB_OUTPUT"
+          echo "functions=${functions}" >> "$GITHUB_OUTPUT"
           echo "Cost-marker drift: ${status} (${flagged} marker(s) flagged, ${functions} parametrised function(s) over budget)"
           if [ "$flagged" -gt 0 ]; then
             echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
@@ -1816,8 +1818,8 @@ jobs:
             const needs = JSON.parse(process.env.NEEDS_JSON);
             const cost = (needs.cost_markers && needs.cost_markers.outputs) || {};
             const costNote = {
-              drift: `${cost.flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the "Cost-marker drift" job summary`,
-              clean: 'none; every medium and slow marker agrees with its measured CPU seconds',
+              drift: `${cost.flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds, and ${cost.functions || 0} non-slow parametrised function(s) cost at least the slow budget as a whole; see the "Cost-marker drift" job summary`,
+              clean: 'none; every medium and slow marker agrees with its measured CPU seconds, and no non-slow parametrised function is over the slow budget as a whole',
               unavailable: 'not checked; the job could not read its metrics artefacts',
             }[cost.status] || 'not checked; the job did not run';
             try {

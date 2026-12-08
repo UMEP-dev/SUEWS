@@ -174,6 +174,10 @@ def test_inject_fallback_switcher_skips_native_and_redirects(tmp_path: Path) -> 
     assert "suews-docs-fallback-switcher" in rendered
     assert "https://suews.io/docs-test/switcher.json" in rendered
     assert "left:12px;bottom:12px" in rendered
+    assert "width:232px" in rendered
+    assert "suews-ver-trigger" in rendered
+    assert "suews-ver-panel" in rendered
+    assert ".suews-ver-item:visited" in rendered
     assert 'html[data-theme="light"] .suews-ver-pill' in rendered
     assert 'html[data-theme="dark"] .suews-ver-pill' in rendered
     assert "suews-docs-fallback-switcher" not in native.read_text(encoding="utf-8")

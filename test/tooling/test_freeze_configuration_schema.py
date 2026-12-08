@@ -206,6 +206,9 @@ def test_walker_refuses_a_form_its_table_does_not_handle(node, pointer) -> None:
 # the tree's own release list becomes.
 NEW_RELEASE = "9999.1.1"
 NEW_LINEAGE = "9999.1"
+# A synthetic development label: a release branch collapses the tree's own
+# .devN labels, so the tests cannot rely on finding one there.
+DEV_LINEAGE = "9999.1.dev1"
 
 # The registry the isolated freezer reads: tag -> schema_version or None.
 REGISTRY: dict[str, str | None] = {}
@@ -230,7 +233,7 @@ def isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     current = {
         release: freezer.CURRENT_SCHEMA_VERSIONS[release] for release in release_lineage
     }
-    labels = [*freezer.lineage_labels(), NEW_LINEAGE]
+    labels = [*freezer.lineage_labels(), NEW_LINEAGE, DEV_LINEAGE]
     monkeypatch.setattr(freezer, "ARTEFACTS", copied)
     monkeypatch.setattr(freezer, "INDEX", copied / "index.json")
     monkeypatch.setattr(freezer, "RELEASE_LINEAGE", release_lineage)
@@ -300,7 +303,7 @@ def test_check_fails_when_a_release_has_no_artefact_and_no_pending_entry(
 
 
 def test_check_and_freeze_refuse_a_development_lineage(isolated: Path) -> None:
-    dev = next(label for label in freezer.lineage_labels() if ".dev" in label)
+    dev = DEV_LINEAGE
     _add_release(NEW_RELEASE, dev)
     _write_index([NEW_RELEASE])
     assert freezer.check() == [

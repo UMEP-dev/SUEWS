@@ -423,8 +423,14 @@ def _with_chains(rows, points, chains) -> list[list[str]]:
 
 
 def _outermost(item: tuple[str], other: set) -> bool:
-    """Keep a sample key only where its parent exists on both sides."""
+    """Keep a sample key only where its parent exists on both sides.
+
+    The parent of a key written directly in a list item (``sites[].name``)
+    is the list item, which exists where the list's own key (``sites``) does.
+    """
     parent = item[0].rpartition(".")[0]
+    while parent.endswith("[]"):
+        parent = parent.removesuffix("[]")
     return not parent or (parent,) in other
 
 

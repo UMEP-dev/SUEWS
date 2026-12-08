@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -354,6 +355,8 @@ class SubprocessGhClient:
                     f"Expected JSON list from {endpoint}, got {type(payload).__name__}; "
                     "refusing to risk creating a duplicate reminder issue."
                 )
+            for item in payload:
+                _validate_open_issue_record(item)
             batch = list(payload)
             issues.extend(batch)
             if len(batch) < 100:
@@ -746,12 +749,23 @@ def has_required_lane_artifacts(
     """Return True when every Linux cp312 lane has a complete unexpired artefact set."""
     if not lanes:
         return False
-    all_names = [str(art.get("name") or "") for art in artifacts]
-    live_names = [
-        str(art.get("name") or "")
-        for art in artifacts
-        if not bool(art.get("expired", False))
-    ]
+    lane_prefixes = tuple(f"ci-metrics-{lane}-cp312-manylinux-x86_64" for lane in lanes)
+    all_names: list[str] = []
+    live_names: list[str] = []
+    for art in artifacts:
+        if not isinstance(art, dict):
+            return False
+        name = str(art.get("name") or "")
+        all_names.append(name)
+        is_relevant = any(
+            name == prefix or name.startswith(f"{prefix}-shard-")
+            for prefix in lane_prefixes
+        )
+        expired = art.get("expired")
+        if is_relevant and not isinstance(expired, bool):
+            return False
+        if expired is False:
+            live_names.append(name)
     sharded_set = set(require_sharded_lanes)
     return all(
         _lane_artifacts_complete(
@@ -903,6 +917,31 @@ def _is_non_default_ref(github_ref: str | None, default_branch: str) -> bool:
     return github_ref.strip() != f"refs/heads/{default_branch}"
 
 
+def _format_drift_reasons(
+    lane_summaries: Sequence[LaneDriftSummary],
+    max_quiet_drift_percent: float,
+) -> str:
+    """Summarise why drift or suite growth triggered a reminder."""
+    reasons: list[str] = []
+    for summary in lane_summaries:
+        if summary.any_regressed:
+            reasons.append(f"{summary.lane} exceeded +10%")
+        elif summary.incomplete_count > 0:
+            reasons.append(
+                f"{summary.lane} had {summary.incomplete_count} incomplete sample(s)"
+            )
+        elif (
+            summary.median_delta_percent is not None
+            and abs(summary.median_delta_percent) > max_quiet_drift_percent
+        ):
+            reasons.append(
+                f"{summary.lane} median {summary.median_delta_percent:+.1f}%"
+            )
+        elif summary.measured_delta:
+            reasons.append(f"{summary.lane} tests {summary.measured_delta:+d}")
+    return "; ".join(reasons) if reasons else "Baseline drift detected."
+
+
 def should_skip_reminder(
     baseline: BaselineMeta,
     available_merge_runs: Sequence[WorkflowRun],
@@ -913,6 +952,8 @@ def should_skip_reminder(
     merge_scan_truncated: bool = False,
 ) -> tuple[bool, str]:
     """Return ``(skip, reason)`` deciding whether to post or skip the weekly reminder."""
+    if not math.isfinite(max_quiet_drift_percent) or max_quiet_drift_percent < 0.0:
+        raise ValueError("max_quiet_drift_percent must be a finite non-negative number")
     if no_new_candidates:
         return (
             True,
@@ -945,46 +986,64 @@ def should_skip_reminder(
     if not lane_summaries or any(s.sample_count == 0 for s in lane_summaries):
         return False, "Missing lane samples; attention needed."
 
-    all_quiet = True
-    for summary in lane_summaries:
-        if summary.any_regressed or summary.incomplete_count > 0:
-            all_quiet = False
-            break
-        if summary.median_delta_percent is None or summary.measured_delta is None:
-            all_quiet = False
-            break
-        if abs(summary.median_delta_percent) > max_quiet_drift_percent:
-            all_quiet = False
-            break
-        if summary.measured_delta != 0:
-            all_quiet = False
-            break
-
+    all_quiet = all(
+        not summary.any_regressed
+        and summary.incomplete_count == 0
+        and summary.median_delta_percent is not None
+        and summary.measured_delta is not None
+        and abs(summary.median_delta_percent) <= max_quiet_drift_percent
+        and summary.measured_delta == 0
+        for summary in lane_summaries
+    )
     if all_quiet:
         return (
             True,
             f"All lanes within +-{max_quiet_drift_percent:g}% of baseline with unchanged measured-test counts.",
         )
 
-    reasons: list[str] = []
-    for summary in lane_summaries:
-        if summary.any_regressed:
-            reasons.append(f"{summary.lane} exceeded +10%")
-        elif summary.incomplete_count > 0:
-            reasons.append(
-                f"{summary.lane} had {summary.incomplete_count} incomplete sample(s)"
-            )
-        elif (
-            summary.median_delta_percent is not None
-            and abs(summary.median_delta_percent) > max_quiet_drift_percent
-        ):
-            reasons.append(
-                f"{summary.lane} median {summary.median_delta_percent:+.1f}%"
-            )
-        elif summary.measured_delta:
-            reasons.append(f"{summary.lane} tests {summary.measured_delta:+d}")
-    reason_text = "; ".join(reasons) if reasons else "Baseline drift detected."
+    reason_text = _format_drift_reasons(lane_summaries, max_quiet_drift_percent)
     return False, f"Drift or suite growth detected ({reason_text})."
+
+
+def _validate_open_issue_record(issue: Any) -> bool:
+    """Validate one issue record from GitHub's open-issues API.
+
+    Returns ``False`` for pull requests (which are skipped) and ``True`` for
+    valid non-PR issue records. Raises ``RuntimeError`` if a non-PR record is
+    missing the fields required to identify an existing reminder, preventing
+    accidental duplicate creation.
+    """
+    if not isinstance(issue, dict):
+        raise RuntimeError(
+            f"Expected issue object in open-issues list, got {type(issue).__name__}; "
+            "refusing to risk creating a duplicate reminder issue."
+        )
+    if issue.get("pull_request"):
+        return False
+    number = issue.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
+        raise RuntimeError(
+            "Malformed open-issue record (missing positive integer 'number'); "
+            "refusing to risk creating a duplicate reminder issue."
+        )
+    user = issue.get("user")
+    if (
+        not isinstance(user, dict)
+        or not isinstance(user.get("login"), str)
+        or not user["login"]
+    ):
+        raise RuntimeError(
+            f"Malformed open-issue record #{number} (missing 'user.login'); "
+            "refusing to risk creating a duplicate reminder issue."
+        )
+    if "body" not in issue or (
+        issue["body"] is not None and not isinstance(issue["body"], str)
+    ):
+        raise RuntimeError(
+            f"Malformed open-issue record #{number} (missing or invalid 'body'); "
+            "refusing to risk creating a duplicate reminder issue."
+        )
+    return True
 
 
 def find_open_reminder_issue(
@@ -993,15 +1052,15 @@ def find_open_reminder_issue(
     bot_login: str = DEFAULT_BOT_LOGIN,
 ) -> dict[str, Any] | None:
     """Return the oldest open reminder issue authored by ``bot_login`` with the marker on line 1."""
-    candidates = [
-        issue
-        for issue in open_issues
-        if not issue.get("pull_request")
-        and (issue.get("user") or {}).get("login") == bot_login
-    ]
-    candidates.sort(key=lambda item: int(item.get("number") or 0))
+    candidates: list[dict[str, Any]] = []
+    for issue in open_issues:
+        if not _validate_open_issue_record(issue):
+            continue
+        if issue["user"]["login"] == bot_login:
+            candidates.append(issue)
+    candidates.sort(key=lambda item: int(item["number"]))
     for issue in candidates:
-        body = str(issue.get("body") or "")
+        body = issue["body"] or ""
         first_line = body.splitlines()[0].strip() if body.splitlines() else ""
         if first_line == REMINDER_MARKER:
             return issue
@@ -1042,7 +1101,7 @@ def _render_drift_table(lane_summaries: Sequence[LaneDriftSummary]) -> list[str]
         measured_cell = (
             f"{s.latest_measured_count} ({_format_signed_int(s.measured_delta)})"
             if s.latest_measured_count is not None
-            else f"{s.baseline_measured_count} (n/a)"
+            else "n/a"
         )
         if s.sample_count == 0:
             status = "no data"
@@ -1737,8 +1796,13 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit("--max-nightly-runs must be at least 0")
     if args.retention_days < 1:
         raise SystemExit("--retention-days must be at least 1")
-    if args.max_quiet_drift_percent < 0.0:
-        raise SystemExit("--max-quiet-drift-percent must be non-negative")
+    if (
+        not math.isfinite(args.max_quiet_drift_percent)
+        or args.max_quiet_drift_percent < 0.0
+    ):
+        raise SystemExit(
+            "--max-quiet-drift-percent must be a finite non-negative number"
+        )
 
     server_url = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
     gh_run_id = os.environ.get("GITHUB_RUN_ID", "").strip()

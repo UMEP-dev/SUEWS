@@ -470,6 +470,22 @@ def test_has_required_lane_artifacts_checks_expiry_and_all_lanes() -> None:
     missing_lane = [a for a in arts if not a["name"].startswith("ci-metrics-native")]
     assert reminder.has_required_lane_artifacts(missing_lane) is False
 
+    absent_expired = [
+        {"name": a["name"]}
+        if a["name"] == "ci-metrics-tooling-cp312-manylinux-x86_64"
+        else a
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(absent_expired) is False
+
+    null_expired = [
+        {"name": a["name"], "expired": None}
+        if a["name"] == "ci-metrics-tooling-cp312-manylinux-x86_64"
+        else a
+        for a in arts
+    ]
+    assert reminder.has_required_lane_artifacts(null_expired) is False
+
 
 def test_find_open_reminder_issue_ignores_prs_spoofs_and_non_line1_markers() -> None:
     marker = reminder.REMINDER_MARKER
@@ -1290,7 +1306,8 @@ def test_subprocess_client_paginates_open_issues_and_fails_on_cap(
     """SubprocessGhClient reads across pages and fails closed if pagination cap is hit."""
     client = reminder.SubprocessGhClient()
     page1 = [
-        {"number": i, "user": {"login": "github-actions[bot]"}} for i in range(1, 101)
+        {"number": i, "user": {"login": "github-actions[bot]"}, "body": None}
+        for i in range(1, 101)
     ]
     page2 = [
         {
@@ -1492,9 +1509,9 @@ def test_incomplete_newest_sample_renders_na_count_delta_in_table_and_comment(
     body = client.updated_issues[0]["body"]
     comment = client.comments[0]["body"]
     assert (
-        "| `physics` | 400.00 | +1.2% | +1.2%..+1.2% | 500 (n/a) | incomplete (1/2) |"
-        in body
+        "| `physics` | 400.00 | +1.2% | +1.2%..+1.2% | n/a | incomplete (1/2) |" in body
     )
+    assert "500 (n/a)" not in body
     assert "0 (-500)" not in body
     assert "`physics` +1.2% (tests n/a)" in comment
     assert "tests -500" not in comment
@@ -1548,6 +1565,51 @@ def test_subprocess_client_rejects_non_list_open_issues_and_blocks_creation(
             }),
         )
     assert bad_client.created_issues == []
+
+
+def test_malformed_open_issue_record_fails_closed_without_creating_duplicate(
+    tmp_path: Path,
+) -> None:
+    """A malformed non-PR record in a valid open-issues list blocks duplicate creation."""
+    baseline = _write_baseline(tmp_path / "baseline.json")
+
+    # Bodyless GitHub issue (explicit null body) is valid and safely skipped.
+    bodyless_only = [
+        {"number": 42, "user": {"login": "github-actions[bot]"}, "body": None}
+    ]
+    assert reminder.find_open_reminder_issue(bodyless_only) is None
+
+    for malformed in (
+        [{"number": 42, "body": reminder.REMINDER_MARKER}],  # missing user.login
+        [{"number": 42, "user": {"login": "github-actions[bot]"}}],  # missing body key
+        ["not-a-dict"],
+    ):
+        client = FakeGitHubClient(
+            merge_runs=[_raw_merge_run("1005")],
+            nightly_runs=[_raw_nightly_run("9002")],
+            artifacts_by_run={
+                "1005": _complete_artifacts(),
+                "9002": _complete_nightly_artifacts(),
+            },
+            open_issues=malformed,  # type: ignore[arg-type]
+        )
+        with pytest.raises(RuntimeError, match="duplicate reminder issue"):
+            reminder.run_reminder(
+                client,
+                repo="UMEP-dev/SUEWS",
+                baseline_path=baseline,
+                check_script=CHECK_SCRIPT_PATH,
+                now=NOW,
+                evaluator=_make_per_run_evaluator({
+                    "1005": {
+                        "tooling": (3.0, 1600, "ok", False),
+                        "unit": (0.0, 2400, "ok", False),
+                        "native": (0.0, 900, "ok", False),
+                        "physics": (0.0, 500, "ok", False),
+                    }
+                }),
+            )
+        assert client.created_issues == []
 
 
 def test_unrounded_median_boundary_triggers_reminder_on_even_sample(
@@ -1674,6 +1736,9 @@ def test_main_rejects_invalid_sample_runs_and_env(
         reminder.main(["--sample-runs", "0"])
     with pytest.raises(SystemExit, match="between 1 and 15"):
         reminder.main(["--sample-runs", "16"])
+    for bad_threshold in ("nan", "inf", "-inf", "-1"):
+        with pytest.raises(SystemExit, match="finite non-negative"):
+            reminder.main(["--max-quiet-drift-percent", bad_threshold])
     monkeypatch.setenv("INPUT_SAMPLE_RUNS", "not-an-int")
     with pytest.raises(SystemExit, match="INPUT_SAMPLE_RUNS must be an integer"):
         reminder.main([])

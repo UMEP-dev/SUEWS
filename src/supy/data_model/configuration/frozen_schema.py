@@ -57,8 +57,9 @@ class FrozenSchemaError(LookupError):
 
 def _artefacts_root():
     """Return the packaged ``artefacts`` directory (resource or path)."""
-    # Imported here, not at module level: the contracts module loads the
-    # forcing and output registries, which a schema lookup does not need.
+    # Imported here, not at module level, so that importing this module does
+    # not load the forcing and output registries that the contracts module
+    # imports; the first schema lookup does load them.
     from ..contracts import _package_resource_root
 
     package = __package__ or "supy.data_model.configuration"

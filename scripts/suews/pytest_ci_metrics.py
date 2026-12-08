@@ -1798,9 +1798,16 @@ def _load_document(path: Path, label: str) -> dict[str, Any]:
 
 
 def _failure_summary(
-    output: Path, reason: str, parallel: dict[str, Any] | None
+    output: Path,
+    reason: str,
+    parallel: dict[str, Any] | None,
+    also: list[str] | None = None,
 ) -> list[str]:
-    """Explain a refused merge, then show the parallel pass alone if it renders."""
+    """Explain a refused merge, then show the parallel pass alone if it renders.
+
+    ``also`` lists what went wrong while cleaning up after ``reason``; it is
+    reported beside the reason, never instead of it.
+    """
     lines = [
         "## Pytest CI metrics: not merged",
         "",
@@ -1808,6 +1815,8 @@ def _failure_summary(
         f"written: {reason}",
         "",
     ]
+    for problem in also or []:
+        lines.extend([f"[X] Also: {problem}", ""])
     if parallel is None:
         return lines
     try:
@@ -1822,69 +1831,131 @@ def _failure_summary(
     ]
 
 
-def _merge_into(
-    output: Path, parallel: dict[str, Any], serial_path: Path
-) -> tuple[dict[str, Any], list[str]]:
-    """Merge the serial pass's document into ``parallel`` and write ``output``.
+@dataclass
+class _MergeRun:
+    """State of one ``merge`` command, carried from step to step."""
 
-    The summary is rendered before ``output`` is written, so a document the
-    summary cannot render is refused like any other, not published first.
-    """
-    merged = merge_serial_pass(parallel, _load_document(serial_path, "serial pass"))
-    lines = _summary_lines(merged)
-    _write_json(output, merged)
-    return merged, lines
+    output: Path
+    summary: Path | None
+    overwrites_input: bool
+    parallel: dict[str, Any] | None = None
+    merged: dict[str, Any] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)
+    staged: Path | None = None
+    summary_written: bool = False
+    summary_failed: bool = False
+    reason: str = ""
+    also: list[str] = field(default_factory=list)
+
+
+def _stage_merge(run: _MergeRun, parallel_path: Path, serial_path: Path) -> None:
+    """Read both passes, merge them, render the table and stage the document."""
+    try:
+        run.parallel = _load_document(parallel_path, "parallel pass")
+    except MetricsMergeError as error:
+        run.reason = str(error)
+    if run.overwrites_input:
+        # The parallel document was still read, so its table can be shown.
+        run.reason = f"the output {run.output} must differ from both input documents"
+        return
+    if run.reason:
+        return
+    try:
+        run.merged = merge_serial_pass(
+            run.parallel, _load_document(serial_path, "serial pass")
+        )
+        run.lines = _summary_lines(run.merged)
+        run.staged = _stage_json(run.output, run.merged)
+    except MetricsMergeError as error:
+        run.reason = str(error)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        run.reason = f"malformed metrics document ({type(error).__name__}: {error})"
+    except OSError as error:
+        run.reason = f"{run.output} could not be written ({error})"
+
+
+def _publish_merge(run: _MergeRun) -> None:
+    """Write the step summary, then move the staged document to the output."""
+    if run.summary is not None:
+        try:
+            _write_step_summary(run.summary, run.lines)
+            run.summary_written = True
+        except OSError as error:
+            run.summary_failed = True
+            run.reason = (
+                f"the step summary {run.summary} could not be written ({error})"
+            )
+            return
+    try:
+        _publish(run.staged, run.output)
+        run.staged = None
+    except OSError as error:
+        run.reason = f"{run.output} could not be written ({error})"
+        if run.summary_written:
+            run.reason += "; the merged table above was not published"
+
+
+def _report_failure(run: _MergeRun) -> int:
+    """Remove what the merge left behind and say why it failed; return 1."""
+    if run.staged is not None:
+        try:
+            run.staged.unlink(missing_ok=True)
+        except OSError as error:
+            run.also.append(
+                f"the temporary file {run.staged} could not be removed ({error})"
+            )
+    if not run.overwrites_input:
+        try:
+            run.output.unlink(missing_ok=True)
+        except OSError as error:
+            run.also.append(f"an earlier {run.output} could not be removed ({error})")
+    print(f"[X] metrics not merged: {run.reason}", file=sys.stderr)
+    if run.summary is not None and not run.summary_failed:
+        block = _failure_summary(run.output, run.reason, run.parallel, run.also)
+        try:
+            _write_step_summary(run.summary, block)
+        except OSError as error:
+            run.also.append(
+                f"the step summary {run.summary} could not be written ({error})"
+            )
+    for problem in run.also:
+        print(f"[X] also: {problem}", file=sys.stderr)
+    return 1
 
 
 def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
     """Merge two passes' documents into ``output`` and write the step summary.
 
     Both pytest passes run with the step summary switched off, so the lane
-    gets one summary block from here. ``output`` is written only when the
-    merge succeeds. Any failure (an input missing, unreadable, not JSON, or
-    lacking or mistyping a field, including one only the summary reads; a
-    refused merge; a failed write) returns 1,
-    leaves no file at ``output`` (one left there earlier is removed), and
-    writes a summary block that says why.
+    gets one summary block from here. The merged document is staged in a
+    temporary file beside ``output``, the summary is written, and only then is
+    the staged file moved to ``output``; a summary that cannot be written
+    fails the merge like any other step. Any failure (an input missing,
+    unreadable, not JSON, not certified complete or failing validation; a
+    refused merge; a failed write of the document or the summary) returns 1,
+    leaves no file at ``output`` (one left there earlier is removed, unless
+    ``output`` names an input), and writes a summary block that says why when
+    the summary can be written. A failure while cleaning up is reported beside
+    the original reason, not instead of it.
     """
-    parallel: dict[str, Any] | None = None
-    reason = ""
-    merged: dict[str, Any] = {}
-    lines: list[str] = []
-    overwrites_input = output.resolve() in {
-        parallel_path.resolve(),
-        serial_path.resolve(),
-    }
-    if overwrites_input:
-        reason = f"the output {output} must differ from both input documents"
-    else:
-        try:
-            parallel = _load_document(parallel_path, "parallel pass")
-            merged, lines = _merge_into(output, parallel, serial_path)
-        except MetricsMergeError as error:
-            reason = str(error)
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            reason = f"malformed metrics document ({type(error).__name__}: {error})"
-        except OSError as error:
-            reason = f"{output} could not be written ({error})"
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if reason:
-        if not overwrites_input:
-            output.unlink(missing_ok=True)
-        print(f"[X] metrics not merged: {reason}", file=sys.stderr)
-        if summary:
-            _write_step_summary(
-                Path(summary), _failure_summary(output, reason, parallel)
-            )
-        return 1
-    serial_pass = merged["execution"]["serial_pass"]
+    run = _MergeRun(
+        output=output,
+        summary=Path(summary) if summary else None,
+        overwrites_input=output.resolve()
+        in {parallel_path.resolve(), serial_path.resolve()},
+    )
+    _stage_merge(run, parallel_path, serial_path)
+    if not run.reason:
+        _publish_merge(run)
+    if run.reason:
+        return _report_failure(run)
+    serial_pass = run.merged["execution"]["serial_pass"]
     print(
         f"[OK] merged the serial pass ({serial_pass['node_count']} tests, exit "
         f"status {serial_pass['exit_code']}) with the parallel pass into {output} "
-        f"({merged['inventory']['node_count']} tests in all)"
+        f"({run.merged['inventory']['node_count']} tests in all)"
     )
-    if summary:
-        _write_step_summary(Path(summary), lines)
     return 0
 
 

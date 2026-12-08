@@ -76,13 +76,19 @@ it still passes `validate_lane_document`, so a file edited after the plugin
 wrote it is refused; it also refuses a node id that ran in both passes, and
 certifies the merged document with the same function.
 
-`LANE_DOCUMENT` is written only when the merge succeeds and its summary
-renders. On any failure (an input missing, unreadable or not JSON, not
-certified complete or failing `validate_lane_document`, a refused merge, a
-failed write) the command exits 1 and leaves no file at `LANE_DOCUMENT`,
-removing one left there earlier, so the lane publishes no metrics rather than
-a document that covers one pass. It refuses an output path that names either
-input.
+`LANE_DOCUMENT` is written only when the merge succeeds. The merged document
+is staged in a temporary file beside it (named by `tempfile.mkstemp`, so it
+never collides with an input), the step summary is written, and only then is
+the staged file moved to `LANE_DOCUMENT`. On any failure (an input missing,
+unreadable or not JSON, not certified complete or failing
+`validate_lane_document`, a refused merge, a failed write of the document or
+of the step summary) the command exits 1 and leaves no file at
+`LANE_DOCUMENT`, removing one left there earlier, so the lane publishes no
+metrics rather than a document that covers one pass. A failure while
+cleaning up (a temporary file or an earlier `LANE_DOCUMENT` that cannot be
+removed) is reported beside the reason, never instead of it. It refuses an
+output path that names either input, and still shows the parallel pass's
+table when that document can be read.
 
 When `GITHUB_STEP_SUMMARY` is set the command appends one block: after a
 merge, the lane document's table, whose worker rows are labelled as the

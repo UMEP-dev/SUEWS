@@ -1806,9 +1806,11 @@ def test_the_output_may_not_overwrite_an_input(
 
     assert status == 1
     assert parallel.read_bytes() == before
-    assert "must differ from both input documents" in (
-        tmp_path / "summary.md"
-    ).read_text(encoding="utf-8")
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "must differ from both input documents" in summary
+    # The parallel document is still read, so its own table is shown.
+    assert "### Parallel pass only" in summary
+    assert summary.count("| Collected tests | 1 |") == 1
 
 
 def test_an_input_beside_the_output_survives_the_merge(
@@ -1841,6 +1843,82 @@ def test_an_input_beside_the_output_survives_the_merge(
         "x.json",
         "x.json.tmp",
     ]
+
+
+def test_a_summary_that_cannot_be_written_fails_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The summary is written before the document is published, so its failure
+    leaves no lane document and no temporary file behind."""
+    summary_dir = tmp_path / "summary-is-a-directory"
+    summary_dir.mkdir()
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_dir))
+    parallel = _write(tmp_path / "parallel.json", _PARALLEL)
+    serial = _write(tmp_path / "serial.json", _SERIAL)
+    output = tmp_path / "ci-metrics" / "unit.json"
+
+    status = pytest_ci_metrics.main([
+        "merge",
+        "--output",
+        str(output),
+        str(parallel),
+        str(serial),
+    ])
+
+    assert status == 1
+    assert not output.exists()
+    assert list(output.parent.iterdir()) == []
+    assert list(summary_dir.iterdir()) == []
+    assert f"the step summary {summary_dir} could not be written" in (
+        capsys.readouterr().err
+    )
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["publish-fails", "refused"])
+def test_a_cleanup_failure_is_reported_beside_the_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    refused: bool,
+) -> None:
+    """An output that cannot be removed is reported, and the reason is kept.
+
+    A directory at the output path can be neither replaced nor unlinked. When
+    the inputs merge, the summary has already shown the merged table, so the
+    failure block follows it and says the table was not published.
+    """
+    summary_path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary_path))
+    parallel = _write(
+        tmp_path / "parallel.json", _interrupted_document() if refused else _PARALLEL
+    )
+    serial = _write(tmp_path / "serial.json", _SERIAL)
+    output = tmp_path / "ci-metrics" / "unit.json"
+    (output / "occupied").mkdir(parents=True)
+
+    status = pytest_ci_metrics.main([
+        "merge",
+        "--output",
+        str(output),
+        str(parallel),
+        str(serial),
+    ])
+
+    assert status == 1
+    err = capsys.readouterr().err
+    summary = summary_path.read_text(encoding="utf-8")
+    reason = (
+        "parallel pass: not certified complete"
+        if refused
+        else "the merged table above was not published"
+    )
+    assert reason in err
+    assert reason in summary
+    assert f"an earlier {output} could not be removed" in err
+    assert f"[X] Also: an earlier {output} could not be removed" in summary
+    assert summary.count("## Pytest CI metrics: not merged") == 1
+    assert ("## Pytest CI metrics\n" in summary) is not refused
+    assert sorted(path.name for path in output.parent.iterdir()) == ["unit.json"]
 
 
 def test_a_successful_merge_writes_the_lane_document_and_labels_the_passes(

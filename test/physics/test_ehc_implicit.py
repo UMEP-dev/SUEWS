@@ -640,9 +640,12 @@ def malformed_layer_error(
     return None
 
 
-# Each case runs the model, so the five axes (net radiation scheme, surface,
-# layer, property, invalid value) are covered pairwise rather than as their
-# full 144-case product: every value of every axis appears, and every pair of
+# Each case is costly (update_config through the public API, then a model run), so
+# the five axes (net radiation scheme, surface, layer, property, invalid value)
+# are covered pairwise rather than as their full 144-case product. The NaN rows
+# are refused by the data model's finite-value check in update_config, before
+# any run, so they show rejection at the API rather than in the kernel's layer
+# guard. Pairwise means every value of every axis appears, and every pair of
 # values from two axes appears in at least one case. A fault tied to one axis
 # or to two axes together (a property checked only at some layers, NaN
 # slipping past one property's check) still fails a case. The last two rows

@@ -163,13 +163,24 @@ class ProjectRoot:
         return resolved
 
     def check_config(self, path: Path) -> None:
-        """Confine forcing references using the inspector's config-relative base."""
+        """Confine forcing references using the inspector's config-relative base.
+
+        The file is read with the converter's bounded loader, so an alias
+        bomb or a recursive alias is refused before the document is built;
+        a document the preflight cannot read safely is refused rather than
+        passed on unconfined.
+        """
         import yaml
 
         if not path.is_file():
             return  # The CLI supplies the missing-file diagnostic.
+        from supy.util.converter.yaml_upgrade import (
+            YamlUpgradeError,
+            load_yaml_bounded,
+        )
+
         try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
+            data = load_yaml_bounded(path.read_text(encoding="utf-8"))
             control = data.get("model", {}).get("control", {})
             forcing = control.get("forcing", {})
             value = (
@@ -186,7 +197,7 @@ class ProjectRoot:
             # SUEWSConfig.from_yaml uses the same safe loader, so malformed
             # YAML cannot reach an embedded file read. Keep CLI diagnostics.
             return
-        except (OSError, ValueError, AttributeError) as exc:
+        except (OSError, ValueError, AttributeError, YamlUpgradeError) as exc:
             raise SUEWSMCPSandboxError(
                 f"Cannot preflight config {path}: {exc}"
             ) from exc

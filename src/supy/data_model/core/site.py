@@ -3706,6 +3706,12 @@ class StebbsProperties(DataModelBase):
             data = dict(data)
             given = data.pop("deep_soil_temperature", None)
             if isinstance(given, Mapping):
+                unknown = sorted(str(key) for key in set(given) - {"value", "ref"})
+                if unknown:
+                    raise ValueError(
+                        "stebbs.deep_soil_temperature: unknown key(s) "
+                        f"{', '.join(unknown)}; only 'value' and 'ref' are allowed"
+                    )
                 given = given.get("value")
             elif isinstance(given, RefValue):
                 given = given.value

@@ -399,30 +399,45 @@ def validate_single_file(
             schema_version is None or schema_version == CURRENT_SCHEMA_VERSION
         )
 
-        # Only flag migration pressure when validating against the current
-        # schema. An explicit older target version is a schema-only check.
-        # Reuse the already-parsed document before flattening when the default
-        # helper is active, avoiding a duplicate full YAML parse.
+        # Read the label as the loader does (``to_current_schema``): a file
+        # labelled with an older schema is checked after the same in-memory
+        # conversion ``suews run`` applies, with a warning; a label with no
+        # route is an error. An explicit older target version is a
+        # schema-only check and reads the file as written.
         if target_is_current:
-            if check_migration_needed is _DEFAULT_CHECK_MIGRATION_NEEDED:
-                needs_migration = check_migration_needed(
-                    str(file_path), _parsed_config=config
-                )
-            else:
-                needs_migration = check_migration_needed(str(file_path))
-            if needs_migration:
+            from ..util.converter.yaml_upgrade import (
+                YamlUpgradeError,
+                to_current_schema,
+            )
+
+            try:
+                current = to_current_schema(config)
+            except YamlUpgradeError as exc:
+                current = None
+                message = str(exc)
                 if ValidationError:
                     errors.append(
                         ValidationError(
                             code=ErrorCode.SCHEMA_VERSION_MISMATCH,
-                            message="Configuration uses old schema version and may need migration",
+                            message=message,
                             location=str(file_path),
                         )
                     )
                 else:
-                    errors.append(
-                        "Configuration uses old schema version and may need migration"
-                    )
+                    errors.append(message)
+            if current is not None and current.source_label is not None:
+                config = current.document
+                notice = (
+                    f"Configuration is labelled schema {current.source_label}; "
+                    f"checked after converting it in memory to "
+                    f"{CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the "
+                    "converted file."
+                )
+                if warnings is not None:
+                    warnings.append(notice)
+                for advisory in current.advisories:
+                    if warnings is not None:
+                        warnings.append(advisory)
 
         flatten_physics_in_config(config)
 

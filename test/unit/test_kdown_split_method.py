@@ -107,12 +107,15 @@ def test_shortwave_split_roundtrips_via_mapping_and_yaml(
 
 
 def _load_moved(data):
-    """Load after the converter step that moves the old SPARTACUS fraction (2026.5 -> 2026.6.dev1)."""
-    from supy.util.converter.yaml_upgrade import (
-        _apply_spartacus_kdown_direct_fraction_move,
-    )
+    """Load a 2026.6.dev24-labelled mapping through the converter's public entry.
 
-    return SUEWSConfig.model_validate(_apply_spartacus_kdown_direct_fraction_move(deepcopy(data)))
+    The site-level fraction is moved to ``model.physics`` as the dev24 loader
+    did; an unlabelled mapping gets no such move (see the conflict test).
+    """
+    from supy.util.converter.yaml_upgrade import to_current_schema
+
+    labelled = dict(deepcopy(data), schema_version="2026.6.dev24")
+    return SUEWSConfig.model_validate(to_current_schema(labelled).document)
 
 
 def test_converter_moves_legacy_spartacus_fraction_to_model_physics():
@@ -190,7 +193,29 @@ def test_converter_rejects_mixed_legacy_spartacus_fractions():
         )
 
 
-def test_model_owned_kdown_direct_fraction_overrides_spartacus_slot():
+def test_conflicting_site_direct_fraction_is_refused():
+    """A site-level value the engine would not use is refused, not overwritten (gh#2690)."""
+    with pytest.raises(ValidationError, match=r"sites\[0\]\.properties\.spartacus\.sw_dn_direct_frac"):
+        SUEWSConfig.model_validate(
+            {
+                "model": {
+                    "physics": {
+                        "kdown_split_method": {
+                            "constant": {"sw_dn_direct_frac": 0.61}
+                        }
+                    }
+                },
+                "sites": [
+                    {
+                        "gridiv": 1,
+                        "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}},
+                    }
+                ],
+            }
+        )
+
+
+def test_model_owned_kdown_direct_fraction_fills_spartacus_slot():
     cfg = SUEWSConfig.model_validate(
         {
             "model": {
@@ -203,7 +228,7 @@ def test_model_owned_kdown_direct_fraction_overrides_spartacus_slot():
             "sites": [
                 {
                     "gridiv": 1,
-                    "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}},
+                    "properties": {"spartacus": {}},
                 }
             ],
         }

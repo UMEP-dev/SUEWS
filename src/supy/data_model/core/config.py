@@ -321,95 +321,51 @@ def _assign_trusted(model_obj, field, value):
 _MISSING = object()
 
 
-def _source_schema_for_label(label: str) -> str:
-    """Map a ``schema_version`` label to the schema its converter route starts from.
-
-    Two kinds of label have no route of their own (known limits until labels
-    are read from content, gh#2734): ``0.1``, the label releases 2025.10.15 and
-    2025.11.20 wrote, starts from the oldest release schema; ``2026.5.devN``,
-    the collapsed development cycle, starts from the released ``2026.5``.
-    """
-    from packaging.version import InvalidVersion, Version
-
-    from ...util.converter.yaml_upgrade import (
-        _PACKAGE_TO_SCHEMA,
-        _resolve_package_to_schema,
-    )
-
-    if label == "0.1":
-        return min(set(_PACKAGE_TO_SCHEMA.values()), key=Version)
-    try:
-        version = Version(label)
-    except InvalidVersion:
-        return label
-    if version.release[:2] == (2026, 5) and version.is_devrelease:
-        return "2026.5"
-    return _resolve_package_to_schema(label)
-
-
 def _unlabelled_yaml_to_current(config_data: dict) -> dict:
-    """Decide what an unlabelled YAML is: here, current, and loaded strictly.
+    """Decide what an unlabelled mapping is: here, current, and loaded strictly.
 
-    Kept as one function so the alternative (convert from the oldest release
-    schema) can replace it. An older spelling is then refused, and the
-    refusal suggests ``suews-convert -f <release-tag>``.
+    Kept as one function so another policy (for example, reading the schema
+    from the content, gh#2734) can replace it. An older spelling is then
+    refused, and the refusal suggests ``suews-convert -f <release-tag>``.
     """
     return config_data
 
 
-def _yaml_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
-    """Bring a YAML mapping read from a file to the current schema, in memory.
+def _mapping_to_current_schema(config_data: Any, yaml_path: Optional[str]) -> Any:
+    """Bring a configuration mapping to the current schema before the strict load.
 
-    The loader reads only the current schema. A file labelled with an older
-    ``schema_version`` is converted with the converter's own steps (their
-    per-step log is held back) and a one-line notice names the label; an
-    unlabelled file is left to ``_unlabelled_yaml_to_current``. A current,
-    newer or unknown label is returned unchanged for the strict load.
+    The converter decides (``to_current_schema``): a mapping labelled with an
+    older ``schema_version`` is converted in memory and a notice names the
+    label, with any converter advice that needs the user's attention; an
+    unlabelled one is left to ``_unlabelled_yaml_to_current``. A label the
+    converter cannot read (newer or unknown) is refused.
     """
-    import contextlib
-    import io
-
-    from ..configuration import CURRENT_SCHEMA_VERSION
-
     if not isinstance(config_data, dict):
         return config_data
     if "schema_version" not in config_data:
         return _unlabelled_yaml_to_current(config_data)
-    label = str(config_data["schema_version"])
-    if label == CURRENT_SCHEMA_VERSION:
-        return config_data
-    source = _source_schema_for_label(label)
-    if source == CURRENT_SCHEMA_VERSION:
-        return config_data
-    sites = config_data.get("sites")
-    if sites is not None and not isinstance(sites, list):
-        # Malformed: let the strict load report it at ``sites``.
-        return config_data
 
-    from ...util.converter.yaml_upgrade import (
-        _HANDLERS,
-        YamlUpgradeError,
-        apply_migration_handler,
-    )
+    from ...util.converter.yaml_upgrade import YamlUpgradeError, to_current_schema
 
-    handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
-    if handler is None:
-        return config_data
+    where = yaml_path or "configuration"
     try:
-        with contextlib.redirect_stderr(io.StringIO()):
-            converted = apply_migration_handler(handler, deepcopy(config_data))
+        result = to_current_schema(config_data)
     except YamlUpgradeError as exc:
-        raise ValueError(
-            f"{yaml_path or 'YAML'}: cannot convert schema {label} to "
-            f"{CURRENT_SCHEMA_VERSION}: {exc}"
-        ) from exc
-    converted["schema_version"] = CURRENT_SCHEMA_VERSION
-    # Private bookkeeping: lets a later refusal name the label the file had.
-    converted["_source_schema_version"] = label
-    logger_supy.warning(
-        f"{yaml_path or 'YAML'} is labelled schema {label}; converted in memory "
+        raise ValueError(f"{where}: {exc}") from exc
+    if result.source_label is None:
+        return config_data
+    converted = result.document
+    # Private bookkeeping: lets a later refusal name the label the input had.
+    converted["_source_schema_version"] = result.source_label
+    from ..configuration import CURRENT_SCHEMA_VERSION
+
+    notice = (
+        f"{where} is labelled schema {result.source_label}; converted in memory "
         f"to {CURRENT_SCHEMA_VERSION}. Run `suews convert` to save the converted file."
     )
+    if result.advisories:
+        notice += "\n  " + "\n  ".join(result.advisories)
+    logger_supy.warning(notice)
     return converted
 
 
@@ -1172,7 +1128,8 @@ class SUEWSConfig(DataModelBase):
         """
         from ..configuration import CURRENT_SCHEMA_VERSION
 
-        label = values.get("schema_version")
+        # A mapping converted on load carries the label it was written with.
+        label = values.get("_source_schema_version", values.get("schema_version"))
         if label is not None and str(label) == CURRENT_SCHEMA_VERSION:
             return exc
         hint = cls._drift_hint(values, had_signature=label is not None)
@@ -1252,8 +1209,37 @@ class SUEWSConfig(DataModelBase):
 
     @model_validator(mode="after")
     def _sync_kdown_direct_fraction_to_spartacus(self) -> "SUEWSConfig":
-        """Mirror model-owned k-down split fraction to the legacy bridge slot."""
+        """Mirror model-owned k-down split fraction to the legacy bridge slot.
+
+        The site-level ``spartacus.sw_dn_direct_frac`` is an internal slot the
+        engine never reads; the value used is ``model.physics``'s. A site value
+        given in the input that differs from it is refused rather than
+        overwritten (an older file's site value is moved to ``model.physics``
+        by the converter before this runs).
+        """
+        import math
+
         fraction = _unwrap_value(self.model.physics.sw_dn_direct_frac)
+        conflicts = []
+        for index, site in enumerate(self.sites):
+            spartacus = site.properties.spartacus if site.properties is not None else None
+            if spartacus is None or "sw_dn_direct_frac" not in spartacus.model_fields_set:
+                continue
+            given = _unwrap_value(spartacus.sw_dn_direct_frac)
+            try:
+                same = math.isclose(float(given), float(fraction))
+            except (TypeError, ValueError):
+                same = False
+            if not same:
+                conflicts.append(f"sites[{index}].properties.spartacus.sw_dn_direct_frac = {given!r}")
+        if conflicts:
+            raise ValueError(
+                "The direct shortwave fraction is read from "
+                "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
+                f"(here {fraction!r}); a different site-level value is not used: "
+                + "; ".join(conflicts)
+                + ". Set the value under model.physics and remove the site-level key."
+            )
         for site in self.sites:
             if site.properties is not None and site.properties.spartacus is not None:
                 _assign_trusted(
@@ -9550,7 +9536,6 @@ class SUEWSConfig(DataModelBase):
 
         with open(path, "r", encoding="utf-8") as file:
             config_data = safe_load_yaml(file)
-        config_data = _yaml_to_current_schema(config_data, str(path))
 
         return cls._from_dict_impl(
             config_data,
@@ -9576,9 +9561,13 @@ class SUEWSConfig(DataModelBase):
         without it silently skips them. Returns the prepared copy and whether
         the input declared ``schema_version``.
         """
-        # Work on a copy so the caller's dict is never mutated (validators
-        # such as the legacy output_file coercion pop keys in place).
-        config_data = cls._prepare_radiation_memory_input(deepcopy(config_data))
+        # Work on a copy so the caller's dict is never mutated. An older
+        # label is converted first, whichever route the mapping came by.
+        config_data = _mapping_to_current_schema(
+            deepcopy(config_data),
+            None if yaml_path is None else str(yaml_path),
+        )
+        config_data = cls._prepare_radiation_memory_input(config_data)
         config_data = cls._prepare_continuation_state_input(config_data)
 
         # Snapshot the raw user input so site-level completeness checks can
@@ -10470,6 +10459,12 @@ class SUEWSConfig(DataModelBase):
             "_source_schema_version",
         ):
             config_dict.pop(key, None)
+
+        # The fields written are the current schema's, whatever label the
+        # mapping arrived with, so the file is labelled current.
+        from ..configuration import CURRENT_SCHEMA_VERSION
+
+        config_dict["schema_version"] = CURRENT_SCHEMA_VERSION
 
         # `strict_initial_state_bounds` is a converter-set legacy-compatibility
         # flag; surface it only when actively relaxed (False), so normal configs

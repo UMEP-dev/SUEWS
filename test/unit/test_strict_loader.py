@@ -1,18 +1,21 @@
 """The library entry reads only the current schema, strictly (gh#2690).
 
 Every test goes through an outermost public route: ``SUEWSConfig.from_yaml``,
-``SUEWSConfig.from_dict`` or the ``suews validate`` command. Older documents
-reach the current schema through the converter alone: a file labelled with
-an older ``schema_version`` is converted in memory at ``from_yaml`` with a
-notice, an unlabelled file is read as current, and a dict is read as current.
+``SUEWSConfig.from_dict``, ``to_yaml`` or the ``suews validate``, ``run`` and
+``convert`` commands. Older documents reach the current schema through the
+converter alone (``to_current_schema``): a file or dict labelled with an
+older ``schema_version`` is converted in memory with a notice, an unlabelled
+one is read as current, and a label with no conversion route is refused.
 """
 
 from __future__ import annotations
 
+import contextlib
 import copy
 from importlib.resources import as_file, files
 import logging
 from pathlib import Path
+import re
 
 from click.testing import CliRunner
 import pytest
@@ -77,31 +80,50 @@ def test_current_sample_loads_through_every_route(tmp_path):
     assert _dump(from_file) == _dump(from_dict)
 
 
-@pytest.mark.medium
 def test_unknown_key_refused_at_every_mapping_node():
     """An unknown key is refused at every mapping node of the sample.
 
-    One node at a time: a block refused with a plain error (a readable physics
-    form, a profile) hides what is wrong below it, so injecting at every node
-    at once would not show that each node refuses on its own.
+    Each node gets its own probe key. A refusal names the probes it found;
+    those are removed and the load repeated, because a block refused with a
+    plain error (a readable physics form, a profile) hides what is wrong
+    below it. Every probe must be named by some refusal, and the loop must
+    end with no probe left.
     """
     sample = _sample()
     paths = list(_mapping_paths(sample))
-    accepted = []
-    for path in paths:
+    remaining = {f"{PROBE_KEY}_{index}": path for index, path in enumerate(paths)}
+    rounds = 0
+    while remaining:
+        rounds += 1
         data = copy.deepcopy(sample)
-        _node(data, path)[PROBE_KEY] = 1
+        for probe, path in remaining.items():
+            _node(data, path)[probe] = 1
         try:
             SUEWSConfig.from_dict(data)
         except ValueError as exc:
-            assert PROBE_KEY in str(exc), (path, str(exc)[:300])
+            message = str(exc)
         else:
-            accepted.append(path)
+            raise AssertionError(
+                f"{len(remaining)} of {len(paths)} nodes accepted: "
+                f"{list(remaining.values())[:10]}"
+            )
+        named = {probe for probe in remaining if re.search(rf"\b{probe}\b", message)}
+        assert named, ("a refusal named no probe", message[:300])
+        for probe in named:
+            del remaining[probe]
 
     assert len(paths) > 1000
-    assert not accepted, (
-        f"{len(accepted)} of {len(paths)} nodes accepted: {accepted[:10]}"
-    )
+    assert rounds < len(paths) / 10
+
+
+def test_unknown_key_refused_in_wrapped_stebbs_field():
+    """A key inside the computed ``deep_soil_temperature`` is refused too."""
+    data = _sample()
+    stebbs = data["sites"][0]["properties"]["stebbs"]
+    stebbs["deep_soil_temperature"] = {PROBE_KEY: 123}
+
+    with pytest.raises(ValueError, match=PROBE_KEY):
+        SUEWSConfig.from_dict(data)
 
 
 def test_unknown_top_level_key_refused():
@@ -245,13 +267,17 @@ def test_forcing_file_value_form_converted(tmp_path):
     assert getattr(forcing_file, "value", forcing_file) == "forcing_value_form.txt"
 
 
-def test_dict_with_older_label_is_read_as_current():
-    """``from_dict`` converts nothing, whatever the label says."""
-    data = yaml.safe_load((RELEASE_DIR / "2026.6.5.yml").read_text(encoding="utf-8"))
+def test_dict_with_older_label_is_converted_like_a_file():
+    """A dict that names an older schema is converted as its file would be."""
+    path = RELEASE_DIR / "2026.6.5.yml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
     assert data["schema_version"] == "2026.5"
 
-    with pytest.raises(ValueError):
-        SUEWSConfig.from_dict(data)
+    from_dict = SUEWSConfig.from_dict(data)
+    from_file = SUEWSConfig.from_yaml(str(path))
+
+    assert from_dict.schema_version == CURRENT_SCHEMA_VERSION
+    assert _dump(from_dict) == _dump(from_file)
 
 
 def test_hdd_id_list_still_loads():
@@ -286,3 +312,177 @@ def test_cli_run_refuses_old_spelling_before_running(tmp_path):
     assert result.exit_code != 0
     assert "netradiationmethod" in result.output
     assert not list(tmp_path.rglob("*SUEWS*.txt"))
+
+
+@pytest.mark.parametrize(
+    ("release", "label"),
+    [("2025.10.15", "0.1"), ("2026.6.5", "2026.5.dev3")],
+)
+def test_cli_convert_matches_in_memory_conversion(tmp_path, release, label):
+    """``suews convert`` without ``-f`` reads the label as the loader does."""
+    data = yaml.safe_load((RELEASE_DIR / f"{release}.yml").read_text(encoding="utf-8"))
+    data["schema_version"] = label
+    labelled = _write(tmp_path / "labelled.yml", data)
+    out = tmp_path / "out.yml"
+
+    result = CliRunner().invoke(cli, ["convert", "-i", str(labelled), "-o", str(out)])
+
+    assert result.exit_code == 0, result.output
+    written = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert written["schema_version"] == CURRENT_SCHEMA_VERSION
+    assert _dump(SUEWSConfig.from_yaml(str(out))) == _dump(
+        SUEWSConfig.from_yaml(str(labelled))
+    )
+
+
+def _with_loader_era_spellings(doc: dict) -> tuple[dict, list[str]]:
+    """Put back every per-class old spelling the 2026.6.dev24 loader accepted."""
+    from supy.util.converter.yaml_upgrade import (
+        _loader_rename_tables,
+        _model_classes_in,
+    )
+
+    tables = _loader_rename_tables()
+    doc = copy.deepcopy(doc)
+    done: list[str] = []
+
+    def walk(node, cls, path):
+        if isinstance(node, list):
+            for index, item in enumerate(node):
+                walk(item, cls, f"{path}[{index}]")
+            return
+        if not isinstance(node, dict):
+            return
+        inverse: dict = {}
+        for base in reversed(cls.__mro__):
+            for table in tables.get(base.__name__, ()):
+                for old, new in table.items():
+                    inverse.setdefault(new, []).append(old)
+        fields = getattr(cls, "model_fields", {})
+        for key in list(node):
+            info = fields.get(key)
+            if info is not None and isinstance(node[key], (dict, list)):
+                for child in _model_classes_in(info.annotation):
+                    if child.__name__ not in {"RefValue", "Reference"}:
+                        walk(node[key], child, f"{path}.{key}")
+        for key in list(node):
+            olds = [o for o in inverse.get(key, []) if o not in node and o != key]
+            if olds:
+                node[olds[0]] = node.pop(key)
+                done.append(f"{path}.{key}")
+
+    walk(doc, SUEWSConfig, "")
+    return doc, done
+
+
+def test_dev24_file_with_old_spellings_loads_as_current_sample():
+    """A dev24-labelled file using the spellings that loader repaired loads unchanged."""
+    current = _sample()
+    old, renamed = _with_loader_era_spellings(current)
+    old["schema_version"] = "2026.6.dev24"
+
+    assert len(renamed) > 50
+    assert _dump(SUEWSConfig.from_dict(old)) == _dump(SUEWSConfig.from_dict(current))
+
+
+def test_dev24_file_with_old_spellings_refused_when_labelled_current():
+    """The same spellings in a current-labelled file are refused, not repaired."""
+    old, _ = _with_loader_era_spellings(_sample())
+
+    with pytest.raises(ValueError, match="extra_forbidden"):
+        SUEWSConfig.from_dict(old)
+
+
+def test_cli_validate_converts_older_label_with_warning(tmp_path):
+    """``suews validate`` checks a dev24-labelled file after the same conversion."""
+    old, _ = _with_loader_era_spellings(_sample())
+    old["schema_version"] = "2026.6.dev24"
+    path = _write(tmp_path / "dev24.yml", old)
+
+    result = CliRunner().invoke(
+        cli, ["validate", "--dry-run", "--format", "json", str(path)]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert "SCHEMA_VERSION_MISMATCH" not in result.output
+    assert "converting it in memory" in result.output
+
+
+@pytest.mark.parametrize(
+    ("label", "reason"),
+    [("2099.1", "newer SUEWS"), ("1.0", "no SUEWS release")],
+)
+def test_unreadable_label_refused(tmp_path, label, reason):
+    """A label with no conversion route is refused on load and by validate."""
+    data = _sample()
+    data["schema_version"] = label
+    path = _write(tmp_path / "unreadable.yml", data)
+
+    with pytest.raises(ValueError, match=reason):
+        SUEWSConfig.from_yaml(str(path))
+
+    result = CliRunner().invoke(
+        cli, ["validate", "--dry-run", "--format", "json", str(path)]
+    )
+    assert result.exit_code != 0
+    assert "SCHEMA_VERSION_MISMATCH" in result.output
+
+
+def test_to_yaml_writes_current_label(tmp_path):
+    """A model built from a current dict saves with the current label."""
+    config = SUEWSConfig.model_validate(_sample())
+    saved = tmp_path / "saved.yml"
+
+    config.to_yaml(str(saved))
+
+    assert (
+        yaml.safe_load(saved.read_text(encoding="utf-8"))["schema_version"]
+        == CURRENT_SCHEMA_VERSION
+    )
+
+
+def test_converter_advice_reaches_the_notice(caplog):
+    """Converter messages that need attention are shown with the load notice."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev20"
+    data["sites"][0]["properties"]["land_cover"]["paved"]["sfr"]["value"] += 2e-4
+
+    with caplog.at_level(logging.WARNING, logger="SuPy"):
+        # The off-sum fractions may be refused later; the notice comes first.
+        with contextlib.suppress(ValueError):
+            SUEWSConfig.from_dict(data)
+
+    notices = [
+        r.getMessage()
+        for r in caplog.records
+        if "converted in memory" in r.getMessage()
+    ]
+    assert len(notices) == 1
+    assert "Surface fractions sum to 1.0002" in notices[0]
+    assert "renamed" not in notices[0]
+
+
+def test_malformed_sites_in_older_file_refused_plainly(tmp_path):
+    """``sites: [null]`` in an older-labelled file gives a ValueError, not a crash."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev24"
+    data["sites"] = [None]
+    path = _write(tmp_path / "bad.yml", data)
+
+    with pytest.raises(ValueError, match="sites must be a list of mappings"):
+        SUEWSConfig.from_yaml(str(path))
+
+
+def test_refusal_names_the_label_the_file_had(tmp_path):
+    """A field retired before the current schema is refused naming the file's label."""
+    data = _sample()
+    data["schema_version"] = "2026.6.dev24"
+    data["model"]["physics"]["zz_retired_switch"] = {"value": 1}
+    path = _write(tmp_path / "dev24.yml", data)
+
+    with pytest.raises(ValueError) as excinfo:
+        SUEWSConfig.from_yaml(str(path))
+
+    message = str(excinfo.value)
+    assert "zz_retired_switch" in message
+    assert "2026.6.dev24" in message

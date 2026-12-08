@@ -16,14 +16,30 @@ The command is a pure file-to-file step::
 It reads the two passes' documents, revalidates each for structure and
 consistency with ``validate_lane_document`` (imported from
 ``pytest_ci_metrics.py``, the one validator), checks that each document
-records the exit status its pytest pass was observed to return, and writes
-two new files: the merged document at ``STAGING`` and its step-summary table
-at ``SUMMARY_STAGING``. It refuses to run when either output path exists
-already or when any two of the four paths name the same file. It never
-deletes or modifies a file it did not create in this run and never writes
-``GITHUB_STEP_SUMMARY``; publishing the two files is the caller's step. On
-any failure it removes only the files it created, prints one plain error line
-on stderr and exits 1.
+records the exit status its pytest pass was observed to return and that the
+serial pass ran without xdist workers, and writes two new files: the merged
+document at ``STAGING`` and its step-summary table at ``SUMMARY_STAGING``. It
+refuses to run when either output path exists already or when any two of the
+four paths name the same file. It never writes ``GITHUB_STEP_SUMMARY``;
+publishing the two files is the caller's step.
+
+Exit statuses: 0 once both files are written and the success line is printed
+on stdout; 1 on any failure after the arguments parse, with one plain error
+line on stderr; 2 on a usage error (a missing or malformed argument), with one
+line from argparse on stderr and nothing read or written. The success line is
+part of success: if it cannot be written to stdout (a write or flush error, or
+no stdout at all), the run counts as failed and exits 1, so a caller that
+publishes only after exit status 0 (the source-lane step) does not publish the
+files of a run that did not report success. On any failure it
+removes the paths it created in this run, and only those; it cannot tell
+whether another process replaced one of them in the meantime.
+
+Scope: these checks guard against accidental incompleteness of the two pytest
+passes the source-lane step runs in a fresh runner: a pass that fails,
+crashes, loses an xdist worker, misses or repeats a test, or is interrupted.
+They do not defend against documents made or edited by hand, hostile
+documents, or another process changing the staging files while the merge
+runs.
 """
 
 from __future__ import annotations
@@ -64,8 +80,15 @@ else:
     )
 
 # The fields a lane document owns, section by section, as the plugin writes
-# them. The merged document is built from these only, so a key the plugin
-# does not write (a sidecar's top-level `kind`, say) never passes through.
+# them. The merged document keeps only these at the top level, in each section
+# and in each per-test, per-worker, warning and resource-measurement record,
+# so such a key the plugin does not write (a sidecar's top-level `kind`, say)
+# is dropped. Values nested deeper are copied as they are, not projected:
+# `environment.hardware`, a worker's `peak_rss_bytes`, a test's `cpu_seconds`,
+# `wall_seconds` and `marker_reasons`, and the entries of
+# `result.collection_errors`, `result.workers_lost` and `result.repeated_nodes`.
+# `validate_lane_document` revalidates the fields of them that consumers read;
+# an extra key inside one of them passes through.
 ENVIRONMENT_KEYS = ("github_job", "hardware", "python", "runner_arch", "runner_os")
 EXECUTION_KEYS = (
     "effective_worker_count",
@@ -154,6 +177,22 @@ def _require_observed_status(
         )
 
 
+def _require_serial_without_workers(serial: dict[str, Any]) -> None:
+    """Refuse a serial-pass document from a session that ran xdist workers.
+
+    The serial pass runs without workers (``-n 0``), so a document recording
+    xdist is the parallel pass's, or the two inputs were given in the wrong
+    order.
+    """
+    execution = serial["execution"]
+    if execution["xdist"]:
+        raise MetricsMergeError(
+            "serial pass: its document records a session with xdist workers "
+            f"({execution['effective_worker_count']} workers), but the serial "
+            "pass runs without workers; are the two inputs swapped?"
+        )
+
+
 def _selected_nothing(document: dict[str, Any]) -> bool:
     """Return whether a pass selected no tests (pytest exit status 5)."""
     return (
@@ -222,8 +261,11 @@ def merge_serial_pass(
     Returns
     -------
     dict
-        One schema-2 document built only from the fields a lane document
-        owns. ``tests`` and ``inventory`` cover the node ids of both passes;
+        One schema-2 document keeping only the keys a lane document owns at
+        the top level, in each section and in each per-test, per-worker,
+        warning and measurement record (values nested deeper are copied, not
+        projected; see the comment on ``ENVIRONMENT_KEYS``). ``tests`` and
+        ``inventory`` cover the node ids of both passes;
         ``result`` adds the outcomes and keeps the larger exit status of the
         passes that selected tests (so 1 over 0), or status 5 when neither
         did; each of the ``SESSION_PHASES`` adds, since the passes run one
@@ -243,8 +285,9 @@ def merge_serial_pass(
     MetricsMergeError
         If either document is not certified complete by the plugin or fails
         revalidation with `validate_lane_document`; if an observed status
-        differs from the status its document records; if a node id ran in
-        both passes; or if the merged document fails `validate_lane_document`.
+        differs from the status its document records; if the serial document
+        records xdist workers; if a node id ran in both passes; or if the
+        merged document fails `validate_lane_document`.
         Both documents are revalidated whatever their exit status, so a pass
         that selected nothing cannot carry an inconsistent partner through.
     """
@@ -252,6 +295,7 @@ def merge_serial_pass(
     serial_ids = _require_valid(serial, "serial pass")
     _require_observed_status(document, parallel_status, "parallel pass")
     _require_observed_status(serial, serial_status, "serial pass")
+    _require_serial_without_workers(serial)
     shared = sorted(set(parallel_ids) & set(serial_ids))
     if shared:
         raise MetricsMergeError(
@@ -309,6 +353,10 @@ def merge_serial_pass(
                 + serial["result"]["outcomes"][name]
                 for name in OUTCOME_NAMES
             },
+            "repeated_nodes": [
+                *document["result"]["repeated_nodes"],
+                *serial["result"]["repeated_nodes"],
+            ],
             "workers_lost": [
                 *document["result"]["workers_lost"],
                 *serial["result"]["workers_lost"],
@@ -417,8 +465,9 @@ def _remove_created(created: list[Path]) -> list[str]:
 def _stage(args: argparse.Namespace, created: list[Path]) -> dict[str, Any]:
     """Check the paths, merge, and write the two staged files; return the merge.
 
-    Each file is appended to ``created`` once this run has created it, and
-    not before, so a file that was already there is never removed.
+    Each path is appended to ``created`` once this run has created a file
+    there, and not before, so a file that was there before this run is never
+    removed by it.
     """
     _refuse_unsafe_paths(
         {
@@ -453,24 +502,50 @@ def _stage(args: argparse.Namespace, created: list[Path]) -> dict[str, Any]:
     return merged
 
 
+def _print_success(args: argparse.Namespace, merged: dict[str, Any]) -> None:
+    """Write the success line to stdout, raising if it cannot be written.
+
+    When stdout has a file descriptor the line goes straight to it with
+    ``os.write``, after flushing anything already buffered, so a line that
+    cannot be written raises here and is not left in Python's buffer to fail
+    again when the interpreter flushes stdout at exit. A stdout without one (a
+    test's capture, say) is written and flushed through the stream.
+    """
+    stream = sys.stdout
+    if stream is None:
+        raise MetricsMergeError("there is no stdout for the success line")
+    serial_pass = merged["execution"]["serial_pass"]
+    text = (
+        f"merged the serial pass ({serial_pass['node_count']} tests, exit status "
+        f"{serial_pass['exit_code']}) with the parallel pass into {args.output} "
+        f"({merged['inventory']['node_count']} tests in all)\n"
+    )
+    try:
+        descriptor = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        stream.write(text)
+        stream.flush()
+        return
+    stream.flush()
+    data = text.encode(getattr(stream, "encoding", None) or "utf-8", "replace")
+    while data:
+        data = data[os.write(descriptor, data) :]
+
+
 def _merge_command(args: argparse.Namespace) -> int:
     """Merge two passes' documents into two new files; see the module docstring.
 
-    Every exception is caught here, at the command boundary: the files this
-    run created are removed and one plain line goes to stderr.
+    Every exception is caught here, at the command boundary, printing the
+    success line included: the files this run created are removed and one
+    plain line goes to stderr.
     """
     created: list[Path] = []
     try:
         merged = _stage(args, created)
+        _print_success(args, merged)
     except Exception as error:
         print(_error_line(error, _remove_created(created)), file=sys.stderr)
         return 1
-    serial_pass = merged["execution"]["serial_pass"]
-    print(
-        f"merged the serial pass ({serial_pass['node_count']} tests, exit status "
-        f"{serial_pass['exit_code']}) with the parallel pass into {args.output} "
-        f"({merged['inventory']['node_count']} tests in all)"
-    )
     return 0
 
 

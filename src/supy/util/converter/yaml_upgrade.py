@@ -13,6 +13,7 @@ from __future__ import annotations
 import calendar
 from collections.abc import Iterable, Mapping
 from contextlib import suppress
+from contextvars import ContextVar
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -20,9 +21,12 @@ from functools import wraps
 import math
 import numbers
 import sys
+import warnings
 from typing import Callable, Optional, Union
 
 import yaml
+from packaging.version import InvalidVersion as _InvalidVersion
+from packaging.version import Version as _PkgVersion
 
 from ...constants import C2K
 from ...data_model.core.field_renames import (
@@ -143,7 +147,27 @@ def _resolve_package_to_schema(version: str) -> str:
     """
     if version in _PACKAGE_TO_SCHEMA:
         return _PACKAGE_TO_SCHEMA[version]
+    # Two labels have no schema of their own (known limits until labels are
+    # read from content, gh#2734): ``0.1``, written by releases 2025.10.15 and
+    # 2025.11.20, starts from the oldest release schema; ``2026.5.devN``, the
+    # collapsed 2026.5 development cycle, starts from the released ``2026.5``.
+    if version == "0.1":
+        return min(set(_PACKAGE_TO_SCHEMA.values()), key=_schema_sort_key)
+    try:
+        parsed = _PkgVersion(version)
+    except _InvalidVersion:
+        return version
+    if parsed.release[:2] == (2026, 5) and parsed.is_devrelease:
+        return "2026.5"
     return version
+
+
+def _schema_sort_key(label: str):
+    """Order schema labels as versions; an unparsable label sorts first."""
+    try:
+        return (1, _PkgVersion(label))
+    except _InvalidVersion:
+        return (0, _PkgVersion("0"))
 
 
 # ---------------------------------------------------------------------------
@@ -152,7 +176,17 @@ def _resolve_package_to_schema(version: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+# An in-memory conversion (``to_current_schema``) collects the converter's
+# messages here instead of printing them; a context variable keeps
+# concurrent loads in other threads or tasks apart.
+_LOG_SINK: ContextVar[Optional[list]] = ContextVar("_yaml_upgrade_log_sink", default=None)
+
+
 def _log(message: str) -> None:
+    sink = _LOG_SINK.get()
+    if sink is not None:
+        sink.append(message)
+        return
     # Dereference sys.stderr at call time so pytest capsys / CliRunner can
     # intercept. Binding it in the signature would cache the original
     # stream and bypass capture fixtures.
@@ -3847,18 +3881,239 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
     )
 )
 
-# 2026.6.dev25 (#2690): the loader reads only the current schema; documents
-# do not change. Routes to dev24 stay registered for callers pinning dev24, and
-# a dev24 document gets the same clean-up as a current one.
+# 2026.6.dev25 (#2690): the loader reads only the current schema. Up to
+# 2026.6.dev24 the loader itself repaired older spellings and shapes in any
+# document it read; this edge does exactly those repairs and nothing else, so
+# a document gets the meaning the 2026.6.dev24 loader gave it.
+
+
+def _loader_rename_tables() -> dict:
+    """Return the per-class rename tables the 2026.6.dev24 loader applied.
+
+    Keyed by data-model class name, in the order its validators applied
+    them; a subclass also receives its bases' tables (validators are
+    inherited), bases first.
+    """
+    from ...data_model.core import field_renames as fr
+
+    return {
+        "ModelPhysics": (
+            fr.MODELPHYSICS_RENAMES,
+            fr.MODELPHYSICS_SUFFIX_RENAMES,
+            fr.MODELPHYSICS_SOIL_RENAMES,
+        ),
+        "LAIParams": (fr.LAIPARAMS_RENAMES,),
+        "SurfaceProperties": (
+            fr.SURFACEPROPERTIES_RENAMES,
+            fr.SURFACEPROPERTIES_ANOHM_RENAMES,
+        ),
+        "VegetatedSurfaceProperties": (fr.VEGETATEDSURFACEPROPERTIES_RENAMES,),
+        "EvetrProperties": (fr.EVETRPROPERTIES_RENAMES,),
+        "DectrProperties": (fr.DECTRPROPERTIES_RENAMES,),
+        "SnowParams": (fr.SNOWPARAMS_RENAMES, fr.SNOWPARAMS_INTERMEDIATE_RENAMES),
+        "ArchetypeProperties": (
+            fr.ARCHETYPEPROPERTIES_RENAMES,
+            fr.ARCHETYPEPROPERTIES_PASCAL_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV3_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV6_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV7_RENAMES,
+            fr.ARCHETYPEPROPERTIES_DEV12_RENAMES,
+        ),
+        "StebbsProperties": (
+            fr.STEBBSPROPERTIES_RENAMES,
+            fr.STEBBSPROPERTIES_DEV3_RENAMES,
+            fr.STEBBSPROPERTIES_DEV8_RENAMES_PYDANTIC,
+            fr.STEBBSPROPERTIES_DEV12_RENAMES,
+        ),
+        "CO2Params": (fr.CO2PARAMS_RENAMES,),
+    }
+
+
+def _model_classes_in(annotation) -> list:
+    """Return the pydantic model classes an annotation can hold."""
+    import typing
+
+    from pydantic import BaseModel
+
+    found: list = []
+    stack = [annotation]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, type) and issubclass(item, BaseModel):
+            if item not in found:
+                found.append(item)
+            continue
+        stack.extend(typing.get_args(item))
+    return found
+
+
+def _rename_node(node: dict, cls, tables: dict, path: str) -> None:
+    """Apply, in place, the rename tables the loader applied to ``cls``."""
+    for base in reversed(cls.__mro__):
+        for table in tables.get(base.__name__, ()):
+            for old_name, new_name in table.items():
+                if old_name not in node:
+                    continue
+                if new_name in node:
+                    raise YamlUpgradeError(
+                        f"{path or '<root>'}: both {old_name!r} (old spelling) and "
+                        f"{new_name!r} are present. Keep only {new_name!r}."
+                    )
+                node[new_name] = node.pop(old_name)
+                _log(f"[yaml-upgrade]   renamed {path}.{old_name} -> {new_name}")
+
+
+def _walk_loader_renames(node, cls, tables: dict, path: str) -> None:
+    """Rename old spellings class by class, from the root down."""
+    if isinstance(node, list):
+        for index, item in enumerate(node):
+            _walk_loader_renames(item, cls, tables, f"{path}[{index}]")
+        return
+    if not isinstance(node, dict):
+        return
+    _rename_node(node, cls, tables, path)
+    if cls.__name__ == "ModelPhysics":
+        _fold_loader_physics(node, path)
+    if cls.__name__ == "ModelControl":
+        _move_loader_control_files(node, path)
+    fields = getattr(cls, "model_fields", {})
+    by_key = {}
+    for name, info in fields.items():
+        by_key[name] = info
+        if info.alias:
+            by_key[info.alias] = info
+    for key, value in node.items():
+        info = by_key.get(key)
+        if info is None or not isinstance(value, (dict, list)):
+            continue
+        child = f"{path}.{key}" if path else key
+        for child_cls in _model_classes_in(info.annotation):
+            if child_cls.__name__ in {"RefValue", "Reference"}:
+                continue
+            _walk_loader_renames(value, child_cls, tables, child)
+
+
+def _fold_loader_physics(physics: dict, path: str) -> None:
+    """Fold the 2026.5 nested OHMIncQF and the flat STEBBS switches."""
+    from ...data_model.core.field_renames import fold_stebbs_physics
+    from ...data_model.core.physics_orthogonal import (
+        fold_legacy_nested_storage_heat_qf,
+    )
+
+    try:
+        storage = physics.get("storage_heat")
+        if isinstance(storage, Mapping) and any(
+            key in storage for key in ("ohm_inc_qf", "ohmincqf")
+        ):
+            fold_legacy_nested_storage_heat_qf(physics, "ModelPhysics")
+            _log(f"[yaml-upgrade]   moved {path}.storage_heat.ohm_inc_qf -> {path}.ohm_inc_qf")
+        if not _has_legacy_stebbs_switches(physics):
+            return
+        before = set(physics)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            folded = fold_stebbs_physics(physics, "ModelPhysics", warn=False)
+    except ValueError as exc:
+        raise YamlUpgradeError(f"{path}: {exc}") from exc
+    if folded is not physics:
+        physics.clear()
+        physics.update(folded)
+    moved = sorted(before - set(physics))
+    if moved:
+        _log(f"[yaml-upgrade]   folded {', '.join(moved)} into {path}.stebbs")
+
+
+def _has_legacy_stebbs_switches(physics: dict) -> bool:
+    """Whether ``physics`` carries a STEBBS form older than the nested block.
+
+    The flat switches beside ``stebbs``, a scalar ``stebbs`` master toggle,
+    or an old leaf name inside the block. A current nested block (including
+    its public ``parameter_source`` spelling) is left as written.
+    """
+    from ...data_model.core.field_renames import (
+        STEBBS_PHYSICS_LEAF_RENAMES,
+        _stebbs_flat_leaf_siblings,
+    )
+
+    if _stebbs_flat_leaf_siblings(physics):
+        return True
+    block = physics.get("stebbs")
+    if block is None:
+        return False
+    if not isinstance(block, Mapping) or set(block) <= {"value", "ref"}:
+        return True
+    return any(
+        old != new and old in block for old, new in STEBBS_PHYSICS_LEAF_RENAMES.items()
+    )
+
+
+def _move_loader_control_files(control: dict, path: str) -> None:
+    """Move ``forcing_file`` and ``output_file`` as the dev24 loader did."""
+    if "forcing_file" in control:
+        legacy = control.pop("forcing_file")
+        forcing = control.get("forcing")
+        if isinstance(forcing, dict):
+            forcing.setdefault("file", legacy)
+        else:
+            control["forcing"] = {"file": legacy}
+        _log(f"[yaml-upgrade]   moved {path}.forcing_file -> {path}.forcing.file")
+    if "output_file" in control:
+        legacy = control.pop("output_file")
+        if "output" in control:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.output_file: {path}.output is "
+                "also given and wins"
+            )
+        elif isinstance(legacy, dict):
+            moved = {k: v for k, v in legacy.items() if k != "path"}
+            if "path" in legacy and "dir" not in moved:
+                moved["dir"] = legacy["path"]
+            control["output"] = moved
+            _log(f"[yaml-upgrade]   moved {path}.output_file -> {path}.output (path -> dir)")
+        else:
+            _log(
+                f"[yaml-upgrade]   dropped {path}.output_file string {legacy!r}: "
+                "it was never read; use the output: block"
+            )
+
+
+def _migrate_2026_6_dev24_to_2026_6_dev25(cfg: dict) -> dict:
+    """Do what the 2026.6.dev24 loader did implicitly, and nothing else.
+
+    Class by class, the old spellings its validators renamed (field renames,
+    the AnOHM names, the ten-minute profile names), the 2026.5 nested
+    ``storage_heat.ohm_inc_qf``, the flat STEBBS switches, the
+    ``model.control.forcing_file`` / ``output_file`` shapes, and the copy of
+    a site-level ``spartacus.sw_dn_direct_frac`` into ``model.physics``.
+    Two spellings of one field are refused, as the loader refused them.
+    """
+    from ...data_model.core.config import SUEWSConfig
+
+    cfg = deepcopy(cfg)
+    if not isinstance(cfg, dict):
+        return cfg
+    _walk_loader_renames(cfg, SUEWSConfig, _loader_rename_tables(), "")
+    return _apply_spartacus_kdown_direct_fraction_move(cfg)
+
+
+def _with_dev25_delta(handler):
+    @wraps(handler)
+    def migrate(cfg, *, migration_context=None):
+        cfg = apply_migration_handler(
+            handler, deepcopy(cfg), migration_context=migration_context
+        )
+        return _migrate_2026_6_dev24_to_2026_6_dev25(cfg)
+    return migrate
+
+
 for (_source, _target), _handler in list(_HANDLERS.items()):
     if _target == CURRENT_SCHEMA_VERSION and _source != CURRENT_SCHEMA_VERSION:
         _HANDLERS[_source, "2026.6.dev24"] = _handler
+        _HANDLERS[_source, _target] = _with_dev25_delta(_handler)
 _HANDLERS["2026.6.dev24", "2026.6.dev24"] = _HANDLERS[
     CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
 ]
-_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _HANDLERS[
-    CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION
-]
+_HANDLERS["2026.6.dev24", CURRENT_SCHEMA_VERSION] = _migrate_2026_6_dev24_to_2026_6_dev25
 
 # ---------------------------------------------------------------------------
 # Public API
@@ -3881,6 +4136,86 @@ def _detect_signature(cfg: dict) -> str | None:
         if key in cfg:
             return str(cfg[key])
     return None
+
+
+@dataclass
+class CurrentSchemaDocument:
+    """A document brought to the current schema in memory.
+
+    ``source_label`` is the ``schema_version`` the document carried, or None
+    when it was already current or unlabelled. ``advisories`` are the
+    converter's messages that need the user's attention; routine renames are
+    left out.
+    """
+
+    document: object
+    source_label: Optional[str] = None
+    advisories: list = field(default_factory=list)
+
+
+def _is_routine_message(message: str) -> bool:
+    text = message.strip()
+    return text.startswith("[yaml-upgrade]   renamed ") or text.startswith(
+        "[yaml-upgrade] Applying handler"
+    )
+
+
+def to_current_schema(document) -> CurrentSchemaDocument:
+    """Bring a loaded YAML mapping to the current schema, in memory.
+
+    The one place that decides what an older document means; the loader,
+    ``suews validate`` and ``suews convert`` all read labels through it. An
+    unlabelled document, or one labelled with the current schema, is
+    returned unchanged (the loader reads it strictly). A document labelled
+    with an older schema is converted by that schema's route and stamped
+    current. A label with no route, newer or unknown, raises
+    ``YamlUpgradeError``: its fields cannot be assumed to mean what today's
+    fields mean.
+    """
+    if not isinstance(document, dict) or "schema_version" not in document:
+        return CurrentSchemaDocument(document)
+    raw_label = document["schema_version"]
+    if isinstance(raw_label, bool) or not isinstance(raw_label, (str, int, float)):
+        # Not a version at all: the loader's own field check names the error.
+        return CurrentSchemaDocument(document)
+    label = str(raw_label)
+    if label == CURRENT_SCHEMA_VERSION:
+        return CurrentSchemaDocument(document)
+    source = _resolve_package_to_schema(label)
+    if source == CURRENT_SCHEMA_VERSION:
+        return CurrentSchemaDocument(document)
+    handler = _HANDLERS.get((source, CURRENT_SCHEMA_VERSION))
+    if handler is None:
+        newer = _schema_sort_key(source) > _schema_sort_key(CURRENT_SCHEMA_VERSION)
+        reason = (
+            "it was written by a newer SUEWS; upgrade SUEWS to read it"
+            if newer
+            else "no SUEWS release used that schema"
+        )
+        raise YamlUpgradeError(
+            f"schema_version {label!r} is not one this SUEWS can read ({reason}). "
+            f"The current schema is {CURRENT_SCHEMA_VERSION}."
+        )
+    sites = document.get("sites")
+    if sites is not None and (
+        not isinstance(sites, list) or not all(isinstance(s, dict) for s in sites)
+    ):
+        raise YamlUpgradeError(
+            "sites must be a list of mappings before the document can be "
+            f"converted from schema {label}"
+        )
+    messages: list = []
+    token = _LOG_SINK.set(messages)
+    try:
+        converted = apply_migration_handler(handler, deepcopy(document))
+    finally:
+        _LOG_SINK.reset(token)
+    converted["schema_version"] = CURRENT_SCHEMA_VERSION
+    return CurrentSchemaDocument(
+        converted,
+        source_label=label,
+        advisories=[m.strip() for m in messages if not _is_routine_message(m)],
+    )
 
 
 def _resolve_handler_chain(
@@ -3998,6 +4333,8 @@ def upgrade_soil_observation(
 
 
 __all__ = [
+    "CurrentSchemaDocument",
+    "to_current_schema",
     "SoilMigrationContext",
     "YamlUpgradeError",
     "upgrade_yaml",

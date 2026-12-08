@@ -510,7 +510,9 @@ def test_a_shared_anchor_is_detached_before_any_step(tmp_path):
 
 def test_a_recursive_alias_is_refused(tmp_path):
     source = tmp_path / "loop.yml"
-    source.write_text("schema_version: '2026.5'\nmodel: &m\n  self: *m\n")
+    source.write_text(
+        "schema_version: '2026.5'\nmodel: &m\n  self: *m\n", encoding="utf-8"
+    )
     target = tmp_path / "out.yml"
 
     with pytest.raises(YamlUpgradeError, match="recursive alias"):
@@ -525,7 +527,7 @@ def test_an_alias_bomb_is_refused(tmp_path):
         refs = ", ".join([f"*a{level - 1}"] * 10)
         lines.append(f"a{level}: &a{level} [{refs}]")
     source = tmp_path / "bomb.yml"
-    source.write_text("\n".join(lines) + "\n")
+    source.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     with pytest.raises(YamlUpgradeError, match="aliases expand to more than"):
         upgrade_yaml(source, tmp_path / "out.yml")

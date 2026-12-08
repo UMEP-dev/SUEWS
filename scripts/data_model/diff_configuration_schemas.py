@@ -6,41 +6,44 @@ spellings as one field through its unguarded ``rename``, ``alias``,
 asks the released schemas themselves whether each such edge joins the same
 quantity, so that the answer does not rest on reading the history by hand.
 
-Two subcommands:
+The release schemas are the frozen ones of #2733
+(``src/supy/data_model/configuration/artefacts/``), read through
+``supy.data_model.configuration.frozen_schema.schema(release)``, which
+checks each against its recorded digest. Each release stands at the lineage
+label its artefact is filed under (2025.10.15: ``2025.10``; 2025.11.20:
+``2025.12``; 2026.1.28: ``2026.1``; 2026.4.3: ``2026.4``; 2026.6.5:
+``2026.5``). The source tree stands at its current label and is exported.
+
+Three subcommands:
 
 ``export OUT.json``
-    Run with a release's own Python environment (or a build of the source
-    tree). Writes ``SUEWSConfig.model_json_schema()`` with
+    Run with a build of the source tree (or a release's own Python
+    environment). Writes ``SUEWSConfig.model_json_schema()`` with
     ``additionalProperties: false`` set on every object schema that has
     ``properties`` (maps keep their value schema), the schema label the
     package declares, the supy and pydantic versions, and the model-class
     lineage (MRO) of every model reachable from ``SUEWSConfig``, which
     resolves a ledger owner to the defs that inherit its fields.
 
-``build --snapshot RELEASE:POINT=EXPORT.json ... --out VERDICTS.json``
-    Run from the repository root with the exports in lineage order (the
-    releases, then the source tree last). ``POINT`` is the
-    ``SCHEMA_VERSIONS`` key the snapshot stands for (2025.10.15 and
-    2025.11.20: ``2025.12``; 2026.1.28: ``2026.1``; 2026.4.3: ``2026.4``;
-    2026.6.5: ``2026.5``; the source tree: its current label), as the
-    harvest's ``points`` record them. Builds the field table and the edge
-    verdicts and writes them, with the snapshots, their PyPI cutoffs and
-    commits, and the recipe, to
+``lineage --export RELEASE=EXPORT.json ... --out LINEAGE.json``
+    A JSON Schema does not say which model inherits from which, so the
+    frozen artefacts cannot resolve a ledger owner to its heirs. This
+    writes ``scripts/data_model/release_model_lineage.json``: for each
+    release, the base models of every model that has any, taken from that
+    release's own export, with the digest of the frozen schema it belongs
+    to. An export whose schema is not the frozen schema of its release is
+    refused. Run it once per newly frozen release (a release's own
+    environment is the one ``freeze_configuration_schema.py`` builds).
+
+``build --source EXPORT.json --out VERDICTS.json``
+    Run from the repository root. Reads every frozen release in lineage
+    order, then the source export last. Builds the field table and the
+    edge verdicts and writes them, with the snapshots, their schema digests,
+    PyPI cutoffs and commits, and the recipe, to
     ``test/fixtures/field_names/quantity_verdicts.json``, which
     ``test/unit/test_field_name_quantities.py`` reads. Only the standard
-    library is needed: units are parsed with this tree's ``supy.units``,
-    loaded without importing the package.
-
-Release environments (8 Dec 2026), one per release ``V`` in 2025.10.15,
-2025.11.20, 2026.1.28, 2026.4.3 and 2026.6.5::
-
-    uv venv --python 3.12 V
-    uv pip install --python V/bin/python --exclude-newer CUTOFF supy==V jsonschema pyyaml
-    V/bin/python -I scripts/data_model/diff_configuration_schemas.py export V.json
-
-``CUTOFF`` is the last file upload time of ``supy==V`` on PyPI plus one
-hour. The source snapshot is the tree at the branch's merge base with
-master, built with ``make dev`` and exported the same way.
+    library is needed: ``supy.units`` and the frozen-schema reader are
+    loaded from this tree without importing the package.
 
 Field table
 -----------
@@ -106,8 +109,9 @@ Limits
 - Unit metadata is absent in places, so ``SAME`` can rest on type and
   enumeration alone; the table counts those edges
   (``same_with_a_unit_unrecorded``).
-- Events older than the lineage root (2025.10.15) have no snapshot pair;
-  their ``old`` spellings are in no snapshot and come out ``NOT FOUND``.
+- Events older than the lineage root (2025.10.15, label ``2025.10``) have
+  no snapshot pair; their ``old`` spellings are in no snapshot and come out
+  ``NOT FOUND``.
 - An old spelling that only a ``before`` validator accepts never appears
   in an export and comes out ``NOT FOUND`` as well.
 - From 2026.6.5 on the export describes the internal form only: readable
@@ -117,6 +121,8 @@ Limits
 
 import argparse
 import ast
+from collections.abc import Iterator
+import contextlib
 import csv
 import hashlib
 import importlib
@@ -136,18 +142,23 @@ NOT_DETECTABLE = "NOT DETECTABLE FROM THE SCHEMA"
 ACCEPTED = Path("scripts/data_model/quantity_accepted.json")
 SAME_ACCEPTED = "SAME (accepted)"
 ROOT_DEF = "SUEWSConfig"
+ARTEFACTS = Path("src/supy/data_model/configuration/artefacts")
+MODEL_LINEAGE = Path("scripts/data_model/release_model_lineage.json")
+SOURCE = "source"
 
 RECIPE = (
-    "Per release V: uv venv --python 3.12; uv pip install --exclude-newer "
-    "CUTOFF supy==V jsonschema pyyaml (CUTOFF = last PyPI file upload of "
-    "supy==V plus 1 hour); V/bin/python -I "
-    "scripts/data_model/diff_configuration_schemas.py export V.json, which "
-    "exports SUEWSConfig.model_json_schema() with additionalProperties false "
-    "on every object schema with properties. Source: the tree at the "
-    "branch's merge base with master, built with make dev and exported the "
-    "same way. Then: python scripts/data_model/diff_configuration_schemas.py "
-    "build --snapshot V:POINT=V.json ... --cutoff V=CUTOFF ... --commit "
-    "V=SHA ... --out test/fixtures/field_names/quantity_verdicts.json"
+    "Releases: the frozen schemas under "
+    "src/supy/data_model/configuration/artefacts/, read with "
+    "frozen_schema.schema(release); their model lineage from "
+    "scripts/data_model/release_model_lineage.json (written by the lineage "
+    "subcommand from each release's own export, refused unless that export "
+    "equals the frozen schema). Source: a build of this tree, exported with "
+    "python -I scripts/data_model/diff_configuration_schemas.py export "
+    "source.json (SUEWSConfig.model_json_schema() with additionalProperties "
+    "false on every object schema with properties). Then: python "
+    "scripts/data_model/diff_configuration_schemas.py build --source "
+    "source.json --commit RELEASE=SHA ... --out "
+    "test/fixtures/field_names/quantity_verdicts.json"
 )
 
 
@@ -245,16 +256,26 @@ def export(out: str) -> None:
 
 
 class Snapshot:
-    """One exported schema: its defs, model lineage and field summaries."""
+    """One closed schema: its defs, model lineage and field summaries.
+
+    *data* holds ``schema``, ``classes``, ``label``, ``supy`` and
+    ``pydantic``; *sha256* is the digest of the schema's source (the frozen
+    ``schema.json``, or the export file of the source tree).
+    """
 
     def __init__(
-        self, release: str, point: str, path: Path, units: types.ModuleType
+        self,
+        release: str,
+        point: str,
+        data: dict,
+        sha256: str,
+        units: types.ModuleType,
+        cutoff: str | None = None,
     ) -> None:
-        raw = path.read_bytes()
-        data = json.loads(raw)
         self.release = release
         self.point = point
-        self.sha256 = hashlib.sha256(raw).hexdigest()
+        self.sha256 = sha256
+        self.cutoff = cutoff
         self.label = data["label"]
         self.supy = data["supy"]
         self.pydantic = data["pydantic"]
@@ -405,22 +426,167 @@ _NOTATION = (
 )
 
 
-def _units_module() -> types.ModuleType:
-    """Load ``supy.units`` from this tree without importing the package."""
-    package = types.ModuleType("supy")
-    package.__path__ = [str(UNITS.parent)]
+@contextlib.contextmanager
+def _tree_packages() -> Iterator[None]:
+    """Stand in for ``supy`` with bare packages over this tree's sources.
+
+    Nothing of the package is imported: a module asked for inside the block
+    is found by path, and the stand-ins are removed on the way out.
+    """
     saved = {
         k: sys.modules.pop(k)
         for k in list(sys.modules)
         if k == "supy" or k.startswith("supy.")
     }
-    sys.modules["supy"] = package
+    root = UNITS.parent
+    for name, path in (
+        ("supy", root),
+        ("supy.data_model", root / "data_model"),
+        ("supy.data_model.configuration", ARTEFACTS.parent),
+    ):
+        package = types.ModuleType(name)
+        package.__path__ = [str(path)]
+        sys.modules[name] = package
     try:
-        return importlib.import_module("supy.units")
+        yield
     finally:
         for key in [k for k in sys.modules if k == "supy" or k.startswith("supy.")]:
             del sys.modules[key]
         sys.modules.update(saved)
+
+
+def _units_module() -> types.ModuleType:
+    """Load ``supy.units`` from this tree without importing the package."""
+    with _tree_packages():
+        return importlib.import_module("supy.units")
+
+
+def _release_order(lineage: tuple[str, ...]) -> list[tuple[str, str]]:
+    """Return ``(lineage label, release)`` for every frozen release, in order."""
+    index = json.loads((ARTEFACTS / "index.json").read_text(encoding="utf-8"))
+    pairs = [
+        (label, release)
+        for label, releases in index["lineages"].items()
+        for release in releases
+    ]
+    for label, release in pairs:
+        if label not in lineage:
+            raise SystemExit(f"{release}: {label!r} is not a SCHEMA_VERSIONS key")
+    return sorted(
+        pairs,
+        key=lambda pair: (
+            lineage.index(pair[0]),
+            tuple(int(part) for part in pair[1].split(".")),
+        ),
+    )
+
+
+def _manifest(label: str, release: str) -> dict:
+    path = ARTEFACTS / label / release / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def frozen_schemas(releases: list[str]) -> dict[str, dict]:
+    """Return the frozen schema of each release, digest-checked by the reader."""
+    with _tree_packages():
+        reader = importlib.import_module("supy.data_model.configuration.frozen_schema")
+        return {release: reader.schema(release) for release in releases}
+
+
+def release_snapshots(
+    lineage: tuple[str, ...], units: types.ModuleType
+) -> list[Snapshot]:
+    """Return one snapshot per frozen release, in lineage order."""
+    order = _release_order(lineage)
+    schemas = frozen_schemas([release for _, release in order])
+    recorded = json.loads(MODEL_LINEAGE.read_text(encoding="utf-8"))["releases"]
+    snapshots = []
+    for label, release in order:
+        manifest = _manifest(label, release)
+        digest = manifest["files"]["schema.json"]
+        entry = recorded.get(release)
+        if entry is None or entry["schema"] != digest:
+            raise SystemExit(
+                f"{MODEL_LINEAGE}: no model lineage for the frozen schema of "
+                f"{release} ({digest}); run the lineage subcommand"
+            )
+        data = {
+            "schema": schemas[release],
+            "classes": {name: [name, *bases] for name, bases in entry["bases"].items()},
+            "label": manifest["current_schema_version"],
+            "supy": manifest["package"]["version"],
+            "pydantic": manifest["pydantic"],
+        }
+        snapshots.append(
+            Snapshot(
+                release,
+                label,
+                data,
+                digest.removeprefix("sha256:"),
+                units,
+                manifest["package"]["exclude_newer"],
+            )
+        )
+    return snapshots
+
+
+def source_snapshot(
+    path: Path, lineage: tuple[str, ...], units: types.ModuleType
+) -> Snapshot:
+    """Return the snapshot of the source tree from its export at *path*."""
+    raw = path.read_bytes()
+    data = json.loads(raw)
+    if data["label"] not in lineage:
+        raise SystemExit(f"{path}: {data['label']!r} is not a SCHEMA_VERSIONS key")
+    return Snapshot(SOURCE, data["label"], data, hashlib.sha256(raw).hexdigest(), units)
+
+
+def write_lineage(pairs: list[str], out: Path) -> None:
+    """Write the base models of each release's models to *out*."""
+    lineage = read_lineage(VERSIONS)
+    order = {release: label for label, release in _release_order(lineage)}
+    exports = dict(pair.split("=", 1) for pair in pairs)
+    missing = sorted(set(order) - set(exports))
+    if missing or set(exports) - set(order):
+        raise SystemExit(
+            f"one export per frozen release is needed; missing {missing}, "
+            f"not frozen {sorted(set(exports) - set(order))}"
+        )
+    schemas = frozen_schemas(list(order))
+    lines = [
+        "{",
+        ' "about": "Written by scripts/data_model/diff_configuration_schemas.py '
+        "lineage; read by its build subcommand. The base models of each "
+        "model, from each release's own export, beside the digest of the "
+        'frozen schema that export equals. Do not edit by hand.",',
+        ' "releases": {',
+    ]
+    for number, (release, label) in enumerate(order.items()):
+        data = json.loads(Path(exports[release]).read_text(encoding="utf-8"))
+        if data["schema"] != schemas[release]:
+            raise SystemExit(
+                f"{exports[release]}: not the frozen schema of {release}; "
+                "export it from the environment the freeze used"
+            )
+        bases = {
+            name: mro[1:] for name, mro in sorted(data["classes"].items()) if mro[1:]
+        }
+        lines += [
+            f"  {json.dumps(release)}: {{",
+            f'   "schema": {json.dumps(_manifest(label, release)["files"]["schema.json"])},',
+            '   "bases": {',
+            *(
+                f"    {json.dumps(name)}: {json.dumps(mro)}"
+                + ("," if position < len(bases) - 1 else "")
+                for position, (name, mro) in enumerate(bases.items())
+            ),
+            "   }",
+            "  }" + ("," if number < len(order) - 1 else ""),
+        ]
+    lines += [" }", "}"]
+    out.write_text("\n".join(lines) + "\n", encoding="ascii")
+    json.loads(out.read_text(encoding="ascii"))
+    print(out, {release: len(schemas[release].get("$defs", {})) for release in order})
 
 
 def unit_key(unit: str | None, units: types.ModuleType) -> str | None:
@@ -738,18 +904,14 @@ def accept(edges: list[dict], path: Path) -> list[dict]:
 # -- build ----------------------------------------------------------------------
 
 
-def build(pairs: list[str], out: Path, cutoffs: list[str], commits: list[str]) -> None:  # noqa: PLR0914
+def build(source: Path, out: Path, commits: list[str]) -> None:
     """Write the field table and the edge verdicts to *out*."""
     units = _units_module()
     lineage = read_lineage(VERSIONS)
-    snapshots = []
-    for pair in pairs:
-        name, _, path = pair.partition("=")
-        release, _, point = name.partition(":")
-        if point not in lineage:
-            raise SystemExit(f"{name}: {point!r} is not a SCHEMA_VERSIONS key")
-        snapshots.append(Snapshot(release, point, Path(path), units))
-    cutoff = dict(item.split("=", 1) for item in cutoffs)
+    snapshots = [
+        *release_snapshots(lineage, units),
+        source_snapshot(source, lineage, units),
+    ]
     commit = dict(item.split("=", 1) for item in commits)
     rows = read_ledger(LEDGER)
     mentions = converter_mentions(CONVERTER)
@@ -790,8 +952,9 @@ def build(pairs: list[str], out: Path, cutoffs: list[str], commits: list[str]) -
                 "label": s.label,
                 "supy": s.supy,
                 "pydantic": s.pydantic,
-                "pypi_cutoff": cutoff.get(s.release),
-                "export_sha256": s.sha256,
+                "pypi_cutoff": s.cutoff,
+                "schema_from": ("export" if s.release == SOURCE else "frozen artefact"),
+                "schema_sha256": s.sha256,
                 "models": len(s.models),
                 "fields": len(s.fields),
             }
@@ -825,18 +988,22 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("export", help="export the installed supy's schema")
     one.add_argument("out")
-    two = sub.add_parser("build", help="build the field table and verdicts")
-    two.add_argument(
-        "--snapshot", action="append", required=True, metavar="RELEASE:POINT=PATH"
+    three = sub.add_parser("lineage", help="record each release's model lineage")
+    three.add_argument(
+        "--export", action="append", required=True, metavar="RELEASE=PATH"
     )
-    two.add_argument("--cutoff", action="append", default=[], metavar="RELEASE=TIME")
+    three.add_argument("--out", type=Path, default=MODEL_LINEAGE)
+    two = sub.add_parser("build", help="build the field table and verdicts")
+    two.add_argument("--source", type=Path, required=True, metavar="EXPORT")
     two.add_argument("--commit", action="append", default=[], metavar="RELEASE=SHA")
     two.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     if args.command == "export":
         export(args.out)
+    elif args.command == "lineage":
+        write_lineage(args.export, args.out)
     else:
-        build(args.snapshot, args.out, args.cutoff, args.commit)
+        build(args.source, args.out, args.commit)
     return 0
 
 

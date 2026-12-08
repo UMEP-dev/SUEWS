@@ -3,8 +3,8 @@
 ``field_names._same_quantity`` treats two spellings as one field through the
 ledger's unguarded ``rename``, ``alias``, ``accept`` and ``fold`` events.
 ``scripts/data_model/diff_configuration_schemas.py`` compares the two sides
-of every such event in the configuration schemas of the releases and the
-source tree and records a verdict in
+of every such event in the frozen configuration schemas of the releases
+(#2733) and the schema of the source tree, and records a verdict in
 ``test/fixtures/field_names/quantity_verdicts.json``. A ``NEEDS GUARD``
 verdict means the released schemas show the two sides differ in value type,
 enumeration set or recorded unit; such an event must carry a guard, or be
@@ -20,6 +20,7 @@ from pathlib import Path
 
 import pytest
 
+from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
 from supy.data_model.core import field_names as fn
 
 pytestmark = [pytest.mark.unit, pytest.mark.cfg, pytest.mark.contract("C-MIGRATE")]
@@ -29,6 +30,17 @@ _VERDICTS = (
 )
 _ACCEPTED = (
     Path(__file__).parents[2] / "scripts" / "data_model" / "quantity_accepted.json"
+)
+_LINEAGE = (
+    Path(__file__).parents[2] / "scripts" / "data_model" / "release_model_lineage.json"
+)
+_ARTEFACTS = (
+    Path(__file__).parents[2]
+    / "src"
+    / "supy"
+    / "data_model"
+    / "configuration"
+    / "artefacts"
 )
 _JOINS = ("rename", "alias", "accept", "fold")
 _REGENERATE = (
@@ -70,19 +82,45 @@ def test_the_table_was_built_with_todays_guards():
     assert stale == [], _REGENERATE
 
 
-def test_the_table_names_its_snapshots():
-    """Five releases, then the source tree, each with its export hash."""
+def _frozen():
+    """Return ``{release: (lineage label, schema digest)}`` from the artefacts."""
+    index = json.loads((_ARTEFACTS / "index.json").read_text(encoding="utf-8"))
+    found = {}
+    for label, releases in index["lineages"].items():
+        for release in releases:
+            manifest = json.loads(
+                (_ARTEFACTS / label / release / "manifest.json").read_text(
+                    encoding="utf-8"
+                )
+            )
+            found[release] = (label, manifest["files"]["schema.json"])
+    return found
+
+
+def test_the_table_was_built_from_the_frozen_schemas():
+    """Every frozen release, then the source tree; each release by its digest."""
     snapshots = _table()["snapshots"]
-    assert [s["release"] for s in snapshots] == [
-        "2025.10.15",
-        "2025.11.20",
-        "2026.1.28",
-        "2026.4.3",
-        "2026.6.5",
-        "source",
-    ]
-    assert all(len(s["export_sha256"]) == 64 and s["commit"] for s in snapshots)
-    assert all(s["pypi_cutoff"] for s in snapshots[:-1])
+    frozen = _frozen()
+    releases, source = snapshots[:-1], snapshots[-1]
+    assert {s["release"]: s["lineage_point"] for s in releases} == {
+        release: label for release, (label, _) in frozen.items()
+    }, _REGENERATE
+    assert {s["release"]: "sha256:" + s["schema_sha256"] for s in releases} == {
+        release: digest for release, (_, digest) in frozen.items()
+    }, _REGENERATE
+    assert all(s["schema_from"] == "frozen artefact" for s in releases)
+    assert all(s["pypi_cutoff"] and s["commit"] for s in releases)
+    assert (source["release"], source["schema_from"]) == ("source", "export")
+    assert len(source["schema_sha256"]) == 64 and source["commit"]
+    assert source["lineage_point"] == CURRENT_SCHEMA_VERSION, _REGENERATE
+
+
+def test_every_frozen_release_has_its_model_lineage():
+    """A release frozen without its model lineage cannot be read by the build."""
+    recorded = json.loads(_LINEAGE.read_text(encoding="ascii"))["releases"]
+    assert {release: entry["schema"] for release, entry in recorded.items()} == {
+        release: digest for release, (_, digest) in _frozen().items()
+    }
 
 
 def test_no_unguarded_join_changes_type_unit_or_enumeration():

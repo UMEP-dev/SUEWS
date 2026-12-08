@@ -157,7 +157,7 @@ ModelPhysics	2026.5	rename	rslmethod	rsl_method			#1256	schema 2026.5.dev1
 ModelPhysics	2026.5	rename	smdmethod	smd_method			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	snowuse	snow_use			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	stabilitymethod	stability_method			#1256	schema 2026.5.dev1	
-ModelPhysics	2026.5	rename	stebbsmethod	stebbs_method			#1256	schema 2026.5.dev1	
+ModelPhysics	2026.5	rename	stebbsmethod	stebbs_method	stebbs_master_toggle	schemas: stebbsmethod is an integer code {0, 1, 2} in 2025.10.15 to 2026.4.3; its chain ends at stebbs, the StebbsPhysics block in 2026.6.5 and the source tree; the tri-state switch is split by value (field_renames.fold_stebbs_physics)	#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	storageheatmethod	storage_heat_method			#1256	schema 2026.5.dev1	
 ModelPhysics	2026.5	rename	waterusemethod	water_use_method			#1256	schema 2026.5.dev1	
 SnowParams	2026.5	rename	crwmax	water_holding_capacity_max			#1256	schema 2026.5.dev1	
@@ -206,14 +206,14 @@ StebbsProperties	2026.5	rename	DHWVesselWallEmissivity	dhw_vessel_wall_emissivit
 ArchetypeProperties	2026.5	rename	BuildingCount	building_count			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	BuildingName	building_name			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	BuildingType	building_type			#1334	schema 2026.5.dev4	
-ArchetypeProperties	2026.5	rename	CoolingSetpointTemperature	cooling_setpoint_temperature			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	CoolingSetpointTemperature	cooling_setpoint_temperature	setpoint_profile_split	schemas: CoolingSetpointTemperature is a TenMinuteProfile in 2026.1.28 and a number (degC) from 2026.4.3; joined to the scalar setpoint_temperature_cooling_air in 2026.6.5; the profile moves to the Profile sibling by value (yaml_upgrade._split_profile_fields, #1261)	#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	CoolingSetpointTemperatureProfile	cooling_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	FloorThickness	ground_floor_thickness			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	FootprintArea	footprint_area			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorCp	ground_floor_specific_heat_capacity			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorDensity	ground_floor_density			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	GroundFloorEffectiveConductivity	ground_floor_effective_conductivity			#1334	schema 2026.5.dev4	
-ArchetypeProperties	2026.5	rename	HeatingSetpointTemperature	heating_setpoint_temperature			#1334	schema 2026.5.dev4	
+ArchetypeProperties	2026.5	rename	HeatingSetpointTemperature	heating_setpoint_temperature	setpoint_profile_split	schemas: HeatingSetpointTemperature is a TenMinuteProfile in 2026.1.28 and a number (degC) from 2026.4.3; joined to the scalar setpoint_temperature_heating_air in 2026.6.5; the profile moves to the Profile sibling by value (yaml_upgrade._split_profile_fields, #1261)	#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	HeatingSetpointTemperatureProfile	heating_setpoint_temperature_profile			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	InternalMassArea	internal_mass_area			#1334	schema 2026.5.dev4	
 ArchetypeProperties	2026.5	rename	InternalMassCp	internal_mass_specific_heat_capacity			#1334	schema 2026.5.dev4	
@@ -489,7 +489,7 @@ CO2Params	2026.6.dev3	rename	enef_v_jkm	emission_factor_energy_vehicle			#1688	s
 CO2Params	2026.6.dev3	rename	fcef_v_kgkm	emission_factor_co2_vehicle			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	frfossilfuel_heat	fraction_fossil_fuel_heating			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	frfossilfuel_nonheat	fraction_fossil_fuel_non_heating			#1688	schema 2026.6.dev3	
-CO2Params	2026.6.dev3	rename	humactivity_24hr	profile_human_activity_24hr			#1688	schema 2026.6.dev3	
+CO2Params	2026.6.dev3	rename	humactivity_24hr	profile_human_activity_24hr	day_night_profile_scale	schemas: humactivity_24hr is an HourlyProfile in 2025.10.15 to 2026.6.5; profile_human_activity_24hr is a DayNightHourlyProfile bounded to [1.0, 2.0] in the source tree; by value, uniform 1/24 defaults become 1.0, known off-scale shipped profiles are replaced and any other off-scale profile is refused (yaml_upgrade._migrate_day_night_hourly_profiles, #2043)	#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	maxfcmetab	emission_co2_metabolism_max			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	maxqfmetab	emission_heat_metabolism_max			#1688	schema 2026.6.dev3	
 CO2Params	2026.6.dev3	rename	minfcmetab	emission_co2_metabolism_min			#1688	schema 2026.6.dev3	

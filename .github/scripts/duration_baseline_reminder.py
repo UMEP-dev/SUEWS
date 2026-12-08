@@ -6,11 +6,11 @@ evaluates a small sample against ``scripts/lint/test_duration_baseline.json``
 using ``scripts/lint/check_test_duration.py`` directly (no duplicated estimator
 logic).  When the baseline has drifted or new tests have been added, opens or
 updates one rolling reminder issue assigned to and tagging the maintainer, with
-the per-lane drift summary, available recent source run IDs and the exact
-regeneration command using the committed baseline's schema version.  When the
-baseline is already current and within bounds, skips quietly without opening
-or closing any issue (the maintainer closes the reminder once they refresh the
-baseline).
+the per-lane drift summary, verified recent source run IDs (split into newer
+versus already-committed runs) and a pointer to the documented regeneration
+procedure in ``scripts/lint/check_test_duration.py``.  When the baseline is
+already current and within bounds, skips quietly without opening or closing any
+issue (the maintainer closes the reminder once they refresh the baseline).
 
 Designed to run under the built-in ``GITHUB_TOKEN`` with zero extra secrets
 (``contents: read``, ``actions: read``, ``issues: write``).
@@ -40,9 +40,10 @@ DEFAULT_WORKFLOW_FILE = "build-publish_to_pypi.yml"
 DEFAULT_BRANCH = "master"
 DEFAULT_ASSIGNEE = "sunt05"
 DEFAULT_BOT_LOGIN = "github-actions[bot]"
-# Producer workflows retain metrics artefacts for 14 days from upload; a 15-day
-# creation lookback covers the full retention window plus run duration and lets
-# each artefact's live `expired` metadata decide availability.
+# Bounded creation-time lookback window (in days) for workflow run discovery;
+# each candidate run's artefacts are still verified against live `expired`
+# metadata (note: an older run created before this cutoff and rerun later is
+# outside this bounded scan).
 DEFAULT_RETENTION_DAYS = 15
 DEFAULT_SAMPLE_RUNS = 5
 DEFAULT_MAX_SOURCE_RUNS = 35
@@ -53,7 +54,6 @@ DEFAULT_MAX_NIGHTLY_RUNS = 5
 DEFAULT_MAX_RUN_PAGES = 10
 DEFAULT_MAX_ARTIFACT_PAGES = 20
 DEFAULT_MAX_QUIET_DRIFT_PERCENT = 1.0
-MIN_BASELINE_MERGE_RUNS = 6
 MAX_SHARD_TOTAL = 64
 
 REMINDER_MARKER = "<!-- duration-baseline-reminder -->"
@@ -83,7 +83,6 @@ class BaselineMeta:
     lane_measured_counts: dict[str, int]
     lane_reference_counts: dict[str, int]
     all_tier_runs: tuple[str, ...]
-    has_all_tier: bool = False
 
     def lanes_order(self) -> tuple[str, ...]:
         """Return lane names in canonical Linux order followed by any extras."""
@@ -198,10 +197,18 @@ class GitHubClient(Protocol):
         repo: str,
         issue_number: int,
         *,
-        body: str | None = None,
-        assignees: Sequence[str] | None = None,
+        body: str,
     ) -> None:
-        """Update an existing issue's body or assignees."""
+        """Update an existing issue's body."""
+        ...
+
+    def add_assignees(
+        self,
+        repo: str,
+        issue_number: int,
+        assignees: Sequence[str],
+    ) -> None:
+        """Add assignees to an issue without replacing existing co-assignees."""
         ...
 
     def comment_issue(self, repo: str, issue_number: int, body: str) -> None:
@@ -364,17 +371,9 @@ class SubprocessGhClient:
         repo: str,
         issue_number: int,
         *,
-        body: str | None = None,
-        assignees: Sequence[str] | None = None,
+        body: str,
     ) -> None:
-        """Update an existing issue's body or assignees."""
-        payload: dict[str, Any] = {}
-        if body is not None:
-            payload["body"] = body
-        if assignees is not None:
-            payload["assignees"] = list(assignees)
-        if not payload:
-            return
+        """Update an existing issue's body."""
         self._run_gh(
             [
                 "api",
@@ -384,7 +383,28 @@ class SubprocessGhClient:
                 "--input",
                 "-",
             ],
-            stdin_json=payload,
+            stdin_json={"body": body},
+        )
+
+    def add_assignees(
+        self,
+        repo: str,
+        issue_number: int,
+        assignees: Sequence[str],
+    ) -> None:
+        """Add assignees via GitHub's additive assignees endpoint."""
+        if not assignees:
+            return
+        self._run_gh(
+            [
+                "api",
+                f"repos/{repo}/issues/{issue_number}/assignees",
+                "--method",
+                "POST",
+                "--input",
+                "-",
+            ],
+            stdin_json={"assignees": list(assignees)},
         )
 
     def comment_issue(self, repo: str, issue_number: int, body: str) -> None:
@@ -445,7 +465,6 @@ def load_baseline_meta(path: Path) -> BaselineMeta:
         lane_refs[lane] = len(entry.get("reference_tests") or {})
     tiers = payload.get("tiers") or {}
     all_tier = tiers.get("all") if isinstance(tiers, dict) else None
-    has_all_tier = isinstance(all_tier, dict)
     all_tier_runs = (
         tuple(str(item) for item in all_tier.get("generated_from_runs") or ())
         if isinstance(all_tier, dict)
@@ -458,7 +477,6 @@ def load_baseline_meta(path: Path) -> BaselineMeta:
         lane_measured_counts=lane_measured,
         lane_reference_counts=lane_refs,
         all_tier_runs=all_tier_runs,
-        has_all_tier=has_all_tier,
     )
 
 
@@ -470,7 +488,7 @@ def filter_merge_group_runs(
     retention_days: int,
     limit: int | None = None,
 ) -> list[WorkflowRun]:
-    """Keep green ``merge_group`` runs targeting ``default_branch`` within artefact retention."""
+    """Keep green ``merge_group`` runs targeting ``default_branch`` within the lookback window."""
     prefix = f"gh-readonly-queue/{default_branch}/"
     cutoff = now - timedelta(days=retention_days)
     selected: list[WorkflowRun] = []
@@ -516,7 +534,7 @@ def filter_nightly_runs(
     retention_days: int,
     limit: int | None = None,
 ) -> list[WorkflowRun]:
-    """Keep green scheduled nightly runs on ``default_branch`` within artefact retention."""
+    """Keep green scheduled nightly runs on ``default_branch`` within the lookback window."""
     cutoff = now - timedelta(days=retention_days)
     selected: list[WorkflowRun] = []
     seen: set[str] = set()
@@ -786,7 +804,7 @@ def should_skip_reminder(
         return (
             True,
             "No green merge_group runs with complete unexpired Linux cp312 metrics artefacts "
-            f"found within artefact retention{suffix}.",
+            f"found within the creation-time lookback window{suffix}.",
         )
 
     new_runs = [
@@ -880,82 +898,10 @@ def _format_signed_int(value: int | None) -> str:
     return f"{value:+d}"
 
 
-def build_regeneration_snippet(
-    *,
-    schema_version: int,
-    merge_run_ids: Sequence[str],
-    nightly_run_ids: Sequence[str],
-    lanes: Sequence[str] = LINUX_LANES,
-    require_nightly: bool = False,
-    min_merge_runs: int = MIN_BASELINE_MERGE_RUNS,
-) -> str:
-    """Build a fail-fast, isolated regeneration command for the committed schema version."""
-    validated_merge = [_require_run_id(r) for r in merge_run_ids]
-    validated_nightly = [_require_run_id(r) for r in nightly_run_ids]
-    validated_lanes = [_require_lane(lane) for lane in lanes]
-    if not validated_lanes:
-        raise ValueError("Expected at least one lane name")
-    lanes_list = " ".join(validated_lanes)
-
-    if not validated_merge:
-        return (
-            "# No unexpired green merge_group runs with complete metrics artefacts were found.\n"
-            "# Baseline regeneration command suppressed until complete runs are available."
-        )
-
-    if len(validated_merge) < min_merge_runs:
-        merge_list = " ".join(validated_merge)
-        return (
-            f"# Found only {len(validated_merge)} unexpired green merge_group run(s) with complete\n"
-            f"# metrics artefacts; at least {min_merge_runs} are recommended before rewriting the baseline.\n"
-            "# Baseline regeneration command suppressed until enough runs accumulate.\n"
-            f"# Verified merge_group runs: {merge_list}"
-        )
-
-    if require_nightly and not validated_nightly:
-        merge_list = " ".join(validated_merge)
-        return (
-            '# Committed baseline includes tiers["all"], but no unexpired green nightly runs\n'
-            "# with complete metrics artefacts were found within artefact retention.\n"
-            '# Baseline regeneration command suppressed so tiers["all"] is not erased.\n'
-            f"# Verified merge_group runs: {merge_list}"
-        )
-
-    merge_list = " ".join(validated_merge)
-    lines = [
-        "(",
-        "  set -euo pipefail",
-        '  tmp_dir="$(mktemp -d)"',
-        "  trap 'rm -rf \"$tmp_dir\"' EXIT",
-        "  merge_dirs=()",
-        f"  for id in {merge_list}; do",
-        f"    for lane in {lanes_list}; do",
-        '      mkdir -p "$tmp_dir/merge_group/$id/$lane"',
-        '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/merge_group/$id/$lane"',
-        "    done",
-        '    merge_dirs+=("$tmp_dir/merge_group/$id")',
-        "  done",
-    ]
-    all_tier_args = ""
-    if validated_nightly:
-        nightly_list = " ".join(validated_nightly)
-        lines.extend([
-            "  nightly_dirs=()",
-            f"  for id in {nightly_list}; do",
-            f"    for lane in {lanes_list}; do",
-            '      mkdir -p "$tmp_dir/nightly/$id/$lane"',
-            '      gh run download "$id" -p "ci-metrics-$lane-cp312-manylinux-x86_64*" -D "$tmp_dir/nightly/$id/$lane"',
-            "    done",
-            '    nightly_dirs+=("$tmp_dir/nightly/$id")',
-            "  done",
-        ])
-        all_tier_args = ' --all-tier-runs "${nightly_dirs[@]}"'
-    lines.extend([
-        "  python scripts/lint/check_test_duration.py --write-baseline "
-        f'--baseline-schema {schema_version} "${{merge_dirs[@]}}"{all_tier_args}',
-        ")",
-    ])
-    return "\n".join(lines)
+def _format_run_id_list(run_ids: Sequence[str]) -> str:
+    if not run_ids:
+        return "none"
+    return " ".join(_require_run_id(run_id) for run_id in run_ids)
 
 
 def _render_drift_table(lane_summaries: Sequence[LaneDriftSummary]) -> list[str]:
@@ -1001,6 +947,7 @@ def render_issue_body(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
+    retention_days: int = DEFAULT_RETENTION_DAYS,
     max_source_runs: int = DEFAULT_MAX_SOURCE_RUNS,
     max_nightly_runs: int = DEFAULT_MAX_NIGHTLY_RUNS,
     scan_incomplete: bool = False,
@@ -1011,24 +958,17 @@ def render_issue_body(
     source_line = f" (generated by [workflow run]({run_url}))" if run_url else ""
     table_lines = _render_drift_table(lane_summaries)
 
-    merge_ids = [r.run_id for r in available_merge_runs]
     newer_merge_ids = [
         r.run_id
         for r in available_merge_runs
         if _is_run_newer_than_baseline(r.run_id, baseline)
     ]
-    # Only runs newer than the committed baseline belong in the refresh cohort
-    # so older pre-drift runs cannot pull the regenerated median back to the
-    # stale baseline. Fall back to available_merge_runs only when no newer runs
-    # exist (e.g. forced dispatch).
+    older_merge_ids = [
+        r.run_id
+        for r in available_merge_runs
+        if not _is_run_newer_than_baseline(r.run_id, baseline)
+    ]
     nightly_ids = [r.run_id for r in available_nightly_runs]
-    regen_cmd = build_regeneration_snippet(
-        schema_version=baseline.schema_version,
-        merge_run_ids=newer_merge_ids or merge_ids,
-        nightly_run_ids=nightly_ids,
-        lanes=baseline.lanes_order(),
-        require_nightly=baseline.has_all_tier,
-    )
 
     newest_committed = _newest_committed_run_id(baseline)
     committed_latest = (
@@ -1063,26 +1003,27 @@ def render_issue_body(
         *table_lines,
         "",
         (
-            f"Selected unexpired green source runs (capped at "
-            f"{max_source_runs} `merge_group` and {max_nightly_runs} nightly within "
-            f"the lookback window): {len(merge_ids)} `merge_group` run(s) "
+            f"Verified green source runs found in the {retention_days}-day creation-time "
+            f"lookback window (capped at {max_source_runs} `merge_group` and "
+            f"{max_nightly_runs} nightly): {len(available_merge_runs)} `merge_group` run(s) "
             f"({len(newer_merge_ids)} newer than committed baseline) and "
             f"{len(nightly_ids)} nightly run(s)"
-            f"{' (run listing hit the GitHub 1,000-run query cap; older runs inside retention may be omitted)' if scan_incomplete else ''}."
+            f"{' (run listing hit the GitHub 1,000-run query cap; older runs in the lookback window may be omitted)' if scan_incomplete else ''}."
         ),
         "",
-        "<details><summary>Copy-pasteable baseline regeneration command and run IDs</summary>",
+        "<details><summary>Verified source run IDs (for manual baseline refresh)</summary>",
         "",
-        "```bash",
-        regen_cmd,
-        "```",
+        f"- Newer `merge_group` runs ({len(newer_merge_ids)}): `{_format_run_id_list(newer_merge_ids)}`",
+        f"- Earlier `merge_group` runs in window ({len(older_merge_ids)}): `{_format_run_id_list(older_merge_ids)}`",
+        f"- Nightly runs in window ({len(nightly_ids)}): `{_format_run_id_list(nightly_ids)}`",
+        f"- Committed baseline schema version: `{baseline.schema_version}` (lanes: `{', '.join(baseline.lanes_order())}`)",
         "",
         "</details>",
         "",
         "**Proposed scope / acceptance criteria**",
         "",
         "- Decide whether the drift above warrants refreshing `scripts/lint/test_duration_baseline.json` now or waiting for the next batch of changes.",
-        "- If refreshing, regenerate the baseline from the listed runs (or current green `merge_group` and nightly runs), open a PR and close this reminder issue once merged.",
+        f"- If refreshing, follow the regeneration procedure in `scripts/lint/check_test_duration.py` (with `--baseline-schema {baseline.schema_version}`), open a PR and close this reminder issue once merged.",
         "",
         "**Related**",
         "",
@@ -1099,9 +1040,6 @@ def render_update_comment(
     assignee: str,
     run_url: str | None,
     checked_at: datetime,
-    max_source_runs: int = DEFAULT_MAX_SOURCE_RUNS,
-    max_nightly_runs: int = DEFAULT_MAX_NIGHTLY_RUNS,
-    scan_incomplete: bool = False,
 ) -> str:
     """Render a concise weekly ping comment on an existing open reminder issue."""
     date_str = checked_at.astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -1115,7 +1053,7 @@ def render_update_comment(
     return (
         f"{ping}Weekly update ({date_str}){run_note}: {_sanitise_text(reason)} "
         f"Latest {len(evaluated_run_ids)} sampled run(s): {lane_bits}. "
-        "The issue body above has been updated with the latest run IDs and regeneration command.\n"
+        "The issue body above has been updated with the latest drift summary and verified run IDs.\n"
     )
 
 
@@ -1363,21 +1301,15 @@ def _handle_skip_decision(
     )
 
 
-def _merged_assignees(
-    existing_issue: dict[str, Any] | None,
-    assignee: str,
-) -> list[str] | None:
-    """Preserve existing co-assignees when ensuring ``assignee`` is assigned."""
+def _needs_assignee(existing_issue: dict[str, Any] | None, assignee: str) -> bool:
     if not assignee:
-        return None
-    current = [
+        return False
+    current = {
         str(user.get("login") or "")
         for user in ((existing_issue or {}).get("assignees") or ())
         if isinstance(user, dict) and user.get("login")
-    ]
-    if assignee in current:
-        return None
-    return [*current, assignee]
+    }
+    return assignee not in current
 
 
 def _handle_post_decision(
@@ -1392,6 +1324,7 @@ def _handle_post_decision(
     dry_run: bool,
     run_url: str | None,
     checked_at: datetime,
+    retention_days: int,
     max_source_runs: int,
     max_nightly_runs: int,
     collected: _CollectionResult,
@@ -1409,6 +1342,7 @@ def _handle_post_decision(
         assignee=assignee,
         run_url=run_url,
         checked_at=checked_at,
+        retention_days=retention_days,
         max_source_runs=max_source_runs,
         max_nightly_runs=max_nightly_runs,
         scan_incomplete=(
@@ -1427,12 +1361,9 @@ def _handle_post_decision(
             checked_at=checked_at,
         )
         if not dry_run:
-            client.update_issue(
-                repo,
-                existing_number,
-                body=issue_body,
-                assignees=_merged_assignees(existing_issue, assignee),
-            )
+            client.update_issue(repo, existing_number, body=issue_body)
+            if _needs_assignee(existing_issue, assignee):
+                client.add_assignees(repo, existing_number, [assignee])
             client.comment_issue(repo, existing_number, update_comment)
         action = "update"
         issue_number: int | None = existing_number
@@ -1552,6 +1483,7 @@ def run_reminder(
         dry_run=effective_dry_run,
         run_url=run_url,
         checked_at=checked_at,
+        retention_days=retention_days,
         max_source_runs=max_source_runs,
         max_nightly_runs=max_nightly_runs,
         collected=collected,
@@ -1633,7 +1565,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--retention-days",
         type=int,
         default=DEFAULT_RETENTION_DAYS,
-        help=f"Maximum age in days of candidate runs (default {DEFAULT_RETENTION_DAYS}).",
+        help=f"Bounded creation-time lookback window in days for candidate runs (default {DEFAULT_RETENTION_DAYS}).",
     )
     parser.add_argument(
         "--max-quiet-drift-percent",

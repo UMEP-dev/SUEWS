@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import stat
 import subprocess
 import sys
 from typing import Any
@@ -196,6 +195,7 @@ class FakeGitHubClient:
         self.downloads: list[tuple[str, str]] = []
         self.created_issues: list[dict[str, Any]] = []
         self.updated_issues: list[dict[str, Any]] = []
+        self.added_assignees: list[dict[str, Any]] = []
         self.comments: list[dict[str, Any]] = []
 
     def list_workflow_runs(
@@ -251,13 +251,22 @@ class FakeGitHubClient:
         repo: str,
         issue_number: int,
         *,
-        body: str | None = None,
-        assignees: Sequence[str] | None = None,
+        body: str,
     ) -> None:
         self.updated_issues.append({
             "number": issue_number,
             "body": body,
-            "assignees": None if assignees is None else list(assignees),
+        })
+
+    def add_assignees(
+        self,
+        repo: str,
+        issue_number: int,
+        assignees: Sequence[str],
+    ) -> None:
+        self.added_assignees.append({
+            "number": issue_number,
+            "assignees": list(assignees),
         })
 
     def comment_issue(self, repo: str, issue_number: int, body: str) -> None:
@@ -494,150 +503,6 @@ def test_find_open_reminder_issue_ignores_prs_spoofs_and_non_line1_markers() -> 
     assert found["number"] == 18
 
 
-def test_build_regeneration_snippet_handles_schema_nightly_and_empty_runs() -> None:
-    six_runs = ("5001", "5002", "5003", "5004", "5005", "5006")
-    snippet = reminder.build_regeneration_snippet(
-        schema_version=3,
-        merge_run_ids=six_runs,
-        nightly_run_ids=("9001",),
-        lanes=("tooling", "unit", "native", "physics", "extra"),
-        require_nightly=True,
-    )
-    assert "set -euo pipefail" in snippet
-    assert 'tmp_dir="$(mktemp -d)"' in snippet
-    assert "for id in 5001 5002 5003 5004 5005 5006; do" in snippet
-    assert "for id in 9001; do" in snippet
-    assert snippet.count("for lane in tooling unit native physics extra; do") == 2
-    assert "--baseline-schema 3" in snippet
-    assert '"${merge_dirs[@]}" --all-tier-runs "${nightly_dirs[@]}"' in snippet
-    assert ".context/runs" not in snippet
-
-    with pytest.raises(ValueError, match="safe lane name"):
-        reminder.build_regeneration_snippet(
-            schema_version=2,
-            merge_run_ids=six_runs,
-            nightly_run_ids=(),
-            lanes=("tooling; rm -rf /",),
-        )
-
-    # Fewer than 6 merge runs suppresses --write-baseline and reports the shortfall.
-    shortfall = reminder.build_regeneration_snippet(
-        schema_version=2,
-        merge_run_ids=("5001", "5002"),
-        nightly_run_ids=("9001",),
-        require_nightly=True,
-    )
-    assert "--write-baseline" not in shortfall
-    assert "at least 6 are recommended" in shortfall
-    assert "5001 5002" in shortfall
-
-    # Committed baseline has tiers["all"], but no nightly runs qualify -> suppress write.
-    suppressed = reminder.build_regeneration_snippet(
-        schema_version=2,
-        merge_run_ids=six_runs,
-        nightly_run_ids=(),
-        require_nightly=True,
-    )
-    assert "--write-baseline" not in suppressed
-    assert 'tiers["all"]' in suppressed
-    assert "5001" in suppressed
-
-    # Baseline without tiers["all"] may regenerate without nightly runs.
-    no_nightly = reminder.build_regeneration_snippet(
-        schema_version=2,
-        merge_run_ids=six_runs,
-        nightly_run_ids=(),
-        require_nightly=False,
-    )
-    assert "--write-baseline --baseline-schema 2" in no_nightly
-    assert "--all-tier-runs" not in no_nightly
-
-    empty_merge = reminder.build_regeneration_snippet(
-        schema_version=2,
-        merge_run_ids=(),
-        nightly_run_ids=(),
-        require_nightly=True,
-    )
-    assert "--write-baseline" not in empty_merge
-    assert "for id in ; do" not in empty_merge
-    assert "No unexpired green merge_group runs" in empty_merge
-
-    with pytest.raises(ValueError, match="numeric workflow run id"):
-        reminder.build_regeneration_snippet(
-            schema_version=2,
-            merge_run_ids=("5001; rm -rf /",),
-            nightly_run_ids=(),
-        )
-
-
-@pytest.mark.skipif(shutil.which("bash") is None, reason="requires bash")
-def test_regeneration_snippet_isolates_runs_and_aborts_on_download_failure(
-    tmp_path: Path,
-) -> None:
-    """Generated bash snippet ignores pre-existing runs and stops on gh failure."""
-    snippet = reminder.build_regeneration_snippet(
-        schema_version=2,
-        merge_run_ids=("5001", "5002", "5003", "5004", "5005", "5006"),
-        nightly_run_ids=("9001",),
-        require_nightly=True,
-    )
-    # Plant a stale pre-existing directory under .context/runs to confirm isolation.
-    stale_dir = tmp_path / ".context/runs/merge_group/9999"
-    stale_dir.mkdir(parents=True)
-
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    invoked_log = tmp_path / "python_args.txt"
-
-    gh_stub = bin_dir / "gh"
-    gh_stub.write_text(
-        "#!/usr/bin/env bash\n"
-        'if [[ "${FAIL_RUN_ID:-}" == "$3" ]]; then exit 1; fi\n'
-        "exit 0\n",
-        encoding="utf-8",
-    )
-    gh_stub.chmod(gh_stub.stat().st_mode | stat.S_IXUSR)
-
-    py_stub = bin_dir / "python"
-    py_stub.write_text(
-        f'#!/usr/bin/env bash\nprintf "%s\\n" "$@" > "{invoked_log}"\n',
-        encoding="utf-8",
-    )
-    py_stub.chmod(py_stub.stat().st_mode | stat.S_IXUSR)
-
-    env = dict(os.environ, PATH=f"{bin_dir}:{os.environ.get('PATH', '')}")
-    ok_proc = subprocess.run(
-        ["bash", "-c", snippet],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    assert ok_proc.returncode == 0, ok_proc.stderr
-    recorded_args = invoked_log.read_text(encoding="utf-8").splitlines()
-    assert "--write-baseline" in recorded_args
-    assert any(arg.endswith("/merge_group/5001") for arg in recorded_args)
-    assert any(arg.endswith("/merge_group/5002") for arg in recorded_args)
-    assert any(arg.endswith("/nightly/9001") for arg in recorded_args)
-    assert not any("9999" in arg for arg in recorded_args)
-
-    # Now make gh fail on run 5002 and confirm --write-baseline is NOT invoked.
-    invoked_log.unlink()
-    fail_proc = subprocess.run(
-        ["bash", "-c", snippet],
-        cwd=tmp_path,
-        env=dict(env, FAIL_RUN_ID="5002"),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        check=False,
-    )
-    assert fail_proc.returncode != 0
-    assert not invoked_log.exists()
-
-
 def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     tmp_path: Path,
 ) -> None:
@@ -646,20 +511,22 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
         schema_version=3,
         generated_from_runs=("1001",),
     )
-    # 2007 is a docs-only merge_group run with zero ci-metrics artefacts;
-    # 2006..2001 are six complete runs so the regeneration command is emitted.
-    complete_ids = ("2006", "2005", "2004", "2003", "2002", "2001")
-    merge_runs = [_raw_merge_run("2007", created_at="2026-12-06T20:00:00Z")] + [
-        _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
-        for idx, run_id in enumerate(reversed(complete_ids))
+    # 2003 is a docs-only merge_group run with zero ci-metrics artefacts;
+    # 2002 and 2001 are newer complete runs; 1001 is an earlier committed run.
+    merge_runs = [
+        _raw_merge_run("2003", created_at="2026-12-06T20:00:00Z"),
+        _raw_merge_run("2002", created_at="2026-12-06T18:00:00Z"),
+        _raw_merge_run("2001", created_at="2026-12-06T12:00:00Z"),
+        _raw_merge_run("1001", created_at="2026-12-05T12:00:00Z"),
     ]
     artifacts_by_run: dict[str, list[dict[str, Any]]] = {
-        "2007": [],
+        "2003": [],
+        "2002": _complete_artifacts(),
+        "2001": _complete_artifacts(),
+        "1001": _complete_artifacts(),
         "9002": _complete_nightly_artifacts(),
         "9001": [],
     }
-    for run_id in complete_ids:
-        artifacts_by_run[run_id] = _complete_artifacts()
 
     client = FakeGitHubClient(
         merge_runs=merge_runs,
@@ -687,8 +554,8 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     )
     assert outcome.action == "open"
     assert outcome.issue_number == 3001
-    assert outcome.evaluated_run_ids == ("2006", "2005", "2004", "2003", "2002")
-    assert outcome.available_merge_run_ids == complete_ids
+    assert outcome.evaluated_run_ids == ("2002", "2001")
+    assert outcome.available_merge_run_ids == ("2002", "2001", "1001")
     assert outcome.available_nightly_run_ids == ("9002",)
     assert len(client.created_issues) == 1
     created = client.created_issues[0]
@@ -702,70 +569,14 @@ def test_run_reminder_opens_issue_with_verified_runs_and_template_sections(
     assert "**Proposed scope / acceptance criteria**" in body
     assert "**Related**" in body
     assert "--baseline-schema 3" in body
-    assert "Selected unexpired green source runs (capped at 35" in body
-    assert "for id in 2006 2005 2004 2003 2002 2001; do" in body
-    assert "2007" not in body  # docs-only run excluded from regeneration command
-    assert "for id in 9002; do" in body
+    assert "--write-baseline" not in body
+    assert "```bash" not in body
+    assert "15-day creation-time lookback window" in body
+    assert "Newer `merge_group` runs (2): `2002 2001`" in body
+    assert "Earlier `merge_group` runs in window (1): `1001`" in body
+    assert "Nightly runs in window (1): `9002`" in body
+    assert "2003" not in body  # docs-only run excluded
     assert "9001" not in body
-
-
-def test_run_reminder_preserves_tiers_all_even_without_provenance_runs(
-    tmp_path: Path,
-) -> None:
-    """tiers['all'] with populated lanes and omitted generated_from_runs suppresses writes when no nightly qualifies."""
-    baseline_path = tmp_path / "baseline.json"
-    baseline_path.write_text(
-        json.dumps({
-            "schema_version": 2,
-            "generated_from_runs": ["1001"],
-            "lanes": {
-                lane: {
-                    "total_cpu_seconds": 100.0,
-                    "measured_test_count": 50,
-                    "reference_tests": {f"test/{lane}/test_ref.py::test_a": 2.0},
-                }
-                for lane in ("tooling", "unit", "native", "physics")
-            },
-            "tiers": {
-                "all": {
-                    "lanes": {
-                        lane: {
-                            "total_cpu_seconds": 120.0,
-                            "measured_test_count": 60,
-                            "reference_tests": {
-                                f"test/{lane}/test_ref.py::test_a": 2.0
-                            },
-                        }
-                        for lane in ("tooling", "unit", "native", "physics")
-                    }
-                }
-            },
-        }),
-        encoding="utf-8",
-    )
-    complete_ids = ("2006", "2005", "2004", "2003", "2002", "2001")
-    client = FakeGitHubClient(
-        merge_runs=[
-            _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
-            for idx, run_id in enumerate(reversed(complete_ids))
-        ],
-        nightly_runs=[],
-        artifacts_by_run={run_id: _complete_artifacts() for run_id in complete_ids},
-    )
-    outcome = reminder.run_reminder(
-        client,
-        repo="UMEP-dev/SUEWS",
-        baseline_path=baseline_path,
-        now=NOW,
-        dry_run=True,
-        evaluator=_make_fake_evaluator(
-            {"tooling": 2.5, "unit": 0.0, "native": 0.0, "physics": 0.0},
-            counts_by_lane={"tooling": 50, "unit": 50, "native": 50, "physics": 50},
-        ),
-    )
-    assert outcome.action == "open"
-    assert "--write-baseline" not in outcome.summary_markdown
-    assert 'tiers["all"]' in outcome.summary_markdown
 
 
 def test_run_reminder_scans_past_many_docs_only_runs_and_reports_unchecked_shortcut(
@@ -775,7 +586,7 @@ def test_run_reminder_scans_past_many_docs_only_runs_and_reports_unchecked_short
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
-    # 75 docs-only runs followed by 1 complete run (2001) within retention.
+    # 75 docs-only runs followed by 1 complete run (2001) within the lookback window.
     docs_runs = [
         _raw_merge_run(str(3000 + i), created_at="2026-12-06T12:00:00Z")
         for i in range(75)
@@ -801,9 +612,8 @@ def test_run_reminder_scans_past_many_docs_only_runs_and_reports_unchecked_short
     assert outcome.action == "open"
     assert outcome.available_merge_run_ids == ("2001",)
     assert outcome.evaluated_run_ids == ("2001",)
-    # With only 1 complete run (< 6), drift is still reported while --write-baseline is suppressed.
     assert "--write-baseline" not in outcome.summary_markdown
-    assert "at least 6 are recommended" in outcome.summary_markdown
+    assert "Newer `merge_group` runs (1): `2001`" in outcome.summary_markdown
 
     # On the no-new-runs shortcut, availability must be reported as unchecked (not counted).
     fresh_client = FakeGitHubClient(merge_runs=[_raw_merge_run("1001")])
@@ -855,19 +665,20 @@ def test_run_reminder_updates_existing_bot_issue_without_duplicating(
     assert client.created_issues == []
     assert len(client.updated_issues) == 1
     assert client.updated_issues[0]["number"] == 4242
-    assert client.updated_issues[0]["assignees"] == ["sunt05"]
+    assert client.added_assignees == [{"number": 4242, "assignees": ["sunt05"]}]
     assert len(client.comments) == 1
     assert "@sunt05 " in client.comments[0]["body"]
 
 
-def test_run_reminder_preserves_existing_co_assignees_on_update(
+def test_run_reminder_uses_additive_assignees_endpoint_to_preserve_co_assignees(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Weekly update preserves co-assignees and omits PATCH assignees when maintainer is present."""
+    """Weekly update patches only body and uses additive POST .../assignees when needed."""
     baseline = _write_baseline(
         tmp_path / "baseline.json", generated_from_runs=("1001",)
     )
-    # Case 1: sunt05 and helper-dev are already assigned -> omit assignees from PATCH.
+    # Case 1: sunt05 and helper-dev are already assigned -> no add_assignees call.
     client_both = FakeGitHubClient(
         merge_runs=[_raw_merge_run("2001")],
         artifacts_by_run={"2001": _complete_artifacts()},
@@ -893,9 +704,9 @@ def test_run_reminder_preserves_existing_co_assignees_on_update(
         }),
     )
     assert len(client_both.updated_issues) == 1
-    assert client_both.updated_issues[0]["assignees"] is None
+    assert client_both.added_assignees == []
 
-    # Case 2: only helper-dev is assigned -> preserve helper-dev and add sunt05.
+    # Case 2: only helper-dev is assigned -> add only sunt05 via additive endpoint.
     client_other = FakeGitHubClient(
         merge_runs=[_raw_merge_run("2001")],
         artifacts_by_run={"2001": _complete_artifacts()},
@@ -921,7 +732,32 @@ def test_run_reminder_preserves_existing_co_assignees_on_update(
         }),
     )
     assert len(client_other.updated_issues) == 1
-    assert client_other.updated_issues[0]["assignees"] == ["helper-dev", "sunt05"]
+    assert client_other.added_assignees == [{"number": 4242, "assignees": ["sunt05"]}]
+
+    # Verify SubprocessGhClient.add_assignees calls POST .../issues/{n}/assignees.
+    prod = reminder.SubprocessGhClient()
+    calls: list[tuple[list[str], Any]] = []
+    monkeypatch.setattr(
+        prod,
+        "_run_gh",
+        lambda args, *, stdin_json=None: (calls.append((list(args), stdin_json)), "{}")[
+            1
+        ],
+    )
+    prod.add_assignees("UMEP-dev/SUEWS", 4242, ["sunt05"])
+    assert calls == [
+        (
+            [
+                "api",
+                "repos/UMEP-dev/SUEWS/issues/4242/assignees",
+                "--method",
+                "POST",
+                "--input",
+                "-",
+            ],
+            {"assignees": ["sunt05"]},
+        )
+    ]
 
 
 def test_run_reminder_skips_with_zero_artifact_calls_when_no_new_runs(
@@ -1228,78 +1064,13 @@ def test_run_reminder_evaluates_only_newer_runs_so_baseline_runs_cannot_mask_dri
     assert outcome.action == "open"
     assert len(client.created_issues) == 1
     assert "+4.0%" in client.created_issues[0]["body"]
-
-
-def test_run_reminder_refresh_cohort_excludes_older_runs_until_six_newer_runs_exist(
-    tmp_path: Path,
-) -> None:
-    """Older baselined runs must not count toward the 6-run refresh minimum or enter --write-baseline."""
-    older_ids = ("1005", "1004", "1003", "1002", "1001")
-    baseline = _write_baseline(
-        tmp_path / "baseline.json",
-        generated_from_runs=older_ids,
-        lane_counts={"tooling": 100, "unit": 100, "native": 100, "physics": 100},
-    )
-    # 5 older runs (100 tests) + 1 newer run (110 tests) -> drift reported, write suppressed.
-    mixed_ids = ("2001", *older_ids)
-    client_short = FakeGitHubClient(
-        merge_runs=[
-            _raw_merge_run(run_id, created_at=f"2026-12-06T1{idx}:00:00Z")
-            for idx, run_id in enumerate(reversed(mixed_ids))
-        ],
-        nightly_runs=[_raw_nightly_run("9002")],
-        artifacts_by_run={
-            **{run_id: _complete_artifacts() for run_id in mixed_ids},
-            "9002": _complete_nightly_artifacts(),
-        },
-    )
-    short_outcome = reminder.run_reminder(
-        client_short,
-        repo="UMEP-dev/SUEWS",
-        baseline_path=baseline,
-        now=NOW,
-        dry_run=True,
-        evaluator=_make_fake_evaluator(
-            {"tooling": 0.0, "unit": 0.0, "native": 0.0, "physics": 0.0},
-            counts_by_lane={"tooling": 110, "unit": 100, "native": 100, "physics": 100},
-        ),
-    )
-    assert short_outcome.action == "open"
-    assert short_outcome.evaluated_run_ids == ("2001",)
-    assert "+10" in short_outcome.summary_markdown
-    assert "--write-baseline" not in short_outcome.summary_markdown
-    assert "at least 6 are recommended" in short_outcome.summary_markdown
-
-    # Once 6 newer runs accumulate alongside older runs, --write-baseline lists ONLY the 6 newer runs.
-    newer_six = ("2006", "2005", "2004", "2003", "2002", "2001")
-    full_ids = (*newer_six, *older_ids)
-    client_full = FakeGitHubClient(
-        merge_runs=[
-            _raw_merge_run(run_id, created_at=f"2026-12-06T{10 + idx:02d}:00:00Z")
-            for idx, run_id in enumerate(reversed(full_ids))
-        ],
-        nightly_runs=[_raw_nightly_run("9002")],
-        artifacts_by_run={
-            **{run_id: _complete_artifacts() for run_id in full_ids},
-            "9002": _complete_nightly_artifacts(),
-        },
-    )
-    full_outcome = reminder.run_reminder(
-        client_full,
-        repo="UMEP-dev/SUEWS",
-        baseline_path=baseline,
-        now=NOW,
-        dry_run=True,
-        evaluator=_make_fake_evaluator(
-            {"tooling": 0.0, "unit": 0.0, "native": 0.0, "physics": 0.0},
-            counts_by_lane={"tooling": 110, "unit": 100, "native": 100, "physics": 100},
-        ),
-    )
-    assert full_outcome.action == "open"
     assert (
-        "for id in 2006 2005 2004 2003 2002 2001; do" in full_outcome.summary_markdown
+        "Newer `merge_group` runs (2): `2002 2001`" in client.created_issues[0]["body"]
     )
-    assert "1005" not in full_outcome.summary_markdown.split("```bash", 1)[1]
+    assert (
+        "Earlier `merge_group` runs in window (3): `1003 1002 1001`"
+        in client.created_issues[0]["body"]
+    )
 
 
 def test_subprocess_client_list_run_artifacts_pages_past_page_3_and_fails_on_cap(

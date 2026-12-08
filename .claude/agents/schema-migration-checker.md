@@ -71,6 +71,14 @@ Check each of these is present in the SAME diff. A missing required artefact is 
 - Bypass for `schema-version-audit.yml` is the maintainer-only label `0-ci:schema-audit-ok` (genuinely cosmetic diffs). A contributor adding it themselves is a finding -- note it; do not endorse it.
 - `TestNoSilentFieldDrops` in `test/unit/test_yaml_upgrade.py` and `test/native/test_sample_short_fixture.py` must pass.
 
+## Step 5 -- Check for in-place changes under the same key name
+
+Read Rule 7 of `.claude/rules/naming-convention.md` (origin: issues `#2735`, `#2733`, `#2718` and the `#2618` decomposition comment). [fact: git grep -n "^## Rule 7" .claude/rules/naming-convention.md] A published YAML key never changes its type, unit or meaning under the same name; any such change needs a new key name plus a migration handler in `src/supy/util/converter/yaml_upgrade.py`. [decision: software maintainer, 2026-12-08]
+
+- Inspect the diff under `src/supy/data_model/` for any published field whose annotation, unit metadata (`json_schema_extra`, docstring or validation unit) or allowed values change while its YAML key name stays the same. [decision: software maintainer, 2026-12-08]
+- Where frozen configuration artefacts exist under `src/supy/data_model/configuration/artefacts/<label>/<release>/schema.json` (added by `#2733`), compare the new or changed artefact against earlier frozen artefacts and flag any key whose type changes under the same name. [decision: software maintainer, 2026-12-08]
+- Report any in-place change of type, unit or meaning under the same key name as `[blocking]` (yielding `Verdict: needs-attention`) unless the PR renames the key with a migration handler. [decision: software maintainer, 2026-12-08]
+
 ## Output -- emit this block verbatim, then a short rationale
 
 ```text

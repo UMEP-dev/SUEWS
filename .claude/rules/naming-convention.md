@@ -343,6 +343,35 @@ add information.
 
 ---
 
+## Rule 7 -- published keys never change type, unit or meaning
+
+A published YAML key never changes its type, unit or meaning under the
+same name. Any change of type, unit or meaning needs a new key name
+plus a migration handler in `src/supy/util/converter/yaml_upgrade.py`
+(with the accompanying `CURRENT_SCHEMA_VERSION` bump under
+`.claude/rules/python/schema-versioning.md`), never a reused name.
+[decision: software maintainer, 2026-12-08]
+
+- **Origin:** issues `#2735`, `#2733`, `#2718` and the `#2618`
+  decomposition comment (`issuecomment-7518445087`) -- recording
+  lessons from the `stebbs` key that was a `0`/`1`/`2` switch and later
+  became the STEBBS block, `faimethod` values whose meaning changed,
+  and soil observation depth in `mm` versus `layer_depth` in `m`.
+  [decision: software maintainer, 2026-12-08]
+- **How it is recognised:** a key whose type changes between two frozen
+  configuration artefacts (`#2733` adds them under
+  `src/supy/data_model/configuration/artefacts/<label>/<release>/schema.json`),
+  or, in a diff, a data-model field under `src/supy/data_model/` whose
+  annotation, unit or allowed values change while its name stays.
+  [decision: software maintainer, 2026-12-08]
+- **Review gate:** `.claude/agents/schema-migration-checker.md` checks
+  for in-place changes of type, unit or meaning under the same key name
+  and reports them as `[blocking]` unless the PR renames the key with a
+  migration handler.
+  [fact: git grep -n "same key name" .claude/agents/schema-migration-checker.md]
+
+---
+
 ## Specific tokens that are now standard
 
 A few words have multiple plausible spellings; these are the

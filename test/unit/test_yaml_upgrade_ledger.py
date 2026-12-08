@@ -53,10 +53,14 @@ def _from_ver(path: Path):
     return None if "schema_version" in text else path.stem
 
 
-def _with_old_spelling(sample_yaml_path: Path, tmp_path: Path, old: str, new: str) -> Path:
+def _with_old_spelling(
+    sample_yaml_path: Path, tmp_path: Path, old: str, new: str
+) -> Path:
     """Write the shipped sample with its first ``new:`` key spelled ``old``."""
     lines = sample_yaml_path.read_text(encoding="utf-8").splitlines(keepends=True)
-    index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(f"{new}:"))
+    index = next(
+        i for i, line in enumerate(lines) if line.lstrip().startswith(f"{new}:")
+    )
     lines[index] = lines[index].replace(f"{new}:", f"{old}:", 1)
     source = tmp_path / f"{old}.yml"
     source.write_text("".join(lines), encoding="utf-8")
@@ -87,33 +91,50 @@ def test_the_ledger_rename_meets_nothing_in_a_release_sample(sample, tmp_path, c
     assert "Renamed old field name" not in capsys.readouterr().err
 
 
+def _parent_of(node, key, path=()):
+    """Return the path to the first mapping in *node* holding *key*."""
+    if isinstance(node, dict):
+        if key in node:
+            return path
+        children = node.items()
+    elif isinstance(node, list):
+        children = enumerate(node)
+    else:
+        return None
+    for step, child in children:
+        found = _parent_of(child, key, (*path, step))
+        if found is not None:
+            return found
+    return None
+
+
+def _at(node, path):
+    for step in path:
+        node = node[step]
+    return node
+
+
 @pytest.mark.parametrize(("old", "new"), sorted(SEVEN.items()))
-def test_an_old_spelling_the_steps_leave_is_renamed(old, new, sample_yaml_path, tmp_path):
-    """A current-labelled file that still writes an old name gets today's name."""
+def test_an_old_spelling_the_steps_leave_is_renamed_in_place(
+    old, new, sample_yaml_path, tmp_path
+):
+    """A current-labelled file that still writes an old name gets today's name.
+
+    The new key takes the old key's place in the same mapping, with the same
+    value; no other key of that mapping changes.
+    """
     source = _with_old_spelling(sample_yaml_path, tmp_path, old, new)
     written = yaml.safe_load(source.read_text(encoding="utf-8"))
+    path = _parent_of(written, old)
+    before = _at(written, path)
     target = tmp_path / "out.yml"
 
     upgrade_yaml(source, target)
 
-    converted = yaml.safe_load(target.read_text(encoding="utf-8"))
-    keys = list(_keys(converted))
-    assert old not in keys
-    assert keys.count(new) == list(_keys(written)).count(new) + 1
-
-
-def test_the_rename_keeps_the_key_place_and_value(sample_yaml_path, tmp_path):
-    source = _with_old_spelling(sample_yaml_path, tmp_path, "diagmethod", "roughness_sublayer")
-    physics_in = yaml.safe_load(source.read_text(encoding="utf-8"))["model"]["physics"]
-    target = tmp_path / "out.yml"
-
-    upgrade_yaml(source, target)
-
-    physics_out = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["physics"]
-    assert list(physics_out) == [
-        "roughness_sublayer" if key == "diagmethod" else key for key in physics_in
-    ]
-    assert physics_out["roughness_sublayer"] == physics_in["diagmethod"]
+    after = _at(yaml.safe_load(target.read_text(encoding="utf-8")), path)
+    assert list(after) == [new if key == old else key for key in before]
+    assert after[new] == before[old]
+    assert old not in list(_keys(yaml.safe_load(target.read_text(encoding="utf-8"))))
 
 
 def test_the_rename_is_logged(sample_yaml_path, tmp_path, capsys):
@@ -134,7 +155,9 @@ def _clashing(sample_yaml_path: Path, tmp_path: Path) -> Path:
     return source
 
 
-def test_two_spellings_of_one_field_are_refused_before_any_step(sample_yaml_path, tmp_path):
+def test_two_spellings_of_one_field_are_refused_before_any_step(
+    sample_yaml_path, tmp_path
+):
     source = _clashing(sample_yaml_path, tmp_path)
     target = tmp_path / "out.yml"
 
@@ -162,7 +185,9 @@ def test_suews_convert_reports_the_clash_and_writes_nothing(sample_yaml_path, tm
     source = _clashing(sample_yaml_path, tmp_path)
     target = tmp_path / "out.yml"
 
-    result = CliRunner().invoke(convert_table_cmd, ["-i", str(source), "-o", str(target)])
+    result = CliRunner().invoke(
+        convert_table_cmd, ["-i", str(source), "-o", str(target)]
+    )
 
     assert result.exit_code != 0
     assert "diagmethod" in result.output
@@ -171,10 +196,14 @@ def test_suews_convert_reports_the_clash_and_writes_nothing(sample_yaml_path, tm
 
 
 def test_suews_convert_renames_a_left_old_spelling(sample_yaml_path, tmp_path):
-    source = _with_old_spelling(sample_yaml_path, tmp_path, "localclimatemethod", "roughness_sublayer_level")
+    source = _with_old_spelling(
+        sample_yaml_path, tmp_path, "localclimatemethod", "roughness_sublayer_level"
+    )
     target = tmp_path / "out.yml"
 
-    result = CliRunner().invoke(convert_table_cmd, ["-i", str(source), "-o", str(target)])
+    result = CliRunner().invoke(
+        convert_table_cmd, ["-i", str(source), "-o", str(target)]
+    )
 
     assert result.exit_code == 0, result.output
     keys = list(_keys(yaml.safe_load(target.read_text(encoding="utf-8"))))
@@ -186,13 +215,15 @@ def test_suews_convert_renames_a_left_old_spelling(sample_yaml_path, tmp_path):
     ("old", "new"),
     [("smdmethod", "soil_moisture"), ("soil_moisture_deficit", "soil_moisture")],
 )
-def test_a_field_only_a_handler_moves_is_left_as_written(old, new, sample_yaml_path, tmp_path):
+def test_a_field_only_a_handler_moves_is_left_as_written(
+    old, new, sample_yaml_path, tmp_path
+):
     """A guarded rename is value-dependent, so the key rename never applies it.
 
     In a current-labelled file no version step runs, so the old spelling stays
     as master's converter leaves it, for the loader's own handling.
     """
-    assert new in field_names.handler_names("ModelPhysics")
+    assert old in field_names.guarded_spellings("ModelPhysics")
     source = _with_old_spelling(sample_yaml_path, tmp_path, old, new)
     target = tmp_path / "out.yml"
 
@@ -217,3 +248,167 @@ def test_a_string_output_file_is_left_for_its_handler(sample_yaml_path, tmp_path
     control_out = yaml.safe_load(target.read_text(encoding="utf-8"))["model"]["control"]
     assert control_out["output_file"] == "output.txt"
     assert "output" not in control_out
+
+
+def _write(cfg: dict, tmp_path: Path, name: str = "in.yml") -> Path:
+    source = tmp_path / name
+    source.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    return source
+
+
+def _converted(cfg: dict, tmp_path: Path, **kwargs) -> dict:
+    target = tmp_path / "out.yml"
+    upgrade_yaml(_write(cfg, tmp_path), target, **kwargs)
+    return yaml.safe_load(target.read_text(encoding="utf-8"))
+
+
+def test_an_old_leaf_inside_the_stebbs_block_is_renamed(sample_yaml_path, tmp_path):
+    """The rename reads a fold's block with the clash check's identity.
+
+    ``rcmethod`` was folded into ``model.physics.stebbs`` as ``capacitance``;
+    written inside the block it is that field, so it is renamed there.
+    """
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    block = cfg["model"]["physics"]["stebbs"]
+    keys = list(block)
+    value = block["capacitance"]
+    cfg["model"]["physics"]["stebbs"] = {
+        ("rcmethod" if key == "capacitance" else key): held
+        for key, held in block.items()
+    }
+
+    out = _converted(cfg, tmp_path)["model"]["physics"]["stebbs"]
+
+    assert list(out) == keys
+    assert out["capacitance"] == value
+
+
+def test_a_flat_folded_field_moves_into_its_block(sample_yaml_path, tmp_path):
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    physics = cfg["model"]["physics"]
+    value = physics["stebbs"].pop("capacitance")
+    physics["rc_method"] = value
+
+    out = _converted(cfg, tmp_path)["model"]["physics"]
+
+    assert "rc_method" not in out
+    assert out["stebbs"]["capacitance"] == value
+
+
+def test_a_flat_folded_field_without_a_block_gets_one_in_its_place(
+    sample_yaml_path, tmp_path
+):
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    physics = cfg["model"]["physics"]
+    keys = list(physics)
+    value = physics.pop("stebbs")["capacitance"]
+    rebuilt = {
+        ("capacitance" if key == "stebbs" else key): (
+            value if key == "stebbs" else physics[key]
+        )
+        for key in keys
+    }
+    cfg["model"]["physics"] = rebuilt
+
+    out = _converted(cfg, tmp_path)["model"]["physics"]
+
+    assert list(out) == keys
+    assert out["stebbs"] == {"capacitance": value}
+
+
+def test_a_flat_folded_field_beside_the_old_master_toggle_is_left(
+    sample_yaml_path, tmp_path
+):
+    """``stebbs: 1`` is the switch the fold replaced, which only its handler splits."""
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    physics = cfg["model"]["physics"]
+    value = physics["stebbs"]["capacitance"]
+    physics["stebbs"] = {"value": 1}
+    physics["capacitance"] = value
+
+    out = _converted(cfg, tmp_path)["model"]["physics"]
+
+    assert out["stebbs"] == {"value": 1}
+    assert out["capacitance"] == value
+
+
+def test_a_setpoint_profile_under_its_old_name_is_left_for_its_handler(
+    sample_yaml_path, tmp_path
+):
+    """``HeatingSetpointTemperature`` once held a day profile; today's field holds a number.
+
+    That rename is guarded (the profile split moves the value), so a file
+    labelled past it keeps the old key and value rather than gain a
+    mapping under a scalar field.
+    """
+    assert "HeatingSetpointTemperature" in field_names.guarded_spellings(
+        "ArchetypeProperties"
+    )
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    archetype = cfg["sites"][0]["properties"]["building_archetype"]
+    archetype.pop("setpoint_temperature_heating_air")
+    archetype["HeatingSetpointTemperature"] = {"working_day": 20.0, "holiday": 18.0}
+
+    out = _converted(cfg, tmp_path)["sites"][0]["properties"]["building_archetype"]
+
+    assert out["HeatingSetpointTemperature"] == {"working_day": 20.0, "holiday": 18.0}
+    assert "setpoint_temperature_heating_air" not in out
+
+
+@pytest.mark.parametrize("second", ["version", "config_version"])
+def test_two_schema_labels_are_refused(second, sample_yaml_path, tmp_path):
+    """``version`` and ``config_version`` are read as the label too; one file holds one."""
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    cfg[second] = "2026.4"
+    target = tmp_path / "out.yml"
+
+    with pytest.raises(YamlSpellingClashError, match=second):
+        upgrade_yaml(_write(cfg, tmp_path), target)
+    assert not target.exists()
+
+
+def test_an_old_label_key_is_written_as_schema_version(sample_yaml_path, tmp_path):
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    label = cfg.pop("schema_version")
+    cfg = {"version": label, **cfg}
+
+    out = _converted(cfg, tmp_path)
+
+    assert "version" not in out
+    assert next(iter(out)) == "schema_version"
+    assert out["schema_version"] == label
+
+
+def test_a_rename_inside_a_yaml_alias_renames_each_place_alone():
+    """A mapping shared by a YAML alias is copied before any key moves.
+
+    One place is an archetype, where ``Wallx1`` is an old spelling; the other
+    is a key no class reads, which keeps the mapping as written. The input is
+    left untouched.
+    """
+    shared = {"Wallx1": 0.5}
+    document = {
+        "sites": [{"properties": {"building_archetype": shared}, "note": shared}]
+    }
+
+    out, moved = field_names.rename_to_today(document)
+
+    site = out["sites"][0]
+    assert site["properties"]["building_archetype"] == {SEVEN["Wallx1"]: 0.5}
+    assert site["note"] == {"Wallx1": 0.5}
+    assert document["sites"][0]["properties"]["building_archetype"] == {"Wallx1": 0.5}
+    assert moved == (
+        ("sites[0].properties.building_archetype", "Wallx1", SEVEN["Wallx1"]),
+    )
+
+
+def test_a_recursive_yaml_alias_is_walked_to_an_end():
+    """A document that refers back to itself still converts and is checked."""
+    document = yaml.safe_load("model: &m\n  physics:\n    diagmethod: 1\n  self: *m\n")
+
+    out, moved = field_names.rename_to_today(document)
+
+    assert out["model"]["physics"] == {"roughness_sublayer": 1}
+    assert out["model"]["self"] is out["model"]
+    assert moved == (("model.physics", "diagmethod", "roughness_sublayer"),)
+    assert field_names.find_spelling_clashes(document) == ()

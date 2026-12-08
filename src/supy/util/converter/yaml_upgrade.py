@@ -3703,31 +3703,26 @@ def _refuse_spelling_clashes(cfg: dict) -> None:
         raise YamlSpellingClashError(clashes[0].location, clashes)
 
 
-def _rename_old_spellings(cfg: dict) -> list[tuple[str, str, str]]:
+def _rename_to_today(cfg: dict) -> dict:
     """Rename every old spelling still left in *cfg* to its name today.
 
     Runs after the version steps, so it meets only what they left: spellings
     the steps for the file's label do not rename (an old name in a file
-    labelled later than the rename, or one no step covers). It reads the
-    ledger's old spellings for each model node, needs no label, leaves the
-    fields only handler code may move (:func:`field_names.handler_names`:
-    ``output_file``, ``soil_moisture_deficit``, the soil ``depth``) as
-    written, and renames
-    through :func:`field_names.rename_key`, which keeps the key's place and
-    never overwrites. Returns ``(location, old, new)`` for each rename.
+    labelled later than the rename, or one no step covers). The ledger's
+    :func:`field_names.rename_to_today` does the work with the field
+    identity the entry check uses, needs no label, never overwrites, and
+    leaves guarded spellings (whose move changes the value; see
+    :func:`field_names.guarded_spellings`) as written. A second spelling
+    that a version step brought beside the first is refused as a
+    :class:`YamlSpellingClashError`.
     """
-    renamed = []
-    for owner, where, node in list(field_names.nodes(cfg)):
-        handled = field_names.handler_names(owner)
-        spellings = {
-            old: new
-            for old, new in field_names.old_spellings(owner).items()
-            if new not in handled
-        }
-        for key in [k for k in node if isinstance(k, str) and k in spellings]:
-            if field_names.rename_key(node, owner, key, spellings[key], where):
-                renamed.append((where, key, spellings[key]))
-    return renamed
+    try:
+        cfg, renamed = field_names.rename_to_today(cfg)
+    except SpellingClashError as err:
+        raise YamlSpellingClashError(err.location, err.clashes) from None
+    for where, old, new in renamed:
+        _log(f"[yaml-upgrade] Renamed old field name {where or '<root>'}.{old} -> {new}")
+    return cfg
 
 
 def _detect_signature(cfg: dict) -> str | None:
@@ -3829,8 +3824,7 @@ def upgrade_yaml(
         _log(f"[yaml-upgrade] Applying handler {from_s} -> {to_s}: {handler.__name__}")
         cfg = apply_migration_handler(handler, cfg, migration_context=migration_context)
 
-    for where, old, new in _rename_old_spellings(cfg):
-        _log(f"[yaml-upgrade] Renamed old field name {where or '<root>'}.{old} -> {new}")
+    cfg = _rename_to_today(cfg)
 
     cfg["schema_version"] = target_schema
 

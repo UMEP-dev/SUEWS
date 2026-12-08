@@ -447,13 +447,33 @@ def test_every_table_a_class_applies_is_recorded_for_that_class():
     assert missing == []
 
 
+def _code_move_names(source: str, old: str, new: str) -> bool:
+    """Whether the function a ``code move:`` row cites moves *old* to *new*.
+
+    The row names ``module.function``; that function must exist in a module
+    of that name under ``src/supy`` and its own source must quote both the
+    old key and the last part of the new name (``"layer_depth"``,
+    ``"enabled"`` for ``stebbs.enabled``). A changed target, a renamed or
+    deleted handler, or a key quoted only elsewhere in the module fails.
+    """
+    module, function = source.removeprefix("code move: ").split()[0].split(".", 1)
+    wanted = {f'"{old}"', f'"{new.rsplit(".", 1)[-1]}"'}
+    for path in _ROOT.glob(f"src/supy/**/{module}.py"):
+        text = path.read_text(encoding="utf-8")
+        for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.FunctionDef) and node.name == function:
+                body = ast.get_source_segment(text, node) or ""
+                return all(quoted in body for quoted in wanted)
+    return False
+
+
 def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
     """Every row comes from the harvest, or from a source the harvest holds.
 
     Rows citing ``schema <point>`` are exactly what the script proposes for
     that point, apart from the proposals named in ``_REPLACED``; every other
-    row cites a harvested table pair, a key the converter moves as code, or
-    the declared ``2026.5.dev3`` spelling.
+    row cites a harvested table pair, a function that moves the key as code
+    (:func:`_code_move_names`), or the declared ``2026.5.dev3`` spelling.
     """
     harvest = _harvest()
     proposals = _script().propose(harvest)
@@ -471,7 +491,6 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
     pairs = {
         (table, old, new, sha) for table, old, new, sha, *_ in harvest["table_pairs"]
     }
-    moved = {key for key, *_ in harvest["code_moves"]}
     declared = {old for table, old, *_ in harvest["table_pairs"] if "_DEV3_" in table}
     unsupported = []
     for row in rows:
@@ -482,11 +501,7 @@ def test_the_inventory_is_the_harvest_proposal_with_named_settlements():
             table, sha = source.split()[1:3]
             ok = (table, row["old"], row["new"], sha) in pairs
         elif source.startswith("code move: "):
-            module = source.removeprefix("code move: ").split(".", 1)[0]
-            ok = row["old"] in moved or any(
-                f'"{row["old"]}"' in path.read_text(encoding="utf-8")
-                for path in _ROOT.glob(f"src/supy/**/{module}.py")
-            )
+            ok = _code_move_names(source, row["old"], row["new"])
         elif source.startswith('SCHEMA_VERSIONS["2026.5.dev3"]'):
             ok = row["new"] in declared
         else:
@@ -1121,3 +1136,72 @@ def test_drop_key_removes_one_spelling_and_refuses_two():
         ("BuildingType", "old", "2026.5"),
     ]
     assert node == {"BuildingType": 1, "building_type": 2}
+
+
+def _harvested_shapes(harvest: dict, owner: str, field: str) -> set[str] | None:
+    """Every shape *field* of *owner* admitted at a harvested point, or ``None``."""
+    history = harvest["shapes"].get(f"{owner}.{field}")
+    if not history:
+        return None
+    return set().union(*(set(shape.split("+")) for _, shape in history)) - {""}
+
+
+def _shapes_today(harvest: dict, owner: str, name: str) -> set[str] | None:
+    """The shapes today's field *name* of *owner* admits (a fold's leaf in its class)."""
+    if "." in name:
+        last = harvest["points"][-1][0]
+        classes = harvest["classes"][last]
+        classes = harvest["classes"][classes] if isinstance(classes, str) else classes
+        held = {field: cls for cls, field in classes[owner][1].items()}
+        block, name = name.split(".", 1)
+        owner = held.get(block)
+        if owner is None:
+            return None
+    history = harvest["shapes"].get(f"{owner}.{name}")
+    return set(history[-1][1].split("+")) - {""} if history else None
+
+
+def test_no_unguarded_rename_changes_the_shape_of_a_value():
+    """A key-only rename never puts a value of one shape under a field of another.
+
+    The converter renames by key every spelling that names a live field
+    under another name today (:func:`fn.rename_to_today`), except the
+    guarded ones (:func:`fn.guarded_spellings`). For each such spelling the
+    shapes its annotation admitted at any harvested point (mapping, list,
+    scalar; the harvest's ``shapes``) must be among those today's field
+    admits; a rename that changes the shape needs code that moves the value,
+    so it must carry a guard. Spellings that never named a field in a
+    harvested class (accepted bridge spellings, aliases) carry no shape of
+    their own and are counted, not judged.
+    """
+    harvest = _harvest()
+    changed, judged, unjudged = [], 0, 0
+    for owner in fn.owners():
+        replayed = fn._replay(owner, fn._LINEAGE[-1], True)
+        guarded = fn.guarded_spellings(owner)
+        for spelling, name in sorted(replayed.names.items()):
+            if name is None or name == spelling or spelling in replayed.public:
+                continue
+            was = _harvested_shapes(harvest, owner, spelling)
+            now = _shapes_today(harvest, owner, name)
+            if not was or not now:
+                unjudged += 1
+                continue
+            judged += 1
+            if not was <= now and spelling not in guarded:
+                changed.append((owner, spelling, name, sorted(was), sorted(now)))
+    assert changed == []
+    assert judged > unjudged  # the harvest's shapes cover most renamed spellings
+
+
+def test_every_shipped_release_is_a_harvested_point():
+    """Each release with a fixture is read at its own tag, not at a nearby commit.
+
+    2026.6.5 was cut from a release branch, so master's last commit under its
+    collapsed label is not the release; the harvest reads the tag itself.
+    """
+    releases = {
+        path.stem for path in (_ROOT / "test/fixtures/release_configs").glob("*.yml")
+    }
+    points = {label for label, *_ in _harvest()["points"]}
+    assert releases <= points

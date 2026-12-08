@@ -29,9 +29,11 @@ document it finds anything in (:class:`SpellingClashError`).
 The YAML converter (``upgrade_yaml`` in ``util/converter/yaml_upgrade.py``)
 is the ledger's first reader. It runs the check once on the document as read,
 before any version step; after its version steps (which still read their own
-tables), it renames every old spelling left in place to its name today,
-reading :func:`old_spellings` and moving each key through :func:`rename_key`,
-which refuses rather than overwrite or drop a second spelling. The loader,
+tables), it calls :func:`rename_to_today`, which names each key by the same
+field identity the check uses (folds included) and moves every old spelling
+left in place to its name today, never overwriting or dropping a second
+spelling and leaving any spelling whose way to today crosses a guarded
+event (:func:`guarded_spellings`) to handler code. The loader,
 the key pre-check (``validation/pipeline/phase_a.py``),
 ``physics_families.py`` and the bridge column maps still read their own
 tables until later steps of #2690. This module imports nothing from them.
@@ -50,10 +52,12 @@ Event kinds
     A public spelling for an attribute that keeps its internal name
     (``snow`` -> ``snow_use``); also accepted in current-version documents.
 ``accept``
-    Another spelling the loader takes for a field without it ever being the
+    Another spelling a reader takes for a field without it ever being the
     field's name in a schema (the PascalCase bridge column names of the
-    STEBBS controls added at 2026.6.dev4). It ranks as a legacy spelling, and
-    upgrading a document past ``at`` writes it as ``new``.
+    STEBBS controls added at 2026.6.dev4, which the loader takes; the old
+    label keys ``version`` and ``config_version``, which the converter reads
+    as ``schema_version``). It ranks as a legacy spelling, and upgrading a
+    document past ``at`` writes it as ``new``.
 ``fold``
     A flat key moves under a nested block; ``new`` is the dotted path inside
     the owner (``capacitance`` -> ``stebbs.capacitance``).
@@ -477,7 +481,7 @@ def old_spellings(owner: str) -> dict[str, str]:
     the live public aliases, which the physics families fold first, and
     without retired spellings. It includes the spellings of fields that
     value-dependent handler code moves (``output_file``, the soil ``depth``;
-    see :func:`handler_names`), which a reader must not rename by key. A
+    see :func:`guarded_spellings`), which a reader must not rename by key. A
     folded field maps to its flat name today
     (``rcmethod`` -> ``capacitance``); the fold that moves it into its block
     is handler code.
@@ -490,20 +494,33 @@ def old_spellings(owner: str) -> dict[str, str]:
     }
 
 
-def handler_names(owner: str) -> frozenset[str]:
-    """Return today's names of fields of *owner* that only handler code moves.
+@cache
+def guarded_spellings(owner: str) -> frozenset[str]:
+    """Return the spellings of *owner* whose way to today's name crosses a guard.
 
-    A rename recorded with a ``guard`` is value-dependent (``output_file`` as
-    a string, the soil ``depth`` contract): a reader renames none of its
-    spellings by key, whatever their age, and leaves them to that handler.
+    A ``rename`` or ``fold`` recorded with a ``guard`` changes the value as
+    well as the key (``output_file`` as a string, the soil ``depth``
+    contract, the STEBBS master toggle, the setpoint profile split), so only
+    its handler code may move it. A spelling is guarded when following its
+    events from that spelling to today's name (renames, folds, accepted and
+    public spellings, in ledger order) meets such an event: ``smdmethod``
+    reaches ``soil_moisture`` through the guarded
+    ``soil_moisture_deficit`` rename. :func:`rename_to_today` leaves these
+    spellings as written, whatever the document's label.
     """
     scope = _scope(owner)
-    today = renames_for(owner)
-    return frozenset(
-        today.get(event.new, event.new)
-        for event in EVENTS
-        if event.guard and event.kind == "rename" and event.owner in scope
-    )
+    found = set()
+    for spelling in _replay(owner, _LINEAGE[-1], True).names:
+        current = spelling
+        for event in _ordered():
+            if event.owner not in scope or event.old != current:
+                continue
+            if event.kind in {"rename", "fold"} and event.guard:
+                found.add(spelling)
+                break
+            if event.kind != "retire":
+                current = event.new
+    return frozenset(found)
 
 
 def folds_for(owner: str, version: str = CURRENT_SCHEMA_VERSION) -> dict[str, str]:
@@ -1046,16 +1063,18 @@ def _key_order(document: object) -> dict[tuple[str, str], int]:
     """
     order: dict[tuple[str, str], int] = {}
 
-    def visit(node: object, where: str) -> None:
+    def visit(node: object, where: str, above: frozenset[int]) -> None:
+        if id(node) in above:  # a recursive YAML alias: its keys are already placed
+            return
         if isinstance(node, dict):
             for key, child in node.items():
                 order[where, str(key)] = len(order)
-                visit(child, _join(where, str(key)))
+                visit(child, _join(where, str(key)), above | {id(node)})
         elif isinstance(node, list):
             for index, child in enumerate(node):
-                visit(child, f"{where}[{index}]")
+                visit(child, f"{where}[{index}]", above | {id(node)})
 
-    visit(document, "")
+    visit(document, "", frozenset())
     return order
 
 
@@ -1072,8 +1091,9 @@ def _key_place(
 def refuse_spelling_clashes(document: object) -> None:
     """Raise :class:`SpellingClashError` if *document* spells a field twice.
 
-    Every route that reads a labelled document calls this on the document as
-    written, before any rename (:func:`find_spelling_clashes`).
+    A route that reads a document calls this (or raises its own subclass of
+    :class:`SpellingClashError` from :func:`find_spelling_clashes`, as the
+    converter does) on the document as written, before any rename.
     """
     clashes = find_spelling_clashes(document)
     if clashes:
@@ -1139,3 +1159,133 @@ def drop_key(node: dict, owner: str, spelling: str, where: str = "") -> bool:
     _guard(node, owner, spelling, spelling, where)
     node.pop(spelling)
     return True
+
+
+def _unshared(document: object) -> object:
+    """Return a copy of *document* in which no mapping or list appears twice.
+
+    A YAML alias puts one mapping at several places; renaming a key in place
+    would rename it at every place, under whatever class each place holds.
+    Each place gets its own copy, except where a recursive alias refers back
+    to a mapping or list that encloses it: that reference keeps pointing at
+    the enclosing copy, so the copy has the same cycle and the walk ends.
+    """
+    building: dict[int, object] = {}
+
+    def copy(node: object) -> object:
+        if not isinstance(node, (dict, list)):
+            return node
+        if id(node) in building:
+            return building[id(node)]
+        fresh: dict | list = {} if isinstance(node, dict) else []
+        building[id(node)] = fresh
+        if isinstance(node, dict):
+            fresh.update((key, copy(child)) for key, child in node.items())
+        else:
+            fresh.extend(copy(child) for child in node)
+        del building[id(node)]
+        return fresh
+
+    return copy(document)
+
+
+def _renames_in(owner: str, node: dict) -> list[tuple[str, str]]:
+    """Return ``(spelling, name today)`` for each old spelling in *node*.
+
+    *node* is a mapping of *owner*. Spellings are read exactly as
+    :func:`find_spelling_clashes` reads them (:func:`_spellings_written`,
+    :func:`_field_named`): a key, or ``block.leaf`` for a key inside a block
+    a fold moved fields into. A spelling is listed when it names a field
+    that is still live under another name today; retired fields, live public
+    aliases (the physics families read them) and guarded spellings
+    (:func:`guarded_spellings`) are left as written.
+    """
+    replayed = _replay(owner, _LINEAGE[-1], True)
+    leave = replayed.public | guarded_spellings(owner)
+    found = []
+    for key, value in node.items():
+        for spelling in _spellings_written(owner, key, value):
+            if _field_named(owner, replayed, spelling) is None:
+                continue
+            recorded = _as_recorded(owner, spelling)
+            today = replayed.names.get(recorded)
+            if today is None or today == spelling or recorded in leave:
+                continue
+            found.append((spelling, today))
+    return found
+
+
+def _replace_key(mapping: dict, old: str, new: str, value: object) -> None:
+    """Put *value* under *new* in *mapping*, in the place *old* held."""
+    items = list(mapping.items())
+    mapping.clear()
+    mapping.update((new, value) if key == old else (key, held) for key, held in items)
+
+
+def _rename_spelling(
+    node: dict, owner: str, spelling: str, today: str, where: str
+) -> bool:
+    """Move *spelling* in *node* to *today*, its field's name; return whether it moved.
+
+    Three moves, all keeping the field's single value: a flat key renamed
+    in place (:func:`rename_key`); a leaf inside a fold's block renamed in
+    place (``stebbs.rcmethod`` -> ``stebbs.capacitance``); a flat key moved
+    into its fold's block (``rc_method`` -> ``stebbs.capacitance``), the
+    block created at the key's place when absent. A flat key whose block
+    key holds something other than a block (the flat switch the fold
+    replaced) is left for handler code. Before any move, a second spelling
+    of the field in *node* raises :class:`SpellingClashError`.
+    """
+    if "." in spelling:
+        block, leaf = spelling.split(".", 1)
+        target_block, target_leaf = today.split(".", 1) if "." in today else ("", "")
+        if target_block != block:
+            return False
+        _guard(node, owner, spelling, spelling, where)
+        _replace_key(node[block], leaf, target_leaf, node[block][leaf])
+        return True
+    if "." not in today:
+        return rename_key(node, owner, spelling, today, where)
+    block, leaf = today.split(".", 1)
+    if block in node and not holds_block(owner, block, node[block]):
+        return False
+    _guard(node, owner, spelling, spelling, where)
+    value = node[spelling]
+    if block in node:
+        node[block][leaf] = value
+        del node[spelling]
+    else:
+        _replace_key(node, spelling, block, {leaf: value})
+    return True
+
+
+def rename_to_today(
+    document: object,
+) -> tuple[object, tuple[tuple[str, str, str], ...]]:
+    """Rename every old spelling in *document* to its field's name today.
+
+    The one rename step a reader applies with no schema label: each model
+    node (:func:`nodes`) is read with the field identity
+    :func:`find_spelling_clashes` uses, and each old spelling
+    (:func:`_renames_in`) is moved by :func:`_rename_spelling`, which never
+    overwrites or drops a value. Guarded spellings, retired fields and live
+    public aliases are left as written. When anything is renamed the
+    document is first copied so that no mapping is shared
+    (:func:`_unshared`); the input is then left untouched.
+
+    Returns
+    -------
+    tuple
+        The document (the same object when nothing was renamed) and
+        ``(location, old, new)`` for each move, ``old`` and ``new`` written as
+        in the node (``stebbs.rcmethod``).
+    """
+    if not any(_renames_in(owner, node) for owner, _, node in nodes(document)):
+        return document, ()
+    document = _unshared(document)
+    moved = []
+    for owner, where, node in list(nodes(document)):
+        for spelling, today in _renames_in(owner, node):
+            if _rename_spelling(node, owner, spelling, today, where):
+                moved.append((where, spelling, today))
+    return document, tuple(moved)

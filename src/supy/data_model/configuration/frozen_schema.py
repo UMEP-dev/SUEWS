@@ -78,7 +78,9 @@ def _lineages() -> dict[str, dict[str, str]]:
     try:
         index = json.loads(_read(INDEX_FILENAME).decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise FrozenSchemaError(f"{INDEX_FILENAME} is not readable JSON: {exc}") from exc
+        raise FrozenSchemaError(
+            f"{INDEX_FILENAME} is not readable JSON: {exc}"
+        ) from exc
     lineages = index.get("lineages") if isinstance(index, dict) else None
     if not isinstance(lineages, dict) or not all(
         isinstance(releases, dict)

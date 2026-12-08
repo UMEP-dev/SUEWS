@@ -417,6 +417,7 @@ def _copy_sample_case(dst: Path) -> Path:
 
 
 @pytest.mark.e2e
+@pytest.mark.medium
 def test_installed_cli_outer_boundary_omitted_optionals_refvalue_apply_and_error_exit(
     tmp_path: Path,
 ) -> None:

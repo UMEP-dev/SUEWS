@@ -430,13 +430,16 @@ jobs:
           PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          # Upload any revision snapshot PDF first WITHOUT --clobber so existing
-          # immutable snapshots are never overwritten silently.
-          if [ -n "${DOCS_REVISION}" ]; then
-            gh release upload "${RELEASE_TAG}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf" --repo "${GH_REPO}"
-          fi
+          # Upload canonical assets first (with --clobber), then seal the
+          # revision by uploading the immutable snapshot PDF WITHOUT --clobber.
+          # Because the pre-build check already verified the snapshot does not
+          # exist, any failure before the final snapshot upload leaves the same
+          # docs_revision cleanly retryable without leaving a stale snapshot.
           CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.pdf")
           if [ "${PDF_ONLY}" != "true" ]; then
             CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.tar.gz" "${CANONICAL_ASSETS[@]}")
           fi
           gh release upload "${RELEASE_TAG}" "${CANONICAL_ASSETS[@]}" --repo "${GH_REPO}" --clobber
+          if [ -n "${DOCS_REVISION}" ]; then
+            gh release upload "${RELEASE_TAG}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf" --repo "${GH_REPO}"
+          fi

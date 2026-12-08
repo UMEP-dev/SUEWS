@@ -54,9 +54,10 @@ This checks out `docs_ref` (or `refs/tags/<X.Y.Z>`), asserts `get_version_from_g
 has no `.dev` suffix, runs a clean Sphinx HTML + XeLaTeX PDF build with
 `SUEWS_DOCS_BASE_URL=https://suews.io/docs` and
 `SUEWS_DOCS_VERSION_MATCH=<X.Y.Z>`, verifies the development banner is absent and
-the PDF is valid, and uploads `suews-docs-<X.Y.Z>.tar.gz` and `suews-docs-<X.Y.Z>.pdf`
-(plus `suews-docs-<X.Y.Z>-<docs_revision>.pdf` when `docs_revision` is set) to the
-GitHub Release with `--clobber`.
+the PDF is valid, uploads canonical assets `suews-docs-<X.Y.Z>.tar.gz` and
+`suews-docs-<X.Y.Z>.pdf` to the GitHub Release with `--clobber`, and (when
+`docs_revision` is set) uploads the immutable revision snapshot
+`suews-docs-<X.Y.Z>-<docs_revision>.pdf` without `--clobber`.
 
 ### 3. Redeploy GitHub Pages
 

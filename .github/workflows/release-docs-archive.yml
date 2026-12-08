@@ -230,8 +230,8 @@ jobs:
 
       - name: Install documentation build tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 install -y --no-install-recommends \
             pandoc \
             latexmk \
             texlive-xetex \
@@ -314,12 +314,38 @@ jobs:
           text = tex_path.read_text(encoding="utf-8")
           # Compatibility shims for historical tags predating the XeLaTeX/Sphinx 8 fixes.
           text = text.replace("\\newcolumntype{T}{L}\n", "")
-          if "\\robustify\\hyperlink" not in text and "\\begin{document}" in text:
-              text = text.replace(
-                  "\\begin{document}",
-                  "\\usepackage{etoolbox}\n\\robustify\\hyperlink\n\\begin{document}",
-                  1,
-              )
+          if "\\begin{document}" in text:
+              preamble_inject = []
+              if "\\robustify\\hyperlink" not in text:
+                  preamble_inject.append("\\usepackage{etoolbox}\n\\robustify\\hyperlink")
+              if "\\providecommand{\\lt}" not in text:
+                  preamble_inject.append("\\providecommand{\\lt}{<}\n\\providecommand{\\gt}{>}")
+              if preamble_inject:
+                  text = text.replace(
+                      "\\begin{document}",
+                      "\n".join(preamble_inject) + "\n\\begin{document}",
+                      1,
+                  )
+          # Split oversized sphinxVerbatim blocks (>350 lines) into consecutive
+          # chunks so framed.sty does not overflow TeX's 16383pt max dimension
+          # on historical releases with huge verbatim dumps (e.g. 2026.4.3).
+          def _chunk_verbatim(match: re.Match[str]) -> str:
+              opener, body, closer = match.group(1), match.group(2), match.group(3)
+              lines = body.splitlines(keepends=True)
+              if len(lines) <= 350:
+                  return match.group(0)
+              chunks = [
+                  f"{opener}\n{''.join(lines[i : i + 350]).rstrip(chr(10))}\n{closer}"
+                  for i in range(0, len(lines), 350)
+              ]
+              return "\n".join(chunks)
+
+          text = re.sub(
+              r"(\\begin\{sphinxVerbatim\}(?:\[[^\]]*\])?)\n(.*?)\n(\\end\{sphinxVerbatim\})",
+              _chunk_verbatim,
+              text,
+              flags=re.DOTALL,
+          )
           text = re.sub(
               r"\\cleardoublepage\s*\\begingroup\s*\\renewcommand\\chapter\[1\]\{\\endgroup\}\s*\\phantomsection",
               "",
@@ -334,7 +360,10 @@ jobs:
               )
           tex_path.write_text(text, encoding="utf-8")
           PY
-          make -C docs/build/latex all-pdf LATEXMKOPTS="-interaction=nonstopmode"
+          # Raise TeX's input line buffer for historical nbsphinx tags whose
+          # generated .tex carries lines exceeding the 200 KB default buf_size.
+          printf 'buf_size = 5000000\n' > docs/build/latex/texmf.cnf
+          TEXMFCNF=".:${TEXMFCNF:-}" make -C docs/build/latex all-pdf LATEXMKOPTS="-interaction=nonstopmode"
 
       - name: Verify banner-free output and package archive
         env:

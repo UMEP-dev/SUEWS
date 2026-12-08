@@ -1835,7 +1835,7 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     """Committed baseline is valid; PR guard jobs gate pr-gate on ready PR tiers and stay path-filtered."""
     baseline_path = REPO_ROOT / "scripts/lint/test_duration_baseline.json"
     baseline = guard.load_baseline(baseline_path)
-    assert baseline.schema_version == 2
+    assert baseline.schema_version == 3
     assert set(baseline.lanes) == {"tooling", "unit", "native", "physics"}
     assert len(baseline.generated_from_runs) >= 6
     for lane, lb in baseline.lanes.items():
@@ -1936,6 +1936,26 @@ def test_committed_baseline_and_workflow_wiring_satisfy_guard_contracts() -> Non
     )
     assert "scripts/lint/**" in filters["ci"]
     assert "**/*.py" in filters["encoding_audit"]
+
+
+def test_committed_baseline_hardware_cohorts_meet_the_default_minimum() -> None:
+    """Each committed hardware cohort (#2675) has enough source runs and the lane's references."""
+    baseline = guard.load_baseline(
+        REPO_ROOT / "scripts/lint/test_duration_baseline.json"
+    )
+    cohorts = [
+        (lane, cohort)
+        for lane, lb in baseline.lanes.items()
+        for cohort in lb.hardware.values()
+    ]
+    assert cohorts
+    for lane, cohort in cohorts:
+        assert cohort.source_runs >= guard.DEFAULT_MIN_HARDWARE_RUNS, (
+            lane,
+            cohort.kind,
+        )
+        assert cohort.total_cpu_seconds > 0.0, (lane, cohort.kind)
+        assert set(cohort.reference_tests) == set(baseline.lanes[lane].reference_tests)
 
 
 def test_duration_guard_step_passes_the_pr_tier_to_the_script() -> None:

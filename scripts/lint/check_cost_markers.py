@@ -841,6 +841,33 @@ def _safe_optional_call_float(
     return value if math.isfinite(value) else math.nan
 
 
+class _OversizedJsonInt:
+    """An integer literal in an artefact too long for Python to convert to int.
+
+    ``json.loads`` raises ``ValueError`` on an integer literal longer than the
+    interpreter's integer-string conversion limit (4300 digits by default),
+    which would drop the whole artefact. `load_tests` keeps such a literal as
+    this placeholder instead, so only the record holding it is named unusable
+    (see `_time_value_problem`) and the artefact's other records are judged.
+    """
+
+    __slots__ = ("digits",)
+
+    def __init__(self, text: str) -> None:
+        self.digits = len(text.lstrip("-"))
+
+    def __repr__(self) -> str:
+        return f"<int ({self.digits} digits)>"
+
+
+def _parse_json_int(text: str) -> int | _OversizedJsonInt:
+    """Parse one JSON integer literal, keeping one too long to convert as a placeholder."""
+    try:
+        return int(text)
+    except ValueError:
+        return _OversizedJsonInt(text)
+
+
 def _time_value_problem(value: object) -> str | None:
     """Return why one JSON phase value is not a usable time, or None when it is.
 
@@ -854,6 +881,8 @@ def _time_value_problem(value: object) -> str | None:
         problem = "is null"
     elif isinstance(value, bool):
         problem = "is a boolean"
+    elif isinstance(value, _OversizedJsonInt):
+        problem = "is too large for a float"
     elif not isinstance(value, (int, float)):
         problem = "is not a number"
     else:
@@ -923,7 +952,9 @@ def load_tests(
     sources: list[str] = []
     for path in iter_artefact_paths(paths):
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
+            payload = json.loads(
+                path.read_text(encoding="utf-8"), parse_int=_parse_json_int
+            )
         except (OSError, ValueError):
             payload = None
         metrics = _pytest_payload(payload, path)

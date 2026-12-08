@@ -653,6 +653,94 @@ def test_loader_names_unusable_records_or_raises_without_a_list(tmp_path: Path) 
         checker.load_tests([artefact])
 
 
+def test_an_integer_too_long_to_parse_is_named_unusable_and_its_artefact_still_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A time written as an integer too long to convert is named, and its artefact judged.
+
+    ``json.loads`` rejects an integer literal longer than Python's
+    integer-string conversion limit (4300 digits by default). That dropped the
+    whole artefact as "not a metrics artefact", so its other records went
+    unjudged and a clean second artefact let the check pass (#2730). The same
+    literal outside the selected phase leaves its record judged as usual.
+    """
+    oversized = "1" + "0" * 5000
+    # json.dumps cannot write such an integer either, so write a unique
+    # placeholder and swap the literal into the JSON text.
+    literals = {"123456.25": oversized, "234567.25": "-" + oversized, "345678.25": oversized}
+    other_phase = _record("test/x.py::test_other_phase", call=0.1)
+    other_phase["cpu_seconds"]["total"] = 345678.25
+    first = _artefact(
+        tmp_path / "unit-cp312-manylinux-x86_64.json",
+        [
+            _with_time(_record("test/x.py::test_bad", call=50.0), "cpu_seconds", 123456.25),
+            _with_time(
+                _record("test/x.py::test_huge_negative", call=50.0), "wall_seconds", 234567.25
+            ),
+            other_phase,
+            _record("test/x.py::test_heavy_unmarked", call=25.0),
+        ],
+    )
+    text = first.read_text(encoding="utf-8")
+    for placeholder, literal in literals.items():
+        assert text.count(placeholder) == 1
+        text = text.replace(placeholder, literal)
+    first.write_text(text, encoding="utf-8")
+    second = _artefact(
+        tmp_path / "physics-cp312-manylinux-x86_64.json",
+        [_record("test/x.py::test_cheap", call=0.1)],
+    )
+    out_json = tmp_path / "out.json"
+    summary = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(first), str(second),
+        "--test-file", "test/x.py",
+        "--medium-seconds", "10",
+        "--slow-seconds", "30",
+        "--json", str(out_json),
+        "--markdown", str(summary),
+    ])
+
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "[skip]" not in out
+    assert "[OK]" not in out
+    assert "[X] 2 per-test record(s) have no usable call-phase time and were not judged:" in out
+    assert "  - test/x.py::test_bad: call-phase cpu_seconds is too large for a float" in out
+    assert (
+        "  - test/x.py::test_huge_negative: call-phase wall_seconds is too large for a float" in out
+    )
+    assert "test/x.py::test_heavy_unmarked: 25.0 CPU-s" in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert (payload["ok"], payload["flagged"], payload["measured"]) == (False, 1, 3)
+    assert payload["sources"] == [
+        "unit-cp312-manylinux-x86_64.json",
+        "physics-cp312-manylinux-x86_64.json",
+    ]
+    assert [finding["node_id"] for finding in payload["findings"]] == [
+        "test/x.py::test_heavy_unmarked"
+    ]
+    assert payload["unusable"] == 2
+    bad, negative = payload["unusable_records"]
+    assert bad["node_id"] == "test/x.py::test_bad"
+    assert bad["reason"].startswith("call-phase cpu_seconds is too large for a float")
+    assert negative["node_id"] == "test/x.py::test_huge_negative"
+    assert negative["reason"].startswith("call-phase wall_seconds is too large for a float")
+    for record in (bad, negative):
+        assert record["reason"].isascii()
+        assert len(record["reason"]) < 200
+    written = summary.read_text(encoding="utf-8")
+    assert "### Unusable timing records" in written
+    assert "| `test/x.py::test_bad` | " in written
+    assert "No drift" not in written
+    # The Python API without a list for unusable records names it and raises.
+    with pytest.raises(
+        ValueError, match=r"test/x\.py::test_bad: call-phase cpu_seconds is too large for a float"
+    ):
+        checker.load_tests([first])
+
+
 def _lanes_with_an_unusable_physics_lane(tmp_path: Path) -> tuple[Path, Path]:
     """A unit lane with one mis-marked test, and a physics lane whose only record is unusable."""
     unit = _artefact(

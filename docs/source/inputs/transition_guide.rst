@@ -316,18 +316,29 @@ from one record of field names, so:
 - **One spelling per field**: a configuration that names one field twice,
   under two of its spellings (for example ``netradiationmethod`` beside
   ``net_radiation``, or ``model.control.forcing_file`` beside
-  ``model.control.forcing.file``), is refused before validation. The message
+  ``model.control.forcing.file``, or ``model.control.output_file`` beside a
+  ``model.control.output`` block), is refused before validation. The message
   names each spelling and says which one is old; remove the old one. Before,
   some of these pairs were refused and others loaded with one value silently
   dropped.
-- **Seven old names load again**: ``Wallx1`` and ``Roofx1`` (building
-  archetype), ``DeepSoilTemperature``, ``IndoorAirStartTemperature`` and
-  ``OutdoorAirStartTemperature`` (STEBBS), and ``diagmethod`` and
-  ``localclimatemethod`` (model physics) now load their value with a
+- **Seven old names load again**: these now load their value with a
   deprecation warning naming today's field, instead of being refused as
-  unknown keys.
-- **One warning per old name**: each old spelling raises one
-  ``DeprecationWarning`` naming the field's current name.
+  unknown keys:
+
+  - ``Wallx1`` -> ``fraction_heat_capacity_wall_external`` and ``Roofx1`` ->
+    ``fraction_heat_capacity_roof_external`` (building archetype);
+  - ``DeepSoilTemperature`` -> ``temperature_air_annual_mean``,
+    ``IndoorAirStartTemperature`` -> ``temperature_air_indoor_initial`` and
+    ``OutdoorAirStartTemperature`` -> ``temperature_air_outdoor_initial``
+    (STEBBS);
+  - ``diagmethod`` -> ``roughness_sublayer`` and ``localclimatemethod`` ->
+    ``roughness_sublayer_level`` (model physics).
+
+- **One warning per old name**: an old field name that is renamed in place
+  (for example ``netradiationmethod``) raises one ``DeprecationWarning``
+  naming the field's current name, even where the field was renamed more than
+  once. An old spelling that moves into a block, such as
+  ``model.control.forcing_file``, is still moved without a warning.
 
 ``suews schema migrate`` moves no key for this step: it updates the
 ``schema_version`` line and runs the same checks and normalisations as any

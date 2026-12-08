@@ -50,7 +50,9 @@ def test_mappings_agree_with_the_tree() -> None:
 
 
 @pytest.mark.parametrize(
-    "text", ["versions: [{tag\n", "versions:\n  - released: 2026\n"], ids=["yaml", "no tag"]
+    "text",
+    ["versions: [{tag\n", "versions:\n  - released: 2026\n"],
+    ids=["yaml", "no tag"],
 )
 def test_an_unreadable_registry_is_a_fail_line(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, text: str
@@ -435,7 +437,9 @@ def test_install_refuses_a_wheel_whose_sha256_differs_from_pypi(
             return b"not the published wheel"
 
     monkeypatch.setattr(freezer.subprocess, "run", run)
-    monkeypatch.setattr(freezer.urllib.request, "urlopen", lambda url, timeout: Download())
+    monkeypatch.setattr(
+        freezer.urllib.request, "urlopen", lambda url, timeout: Download()
+    )
     release = {
         "files": [
             {
@@ -918,7 +922,9 @@ def test_mark_pending_reports_what_the_release_pr_still_lacks(
     assert freezer.main(["--mark-pending", NEW_RELEASE]) == 1
     assert freezer.read_pending() == [NEW_RELEASE]
     err = capsys.readouterr().err
-    assert f"FAIL pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS" in err
+    assert (
+        f"FAIL pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS" in err
+    )
 
 
 @pytest.mark.parametrize("case", ["frozen", "not a tag", "index out of step"])

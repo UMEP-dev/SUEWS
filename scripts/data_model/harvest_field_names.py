@@ -265,7 +265,7 @@ def _ancestors(
 
 
 def model_fields(sources: dict[str, str]) -> dict:
-    """Return {class: (names, ancestors, {held class: field}, {name: declaring class}, {name: shape})}.
+    """Return {class: (names, ancestors, {held class: field}, {name: declaring class})}.
 
     *sources* maps a path to the text of a data-model module. A class's names
     include those it inherits from data-model bases, so a field that moves up
@@ -296,41 +296,8 @@ def model_fields(sources: dict[str, str]) -> dict:
             for field, used in refs[owner].items():
                 for cls in sorted(used & models):
                     held.setdefault(cls, field)
-        shapes = {
-            field: value_shape(refs[declared[field]][field], models)
-            for field in declared
-        }
-        classes[name] = (frozenset(declared), chain, held, declared, shapes)
+        classes[name] = (frozenset(declared), chain, held, declared)
     return classes
-
-
-# Names in an annotation that say nothing about the value's shape.
-_TYPING = frozenset({"Optional", "Union", "Annotated", "Field", "None", "Any"})
-# Containers, by the shape they give the value.
-_MAPPINGS = frozenset({"Dict", "dict", "Mapping"})
-_LISTS = frozenset({"List", "list", "Sequence", "Tuple", "tuple"})
-# The model class that wraps one value (``{value: x, ref: ...}``): a scalar.
-_VALUE_WRAPPERS = frozenset({"RefValue"})
-
-
-def value_shape(used: set[str], models: set[str]) -> str:
-    """Return the shapes a field's annotation admits, as ``mapping+scalar`` and so on.
-
-    *used* is the set of names the annotation uses. A Pydantic class other
-    than a value wrapper, or a dict type, admits a mapping; a list type
-    admits a list; any other name (``float``, an enum, ``FlexibleRefValue``,
-    ``Literal``) admits a scalar. A rename that keeps the key but not the
-    shape needs code that moves the value, so the ledger test compares these.
-    """
-    kinds = set()
-    for name in used - _TYPING:
-        if name in _MAPPINGS or (name in models and name not in _VALUE_WRAPPERS):
-            kinds.add("mapping")
-        elif name in _LISTS:
-            kinds.add("list")
-        else:
-            kinds.add("scalar")
-    return "+".join(sorted(kinds))
 
 
 def _sample_paths(text: str) -> set[str]:
@@ -507,11 +474,9 @@ def main(argv: list[str] | None = None) -> None:
     )
     moves = _first_seen(CODE_MOVES, lambda src, where: code_moves(src), revision)
     points = _points(revision)
-    label_of = {sha: label for label, _, sha in points}
 
     chains: dict[tuple[str, str], str] = {}
     classes: dict[str, dict[str, list]] = {}
-    shapes: dict[str, list[list[str]]] = {}
     first: dict[str, list[str]] = {}
     last: dict[str, list[str]] = {}
 
@@ -524,17 +489,13 @@ def main(argv: list[str] | None = None) -> None:
         last.update({cls: sorted(names) for cls, (names, *_) in fields.items()})
         classes[sha[:9]] = {
             cls: ["|".join(chain), held]
-            for cls, (_, chain, held, _, _) in sorted(fields.items())
+            for cls, (_, chain, held, _) in sorted(fields.items())
         }
-        label = label_of[sha]
-        for cls, (names, chain, _, declared, shape) in fields.items():
+        for cls, (names, chain, _, declared) in fields.items():
             for name in names:
                 found.add((cls, name))
                 chains[sha, cls] = "|".join(chain)
                 chains[sha, cls, name] = declared[name]
-                series = shapes.setdefault(f"{cls}.{name}", [])
-                if not series or series[-1][1] != shape[name]:
-                    series.append([label, shape[name]])
         return found
 
     def sample(sha: str) -> set[tuple[str]]:
@@ -558,7 +519,6 @@ def main(argv: list[str] | None = None) -> None:
         ]),
         "first_fields": first,
         "last_fields": last,
-        "shapes": shapes,
     }
     sys.stdout.write(_dumps(out))
 

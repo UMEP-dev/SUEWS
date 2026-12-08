@@ -50,16 +50,26 @@ part of a node id before `::`), which is how a pull-request run judges only the
 test files that pull request adds or changes. `--json` writes the outcome as
 JSON (counts and one record per flagged test) for a workflow step to read.
 
-In addition to per-node cost-marker drift, this script emits strictly warn-only
-dynamic CPU budget diagnostics (calibration phase, gh#2349 W1-8; never changes
-the exit code):
+A parametrised function is also judged as a whole. Measured non-`slow` nodes
+are grouped by base test function (`file::[Class::]test_func`, stripping
+`[...]`), and the function's cost is `node_count * median_node_cpu` call-phase
+CPU seconds (the median keeps one outlier node from deciding it). A function of
+two or more nodes whose cost is clearly at or above the slow threshold
+(`slow * band`, 60 CPU-s by default, `PARAMETRISE_BLOCK_CPU_SECONDS`) is a
+finding and sets exit code 1, like a drifted marker: every case is cheap, but
+the function costs every run as much as a test that belongs in the `slow`
+tier. The remedy is to cut the cases (one per axis value, or pairwise, rather
+than the full product) or to mark the function `slow` with a reason. Functions
+already over the budget when this check started blocking are listed in
+`KNOWN_PARAMETRISED_OVER_BUDGET` with their case count; each blocks only if it
+gains cases.
 
-- **Per-function parametrisation explosion**: groups measured non-`slow` nodes
-  by base test function (`file::[Class::]test_func`, stripping `[...]`),
-  computes `(node_count, median_node_cpu, total_call_cpu)`, and warns when
-  `node_count >= 2` and `node_count * median_node_cpu > 20.0` CPU-s
-  (`PARAMETRISE_EXPLOSION_CPU_SECONDS`, overridable via
-  `--parametrize-budget-seconds`).
+In addition, this script emits strictly warn-only dynamic CPU budget
+diagnostics (gh#2349 W1-8; never changes the exit code):
+
+- **Per-function parametrisation explosion**: warns when a function's cost as
+  defined above exceeds 20.0 CPU-s (`PARAMETRISE_EXPLOSION_CPU_SECONDS`,
+  overridable via `--parametrize-budget-seconds`), well before it blocks.
 - **Per-axis call CPU summary**: totals measured call CPU seconds per axis
   (`tooling`, `unit`, `native`, `physics` for multi-axis artefacts, also
   recognising legacy `api`/`physics` axis labels on `schema_version: 2`
@@ -101,7 +111,32 @@ BAND = 2.0
 # Findings produced by these thresholds are strictly advisory and never change
 # the process exit code.
 PARAMETRISE_EXPLOSION_CPU_SECONDS = 20.0
+# Blocking budget for one parametrised function: clearly at or above the slow
+# threshold, by the same hysteresis band as a single test's marker (decision:
+# software maintainer, 8 Dec 2026; see the module docstring).
+PARAMETRISE_BLOCK_CPU_SECONDS = SLOW_CPU_SECONDS * BAND
+# Functions already over that budget when the check started blocking, with
+# their case count in the nightly of 7 Dec 2026 (run 47733040820, Linux
+# cp312). Each may keep at most that many cases: it blocks only when it
+# grows, so a pull request that edits one of these files is not made to
+# rework it. Lower or remove an entry when its function is thinned or marked
+# slow; never raise one (a function that must grow is marked slow instead).
+KNOWN_PARAMETRISED_OVER_BUDGET: dict[str, int] = {
+    "test/native/test_validator_parity_cli.py::test_cli_output_matches_snapshot": 8,
+    "test/unit/test_orchestrator_cli.py::test_module_abc_publication_failure_rolls_back_and_retries": 6,
+    "test/unit/test_orchestrator_cli.py::test_module_cli_runs_phases_and_preserves_science_mode": 24,
+    "test/unit/test_scheme_gated_stebbs.py::test_inactive_stebbs_relaxes_subordinate_switches": 42,
+    "test/unit/test_validate_abc_transactions.py::test_public_abc_concurrent_results_match_isolated_controls": 6,
+    "test/unit/test_validate_config.py::test_site_longitude_normal_pipeline": 80,
+    "test/unit/test_validate_config.py::test_supported_soil_aliases_preserve_required_null_rejection": 48,
+    "test/unit/test_validator_parity.py::test_validator_output_matches_snapshot": 26,
+}
 DEFAULT_PR_ADDED_CPU_BUDGET_SECONDS = 30.0
+FUNCTION_REMEDY = (
+    "Cut the cases (one per axis value, or pairwise, rather than the full "
+    "product) or mark the function slow with a reason: see \"Importance and "
+    "cost\" in .claude/rules/tests/patterns.md."
+)
 # The phase whose CPU seconds define a test's cost. `call` is the test body;
 # `total` adds fixture setup and teardown, which under xdist charges a shared
 # session fixture to whichever test reaches it first on each worker.
@@ -197,7 +232,7 @@ class Finding:
 
 @dataclass(frozen=True)
 class FunctionExplosionWarning:
-    """Warn-only finding for a parametrised non-slow function exceeding CPU budget."""
+    """A parametrised non-slow function over a CPU budget (warn-only, or blocking at ``slow * band``)."""
 
     function_id: str
     node_count: int
@@ -206,9 +241,10 @@ class FunctionExplosionWarning:
     total_call_cpu: float
     threshold_seconds: float
     axis: str | None = None
+    blocking: bool = False
 
     def line(self) -> str:
-        """Render a single plain-text diagnostic line for this explosion warning."""
+        """Render a single plain-text diagnostic line for this function."""
         safe_func = _sanitise_diagnostic(self.function_id)
         axis_note = (
             f"; axis={_sanitise_diagnostic(self.axis)}"
@@ -218,8 +254,9 @@ class FunctionExplosionWarning:
         return (
             f"  - {safe_func}: {self.node_count} nodes x "
             f"{self.median_node_cpu:.2f} median = {self.estimated_cpu_seconds:.1f} "
-            f"CPU-s > {self.threshold_seconds:g} CPU-s "
-            f"(total {self.total_call_cpu:.1f} CPU-s{axis_note}; warn-only)"
+            f"CPU-s {'>=' if self.blocking else '>'} {self.threshold_seconds:g} CPU-s "
+            f"(total {self.total_call_cpu:.1f} CPU-s{axis_note}; "
+            f"{'blocks' if self.blocking else 'warn-only'})"
         )
 
 
@@ -292,6 +329,9 @@ class Report:
     unmeasured: int = 0
     # The test files the check was restricted to, or None for every test.
     restricted_to: tuple[str, ...] | None = None
+    # Parametrised functions clearly at or above the slow threshold as a whole
+    # (`node_count * median_node_cpu >= slow * band`); these fail the check.
+    function_findings: list[FunctionExplosionWarning] = field(default_factory=list)
     # Strictly warn-only dynamic CPU budget fields (never affect `ok` or exit code).
     explosion_threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS
     explosion_warnings: list[FunctionExplosionWarning] = field(default_factory=list)
@@ -301,7 +341,12 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return not self.findings
+        return not self.findings and not self.function_findings
+
+    @property
+    def function_block_seconds(self) -> float:
+        """CPU seconds at which a parametrised function fails the check."""
+        return self.slow_seconds * self.band
 
     def by_kind(self) -> dict[str, list[Finding]]:
         grouped: dict[str, list[Finding]] = {kind: [] for kind in FINDING_KINDS}
@@ -381,6 +426,18 @@ class Report:
                 }
                 for row in self.axis_summary
             ],
+            "parametrised_function_block_seconds": self.function_block_seconds,
+            "parametrised_function_findings": [
+                {
+                    "function_id": item.function_id,
+                    "node_count": item.node_count,
+                    "median_node_cpu": round(item.median_node_cpu, 4),
+                    "estimated_cpu_seconds": round(item.estimated_cpu_seconds, 4),
+                    "total_call_cpu": round(item.total_call_cpu, 4),
+                    "axis": item.axis,
+                }
+                for item in self.function_findings
+            ],
             "parametrize_explosion_threshold_seconds": self.explosion_threshold_seconds,
             "parametrize_explosion_warnings": [
                 {
@@ -401,7 +458,7 @@ class Report:
     def message(self) -> str:
         """Plain-text report: header, findings, and warn-only CPU budget diagnostics."""
         lines = [f"Cost markers against measured CPU seconds: {self._scope()}"]
-        if self.ok:
+        if not self.findings:
             lines.append("[OK] every medium and slow marker agrees with its measured cost.")
         else:
             lines.append(f"[X] {len(self.findings)} marker(s) disagree with the measurement:")
@@ -415,6 +472,14 @@ class Report:
                 ".claude/rules/tests/patterns.md. A slow test that is slow for a reason "
                 "other than CPU states it as pytest.mark.slow(reason=...)."
             )
+        if self.function_findings:
+            lines.append(
+                f"[X] {len(self.function_findings)} parametrised non-slow function(s) "
+                f"cost at least {self.function_block_seconds:g} CPU-s as a whole "
+                "(node_count * median_node_cpu, call phase):"
+            )
+            lines.extend(item.line() for item in self.function_findings)
+            lines.append(FUNCTION_REMEDY)
         if self.axis_summary:
             axis_parts = [
                 f"{_sanitise_diagnostic(row.axis)}={row.total_cpu_seconds:.1f} CPU-s ({row.test_count})"
@@ -447,7 +512,7 @@ class Report:
     def markdown(self) -> str:
         """Markdown for a GitHub step summary."""
         lines = ["## Cost-marker drift", "", self._scope(), ""]
-        if self.ok:
+        if not self.findings:
             lines.append("No drift: every `medium` and `slow` marker agrees with its measured cost.")
         else:
             lines.extend([
@@ -462,6 +527,26 @@ class Report:
                     f"| `{test.node_id}` | {test.cpu_seconds:.1f} | "
                     f"{test.cost_marker or '-'} | {finding.wanted} | "
                     f"{finding.kind} | {test.source} |"
+                )
+        if self.function_findings:
+            lines.extend([
+                "",
+                "### Parametrised functions over the slow threshold (blocking)",
+                "",
+                f"{len(self.function_findings)} non-slow parametrised function(s) cost at "
+                f"least {self.function_block_seconds:g} CPU-s as a whole "
+                "(node count x median call CPU). " + FUNCTION_REMEDY,
+                "",
+                "| Function | Nodes | Median CPU-s | Nodes x Median | Total CPU-s | Axis |",
+                "|---|---:|---:|---:|---:|---|",
+            ])
+            for item in self.function_findings:
+                safe_func = _sanitise_diagnostic(item.function_id)
+                safe_axis = _sanitise_diagnostic(item.axis) if item.axis else "-"
+                lines.append(
+                    f"| `{safe_func}` | {item.node_count} | "
+                    f"{item.median_node_cpu:.2f} | {item.estimated_cpu_seconds:.1f} | "
+                    f"{item.total_call_cpu:.1f} | {safe_axis} |"
                 )
         if self.axis_summary:
             lines.extend([
@@ -838,6 +923,7 @@ def detect_parametrize_explosions(
     tests: Iterable[TestCost],
     *,
     threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS,
+    inclusive: bool = False,
 ) -> list[FunctionExplosionWarning]:
     """Flag non-``slow`` parametrised functions where ``node_count * median_call_cpu > threshold``.
 
@@ -846,7 +932,11 @@ def detect_parametrize_explosions(
     tests : Iterable[TestCost]
         Measured per-node cost records (deduplicated per node id).
     threshold_seconds : float, optional
-        Warn-only CPU budget in seconds (default ``PARAMETRISE_EXPLOSION_CPU_SECONDS``).
+        CPU budget in seconds (default ``PARAMETRISE_EXPLOSION_CPU_SECONDS``,
+        the warn-only budget).
+    inclusive : bool, optional
+        Flag a function whose cost equals the budget as well (``>=``), as the
+        blocking check does; the warn-only check uses ``>`` (default).
 
     Returns
     -------
@@ -879,7 +969,10 @@ def detect_parametrize_explosions(
             and math.isfinite(estimated)
         ):
             continue
-        if estimated > threshold_seconds:
+        over = (
+            estimated >= threshold_seconds if inclusive else estimated > threshold_seconds
+        )
+        if over:
             axes = {item.axis for item in group if item.axis is not None}
             axis = next(iter(axes)) if len(axes) == 1 else None
             warnings.append(
@@ -891,6 +984,7 @@ def detect_parametrize_explosions(
                     total_call_cpu=total_cpu,
                     threshold_seconds=threshold_seconds,
                     axis=axis,
+                    blocking=inclusive,
                 )
             )
     warnings.sort(key=lambda item: (-item.estimated_cpu_seconds, item.function_id))
@@ -1344,12 +1438,16 @@ def check_costs(
     sources: Iterable[str] = (),
     test_files: Iterable[str] | None = None,
     explosion_seconds: float | str | None = PARAMETRISE_EXPLOSION_CPU_SECONDS,
+    known_over_budget: Mapping[str, int] = KNOWN_PARAMETRISED_OVER_BUDGET,
     baseline_tests: Iterable[TestCost] | None = None,
     budget_warn_seconds: float | str | None = None,
 ) -> Report:
     """Compare every measured test's cost marker with the marker its cost calls for.
 
     With `test_files`, only the tests in those files are judged and counted.
+    A non-slow parametrised function whose cost as a whole is at least
+    ``slow_seconds * band`` is a blocking ``function_findings`` entry, unless
+    ``known_over_budget`` records it with at least as many cases.
     Also populates strictly warn-only dynamic CPU budget summaries (per-function
     parametrisation explosions, per-axis call CPU totals, and optional PR delta);
     invalid advisory options or non-finite advisory metrics are isolated into
@@ -1421,9 +1519,23 @@ def check_costs(
             call_measured, threshold_seconds=safe_explosion
         )
     except Exception as exc:
+        # Unusable call-phase records (for example null call CPU under
+        # `--phase setup`) leave both per-function checks unjudged; the
+        # per-node marker check above is unaffected.
+        call_measured = None
         report.advisory_errors.append(
             f"parametrisation explosion check unavailable: {_safe_exc_message(exc)}"
         )
+    if call_measured is not None:
+        report.function_findings = [
+            item
+            for item in detect_parametrize_explosions(
+                call_measured,
+                threshold_seconds=report.function_block_seconds,
+                inclusive=True,
+            )
+            if item.node_count > known_over_budget.get(item.function_id, 0)
+        ]
     _populate_budget_delta(
         report,
         call_raw_tests=call_raw_tests,

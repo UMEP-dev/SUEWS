@@ -645,6 +645,129 @@ def test_require_axis_supports_schema2_multi_axis_lanes_and_fails_closed(
 # =============================================================================
 
 
+@pytest.mark.smoke
+@pytest.mark.core
+def test_parametrised_function_over_slow_threshold_blocks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A non-slow parametrised function costing >= slow * band as a whole fails the check."""
+    # 12 cases x 5.0 s = 60.0 = slow * band: at the boundary, so it blocks (>=).
+    at_limit = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
+        for i in range(12)
+    ]
+    # 11 cases x 5.0 s = 55.0: over the 20 s warning, under the 60 s block.
+    under = [
+        _record(f"test/unit/test_grid.py::test_nearly[{i}]", call=5.0)
+        for i in range(11)
+    ]
+    # A slow-marked product is in the slow tier already: never judged here.
+    slow_product = [
+        _record(f"test/unit/test_grid.py::test_slow_product[{i}]", call=35.0, markers=("slow",))
+        for i in range(4)
+    ]
+    # Same cost in another file: outside a --test-file restriction.
+    elsewhere = [
+        _record(f"test/unit/test_other.py::test_product[{i}]", call=6.0)
+        for i in range(20)
+    ]
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json",
+        at_limit + under + slow_product + elsewhere,
+    )
+    out_json = tmp_path / "out.json"
+    summary_md = tmp_path / "summary.md"
+
+    rc = checker.main([
+        str(artefact),
+        "--test-file",
+        "test/unit/test_grid.py",
+        "--json",
+        str(out_json),
+        "--markdown",
+        str(summary_md),
+    ])
+    assert rc == 1
+    out = capsys.readouterr().out
+    # The markers themselves agree; only the function as a whole fails.
+    assert "[OK] every medium and slow marker agrees" in out
+    assert "[X] 1 parametrised non-slow function(s) cost at least 60 CPU-s" in out
+    assert "test/unit/test_grid.py::test_product: 12 nodes x 5.00 median = 60.0 CPU-s >= 60 CPU-s" in out
+    assert "blocks)" in out
+    assert "pairwise" in out
+
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["ok"] is False
+    assert payload["flagged"] == 0
+    assert payload["parametrised_function_block_seconds"] == pytest.approx(60.0)
+    assert payload["parametrised_function_findings"] == [
+        {
+            "function_id": "test/unit/test_grid.py::test_product",
+            "node_count": 12,
+            "median_node_cpu": 5.0,
+            "estimated_cpu_seconds": 60.0,
+            "total_call_cpu": 60.0,
+            "axis": "unit",
+        }
+    ]
+    # The warn-only list still carries both functions over 20 s.
+    assert [w["function_id"] for w in payload["parametrize_explosion_warnings"]] == [
+        "test/unit/test_grid.py::test_product",
+        "test/unit/test_grid.py::test_nearly",
+    ]
+    md = summary_md.read_text(encoding="utf-8")
+    assert "### Parametrised functions over the slow threshold (blocking)" in md
+    assert "| `test/unit/test_grid.py::test_product` | 12 |" in md
+
+
+def test_parametrised_function_block_follows_slow_and_band() -> None:
+    """The block budget is slow * band, so it moves with the CLI thresholds."""
+    tests = [_cost(f"t/a.py::test_p[{i}]", 4.0) for i in range(10)]  # 40 CPU-s: under 30 * 1.5, over 20 * 1.5
+    default = _check(tests)
+    assert default.function_block_seconds == pytest.approx(SLOW * BAND)
+    assert default.function_findings == []
+    assert default.ok
+    tighter = checker.check_costs(tests, medium_seconds=MEDIUM, slow_seconds=20.0, band=BAND)
+    assert tighter.function_block_seconds == pytest.approx(20.0 * BAND)
+    assert [item.function_id for item in tighter.function_findings] == ["t/a.py::test_p"]
+    assert tighter.function_findings[0].blocking is True
+    assert not tighter.ok
+
+
+def test_known_over_budget_function_blocks_only_when_it_grows() -> None:
+    """A recorded function may keep its case count; one more case blocks."""
+    known = {"t/a.py::test_known": 12}
+    same = [_cost(f"t/a.py::test_known[{i}]", 6.0) for i in range(12)]  # 72 CPU-s
+    report = checker.check_costs(
+        same, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert report.function_findings == []
+    assert report.ok
+    # Still reported as a warning, so the cost stays visible.
+    assert [w.function_id for w in report.explosion_warnings] == ["t/a.py::test_known"]
+    grown = same + [_cost("t/a.py::test_known[12]", 6.0)]
+    report = checker.check_costs(
+        grown, medium_seconds=MEDIUM, slow_seconds=SLOW, band=BAND, known_over_budget=known
+    )
+    assert [(f.function_id, f.node_count) for f in report.function_findings] == [
+        ("t/a.py::test_known", 13)
+    ]
+    assert not report.ok
+
+
+def test_known_over_budget_entries_name_existing_parametrised_functions() -> None:
+    """Every recorded function still exists, so a removed one leaves the list."""
+    repo = Path(__file__).resolve().parents[2]
+    for function_id, cases in checker.KNOWN_PARAMETRISED_OVER_BUDGET.items():
+        file_part, _, func = function_id.rpartition("::")
+        path = repo / file_part.split("::")[0]
+        assert path.is_file(), function_id
+        assert f"def {func}(" in path.read_text(encoding="utf-8"), function_id
+        assert isinstance(cases, int) and cases >= 2, function_id
+
+
 def test_base_function_id_strips_param_suffix_and_normalises_paths() -> None:
     """`base_function_id` preserves `file::[Class::]func` even when param IDs contain `::`."""
     assert (

@@ -118,6 +118,26 @@ test('cost-marker section lists each disagreement and says it blocks merge', () 
   assert.match(section, /patterns\.md/);
 });
 
+test('cost-marker section lists parametrised functions over the slow threshold and says they block merge', () => {
+  const report = costReport({
+    ok: false, flagged: 0, measured: 30,
+    parametrised_function_block_seconds: 60,
+    parametrised_function_findings: [
+      { function_id: 'test/unit/test_a.py::test_small', node_count: 8, median_node_cpu: 8, estimated_cpu_seconds: 64, total_call_cpu: 65, axis: 'unit' },
+      { function_id: 'test/unit/test_a.py::test_big`x`', node_count: 80, median_node_cpu: 3, estimated_cpu_seconds: 240, total_call_cpu: 242, axis: 'unit' },
+    ],
+  });
+  const section = costMarkerSection(report, { testTier: 'physics-core' });
+  assert.match(section, /\*\*Parametrised functions\*\* \(blocks merge\): 2 non-slow functions in the changed test files cost at least 60 CPU-s/);
+  assert.match(section, /- `test\/unit\/test_a\.py::test_big'x'`: 80 cases x 3\.00 CPU-s = 240\.0 CPU-s/);
+  assert.ok(section.indexOf('240.0 CPU-s') < section.indexOf('64.0 CPU-s'));
+  assert.match(section, /pairwise/);
+  assert.doesNotMatch(section, /carry a cost marker that disagrees/);
+  // Both kinds together: markers first, then functions.
+  const both = costMarkerSection({ ...DRIFT, parametrised_function_findings: report.parametrised_function_findings, parametrised_function_block_seconds: 60 });
+  assert.ok(both.indexOf('carry a cost marker') < both.indexOf('Parametrised functions'));
+});
+
 test('cost-marker list is capped', () => {
   const findings = Array.from({ length: 20 }, (_, i) => ({ node_id: `t.py::t${i}`, cpu_seconds: 40, current: null, wanted: 'medium' }));
   const section = costMarkerSection(costReport({ flagged: 20, measured: 20, findings }));

@@ -428,7 +428,8 @@ function plural(n, word) {
 // The cost-marker section for a report written by
 // `scripts/lint/check_cost_markers.py --test-file ... --json`. Empty when no
 // test in the changed files was measured (nothing to say); one line when every
-// measured test agrees with its marker; a short list otherwise.
+// measured test agrees with its marker and no parametrised function is over
+// the slow threshold as a whole; a short list of each otherwise.
 function costMarkerSection(report, { testTier } = {}) {
   if (!report || !report.measured) return '';
   const files = (report.restricted_to || []).length;
@@ -436,27 +437,57 @@ function costMarkerSection(report, { testTier } = {}) {
   const where = `Linux cp312${testTier ? `, \`${testTier}\` tier` : ''}; tests the tier does not run are not measured`;
   // Heaviest first, so a capped list still shows the worst offenders.
   const findings = [...(report.findings || [])].sort((a, b) => b.cpu_seconds - a.cpu_seconds);
-  if (!report.flagged || findings.length === 0) {
+  const functions = [...(report.parametrised_function_findings || [])]
+    .sort((a, b) => b.estimated_cpu_seconds - a.estimated_cpu_seconds);
+  const markersAgree = !report.flagged || findings.length === 0;
+  if (markersAgree && functions.length === 0) {
     const verb = report.measured === 1 ? 'agrees with its' : 'agree with their';
     return `**Cost markers:** the ${scope} ${verb} measured CPU seconds (${where}).`;
   }
-  const lines = [
-    `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
-      `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
-    '',
-  ];
-  for (const f of findings.slice(0, COST_LIST_LIMIT)) {
-    const cpu = Number(f.cpu_seconds).toFixed(1);
-    lines.push(`- ${codeSpan(f.node_id)}: ${cpu} CPU-s, ${f.current || 'no cost marker'} -> ${f.wanted}`);
+  const lines = [];
+  if (!markersAgree) {
+    lines.push(
+      `**Cost markers** (blocks merge): ${report.flagged} of the ${scope} ` +
+        `carry a cost marker that disagrees with their measured CPU seconds (${where}):`,
+      '',
+    );
+    for (const f of findings.slice(0, COST_LIST_LIMIT)) {
+      const cpu = Number(f.cpu_seconds).toFixed(1);
+      lines.push(`- ${codeSpan(f.node_id)}: ${cpu} CPU-s, ${f.current || 'no cost marker'} -> ${f.wanted}`);
+    }
+    if (findings.length > COST_LIST_LIMIT) {
+      lines.push(`- _...and ${findings.length - COST_LIST_LIMIT} more_`);
+    }
+    lines.push(
+      '',
+      'Fix the marker, not the threshold: see "Importance and cost" in `.claude/rules/tests/patterns.md`. ' +
+        'A test that is slow for a reason other than CPU states it as `pytest.mark.slow(reason="...")`.',
+    );
   }
-  if (findings.length > COST_LIST_LIMIT) {
-    lines.push(`- _...and ${findings.length - COST_LIST_LIMIT} more_`);
+  if (functions.length > 0) {
+    if (lines.length > 0) lines.push('');
+    const limit = Number(report.parametrised_function_block_seconds);
+    const limitText = Number.isFinite(limit) ? `${limit} CPU-s` : 'the slow threshold';
+    lines.push(
+      `**Parametrised functions** (blocks merge): ${plural(functions.length, 'non-slow function')} ` +
+        `in the changed test files cost at least ${limitText} as a whole ` +
+        `(node count x median call CPU; ${where}):`,
+      '',
+    );
+    for (const fn of functions.slice(0, COST_LIST_LIMIT)) {
+      const est = Number(fn.estimated_cpu_seconds).toFixed(1);
+      const median = Number(fn.median_node_cpu).toFixed(2);
+      lines.push(`- ${codeSpan(fn.function_id)}: ${fn.node_count} cases x ${median} CPU-s = ${est} CPU-s`);
+    }
+    if (functions.length > COST_LIST_LIMIT) {
+      lines.push(`- _...and ${functions.length - COST_LIST_LIMIT} more_`);
+    }
+    lines.push(
+      '',
+      'Cut the cases (one per axis value, or pairwise, rather than the full product) or mark the function ' +
+        '`slow` with a reason: see "Importance and cost" in `.claude/rules/tests/patterns.md`.',
+    );
   }
-  lines.push(
-    '',
-    'Fix the marker, not the threshold: see "Importance and cost" in `.claude/rules/tests/patterns.md`. ' +
-      'A test that is slow for a reason other than CPU states it as `pytest.mark.slow(reason="...")`.',
-  );
   return lines.join('\n');
 }
 

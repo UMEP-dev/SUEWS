@@ -8,7 +8,8 @@ YAML Configuration Schema Versioning
 .. note::
    Schema versioning tracks changes to the YAML configuration
    *structure* independently of model code releases. The first released
-   schema, ``2025.12``, shipped with SUEWS 2025.10.15. The concrete version labels use SUEWS' CalVer convention
+   schema, ``2025.10``, shipped with SUEWS 2025.10.15 (a label added
+   retrospectively; the release itself wrote ``0.1``). The concrete version labels use SUEWS' CalVer convention
    (``YYYY.M``), aligned with the release that first shipped each
    shape.
 
@@ -528,11 +529,18 @@ the schema that shipped with it in the model-version registry,
    occupants and hot water (#1038). ``DeepSoilTemperature`` and DHW
    volume bounds still present.
 
-**Schema 2025.12** (shipped with 2025.10.15 and 2025.11.20)
+**Schema 2025.12** (shipped with 2025.11.20)
+   The 2025.10 shape plus the fields 2025.11.20 added (additive only;
+   some defaults differ). Every 2025.12 migration route also serves
+   2025.10.
+
+**Schema 2025.10** (shipped with 2025.10.15)
    Initial formal YAML schema. Pre-#879 STEBBS layout: ``Wallx1`` /
    ``Roofx1`` wall/roof compositions, ``DHWVesselEmissivity``,
    standalone appliance/occupant fields, explicit initial-state and
-   runtime-state slots.
+   runtime-state slots. The label was added retrospectively (gh#2733)
+   so that each label names one shape; both 2025.10.15 and 2025.11.20
+   wrote ``schema_version: 0.1``.
 
 For developer-side guidance on when a bump is required and which docs
 must move with it, see :doc:`schema-developer`; the full contributor rule

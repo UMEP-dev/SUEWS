@@ -14,7 +14,7 @@ from supy.util.converter.yaml_upgrade import (
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 
 HISTORICAL = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",

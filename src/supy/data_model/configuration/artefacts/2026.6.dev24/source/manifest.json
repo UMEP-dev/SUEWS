@@ -1,0 +1,41 @@
+{
+ "commit": "bb569ce56f6b7842066a222081382a37fce32a4f",
+ "files": {
+  "before_forms.json": "sha256:7fa78c4836cdb2d8d1717e842f994dbb40806a390ba1e3ff22335c4952f6e1bd",
+  "schema.json": "sha256:b4aade26442d69dadbeaf0c7ad8c2e937b3be2b71e084cb58c3597c292bbcb3b"
+ },
+ "generator": "scripts/data_model/freeze_configuration_schema.py",
+ "helpers": {
+  "supy.data_model.core.field_renames": "c591e1b2b805fafad6a02c6d3fda0cd10962e5e1fb5734a836744c69ad615ef1",
+  "supy.data_model.core.physics_families": "9edcdc8bdb292edffcd4b871b3bbc7e1c46aa822edee00a625ff4963c9dfb61d",
+  "supy.data_model.core.physics_orthogonal": "131a0f7bd8891fae1d28b03da38a1b8944baf83d96e6be83f0c5a3919cd9ee23",
+  "supy.data_model.core.timezone_enum": "72b66bc0dd7b2317d3a7b1f241c0dd1353754c3f6469bbf670bb972381331f11"
+ },
+ "label": "2026.6.dev24",
+ "opened_before_closing": [
+  "#"
+ ],
+ "policy": "sha256:46cdc7c94f381e4681f2ad84201a863aa8e78c2ebc3d6a13de0c006a913ca1bc",
+ "pydantic": "2.14.4",
+ "python": "3.12",
+ "release": "source",
+ "sample": "src/supy/sample_data/sample_config.yml",
+ "summary": {
+  "dispositions": {
+   "declared": 33,
+   "key-aliases": 12,
+   "no-input-form": 16,
+   "physics-tokens": 2
+  },
+  "forms": 581,
+  "forms_checked": 562,
+  "forms_not_merged": 30,
+  "forms_partial": 47,
+  "forms_unexercised": 19,
+  "functions": 63,
+  "loads": 1177
+ },
+ "tree_digest": "sha256:3c8b3252cc15696a4762e6bbaccad2ab52b5200d1857788c83ecafa38ba05573",
+ "tree_digest_covers": "src/supy/data_model/core/**/*.py and src/supy/sample_data/sample_config.yml",
+ "written_label": "2026.6.dev24"
+}

@@ -34,11 +34,19 @@ CURRENT_SCHEMA_VERSION = "2026.6.dev24"
 # that shipped it, so the YAML-upgrade dispatcher can reason about real
 # schema identities rather than synthetic labels.
 SCHEMA_VERSIONS: dict[str, str] = {
+    "2025.10": (
+        "2025.10.15 release shape, the first formal YAML schema (pre-#879 "
+        "STEBBS layout: Wallx1 / Roofx1, DHWVesselEmissivity, standalone "
+        "appliance/occupant fields, explicit initial-state and runtime-state "
+        "slots). Added retrospectively (gh#2733) so that each lineage label "
+        "names exactly one shape; the release itself wrote schema_version "
+        "0.1."
+    ),
     "2025.12": (
-        "Initial formal YAML schema for the 2025.10.15 / 2025.11.20 releases "
-        "(pre-#879 STEBBS layout: Wallx1 / Roofx1, DHWVesselEmissivity, "
-        "standalone appliance/occupant fields, explicit initial-state and "
-        "runtime-state slots)."
+        "2025.11.20 release shape: the 2025.10 shape plus the fields "
+        "2025.11.20 added (additive only, so every 2025.10 file is also a "
+        "2025.12 file in structure, though some defaults differ). The "
+        "release itself wrote schema_version 0.1."
     ),
     "2026.1": (
         "2026.1.28 release shape: #879 STEBBS clean-up landed "

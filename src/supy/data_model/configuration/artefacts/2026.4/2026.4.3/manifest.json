@@ -1,0 +1,41 @@
+{
+ "files": {
+  "before_forms.json": "sha256:767d8d49dae0bb13acfd7530d58af0993b97eb3a2b2f1f3892f9f5dbfd29217c",
+  "schema.json": "sha256:c9c488433ef0b918681c5ff06cd862a04b0cb95844f339fbeab95fff5f55c2e8"
+ },
+ "generator": "scripts/data_model/freeze_configuration_schema.py",
+ "helpers": {
+  "supy.data_model.core.timezone_enum": "7708192a95f70d7d231ae74e1c058cea1cd512bff0a6c31b24296ffa6536d6e2"
+ },
+ "label": "2026.4",
+ "opened_before_closing": [
+  "#"
+ ],
+ "package": {
+  "exclude_newer": "2026-04-03T22:43:31Z",
+  "index": "https://pypi.org/pypi/supy/2026.4.3/json",
+  "name": "supy",
+  "version": "2026.4.3",
+  "wheel": "supy-2026.4.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "5ea111036ac76dee52dff5672b5b5629ad54082f23f72747c9238cc8fc4ab356"
+ },
+ "policy": "sha256:46cdc7c94f381e4681f2ad84201a863aa8e78c2ebc3d6a13de0c006a913ca1bc",
+ "pydantic": "2.12.5",
+ "python": "3.12",
+ "release": "2026.4.3",
+ "sample": "test/fixtures/release_configs/2026.4.3.yml",
+ "summary": {
+  "dispositions": {
+   "declared": 5,
+   "no-input-form": 1
+  },
+  "forms": 12,
+  "forms_checked": 12,
+  "forms_not_merged": 0,
+  "forms_partial": 9,
+  "forms_unexercised": 0,
+  "functions": 6,
+  "loads": 17
+ },
+ "written_label": "2025.12"
+}

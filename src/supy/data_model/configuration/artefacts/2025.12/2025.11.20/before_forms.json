@@ -1,0 +1,888 @@
+{
+ "enumeration": "walk of the validation side of SUEWSConfig.__pydantic_core_schema__ (serialization schemas skipped) for function-before, function-wrap and function-plain nodes and enum missing hooks",
+ "exercise": {
+  "hdd-id-list": {
+   "cases": 1,
+   "status": "checked"
+  },
+  "hdd-id-short-list": {
+   "cases": 1,
+   "status": "checked"
+  },
+  "profile-day:HourlyProfile:holiday:convert_keys_to_str": {
+   "cases": 1,
+   "status": "checked"
+  },
+  "profile-day:HourlyProfile:working_day:convert_keys_to_str": {
+   "cases": 1,
+   "status": "checked"
+  },
+  "timezone-enum-near": {
+   "cases": 1,
+   "status": "checked"
+  },
+  "timezone-numeric": {
+   "cases": 1,
+   "status": "checked"
+  }
+ },
+ "forms": [
+  {
+   "condition": null,
+   "description": "a list of 12 or more values; the first 12 fill the HDD_ID slots in order and the rest are ignored",
+   "function": "supy.data_model.core.config:SUEWSConfig.convert_legacy_hdd_formats",
+   "id": "hdd-id-list",
+   "kind": "value",
+   "merge": true,
+   "partial": false,
+   "partial_reason": null,
+   "schema": {
+    "minItems": 12,
+    "prefixItems": [
+     {
+      "default": 0.0,
+      "description": "Current day's heating degree days accumulation [degC]",
+      "display_name": "Hdd Accum",
+      "internal_only": true,
+      "title": "Hdd Accum",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Current day's cooling degree days accumulation [degC]",
+      "display_name": "Cdd Accum",
+      "internal_only": true,
+      "title": "Cdd Accum",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Current day's temperature accumulation for daily mean [degC]",
+      "display_name": "Temp Accum",
+      "internal_only": true,
+      "title": "Temp Accum",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "5-day running mean temperature accumulation [degC]",
+      "display_name": "Temp 5Day Accum",
+      "internal_only": true,
+      "title": "Temp 5Day Accum",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Current day's precipitation total [mm]",
+      "display_name": "Precip Accum",
+      "internal_only": true,
+      "title": "Precip Accum",
+      "type": "number",
+      "unit": "mm"
+     },
+     {
+      "default": 0.0,
+      "description": "Days since rain counter (current) [days]",
+      "display_name": "Days Since Rain Accum",
+      "internal_only": true,
+      "title": "Days Since Rain Accum",
+      "type": "number",
+      "unit": "days"
+     },
+     {
+      "default": 0.0,
+      "description": "Previous day's heating degree days for QF calculations [degC]",
+      "display_name": "Hdd Daily",
+      "internal_only": true,
+      "title": "Hdd Daily",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Previous day's cooling degree days for QF calculations [degC]",
+      "display_name": "Cdd Daily",
+      "internal_only": true,
+      "title": "Cdd Daily",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Previous day's mean temperature for water use calculations [degC]",
+      "display_name": "Temp Daily Mean",
+      "internal_only": true,
+      "title": "Temp Daily Mean",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Previous 5-day running mean temperature for QF calculations [degC]",
+      "display_name": "Temp 5Day Mean",
+      "internal_only": true,
+      "title": "Temp 5Day Mean",
+      "type": "number",
+      "unit": "degC"
+     },
+     {
+      "default": 0.0,
+      "description": "Previous day's precipitation total [mm]",
+      "display_name": "Precip Daily Total",
+      "internal_only": true,
+      "title": "Precip Daily Total",
+      "type": "number",
+      "unit": "mm"
+     },
+     {
+      "default": 0.0,
+      "description": "Days since rain for irrigation calculations [days]",
+      "display_name": "Days Since Rain",
+      "internal_only": true,
+      "title": "Days Since Rain",
+      "type": "number",
+      "unit": "days"
+     }
+    ],
+    "type": "array"
+   },
+   "target": {
+    "def": "InitialStates",
+    "property": "hdd_id"
+   }
+  },
+  {
+   "condition": null,
+   "description": "a list shorter than 12 is replaced by an empty HDD_ID (all defaults)",
+   "function": "supy.data_model.core.config:SUEWSConfig.convert_legacy_hdd_formats",
+   "id": "hdd-id-short-list",
+   "kind": "value",
+   "merge": true,
+   "partial": false,
+   "partial_reason": null,
+   "schema": {
+    "maxItems": 11,
+    "type": "array"
+   },
+   "target": {
+    "def": "InitialStates",
+    "property": "hdd_id"
+   }
+  },
+  {
+   "condition": null,
+   "description": "slot keys are converted to strings and slot values through float()",
+   "function": "supy.data_model.core.profile:HourlyProfile.convert_keys_to_str",
+   "id": "profile-day:HourlyProfile:holiday:convert_keys_to_str",
+   "kind": "value",
+   "merge": true,
+   "partial": true,
+   "partial_reason": "string slot values must parse with float(), booleans become 1.0/0.0 where the function does not refuse them, and the slot keys accepted are those the function normalises",
+   "schema": {
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "type": "object"
+   },
+   "target": {
+    "def": "HourlyProfile",
+    "property": "holiday"
+   }
+  },
+  {
+   "condition": null,
+   "description": "slot keys are converted to strings and slot values through float()",
+   "function": "supy.data_model.core.profile:HourlyProfile.convert_keys_to_str",
+   "id": "profile-day:HourlyProfile:working_day:convert_keys_to_str",
+   "kind": "value",
+   "merge": true,
+   "partial": true,
+   "partial_reason": "string slot values must parse with float(), booleans become 1.0/0.0 where the function does not refuse them, and the slot keys accepted are those the function normalises",
+   "schema": {
+    "additionalProperties": {
+     "anyOf": [
+      {
+       "type": "number"
+      },
+      {
+       "type": "string"
+      },
+      {
+       "type": "boolean"
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "type": "object"
+   },
+   "target": {
+    "def": "HourlyProfile",
+    "property": "working_day"
+   }
+  },
+  {
+   "condition": null,
+   "description": "the TimezoneOffset enum accepts a number within 0.001 of a member",
+   "function": "supy.data_model.core.timezone_enum:TimezoneOffset._missing_",
+   "id": "timezone-enum-near",
+   "kind": "value",
+   "merge": true,
+   "partial": false,
+   "partial_reason": null,
+   "schema": {
+    "anyOf": [
+     {
+      "exclusiveMaximum": -11.999,
+      "exclusiveMinimum": -12.001
+     },
+     {
+      "exclusiveMaximum": -10.999,
+      "exclusiveMinimum": -11.001
+     },
+     {
+      "exclusiveMaximum": -9.999,
+      "exclusiveMinimum": -10.001
+     },
+     {
+      "exclusiveMaximum": -9.499,
+      "exclusiveMinimum": -9.501
+     },
+     {
+      "exclusiveMaximum": -8.999,
+      "exclusiveMinimum": -9.001
+     },
+     {
+      "exclusiveMaximum": -7.999,
+      "exclusiveMinimum": -8.001
+     },
+     {
+      "exclusiveMaximum": -6.999,
+      "exclusiveMinimum": -7.001
+     },
+     {
+      "exclusiveMaximum": -5.999,
+      "exclusiveMinimum": -6.001
+     },
+     {
+      "exclusiveMaximum": -4.999,
+      "exclusiveMinimum": -5.001
+     },
+     {
+      "exclusiveMaximum": -3.999,
+      "exclusiveMinimum": -4.001
+     },
+     {
+      "exclusiveMaximum": -3.499,
+      "exclusiveMinimum": -3.501
+     },
+     {
+      "exclusiveMaximum": -2.999,
+      "exclusiveMinimum": -3.001
+     },
+     {
+      "exclusiveMaximum": -1.999,
+      "exclusiveMinimum": -2.001
+     },
+     {
+      "exclusiveMaximum": -0.999,
+      "exclusiveMinimum": -1.001
+     },
+     {
+      "exclusiveMaximum": 0.001,
+      "exclusiveMinimum": -0.001
+     },
+     {
+      "exclusiveMaximum": 1.001,
+      "exclusiveMinimum": 0.999
+     },
+     {
+      "exclusiveMaximum": 2.001,
+      "exclusiveMinimum": 1.999
+     },
+     {
+      "exclusiveMaximum": 3.001,
+      "exclusiveMinimum": 2.999
+     },
+     {
+      "exclusiveMaximum": 3.501,
+      "exclusiveMinimum": 3.499
+     },
+     {
+      "exclusiveMaximum": 4.001,
+      "exclusiveMinimum": 3.999
+     },
+     {
+      "exclusiveMaximum": 4.501,
+      "exclusiveMinimum": 4.499
+     },
+     {
+      "exclusiveMaximum": 5.001,
+      "exclusiveMinimum": 4.999
+     },
+     {
+      "exclusiveMaximum": 5.501,
+      "exclusiveMinimum": 5.499
+     },
+     {
+      "exclusiveMaximum": 5.751,
+      "exclusiveMinimum": 5.749
+     },
+     {
+      "exclusiveMaximum": 6.001,
+      "exclusiveMinimum": 5.999
+     },
+     {
+      "exclusiveMaximum": 6.501,
+      "exclusiveMinimum": 6.499
+     },
+     {
+      "exclusiveMaximum": 7.001,
+      "exclusiveMinimum": 6.999
+     },
+     {
+      "exclusiveMaximum": 8.001,
+      "exclusiveMinimum": 7.999
+     },
+     {
+      "exclusiveMaximum": 8.501,
+      "exclusiveMinimum": 8.499
+     },
+     {
+      "exclusiveMaximum": 8.751,
+      "exclusiveMinimum": 8.749
+     },
+     {
+      "exclusiveMaximum": 9.001,
+      "exclusiveMinimum": 8.999
+     },
+     {
+      "exclusiveMaximum": 9.501,
+      "exclusiveMinimum": 9.499
+     },
+     {
+      "exclusiveMaximum": 10.001,
+      "exclusiveMinimum": 9.999
+     },
+     {
+      "exclusiveMaximum": 10.501,
+      "exclusiveMinimum": 10.499
+     },
+     {
+      "exclusiveMaximum": 11.001,
+      "exclusiveMinimum": 10.999
+     },
+     {
+      "exclusiveMaximum": 12.001,
+      "exclusiveMinimum": 11.999
+     },
+     {
+      "exclusiveMaximum": 12.751,
+      "exclusiveMinimum": 12.749
+     },
+     {
+      "exclusiveMaximum": 13.001,
+      "exclusiveMinimum": 12.999
+     },
+     {
+      "exclusiveMaximum": 14.001,
+      "exclusiveMinimum": 13.999
+     }
+    ],
+    "type": "number"
+   },
+   "target": {
+    "def": "TimezoneOffset"
+   }
+  },
+  {
+   "condition": null,
+   "description": "a number within 0.001 of a TimezoneOffset member, bare or as the value of the value form, snaps to that member",
+   "function": "supy.data_model.core.site:SiteProperties.validate_timezone",
+   "id": "timezone-numeric",
+   "kind": "value",
+   "merge": true,
+   "partial": true,
+   "partial_reason": "the value-form branch does not constrain 'ref' or other keys",
+   "schema": {
+    "anyOf": [
+     {
+      "anyOf": [
+       {
+        "exclusiveMaximum": -11.999,
+        "exclusiveMinimum": -12.001
+       },
+       {
+        "exclusiveMaximum": -10.999,
+        "exclusiveMinimum": -11.001
+       },
+       {
+        "exclusiveMaximum": -9.999,
+        "exclusiveMinimum": -10.001
+       },
+       {
+        "exclusiveMaximum": -9.499,
+        "exclusiveMinimum": -9.501
+       },
+       {
+        "exclusiveMaximum": -8.999,
+        "exclusiveMinimum": -9.001
+       },
+       {
+        "exclusiveMaximum": -7.999,
+        "exclusiveMinimum": -8.001
+       },
+       {
+        "exclusiveMaximum": -6.999,
+        "exclusiveMinimum": -7.001
+       },
+       {
+        "exclusiveMaximum": -5.999,
+        "exclusiveMinimum": -6.001
+       },
+       {
+        "exclusiveMaximum": -4.999,
+        "exclusiveMinimum": -5.001
+       },
+       {
+        "exclusiveMaximum": -3.999,
+        "exclusiveMinimum": -4.001
+       },
+       {
+        "exclusiveMaximum": -3.499,
+        "exclusiveMinimum": -3.501
+       },
+       {
+        "exclusiveMaximum": -2.999,
+        "exclusiveMinimum": -3.001
+       },
+       {
+        "exclusiveMaximum": -1.999,
+        "exclusiveMinimum": -2.001
+       },
+       {
+        "exclusiveMaximum": -0.999,
+        "exclusiveMinimum": -1.001
+       },
+       {
+        "exclusiveMaximum": 0.001,
+        "exclusiveMinimum": -0.001
+       },
+       {
+        "exclusiveMaximum": 1.001,
+        "exclusiveMinimum": 0.999
+       },
+       {
+        "exclusiveMaximum": 2.001,
+        "exclusiveMinimum": 1.999
+       },
+       {
+        "exclusiveMaximum": 3.001,
+        "exclusiveMinimum": 2.999
+       },
+       {
+        "exclusiveMaximum": 3.501,
+        "exclusiveMinimum": 3.499
+       },
+       {
+        "exclusiveMaximum": 4.001,
+        "exclusiveMinimum": 3.999
+       },
+       {
+        "exclusiveMaximum": 4.501,
+        "exclusiveMinimum": 4.499
+       },
+       {
+        "exclusiveMaximum": 5.001,
+        "exclusiveMinimum": 4.999
+       },
+       {
+        "exclusiveMaximum": 5.501,
+        "exclusiveMinimum": 5.499
+       },
+       {
+        "exclusiveMaximum": 5.751,
+        "exclusiveMinimum": 5.749
+       },
+       {
+        "exclusiveMaximum": 6.001,
+        "exclusiveMinimum": 5.999
+       },
+       {
+        "exclusiveMaximum": 6.501,
+        "exclusiveMinimum": 6.499
+       },
+       {
+        "exclusiveMaximum": 7.001,
+        "exclusiveMinimum": 6.999
+       },
+       {
+        "exclusiveMaximum": 8.001,
+        "exclusiveMinimum": 7.999
+       },
+       {
+        "exclusiveMaximum": 8.501,
+        "exclusiveMinimum": 8.499
+       },
+       {
+        "exclusiveMaximum": 8.751,
+        "exclusiveMinimum": 8.749
+       },
+       {
+        "exclusiveMaximum": 9.001,
+        "exclusiveMinimum": 8.999
+       },
+       {
+        "exclusiveMaximum": 9.501,
+        "exclusiveMinimum": 9.499
+       },
+       {
+        "exclusiveMaximum": 10.001,
+        "exclusiveMinimum": 9.999
+       },
+       {
+        "exclusiveMaximum": 10.501,
+        "exclusiveMinimum": 10.499
+       },
+       {
+        "exclusiveMaximum": 11.001,
+        "exclusiveMinimum": 10.999
+       },
+       {
+        "exclusiveMaximum": 12.001,
+        "exclusiveMinimum": 11.999
+       },
+       {
+        "exclusiveMaximum": 12.751,
+        "exclusiveMinimum": 12.749
+       },
+       {
+        "exclusiveMaximum": 13.001,
+        "exclusiveMinimum": 12.999
+       },
+       {
+        "exclusiveMaximum": 14.001,
+        "exclusiveMinimum": 13.999
+       }
+      ],
+      "type": "number"
+     },
+     {
+      "properties": {
+       "ref": {},
+       "value": {
+        "anyOf": [
+         {
+          "exclusiveMaximum": -11.999,
+          "exclusiveMinimum": -12.001
+         },
+         {
+          "exclusiveMaximum": -10.999,
+          "exclusiveMinimum": -11.001
+         },
+         {
+          "exclusiveMaximum": -9.999,
+          "exclusiveMinimum": -10.001
+         },
+         {
+          "exclusiveMaximum": -9.499,
+          "exclusiveMinimum": -9.501
+         },
+         {
+          "exclusiveMaximum": -8.999,
+          "exclusiveMinimum": -9.001
+         },
+         {
+          "exclusiveMaximum": -7.999,
+          "exclusiveMinimum": -8.001
+         },
+         {
+          "exclusiveMaximum": -6.999,
+          "exclusiveMinimum": -7.001
+         },
+         {
+          "exclusiveMaximum": -5.999,
+          "exclusiveMinimum": -6.001
+         },
+         {
+          "exclusiveMaximum": -4.999,
+          "exclusiveMinimum": -5.001
+         },
+         {
+          "exclusiveMaximum": -3.999,
+          "exclusiveMinimum": -4.001
+         },
+         {
+          "exclusiveMaximum": -3.499,
+          "exclusiveMinimum": -3.501
+         },
+         {
+          "exclusiveMaximum": -2.999,
+          "exclusiveMinimum": -3.001
+         },
+         {
+          "exclusiveMaximum": -1.999,
+          "exclusiveMinimum": -2.001
+         },
+         {
+          "exclusiveMaximum": -0.999,
+          "exclusiveMinimum": -1.001
+         },
+         {
+          "exclusiveMaximum": 0.001,
+          "exclusiveMinimum": -0.001
+         },
+         {
+          "exclusiveMaximum": 1.001,
+          "exclusiveMinimum": 0.999
+         },
+         {
+          "exclusiveMaximum": 2.001,
+          "exclusiveMinimum": 1.999
+         },
+         {
+          "exclusiveMaximum": 3.001,
+          "exclusiveMinimum": 2.999
+         },
+         {
+          "exclusiveMaximum": 3.501,
+          "exclusiveMinimum": 3.499
+         },
+         {
+          "exclusiveMaximum": 4.001,
+          "exclusiveMinimum": 3.999
+         },
+         {
+          "exclusiveMaximum": 4.501,
+          "exclusiveMinimum": 4.499
+         },
+         {
+          "exclusiveMaximum": 5.001,
+          "exclusiveMinimum": 4.999
+         },
+         {
+          "exclusiveMaximum": 5.501,
+          "exclusiveMinimum": 5.499
+         },
+         {
+          "exclusiveMaximum": 5.751,
+          "exclusiveMinimum": 5.749
+         },
+         {
+          "exclusiveMaximum": 6.001,
+          "exclusiveMinimum": 5.999
+         },
+         {
+          "exclusiveMaximum": 6.501,
+          "exclusiveMinimum": 6.499
+         },
+         {
+          "exclusiveMaximum": 7.001,
+          "exclusiveMinimum": 6.999
+         },
+         {
+          "exclusiveMaximum": 8.001,
+          "exclusiveMinimum": 7.999
+         },
+         {
+          "exclusiveMaximum": 8.501,
+          "exclusiveMinimum": 8.499
+         },
+         {
+          "exclusiveMaximum": 8.751,
+          "exclusiveMinimum": 8.749
+         },
+         {
+          "exclusiveMaximum": 9.001,
+          "exclusiveMinimum": 8.999
+         },
+         {
+          "exclusiveMaximum": 9.501,
+          "exclusiveMinimum": 9.499
+         },
+         {
+          "exclusiveMaximum": 10.001,
+          "exclusiveMinimum": 9.999
+         },
+         {
+          "exclusiveMaximum": 10.501,
+          "exclusiveMinimum": 10.499
+         },
+         {
+          "exclusiveMaximum": 11.001,
+          "exclusiveMinimum": 10.999
+         },
+         {
+          "exclusiveMaximum": 12.001,
+          "exclusiveMinimum": 11.999
+         },
+         {
+          "exclusiveMaximum": 12.751,
+          "exclusiveMinimum": 12.749
+         },
+         {
+          "exclusiveMaximum": 13.001,
+          "exclusiveMinimum": 12.999
+         },
+         {
+          "exclusiveMaximum": 14.001,
+          "exclusiveMinimum": 13.999
+         }
+        ],
+        "type": "number"
+       }
+      },
+      "required": [
+       "value"
+      ],
+      "type": "object"
+     }
+    ]
+   },
+   "target": {
+    "def": "SiteProperties",
+    "property": "timezone"
+   }
+  }
+ ],
+ "functions": [
+  {
+   "disposition": "declared",
+   "module": "supy.data_model.core.config",
+   "nodes": [
+    "function-before"
+   ],
+   "qualname": "SUEWSConfig.convert_legacy_hdd_formats",
+   "reason": "turns a legacy hdd_id list into an HDD_ID mapping: 12 or more values fill the slots, a shorter list becomes an empty HDD_ID",
+   "sha256": "05dd41789843162c8046059a905651bdf5e4b161b2da5802535acd55378df87e",
+   "sites": [
+    [
+     "SUEWSConfig",
+     null
+    ]
+   ]
+  },
+  {
+   "disposition": "declared",
+   "module": "supy.data_model.core.profile",
+   "nodes": [
+    "function-before"
+   ],
+   "qualname": "HourlyProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the hour-key normaliser) and slot values with float()",
+   "sha256": "473d70a956aacd9f0d8f83c4b65dadca410fc5eff5014817745b6dd9f5e4e9dd",
+   "sites": [
+    [
+     "HourlyProfile",
+     "holiday"
+    ],
+    [
+     "HourlyProfile",
+     "working_day"
+    ]
+   ]
+  },
+  {
+   "disposition": "declared",
+   "module": "supy.data_model.core.site",
+   "nodes": [
+    "function-before"
+   ],
+   "qualname": "SiteProperties.validate_timezone",
+   "reason": "snaps a number within 0.001 of a TimezoneOffset member to that member",
+   "sha256": "ab35e788bf6c14ee6b7ca250dfa8e3551220cfc034aa211124ebcc3a2ce0aae7",
+   "sites": [
+    [
+     "SiteProperties",
+     null
+    ]
+   ]
+  },
+  {
+   "disposition": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "nodes": [
+    "function-before"
+   ],
+   "qualname": "SurfaceInitialState.validate_temperature",
+   "reason": "refuses a temperature that does not hold exactly 5 items; narrows only",
+   "sha256": "b15ebbbad2f4b2a8fbcafc6caa355f0a5e4ee38f6c1c0931454a6184ca13232f",
+   "sites": [
+    [
+     "InitialStateBldgs",
+     "temperature"
+    ],
+    [
+     "InitialStateBsoil",
+     "temperature"
+    ],
+    [
+     "InitialStateDectr",
+     "temperature"
+    ],
+    [
+     "InitialStateEvetr",
+     "temperature"
+    ],
+    [
+     "InitialStateGrass",
+     "temperature"
+    ],
+    [
+     "InitialStatePaved",
+     "temperature"
+    ],
+    [
+     "InitialStateWater",
+     "temperature"
+    ],
+    [
+     "SurfaceInitialState",
+     "temperature"
+    ]
+   ]
+  },
+  {
+   "disposition": "declared",
+   "module": "supy.data_model.core.timezone_enum",
+   "nodes": [
+    "enum-missing"
+   ],
+   "qualname": "TimezoneOffset._missing_",
+   "reason": "enum missing hook: a number within 0.001 of a member resolves to it",
+   "sha256": "913b53f3c6670545bc97ff6ad2177603081f74dfc16d7c0c5a185ee0d564200f",
+   "sites": [
+    [
+     "RefValue[Union[TimezoneOffset, float]]",
+     "value"
+    ],
+    [
+     "SiteProperties",
+     "timezone"
+    ]
+   ]
+  }
+ ],
+ "label": "2025.12",
+ "notes": [],
+ "release": "2025.11.20",
+ "written_label": "0.1"
+}

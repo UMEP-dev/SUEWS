@@ -18,7 +18,7 @@ pytestmark = [pytest.mark.unit, pytest.mark.contract("C-SCHEMA")]
 # shipped before the registry existed. The registry must reproduce it
 # exactly for these keys.
 HISTORICAL_PACKAGE_TO_SCHEMA = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",

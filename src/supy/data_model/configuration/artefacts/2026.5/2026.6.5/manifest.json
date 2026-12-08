@@ -1,0 +1,46 @@
+{
+ "files": {
+  "before_forms.json": "sha256:772f27a128ef045d2dfd53d8f844ddd3df412ca75c784fcf94667ac00b3c60ea",
+  "schema.json": "sha256:f1183f8da5db799f1444a1c71e1b776b264fa0e0fdb939565c3e80294bc4fe8f"
+ },
+ "generator": "scripts/data_model/freeze_configuration_schema.py",
+ "helpers": {
+  "supy.data_model.core.field_renames": "aab528a479708e322e1181ee47399e31466d57ee7989faa9b7b4e70142faa0d9",
+  "supy.data_model.core.physics_families": "bc14b633a6d98fd655d9cfd36b94a185034cb7e81b370fc1133c6983cf4f2da8",
+  "supy.data_model.core.physics_orthogonal": "deabcb13d348e9afbfa91b8080f8b63e684f6021d6cefb9812d18645dd2a1c7e",
+  "supy.data_model.core.timezone_enum": "7708192a95f70d7d231ae74e1c058cea1cd512bff0a6c31b24296ffa6536d6e2"
+ },
+ "label": "2026.5",
+ "opened_before_closing": [
+  "#"
+ ],
+ "package": {
+  "exclude_newer": "2026-06-05T11:06:35Z",
+  "index": "https://pypi.org/pypi/supy/2026.6.5/json",
+  "name": "supy",
+  "version": "2026.6.5",
+  "wheel": "supy-2026.6.5-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl",
+  "wheel_sha256": "931664158b10edbeeffe6ecae9c919225d2dc4290d830471715f5310e9acf9ea"
+ },
+ "policy": "sha256:46cdc7c94f381e4681f2ad84201a863aa8e78c2ebc3d6a13de0c006a913ca1bc",
+ "pydantic": "2.13.4",
+ "python": "3.12",
+ "release": "2026.6.5",
+ "sample": "test/fixtures/release_configs/2026.6.5.yml",
+ "summary": {
+  "dispositions": {
+   "declared": 7,
+   "key-aliases": 11,
+   "no-input-form": 2,
+   "physics-tokens": 2
+  },
+  "forms": 493,
+  "forms_checked": 493,
+  "forms_not_merged": 0,
+  "forms_partial": 16,
+  "forms_unexercised": 0,
+  "functions": 22,
+  "loads": 1037
+ },
+ "written_label": "2026.5"
+}

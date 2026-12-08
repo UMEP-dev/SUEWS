@@ -90,9 +90,10 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # changes (gh#1304) and how the retrospective audit settled on these
 # labels.
 #
-# * `2025.12` covers the 2025.10.15 / 2025.11.20 shape (pre-#879 STEBBS
-#   layout). 2025.10.15 lacks a few fields present in 2025.11.20, but
-#   those are additive so both tags share the schema.
+# * `2025.10` covers the 2025.10.15 shape and `2025.12` the 2025.11.20
+#   shape (both pre-#879 STEBBS layout). 2025.10.15 lacks a few fields
+#   present in 2025.11.20; those are additive, so every `2025.12` route
+#   also serves `2025.10` (gh#2733 gave each release its own label).
 # * `2026.1` covers the 2026.1.28 shape (post-#879 STEBBS clean-up; still
 #   pre-#1261 setpoint split, still carries DeepSoilTemperature and the
 #   DHW volume bounds).
@@ -102,7 +103,7 @@ MODELPHYSICS_SUFFIX_RENAMES = {
 # DERIVED from src/supy/_model_registry/registry.yaml so the lineage has a
 # single source of truth; this fallback must stay equal to the derived map.
 _PACKAGE_TO_SCHEMA_FALLBACK: dict[str, str] = {
-    "2025.10.15": "2025.12",
+    "2025.10.15": "2025.10",
     "2025.11.20": "2025.12",
     "2026.1.28": "2026.1",
     "2026.4.3": "2026.4",
@@ -3675,6 +3676,12 @@ _HANDLERS[CURRENT_SCHEMA_VERSION, CURRENT_SCHEMA_VERSION] = (
         )
     )
 )
+
+# 2025.10 (the 2025.10.15 shape) is a structural subset of 2025.12 (the
+# 2025.11.20 shape: additive fields only), so it takes every 2025.12 route.
+for (_source, _target), _handler in list(_HANDLERS.items()):
+    if _source == "2025.12":
+        _HANDLERS.setdefault(("2025.10", _target), _handler)
 
 # ---------------------------------------------------------------------------
 # Public API

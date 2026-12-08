@@ -1,0 +1,699 @@
+{
+ "description": "Disposition of every input-widening function found in a frozen configuration schema (gh#2733). Keyed by qualified name and the sha256 of the function's source: a changed function needs a new entry.",
+ "functions": [
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.emissions resolves to 0",
+   "form_description": "anthropogenic_emissions.co2 may be null",
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "AnthropogenicEmissions._contextualise_anthropogenic_emissions",
+   "reason": "wrap validator that accepts co2: null while emissions resolves to 0",
+   "sha256": "21284a6f31c6053565bfce325b7e4ffc16d2c545ccc93c4909241c9fdcec1a98"
+  },
+  {
+   "builders": [
+    "doy-input"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "AnthropogenicEmissions._validate_dls_doy",
+   "reason": "_validate_integer_doy_input: integer strings, whole floats, {} and ref-only mappings for startdls/enddls",
+   "sha256": "cb40e8d212a4354a07dd834c4aa4c45de621c586cb0c6ea544cbed104e362d4e"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "AnthropogenicHeat._coerce_popprof_24hr",
+   "reason": "converts a Python HourlyProfile instance only; there is no YAML input form",
+   "sha256": "18decd9fe6c97098a906b015ab3c21fada740a4bac9253f227b44f29fc3a2e0d"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.emissions resolves to 0",
+   "form_description": "popdensnighttime may be null or out of bounds, and ahprof_24hr / popprof_24hr may hold placeholder slots",
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "AnthropogenicHeat._contextualise_anthropogenic_heat",
+   "reason": "wrap validator relaxing anthropogenic-heat values while emissions resolves to 0",
+   "sha256": "8cf73ca232523a4b8db1d51584f229f16b052c4319c0f2404b1e83f9cbfa6527"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "STEBBS is inactive",
+   "form_description": "building_archetype scalars may be null, placeholder strings or out of bounds, and its profiles may be null or a null value form",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "ArchetypeProperties._contextualise_archetype_properties",
+   "reason": "wrap validator relaxing building_archetype while STEBBS is inactive",
+   "sha256": "c11a07a3e0559a48949cf020ea38e3081eb7b9e0e4ee18eb317ff5c58b42adfc"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "ArchetypeProperties._rename_archetype_fields",
+   "reason": "renames legacy ArchetypeProperties keys (field_renames tables)",
+   "sha256": "1af2963ed9fa073eb33ef541b9146ea60f2d6f8ad00a49f8e34a70770912f0da"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.surface",
+   "qualname": "BuildingLayer._rename_building_layer_fields",
+   "reason": "renames legacy roof/wall layer keys (SURFACEPROPERTIES_RENAMES)",
+   "sha256": "7343b23a3b2ad174376659d5b9fcaf44f8ee349ffb6e633f0c55e4c118295097"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.surface",
+   "qualname": "BuildingLayer._rename_building_layer_fields",
+   "reason": "renames legacy roof/wall layer keys (SURFACEPROPERTIES_RENAMES)",
+   "sha256": "7af3f878b4eb162caaecab7022e98fc748a391ae15815327d01213aecc501354"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "CO2Params._coerce_human_activity_profile",
+   "reason": "converts a Python HourlyProfile instance only; there is no YAML input form",
+   "sha256": "53e6a9601655787e2fde99331f6fdfd2eff771bc34a8e3f6362f79f24ef011ce"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.emissions resolves to 0",
+   "form_description": "fossil-fuel fractions may be null or out of bounds, and the traffic / human-activity profiles may hold placeholder slots",
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "CO2Params._contextualise_co2_params",
+   "reason": "wrap validator relaxing CO2 parameters while emissions resolves to 0",
+   "sha256": "1a1090eadd1c27af8d1a021356ed6b6f7e00ca61447042dac8f8977b0bb4eb4c"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "CO2Params._rename_co2_fields",
+   "reason": "renames legacy CO2Params keys (CO2PARAMS_RENAMES)",
+   "sha256": "277ca59d28b7d3ab43786011919c399c846e25ee2435a07259b6268d39fdafff"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "DayNightHourlyProfile._validate_day_night_bounds_before",
+   "reason": "normalises hour keys and converts slot values with float() before its bounds check",
+   "sha256": "ced203e07eb8e4be653c872a1b640bcd0fd8ff2b940e10f1e1f940bdcf9ae10b"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "DectrProperties._rename_dectr_fields",
+   "reason": "renames legacy deciduous-tree keys",
+   "sha256": "a58827b068633ea3ed9aeb9c57fae6b49bb8af716e35bc67e1bcd7f94853fb2f"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "EvetrProperties._rename_evetr_fields",
+   "reason": "renames legacy evergreen-tree keys",
+   "sha256": "e47445fcf29f64f83db087550df016f938da313ab97aa22dd278b30c016ba75f"
+  },
+  {
+   "builders": [
+    "collapse-null-ref-value"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.model",
+   "qualname": "ForcingControl._collapse_null_ref_value",
+   "reason": "reads {value: null} as a bare null for forcing.file",
+   "sha256": "405414e651c8e487bcc479d0a4ac1efa094e5b1ff28ae00006ff7fb18f2f8709"
+  },
+  {
+   "builders": [
+    "hdd-from-legacy-list"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.state",
+   "qualname": "HDD_ID._from_legacy_list",
+   "reason": "HDD_ID accepts the legacy list of 12 or more values and refuses a shorter one",
+   "sha256": "844b4ff902af6e03a9cccda4f9bf93ff32df6d100a5749688582d8e926957fd9"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "HourlyProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the hour-key normaliser) and slot values with float()",
+   "sha256": "3dd954a934ac159110fcafb841ea8649f99ed20f7bca0e402927faa2442a7066"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "HourlyProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the hour-key normaliser) and slot values with float()",
+   "sha256": "3ec30e8e55449842d5a5040fb95473bfbe1b86312a0c1f933d8a07d3f5ea9aeb"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "HourlyProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the hour-key normaliser) and slot values with float()",
+   "sha256": "473d70a956aacd9f0d8f83c4b65dadca410fc5eff5014817745b6dd9f5e4e9dd"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStateVeg._reject_bool_sdd_id",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "d573b20795fb4cd6922f8e53d49a31a8f192284e26e5cfaa589b3874441f7c77"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStateVeg.reject_water_use_memory_input",
+   "reason": "refuses internal irrigation memory (wu); narrows only",
+   "sha256": "91bbde366f03f8e92125bf14f03b48b72bc5367783f86ccc43e9f15f8138f091"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "storage_heat is EHC and SPARTACUS is inactive",
+   "form_description": "roofs[] and walls[] temperature may be null or a null value form",
+   "kind": "declared",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStates._contextualise_lumped_ehc_facet_states",
+   "reason": "wrap validator accepting null facet temperatures under lumped EHC",
+   "sha256": "1f7fda799989c1ea3ea77b9d8235e286da5bf851be17c0edfb7bcaec84e27ca0"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.snow is off",
+   "form_description": "a finite snowalb outside [0, 1] is accepted",
+   "kind": "declared",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStates._contextualise_snowalb",
+   "reason": "wrap validator skipping the snowalb bounds while snow is off",
+   "sha256": "5eb482afb7a36277654cc94fe1309c6dc72bda4925619f3063e81da1321358d7"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStates.reject_continuation_state_input",
+   "reason": "refuses internal continuation state; narrows only",
+   "sha256": "a4ff1ae38481281aa79c241366cfb82be8190c21e12fe490bc29aa9495d010e9"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "qualname": "InitialStates.reject_radiation_memory_input",
+   "reason": "refuses internal radiation memory; narrows only",
+   "sha256": "22a33416d043caf02413bd2c98bda99af21efd5b9dc3f67b31e328036d474a45"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "modelled irrigation is inactive",
+   "form_description": "ie_start / ie_end skip their bounds, faut may be null or out of bounds, and wuprofa_24hr / wuprofm_24hr may hold placeholder slots",
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "IrrigationParams._contextualise_irrigation_doys",
+   "reason": "wrap validator relaxing irrigation inputs while modelled irrigation is inactive",
+   "sha256": "07553a4399137f2a2836a043aac85f1fe0fdcbee0cb2cbddc293ddda908c16ad"
+  },
+  {
+   "builders": [
+    "doy-input"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.human_activity",
+   "qualname": "IrrigationParams._validate_irrigation_doy",
+   "reason": "_validate_integer_doy_input: integer strings, whole floats, {} and ref-only mappings for ie_start/ie_end",
+   "sha256": "9e3165ca8ecbcb34b13fcd74aff41d64392219d64ee38d451d4deab01ff04efc"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.site",
+   "qualname": "LAIParams._check_lai_physical_bounds",
+   "reason": "refuses lai_min/lai_max outside the physical range; narrows only",
+   "sha256": "915e2c9c0d15caf261e0947887ec820bcc6fc0c250593d1d154359d8172f1fcd"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "LAIParams._rename_lai_fields",
+   "reason": "renames legacy LAIParams keys (LAIPARAMS_RENAMES)",
+   "sha256": "aa6c47575d50c6e6e940344e2abb4c9f73a3d9ff25a3ef309b1b50d2607aff52"
+  },
+  {
+   "builders": [
+    "legacy-forcing-file"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelControl._coerce_legacy_forcing_file",
+   "reason": "moves legacy forcing_file under forcing.file",
+   "sha256": "0700eae9ca4d64d92af3d71d703781327fd8f632bee463b5898f81215355c996"
+  },
+  {
+   "builders": [
+    "legacy-output-file"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelControl._coerce_legacy_output_file",
+   "reason": "lifts a legacy output_file mapping to output (path -> dir) and ignores the string form",
+   "sha256": "d87e25f54e46a520f6aa9f6e233dd2d4a43da211cecba61ce1df517cf917abea"
+  },
+  {
+   "builders": [
+    "orthogonal-physics"
+   ],
+   "kind": "physics-tokens",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelPhysics._coerce_nested_physics",
+   "reason": "readable physics names and family tags (physics_families), plus the orthogonal net_radiation / emissions mappings (physics_orthogonal)",
+   "sha256": "721c5f59627e86d096379d00895d964cefadecac61d5b4d9695bae426dd01303"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelPhysics._reject_bool_ehc_resistance",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "a82fa5575b881cf926493f5dda5a7150876595b85b9549c5bd7817e9295f36a6"
+  },
+  {
+   "builders": [
+    "storage-heat-ohm-block",
+    "kdown-constant-block",
+    "conditional-relaxation"
+   ],
+   "condition": "OHM or EHC is inactive",
+   "form_description": "ohm_inc_qf and the EHC fields of an inactive scheme may be null or placeholders",
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelPhysics._rename_physics_fields",
+   "reason": "public key aliases, legacy ModelPhysics renames and the flat-STEBBS fold, plus the storage_heat OHMIncQF and kdown_split_method constant folds; also relaxes inactive OHM/EHC fields",
+   "sha256": "0f0f678c2d6c9558ab75a57bffa0a56fb945a13da778bdcfb90e32f03dd5a2af"
+  },
+  {
+   "builders": [
+    "storage-heat-ohm-block"
+   ],
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.model",
+   "qualname": "ModelPhysics._rename_physics_fields",
+   "reason": "public key aliases, legacy ModelPhysics renames and the flat-STEBBS fold, plus the storage_heat OHMIncQF fold",
+   "sha256": "a3cddba7cd758d9bc8d0f481937914c5e284912d4eef7e7017c9f3b4a0e6d86f"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.model",
+   "qualname": "OutputControl._reject_bool_stream_chunk",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "a64e378a9bed1614c1d80f3d4710f0fe3722c446748ebf4502c1afa7c53ea15e"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.type",
+   "qualname": "RefValue._convert_numpy_scalar",
+   "reason": "converts NumPy scalars to Python values; YAML cannot produce them, so there is no input form",
+   "sha256": "506fbeb60da3efd2d4f725b239694e3938bb44b8e9064269b4c604864d7e435b"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.type",
+   "qualname": "RefValue._convert_numpy_scalar",
+   "reason": "converts NumPy scalars to Python values; YAML cannot produce them, so there is no input form",
+   "sha256": "82c1aa048ad02b064bb0b6441c4e42f640caa2e31e364b5d9700147954484e09"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "SPARTACUS is off",
+   "form_description": "SPARTACUS integer and float parameters may be null or out of bounds",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "SPARTACUSParams._contextualise_spartacus_params",
+   "reason": "wrap validator relaxing SPARTACUS parameters while SPARTACUS is off",
+   "sha256": "c4d66d5f959ef1538268b789f635ea4fbc73d28e95d1d1f1e3a3b315749e9c9d"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig._contextualise_irrigation_validation",
+   "reason": "wrap validator that passes its input to the handler unchanged inside a scheme-context manager",
+   "sha256": "9a3621a6b735828ef1b7c7bad5b8c5e13320fc967c16bfd4ceaf32440b9f1315"
+  },
+  {
+   "builders": [
+    "spartacus-kdown-migration"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig._migrate_legacy_spartacus_kdown_direct_fraction",
+   "reason": "copies the legacy per-site SPARTACUS direct fraction to model.physics",
+   "sha256": "99040dddf957c8c87517b8a2a8c6ee44f472a5428ce9cbbf51c4685d8587d879"
+  },
+  {
+   "builders": [
+    "continuation-migration"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig._prepare_continuation_state_input",
+   "reason": "for schema_version below 2026.6.dev14 runs the dev13 -> dev14 migration, which drops continuation-state placeholders; otherwise refuses them",
+   "sha256": "c6460b087d9565f4c2bbfd04028d8ef9849bf5be68808e8cfe7844001f48e036"
+  },
+  {
+   "builders": [
+    "radiation-memory-migration"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig._prepare_radiation_memory_input",
+   "reason": "for schema_version below 2026.6.dev13 runs the dev12 -> dev13 migration, which drops radiation-memory zero placeholders; otherwise refuses them",
+   "sha256": "54eed8d42c4b44dbaa36a46cccfaee7fd5d0ccce7af0eacfb3beda76cac369a7"
+  },
+  {
+   "builders": [
+    "underscore-top-level"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig._reject_unknown_top_level_keys",
+   "reason": "refuses unknown top-level keys except the underscore-prefixed internal namespace",
+   "sha256": "b6dac7bc0d673ebbd586568e828712e5de70b5dd6396afd95ed64a02199f1f73"
+  },
+  {
+   "builders": [
+    "hdd-list-release"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig.convert_legacy_hdd_formats",
+   "reason": "turns a legacy hdd_id list into an HDD_ID mapping: 12 or more values fill the slots, a shorter list becomes an empty HDD_ID",
+   "sha256": "05dd41789843162c8046059a905651bdf5e4b161b2da5802535acd55378df87e"
+  },
+  {
+   "builders": [
+    "hdd-list-master"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.config",
+   "qualname": "SUEWSConfig.convert_legacy_hdd_formats",
+   "reason": "turns a legacy hdd_id list of 12 or more values into an HDD_ID mapping; a shorter list is left for HDD_ID to refuse",
+   "sha256": "5b7ff956096e1becc4188bb2f00117af8a4bd65b861df5b8c6ecfc1bea030739"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "the scheme owning the block or scalar is inactive",
+   "form_description": "snow, stebbs, building_archetype, spartacus and vertical_layers may be null, and z0m_in, zdm_in, narp_trans_site, lambda_c, pipecapacity, runofftowater, n_buildings and h_std may be null or out of bounds",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "SiteProperties._contextualise_optional_snow_block",
+   "reason": "wrap validator accepting null scheme blocks and relaxed site scalars for inactive schemes",
+   "sha256": "dc7dc77c113285c98bdd731e469d65450434a7a4b500b10eac9fdc9089104446"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.site",
+   "qualname": "SiteProperties._reject_boolean_lambda_c",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "e9ef35d216f46fb1b43c0cc6cd58bc82664905d1318e82b7d6a22b45781a325f"
+  },
+  {
+   "builders": [
+    "timezone-numeric"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "SiteProperties.validate_timezone",
+   "reason": "snaps a number within 0.001 of a TimezoneOffset member to that member",
+   "sha256": "ab35e788bf6c14ee6b7ca250dfa8e3551220cfc034aa211124ebcc3a2ce0aae7"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.snow is off, or the site has no non-water surface",
+   "form_description": "required snow scalars may be null or out of bounds and snow_profile_24hr may hold placeholder slots",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "SnowParams._contextualise_snow_params",
+   "reason": "wrap validator relaxing SnowParams while snow (or its profile) is inactive",
+   "sha256": "90cfdcf64d531853967ab447edb1920f54cb046ef2116defaf7789a6d3cb3072"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "SnowParams._rename_snow_fields",
+   "reason": "renames legacy SnowParams keys",
+   "sha256": "966267c2e93b46b677f1a995f6c578bf76d13139e231f31405a8cb0b5eafdd03"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.soil_moisture is not observed",
+   "form_description": "soil_observation column fields may be null or non-finite and layer_depth may be omitted",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "SoilObservationConfig._contextualise_soil_observation",
+   "reason": "wrap validator relaxing soil_observation while observed soil moisture is off",
+   "sha256": "b8dee166c59b5759863c07964f28a1a3374a7211cadfcd7465c36642b267d8b4"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.model",
+   "qualname": "StebbsPhysics._coerce_public_key_aliases",
+   "reason": "folds the public STEBBS key aliases (STEBBS_PUBLIC_KEY_ALIASES)",
+   "sha256": "ab53f5c923b24915f666ae9d181a219e73aebbe12407af6be036bdc26de5ad70"
+  },
+  {
+   "kind": "physics-tokens",
+   "module": "supy.data_model.core.model",
+   "qualname": "StebbsPhysics._coerce_readable_stebbs_physics",
+   "reason": "readable STEBBS method names (physics_families)",
+   "sha256": "68d87dcd386688d612fbef65f727aed419fd4a5faa6274be8612c423c808f876"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.stebbs.enabled resolves false",
+   "form_description": "subordinate STEBBS switches may be null or placeholder strings",
+   "kind": "declared",
+   "module": "supy.data_model.core.model",
+   "qualname": "StebbsPhysics._contextualise_stebbs_physics",
+   "reason": "wrap validator relaxing subordinate STEBBS switches when STEBBS is disabled",
+   "sha256": "d8aca53797d127f459efcadba7f7399d53df7251d39c58233a49d65a947c8cd7"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.model",
+   "qualname": "StebbsPhysics._require_master_switch_values",
+   "reason": "refuses null STEBBS master switches; narrows only",
+   "sha256": "690fa32b9ea62bcfd1c495a6699f07628ed87b00c150d3a56a52ae91c7e12127"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "STEBBS is inactive (relaxation); always (deep_soil_temperature)",
+   "form_description": "stebbs.deep_soil_temperature is accepted when it equals temperature_air_annual_mean; while STEBBS is inactive its scalars may be null, placeholder strings or out of bounds and its profiles null",
+   "kind": "declared",
+   "module": "supy.data_model.core.site",
+   "qualname": "StebbsProperties._check_deep_soil_temperature",
+   "reason": "wrap validator that pops deep_soil_temperature (accepted only when equal to the computed value) and relaxes STEBBS fields while STEBBS is inactive",
+   "sha256": "1783afcd1ca8f38aa51b3bc43ae5770a21842dd8ae8822b05b8a0cdc86d60782"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "StebbsProperties._rename_stebbs_fields",
+   "reason": "renames legacy StebbsProperties keys (STEBBSPROPERTIES_* tables)",
+   "sha256": "12c7401676c5efcc01c1634a275325eee1a90ddab61537bae0b5d8f714fdbaf6"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "StebbsProperties._rename_stebbs_fields",
+   "reason": "renames legacy StebbsProperties keys (STEBBSPROPERTIES_* tables)",
+   "sha256": "eb97199c85df2b5659d4efbfdfb8f68c339a98d8f4183b98bdc5a8d13511c8ff"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "snow is off, or EHC is inactive",
+   "form_description": "snow state fields may be null or out of bounds, and temperature may be null or hold null items",
+   "kind": "declared",
+   "module": "supy.data_model.core.state",
+   "qualname": "SurfaceInitialState._contextualise_snow_initial_state",
+   "reason": "wrap validator relaxing per-surface snow and EHC state while those schemes are off",
+   "sha256": "09ef14ff1ed9c3538a67bdb3b71ef5f9f5a99af324bab31e6f0696619de40bcc"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "EHC is inactive",
+   "form_description": "temperature may be null or hold null items",
+   "kind": "declared",
+   "module": "supy.data_model.core.state",
+   "qualname": "SurfaceInitialState.validate_temperature",
+   "reason": "refuses a temperature that does not hold exactly 5 items, but accepts null and null items while EHC is inactive",
+   "sha256": "75dd629ea2cd35168e69e86f8db3ddf8e6cbf3a071b67cf39befccbc0d30c33f"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.state",
+   "qualname": "SurfaceInitialState.validate_temperature",
+   "reason": "refuses a temperature that does not hold exactly 5 items; narrows only",
+   "sha256": "b15ebbbad2f4b2a8fbcafc6caa355f0a5e4ee38f6c1c0931454a6184ca13232f"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "model.physics.soil_moisture is not observed",
+   "form_description": "soil_field_capacity may be null, non-finite or out of bounds",
+   "kind": "declared",
+   "module": "supy.data_model.core.surface",
+   "qualname": "SurfaceProperties._contextualise_soil_field_capacity",
+   "reason": "wrap validator skipping the soil_field_capacity bounds while observed soil moisture is off",
+   "sha256": "254902768b966454231bd5292289c7afc1379fae5b4ce01e45ccb06323322534"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.surface",
+   "qualname": "SurfaceProperties._reject_bool_sfr",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "c2602b95763660159b6f64053e6a5700545d8d2e8050f35bbe0d26029183f470"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.surface",
+   "qualname": "SurfaceProperties._rename_surface_fields",
+   "reason": "renames legacy land-cover surface keys (SURFACEPROPERTIES_RENAMES)",
+   "sha256": "59223269d40f53e4c1d238d5666f99e1d397d8da4ac2dc7733b957dd68903188"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.surface",
+   "qualname": "SurfaceProperties._rename_surface_fields",
+   "reason": "renames legacy land-cover surface keys (SURFACEPROPERTIES_RENAMES)",
+   "sha256": "c2bc2752e1845f6096fbbbc8020d4d367578a13ec3d1632d64ca133db9c1b53c"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "STEBBS is inactive",
+   "form_description": "ten-minute profile slots may be placeholder strings",
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "TenMinuteProfile._contextualise_ten_minute_profile",
+   "reason": "wrap validator accepting placeholder slots in ten-minute profiles while STEBBS is inactive",
+   "sha256": "a6b92c3aae9dfc88909186f6cb2956f7eede9663345c52979d37e3c4aea85a46"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "TenMinuteProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the step-key normaliser) and slot values with float()",
+   "sha256": "3ec30e8e55449842d5a5040fb95473bfbe1b86312a0c1f933d8a07d3f5ea9aeb"
+  },
+  {
+   "builders": [
+    "profile-coercion"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.profile",
+   "qualname": "TenMinuteProfile.convert_keys_to_str",
+   "reason": "converts slot keys with str() (or the step-key normaliser) and slot values with float()",
+   "sha256": "b567abe68ce7b665947109c2f9faff6a70cfabc6629e4e7a37c0fffbcc21a77c"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.surface",
+   "qualname": "ThermalLayers._reject_boolean_layers",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "33fa0b0264afd54226c7287d17f6149fa7ce167ba92903676a917b3bc17abd51"
+  },
+  {
+   "builders": [
+    "timezone-enum-missing"
+   ],
+   "kind": "declared",
+   "module": "supy.data_model.core.timezone_enum",
+   "qualname": "TimezoneOffset._missing_",
+   "reason": "enum missing hook: a number within 0.001 of a member resolves to it",
+   "sha256": "913b53f3c6670545bc97ff6ad2177603081f74dfc16d7c0c5a185ee0d564200f"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "VegetatedSurfaceProperties._rename_vegetation_fields",
+   "reason": "renames legacy vegetated-surface keys",
+   "sha256": "a1b6bbc4dfcb7c1e56c78b43bb31329f0f0393d7d93874d24ef658c04a98104e"
+  },
+  {
+   "kind": "key-aliases",
+   "module": "supy.data_model.core.site",
+   "qualname": "VegetatedSurfaceProperties._rename_vegetation_fields",
+   "reason": "renames legacy vegetated-surface keys",
+   "sha256": "a7090909b0dbeaa00e469ef6b3fec75957e2f450e10eb7d99f3106f1444e255e"
+  },
+  {
+   "builders": [
+    "conditional-relaxation"
+   ],
+   "condition": "SPARTACUS is off, or no scheme consumes vertical_layers",
+   "form_description": "vertical-layer counts, geometry lists, vegetation lists and facet lists may be null or hold null items",
+   "kind": "declared",
+   "module": "supy.data_model.core.surface",
+   "qualname": "VerticalLayers._contextualise_vertical_layers",
+   "reason": "wrap validator relaxing vertical_layers while SPARTACUS or the vertical-layer consumers are off",
+   "sha256": "9b73f4f8af49ecf4a03214cb127ce106839ebc0379393a4fac53516db098e7a8"
+  },
+  {
+   "kind": "no-input-form",
+   "module": "supy.data_model.core.hydro",
+   "qualname": "WaterDistribution._reject_bool_fraction",
+   "reason": "refuses input before Pydantic coerces it (narrows only); accepts nothing the export does not",
+   "sha256": "34b3e0f7839f5c52d53bd5bf36909a0bc4ae6f0a1110de72fed96a34af55e78d"
+  }
+ ],
+ "kinds": {
+  "declared": "forms read from the code and built by the named builders",
+  "key-aliases": "model-level before function whose key moves are found by probing",
+  "no-input-form": "accepts nothing beyond the export",
+  "physics-tokens": "readable physics names and family tags generated from the package's physics_families tables"
+ }
+}

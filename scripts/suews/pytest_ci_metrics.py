@@ -39,7 +39,10 @@ carries, field by field, for the consumers that read it.
 
 Certification guards against accidental incompleteness of the pytest passes
 the source-lane step runs in a fresh runner: a pass that fails, crashes, loses
-an xdist worker, misses or repeats a test, or is interrupted. It does not
+an xdist worker, repeats a test, or is interrupted, or a test it collected
+that did not finish. The inventory comes only from what the pass collected, so
+a test its selection left out is not detected; that a lane's marker
+expressions together select every test is the workflow's job. It does not
 defend against documents made or edited by hand, hostile documents, or another
 process changing a document after the plugin wrote it.
 

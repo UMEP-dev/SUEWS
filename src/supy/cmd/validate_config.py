@@ -70,7 +70,6 @@ try:
     from ..data_model.core.physics_families import flatten_physics_in_config
     from ..data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from ..data_model.configuration.publisher import generate_json_schema
-    from ..data_model.configuration.migration import check_migration_needed
 except ImportError:
     # Fallback for direct script execution
     import sys
@@ -81,11 +80,6 @@ except ImportError:
     from supy.data_model.core.physics_families import flatten_physics_in_config
     from supy.data_model.configuration.version import CURRENT_SCHEMA_VERSION
     from supy.data_model.configuration.publisher import generate_json_schema
-    from supy.data_model.configuration.migration import check_migration_needed
-
-# Capture the default function object so monkeypatching ``check_migration_needed``
-# in tests still calls the patched 1-argument callable directly.
-_DEFAULT_CHECK_MIGRATION_NEEDED = check_migration_needed
 
 console = Console()
 

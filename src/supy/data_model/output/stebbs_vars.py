@@ -29,7 +29,7 @@ STEBBS_VARIABLE_DEFS = [
     ("Lwall_in", "W m-2", "Incoming longwave radiation on the walls per unit wall area", 0),
     #Energy balance fluxes (6)
     ("QN_bldg_FA", "W m-2", "Net all-wave radiation per building footprint area", 0),
-    ("QEC_bldg_FA", "W m-2", "Total energy consumption and metabolism per building footprint area", 0),
+    ("QEC_bldg_FA", "W m-2", "Energy consumption (space heating and cooling, hot water, appliances, lighting) plus sensible occupant metabolism per building footprint area; latent metabolism is not included", 0),
     ("QS_total_FA", "W m-2", "Total storage heat flux per building footprint area", 0),
     ("QH_bldg_FA", "W m-2", "Total convective heat transfer at external building surface per building footprint area", 0),
     ("QBAE_bldg_FA", "W m-2", "Total heat transfer by air exchange per building footprint area", 0),

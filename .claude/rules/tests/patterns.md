@@ -134,7 +134,10 @@ Two orthogonal markers compose with any primary axis: [decision: software mainta
 
 - `os_compat` -- marks the slice whose behaviour depends on the operating
   system (paths, encodings, symlinks/junctions, POSIX permissions, process
-  spawning), run on Windows and macOS as well as Linux.
+  spawning), run in a dedicated `os_compat` cell on Windows and macOS. Linux
+  has no such cell; there these tests run wherever another lane's marker
+  selection picks them (`.claude/rules/ci/conventions.md`, "Multi-Axis CI
+  Topology").
 - `e2e` -- marks a test that starts a subprocess (the CLI entry points or the
   `suews-engine` binary); a static gate capping subprocess `e2e` counts is
   planned in #2349 (`W1-8`).

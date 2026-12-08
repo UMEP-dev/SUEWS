@@ -102,26 +102,82 @@ def _disable_stebbs(data: dict) -> None:
 # =============================================================================
 
 
-@pytest.mark.parametrize("switch_name", REQUIRED_STEBBS_SWITCHES)
-@pytest.mark.parametrize(
-    "relaxed_value",
-    [
-        None,
-        {"value": None},
-        "TBD",
-        {"value": "TBD"},
-        "",
-        -999,
-        {"value": 99},
-    ],
+_RELAXED_SWITCH_VALUES = (
+    None,
+    {"value": None},
+    "TBD",
+    {"value": "TBD"},
+    "",
+    -999,
+    {"value": 99},
 )
+# The ids pytest gave each value under the former stacked parametrisation, so
+# the per-switch cases keep their recorded node ids ("<value>-<switch>").
+_RELAXED_VALUE_IDS = (
+    "None",
+    "relaxed_value1",
+    "TBD",
+    "relaxed_value3",
+    "",
+    "-999",
+    "relaxed_value6",
+)
+# Each case runs the loader, engine export and both round trips (about 2 CPU
+# seconds). Relaxing every switch at once with each value covers every
+# (switch, value) pair in seven cases; one case per switch with only that
+# switch relaxed (values rotating) keeps each switch's lone relaxation next to
+# valid siblings: 13 cases instead of the 42 of the full product. The test
+# after it checks each switch's lone null forms by YAML round trip alone.
+_STEBBS_RELAX_CASES = [
+    pytest.param(tuple(REQUIRED_STEBBS_SWITCHES), value, id=f"all-{value_id}")
+    for value, value_id in zip(
+        _RELAXED_SWITCH_VALUES,
+        ("null", "wrapped-null", "tbd", "wrapped-tbd", "empty", "neg999", "wrapped-99"),
+        strict=True,
+    )
+] + [
+    pytest.param(
+        (switch_name,),
+        _RELAXED_SWITCH_VALUES[i % len(_RELAXED_SWITCH_VALUES)],
+        id=f"{_RELAXED_VALUE_IDS[i % len(_RELAXED_VALUE_IDS)]}-{switch_name}",
+    )
+    for i, switch_name in enumerate(REQUIRED_STEBBS_SWITCHES)
+]
+
+
+def test_stebbs_relax_cases_cover_every_switch_value_pair_and_lone_switch():
+    """The 13 cases still relax every switch with every value, and each switch alone once."""
+    pairs = set()
+    lone = set()
+    for case in _STEBBS_RELAX_CASES:
+        switch_names, value = case.values
+        value_index = _RELAXED_SWITCH_VALUES.index(value)
+        pairs.update((name, value_index) for name in switch_names)
+        if len(switch_names) == 1:
+            lone.add(switch_names[0])
+    assert pairs == {
+        (name, i)
+        for name in REQUIRED_STEBBS_SWITCHES
+        for i in range(len(_RELAXED_SWITCH_VALUES))
+    }
+    assert lone == set(REQUIRED_STEBBS_SWITCHES)
+    assert len(_STEBBS_RELAX_CASES) == len(_RELAXED_SWITCH_VALUES) + len(
+        REQUIRED_STEBBS_SWITCHES
+    )
+
+
+@pytest.mark.parametrize("switch_names,relaxed_value", _STEBBS_RELAX_CASES)
 def test_inactive_stebbs_relaxes_subordinate_switches(
-    sample_dict: dict, tmp_path: Path, switch_name: str, relaxed_value: object
+    sample_dict: dict,
+    tmp_path: Path,
+    switch_names: tuple[str, ...],
+    relaxed_value: object,
 ) -> None:
     """When ``stebbs.enabled`` is False, subordinate switches accept null/placeholder/relaxed values."""
     data = copy.deepcopy(sample_dict)
     _disable_stebbs(data)
-    data["model"]["physics"]["stebbs"][switch_name] = relaxed_value
+    for switch_name in switch_names:
+        data["model"]["physics"]["stebbs"][switch_name] = copy.deepcopy(relaxed_value)
 
     cfg = SUEWSConfig.from_dict(data)
     cfg.validate_for_engine()
@@ -130,21 +186,51 @@ def test_inactive_stebbs_relaxes_subordinate_switches(
     assert isinstance(yaml_text, str) and yaml_text
 
     # YAML round-trip preserves explicit nulls and placeholders without error.
-    out_yaml = tmp_path / f"{switch_name}.yml"
+    out_yaml = tmp_path / "stebbs.yml"
     cfg.to_yaml(str(out_yaml))
     reloaded = SUEWSConfig.from_yaml(str(out_yaml))
     reloaded.validate_for_engine()
-    if relaxed_value is None:
-        assert getattr(reloaded.model.physics.stebbs, switch_name) is None
-    elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
-        raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
-        assert isinstance(raw_val, RefValue) and raw_val.value is None
+    for switch_name in switch_names:
+        if relaxed_value is None:
+            assert getattr(reloaded.model.physics.stebbs, switch_name) is None
+        elif isinstance(relaxed_value, dict) and relaxed_value.get("value") is None:
+            raw_val = getattr(reloaded.model.physics.stebbs, switch_name)
+            assert isinstance(raw_val, RefValue) and raw_val.value is None
 
     # DataFrame state round-trip succeeds cleanly.
     df_state = cfg.to_df_state()
     rebuilt = SUEWSConfig.from_df_state(df_state)
     rebuilt.validate_for_engine()
     assert [s.gridiv for s in rebuilt.sites] == [s.gridiv for s in cfg.sites]
+
+
+@pytest.mark.parametrize("null_form", ["null", "wrapped-null"])
+@pytest.mark.parametrize("switch_name", REQUIRED_STEBBS_SWITCHES)
+def test_inactive_stebbs_null_switch_survives_yaml_round_trip_alone(
+    sample_dict: dict, tmp_path: Path, switch_name: str, null_form: str
+) -> None:
+    """One null switch among valid siblings comes back null at its own key only.
+
+    The grouped cases above relax every switch together, so a YAML writer that
+    restored a null under the wrong switch name would still read back null at
+    both keys; here each switch is the only null one, for both null forms.
+    """
+    data = copy.deepcopy(sample_dict)
+    _disable_stebbs(data)
+    data["model"]["physics"]["stebbs"][switch_name] = (
+        None if null_form == "null" else {"value": None}
+    )
+    out_yaml = tmp_path / "stebbs.yml"
+    SUEWSConfig.from_dict(data).to_yaml(str(out_yaml))
+    stebbs = SUEWSConfig.from_yaml(str(out_yaml)).model.physics.stebbs
+    for name in REQUIRED_STEBBS_SWITCHES:
+        raw_val = getattr(stebbs, name)
+        value = raw_val.value if isinstance(raw_val, RefValue) else raw_val
+        if name == switch_name:
+            assert value is None, name
+            assert isinstance(raw_val, RefValue) == (null_form == "wrapped-null"), name
+        else:
+            assert value is not None, name
 
 
 def test_inactive_stebbs_resolves_valid_readable_names_and_skips_same_surface_checks(

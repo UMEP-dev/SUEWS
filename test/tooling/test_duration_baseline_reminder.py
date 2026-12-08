@@ -1738,7 +1738,7 @@ def test_main_rejects_invalid_sample_runs_and_env(
         reminder.main(["--sample-runs", "16"])
     for bad_threshold in ("nan", "inf", "-inf", "-1"):
         with pytest.raises(SystemExit, match="finite non-negative"):
-            reminder.main(["--max-quiet-drift-percent", bad_threshold])
+            reminder.main([f"--max-quiet-drift-percent={bad_threshold}"])
     monkeypatch.setenv("INPUT_SAMPLE_RUNS", "not-an-int")
     with pytest.raises(SystemExit, match="INPUT_SAMPLE_RUNS must be an integer"):
         reminder.main([])

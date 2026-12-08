@@ -141,7 +141,7 @@ gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
   # Once uploaded, republish GitHub Pages:
   gh workflow run pages-deploy.yml --ref master --repo UMEP-dev/SUEWS
   ```
-  This keeps the software version clean (`YYYY.M.D`, banner-free), stamps `YYYY.M.D (docs doc1)` on the PDF cover (and in the HTML footer + revision commit link on releases whose `conf.py` supports `SUEWS_DOCS_REVISION`), refreshes `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` in place on the existing GitHub Release, and archives `suews-docs-YYYY.M.D-doc1.pdf` without overwriting any previously published revision snapshot.
+  This keeps the software version clean (`YYYY.M.D`, banner-free), stamps `YYYY.M.D (docs doc1)` on the PDF cover (and in the HTML footer + revision commit link on releases whose `conf.py` supports `SUEWS_DOCS_REVISION` and `SUEWS_DOCS_COMMIT_REF`), refreshes `suews-docs-YYYY.M.D.tar.gz` and `suews-docs-YYYY.M.D.pdf` in place on the existing GitHub Release, and archives `suews-docs-YYYY.M.D-doc1.pdf` without overwriting any previously published revision snapshot. Historical note: for `2026.6.5` (which supports `SUEWS_DOCS_VERSION_REF` but predates `SUEWS_DOCS_REVISION` / `SUEWS_DOCS_COMMIT_REF`), cherry-pick the `conf.py` revision-env hunk onto `docs/2026.6.5` if you also want the HTML footer to link the revision commit; for older tags (`<= 2026.4.3`, which predate `SUEWS_DOCS_VERSION_REF`), cherry-picking that `conf.py` hunk onto `docs/<tag>` is required before running `docs_ref` (the workflow fails fast if it is absent).
 
 ---
 

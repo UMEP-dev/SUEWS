@@ -121,6 +121,7 @@ jobs:
       - name: Assert tag resolves to a clean release version
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REF: ${{ github.event.inputs.docs_ref || '' }}
           DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -180,6 +181,19 @@ jobs:
               sys.exit(1)
           PY
 
+          # Verify historical compatibility when revising docs from a branch/ref
+          # (docs_ref). Older tags before 2026.6.5 ignore SUEWS_DOCS_VERSION_REF
+          # and would leak a `.dev` version/banner into |git_version| and HTML.
+          if [ -n "${DOCS_REF}" ]; then
+            if ! grep -Fq "SUEWS_DOCS_VERSION_REF" docs/source/conf.py; then
+              echo "::error::Checked-out docs/source/conf.py on '${DOCS_REF}' does not support SUEWS_DOCS_VERSION_REF (required to suppress development banners and .dev substitutions on post-release docs branches). Cherry-pick the SUEWS_DOCS_VERSION_REF / SUEWS_DOCS_COMMIT_REF / SUEWS_DOCS_REVISION conf.py support onto '${DOCS_REF}' first."
+              exit 1
+            fi
+            if [ -n "${DOCS_REVISION}" ] && ! grep -Fq "SUEWS_DOCS_REVISION" docs/source/conf.py; then
+              echo "::warning::Checked-out docs/source/conf.py on '${DOCS_REF}' predates SUEWS_DOCS_REVISION / SUEWS_DOCS_COMMIT_REF. The PDF cover will still carry '${RELEASE_TAG} (docs ${DOCS_REVISION})', but the HTML footer will keep the release-tag commit link unless those conf.py hunks are backported onto '${DOCS_REF}'."
+            fi
+          fi
+
           # Fail fast before building or clobbering canonical assets if an
           # immutable revision snapshot PDF already exists on the GitHub Release.
           if [ -n "${DOCS_REVISION}" ]; then
@@ -231,7 +245,29 @@ jobs:
           set -euo pipefail
           uv venv
           source .venv/bin/activate
-          uv pip install ".[docs]"
+          # Historical tags through 2026.1.28 declare Sphinx deps under `dev`
+          # rather than `docs`; select the matching extra from pyproject.toml.
+          DOCS_EXTRA=$(python - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          opt = (
+              tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+              .get("project", {})
+              .get("optional-dependencies", {})
+          )
+          if "docs" in opt:
+              print("docs")
+          elif "dev" in opt:
+              print("dev")
+          else:
+              raise SystemExit(
+                  "pyproject.toml defines neither [project.optional-dependencies].docs nor .dev"
+              )
+          PY
+          )
+          echo "Installing SUEWS with optional dependency group: .[${DOCS_EXTRA}]"
+          uv pip install ".[${DOCS_EXTRA}]"
           if [ -f scripts/security/remove_legacy_namespace_pth.py ]; then
             python scripts/security/remove_legacy_namespace_pth.py
           fi
@@ -341,10 +377,25 @@ jobs:
           }
           cp "${PDF_SRC}" "${PDF_OUT}"
           if [ -n "${DOCS_REVISION}" ]; then
-            if ! grep -Fq "docs ${DOCS_REVISION}" docs/build/latex/SUEWS.tex; then
-              echo "::error::Expected revision marker 'docs ${DOCS_REVISION}' not found in SUEWS.tex."
-              exit 1
-            fi
+            .venv/bin/python - <<'PY'
+            import os
+            from pathlib import Path
+            import sys
+
+            from sphinx.util import texescape
+
+            texescape.init()
+            rev = os.environ["DOCS_REVISION"]
+            tex = Path("docs/build/latex/SUEWS.tex").read_text(encoding="utf-8")
+            raw_marker = f"docs {rev}"
+            escaped_marker = texescape.escape(raw_marker)
+            if escaped_marker not in tex and raw_marker not in tex:
+                print(
+                    f"::error::Expected revision marker {escaped_marker!r} "
+                    f"(or {raw_marker!r}) not found in SUEWS.tex."
+                )
+                sys.exit(1)
+            PY
             cp "${PDF_SRC}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
           fi
           echo "[ok] Verified PDF ${PDF_OUT} ($(wc -c < "${PDF_OUT}") bytes)"

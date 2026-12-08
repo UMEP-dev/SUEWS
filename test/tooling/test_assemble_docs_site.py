@@ -506,3 +506,77 @@ def test_assemble_docs_site_rejects_traversal_pdf_and_archive_tags(tmp_path: Pat
             dir_archives=tar_archives_dir,
             fallback_stable_from_latest=True,
         )
+
+
+def test_inject_fallback_switcher_handles_native_switcher_pdf_and_updates_idempotently(
+    tmp_path: Path,
+) -> None:
+    """PDF links are added to native-switcher pages lacking native PDF controls, and fallback snippets update idempotently."""
+    native_no_pdf = tmp_path / "native_no_pdf.html"
+    native_no_pdf.write_text(
+        '<html><body><div class="version-switcher__container"></div></body></html>',
+        encoding="utf-8",
+    )
+    native_with_pdf = tmp_path / "native_with_pdf.html"
+    native_with_pdf.write_text(
+        '<html><body><div class="version-switcher__container"></div>'
+        '<div class="suews-pdf-download"><a href="suews-docs-2026.6.5.pdf">PDF</a></div>'
+        "</body></html>",
+        encoding="utf-8",
+    )
+    legacy = tmp_path / "legacy.html"
+    legacy.write_text("<html><body><h1>2025.10.15</h1></body></html>", encoding="utf-8")
+
+    # Initial pass without PDF injects only the legacy fallback switcher.
+    count_initial = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=None,
+    )
+    assert count_initial == 1
+    assert "suews-docs-pdf-link" not in native_no_pdf.read_text(encoding="utf-8")
+
+    # Second pass with PDF updates both native_no_pdf and the existing legacy snippet,
+    # while leaving native_with_pdf untouched.
+    pdf_url = "https://suews.io/docs/2026.6.5/suews-docs-2026.6.5.pdf"
+    count_with_pdf = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=pdf_url,
+    )
+    assert count_with_pdf == 2
+    assert "suews-docs-pdf-link" in native_no_pdf.read_text(encoding="utf-8")
+    assert pdf_url in native_no_pdf.read_text(encoding="utf-8")
+    assert "suews-docs-pdf-link" not in native_with_pdf.read_text(encoding="utf-8")
+    assert pdf_url in legacy.read_text(encoding="utf-8")
+
+    # Repeating the identical pass is a no-op (idempotent).
+    count_repeat = ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2026.6.5",
+        is_stable=False,
+        pdf_url=pdf_url,
+    )
+    assert count_repeat == 0
+
+
+def test_inject_fallback_switcher_escapes_script_closing_sequences(tmp_path: Path) -> None:
+    """URLs embedded inside generated <script> snippets escape </script> sequences."""
+    page = tmp_path / "index.html"
+    page.write_text("<html><body><h1>legacy</h1></body></html>", encoding="utf-8")
+    evil_url = "https://example.org/</script><script>alert(1)</script>.pdf"
+    ads.inject_fallback_switcher(
+        tmp_path,
+        switcher_url="https://suews.io/docs/switcher.json",
+        current_version="2019a",
+        is_stable=False,
+        pdf_url=evil_url,
+    )
+    rendered = page.read_text(encoding="utf-8")
+    assert "</script><script>alert(1)" not in rendered
+    assert "\\u003c/script\\u003e" in rendered

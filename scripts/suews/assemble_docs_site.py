@@ -282,6 +282,67 @@ def _compute_redirect_target(source_rel: str, destination: str) -> str:
     return f"{prefix}{destination}"
 
 
+_FALLBACK_SWITCHER_START = "<!-- suews-docs-fallback-switcher -->"
+_FALLBACK_SWITCHER_END = "<!-- /suews-docs-fallback-switcher -->"
+_FALLBACK_SWITCHER_RE = re.compile(
+    r"\n?<!-- suews-docs-fallback-switcher -->.*?<!-- /suews-docs-fallback-switcher -->\n?",
+    re.DOTALL,
+)
+_LEGACY_FALLBACK_SWITCHER_RE = re.compile(
+    r"\n?<!-- suews-docs-fallback-switcher -->.*?</script>\n?",
+    re.DOTALL,
+)
+_PDF_LINK_START = "<!-- suews-docs-pdf-link -->"
+_PDF_LINK_END = "<!-- /suews-docs-pdf-link -->"
+_PDF_LINK_RE = re.compile(
+    r"\n?<!-- suews-docs-pdf-link -->.*?<!-- /suews-docs-pdf-link -->\n?",
+    re.DOTALL,
+)
+
+
+def _js_json(value: object) -> str:
+    """Serialize *value* as JSON safe to embed inside an HTML ``<script>`` tag."""
+    return (
+        json.dumps(value)
+        .replace("<", "\\u003c")
+        .replace(">", "\\u003e")
+        .replace("&", "\\u0026")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
+
+
+def _render_pdf_link_snippet(*, pdf_url: str) -> str:
+    """Return a self-contained PDF download control for archives with a native switcher."""
+    pdf_js = _js_json(pdf_url)
+    return (
+        f"\n{_PDF_LINK_START}\n"
+        "<style>"
+        ".suews-pdf-fallback{margin:0.5rem 0.75rem 0;}"
+        ".suews-pdf-fallback a{display:flex;align-items:center;justify-content:center;"
+        "gap:0.4rem;width:100%;padding:0.45rem 0.75rem;border-radius:6px;"
+        "font-size:0.85rem;font-weight:600;text-decoration:none;"
+        "color:var(--pst-color-primary,#0077B6);"
+        "background:var(--pst-color-surface,#f8f9fa);"
+        "border:1px solid var(--pst-color-border,#d0d7de);}"
+        ".suews-pdf-fallback a:hover{text-decoration:underline;}"
+        ".suews-pdf-fallback--floating{position:fixed;left:12px;bottom:12px;z-index:9990;margin:0;}"
+        "</style>\n"
+        "<script>(function(){"
+        f"var pdfUrl={pdf_js};"
+        "var wrap=document.createElement('div');wrap.className='suews-pdf-download suews-pdf-fallback';"
+        "var a=document.createElement('a');a.href=pdfUrl;a.textContent='Download PDF';"
+        "a.title='Download this documentation version as a PDF manual';"
+        "wrap.appendChild(a);"
+        "var host=document.querySelector('.sidebar-primary-items__end')"
+        "||document.querySelector('.bd-sidebar-primary');"
+        "if(host){host.appendChild(wrap);}"
+        "else{wrap.className+=' suews-pdf-fallback--floating';document.body.appendChild(wrap);}"
+        "})();</script>\n"
+        f"{_PDF_LINK_END}\n"
+    )
+
+
 def _render_fallback_switcher_snippet(
     *,
     switcher_url: str,
@@ -290,12 +351,12 @@ def _render_fallback_switcher_snippet(
     pdf_url: str | None = None,
 ) -> str:
     """Return a self-contained switcher pill snippet for legacy archived HTML."""
-    switcher_js = json.dumps(switcher_url)
-    version_js = json.dumps(current_version)
+    switcher_js = _js_json(switcher_url)
+    version_js = _js_json(current_version)
     stable_js = "true" if is_stable else "false"
-    pdf_js = json.dumps(pdf_url) if pdf_url else "null"
+    pdf_js = _js_json(pdf_url) if pdf_url else "null"
     return (
-        "\n<!-- suews-docs-fallback-switcher -->\n"
+        f"\n{_FALLBACK_SWITCHER_START}\n"
         "<style>"
         ".suews-ver-pill{position:fixed;left:12px;bottom:12px;z-index:9990;"
         "max-width:calc(100vw - 24px);"
@@ -367,6 +428,7 @@ def _render_fallback_switcher_snippet(
         "document.body.appendChild(box);"
         "}).catch(function(){});"
         "})();</script>\n"
+        f"{_FALLBACK_SWITCHER_END}\n"
     )
 
 
@@ -378,11 +440,15 @@ def inject_fallback_switcher(
     is_stable: bool,
     pdf_url: str | None = None,
 ) -> int:
-    """Inject a lightweight version switcher into legacy HTML lacking Sphinx's own.
+    """Inject or update a version switcher and PDF control in archived HTML.
 
-    Pages that already carry ``version-switcher__container`` (built with the
-    env-gated ``pydata-sphinx-theme`` switcher) or static redirect stubs are
-    left untouched.
+    Pages that already carry both ``version-switcher__container`` (native
+    ``pydata-sphinx-theme`` switcher) and ``suews-pdf-download`` (native
+    sidebar PDF button), as well as static redirect stubs, are left untouched.
+    Pages with a native switcher but no native PDF button receive a lightweight
+    PDF link snippet when ``pdf_url`` is given. Pages with an existing fallback
+    switcher snippet are updated idempotently so newly backfilled PDF links are
+    picked up cleanly.
 
     Parameters
     ----------
@@ -396,7 +462,8 @@ def inject_fallback_switcher(
         Whether ``path_version_dir`` is the ``stable/`` alias.
     pdf_url : str | None, optional
         Optional public URL to the version's PDF manual, rendered beside the
-        version selector inside the switcher pill.
+        version selector inside the switcher pill (or as a standalone sidebar
+        link when a native switcher is present without a native PDF button).
 
     Returns
     -------
@@ -409,21 +476,37 @@ def inject_fallback_switcher(
         is_stable=is_stable,
         pdf_url=pdf_url,
     )
+    pdf_snippet = _render_pdf_link_snippet(pdf_url=pdf_url) if pdf_url else None
     updated = 0
     for html_path in sorted(path_version_dir.rglob("*.html")):
         text = html_path.read_text(encoding="utf-8", errors="replace")
-        if (
-            "version-switcher__container" in text
-            or "suews-docs-fallback-switcher" in text
-            or 'http-equiv="refresh"' in text
-        ):
+        if 'http-equiv="refresh"' in text or "</body>" not in text:
             continue
-        if "</body>" not in text:
-            continue
-        html_path.write_text(
-            text.replace("</body>", snippet + "</body>", 1), encoding="utf-8"
-        )
-        updated += 1
+
+        new_text = text
+        if "version-switcher__container" in text:
+            has_injected_pdf = _PDF_LINK_START in text
+            has_native_pdf = "suews-pdf-download" in text and not has_injected_pdf
+            if has_native_pdf:
+                continue
+            if pdf_snippet is not None:
+                if has_injected_pdf:
+                    new_text = _PDF_LINK_RE.sub(lambda _: pdf_snippet, text, count=1)
+                else:
+                    new_text = text.replace("</body>", pdf_snippet + "</body>", 1)
+            elif has_injected_pdf:
+                new_text = _PDF_LINK_RE.sub("", text, count=1)
+        elif _FALLBACK_SWITCHER_START in text:
+            if _FALLBACK_SWITCHER_END in text:
+                new_text = _FALLBACK_SWITCHER_RE.sub(lambda _: snippet, text, count=1)
+            else:
+                new_text = _LEGACY_FALLBACK_SWITCHER_RE.sub(lambda _: snippet, text, count=1)
+        else:
+            new_text = text.replace("</body>", snippet + "</body>", 1)
+
+        if new_text != text:
+            html_path.write_text(new_text, encoding="utf-8")
+            updated += 1
     return updated
 
 

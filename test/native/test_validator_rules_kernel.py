@@ -1529,6 +1529,7 @@ def test_numeric_string_sfr_parity_between_rule_planner_and_public_apply(
     assert total == pytest.approx(1.0, abs=1e-12)
 
 
+@pytest.mark.medium
 def test_boolean_sfr_rejected_across_model_assignment_phase_b_phase_c_and_dry_run(
     tmp_path: Path,
 ) -> None:

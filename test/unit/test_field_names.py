@@ -323,6 +323,13 @@ def test_every_spelling_the_harvest_found_is_recorded_or_excluded():
     A spelling present at the first point of the schema history needs no
     event (that release is its origin); any other spelling must occur in an
     event, as a whole name or a part of a dotted path, or be named above.
+
+    "Found" is what the harvest records. Its sample changes keep a key only
+    where the key's parent exists on both sides of the change
+    (``harvest_field_names._outermost``), so a key that appeared and left
+    with its whole block in the shipped sample is not counted here; such a
+    key is checked only if a table, a converter move or a model class names
+    it.
     """
     harvest = _harvest()
     assert set(_NOT_FIELD_NAMES) | _KEYS_ONLY <= {
@@ -1091,10 +1098,24 @@ def test_every_shipped_release_is_a_harvested_point():
     """Each release with a fixture is read at its own tag, not at a nearby commit.
 
     2026.6.5 was cut from a release branch, so master's last commit under its
-    collapsed label is not the release; the harvest reads the tag itself.
+    collapsed label is not the release; the harvest reads the tag itself. The
+    commit recorded for each release is checked against the tag's commit,
+    pinned below.
     """
     releases = {
         path.stem for path in (_ROOT / "test/fixtures/release_configs").glob("*.yml")
     }
-    points = {label for label, *_ in _harvest()["points"]}
-    assert releases <= points
+    points = {label: commit for label, _, commit in _harvest()["points"]}
+    assert releases <= set(points)
+    assert {release: points[release] for release in releases} == _RELEASE_TAG_COMMITS
+
+
+# The commit each release tag points at (`git rev-parse --short=9 TAG^{commit}`),
+# pinned so that the check needs no tags in the checkout.
+_RELEASE_TAG_COMMITS = {
+    "2025.10.15": "ea7c5d531",
+    "2025.11.20": "c4f28cb0a",
+    "2026.1.28": "dea6041c8",
+    "2026.4.3": "7af268799",
+    "2026.6.5": "4549d784f",
+}

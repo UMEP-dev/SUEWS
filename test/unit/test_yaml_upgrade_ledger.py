@@ -132,27 +132,19 @@ def test_suews_convert_reports_the_clash_and_writes_nothing(sample_yaml_path, tm
     assert not target.exists()
 
 
-def _two_values(cfg: dict, case: str) -> None:
-    control = cfg["model"]["control"]
-    if case == "forcing":
-        control["forcing_file"] = {"value": "another_forcing.txt"}
-    else:
-        control["output_file"] = {"format": "txt"}
+def _forcing_twice(cfg: dict) -> None:
+    cfg["model"]["control"]["forcing_file"] = {"value": "another_forcing.txt"}
 
 
-@pytest.mark.parametrize("case", ["forcing", "output"])
-def test_a_folded_field_written_twice_is_refused_as_a_clash(
-    sample_yaml_path, tmp_path, case
-):
-    """``forcing_file`` beside ``forcing.file``, or ``output_file`` beside ``output``.
+def test_a_folded_field_written_twice_is_refused_as_a_clash(sample_yaml_path, tmp_path):
+    """``forcing_file`` beside ``forcing.file``.
 
     ``forcing`` is a new key, so a mapping under it is the block and its
     ``file`` is read as ``forcing.file``; the file is refused as a clash
-    (both spellings named) before any step, and nothing is written. Without
-    the check, master's steps keep one of the two values silently.
+    (both spellings named) before any step, and nothing is written.
     """
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    _two_values(cfg, case)
+    _forcing_twice(cfg)
     target = tmp_path / "out.yml"
 
     with pytest.raises(
@@ -164,12 +156,9 @@ def test_a_folded_field_written_twice_is_refused_as_a_clash(
     assert not target.exists()
 
 
-@pytest.mark.parametrize("case", ["forcing", "output"])
-def test_suews_convert_refuses_a_folded_field_written_twice(
-    sample_yaml_path, tmp_path, case
-):
+def test_suews_convert_refuses_a_folded_field_written_twice(sample_yaml_path, tmp_path):
     cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
-    _two_values(cfg, case)
+    _forcing_twice(cfg)
     target = tmp_path / "out.yml"
 
     result = CliRunner().invoke(
@@ -179,6 +168,50 @@ def test_suews_convert_refuses_a_folded_field_written_twice(
     assert result.exit_code != 0
     assert "More than one spelling" in result.output
     assert not target.exists()
+
+
+@pytest.mark.parametrize(
+    ("where", "old", "new"),
+    [
+        (("model", "control"), "output_file", "output"),
+        (("model", "physics"), "soil_moisture_deficit", "soil_moisture"),
+    ],
+)
+def test_two_spellings_a_guarded_event_joins_are_left_to_its_step(
+    sample_yaml_path, tmp_path, monkeypatch, where, old, new
+):
+    """A guarded event joins different quantities, so the pair is no clash.
+
+    ``output_file`` could be a plain file name, ``soil_moisture_deficit``
+    held a value that the guarded step maps, so neither is the same quantity
+    as today's field. The check stays out of the way: the conversion is the
+    same as with the check replaced by a no-op.
+    """
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    node = cfg
+    for step in where:
+        node = node[step]
+    assert new in node
+    node[old] = node[new]
+    assert field_names.find_spelling_clashes(cfg) == ()
+
+    checked = tmp_path / "checked.yml"
+    upgrade_yaml(_write(cfg, tmp_path), checked)
+    monkeypatch.setattr(yaml_upgrade, "_refuse_spelling_clashes", lambda cfg: None)
+    plain = tmp_path / "plain.yml"
+    upgrade_yaml(_write(cfg, tmp_path, "again.yml"), plain)
+    assert checked.read_text(encoding="utf-8") == plain.read_text(encoding="utf-8")
+
+
+def test_a_sensor_depth_beside_a_layer_depth_is_no_clash():
+    """``depth`` (mm, where the sensor sits) and ``layer_depth`` (m, the layer it stands for)."""
+    document = {
+        "sites": [
+            {"properties": {"soil_observation": {"depth": 50, "layer_depth": 0.2}}}
+        ]
+    }
+
+    assert field_names.find_spelling_clashes(document) == ()
 
 
 def test_an_old_stebbs_switch_written_twice_is_refused_by_its_own_step(
@@ -250,8 +283,12 @@ def test_a_retired_field_spelt_twice_is_a_clash():
     }
 
 
-def test_a_root_clash_keeps_its_location():
-    """A clash at the root is reported at the root even when another comes first."""
+def test_the_message_names_the_root_location():
+    """The error's message formatting: a clash located at the root reads ``<root>``.
+
+    No field of the root class has two recorded spellings today, so this is
+    built by hand; it checks the message, not the check.
+    """
     spellings = field_names.spellings_by_age(
         "ModelPhysics", ["diagmethod", "roughness_sublayer"]
     )
@@ -265,6 +302,39 @@ def test_a_root_clash_keeps_its_location():
 
     assert [clash.location for clash in error.clashes] == ["model.physics", ""]
     assert "at <root>:" in str(error)
+
+
+def test_conflicting_schema_labels_pass_and_the_first_picks_the_steps(
+    sample_yaml_path, tmp_path
+):
+    """``schema_version``, ``version`` and ``config_version`` are not in the ledger.
+
+    The converter reads the label from the first of them present, as on
+    master; the ledger records no relation between them (they are not
+    spellings of one field), so a file holding two different labels passes
+    the clash check and ``schema_version`` decides which steps run. A known
+    limit, pinned here.
+    """
+    cfg = yaml.safe_load(sample_yaml_path.read_text(encoding="utf-8"))
+    label = cfg["schema_version"]
+    cfg["version"] = "2026.4"
+    assert field_names.find_spelling_clashes(cfg) == ()
+
+    converted = _converted(cfg, tmp_path)
+
+    assert converted["schema_version"] == label
+    assert converted["version"] == "2026.4"
+
+
+@pytest.mark.parametrize(
+    ("key", "other"),
+    [("parameter_source", "parameters"), ("capacitance", "capacitance")],
+)
+def test_nothing_inside_the_stebbs_block_is_read(key, other):
+    """The clash check does not enter ``stebbs``: the STEBBS step and the model judge it."""
+    document = {"model": {"physics": {"stebbs": {key: "a", other: "b"}}}}
+
+    assert field_names.find_spelling_clashes(document) == ()
 
 
 # -- YAML aliases -------------------------------------------------------------

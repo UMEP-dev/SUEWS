@@ -31,9 +31,11 @@ is the ledger's first reader, and it only checks; it renames nothing (Ting
 Sun, 8 Dec 2026). Before any version step it runs
 :func:`find_spelling_clashes` on the document as read; every rename is then
 done by the converter's own version steps, unchanged. The clash check reads
-keys by name; the one key whose shape changed (``stebbs``, the old switch,
-now the STEBBS block) and the fields folded under it are left to the
-converter's STEBBS step and the model. The loader, the key pre-check
+keys by name and joins two spellings only through events without a guard
+(a guarded event, such as a sensor depth in mm becoming a layer thickness
+in m, joins different quantities); the one key whose shape changed
+(``stebbs``, the old switch, now the STEBBS block) and everything under it
+are left to the converter's STEBBS step and the model. The loader, the key pre-check
 (``validation/pipeline/phase_a.py``), ``physics_families.py`` and the bridge
 column maps still read their own tables until later steps of #2690. This
 module imports nothing from them.
@@ -154,7 +156,7 @@ class Event:
     at : str
         Key of ``SCHEMA_VERSIONS`` at which the change takes effect.
     kind : str
-        One of ``add``, ``rename``, ``alias``, ``fold``, ``retire``.
+        One of ``add``, ``rename``, ``alias``, ``accept``, ``fold``, ``retire``.
     old : str or None
         Spelling before the change (the public spelling for ``alias``);
         ``None`` for ``add``.
@@ -811,6 +813,7 @@ Steps = tuple[object, ...]
 
 def _walk(
     document: object,
+    prune: frozenset[tuple[str, str]] = frozenset(),
 ) -> typing.Iterator[tuple[str, str, dict, Steps, tuple[int, ...]]]:
     """Yield each model node with the keys that reach it and its file place.
 
@@ -818,9 +821,10 @@ def _walk(
     ``place`` gives the position of each of them in its container, so
     comparing places compares positions in the file. The walk follows only
     the container paths of today's layout, so its depth is bounded even for
-    a document with a recursive YAML alias.
+    a document with a recursive YAML alias. It does not enter the value of a
+    key ``k`` of a node of class ``c`` when ``(c, k)`` is in *prune*.
     """
-    yield from _walk_in(document, (), "", (), ())
+    yield from _walk_in(document, (), "", (), (), prune)
 
 
 def _walk_in(
@@ -829,6 +833,7 @@ def _walk_in(
     where: str,
     steps: Steps,
     place: tuple[int, ...],
+    prune: frozenset[tuple[str, str]],
 ) -> typing.Iterator[tuple[str, str, dict, Steps, tuple[int, ...]]]:
     classes, prefixes = _places()
     if isinstance(node, dict):
@@ -836,6 +841,8 @@ def _walk_in(
         if owner is not None:
             yield owner, where, node, steps, place
         for position, (key, child) in enumerate(list(node.items())):
+            if (owner, key) in prune:
+                continue
             for step in (_field_step(owner, key), "{}"):
                 if (*path, step) in prefixes:
                     yield from _walk_in(
@@ -844,6 +851,7 @@ def _walk_in(
                         _join(where, str(key)),
                         (*steps, key),
                         (*place, position),
+                        prune,
                     )
                     break
     elif isinstance(node, list) and (*path, "[]") in prefixes:
@@ -854,6 +862,7 @@ def _walk_in(
                 f"{where}[{index}]",
                 (*steps, index),
                 (*place, index),
+                prune,
             )
 
 
@@ -881,67 +890,106 @@ def _clash_in(node: dict, owner: str, keys: list[str], where: str) -> SpellingCl
 
 
 @cache
-def _blocks(owner: str) -> tuple[frozenset[str], frozenset[int]]:
-    """Return *owner*'s fold blocks the clash check reads, and the fields it leaves.
+def _reused_blocks(owner: str) -> frozenset[str]:
+    """Return *owner*'s fold blocks whose key was once a field's own spelling.
 
-    A fold moves a flat field to a key inside a block (``forcing_file`` ->
-    ``forcing.file``). Where the block's key is new (``forcing``), a mapping
-    under it is the block whatever it holds, so each key inside it is read
-    as the dotted spelling ``forcing.<key>`` and the flat spelling beside it
-    is found. Where the block's key is itself a recorded spelling of a field
-    (``stebbs`` was the 0/1/2 switch before it became the block), a mapping
-    under it may be either, so the clash check reads neither: every field
-    folded into such a block, and the switch itself, is left to the step
-    that moves it and to the model.
+    ``stebbs`` was the 0/1/2 switch before a fold made it the STEBBS block,
+    so a key alone cannot say which of the two a mapping under it is.
     """
     names = _replay(owner, _LINEAGE[-1], True).names
-    fields = _replay(owner, _LINEAGE[-1], True).fields
-    folded = {name for name in names.values() if name and "." in name}
-    blocks = {name.split(".", 1)[0] for name in folded}
-    reused = {block for block in blocks if "." in (names.get(block) or "")}
-    left = frozenset(
-        fields[spelling]
-        for spelling, name in names.items()
-        if spelling in fields and name in folded and name.split(".", 1)[0] in reused
-    )
-    return frozenset(blocks - reused), left
+    blocks = {name.split(".", 1)[0] for name in names.values() if name and "." in name}
+    return frozenset(block for block in blocks if "." in (names.get(block) or ""))
+
+
+@cache
+def _same_quantity(owner: str) -> dict[str, str]:
+    """Map each spelling of *owner* to one representative of its quantity.
+
+    Two spellings stand for the same quantity only when an event the ledger
+    records without a guard joins them: a rename, an alias, an accepted
+    spelling, or a fold into a block whose key is new (``forcing_file`` ->
+    ``forcing.file``). A guarded event (``depth`` -> ``layer_depth``, a
+    sensor depth in mm against a layer thickness in m) joins nothing: the
+    two spellings are different quantities, left to the step that moves the
+    value. A field folded into a block whose key was a field's spelling
+    (``stebbs``) is left out with all its spellings, flat ones included
+    (``capacitance``, ``rcmethod``): the converter's STEBBS step judges them
+    (:func:`_reused_blocks`).
+    """
+    parent: dict[str, str] = {}
+
+    def root(spelling: str) -> str:
+        while parent.setdefault(spelling, spelling) != spelling:
+            spelling = parent[spelling]
+        return spelling
+
+    reused = _reused_blocks(owner)
+    scope = _scope(owner)
+    into_reused: set[str] = set()
+    for event in _ordered():
+        if event.owner not in scope or not event.old or not event.new:
+            continue
+        if event.kind == "fold" and event.new.split(".", 1)[0] in reused:
+            into_reused.add(event.old)
+            continue
+        if event.guard or event.kind not in {"rename", "alias", "accept", "fold"}:
+            continue
+        parent[root(event.old)] = root(event.new)
+    left = {root(spelling) for spelling in into_reused}
+    return {
+        spelling: root(spelling) for spelling in parent if root(spelling) not in left
+    }
 
 
 def _spellings_written(owner: str, key: object, value: object) -> list[str]:
     """Return the spellings *key* (holding *value*) writes in a mapping of *owner*.
 
-    A mapping under a fold block's key (:func:`_blocks`) writes each of its
-    keys as ``<key>.<leaf>``; any other key writes itself. A key that itself
-    contains a dot is no spelling: the dotted form is reserved for a key
-    inside a block.
+    A mapping under the key of a fold block whose key is new (``forcing``)
+    writes each of its keys as ``<key>.<leaf>``; any other key writes
+    itself. A key that itself contains a dot is no spelling: the dotted form
+    is reserved for a key inside a block.
     """
     if not isinstance(key, str):
         return []
-    if key in _blocks(owner)[0] and isinstance(value, dict):
+    blocks = {
+        spelling.split(".", 1)[0]
+        for spelling in _same_quantity(owner)
+        if "." in spelling
+    }
+    if key in blocks and isinstance(value, dict):
         return [f"{key}.{leaf}" for leaf in value if isinstance(leaf, str)]
     return [key] if "." not in key else []
 
 
-def _fields_in(owner: str, node: dict) -> dict[int, list[str]]:
-    """Group the keys of *node*, a mapping of *owner*, by the field each names.
+def _fields_in(owner: str, node: dict) -> dict[str, list[str]]:
+    """Group the keys of *node*, a mapping of *owner*, by the quantity each names.
 
-    A key names a field only by the ledger's identity over the whole
-    lineage; a value is read only to see whether a fold block's key holds a
-    mapping (:func:`_spellings_written`). A key the ledger does not record
-    names nothing, so an unknown key inside a block (``forcing.forcing_file``)
-    is no spelling. The fields of a block whose key was once a field's
-    spelling (``stebbs``) are left out (:func:`_blocks`). Spellings come in
-    the order the mapping holds them.
+    A key names a quantity only by the ledger's unguarded events
+    (:func:`_same_quantity`), read by name; a value is read only to see
+    whether a fold block's key holds a mapping (:func:`_spellings_written`).
+    A key the ledger joins to nothing names nothing, so an unknown key
+    inside a block (``forcing.forcing_file``) is no spelling, and nor is the
+    key of a block that was once a field's spelling (``stebbs``). Spellings
+    come in the order the mapping holds them.
     """
-    replayed = _replay(owner, _LINEAGE[-1], True)
-    left = _blocks(owner)[1]
-    groups: dict[int, list[str]] = {}
+    same = _same_quantity(owner)
+    reused = _reused_blocks(owner)
+    groups: dict[str, list[str]] = {}
     for key, value in node.items():
+        if key in reused:
+            continue
         for spelling in _spellings_written(owner, key, value):
-            field = replayed.fields.get(spelling)
-            if field is not None and field not in left:
-                groups.setdefault(field, []).append(spelling)
+            if spelling in same:
+                groups.setdefault(same[spelling], []).append(spelling)
     return groups
+
+
+@cache
+def _pruned() -> frozenset[tuple[str, str]]:
+    """Return the ``(class, key)`` pairs whose values the clash check leaves out."""
+    return frozenset(
+        (owner, block) for owner in owners() for block in _reused_blocks(owner)
+    )
 
 
 def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
@@ -949,21 +997,20 @@ def find_spelling_clashes(document: object) -> tuple[SpellingClash, ...]:
 
     The one check that a document holds one spelling per field. Each model
     node (:func:`nodes`) is read as written, in document order; its keys are
-    grouped by the ledger's field identity over the whole lineage
-    (:func:`_fields_in`), so a field is found whatever its spellings' ages,
-    including retired fields, public aliases, accepted spellings and a field
-    a fold moved into a new block (``forcing_file`` beside ``forcing.file``).
-    The fields of the STEBBS block, whose key was the old switch, are left
-    to the converter's STEBBS step and the model (:func:`_blocks`). It needs
-    no schema label: the ledger
-    never gives one spelling of a class to two fields (its replay refuses
-    such an event). The clashes come in the order the file holds them: by
+    grouped by the quantity they name (:func:`_fields_in`): spellings that
+    the ledger's unguarded renames, aliases, accepted spellings and folds
+    join, whatever their ages, retired fields included, and a field a fold
+    moved into a new block (``forcing_file`` beside ``forcing.file``). Two
+    spellings a guarded event joins are different quantities and are not a
+    clash. The ``stebbs`` key and everything under it are left to the
+    converter's STEBBS step and the model (:func:`_reused_blocks`,
+    :func:`_pruned`). It needs no schema label. The clashes come in the order the file holds them: by
     the place of the first of their keys, so a clash inside a nested node
     written before a sibling clash of the enclosing node comes first.
     """
     found = [
         (_spelling_place(node, place, keys), _clash_in(node, owner, keys, where))
-        for owner, where, node, _, place in _walk(document)
+        for owner, where, node, _, place in _walk(document, _pruned())
         for keys in _fields_in(owner, node).values()
         if len(keys) > 1
     ]

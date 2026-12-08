@@ -141,6 +141,16 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
     assert "per building footprint area" in description
     assert "sensible occupant metabolism" in description
     assert "latent metabolism is not included" in description
+    # Nothing outside the variables (group scopes, representation) changes either.
+    restored = json.loads(json.dumps(current))
+    old_description = next(
+        v["description"] for v in v310["variables"]
+        if (v["group"], v["name"]) == ("STEBBS", "QEC_bldg_FA")
+    )
+    for variable in restored["variables"]:
+        if (variable["group"], variable["name"]) == ("STEBBS", "QEC_bldg_FA"):
+            variable["description"] = old_description
+    assert restored == v310
 
 
 @pytest.mark.parametrize("name", ["Tg", "Tw"])

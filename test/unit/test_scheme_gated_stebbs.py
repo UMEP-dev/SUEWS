@@ -122,7 +122,7 @@ _RELAXED_VALUE_IDS = (
 # after it checks each switch's lone null forms by YAML round trip alone.
 _STEBBS_RELAX_CASES = [
     pytest.param(tuple(REQUIRED_STEBBS_SWITCHES), value, id=f"all-{value_id}")
-    for value, value_id in zip(_RELAXED_SWITCH_VALUES, _RELAXED_VALUE_IDS)
+    for value, value_id in zip(_RELAXED_SWITCH_VALUES, _RELAXED_VALUE_IDS, strict=True)
 ] + [
     pytest.param(
         (switch_name,),

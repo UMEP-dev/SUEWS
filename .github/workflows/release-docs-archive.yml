@@ -1,7 +1,14 @@
 name: Build release docs archive
 
 # Builds a clean, banner-free Sphinx HTML archive (`suews-docs-<tag>.tar.gz`)
-# for a published release tag and attaches it to the matching GitHub Release.
+# and PDF manual (`suews-docs-<tag>.pdf`) for a published release tag and
+# attaches both to the matching GitHub Release.
+#
+# Pass `pdf_only=true` via `workflow_dispatch` to backfill `suews-docs-<tag>.pdf`
+# onto an already-archived release without regenerating its HTML tarball.
+# Pass `docs_ref` (and optional `docs_revision`, e.g. `doc1`) via
+# `workflow_dispatch` to publish revised docs for a frozen software release
+# without cutting a new software tag or re-triggering PyPI/Zenodo.
 #
 # Once uploaded, run `pages-deploy.yml` (or merge the next docs/site PR) to
 # promote the newest CalVer archive to `/docs/stable/`, refresh
@@ -20,6 +27,21 @@ on:
         description: "Existing release tag to build and upload (e.g. 2026.6.5)"
         type: string
         required: true
+      pdf_only:
+        description: "Build and upload only suews-docs-<tag>.pdf (preserve existing HTML tarball)"
+        type: boolean
+        required: false
+        default: false
+      docs_ref:
+        description: "Optional git ref (e.g. docs/2026.6.5) to build revised docs from while keeping release_tag as the published version"
+        type: string
+        required: false
+        default: ""
+      docs_revision:
+        description: "Optional post-release docs revision label (e.g. doc1, r1); shown in footer/PDF cover and also archived as suews-docs-<tag>-<rev>.pdf"
+        type: string
+        required: false
+        default: ""
 
 concurrency:
   group: release-docs-archive
@@ -33,16 +55,18 @@ jobs:
     name: Build and upload release docs archive
     if: github.event_name == 'workflow_dispatch' || (!github.event.release.draft && !github.event.release.prerelease)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
 
     steps:
-      - name: Resolve release tag
+      - name: Resolve release tag and docs ref
         id: tag
         env:
           INPUT_TAG: ${{ github.event.inputs.release_tag || '' }}
           EVENT_TAG: ${{ github.event.release.tag_name || '' }}
+          INPUT_DOCS_REF: ${{ github.event.inputs.docs_ref || '' }}
+          INPUT_DOCS_REVISION: ${{ github.event.inputs.docs_revision || '' }}
         run: |
           set -euo pipefail
           TAG="${INPUT_TAG:-${EVENT_TAG}}"
@@ -51,17 +75,45 @@ jobs:
             exit 1
           fi
           case "${TAG}" in
-            *[!A-Za-z0-9._-]*)
+            *[!A-Za-z0-9._-]*|*..*)
               echo "::error::Unsafe release tag: ${TAG}"
               exit 1
               ;;
           esac
-          echo "value=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved release tag: ${TAG}"
+          DOCS_REF="${INPUT_DOCS_REF}"
+          if [ -n "${DOCS_REF}" ]; then
+            case "${DOCS_REF}" in
+              -*|*[!A-Za-z0-9._/-]*|*..*)
+                echo "::error::Unsafe docs_ref: ${DOCS_REF}"
+                exit 1
+                ;;
+            esac
+            CHECKOUT_REF="${DOCS_REF}"
+            COMMIT_REF="HEAD"
+          else
+            CHECKOUT_REF="refs/tags/${TAG}"
+            COMMIT_REF="${TAG}"
+          fi
+          DOCS_REV="${INPUT_DOCS_REVISION}"
+          if [ -n "${DOCS_REV}" ]; then
+            case "${DOCS_REV}" in
+              -*|*[!A-Za-z0-9._-]*|*..*)
+                echo "::error::Unsafe docs_revision: ${DOCS_REV}"
+                exit 1
+                ;;
+            esac
+          fi
+          {
+            echo "value=${TAG}"
+            echo "checkout_ref=${CHECKOUT_REF}"
+            echo "commit_ref=${COMMIT_REF}"
+            echo "docs_revision=${DOCS_REV}"
+          } >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG} (checkout_ref=${CHECKOUT_REF}, docs_revision=${DOCS_REV:-none})"
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          ref: refs/tags/${{ steps.tag.outputs.value }}
+          ref: ${{ steps.tag.outputs.checkout_ref }}
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
@@ -69,17 +121,71 @@ jobs:
       - name: Assert tag resolves to a clean release version
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REF: ${{ github.event.inputs.docs_ref || '' }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/${RELEASE_TAG}^{commit}" >/dev/null; then
+            echo "::error::Release tag '${RELEASE_TAG}' does not exist in this repository."
+            exit 1
+          fi
           python3 - <<'PY'
+          import inspect
           import os
+          import re
+          import subprocess
           import sys
 
-          from get_ver_git import get_version_from_git
-
           tag = os.environ["RELEASE_TAG"]
-          ver = get_version_from_git(tag)
-          print(f"get_version_from_git({tag!r}) -> {ver}")
+          if ".dev" in tag or re.search(r"dev\d*$", tag, re.IGNORECASE):
+              print(
+                  f"::error::Tag {tag!r} looks like a development version; "
+                  "refusing to archive development docs as a release."
+              )
+              sys.exit(1)
+
+          # Historical tags (2025.10.15 through 2026.4.3) define zero-arg
+          # get_version_from_git() and get_commit_info() that inspect HEAD,
+          # while newer tags accept an explicit git ref. Only call with `tag`
+          # when supported so historical backfills validate cleanly, and require
+          # explicit-ref support when revising docs from a branch (docs_ref).
+          docs_ref = os.environ.get("DOCS_REF", "")
+          try:
+              from get_ver_git import get_commit_info, get_version_from_git
+
+              def _accepts_ref(fn):
+                  return any(
+                      p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.VAR_POSITIONAL)
+                      for p in inspect.signature(fn).parameters.values()
+                  )
+
+              accepts_ref = _accepts_ref(get_version_from_git) and _accepts_ref(get_commit_info)
+          except Exception as exc:
+              print(f"Note: skipping get_ver_git import ({exc}); validating git tag directly")
+              get_version_from_git = None
+              accepts_ref = False
+
+          if docs_ref and not accepts_ref:
+              print(
+                  f"::error::Checked-out get_ver_git.py on '{docs_ref}' does not accept "
+                  "an explicit ref argument in get_version_from_git/get_commit_info. "
+                  "Cherry-pick both the get_ver_git.py and docs/source/conf.py ref-aware "
+                  f"versioning support onto '{docs_ref}' first."
+              )
+              sys.exit(1)
+
+          if get_version_from_git is not None and accepts_ref:
+              ver = get_version_from_git(tag)
+              print(f"get_version_from_git({tag!r}) -> {ver}")
+          else:
+              ver = subprocess.check_output(
+                  ["git", "describe", "--tags", "--exact-match", f"refs/tags/{tag}"],
+                  text=True,
+              ).strip()
+              print(f"Verified exact git tag -> {ver}")
+
           if ".dev" in ver:
               print(
                   f"::error::Tag {tag} resolves to a development version ({ver}); "
@@ -87,6 +193,30 @@ jobs:
               )
               sys.exit(1)
           PY
+
+          # Verify historical compatibility when revising docs from a branch/ref
+          # (docs_ref). Older tags before 2026.6.5 ignore SUEWS_DOCS_VERSION_REF
+          # and would leak a `.dev` version/banner into |git_version| and HTML.
+          if [ -n "${DOCS_REF}" ]; then
+            if ! grep -Fq "SUEWS_DOCS_VERSION_REF" docs/source/conf.py; then
+              echo "::error::Checked-out docs/source/conf.py on '${DOCS_REF}' does not support SUEWS_DOCS_VERSION_REF (required to suppress development banners and .dev substitutions on post-release docs branches). Cherry-pick both get_ver_git.py and the SUEWS_DOCS_VERSION_REF / SUEWS_DOCS_COMMIT_REF / SUEWS_DOCS_REVISION conf.py support onto '${DOCS_REF}' first."
+              exit 1
+            fi
+            if [ -n "${DOCS_REVISION}" ] && ! grep -Fq "SUEWS_DOCS_REVISION" docs/source/conf.py; then
+              echo "::warning::Checked-out docs/source/conf.py on '${DOCS_REF}' predates SUEWS_DOCS_REVISION / SUEWS_DOCS_COMMIT_REF. The PDF cover will still carry '${RELEASE_TAG} (docs ${DOCS_REVISION})', but the HTML footer will keep the release-tag commit link unless those conf.py hunks are backported onto '${DOCS_REF}'."
+            fi
+          fi
+
+          # Fail fast before building or clobbering canonical assets if an
+          # immutable revision snapshot PDF already exists on the GitHub Release.
+          if [ -n "${DOCS_REVISION}" ]; then
+            SNAP="suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
+            EXISTING=$(gh release view "${RELEASE_TAG}" --repo "${GH_REPO}" --json assets --jq '.assets[].name')
+            if printf '%s\n' "${EXISTING}" | grep -Fxq "${SNAP}"; then
+              echo "::error::Revision snapshot '${SNAP}' already exists on release '${RELEASE_TAG}'. Pick a new docs_revision (e.g. increment doc1 -> doc2)."
+              exit 1
+            fi
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6
@@ -98,61 +228,218 @@ jobs:
         with:
           enable-cache: false
 
-      - name: Install pandoc
-        run: sudo apt-get update && sudo apt-get install -y pandoc
+      - name: Install documentation build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pandoc \
+            latexmk \
+            texlive-xetex \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-fonts-recommended \
+            texlive-plain-generic \
+            fonts-freefont-otf \
+            lmodern
 
       - name: Build release documentation
         env:
           CI: "true"
+          RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
           SUEWS_DOCS_BASE_URL: "https://suews.io/docs"
           SUEWS_DOCS_VERSION_MATCH: ${{ steps.tag.outputs.value }}
           SUEWS_DOCS_VERSION_REF: ${{ steps.tag.outputs.value }}
+          SUEWS_DOCS_COMMIT_REF: ${{ steps.tag.outputs.commit_ref }}
+          SUEWS_DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
+          SUEWS_DOCS_PDF_FILENAME: "suews-docs-${{ steps.tag.outputs.value }}.pdf"
+          PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
           uv venv
           source .venv/bin/activate
-          uv pip install ".[docs]"
-          python scripts/security/remove_legacy_namespace_pth.py
-          make docs
+          # Historical tags through 2026.1.28 declare Sphinx deps under `dev`
+          # rather than `docs`; select the matching extra from pyproject.toml.
+          DOCS_EXTRA=$(python - <<'PY'
+          from pathlib import Path
+          import tomllib
+
+          opt = (
+              tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+              .get("project", {})
+              .get("optional-dependencies", {})
+          )
+          if "docs" in opt:
+              print("docs")
+          elif "dev" in opt:
+              print("dev")
+          else:
+              raise SystemExit(
+                  "pyproject.toml defines neither [project.optional-dependencies].docs nor .dev"
+              )
+          PY
+          )
+          echo "Installing SUEWS with optional dependency group: .[${DOCS_EXTRA}]"
+          uv pip install ".[${DOCS_EXTRA}]"
+          if [ -f scripts/security/remove_legacy_namespace_pth.py ]; then
+            python scripts/security/remove_legacy_namespace_pth.py
+          fi
+          REV_ARGS=()
+          if [ -n "${DOCS_REVISION}" ]; then
+            # Pass release via -D so even backport branches cut from older tags
+            # whose conf.py predates SUEWS_DOCS_REVISION still stamp the PDF
+            # cover and Sphinx release metadata with the docs revision.
+            REV_ARGS=(-D "version=${RELEASE_TAG}" -D "release=${RELEASE_TAG} (docs ${DOCS_REVISION})")
+          fi
+          if [ "${PDF_ONLY}" != "true" ]; then
+            make -C docs generate-rst
+            sphinx-build -M html docs/source docs/build "${REV_ARGS[@]}"
+          else
+            make -C docs generate-rst
+          fi
+          # Use 0 (not False) for boolean -D overrides so both Sphinx 7 and 8
+          # disable xindy cleanly (Sphinx 8 rejects "False"; Sphinx 7 treats
+          # any non-empty string other than "0" as True).
+          sphinx-build -M latex docs/source docs/build \
+            -D latex_engine=xelatex \
+            -D latex_table_style=booktabs \
+            -D latex_use_xindy=0 \
+            -D latex_elements.maxlistdepth=10 \
+            "${REV_ARGS[@]}"
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          tex_path = Path("docs/build/latex/SUEWS.tex")
+          text = tex_path.read_text(encoding="utf-8")
+          # Compatibility shims for historical tags predating the XeLaTeX/Sphinx 8 fixes.
+          text = text.replace("\\newcolumntype{T}{L}\n", "")
+          if "\\robustify\\hyperlink" not in text and "\\begin{document}" in text:
+              text = text.replace(
+                  "\\begin{document}",
+                  "\\usepackage{etoolbox}\n\\robustify\\hyperlink\n\\begin{document}",
+                  1,
+              )
+          text = re.sub(
+              r"\\cleardoublepage\s*\\begingroup\s*\\renewcommand\\chapter\[1\]\{\\endgroup\}\s*\\phantomsection",
+              "",
+              text,
+          )
+          if text.count("\\begingroup") > text.count("\\endgroup"):
+              diff = text.count("\\begingroup") - text.count("\\endgroup")
+              text = text.replace(
+                  "\\renewcommand{\\indexname}",
+                  ("\\endgroup\n" * diff) + "\\renewcommand{\\indexname}",
+                  1,
+              )
+          tex_path.write_text(text, encoding="utf-8")
+          PY
+          make -C docs/build/latex all-pdf
 
       - name: Verify banner-free output and package archive
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
+          PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [ ! -f docs/build/html/index.html ]; then
-            echo "::error::docs/build/html/index.html was not generated."
+          if [ "${PDF_ONLY}" != "true" ]; then
+            if [ ! -f docs/build/html/index.html ]; then
+              echo "::error::docs/build/html/index.html was not generated."
+              exit 1
+            fi
+            if grep -q "Development Version:" docs/build/html/index.html; then
+              echo "::error::Release docs index.html still contains a Development Version banner."
+              exit 1
+            fi
+            if ! grep -Fq "${RELEASE_TAG}" docs/build/html/index.html; then
+              echo "::error::Release docs index.html does not contain expected release tag '${RELEASE_TAG}'."
+              exit 1
+            fi
+            if grep -qE "Version:[[:space:]]*unknown|commit/unknown" docs/build/html/index.html; then
+              echo "::error::Release docs index.html fell back to unknown version or commit metadata."
+              exit 1
+            fi
+            ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
+            tar -czf "${ARCHIVE}" -C docs/build/html .
+            .venv/bin/python - <<'PY'
+            import os
+            from pathlib import Path
+            import sys
+            import tarfile
+            import tempfile
+
+            archive = Path(f"suews-docs-{os.environ['RELEASE_TAG']}.tar.gz")
+            if Path("scripts/suews/assemble_docs_site.py").is_file():
+                sys.path.insert(0, "scripts/suews")
+                import assemble_docs_site as ads
+
+                with tempfile.TemporaryDirectory() as tmp:
+                    dest = Path(tmp) / "verify"
+                    ads.extract_archive_safely(archive, dest)
+                    assert (dest / "index.html").is_file(), "index.html missing after safe extract"
+            else:
+                with tarfile.open(archive, mode="r:gz") as tar:
+                    names = {m.name.lstrip("./") for m in tar.getmembers()}
+                    assert "index.html" in names, "index.html missing in archive"
+            print(f"[ok] Verified archive {archive.name} ({archive.stat().st_size:,} bytes)")
+            PY
+          fi
+
+          PDF_SRC="docs/build/latex/SUEWS.pdf"
+          PDF_OUT="suews-docs-${RELEASE_TAG}.pdf"
+          if [ ! -s "${PDF_SRC}" ]; then
+            echo "::error::${PDF_SRC} was not generated."
             exit 1
           fi
-          if grep -q "Development Version:" docs/build/html/index.html; then
-            echo "::error::Release docs index.html still contains a Development Version banner."
+          head -c 5 "${PDF_SRC}" | grep -q '^%PDF-' || {
+            echo "::error::${PDF_SRC} is not a valid PDF file."
             exit 1
+          }
+          cp "${PDF_SRC}" "${PDF_OUT}"
+          if [ -n "${DOCS_REVISION}" ]; then
+            .venv/bin/python - <<'PY'
+            import os
+            from pathlib import Path
+            import sys
+
+            from sphinx.util import texescape
+
+            texescape.init()
+            rev = os.environ["DOCS_REVISION"]
+            tex = Path("docs/build/latex/SUEWS.tex").read_text(encoding="utf-8")
+            raw_marker = f"docs {rev}"
+            escaped_marker = texescape.escape(raw_marker)
+            if escaped_marker not in tex and raw_marker not in tex:
+                print(
+                    f"::error::Expected revision marker {escaped_marker!r} "
+                    f"(or {raw_marker!r}) not found in SUEWS.tex."
+                )
+                sys.exit(1)
+            PY
+            cp "${PDF_SRC}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf"
           fi
-          ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
-          tar -czf "${ARCHIVE}" -C docs/build/html .
-          .venv/bin/python - <<'PY'
-          import os
-          from pathlib import Path
-          import sys
-          import tempfile
-
-          sys.path.insert(0, "scripts/suews")
-          import assemble_docs_site as ads
-
-          archive = Path(f"suews-docs-{os.environ['RELEASE_TAG']}.tar.gz")
-          with tempfile.TemporaryDirectory() as tmp:
-              dest = Path(tmp) / "verify"
-              ads.extract_archive_safely(archive, dest)
-              assert (dest / "index.html").is_file(), "index.html missing after safe extract"
-          print(f"[ok] Verified archive {archive.name} ({archive.stat().st_size:,} bytes)")
-          PY
+          echo "[ok] Verified PDF ${PDF_OUT} ($(wc -c < "${PDF_OUT}") bytes)"
 
       - name: Upload archive to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ steps.tag.outputs.value }}
+          DOCS_REVISION: ${{ steps.tag.outputs.docs_revision }}
+          PDF_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.pdf_only && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          ARCHIVE="suews-docs-${RELEASE_TAG}.tar.gz"
-          gh release upload "${RELEASE_TAG}" "${ARCHIVE}" --repo "${GH_REPO}" --clobber
+          # Upload canonical assets first (with --clobber), then seal the
+          # revision by uploading the immutable snapshot PDF WITHOUT --clobber.
+          # Because the pre-build check already verified the snapshot does not
+          # exist, any failure before the final snapshot upload leaves the same
+          # docs_revision cleanly retryable without leaving a stale snapshot.
+          CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.pdf")
+          if [ "${PDF_ONLY}" != "true" ]; then
+            CANONICAL_ASSETS=("suews-docs-${RELEASE_TAG}.tar.gz" "${CANONICAL_ASSETS[@]}")
+          fi
+          gh release upload "${RELEASE_TAG}" "${CANONICAL_ASSETS[@]}" --repo "${GH_REPO}" --clobber
+          if [ -n "${DOCS_REVISION}" ]; then
+            gh release upload "${RELEASE_TAG}" "suews-docs-${RELEASE_TAG}-${DOCS_REVISION}.pdf" --repo "${GH_REPO}"
+          fi

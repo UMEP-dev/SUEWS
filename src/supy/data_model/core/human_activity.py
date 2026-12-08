@@ -25,7 +25,7 @@ from ..validation.core.utils import (
     validate_only_when_complete,
     warn_missing_params,
 )
-from .field_renames import CO2PARAMS_RENAMES, apply_field_renames
+from .field_names import rename_old_spellings
 from .read_when import (
     EMISSIONS,
     IRRIGATION_WEEKDAYS,
@@ -1651,7 +1651,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
             inst._sync_emissions_validation_state(active=True)
             return inst
 
-        renamed = apply_field_renames(dict(data), CO2PARAMS_RENAMES, cls.__name__)
+        renamed = rename_old_spellings(dict(data), cls.__name__)
         stashed: dict[str, Any] = {}
         stripped: dict[str, Any] = {}
         for key, val in renamed.items():
@@ -1751,7 +1751,7 @@ class CO2Params(DataModelBase):  # TODO: May need to add the RefValue to the pro
     @classmethod
     def _rename_co2_fields(cls, values):
         if isinstance(values, dict):
-            return apply_field_renames(values, CO2PARAMS_RENAMES, cls.__name__)
+            return rename_old_spellings(values, cls.__name__)
         return values
 
     # Sample/range metadata values below are derived from:

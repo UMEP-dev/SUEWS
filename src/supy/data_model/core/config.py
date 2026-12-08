@@ -84,6 +84,7 @@ from .surface import (
     WallLayer,
 )
 from . import exit_gate
+from .field_names import refuse_spelling_clashes
 from .type import (
     DataModelBase,
     RefValue,
@@ -9613,7 +9614,13 @@ class SUEWSConfig(DataModelBase):
         snapshot gates the site-completeness checks, so validating a mapping
         without it silently skips them. Returns the prepared copy and whether
         the input declared ``schema_version``.
+
+        A mapping that spells one field two ways (by the field-name ledger's
+        identity, over the whole schema lineage) is refused here, before any
+        model validator renames a key: :class:`SpellingClashError` names every
+        spelling with its role.
         """
+        refuse_spelling_clashes(config_data)
         # Work on a copy so the caller's dict is never mutated (validators
         # such as the legacy output_file coercion pop keys in place).
         config_data = cls._prepare_radiation_memory_input(deepcopy(config_data))

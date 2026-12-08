@@ -29,6 +29,7 @@ import pytest
 import yaml
 
 from supy._env import trv_supy_module
+from supy.data_model.core import field_names
 
 pytestmark = [pytest.mark.unit, pytest.mark.contract("C-MIGRATE", "C-ROUNDTRIP")]
 
@@ -471,9 +472,14 @@ class TestDeprecationWarnings:
             warnings.simplefilter("always", DeprecationWarning)
             model_cls(**{old_name: sample_value})
         messages = [str(w.message) for w in captured if issubclass(w.category, DeprecationWarning)]
-        assert any(old_name in msg and new_name in msg for msg in messages), (
-            f"Expected deprecation warning for {old_name} -> {new_name}, got {messages}"
-        )
+        # One warning per old spelling, naming the field's name today (the
+        # field-name ledger, #2690); new_name may itself be a later old spelling.
+        today = field_names.old_spellings(model_cls.__name__).get(new_name, new_name)
+        assert field_names.old_spellings(model_cls.__name__)[old_name] == today
+        assert any(
+            f"'{old_name}' is deprecated" in msg and f"'{today}'" in msg
+            for msg in messages
+        ), f"Expected deprecation warning for {old_name} -> {today}, got {messages}"
 
     @pytest.mark.parametrize(
         "model_cls, old_name, new_name",
@@ -651,7 +657,10 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="nested 'stebbs'.*flat STEBBS"):
+            with pytest.raises(
+                ValueError,
+                match="nested 'stebbs'.*flat STEBBS|More than one spelling of a field",
+            ):
                 ModelPhysics(**payload)
 
     @pytest.mark.parametrize(
@@ -689,7 +698,7 @@ class TestStebbsPhysicsFold:
 
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
-            with pytest.raises(ValueError, match="Use only"):
+            with pytest.raises(ValueError, match="More than one spelling of a field"):
                 ModelPhysics(**payload)
 
     def test_single_fold_deprecation_warning(self):
@@ -823,12 +832,16 @@ class TestStebbsPhysicsFold:
 
 class TestConflictDetection:
     def test_both_fused_and_final_raises(self):
-        with pytest.raises(ValueError, match="both .* and .* are present"):
+        with pytest.raises(
+            ValueError, match="'netradiationmethod' \\(old spelling, replaced at schema"
+        ):
             ModelPhysics(netradiationmethod=3, net_radiation=2)
 
     def test_both_cat1_intermediate_and_final_raises(self):
         """Schema 2026.5 spelling clashes with Schema 2026.5.dev2 spelling (#1321)."""
-        with pytest.raises(ValueError, match="both .* and .* are present"):
+        with pytest.raises(
+            ValueError, match="'net_radiation_method' \\(old spelling, replaced at schema"
+        ):
             ModelPhysics(net_radiation_method=3, net_radiation=2)
 
 
@@ -1133,7 +1146,7 @@ class TestLegacyAnohmNames:
         assert not {"chanohm", "cpanohm", "kkanohm"} & set(paved)
 
     def test_both_spellings_conflict(self):
-        with pytest.raises(ValueError, match="both 'chanohm'"):
+        with pytest.raises(ValueError, match="'chanohm' \\(old spelling, replaced at"):
             SurfaceProperties(chanohm=1.0, ch_anohm=2.0)
 
 

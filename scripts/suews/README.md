@@ -20,6 +20,26 @@ SUEWS_CI_METRICS=ci-metrics.json \
 
 When `GITHUB_STEP_SUMMARY` is set, the plugin also appends a Markdown summary.
 
+### Certification
+
+Each document the plugin writes says whether it is complete. The plugin
+records, additively to schema version 2, the collectors that failed
+(`result.collection_errors`, node id and a short reason, with or without
+xdist workers), whether the session was interrupted (`result.interrupted`),
+and per test whether pytest logged its teardown report
+(`tests[].teardown_finished`): a test counts as finished only then, since a
+session interrupted in a teardown has already logged that test's outcome.
+`certification` holds `complete` and the `reasons` it is not, from
+`validate_lane_document`, the one statement of what a complete lane document
+carries. A complete document comes from a session with no collection errors,
+not interrupted, that exited 0 or 1 (or 5, having collected nothing); every
+inventory node has a record with a terminal outcome and a logged teardown; the
+records' outcomes add up to `result.outcomes`; and every field that
+`check_core_guard.py`, `check_cost_markers.py`, `check_test_duration.py` and
+the step summary read is present with the type they expect, counts being
+non-negative integers (never `true` or `1.0`). Each check in
+`validate_lane_document` names the consumer function that reads its field.
+
 ### Merging a second, serial pass
 
 A lane may run part of its selection in a second pytest invocation without
@@ -51,21 +71,18 @@ writes the lane's document from the two:
   outcomes and leaves the exit status to the first, but its collection time
   and resource use still count.
 
-Before merging, each document must describe a finished session, whatever its
-exit status: every per-test record has a terminal outcome (one of `passed`,
-`failed`, `skipped`, `xfailed`, `xpassed`), those outcomes add up to
-`result.outcomes`, and the records reproduce the inventory. A session that
-stopped part-way can list every collected test while the last has no
-outcome, so all three are checked. The merge also refuses documents of
-another schema version, documents lacking a field it reads or carrying it
-with the wrong type, and a node id that ran in both passes.
+The merge accepts a document only if its `certification.complete` is true and
+it still passes `validate_lane_document`, so a file edited after the plugin
+wrote it is refused; it also refuses a node id that ran in both passes, and
+certifies the merged document with the same function.
 
 `LANE_DOCUMENT` is written only when the merge succeeds and its summary
-renders. On any failure (an input missing, unreadable or not JSON, a field the
-summary reads missing, a refused merge, a failed write) the
-command exits 1 and leaves no file at `LANE_DOCUMENT`, removing one left there
-earlier, so the lane publishes no metrics rather than a document that covers
-one pass. It refuses an output path that names either input.
+renders. On any failure (an input missing, unreadable or not JSON, not
+certified complete or failing `validate_lane_document`, a refused merge, a
+failed write) the command exits 1 and leaves no file at `LANE_DOCUMENT`,
+removing one left there earlier, so the lane publishes no metrics rather than
+a document that covers one pass. It refuses an output path that names either
+input.
 
 When `GITHUB_STEP_SUMMARY` is set the command appends one block: after a
 merge, the lane document's table, whose worker rows are labelled as the

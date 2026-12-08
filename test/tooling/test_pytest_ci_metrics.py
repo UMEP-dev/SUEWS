@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -13,13 +14,15 @@ from typing import Any
 
 import pytest
 
-from scripts.suews import pytest_ci_metrics
+from scripts.lint import check_cost_markers, check_test_duration
+from scripts.suews import check_core_guard, pytest_ci_metrics
 from scripts.suews.pytest_ci_metrics import (
     HARDWARE_TEXT_LIMIT,
     ProcfsSampler,
     process_peak_rss_bytes,
     read_proc_process,
     runner_hardware,
+    validate_lane_document,
 )
 
 pytestmark = [
@@ -113,7 +116,9 @@ def test_skipped():
 
     assert metrics["schema_version"] == 2
     assert metrics["result"] == {
+        "collection_errors": [],
         "exit_code": 0,
+        "interrupted": False,
         "outcomes": {
             "failed": 0,
             "passed": 3,
@@ -126,6 +131,7 @@ def test_skipped():
         "node_count": 4,
         "node_id_sha256": expected_hash,
     }
+    assert metrics["certification"] == {"complete": True, "reasons": []}
     _assert_per_test_records(metrics["tests"], node_ids)
     assert metrics["execution"] == {
         "effective_worker_count": 1,
@@ -203,6 +209,7 @@ def _assert_per_test_records(records: list[dict[str, Any]], node_ids: list[str])
     phase_keys = {"setup", "call", "teardown", "total"}
     for record in records:
         assert record["cpu_method"] == "os.times"
+        assert record["teardown_finished"] is True
         assert set(record["cpu_seconds"]) == phase_keys
         assert set(record["wall_seconds"]) == phase_keys
         for measurement in (record["cpu_seconds"], record["wall_seconds"]):
@@ -700,6 +707,290 @@ def test_runner_hardware_reports_the_interpreter_cpu_count(
     assert hardware["logical_cpus"] == count
 
 
+# --- certifying a document --------------------------------------------------
+
+_HEALTHY_SOURCE = """\
+import pytest
+
+
+@pytest.mark.parametrize("case", range(3))
+def test_fine(case):
+    assert case >= 0
+"""
+
+_BROKEN_SOURCE = """\
+import not_a_module_for_the_metrics_probe
+
+
+def test_never_collected():
+    pass
+"""
+
+_TEARDOWN_INTERRUPT_SOURCE = """\
+import pytest
+
+
+@pytest.fixture
+def interrupts_on_teardown():
+    yield
+    raise KeyboardInterrupt
+
+
+def test_first():
+    pass
+
+
+def test_last(interrupts_on_teardown):
+    pass
+"""
+
+
+@pytest.mark.e2e
+@pytest.mark.parametrize("workers", ["0", "2"])
+def test_a_collection_error_is_recorded_and_never_certified(
+    tmp_path: Path, workers: str
+) -> None:
+    """One module that fails to import leaves the document uncertified.
+
+    Without workers pytest stops at the error (status 2). With xdist the
+    workers run the other modules and the session exits 1, so only the
+    recorded error tells the run from one with an ordinary failure.
+    """
+    (tmp_path / "test_fine.py").write_text(_HEALTHY_SOURCE, encoding="utf-8")
+    (tmp_path / "test_broken.py").write_text(_BROKEN_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "-n", workers)
+
+    _assert_status(run, 2 if workers == "0" else 1)
+    document = json.loads(metrics_path.read_text(encoding="utf-8"))
+    assert document["result"]["collection_errors"] == [
+        {
+            "node_id": "test_broken.py",
+            "reason": "ModuleNotFoundError: No module named "
+            "'not_a_module_for_the_metrics_probe'",
+        }
+    ]
+    assert document["result"]["interrupted"] is (workers == "0")
+    certification = document["certification"]
+    assert certification["complete"] is False
+    assert any(
+        reason.startswith("collection errors (1): test_broken.py: ")
+        for reason in certification["reasons"]
+    )
+    assert certification["reasons"] == validate_lane_document(document)
+
+    serial_path = _write(tmp_path / "serial.json", _pass_document(["z.py::t9"]))
+    lane_path = tmp_path / "ci-metrics" / "unit.json"
+    merge = _run_merge(lane_path, metrics_path, serial_path, tmp_path / "summary.md")
+    _assert_status(merge, 1)
+    assert "parallel pass: not certified complete (" in merge.stderr
+    assert "collection errors (1): test_broken.py: " in merge.stderr
+    assert not lane_path.exists()
+
+
+@pytest.mark.e2e
+def test_an_interruption_in_the_last_teardown_is_never_certified(
+    tmp_path: Path,
+) -> None:
+    """A test whose outcome was logged but whose teardown never was is unfinished."""
+    (tmp_path / "test_td.py").write_text(_TEARDOWN_INTERRUPT_SOURCE, encoding="utf-8")
+    metrics_path = tmp_path / "metrics.json"
+
+    run = _run_plugin(tmp_path, metrics_path, "-n", "0")
+
+    _assert_status(run, 2)
+    document = json.loads(metrics_path.read_text(encoding="utf-8"))
+    by_node = {record["node_id"]: record for record in document["tests"]}
+    assert by_node["test_td.py::test_first"]["teardown_finished"] is True
+    last = by_node["test_td.py::test_last"]
+    assert last["outcome"] == "passed"
+    assert last["teardown_finished"] is False
+    assert document["result"]["interrupted"] is True
+    reasons = document["certification"]["reasons"]
+    assert document["certification"]["complete"] is False
+    assert "the session was interrupted" in reasons
+    assert (
+        "tests whose teardown report was never logged (1): test_td.py::test_last"
+        in reasons
+    )
+
+
+def test_a_complete_document_has_no_reasons() -> None:
+    """The fixture builder makes what the plugin certifies, so it validates clean."""
+    document = _pass_document(["a.py::t1", "b.py::t2"])
+
+    assert validate_lane_document(document) == []
+    assert document["certification"] == {"complete": True, "reasons": []}
+
+
+def _edited(edit: Any) -> dict[str, Any]:
+    """Return a copy of a complete one-test document after ``edit`` changed it."""
+    document = copy.deepcopy(_pass_document(["a.py::t1"]))
+    edit(document)
+    return document
+
+
+def _drop(mapping: dict[str, Any], key: str) -> None:
+    del mapping[key]
+
+
+@pytest.mark.parametrize(
+    ("edit", "reason"),
+    [
+        (lambda d: d["result"]["outcomes"].update(passed=True), "result.outcomes is"),
+        (lambda d: d["result"]["outcomes"].update(passed=1.0), "result.outcomes is"),
+        (lambda d: d["result"]["outcomes"].update(skipped=-1), "result.outcomes is"),
+        (lambda d: d["result"].update(exit_code=False), "result.exit_code is"),
+        (lambda d: d["inventory"].update(node_count=True), "inventory.node_count is"),
+        (lambda d: d["inventory"].update(node_count=1.0), "inventory.node_count is"),
+        (
+            lambda d: d["resources"].update(sample_count=3.0),
+            "resources.sample_count is",
+        ),
+        (
+            lambda d: d["execution"].update(effective_worker_count=True),
+            "execution.effective_worker_count is",
+        ),
+        (
+            lambda d: d["warnings"].append({
+                "category": "UserWarning",
+                "count": True,
+                "fingerprint": "f",
+                "message": "m",
+                "normalised_message": "m",
+            }),
+            "warnings is",
+        ),
+    ],
+    ids=[
+        "outcome-bool",
+        "outcome-float",
+        "outcome-negative",
+        "exit-code-bool",
+        "node-count-bool",
+        "node-count-float",
+        "sample-count-float",
+        "worker-count-bool",
+        "warning-count-bool",
+    ],
+)
+def test_counts_must_be_non_negative_ints(edit: Any, reason: str) -> None:
+    """A bool or a float is refused wherever a count is read, even if it equals one."""
+    reasons = validate_lane_document(_edited(edit))
+
+    assert any(text.startswith(reason) for text in reasons), reasons
+
+
+@pytest.mark.parametrize(
+    ("edit", "reason"),
+    [
+        (
+            lambda d: d["tests"][0].update(teardown_finished=False),
+            "tests whose teardown report was never logged (1): a.py::t1",
+        ),
+        (
+            lambda d: d["tests"][0].update(outcome=None),
+            "tests without a terminal outcome (1): a.py::t1",
+        ),
+        (
+            lambda d: _drop(d["tests"][0], "markers"),
+            "tests without a valid markers (1): a.py::t1",
+        ),
+        (
+            lambda d: d["tests"][0].update(marker_reasons=[]),
+            "tests without a valid marker_reasons (1): a.py::t1",
+        ),
+        (
+            lambda d: _drop(d["tests"][0]["cpu_seconds"], "total"),
+            "tests without a valid cpu_seconds (1): a.py::t1",
+        ),
+        (
+            lambda d: d["tests"][0]["wall_seconds"].update(call="0.1"),
+            "tests without a valid wall_seconds (1): a.py::t1",
+        ),
+        (
+            lambda d: d["tests"][0].update(node_id=""),
+            "tests without a valid node_id (1): tests[0]",
+        ),
+        (lambda d: _drop(d, "environment"), "missing environment"),
+        (lambda d: d["warnings"].append({"count": 1}), "warnings is"),
+        (
+            lambda d: d["result"]["collection_errors"].append({
+                "node_id": "b.py",
+                "reason": "ImportError",
+            }),
+            "collection errors (1): b.py: ImportError",
+        ),
+        (
+            lambda d: d["result"].update(interrupted=True),
+            "the session was interrupted",
+        ),
+        (lambda d: _drop(d["result"], "interrupted"), "missing result.interrupted"),
+        (lambda d: d["result"].update(exit_code=2), "result.exit_code is 2"),
+        (
+            lambda d: d["result"].update(exit_code=5),
+            "exit status 5 (no tests) beside 1 collected tests",
+        ),
+        (
+            lambda d: d["tests"].append(copy.deepcopy(d["tests"][0])),
+            "node ids repeated in the per-test records (1): a.py::t1",
+        ),
+        (
+            lambda d: d["result"]["outcomes"].update(passed=2),
+            "the per-test outcomes",
+        ),
+        (
+            lambda d: d["inventory"].update(node_count=2),
+            "the per-test records (1 tests) do not reproduce the inventory",
+        ),
+        (lambda d: d.update(schema_version=3), "schema_version is 3"),
+        (
+            lambda d: d["resources"]["controller_peak_rss_bytes"].update(value=None),
+            "resources.controller_peak_rss_bytes is",
+        ),
+    ],
+    ids=[
+        "teardown-not-logged",
+        "no-outcome",
+        "no-markers",
+        "marker-reasons-not-a-mapping",
+        "cpu-phase-missing",
+        "wall-phase-as-text",
+        "empty-node-id",
+        "no-environment",
+        "warning-the-summary-cannot-render",
+        "collection-error",
+        "interrupted",
+        "interruption-not-recorded",
+        "interrupted-exit-status",
+        "status-five-beside-tests",
+        "repeated-node",
+        "outcome-count-mismatch",
+        "inventory-mismatch",
+        "schema-mismatch",
+        "measurement-without-value",
+    ],
+)
+def test_the_validator_names_each_defect(edit: Any, reason: str) -> None:
+    """Each field a consumer reads, and each sign of an unfinished run, is checked."""
+    reasons = validate_lane_document(_edited(edit))
+
+    assert any(text.startswith(reason) for text in reasons), reasons
+
+
+def test_the_validator_reads_what_the_consumers_read() -> None:
+    """The phases, outcomes, statuses and version match the lane readers' own."""
+    assert pytest_ci_metrics.RECORD_PHASES == check_cost_markers.PHASES
+    assert set(pytest_ci_metrics.OUTCOME_NAMES) == check_cost_markers.KNOWN_OUTCOMES
+    assert pytest_ci_metrics.SCHEMA_VERSION == check_cost_markers.METRICS_SCHEMA_VERSION
+    assert (
+        set(pytest_ci_metrics.COMPLETE_EXIT_CODES)
+        - {pytest_ci_metrics.NO_TESTS_COLLECTED}
+        == check_test_duration._COMPLETE_EXIT_CODES
+    )
+
+
 # --- merging a serial pass (gh#2705) ----------------------------------------
 
 _SPLIT_SOURCE = """\
@@ -739,6 +1030,21 @@ def _run_metrics_pass(
     tmp_path: Path, metrics_path: Path, *pytest_args: str, summary: Path | None = None
 ) -> subprocess.CompletedProcess[str]:
     """Run the sample tree once under the metrics plugin, as the source lane does."""
+    return _run_plugin(
+        tmp_path,
+        metrics_path,
+        "test_split.py",
+        "-o",
+        "markers=serial",
+        *pytest_args,
+        summary=summary,
+    )
+
+
+def _run_plugin(
+    tmp_path: Path, metrics_path: Path, *pytest_args: str, summary: Path | None = None
+) -> subprocess.CompletedProcess[str]:
+    """Run pytest in ``tmp_path`` under the metrics plugin with ``pytest_args``."""
     env = os.environ.copy()
     env.update({
         "PYTHONPATH": os.pathsep.join(
@@ -756,10 +1062,7 @@ def _run_metrics_pass(
             str(tmp_path),
             "-p",
             "scripts.suews.pytest_ci_metrics",
-            "test_split.py",
             "-q",
-            "-o",
-            "markers=serial",
             *pytest_args,
         ],
         cwd=tmp_path,
@@ -847,7 +1150,9 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
         merged["result"]
         == one_pass["result"]
         == {
+            "collection_errors": [],
             "exit_code": 1,
+            "interrupted": False,
             "outcomes": {
                 "failed": 1,
                 "passed": 5,
@@ -857,6 +1162,7 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
             },
         }
     )
+    assert merged["certification"] == {"complete": True, "reasons": []}
     node_ids = [record["node_id"] for record in merged["tests"]]
     assert node_ids == sorted(record["node_id"] for record in one_pass["tests"])
     by_node = {record["node_id"]: record for record in merged["tests"]}
@@ -893,6 +1199,55 @@ def test_merged_serial_pass_matches_one_pass_over_the_same_selection(
     assert "| Worker finish skew (parallel pass) |" in summary
     assert "| Serial pass tests | 2 |" in summary
     assert "| Serial pass session |" in summary
+
+
+@pytest.mark.e2e
+def test_a_merged_lane_document_reads_cleanly_in_its_consumers(
+    tmp_path: Path,
+) -> None:
+    """The lane's real readers take every record of a certified merged document.
+
+    The document is named as a source lane names it, so each reader infers its
+    lane and none skips it; each reader then accounts for every collected test
+    without an invalid measurement.
+    """
+    (tmp_path / "test_split.py").write_text(_SPLIT_SOURCE, encoding="utf-8")
+    parallel_path = tmp_path / "parallel.json"
+    serial_path = tmp_path / "serial.json"
+    lane_dir = tmp_path / "ci-metrics"
+    lane_path = lane_dir / "unit-cp312-manylinux-x86_64.json"
+    _run_metrics_pass(tmp_path, parallel_path, "-m", "not serial", "-n", "2")
+    _run_metrics_pass(tmp_path, serial_path, "-m", "serial", "-n", "0")
+    merge = _run_merge(lane_path, parallel_path, serial_path, tmp_path / "summary.md")
+    _assert_status(merge, 0)
+    merged = json.loads(lane_path.read_text(encoding="utf-8"))
+    assert merged["certification"] == {"complete": True, "reasons": []}
+    outcomes = {record["node_id"]: record["outcome"] for record in merged["tests"]}
+    assert len(outcomes) == merged["inventory"]["node_count"] == 7
+
+    for phase in check_cost_markers.PHASES:
+        skipped: list[str] = []
+        costs, sources = check_cost_markers.load_tests(
+            [lane_dir], phase=phase, skipped=skipped
+        )
+        assert (skipped, sources) == ([], [lane_path.name])
+        assert {cost.node_id: cost.outcome for cost in costs} == outcomes
+        assert {cost.axis for cost in costs} == {"unit"}
+
+    skipped = []
+    (artefact,) = check_test_duration.load_artefacts([lane_dir], skipped=skipped)
+    assert skipped == []
+    assert artefact.lane == "unit"
+    assert artefact.invalid_measurement_count == 0
+    assert artefact.session_metadata_invalid is False
+    assert artefact.collected_count == artefact.recorded_outcome_count == 7
+    assert {cost.node_id for cost in artefact.tests} == set(outcomes)
+    assert check_test_duration._check_session_completeness([artefact]) is None
+
+    lanes, _ = check_core_guard.load_lanes(lane_dir, schema=2)
+    ((key, (shard,)),) = lanes.items()
+    assert key == ("unit", "cp312", "manylinux", "x86_64")
+    assert shard.outcomes == outcomes
 
 
 @pytest.mark.e2e
@@ -948,14 +1303,29 @@ def _pass_document(
     tree_rss: int = 100,
     controller_rss: int = 100,
 ) -> dict[str, Any]:
-    """Build a minimal schema-2 document whose tests all passed."""
+    """Build a schema-2 document whose tests all passed, certified as the plugin would.
+
+    Each per-test record carries every field the lane's consumers read, so the
+    document is complete unless an argument makes it otherwise (an exit
+    status of 2 to 4, or an inventory the records do not reproduce).
+    """
     inventory_ids = node_ids if inventory_ids is None else inventory_ids
-    return {
+    document = {
         "schema_version": 2,
         "generated_at": "2026-12-07T00:00:00Z",
-        "environment": {"github_job": "source_lane"},
+        "environment": {
+            "github_job": "source_lane",
+            "hardware": {
+                "cpu_model": "Fixture CPU",
+                "logical_cpus": 4,
+                "machine_product": None,
+                "machine_vendor": None,
+            },
+        },
         "result": {
+            "collection_errors": [],
             "exit_code": exit_code,
+            "interrupted": False,
             "outcomes": {
                 "failed": 0,
                 "passed": len(node_ids),
@@ -993,8 +1363,25 @@ def _pass_document(
                 "bytes", controller_rss
             ),
         },
-        "tests": [{"node_id": node, "outcome": "passed"} for node in sorted(node_ids)],
+        "tests": [_test_record(node) for node in sorted(node_ids)],
         "warnings": [],
+    }
+    document["certification"] = pytest_ci_metrics.certification(document)
+    return document
+
+
+def _test_record(node_id: str, outcome: str = "passed") -> dict[str, Any]:
+    """Build one finished test's record with every field the plugin writes."""
+    seconds = {"setup": 0.01, "call": 0.1, "teardown": 0.01, "total": 0.12}
+    return {
+        "cpu_method": "os.times",
+        "cpu_seconds": dict(seconds),
+        "marker_reasons": {},
+        "markers": [],
+        "node_id": node_id,
+        "outcome": outcome,
+        "teardown_finished": True,
+        "wall_seconds": dict(seconds),
     }
 
 
@@ -1007,25 +1394,52 @@ def _interrupted_document() -> dict[str, Any]:
     """
     document = _pass_document(["a.py::t1", "a.py::t2"])
     document["tests"][-1]["outcome"] = None
+    document["tests"][-1]["teardown_finished"] = False
     document["result"]["outcomes"]["passed"] = 1
     document["result"]["exit_code"] = 2
+    document["result"]["interrupted"] = True
+    document["certification"] = pytest_ci_metrics.certification(document)
     return document
 
 
-def _with_outcome_counts(document: dict[str, Any], **counts: int) -> dict[str, Any]:
-    """Return ``document`` with some ``result.outcomes`` counts replaced."""
+def _with_outcome_counts(document: dict[str, Any], **counts: Any) -> dict[str, Any]:
+    """Return ``document`` with some ``result.outcomes`` counts replaced.
+
+    The certification is left as it was, as a hand edit would leave it.
+    """
     outcomes = {**document["result"]["outcomes"], **counts}
     return {**document, "result": {**document["result"], "outcomes": outcomes}}
 
 
+def _with_unlogged_teardown(document: dict[str, Any]) -> dict[str, Any]:
+    """Return ``document`` with its last teardown unlogged but still certified."""
+    edited = copy.deepcopy(document)
+    edited["tests"][-1]["teardown_finished"] = False
+    return edited
+
+
+def _with_collection_error(document: dict[str, Any]) -> dict[str, Any]:
+    """Return ``document`` as the plugin certifies it after a collection error."""
+    edited = copy.deepcopy(document)
+    edited["result"]["collection_errors"] = [
+        {"node_id": "c.py", "reason": "ImportError: broken"}
+    ]
+    edited["certification"] = pytest_ci_metrics.certification(edited)
+    return edited
+
+
+def _without(document: dict[str, Any], key: str) -> dict[str, Any]:
+    return {name: value for name, value in document.items() if name != key}
+
+
 @pytest.mark.parametrize(
     ("parallel_exit", "serial_exit", "expected"),
-    [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 2, 2), (2, 1, 2), (3, 1, 3)],
+    [(0, 0, 0), (1, 0, 1), (0, 1, 1), (1, 1, 1)],
 )
 def test_merged_exit_status_keeps_the_worse_pass(
     parallel_exit: int, serial_exit: int, expected: int
 ) -> None:
-    """A failure, interruption or internal error in either pass survives the merge."""
+    """A failure in either pass survives the merge."""
     merged = pytest_ci_metrics.merge_serial_pass(
         _pass_document(["a.py::t1"], exit_code=parallel_exit),
         _pass_document(["b.py::t2"], exit_code=serial_exit),
@@ -1037,6 +1451,27 @@ def test_merged_exit_status_keeps_the_worse_pass(
     cpu = merged["resources"]["process_tree_cpu_seconds"]
     assert cpu["value"] == pytest.approx(4.0)
     assert merged["resources"]["sample_count"] == 6
+
+
+@pytest.mark.parametrize("status", [2, 3, 4])
+@pytest.mark.parametrize("interrupted_pass", ["parallel", "serial"])
+def test_a_pass_that_did_not_run_its_selection_is_refused(
+    status: int, interrupted_pass: str
+) -> None:
+    """Exit status 2 to 4 (interrupted, internal or usage error) never certifies."""
+    passes = {
+        name: _pass_document(
+            [node_id], exit_code=status if name == interrupted_pass else 0
+        )
+        for name, node_id in (("parallel", "a.py::t1"), ("serial", "b.py::t2"))
+    }
+
+    with pytest.raises(
+        pytest_ci_metrics.MetricsMergeError,
+        match=rf"{interrupted_pass} pass: not certified complete "
+        rf"\(result\.exit_code is {status}",
+    ):
+        pytest_ci_metrics.merge_serial_pass(passes["parallel"], passes["serial"])
 
 
 def test_a_parallel_pass_that_selected_nothing_defers_to_the_serial_pass() -> None:
@@ -1129,17 +1564,18 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         (
             _pass_document(["a.py::t1"]),
             {**_pass_document(["b.py::t2"]), "schema_version": 3},
-            "schema version 3",
+            "serial pass: certified complete, but fails validation "
+            r"\(schema_version is 3",
         ),
         (
             _interrupted_document(),
             _pass_document(["b.py::t2"]),
-            "has no terminal outcome",
+            "parallel pass: not certified complete",
         ),
         (
             _interrupted_document(),
             _pass_document([], exit_code=5),
-            "has no terminal outcome",
+            "tests without a terminal outcome",
         ),
         (
             _pass_document(["a.py::t1"]),
@@ -1149,12 +1585,28 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         (
             _pass_document(["a.py::t1"]),
             _with_outcome_counts(_pass_document(["b.py::t2"]), error=1),
-            "do not add up to result.outcomes",
+            "result.outcomes is",
         ),
         (
             _pass_document(["a.py::t1"]),
             {**_pass_document(["b.py::t2"]), "tests": [{"node_id": "b.py::t2"}]},
-            "has no terminal outcome",
+            "tests without a terminal outcome",
+        ),
+        (
+            _pass_document(["a.py::t1"]),
+            _with_unlogged_teardown(_pass_document(["b.py::t2"])),
+            "serial pass: certified complete, but fails validation "
+            r"\(tests whose teardown report was never logged",
+        ),
+        (
+            _without(_pass_document(["a.py::t1"]), "certification"),
+            _pass_document(["b.py::t2"]),
+            r"parallel pass: not certified complete \(it carries no certification\)",
+        ),
+        (
+            _pass_document(["a.py::t1"]),
+            _with_collection_error(_pass_document(["b.py::t2"])),
+            r"serial pass: not certified complete \(collection errors \(1\)",
         ),
     ],
     ids=[
@@ -1166,6 +1618,9 @@ def test_an_unavailable_measurement_makes_the_merged_total_unknown() -> None:
         "outcome-count-mismatch",
         "unknown-outcome-count",
         "record-without-outcome",
+        "hand-edited-after-certification",
+        "uncertified",
+        "collection-error",
     ],
 )
 def test_a_merge_that_cannot_be_exact_is_refused(
@@ -1225,10 +1680,6 @@ def _run_merge_in_process(
     return status, output, summary
 
 
-def _without(document: dict[str, Any], key: str) -> dict[str, Any]:
-    return {name: value for name, value in document.items() if name != key}
-
-
 def _with_node_count(document: dict[str, Any], value: Any) -> dict[str, Any]:
     return {**document, "inventory": {**document["inventory"], "node_count": value}}
 
@@ -1253,13 +1704,30 @@ _SERIAL = _pass_document(["b.py::t2"])
         (_PARALLEL, "[1, 2]", "does not hold a JSON object", True),
         (_PARALLEL, _without(_SERIAL, "result"), "missing result", True),
         (_PARALLEL, _without(_SERIAL, "resources"), "missing resources", True),
-        (_PARALLEL, _with_node_count(_SERIAL, "1"), "is str, expected int", True),
-        (_PARALLEL, {**_SERIAL, "tests": {}}, "tests is dict", True),
+        (
+            _PARALLEL,
+            _with_node_count(_SERIAL, "1"),
+            "inventory.node_count is '1'",
+            True,
+        ),
+        (_PARALLEL, {**_SERIAL, "tests": {}}, "tests is {}", True),
         (_PARALLEL, _PARALLEL, "ran in both passes", True),
-        (_interrupted_document(), _SERIAL, "has no terminal outcome", True),
-        (_PARALLEL, _interrupted_document(), "has no terminal outcome", True),
-        (_PARALLEL, _with_bare_warning(_SERIAL), "KeyError: 'fingerprint'", True),
-        (_without(_PARALLEL, "environment"), _SERIAL, "KeyError: 'environment'", False),
+        (_interrupted_document(), _SERIAL, "not certified complete", True),
+        (_PARALLEL, _interrupted_document(), "not certified complete", True),
+        (_PARALLEL, _with_bare_warning(_SERIAL), "warnings is [", True),
+        (_without(_PARALLEL, "environment"), _SERIAL, "missing environment", False),
+        (
+            _PARALLEL,
+            _with_outcome_counts(_SERIAL, passed=True),
+            "result.outcomes is",
+            True,
+        ),
+        (
+            _PARALLEL,
+            _with_node_count(_SERIAL, 1.0),
+            "inventory.node_count is 1.0",
+            True,
+        ),
     ],
     ids=[
         "parallel-missing",
@@ -1276,6 +1744,8 @@ _SERIAL = _pass_document(["b.py::t2"])
         "serial-interrupted",
         "serial-warning-the-summary-cannot-render",
         "parallel-without-environment",
+        "serial-outcome-count-as-bool",
+        "serial-node-count-as-float",
     ],
 )
 def test_a_failed_merge_writes_no_lane_document_and_says_why(
@@ -1339,6 +1809,38 @@ def test_the_output_may_not_overwrite_an_input(
     assert "must differ from both input documents" in (
         tmp_path / "summary.md"
     ).read_text(encoding="utf-8")
+
+
+def test_an_input_beside_the_output_survives_the_merge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An input named like a fixed temporary file (``OUTPUT.tmp``) is never written."""
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    output = tmp_path / "x.json"
+    parallel = _write(tmp_path / "x.json.tmp", _PARALLEL)
+    serial = _write(tmp_path / "serial.json", _SERIAL)
+    before = {path: path.read_bytes() for path in (parallel, serial)}
+
+    status = pytest_ci_metrics.main([
+        "merge",
+        "--output",
+        str(output),
+        str(parallel),
+        str(serial),
+    ])
+
+    assert status == 0
+    assert {path: path.read_bytes() for path in (parallel, serial)} == before
+    assert json.loads(output.read_text(encoding="utf-8"))["certification"] == {
+        "complete": True,
+        "reasons": [],
+    }
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "serial.json",
+        "summary.md",
+        "x.json",
+        "x.json.tmp",
+    ]
 
 
 def test_a_successful_merge_writes_the_lane_document_and_labels_the_passes(

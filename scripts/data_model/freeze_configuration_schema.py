@@ -32,7 +32,9 @@ that differ, unless ``--force`` is given (to fix the generator only).
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
-and the canonical byte form. The closing rule is applied at export time,
+and the canonical byte form. The manifest records, under ``bases``, the base
+models of each configuration model of the release, taken from the
+release's own installed package in that environment. The closing rule is applied at export time,
 and the export fails if any object schema with named properties is left
 open to other keys.
 
@@ -373,6 +375,8 @@ def export(python: Path) -> tuple[bytes, dict]:
             ))
     if outputs[0][0] != outputs[1][0]:
         raise FreezeFailure("two exports of the same release gave different bytes")
+    if outputs[0][1].get("bases") != outputs[1][1].get("bases"):
+        raise FreezeFailure("two exports of the same release gave different bases")
     return outputs[0]
 
 
@@ -460,6 +464,7 @@ def prepare_release(version: str, work: Path) -> tuple[str, bytes, bytes]:
             f"{record['current_schema_version']!r}, expected {expected!r}"
         )
     manifest = {
+        "bases": record["bases"],
         "label": lineage,
         "release": version,
         "current_schema_version": record["current_schema_version"],
@@ -779,6 +784,18 @@ def _leaf_problems(lineage: str, release: str) -> list[str]:
         problems.append(
             f"{lineage}/{release}/schema.json leaves {len(left_open)} object "
             f"schemas open, first {left_open[0]}"
+        )
+    bases = manifest.get("bases")
+    if bases is not None and not (
+        isinstance(bases, dict)
+        and all(
+            isinstance(names, list) and all(isinstance(n, str) for n in names)
+            for names in bases.values()
+        )
+    ):
+        problems.append(
+            f"{lineage}/{release}/manifest.json: bases is not a map of model "
+            "name -> [base model names]"
         )
     expected = CURRENT_SCHEMA_VERSIONS.get(release)
     if expected is not None and manifest.get("current_schema_version") != expected:

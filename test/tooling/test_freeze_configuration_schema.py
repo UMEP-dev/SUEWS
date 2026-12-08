@@ -453,8 +453,9 @@ def test_install_refuses_a_wheel_whose_sha256_differs_from_pypi(
     assert all(str(work / "wheels" / wheel) not in c for c in installs)
 
 
+@pytest.mark.parametrize("differ", ["bytes", "bases"])
 def test_export_refuses_two_runs_that_differ(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, differ: str
 ) -> None:
     runs = []
 
@@ -462,12 +463,13 @@ def test_export_refuses_two_runs_that_differ(
         runs.append(command)
         schema = Path(command[command.index("--schema") + 1])
         out = Path(command[command.index("--out") + 1])
-        schema.write_bytes(b'{"run":%d}\n' % len(runs))
-        out.write_text("{}", encoding="utf-8")
+        schema.write_bytes(b'{"run":%d}\n' % (len(runs) if differ == "bytes" else 0))
+        bases = {"A": [f"B{len(runs)}" if differ == "bases" else "B"]}
+        out.write_text(json.dumps({"bases": bases}), encoding="utf-8")
         return freezer.subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
     monkeypatch.setattr(freezer.subprocess, "run", run)
-    with pytest.raises(freezer.FreezeFailure, match="gave different bytes"):
+    with pytest.raises(freezer.FreezeFailure, match=f"gave different {differ}"):
         freezer.export(tmp_path / "python")
     assert len(runs) == 2
 
@@ -632,6 +634,19 @@ def test_check_reports_a_schema_that_is_not_json(isolated: Path) -> None:
     assert freezer.check() == [f"{lineage}/{release}/schema.json is not a JSON object"]
 
 
+def test_check_reports_a_malformed_bases_map(isolated: Path) -> None:
+    lineage, release = _newest_frozen(isolated)
+    leaf = isolated / lineage / release
+    manifest = json.loads((leaf / "manifest.json").read_bytes())
+    manifest["bases"] = {"Loose": "Section"}
+    (leaf / "manifest.json").write_bytes(freezer.dump_json(manifest))
+    _write_index([])
+    assert freezer.check() == [
+        f"{lineage}/{release}/manifest.json: bases is not a map of model "
+        "name -> [base model names]"
+    ]
+
+
 def test_check_fails_on_an_open_but_self_consistent_leaf(isolated: Path) -> None:
     leaf = isolated / "2026.5" / "2026.6.5"
     schema = json.loads((leaf / "schema.json").read_bytes())
@@ -653,10 +668,19 @@ FAKE_PACKAGE = {
     "supy/__init__.py": f'__version__ = "{NEW_RELEASE}"\n',
     "supy/data_model/__init__.py": (
         "import json\n"
-        "from pathlib import Path\n\n\n"
-        "class SUEWSConfig:\n"
+        "from pathlib import Path\n\n"
+        "from pydantic import BaseModel\n\n\n"
+        "class Section(BaseModel):\n"
+        "    pass\n\n\n"
+        "class Loose(Section):\n"
+        "    x: float = 0.0\n\n\n"
+        "class Plain(BaseModel):\n"
+        "    y: int = 0\n\n\n"
+        "class SUEWSConfig(Section):\n"
+        "    loose: Loose | None = None\n"
+        "    plain: list[Plain] = []\n\n"
         "    @classmethod\n"
-        "    def model_json_schema(cls):\n"
+        "    def model_json_schema(cls, *args, **kwargs):\n"
         "        path = Path(__file__).with_name('export.json')\n"
         "        return json.loads(path.read_text(encoding='utf-8'))\n"
     ),
@@ -829,6 +853,9 @@ def test_main_writes_the_leaf_and_drops_the_tag_from_pending(
     assert schema["$defs"]["Loose"]["additionalProperties"] is False
     manifest = json.loads((leaf / "manifest.json").read_bytes())
     assert manifest["opened_before_closing"] == ["#", "Loose"]
+    # Reached through Optional and list annotations; Plain has no base model
+    # other than BaseModel, so it is left out.
+    assert manifest["bases"] == {"Loose": ["Section"], "SUEWSConfig": ["Section"]}
     assert freezer.read_pending() == []
     assert freezer.check() == []
 

@@ -12,7 +12,8 @@ object schema with named properties is left open or if a schema keyword
 holds a form the walker does not handle (``SCHEMA_FORMS``), writes it as canonical
 bytes to ``--schema`` and writes a small JSON record to ``--out``: the
 package's ``CURRENT_SCHEMA_VERSION``, the defs the export left open before
-closing, and the versions the export was made with.
+closing, the base models of each configuration model (``model_bases``) and
+the versions the export was made with.
 
 Usage (normally driven by ``freeze_configuration_schema.py``)::
 
@@ -211,6 +212,50 @@ def import_config_class():
     raise SystemExit("SUEWSConfig is not importable from supy.data_model")
 
 
+def model_bases(config_cls) -> dict[str, list[str]]:
+    """Return ``{model name: [base model names]}`` for the models of the release.
+
+    The models are ``config_cls`` and every pydantic model reachable from it
+    through field annotations (``typing.get_args`` followed recursively).
+    Each model's bases are the pydantic models in its MRO after itself,
+    ``BaseModel`` excluded, in MRO order; a model with no such base is left
+    out. Models are keyed by class name.
+    """
+    import typing
+
+    from pydantic import BaseModel
+
+    seen: dict[type, None] = {}
+
+    def held(annotation: Any) -> list[Any]:
+        found = [annotation]
+        for arg in typing.get_args(annotation):
+            found += held(arg)
+        return found
+
+    def walk(cls: type) -> None:
+        if cls in seen:
+            return
+        seen[cls] = None
+        for field in cls.model_fields.values():
+            for item in held(field.annotation):
+                if isinstance(item, type) and issubclass(item, BaseModel):
+                    walk(item)
+
+    walk(config_cls)
+    lineage = {
+        cls.__name__: [
+            base.__name__
+            for base in cls.__mro__
+            if isinstance(base, type)
+            and issubclass(base, BaseModel)
+            and base is not BaseModel
+        ]
+        for cls in seen
+    }
+    return {name: mro[1:] for name, mro in sorted(lineage.items()) if mro[1:]}
+
+
 def package_schema_version() -> str:
     """Return the package's own ``CURRENT_SCHEMA_VERSION`` constant."""
     for name in (
@@ -237,6 +282,7 @@ def main(argv=None) -> int:
         warnings.simplefilter("ignore")
         config_cls = import_config_class()
         export = config_cls.model_json_schema()
+        bases = model_bases(config_cls)
     try:
         schema, opened = close_schema(export)
         require_closed(schema)
@@ -250,6 +296,7 @@ def main(argv=None) -> int:
     import supy
 
     record = {
+        "bases": bases,
         "current_schema_version": package_schema_version(),
         "opened_before_closing": opened,
         "package_version": getattr(supy, "__version__", None),

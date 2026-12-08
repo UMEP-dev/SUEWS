@@ -17,7 +17,9 @@ Each leaf holds:
   JSON;
 * ``manifest.json`` -- the digest of ``schema.json`` and provenance: the
   wheel and its sha256, the interpreter and pydantic versions of the
-  export, and the release's ``CURRENT_SCHEMA_VERSION`` constant.
+  export, the release's ``CURRENT_SCHEMA_VERSION`` constant, and
+  ``bases``, the base models of each configuration model of the release
+  (``{model name: [base model names]}``, from the release's own package).
 
 ``artefacts/index.json`` maps each lineage to ``{release: digest}``, the
 digest being the sha256 of the leaf's ``manifest.json``, and lists in

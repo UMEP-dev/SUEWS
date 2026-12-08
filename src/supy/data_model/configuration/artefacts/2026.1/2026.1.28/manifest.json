@@ -1,4 +1,133 @@
 {
+ "bases": {
+  "BldgsProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "BsoilProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "DectrProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "EvetrProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "GrassProperties": [
+   "VegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "InitialStateBldgs": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateBsoil": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateDectr": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStateEvetr": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStateGrass": [
+   "InitialStateVeg",
+   "SurfaceInitialState"
+  ],
+  "InitialStatePaved": [
+   "SurfaceInitialState"
+  ],
+  "InitialStateWater": [
+   "SurfaceInitialState"
+  ],
+  "PavedProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ],
+  "RefValue[EmissionsMethod]": [
+   "RefValue"
+  ],
+  "RefValue[FAIMethod]": [
+   "RefValue"
+  ],
+  "RefValue[GSModel]": [
+   "RefValue"
+  ],
+  "RefValue[HeatRoughnessMethod]": [
+   "RefValue"
+  ],
+  "RefValue[List[Union[float, NoneType]]]": [
+   "RefValue"
+  ],
+  "RefValue[List[float]]": [
+   "RefValue"
+  ],
+  "RefValue[List[str]]": [
+   "RefValue"
+  ],
+  "RefValue[MomentumRoughnessMethod]": [
+   "RefValue"
+  ],
+  "RefValue[NetRadiationMethod]": [
+   "RefValue"
+  ],
+  "RefValue[OhmIncQf]": [
+   "RefValue"
+  ],
+  "RefValue[RCMethod]": [
+   "RefValue"
+  ],
+  "RefValue[RSLLevel]": [
+   "RefValue"
+  ],
+  "RefValue[RSLMethod]": [
+   "RefValue"
+  ],
+  "RefValue[SMDMethod]": [
+   "RefValue"
+  ],
+  "RefValue[SnowUse]": [
+   "RefValue"
+  ],
+  "RefValue[StabilityMethod]": [
+   "RefValue"
+  ],
+  "RefValue[StebbsMethod]": [
+   "RefValue"
+  ],
+  "RefValue[StorageHeatMethod]": [
+   "RefValue"
+  ],
+  "RefValue[Union[TimezoneOffset, float]]": [
+   "RefValue"
+  ],
+  "RefValue[WaterUseMethod]": [
+   "RefValue"
+  ],
+  "RefValue[float]": [
+   "RefValue"
+  ],
+  "RefValue[int]": [
+   "RefValue"
+  ],
+  "RefValue[str]": [
+   "RefValue"
+  ],
+  "RoofLayer": [
+   "BuildingLayer"
+  ],
+  "WallLayer": [
+   "BuildingLayer"
+  ],
+  "WaterProperties": [
+   "NonVegetatedSurfaceProperties",
+   "SurfaceProperties"
+  ]
+ },
  "current_schema_version": "2025.12",
  "export": "SUEWSConfig.model_json_schema(), closed by freeze_configuration_schema_inner.close_schema",
  "files": {

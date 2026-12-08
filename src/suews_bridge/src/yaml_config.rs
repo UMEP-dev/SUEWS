@@ -2776,6 +2776,17 @@ fn apply_irrigation_overrides(
             &site_at,
             modelled_water_use,
         )? {
+            // Keep the REAL/f64 transport (including finite observed-route
+            // placeholders), but only exact binary flags may control modelled
+            // input consumption. Both 0 and 1 are exactly representable; a
+            // threshold or integer cast would change the SuPy/kernel contract.
+            if modelled_water_use && v != 0.0 && v != 1.0 {
+                let shown =
+                    yaml_path_display(&site_at, &["properties", "irrigation", "daywat", day_name]);
+                return Err(format!(
+                    "`{shown}` must be 0 (no irrigation) or 1 (irrigation allowed) for modelled water use; got {v}. Use `irrigation.daywatper` for the fraction of properties irrigating."
+                ));
+            }
             *flag_field = v;
         }
         let day_active = modelled_water_use && *flag_field == 1.0;
@@ -13129,6 +13140,62 @@ mod tests {
             err.contains("sites[gridiv=47].properties.conductance"),
             "non-mapping conductance error: {err}"
         );
+    }
+
+    #[test]
+    fn irrigation_weekday_flags_are_binary_only_where_read() {
+        for day in [
+            "monday",
+            "tuesday",
+            "wednesday",
+            "thursday",
+            "friday",
+            "saturday",
+            "sunday",
+        ] {
+            for value in [
+                -999.0,
+                -1.0,
+                0.5,
+                0.9999999999999999,
+                1.0000000000000002,
+                2.0,
+            ] {
+                let mut root: Value = serde_yaml::from_str(sample_fixture_yaml()).unwrap();
+                let site = first_site_mut(&mut root).unwrap();
+                site["gridiv"] = Value::from(53);
+                *get_path_mut(site, &["properties", "irrigation", "daywat", day]).unwrap() =
+                    Value::from(value);
+                // Check before active-input gating: no other weekday is on in
+                // the sample, and this invalid flag must not mean "off".
+                let err = load_run_config_from_value(&mut root.clone()).unwrap_err();
+                assert!(
+                    err.contains(&format!(
+                        "sites[gridiv=53].properties.irrigation.daywat.{day}"
+                    )),
+                    "{day}={value}: {err}"
+                );
+                assert!(err.contains("must be 0"), "{err}");
+                assert!(err.contains("irrigation.daywatper"), "{err}");
+
+                *get_path_mut(&mut root, &["model", "physics", "water_use"]).unwrap() =
+                    Value::from(1);
+                let parsed = load_run_config_from_value(&mut root)
+                    .expect("finite observed-route flags are unread placeholders");
+                let flags = &parsed.site.irrigation.irr_daywater;
+                let actual = match day {
+                    "monday" => flags.monday_flag,
+                    "tuesday" => flags.tuesday_flag,
+                    "wednesday" => flags.wednesday_flag,
+                    "thursday" => flags.thursday_flag,
+                    "friday" => flags.friday_flag,
+                    "saturday" => flags.saturday_flag,
+                    "sunday" => flags.sunday_flag,
+                    _ => unreachable!(),
+                };
+                assert_eq!(actual, value, "observed placeholder must not be cast");
+            }
+        }
     }
 
     #[test]

@@ -31,9 +31,10 @@
 //!    1-to-1 permutations or swaps that preserve bijectivity.
 //! 4. **Delta and type fidelity**: float perturbations move target slots by
 //!    their exact perturbation delta and integer perturbations move them by
-//!    `1.0` (all four `#2101` DOY keys are now integer-typed and strictly
-//!    validated via `require_optional_doy_i32`, leaving `KNOWN_NON_UNIT_DELTAS`
-//!    empty).
+//!    `1.0`; real-valued weekday flags use binary toggles with the irrigation
+//!    activation gate held fixed (all four `#2101` DOY keys are integer-typed
+//!    and strictly validated via `require_optional_doy_i32`, leaving
+//!    `KNOWN_NON_UNIT_DELTAS` empty).
 //! 5. **NaN-poison completeness across all six anchors**: every numeric
 //!    `RunConfig` slot produced from all six resolved anchors (and from every
 //!    finite leaf perturbation) is finite outside a ratcheted allowlist
@@ -923,7 +924,47 @@ fn probe_single_leaf(
     base_map: &BTreeMap<String, f64>,
     leaf: &NumericLeaf,
 ) -> LeafOutcome {
+    if leaf.display.contains(".irrigation.daywat.") {
+        // Modelled flags have a binary domain despite their f64 wire type.
+        // Keep a different day on in BOTH probe states, so toggling this flag
+        // cannot also switch the season bounds between inactive 0/0 and their
+        // configured values. Every flag still has its exact named receiver
+        // and all unaffected neighbours checked; no leaf is skipped (#2630).
+        assert!(leaf.value == 0.0 || leaf.value == 1.0);
+        let mut active_root = sweep_root.clone();
+        let mut other_day_path = leaf.path.clone();
+        let day_index = other_day_path
+            .iter()
+            .position(|step| matches!(step, Step::Key(key) if key == "daywat"))
+            .expect("weekday flag path")
+            + 1;
+        let other_day = match &other_day_path[day_index] {
+            Step::Key(day) if day == "monday" => "tuesday",
+            _ => "monday",
+        };
+        other_day_path[day_index] = Step::Key(other_day.into());
+        assert!(mutate_at(
+            &mut active_root,
+            &other_day_path,
+            Value::from(1.0)
+        ));
+        let active_rc = load_run_config_from_value(&mut active_root.clone())
+            .expect("binary flag probe with another day active must load");
+        let active_layout = flatten_run_config_layout(&active_rc);
+        let active_map = flatten_run_config_map(&active_rc);
+        return probe_single_leaf_with_delta(&active_root, &active_layout, &active_map, leaf, 1.0);
+    }
     let delta = if leaf.is_int { 1.0 } else { FLOAT_DELTA };
+    probe_single_leaf_with_delta(sweep_root, layout, base_map, leaf, delta)
+}
+
+fn probe_single_leaf_with_delta(
+    sweep_root: &Value,
+    layout: &RunConfigLayout,
+    base_map: &BTreeMap<String, f64>,
+    leaf: &NumericLeaf,
+    delta: f64,
+) -> LeafOutcome {
     let mut root_pos = sweep_root.clone();
     assert!(
         mutate_at(
@@ -1385,6 +1426,7 @@ fn build_probe_jobs<'a>(
             continue;
         }
         let force_single = leaf.is_int
+            || leaf.display.contains(".irrigation.daywat.")
             || is_known_dead
             || known_non_unit.contains(leaf.display.as_str())
             || leaf.display.contains(".vertical_layers.building_frac[")

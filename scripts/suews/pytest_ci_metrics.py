@@ -25,13 +25,24 @@ earlier runs on the same kind of hardware: hosted runners of one label differ in
 how much each kind of test slows down, not only in overall speed. Each value is
 ``None`` when the platform does not expose it.
 
+The plugin also certifies what it wrote, additively to schema version 2. It
+records collection errors (``result.collection_errors``), whether the session
+was interrupted (``result.interrupted``) and, per test, whether pytest logged
+its teardown report (``teardown_finished``): a test counts as finished only
+then, since a session interrupted in a teardown has already logged the
+test's outcome. ``certification`` states ``complete`` and the ``reasons`` it
+is not, from ``validate_lane_document``, the one statement of what a
+complete lane document carries, field by field, for the consumers that read
+it.
+
 A lane that runs its ``serial`` modules in a second pytest invocation, without
 xdist workers, can still publish one document: ``merge --output`` combines
 the two passes' documents (``merge_serial_pass``) into the lane's document,
 so the per-test records, outcomes and inventory cover both passes while
 ``execution`` keeps describing the parallel pass and gains an additive
-``serial_pass`` summary. The lane's document is written only when both
-passes finished and the merge is exact.
+``serial_pass`` summary. The merge accepts only documents the plugin
+certified complete that still pass ``validate_lane_document``, and the lane's
+document is written only when the merge succeeds.
 """
 
 from __future__ import annotations
@@ -44,6 +55,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import platform
@@ -71,6 +83,8 @@ HARDWARE_TEXT_LIMIT = 120
 SUMMARY_WARNING_LIMIT = 10
 OUTCOME_NAMES = ("passed", "failed", "skipped", "xfailed", "xpassed")
 TEST_PHASES = ("setup", "call", "teardown")
+# Longest collection-error reason kept; the traceback stays in the pytest log.
+COLLECTION_ERROR_REASON_LIMIT = 200
 CPU_METHOD = "os.times"
 # Attribute names on the phase TestReport that carry per-test measurements
 # from the executing process to the controller.
@@ -119,6 +133,9 @@ class _MetricsState:
     warning_counts: Counter[tuple[str, str]] = field(default_factory=Counter)
     warning_samples: dict[tuple[str, str], str] = field(default_factory=dict)
     node_outcomes: dict[str, str] = field(default_factory=dict)
+    teardown_logged: set[str] = field(default_factory=set)
+    collection_errors: dict[str, str] = field(default_factory=dict)
+    interrupted: bool = False
     tests: dict[str, _TestMetrics] = field(default_factory=dict)
     workers: dict[str, _WorkerMetrics] = field(default_factory=dict)
     effective_worker_count: int = 1
@@ -137,6 +154,9 @@ class _MetricsState:
         self.warning_counts.clear()
         self.warning_samples.clear()
         self.node_outcomes.clear()
+        self.teardown_logged.clear()
+        self.collection_errors.clear()
+        self.interrupted = False
         self.tests.clear()
         self.workers.clear()
         self.effective_worker_count = 1
@@ -661,20 +681,29 @@ def _test_records() -> list[dict[str, Any]]:
             "markers": sorted(test.markers),
             "node_id": node_id,
             "outcome": _STATE.node_outcomes.get(node_id),
+            "teardown_finished": node_id in _STATE.teardown_logged,
             "wall_seconds": _phase_seconds(test.wall_seconds),
         })
     return records
 
 
+def _collection_error_records() -> list[dict[str, str]]:
+    """Serialise the failed collection reports, sorted by node id."""
+    return [
+        {"node_id": node_id, "reason": reason}
+        for node_id, reason in sorted(_STATE.collection_errors.items())
+    ]
+
+
 def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
-    """Serialise the current controller measurements."""
+    """Serialise the current controller measurements and certify them."""
 
     def duration(seconds: float) -> dict[str, float]:
         return {"duration_seconds": round(seconds, 6)}
 
     workers, finish_skew, tail_over_median = _worker_records()
     sampler = _STATE.resource_sampler or ProcfsSampler.from_environment()
-    return {
+    document = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "environment": {
@@ -684,7 +713,13 @@ def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
             "runner_arch": os.environ.get("RUNNER_ARCH"),
             "runner_os": os.environ.get("RUNNER_OS"),
         },
-        "result": {"exit_code": exit_code, "outcomes": _outcomes()},
+        "result": {
+            "collection_errors": _collection_error_records(),
+            "exit_code": exit_code,
+            "interrupted": _STATE.interrupted
+            or exit_code == int(pytest.ExitCode.INTERRUPTED),
+            "outcomes": _outcomes(),
+        },
         "phases": {
             "collection": duration(_STATE.collection_seconds),
             "session": duration(session_seconds),
@@ -705,17 +740,60 @@ def _metrics(exit_code: int, session_seconds: float) -> dict[str, Any]:
         "tests": _test_records(),
         "warnings": _warning_records(),
     }
+    document["certification"] = certification(document)
+    return document
+
+
+def _stage_json(path: Path, metrics: dict[str, Any]) -> Path:
+    """Write ``metrics`` to a new temporary file beside ``path`` and return it.
+
+    The name comes from ``tempfile.mkstemp`` in the destination directory, so
+    it never collides with another file there (an input named
+    ``OUTPUT.tmp`` included) and the later ``os.replace`` stays on one file
+    system. A failed write removes the temporary file; if that fails too,
+    both errors are reported.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, name = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+    )
+    temporary = Path(name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
+        # mkstemp creates the file private to its owner; publish it as a
+        # plain file would have been.
+        os.chmod(temporary, 0o644)
+    except OSError as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise OSError(
+                f"{error}; the temporary file {temporary} could not be "
+                f"removed either ({cleanup})"
+            ) from error
+        raise
+    return temporary
+
+
+def _publish(temporary: Path, path: Path) -> None:
+    """Move a staged file into place, removing it if the move fails."""
+    try:
+        os.replace(temporary, path)
+    except OSError as error:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError as cleanup:
+            raise OSError(
+                f"{error}; the temporary file {temporary} could not be "
+                f"removed either ({cleanup})"
+            ) from error
+        raise
 
 
 def _write_json(path: Path, metrics: dict[str, Any]) -> None:
     """Write the artefact atomically so failed writes cannot leave partial JSON."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary_path = path.with_suffix(path.suffix + ".tmp")
-    temporary_path.write_text(
-        json.dumps(metrics, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    temporary_path.replace(path)
+    _publish(_stage_json(path, metrics), path)
 
 
 def _format_bytes(measurement: dict[str, Any]) -> str:
@@ -861,6 +939,34 @@ def pytest_collection_finish(session: pytest.Session) -> None:
         _STATE.node_ids = [item.nodeid for item in session.items]
 
 
+def _collection_error_reason(report: pytest.CollectReport) -> str:
+    """Return the last line of a failed collection report, short and ASCII."""
+    lines = [line.strip() for line in report.longreprtext.splitlines()]
+    reason = next((line for line in reversed(lines) if line), "collection failed")
+    if reason.startswith("E "):
+        reason = reason[2:].strip()
+    reason = "".join(char if " " <= char <= "~" else "?" for char in reason)
+    return reason[:COLLECTION_ERROR_REASON_LIMIT]
+
+
+def pytest_collectreport(report: pytest.CollectReport) -> None:
+    """Record a collector that failed, once per node id.
+
+    Without xdist pytest calls this for every collector; with xdist each
+    worker collects, and the controller receives the failed reports only
+    (``DSession.worker_collectreport``), one per distinct traceback.
+    """
+    if report.failed:
+        node_id = report.nodeid or "<session>"
+        _STATE.collection_errors.setdefault(node_id, _collection_error_reason(report))
+
+
+def pytest_keyboard_interrupt(excinfo: pytest.ExceptionInfo[BaseException]) -> None:
+    """Note an interrupted session (``KeyboardInterrupt`` or ``pytest.exit``)."""
+    del excinfo
+    _STATE.interrupted = True
+
+
 @pytest.hookimpl(optionalhook=True)
 def pytest_xdist_setupnodes(config: pytest.Config, specs: list[Any]) -> None:
     """Capture the resolved worker count, including ``-n auto`` runs."""
@@ -986,7 +1092,9 @@ def _record_test(report: pytest.TestReport) -> None:
         test.markers = [str(marker) for marker in markers]
     reasons = getattr(report, REPORT_MARKER_REASONS_ATTR, None)
     if reasons:
-        test.marker_reasons = {str(name): str(text) for name, text in dict(reasons).items()}
+        test.marker_reasons = {
+            str(name): str(text) for name, text in dict(reasons).items()
+        }
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
@@ -1007,7 +1115,15 @@ def pytest_runtest_logreport(report: pytest.TestReport) -> None:
 
 
 def _record_outcome(report: pytest.TestReport) -> None:
-    """Store one terminal outcome per node, allowing teardown failures to win."""
+    """Store one terminal outcome per node, allowing teardown failures to win.
+
+    A node counts as finished only once its teardown report is logged; pytest
+    logs one after a failed or skipped setup as well. An outcome alone does
+    not finish a node: a session interrupted in a test's teardown has already
+    logged that test's call outcome.
+    """
+    if report.when == "teardown":
+        _STATE.teardown_logged.add(report.nodeid)
     if report.when == "setup":
         if report.failed:
             _STATE.node_outcomes[report.nodeid] = "failed"
@@ -1067,6 +1183,390 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
         _append_step_summary(Path(summary), metrics)
 
 
+# --- certifying a lane document ---------------------------------------------
+#
+# `validate_lane_document` is the one statement of what a complete lane
+# document carries. The plugin calls it to fill `certification` when it writes
+# a document, and the merge calls it again on each input and on the merged
+# document. Every field is listed with the consumer that reads it, so a
+# certified document never sends a consumer to a missing key or a value of the
+# wrong type. The consumers do not call it themselves; their own readers stay
+# as they are.
+
+# Exit statuses of a session that ran its whole selection: tests passed (0),
+# some failed (1), or none were selected (5, with nothing collected). 2 to 4
+# (interrupted, internal error, usage error) never certify.
+# The 0 and 1 mirror scripts/lint/check_test_duration.py `_COMPLETE_EXIT_CODES`
+# (read by `_check_session_completeness`).
+# Pytest's exit status when a run selected no tests.
+NO_TESTS_COLLECTED = int(pytest.ExitCode.NO_TESTS_COLLECTED)
+COMPLETE_EXIT_CODES = (0, 1, NO_TESTS_COLLECTED)
+# Per-test timing keys: scripts/lint/check_cost_markers.py `PHASES`, any of
+# which `--phase` selects (read by `load_tests` and `_parse_strict_baseline_record`,
+# and by scripts/lint/check_test_duration.py `load_artefacts`).
+RECORD_PHASES = (*TEST_PHASES, "total")
+# Examples named per kind of defect, so a reason stays one short line.
+REASON_EXAMPLE_LIMIT = 3
+
+
+def _is_count(value: Any) -> bool:
+    """Return whether ``value`` is a non-negative int; bool and float are refused."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+def _is_seconds(value: Any) -> bool:
+    """Return whether ``value`` is a finite, non-negative number other than bool."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
+def _is_text(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_optional_text(value: Any) -> bool:
+    return value is None or isinstance(value, str)
+
+
+def _is_measurement(value: Any) -> bool:
+    """Return whether ``value`` is a resource measurement the summary can render.
+
+    `_format_bytes` and `_summary_lines` read ``value`` when ``available`` and
+    ``status`` otherwise; the merge's `_combined_measurement` reads the same.
+    """
+    if not isinstance(value, dict) or not isinstance(value.get("available"), bool):
+        return False
+    if value["available"]:
+        return _is_seconds(value.get("value"))
+    return isinstance(value.get("status"), str)
+
+
+def _member(document: dict[str, Any], section: str, key: str) -> Any:
+    """Return ``document[section][key]``, or ``None`` if either is absent."""
+    value = document.get(section)
+    return value.get(key) if isinstance(value, dict) else None
+
+
+class _Reasons(list):
+    """Reasons a document is not a complete lane document."""
+
+    def field(self, document: Any, path: str, check: Any, expected: str) -> Any:
+        """Check the field at dotted ``path``; record a reason if it fails ``check``."""
+        value = document
+        keys = path.split(".")
+        for depth, key in enumerate(keys):
+            if not isinstance(value, dict) or key not in value:
+                self.append(f"missing {'.'.join(keys[: depth + 1])}")
+                return None
+            value = value[key]
+        if not check(value):
+            self.append(f"{path} is {value!r:.60}, expected {expected}")
+            return None
+        return value
+
+    def examples(self, description: str, node_ids: list[str]) -> None:
+        """Record one reason naming how many tests share a defect, with examples."""
+        if node_ids:
+            shown = ", ".join(node_ids[:REASON_EXAMPLE_LIMIT])
+            more = len(node_ids) - REASON_EXAMPLE_LIMIT
+            suffix = f" and {more} more" if more > 0 else ""
+            self.append(f"{description} ({len(node_ids)}): {shown}{suffix}")
+
+
+def _record_reasons(record: Any) -> list[str]:
+    """Return what one per-test record lacks, as short labels."""
+    if not isinstance(record, dict):
+        return ["not-object"]
+    labels = []
+    # node_id: scripts/suews/check_core_guard.py `load_lanes`,
+    # scripts/lint/check_cost_markers.py `load_tests`,
+    # scripts/lint/check_test_duration.py `load_artefacts`.
+    if not isinstance(record.get("node_id"), str) or not record["node_id"]:
+        labels.append("node_id")
+    # outcome: check_core_guard.py `load_lanes` (absent reads as "missing"),
+    # check_cost_markers.py `load_tests`, check_test_duration.py
+    # `_session_metadata` (counts outcomes it knows).
+    if record.get("outcome") not in OUTCOME_NAMES:
+        labels.append("outcome")
+    # cpu_seconds, wall_seconds: check_cost_markers.py `load_tests` (float of the
+    # `--phase` key), check_test_duration.py `load_artefacts` (`_parse_nonneg_finite`).
+    for name in ("cpu_seconds", "wall_seconds"):
+        phases = record.get(name)
+        if not isinstance(phases, dict) or not all(
+            _is_seconds(phases.get(phase)) for phase in RECORD_PHASES
+        ):
+            labels.append(name)
+    # markers: check_cost_markers.py `load_tests`, check_test_duration.py
+    # `load_artefacts` (a list of names).
+    markers = record.get("markers")
+    if not isinstance(markers, list) or not all(_is_text(m) for m in markers):
+        labels.append("markers")
+    # marker_reasons: check_cost_markers.py `load_tests`, check_test_duration.py
+    # `load_artefacts` (a mapping of marker name to reason).
+    reasons = record.get("marker_reasons")
+    if not isinstance(reasons, dict) or not all(
+        _is_text(key) and _is_text(text) for key, text in reasons.items()
+    ):
+        labels.append("marker_reasons")
+    return labels
+
+
+def _result_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check ``result``: how the session ended and its outcome counts."""
+    # exit_code: check_test_duration.py `_session_metadata` and
+    # `_check_session_completeness`; the merge's `_combined_exit_code`.
+    exit_code = reasons.field(
+        document,
+        "result.exit_code",
+        lambda v: _is_count(v) and v in COMPLETE_EXIT_CODES,
+        f"one of {COMPLETE_EXIT_CODES} (a session that ran its whole selection)",
+    )
+    node_count = _member(document, "inventory", "node_count")
+    if exit_code == NO_TESTS_COLLECTED and node_count:
+        reasons.append(
+            f"exit status 5 (no tests) beside {node_count!r} collected tests"
+        )
+    # outcomes: check_test_duration.py `_session_metadata` (non-negative ints);
+    # the merge adds them; the exact key set is what
+    # scripts/suews/compare_scheduler_runs.py `_validate_result` expects too.
+    reasons.field(
+        document,
+        "result.outcomes",
+        lambda v: (
+            isinstance(v, dict)
+            and set(v) == set(OUTCOME_NAMES)
+            and all(_is_count(count) for count in v.values())
+        ),
+        f"a non-negative int for each of {', '.join(OUTCOME_NAMES)}",
+    )
+    # collection_errors, interrupted: the plugin's own record of how the
+    # session ended (`pytest_collectreport`, `pytest_keyboard_interrupt`).
+    collection_errors = reasons.field(
+        document,
+        "result.collection_errors",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(entry, dict)
+                and _is_text(entry.get("node_id"))
+                and _is_text(entry.get("reason"))
+                for entry in v
+            )
+        ),
+        "a list of {node_id, reason}",
+    )
+    if collection_errors:
+        shown = "; ".join(
+            f"{entry['node_id']}: {entry['reason']}"
+            for entry in collection_errors[:REASON_EXAMPLE_LIMIT]
+        )
+        reasons.append(f"collection errors ({len(collection_errors)}): {shown}")
+    if reasons.field(
+        document, "result.interrupted", lambda v: isinstance(v, bool), "bool"
+    ):
+        reasons.append("the session was interrupted")
+
+
+def _summary_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check the session-level fields the step summary and the merge read."""
+    # phases: `_summary_lines` (the step-summary renderer); the merge adds them.
+    for phase in ("collection", "session", "tests"):
+        reasons.field(
+            document, f"phases.{phase}.duration_seconds", _is_seconds, "seconds"
+        )
+    # node_count: check_test_duration.py `_session_metadata`; `_summary_lines`.
+    reasons.field(document, "inventory.node_count", _is_count, "a non-negative int")
+    # node_id_sha256: `_summary_lines` (coverage fingerprint); the merge.
+    reasons.field(document, "inventory.node_id_sha256", _is_text, "str")
+    # effective_worker_count, worker_finish_skew_seconds, workers[].peak_rss_bytes:
+    # `_summary_lines` and `_max_worker_peak`; xdist and the worker count: the
+    # merge's `serial_pass` summary.
+    reasons.field(
+        document, "execution.effective_worker_count", _is_count, "a non-negative int"
+    )
+    reasons.field(
+        document, "execution.worker_finish_skew_seconds", _is_seconds, "seconds"
+    )
+    reasons.field(document, "execution.xdist", lambda v: isinstance(v, bool), "bool")
+    reasons.field(
+        document,
+        "execution.workers",
+        lambda v: (
+            isinstance(v, list)
+            and all(
+                isinstance(worker, dict)
+                and _is_measurement(worker.get("peak_rss_bytes"))
+                for worker in v
+            )
+        ),
+        "a list of workers, each with a peak_rss_bytes measurement",
+    )
+    # serial_pass (a merged document only): `_serial_pass_rows`.
+    execution = document.get("execution")
+    if isinstance(execution, dict) and "serial_pass" in execution:
+        reasons.field(
+            document,
+            "execution.serial_pass.node_count",
+            _is_count,
+            "a non-negative int",
+        )
+        reasons.field(
+            document, "execution.serial_pass.session_seconds", _is_seconds, "seconds"
+        )
+    # sample_count: the merge adds it. The three measurements: `_summary_lines`
+    # and `_format_bytes`; the merge's `_combined_measurement`.
+    reasons.field(document, "resources.sample_count", _is_count, "a non-negative int")
+    for name in (
+        "process_tree_cpu_seconds",
+        "process_tree_peak_rss_bytes",
+        "controller_peak_rss_bytes",
+    ):
+        reasons.field(
+            document,
+            f"resources.{name}",
+            _is_measurement,
+            "a measurement (available with a value, or a status)",
+        )
+    # environment.hardware: `_hardware_summary` (an absent hardware block reads
+    # as unknown, so only its present values are typed).
+    environment = reasons.field(
+        document, "environment", lambda v: isinstance(v, dict), "an object"
+    )
+    if isinstance(environment, dict) and environment.get("hardware") is not None:
+        reasons.field(
+            document, "environment.hardware.cpu_model", _is_optional_text, "str or null"
+        )
+        reasons.field(
+            document,
+            "environment.hardware.logical_cpus",
+            lambda v: v is None or _is_count(v),
+            "a non-negative int or null",
+        )
+    # warnings: `_summary_lines` (count, category, message, fingerprint);
+    # the merge's `_merged_warnings` (category, normalised_message, count).
+    reasons.field(
+        document,
+        "warnings",
+        lambda v: isinstance(v, list) and all(_is_warning(record) for record in v),
+        "a list of warning records (count, category, fingerprint, message, "
+        "normalised_message)",
+    )
+
+
+def _is_warning(record: Any) -> bool:
+    """Return whether ``record`` is a grouped warning the summary can render."""
+    return (
+        isinstance(record, dict)
+        and _is_count(record.get("count"))
+        and all(
+            _is_text(record.get(key))
+            for key in ("category", "fingerprint", "message", "normalised_message")
+        )
+    )
+
+
+_DEFECT_TEXT = {
+    "not-object": "per-test records that are not JSON objects",
+    "outcome": "tests without a terminal outcome",
+    "teardown": "tests whose teardown report was never logged",
+}
+
+
+def _tests_reasons(document: dict[str, Any], reasons: _Reasons) -> None:
+    """Check the per-test records against each other, the outcomes and inventory."""
+    records = reasons.field(
+        document, "tests", lambda v: isinstance(v, list), "a list of per-test records"
+    )
+    if records is None:
+        return
+    defects: dict[str, list[str]] = {}
+    node_ids: list[str] = []
+    counted: Counter[str] = Counter()
+    for index, record in enumerate(records):
+        labels = _record_reasons(record)
+        if isinstance(record, dict):
+            # teardown_finished: the plugin's own record that pytest logged the
+            # test's teardown report (`_record_outcome`).
+            if record.get("teardown_finished") is not True:
+                labels.append("teardown")
+            if record.get("outcome") in OUTCOME_NAMES:
+                counted[record["outcome"]] += 1
+        valid_id = isinstance(record, dict) and "node_id" not in labels
+        node_id = record["node_id"] if valid_id else f"tests[{index}]"
+        node_ids.append(node_id)
+        for label in labels:
+            defects.setdefault(label, []).append(node_id)
+    for label, nodes in defects.items():
+        reasons.examples(
+            _DEFECT_TEXT.get(label, f"tests without a valid {label}"), nodes
+        )
+    repeated = sorted(node for node, count in Counter(node_ids).items() if count > 1)
+    reasons.examples("node ids repeated in the per-test records", repeated)
+    outcomes = _member(document, "result", "outcomes")
+    if isinstance(outcomes, dict):
+        recorded = {name: counted[name] for name in OUTCOME_NAMES}
+        if recorded != {name: outcomes.get(name) for name in OUTCOME_NAMES}:
+            reasons.append(
+                f"the per-test outcomes {recorded} do not add up to "
+                f"result.outcomes {outcomes}"
+            )
+    inventory = document.get("inventory")
+    if isinstance(inventory, dict) and _inventory(node_ids) != {
+        key: inventory.get(key) for key in ("node_count", "node_id_sha256")
+    }:
+        reasons.append(
+            f"the per-test records ({len(set(node_ids))} tests) do not reproduce "
+            f"the inventory ({inventory.get('node_count')!r} collected)"
+        )
+
+
+def validate_lane_document(document: Any) -> list[str]:
+    """Return why ``document`` is not a complete lane document, or ``[]``.
+
+    Parameters
+    ----------
+    document : Any
+        A parsed metrics document, as the plugin or the merge writes it.
+
+    Returns
+    -------
+    list[str]
+        One short reason per defect; empty when the document is complete. A
+        complete document comes from a session with no collection errors that
+        was not interrupted and exited 0 or 1 (or 5, having collected
+        nothing); has one per-test record per inventory node, each with a
+        terminal outcome and a logged teardown; has outcome counts equal to
+        ``result.outcomes``; and carries every field the lane's consumers
+        read with the type they expect (each check names its readers).
+        ``certification`` itself is not read.
+    """
+    if not isinstance(document, dict):
+        return ["not a JSON object"]
+    reasons = _Reasons()
+    # schema_version: check_cost_markers.py `_pytest_payload` (raises on any
+    # other version), also through check_test_duration.py `load_artefacts`.
+    reasons.field(
+        document, "schema_version", lambda v: v == SCHEMA_VERSION, str(SCHEMA_VERSION)
+    )
+    _result_reasons(document, reasons)
+    _summary_reasons(document, reasons)
+    _tests_reasons(document, reasons)
+    return list(reasons)
+
+
+def certification(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``certification`` block for ``document``.
+
+    ``complete`` is true exactly when `validate_lane_document` finds nothing.
+    """
+    reasons = validate_lane_document(document)
+    return {"complete": not reasons, "reasons": reasons}
+
+
 # --- merging a serial pass -------------------------------------------------
 #
 # A lane may run its `serial` modules in a second pytest invocation without
@@ -1078,106 +1578,36 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
 # document only on success, so a lane whose metrics cannot be merged exactly
 # publishes none and its consumers see it as missing, not as a partial run.
 
-# Pytest's exit status when a run selected no tests.
-NO_TESTS_COLLECTED = int(pytest.ExitCode.NO_TESTS_COLLECTED)
-
 
 class MetricsMergeError(ValueError):
     """Raised when two metrics documents cannot be merged exactly."""
 
 
-def _field(document: dict[str, Any], label: str, *keys: str, kind: Any) -> Any:
-    """Return ``document[keys[0]][keys[1]]...``, refusing a missing key or wrong type."""
-    value: Any = document
-    for depth, key in enumerate(keys):
-        if not isinstance(value, dict) or key not in value:
-            raise MetricsMergeError(f"{label}: missing {'.'.join(keys[: depth + 1])}")
-        value = value[key]
-    if (isinstance(value, bool) and kind is not bool) or not isinstance(value, kind):
-        raise MetricsMergeError(
-            f"{label}: {'.'.join(keys)} is {type(value).__name__}, "
-            f"expected {getattr(kind, '__name__', kind)}"
-        )
-    return value
+def _require_certified(payload: Any, label: str) -> list[str]:
+    """Return a pass's node ids once it is certified complete and still valid.
 
-
-def _check_structure(document: Any, label: str) -> None:
-    """Refuse a document that lacks a field the merge reads, or has it mistyped."""
-    if not isinstance(document, dict):
-        raise MetricsMergeError(f"{label}: not a JSON object")
-    number = (int, float)
-    _field(document, label, "result", "exit_code", kind=int)
-    _field(document, label, "result", "outcomes", kind=dict)
-    for phase in ("collection", "session", "tests"):
-        _field(document, label, "phases", phase, "duration_seconds", kind=number)
-    _field(document, label, "inventory", "node_count", kind=int)
-    _field(document, label, "inventory", "node_id_sha256", kind=str)
-    _field(document, label, "execution", "effective_worker_count", kind=int)
-    _field(document, label, "execution", "xdist", kind=bool)
-    _field(document, label, "execution", "workers", kind=list)
-    _field(document, label, "execution", "worker_finish_skew_seconds", kind=number)
-    _field(document, label, "resources", "sample_count", kind=int)
-    for name in (
-        "process_tree_cpu_seconds",
-        "process_tree_peak_rss_bytes",
-        "controller_peak_rss_bytes",
-    ):
-        if _field(document, label, "resources", name, "available", kind=bool):
-            _field(document, label, "resources", name, "value", kind=number)
-    _field(document, label, "tests", kind=list)
-    for record in _field(document, label, "warnings", kind=list):
-        if not (
-            isinstance(record, dict)
-            and isinstance(record.get("category"), str)
-            and isinstance(record.get("normalised_message"), str)
-            and isinstance(record.get("count"), int)
-        ):
-            raise MetricsMergeError(f"{label}: malformed warning record {record!r}")
-
-
-def _complete_node_ids(document: dict[str, Any], label: str) -> list[str]:
-    """Return a document's node ids once it is shown to describe a finished session.
-
-    The document stores the inventory only as a count and a hash, so the node
-    ids come from the per-test records. A finished session has one record per
-    collected test, each with a terminal outcome, and those outcomes add up
-    to ``result.outcomes``. A session that stopped part-way can still list
-    every collected node (a record is created at setup) while the last test
-    has no outcome, so all three conditions are checked, and a document that
-    fails any of them is refused rather than merged.
+    The plugin's own ``certification`` must say ``complete``, and the document
+    must pass ``validate_lane_document`` again here, so a file edited after
+    the plugin wrote it cannot reach the lane's document.
     """
-    node_ids: list[str] = []
-    recorded: Counter[str] = Counter()
-    for record in document["tests"]:
-        node_id = record.get("node_id") if isinstance(record, dict) else None
-        if not isinstance(node_id, str):
-            raise MetricsMergeError(f"{label}: malformed per-test record {record!r}")
-        outcome = record.get("outcome")
-        if outcome not in OUTCOME_NAMES:
-            raise MetricsMergeError(
-                f"{label}: {node_id} has no terminal outcome ({outcome!r}); "
-                "the session did not finish every collected test"
-            )
-        node_ids.append(node_id)
-        recorded[outcome] += 1
-    if len(set(node_ids)) != len(node_ids):
-        raise MetricsMergeError(f"{label}: per-test records repeat a node id")
-    reported = document["result"]["outcomes"]
-    counted = {name: recorded[name] for name in OUTCOME_NAMES}
-    if counted != {name: reported.get(name, 0) for name in OUTCOME_NAMES} or any(
-        name not in OUTCOME_NAMES and count for name, count in reported.items()
-    ):
+    if not isinstance(payload, dict):
+        raise MetricsMergeError(f"{label}: not a JSON object")
+    stamp = payload.get("certification")
+    if not isinstance(stamp, dict) or stamp.get("complete") is not True:
+        stated = stamp.get("reasons") if isinstance(stamp, dict) else None
+        if isinstance(stated, list) and stated:
+            detail = "; ".join(str(reason) for reason in stated)
+        elif stamp is None:
+            detail = "it carries no certification"
+        else:
+            detail = f"its certification is {stamp!r:.80}"
+        raise MetricsMergeError(f"{label}: not certified complete ({detail})")
+    reasons = validate_lane_document(payload)
+    if reasons:
         raise MetricsMergeError(
-            f"{label}: the per-test outcomes {counted} do not add up to "
-            f"result.outcomes {reported}"
+            f"{label}: certified complete, but fails validation ({'; '.join(reasons)})"
         )
-    if _inventory(node_ids) != document["inventory"]:
-        raise MetricsMergeError(
-            f"{label}: the per-test records ({len(node_ids)}) do not reproduce the "
-            f"inventory ({document['inventory']['node_count']} collected); "
-            "the session did not report every collected test"
-        )
-    return node_ids
+    return [record["node_id"] for record in payload["tests"]]
 
 
 def _selected_nothing(document: dict[str, Any]) -> bool:
@@ -1239,41 +1669,32 @@ def merge_serial_pass(
     dict
         One schema-2 document. ``tests`` and ``inventory`` cover the node ids of
         both passes; ``result`` adds the outcomes and keeps the larger exit
-        status of the passes that selected tests (so 1 over 0, and any of 2
-        to 4 over both), or status 5 when neither did; ``phases`` add, since
-        the passes run one after the other; process-tree CPU seconds and
-        sample counts add, peak RSS values take the larger, and warnings with
-        the same category and normalised message add their counts.
-        ``execution`` still describes the parallel pass (its xdist workers and
-        their finish spread) and gains ``serial_pass``, a summary of the
-        second invocation. A serial pass that selected nothing (exit status 5,
-        no tests) adds no tests or outcomes and leaves the exit status to the
-        parallel pass, but its collection time and resource use are still
-        counted: it was a real pytest invocation on the runner.
+        status of the passes that selected tests (so 1 over 0), or status 5
+        when neither did; ``phases`` add, since the passes run one after the
+        other; process-tree CPU seconds and sample counts add, peak RSS values
+        take the larger, and warnings with the same category and normalised
+        message add their counts. ``execution`` still describes the parallel
+        pass (its xdist workers and their finish spread) and gains
+        ``serial_pass``, a summary of the second invocation. A serial pass that
+        selected nothing (exit status 5, no tests) adds no tests or outcomes
+        and leaves the exit status to the parallel pass, but its collection
+        time and resource use are still counted: it was a real pytest
+        invocation on the runner. ``certification`` is recomputed for the
+        merged document by `validate_lane_document`.
 
     Raises
     ------
     MetricsMergeError
-        If either document has another schema version, lacks a field the
-        merge reads or has it mistyped, or does not describe a finished
-        session (a per-test record without a terminal outcome, outcomes that
-        do not add up to ``result.outcomes``, or records that do not
-        reproduce the inventory); or if a node id ran in both passes. Both
-        documents are checked whatever their exit status, so a pass that
-        selected nothing cannot carry an inconsistent partner through.
+        If either document is not certified complete by the plugin, or no
+        longer passes `validate_lane_document` (a file edited after it was
+        written); if a node id ran in both passes; or if the merged document
+        does not pass `validate_lane_document`. Both documents are checked
+        whatever their exit status, so a pass that selected nothing cannot
+        carry an inconsistent partner through.
     """
-    for label, payload in (("parallel pass", document), ("serial pass", serial)):
-        if not isinstance(payload, dict):
-            raise MetricsMergeError(f"{label}: not a JSON object")
-        if payload.get("schema_version") != SCHEMA_VERSION:
-            raise MetricsMergeError(
-                f"{label}: schema version {payload.get('schema_version')!r}, "
-                f"expected {SCHEMA_VERSION}"
-            )
-        _check_structure(payload, label)
+    parallel_ids = _require_certified(document, "parallel pass")
+    serial_ids = _require_certified(serial, "serial pass")
     serial_exit = serial["result"]["exit_code"]
-    parallel_ids = _complete_node_ids(document, "parallel pass")
-    serial_ids = _complete_node_ids(serial, "serial pass")
     shared = sorted(set(parallel_ids) & set(serial_ids))
     if shared:
         raise MetricsMergeError(
@@ -1292,15 +1713,20 @@ def merge_serial_pass(
     resources = document["resources"]
     serial_resources = serial["resources"]
     outcomes = {
-        name: document["result"]["outcomes"].get(name, 0)
-        + serial["result"]["outcomes"].get(name, 0)
+        name: document["result"]["outcomes"][name] + serial["result"]["outcomes"][name]
         for name in OUTCOME_NAMES
     }
-    return {
+    merged = {
         **document,
         "generated_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
         "result": {
+            "collection_errors": [
+                *document["result"]["collection_errors"],
+                *serial["result"]["collection_errors"],
+            ],
             "exit_code": _combined_exit_code(document, serial),
+            "interrupted": document["result"]["interrupted"]
+            or serial["result"]["interrupted"],
             "outcomes": outcomes,
         },
         "phases": {name: phase_sum(name) for name in document["phases"]},
@@ -1342,6 +1768,14 @@ def merge_serial_pass(
         ),
         "warnings": _merged_warnings(document["warnings"], serial["warnings"]),
     }
+    merged["certification"] = certification(merged)
+    if not merged["certification"]["complete"]:
+        raise MetricsMergeError(
+            "the merged document fails validation ("
+            + "; ".join(merged["certification"]["reasons"])
+            + ")"
+        )
+    return merged
 
 
 def _load_document(path: Path, label: str) -> dict[str, Any]:
@@ -1364,9 +1798,16 @@ def _load_document(path: Path, label: str) -> dict[str, Any]:
 
 
 def _failure_summary(
-    output: Path, reason: str, parallel: dict[str, Any] | None
+    output: Path,
+    reason: str,
+    parallel: dict[str, Any] | None,
+    also: list[str] | None = None,
 ) -> list[str]:
-    """Explain a refused merge, then show the parallel pass alone if it renders."""
+    """Explain a refused merge, then show the parallel pass alone if it renders.
+
+    ``also`` lists what went wrong while cleaning up after ``reason``; it is
+    reported beside the reason, never instead of it.
+    """
     lines = [
         "## Pytest CI metrics: not merged",
         "",
@@ -1374,6 +1815,8 @@ def _failure_summary(
         f"written: {reason}",
         "",
     ]
+    for problem in also or []:
+        lines.extend([f"[X] Also: {problem}", ""])
     if parallel is None:
         return lines
     try:
@@ -1388,69 +1831,131 @@ def _failure_summary(
     ]
 
 
-def _merge_into(
-    output: Path, parallel: dict[str, Any], serial_path: Path
-) -> tuple[dict[str, Any], list[str]]:
-    """Merge the serial pass's document into ``parallel`` and write ``output``.
+@dataclass
+class _MergeRun:
+    """State of one ``merge`` command, carried from step to step."""
 
-    The summary is rendered before ``output`` is written, so a document the
-    summary cannot render is refused like any other, not published first.
-    """
-    merged = merge_serial_pass(parallel, _load_document(serial_path, "serial pass"))
-    lines = _summary_lines(merged)
-    _write_json(output, merged)
-    return merged, lines
+    output: Path
+    summary: Path | None
+    overwrites_input: bool
+    parallel: dict[str, Any] | None = None
+    merged: dict[str, Any] = field(default_factory=dict)
+    lines: list[str] = field(default_factory=list)
+    staged: Path | None = None
+    summary_written: bool = False
+    summary_failed: bool = False
+    reason: str = ""
+    also: list[str] = field(default_factory=list)
+
+
+def _stage_merge(run: _MergeRun, parallel_path: Path, serial_path: Path) -> None:
+    """Read both passes, merge them, render the table and stage the document."""
+    try:
+        run.parallel = _load_document(parallel_path, "parallel pass")
+    except MetricsMergeError as error:
+        run.reason = str(error)
+    if run.overwrites_input:
+        # The parallel document was still read, so its table can be shown.
+        run.reason = f"the output {run.output} must differ from both input documents"
+        return
+    if run.reason:
+        return
+    try:
+        run.merged = merge_serial_pass(
+            run.parallel, _load_document(serial_path, "serial pass")
+        )
+        run.lines = _summary_lines(run.merged)
+        run.staged = _stage_json(run.output, run.merged)
+    except MetricsMergeError as error:
+        run.reason = str(error)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        run.reason = f"malformed metrics document ({type(error).__name__}: {error})"
+    except OSError as error:
+        run.reason = f"{run.output} could not be written ({error})"
+
+
+def _publish_merge(run: _MergeRun) -> None:
+    """Write the step summary, then move the staged document to the output."""
+    if run.summary is not None:
+        try:
+            _write_step_summary(run.summary, run.lines)
+            run.summary_written = True
+        except OSError as error:
+            run.summary_failed = True
+            run.reason = (
+                f"the step summary {run.summary} could not be written ({error})"
+            )
+            return
+    try:
+        _publish(run.staged, run.output)
+        run.staged = None
+    except OSError as error:
+        run.reason = f"{run.output} could not be written ({error})"
+        if run.summary_written:
+            run.reason += "; the merged table above was not published"
+
+
+def _report_failure(run: _MergeRun) -> int:
+    """Remove what the merge left behind and say why it failed; return 1."""
+    if run.staged is not None:
+        try:
+            run.staged.unlink(missing_ok=True)
+        except OSError as error:
+            run.also.append(
+                f"the temporary file {run.staged} could not be removed ({error})"
+            )
+    if not run.overwrites_input:
+        try:
+            run.output.unlink(missing_ok=True)
+        except OSError as error:
+            run.also.append(f"an earlier {run.output} could not be removed ({error})")
+    print(f"[X] metrics not merged: {run.reason}", file=sys.stderr)
+    if run.summary is not None and not run.summary_failed:
+        block = _failure_summary(run.output, run.reason, run.parallel, run.also)
+        try:
+            _write_step_summary(run.summary, block)
+        except OSError as error:
+            run.also.append(
+                f"the step summary {run.summary} could not be written ({error})"
+            )
+    for problem in run.also:
+        print(f"[X] also: {problem}", file=sys.stderr)
+    return 1
 
 
 def _merge_command(output: Path, parallel_path: Path, serial_path: Path) -> int:
     """Merge two passes' documents into ``output`` and write the step summary.
 
     Both pytest passes run with the step summary switched off, so the lane
-    gets one summary block from here. ``output`` is written only when the
-    merge succeeds. Any failure (an input missing, unreadable, not JSON, or
-    lacking or mistyping a field, including one only the summary reads; a
-    refused merge; a failed write) returns 1,
-    leaves no file at ``output`` (one left there earlier is removed), and
-    writes a summary block that says why.
+    gets one summary block from here. The merged document is staged in a
+    temporary file beside ``output``, the summary is written, and only then is
+    the staged file moved to ``output``; a summary that cannot be written
+    fails the merge like any other step. Any failure (an input missing,
+    unreadable, not JSON, not certified complete or failing validation; a
+    refused merge; a failed write of the document or the summary) returns 1,
+    leaves no file at ``output`` (one left there earlier is removed, unless
+    ``output`` names an input), and writes a summary block that says why when
+    the summary can be written. A failure while cleaning up is reported beside
+    the original reason, not instead of it.
     """
-    parallel: dict[str, Any] | None = None
-    reason = ""
-    merged: dict[str, Any] = {}
-    lines: list[str] = []
-    overwrites_input = output.resolve() in {
-        parallel_path.resolve(),
-        serial_path.resolve(),
-    }
-    if overwrites_input:
-        reason = f"the output {output} must differ from both input documents"
-    else:
-        try:
-            parallel = _load_document(parallel_path, "parallel pass")
-            merged, lines = _merge_into(output, parallel, serial_path)
-        except MetricsMergeError as error:
-            reason = str(error)
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            reason = f"malformed metrics document ({type(error).__name__}: {error})"
-        except OSError as error:
-            reason = f"{output} could not be written ({error})"
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if reason:
-        if not overwrites_input:
-            output.unlink(missing_ok=True)
-        print(f"[X] metrics not merged: {reason}", file=sys.stderr)
-        if summary:
-            _write_step_summary(
-                Path(summary), _failure_summary(output, reason, parallel)
-            )
-        return 1
-    serial_pass = merged["execution"]["serial_pass"]
+    run = _MergeRun(
+        output=output,
+        summary=Path(summary) if summary else None,
+        overwrites_input=output.resolve()
+        in {parallel_path.resolve(), serial_path.resolve()},
+    )
+    _stage_merge(run, parallel_path, serial_path)
+    if not run.reason:
+        _publish_merge(run)
+    if run.reason:
+        return _report_failure(run)
+    serial_pass = run.merged["execution"]["serial_pass"]
     print(
         f"[OK] merged the serial pass ({serial_pass['node_count']} tests, exit "
         f"status {serial_pass['exit_code']}) with the parallel pass into {output} "
-        f"({merged['inventory']['node_count']} tests in all)"
+        f"({run.merged['inventory']['node_count']} tests in all)"
     )
-    if summary:
-        _write_step_summary(Path(summary), lines)
     return 0
 
 

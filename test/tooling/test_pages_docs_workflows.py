@@ -1,6 +1,11 @@
 """Contract tests for GitHub Pages multi-version docs workflows."""
 
+import ast
 from pathlib import Path
+import re
+import shutil
+import subprocess
+
 import pytest
 import yaml
 
@@ -79,3 +84,29 @@ def test_release_docs_archive_builds_banner_free_tarball_for_release_tag() -> No
     ).lower()
     assert "rtd" not in non_comment
     assert "git push" not in non_comment
+
+
+def test_docs_workflows_shell_and_inline_python_parse_cleanly() -> None:
+    """All shell steps in docs workflows pass bash -n and inline PY heredocs parse via ast."""
+    bash = shutil.which("bash")
+    assert bash is not None, "bash must be available to syntax-check workflow steps"
+    heredoc_re = re.compile(r"<<'PY'\n(.*?)\nPY(?:\n|$)", re.DOTALL)
+
+    for workflow in (PAGES_DEPLOY, RELEASE_ARCHIVE):
+        data = _load_yaml(workflow)
+        for job_name, job in data.get("jobs", {}).items():
+            for idx, step in enumerate(job.get("steps", [])):
+                run_script = step.get("run")
+                if not run_script:
+                    continue
+                step_label = f"{workflow.name}::{job_name}::{step.get('name', idx)}"
+                res = subprocess.run(
+                    [bash, "-n"],
+                    input=run_script,
+                    text=True,
+                    capture_output=True,
+                    check=False,
+                )
+                assert res.returncode == 0, f"bash -n failed for {step_label}:\n{res.stderr}"
+                for block in heredoc_re.findall(run_script):
+                    ast.parse(block, filename=step_label)

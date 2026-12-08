@@ -786,6 +786,49 @@ def test_one_unusable_call_time_does_not_switch_off_the_function_block(
     ]
 
 
+def test_malformed_record_in_default_phase_is_named_and_the_rest_judged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A record with no usable call time (the PR job's phase) fails, without hiding the rest."""
+    product = [
+        _record(f"test/unit/test_grid.py::test_product[{i}]", call=5.0)
+        for i in range(12)
+    ]  # 60 CPU-s: blocks
+    broken = _record("test/unit/test_grid.py::test_null_call", call=0.0)
+    broken["cpu_seconds"]["call"] = None
+    elsewhere = _record("test/unit/test_other.py::test_null_too", call=0.0)
+    del elsewhere["cpu_seconds"]["call"]
+    unit_dir = tmp_path / "unit"
+    unit_dir.mkdir()
+    artefact = _artefact(
+        unit_dir / "unit-cp312-linux-x86_64.json", product + [broken, elsewhere]
+    )
+    out_json = tmp_path / "out.json"
+
+    rc = checker.main(
+        [str(artefact), "--test-file", "test/unit/test_grid.py", "--json", str(out_json)]
+    )
+    assert rc == 1
+    out = capsys.readouterr().out
+    assert "test/unit/test_grid.py::test_product: 12 nodes" in out
+    # Only the record in a changed file is named; both are skipped, not fatal.
+    assert (
+        "[X] 1 per-test record(s) have no usable call-phase time and were not "
+        "judged: test/unit/test_grid.py::test_null_call"
+    ) in out
+    payload = json.loads(out_json.read_text(encoding="utf-8"))
+    assert payload["ok"] is False
+    assert payload["malformed_records"] == ["test/unit/test_grid.py::test_null_call"]
+    assert [f["function_id"] for f in payload["parametrised_function_findings"]] == [
+        "test/unit/test_grid.py::test_product"
+    ]
+
+    # A malformed record alone still fails the check rather than reading as clean.
+    alone = _artefact(unit_dir / "unit-cp312-linux-x86_64.json", product[:3] + [broken])
+    assert checker.main([str(alone)]) == 1
+    assert "1 per-test record(s) have no usable call-phase time" in capsys.readouterr().out
+
+
 def test_known_over_budget_cap_above_measured_count_is_reported() -> None:
     """A cap left above the cut case count is reported, so it can be lowered with the cut."""
     known = {"t/a.py::test_known": 12}

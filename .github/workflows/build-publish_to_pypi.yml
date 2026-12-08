@@ -910,16 +910,22 @@ jobs:
         run: |
           if [ -f cost-markers.json ]; then
             flagged="$(jq -r '.flagged' cost-markers.json)"
-            if [ "$flagged" -gt 0 ]; then status=drift; else status=clean; fi
+            functions="$(jq -r '(.parametrised_function_findings // []) | length' cost-markers.json)"
+            ok="$(jq -r '.ok' cost-markers.json)"
+            if [ "$ok" = true ]; then status=clean; else status=drift; fi
           else
             flagged=0
+            functions=0
             status=unavailable
           fi
           echo "status=${status}" >> "$GITHUB_OUTPUT"
           echo "flagged=${flagged}" >> "$GITHUB_OUTPUT"
-          echo "Cost-marker drift: ${status} (${flagged} flagged)"
-          if [ "$status" = drift ]; then
+          echo "Cost-marker drift: ${status} (${flagged} marker(s) flagged, ${functions} parametrised function(s) over budget)"
+          if [ "$flagged" -gt 0 ]; then
             echo "::warning title=Cost-marker drift::${flagged} test(s) carry a cost marker that disagrees with their measured CPU seconds; see the Cost-marker drift job summary"
+          fi
+          if [ "$functions" -gt 0 ]; then
+            echo "::warning title=Parametrised functions over budget::${functions} non-slow parametrised function(s) cost at least the slow budget as a whole; see the Cost-marker drift job summary"
           fi
 
   # Pull requests: blocking Gate G6 cost-marker check (#2366, #2536) restricted

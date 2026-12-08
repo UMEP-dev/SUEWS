@@ -331,6 +331,9 @@ class Report:
     # Known over-budget entries whose recorded case count is above what was
     # measured: (function id, recorded cap, measured non-slow cases). Advisory.
     stale_caps: list[tuple[str, int, int]] = field(default_factory=list)
+    # Per-test records with no usable time for the selected phase: not judged,
+    # and the check fails so a malformed artefact cannot read as clean.
+    malformed_records: list[str] = field(default_factory=list)
     # Strictly warn-only dynamic CPU budget fields (never affect `ok` or exit code).
     explosion_threshold_seconds: float = PARAMETRISE_EXPLOSION_CPU_SECONDS
     explosion_warnings: list[FunctionExplosionWarning] = field(default_factory=list)
@@ -340,7 +343,11 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        return not self.findings and not self.function_findings
+        return (
+            not self.findings
+            and not self.function_findings
+            and not self.malformed_records
+        )
 
     @property
     def function_block_seconds(self) -> float:
@@ -442,6 +449,7 @@ class Report:
                 }
                 for item in self.function_findings
             ],
+            "malformed_records": list(self.malformed_records),
             "known_over_budget_stale_caps": [
                 {"function_id": func_id, "cap": cap, "measured": measured}
                 for func_id, cap, measured in self.stale_caps
@@ -488,11 +496,24 @@ class Report:
             )
             lines.extend(item.line() for item in self.function_findings)
             lines.append(FUNCTION_REMEDY)
+        if self.malformed_records:
+            shown = ", ".join(_sanitise_diagnostic(n) for n in self.malformed_records[:5])
+            more = (
+                f" and {len(self.malformed_records) - 5} more"
+                if len(self.malformed_records) > 5
+                else ""
+            )
+            lines.append(
+                f"[X] {len(self.malformed_records)} per-test record(s) have no usable "
+                f"{self.phase}-phase time and were not judged: {shown}{more}"
+            )
         if self.stale_caps:
             lines.append(
                 f"[WARN] {len(self.stale_caps)} KNOWN_PARAMETRISED_OVER_BUDGET cap(s) "
-                "above the measured case count; lower each to the measured count so "
-                "the cut cases cannot grow back (warn-only):"
+                "above the measured case count. If cases were removed, lower the cap "
+                "to the measured count in the same PR so they cannot grow back; a "
+                "skipped or unmeasured case also lowers the count, so confirm before "
+                "lowering (warn-only):"
             )
             lines.extend(
                 f"  - {_sanitise_diagnostic(func_id)}: cap {cap}, measured {measured}"
@@ -571,8 +592,9 @@ class Report:
                 "",
                 "### Known over-budget caps above the measured count (warn-only)",
                 "",
-                "Lower each cap in `KNOWN_PARAMETRISED_OVER_BUDGET` to the measured "
-                "count so the cut cases cannot grow back.",
+                "If cases were removed, lower the cap in `KNOWN_PARAMETRISED_OVER_BUDGET` "
+                "to the measured count so they cannot grow back. A skipped or unmeasured "
+                "case also lowers the count, so confirm before lowering.",
                 "",
                 "| Function | Cap | Measured |",
                 "|---|---:|---:|",
@@ -809,6 +831,7 @@ def load_tests(
     *,
     phase: str = DEFAULT_PHASE,
     skipped: list[str] | None = None,
+    malformed: list[str] | None = None,
 ) -> tuple[list[TestCost], list[str]]:
     """Read per-test costs from every metrics artefact under `paths`.
 
@@ -834,10 +857,19 @@ def load_tests(
         axis = source_axis(path)
         for record in metrics["tests"]:
             reasons = record.get("marker_reasons") or {}
-            cpu_map = record["cpu_seconds"]
-            wall_map = record["wall_seconds"]
-            selected_cpu = float(cpu_map[phase])
-            selected_wall = float(wall_map[phase])
+            try:
+                cpu_map = record["cpu_seconds"]
+                wall_map = record["wall_seconds"]
+                selected_cpu = float(cpu_map[phase])
+                selected_wall = float(wall_map[phase])
+            except (KeyError, TypeError, ValueError):
+                # With `malformed` given, a record without a usable time for
+                # the selected phase is named there and the rest are still
+                # read; without it the error propagates, as before.
+                if malformed is None:
+                    raise
+                malformed.append(str(record.get("node_id", "<no node_id>")))
+                continue
             call_cpu = _safe_optional_call_float(
                 cpu_map, selected_phase=phase, selected_value=selected_cpu
             )
@@ -2170,8 +2202,11 @@ def main(argv: list[str] | None = None) -> int:
     """Run the cost-marker and warn-only dynamic CPU budget CLI."""
     args = _parse_args(argv)
     skipped: list[str] = []
+    malformed: list[str] = []
     try:
-        tests, sources = load_tests(args.paths, phase=args.phase, skipped=skipped)
+        tests, sources = load_tests(
+            args.paths, phase=args.phase, skipped=skipped, malformed=malformed
+        )
     except UnsupportedMetricsSchema as exc:
         print(f"[X] {exc}")
         return 2
@@ -2210,6 +2245,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[X] {exc}")
         return 2
     report.advisory_errors.extend(extra_advisory_errors)
+    if args.test_files is not None:
+        wanted = {_posix_path(path) for path in args.test_files}
+        malformed = [n for n in malformed if node_file(n) in wanted]
+    report.malformed_records = sorted(set(malformed))
     serialized_json: str | None = None
     if args.json_path:
         try:

@@ -11,9 +11,18 @@ Freezing is a post-publication step, because it installs the release's
 published wheel. The release PR adds the new tag to ``RELEASE_LINEAGE``,
 ``CURRENT_SCHEMA_VERSIONS`` and the index's ``pending`` list; once the wheel
 is on PyPI, a follow-up PR runs ``--release <tag>``, which writes the leaf
-and drops the tag from ``pending``. ``--check`` fails if a formal release has
-neither an artefact nor a pending entry, if ``pending`` holds anything but
-the newest formal release, or if a pending release already has an artefact.
+and drops the tag from ``pending``. Every registry entry outside
+``PRE_SCHEMA_RELEASES`` is a formal release of the YAML-schema era.
+``--check`` fails if such a release has no ``schema_version`` in the
+registry, if the release maps here disagree with the registry or with each
+other, if a formal release has neither an artefact nor a pending entry, if
+``pending`` holds anything but the newest formal release or a tag missing
+from either map, or if a pending release already has an artefact.
+
+``--release`` reads and validates the index before it installs anything,
+prepares every file it will write, and then publishes them together:
+temporary files renamed into place, the index last. If any step fails, the
+artefact tree is left as it was.
 
 The export runs inside each release's own environment, in
 ``freeze_configuration_schema_inner.py``, which also holds the closing rule
@@ -85,6 +94,23 @@ CURRENT_SCHEMA_VERSIONS: dict[str, str] = {
     "2026.6.5": "2026.5",
 }
 
+# Registry tags before the YAML-schema era: they have no configuration
+# schema to freeze. This is the one list of exceptions; every other
+# registry entry is a formal release that needs a frozen schema or a
+# pending entry.
+PRE_SCHEMA_RELEASES: frozenset[str] = frozenset({
+    "2016a",
+    "2017a",
+    "2017b",
+    "2018a",
+    "2018b",
+    "2018c",
+    "2019a",
+    "2020a",
+    "2021a",
+    "2025.7.6",
+})
+
 LEAF_FILES = ("schema.json", "manifest.json")
 RELEASE_TAG = re.compile(r"\d+\.\d+\.\d+(\.\d+)?")
 
@@ -133,7 +159,10 @@ def release_key(tag: str) -> tuple[int, ...]:
 
 def newest_release() -> str:
     """Return the newest formal release in ``RELEASE_LINEAGE``."""
-    return max(RELEASE_LINEAGE, key=release_key)
+    return max(
+        (tag for tag in RELEASE_LINEAGE if RELEASE_TAG.fullmatch(tag)),
+        key=release_key,
+    )
 
 
 def lineage_labels() -> list[str]:
@@ -141,15 +170,27 @@ def lineage_labels() -> list[str]:
     return list(_version_constant("SCHEMA_VERSIONS"))
 
 
-def registry_lineages() -> dict[str, str]:
-    """Release tag -> schema_version for every registry entry that has one."""
+def registry_entries() -> dict[str, str | None]:
+    """Release tag -> schema_version (``None`` when absent) for every registry entry."""
     import yaml
 
     data = yaml.safe_load(REGISTRY.read_text(encoding="utf-8"))
     return {
-        str(entry["tag"]): str(entry["schema_version"])
+        str(entry["tag"]): (
+            None
+            if entry.get("schema_version") is None
+            else str(entry["schema_version"])
+        )
         for entry in data.get("versions", [])
-        if entry.get("schema_version") is not None
+    }
+
+
+def registry_lineages() -> dict[str, str]:
+    """Release tag -> schema_version for every formal release in the registry."""
+    return {
+        tag: version
+        for tag, version in registry_entries().items()
+        if version is not None and tag not in PRE_SCHEMA_RELEASES
     }
 
 
@@ -304,31 +345,60 @@ def export(python: Path) -> tuple[bytes, dict]:
 
 
 def read_pending() -> list[str]:
-    """Return the ``pending`` list of the committed index (empty if none)."""
+    """Return the committed index's ``pending`` tags, refusing a malformed index."""
     if not INDEX.is_file():
         return []
-    return list(json.loads(INDEX.read_text(encoding="utf-8")).get("pending", []))
+    problems: list[str] = []
+    pending = _read_pending_entries(
+        json.loads(INDEX.read_text(encoding="utf-8")), problems
+    )
+    if problems:
+        raise FreezeFailure("; ".join(problems))
+    return pending
 
 
-def build_index(pending: list[str]) -> dict:
-    """Return the index for the leaves on disk and the given pending tags."""
+def build_index(
+    pending: list[str], extra: dict[tuple[str, str], bytes] | None = None
+) -> dict:
+    """Return the index for the leaves on disk, plus ``extra`` leaves not written yet.
+
+    ``extra`` maps ``(lineage, release)`` to that leaf's manifest bytes.
+    """
     lineages: dict[str, dict[str, str]] = {}
     for manifest_path in sorted(ARTEFACTS.glob("*/*/manifest.json")):
         release, lineage = manifest_path.parent.name, manifest_path.parent.parent.name
         lineages.setdefault(lineage, {})[release] = digest_bytes(
             manifest_path.read_bytes()
         )
+    for (lineage, release), manifest_bytes in (extra or {}).items():
+        lineages.setdefault(lineage, {})[release] = digest_bytes(manifest_bytes)
+    lineages = {
+        lineage: dict(sorted(releases.items()))
+        for lineage, releases in sorted(lineages.items())
+    }
     return {"lineages": lineages, "pending": sorted(set(pending), key=release_key)}
 
 
-def freeze_release(version: str, work: Path) -> None:
+def release_lineage(version: str) -> str:
+    """Return the lineage of a release to freeze, refusing one the maps do not hold."""
     lineage = RELEASE_LINEAGE.get(version)
     if lineage is None:
         raise FreezeFailure(f"{version} is not a release in RELEASE_LINEAGE")
+    if version not in CURRENT_SCHEMA_VERSIONS:
+        raise FreezeFailure(f"{version} is not a release in CURRENT_SCHEMA_VERSIONS")
     if lineage not in lineage_labels():
         raise FreezeFailure(
             f"lineage {lineage!r} of {version} is not in SCHEMA_VERSIONS"
         )
+    return lineage
+
+
+def prepare_release(version: str, work: Path) -> tuple[str, bytes, bytes]:
+    """Export one release; return its lineage, schema bytes and manifest bytes.
+
+    Nothing under ``ARTEFACTS`` is written here.
+    """
+    lineage = release_lineage(version)
     release = pypi_release(version)
     python, wheel = install_release(version, work, release)
     schema_bytes, record = export(python)
@@ -362,13 +432,87 @@ def freeze_release(version: str, work: Path) -> None:
         },
         "generator": "scripts/data_model/freeze_configuration_schema.py",
     }
-    leaf = ARTEFACTS / lineage / version
-    leaf.mkdir(parents=True, exist_ok=True)
-    (leaf / "schema.json").write_bytes(schema_bytes)
-    (leaf / "manifest.json").write_bytes(dump_json(manifest))
-    pending = [tag for tag in read_pending() if tag != version]
-    INDEX.write_bytes(dump_json(build_index(pending)))
-    print(f"froze {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
+    return lineage, schema_bytes, dump_json(manifest)
+
+
+def _publish_files(files: dict[Path, bytes]) -> None:
+    """Write ``files`` together, or not at all.
+
+    Every file is first written to a temporary file beside its target; the
+    temporary files are then renamed into place in order. If any step
+    fails, the targets already replaced get their old bytes back (or are
+    removed if they did not exist), the directories made here are removed,
+    and ``FreezeFailure`` is raised.
+    """
+    originals = {path: path.read_bytes() if path.is_file() else None for path in files}
+    made: list[Path] = []
+    temps: dict[Path, Path] = {}
+    replaced: list[Path] = []
+    try:
+        for path, data in files.items():
+            temps[path] = _stage(path, data, made)
+        for path, temp in temps.items():
+            os.replace(temp, path)
+            replaced.append(path)
+    except OSError as exc:
+        _roll_back(originals, replaced, made)
+        raise FreezeFailure(
+            f"publishing failed, artefacts left as they were: {exc}"
+        ) from exc
+    finally:
+        for temp in temps.values():
+            temp.unlink(missing_ok=True)
+
+
+def _stage(path: Path, data: bytes, made: list[Path]) -> Path:
+    """Write ``data`` to a temporary file beside ``path``; record directories made."""
+    missing = []
+    parent = path.parent
+    while not parent.exists():
+        missing.append(parent)
+        parent = parent.parent
+    for directory in reversed(missing):
+        directory.mkdir()
+        made.append(directory)
+    handle, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    with os.fdopen(handle, "wb") as stream:
+        stream.write(data)
+    return Path(name)
+
+
+def _roll_back(
+    originals: dict[Path, bytes | None], replaced: list[Path], made: list[Path]
+) -> None:
+    """Give replaced targets their old bytes back and remove what was made."""
+    for path in reversed(replaced):
+        if originals[path] is None:
+            path.unlink()
+        else:
+            path.write_bytes(originals[path])
+    for directory in reversed(made):
+        for leftover in directory.iterdir():
+            leftover.unlink()
+        directory.rmdir()
+
+
+def freeze_releases(versions: list[str], work: Path) -> None:
+    """Freeze ``versions``: validate, prepare every leaf, then publish them together."""
+    pending = read_pending()
+    for version in versions:
+        release_lineage(version)
+    prepared = {version: prepare_release(version, work) for version in versions}
+    files: dict[Path, bytes] = {}
+    extra: dict[tuple[str, str], bytes] = {}
+    for version, (lineage, schema_bytes, manifest_bytes) in prepared.items():
+        leaf = ARTEFACTS / lineage / version
+        files[leaf / "schema.json"] = schema_bytes
+        files[leaf / "manifest.json"] = manifest_bytes
+        extra[lineage, version] = manifest_bytes
+    index = build_index([tag for tag in pending if tag not in prepared], extra)
+    files[INDEX] = dump_json(index)
+    _publish_files(files)
+    for version, (lineage, schema_bytes, _) in prepared.items():
+        print(f"froze {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
 
 
 def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
@@ -390,6 +534,45 @@ def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
     return [tag for tag in pending if tag not in malformed]
 
 
+def _map_problems(entries: dict[str, str | None], known: list[str]) -> list[str]:
+    """Check the release maps against the registry, each other and SCHEMA_VERSIONS."""
+    problems = [
+        f"pre-schema release {tag} (PRE_SCHEMA_RELEASES) is not in registry.yaml"
+        for tag in sorted(PRE_SCHEMA_RELEASES - set(entries))
+    ]
+    for tag, version in sorted(entries.items()):
+        if tag in PRE_SCHEMA_RELEASES:
+            if version is not None:
+                problems.append(
+                    f"pre-schema release {tag} has schema_version {version!r} "
+                    "in registry.yaml"
+                )
+        elif version is None:
+            problems.append(
+                f"release {tag} has no schema_version in registry.yaml; give it "
+                "one, or list it in PRE_SCHEMA_RELEASES"
+            )
+        elif not RELEASE_TAG.fullmatch(tag):
+            problems.append(f"release {tag} in registry.yaml is not a CalVer tag")
+    registry = registry_lineages()
+    if registry != RELEASE_LINEAGE:
+        problems.append(
+            "RELEASE_LINEAGE does not match the schema_version entries of "
+            f"registry.yaml: {sorted(set(registry.items()) ^ set(RELEASE_LINEAGE.items()))}"
+        )
+    if set(CURRENT_SCHEMA_VERSIONS) != set(RELEASE_LINEAGE):
+        problems.append(
+            "RELEASE_LINEAGE and CURRENT_SCHEMA_VERSIONS name different releases: "
+            f"{sorted(set(CURRENT_SCHEMA_VERSIONS) ^ set(RELEASE_LINEAGE))}"
+        )
+    problems += [
+        f"release {release}: lineage label {lineage!r} is not in SCHEMA_VERSIONS"
+        for release, lineage in sorted(RELEASE_LINEAGE.items())
+        if lineage not in known
+    ]
+    return problems
+
+
 def _pending_problems(
     pending: list[str],
     expected: set[tuple[str, str]],
@@ -402,9 +585,19 @@ def _pending_problems(
         for lineage, release in sorted(expected - on_disk)
         if release not in pending
     ]
-    newest = newest_release()
+    newest = newest_release() if RELEASE_LINEAGE else None
     frozen = {release for _, release in on_disk}
     for tag in pending:
+        missing = [
+            name
+            for name, release_map in (
+                ("RELEASE_LINEAGE", RELEASE_LINEAGE),
+                ("CURRENT_SCHEMA_VERSIONS", CURRENT_SCHEMA_VERSIONS),
+            )
+            if tag not in release_map
+        ]
+        if missing:
+            problems.append(f"pending release {tag} is not in {' or '.join(missing)}")
         if tag != newest:
             problems.append(
                 f"pending holds {tag}, which is not the newest formal release "
@@ -412,6 +605,42 @@ def _pending_problems(
             )
         if tag in frozen:
             problems.append(f"release {tag} is pending but already has an artefact")
+    return problems
+
+
+def _leaf_problems(lineage: str, release: str) -> list[str]:
+    """Check one leaf: files, canonical bytes, digests, closure, schema version."""
+    leaf = ARTEFACTS / lineage / release
+    missing = [name for name in LEAF_FILES if not (leaf / name).is_file()]
+    if missing:
+        return [f"{lineage}/{release}: missing {', '.join(missing)}"]
+    problems = []
+    manifest_bytes = (leaf / "manifest.json").read_bytes()
+    manifest = json.loads(manifest_bytes)
+    if manifest_bytes != dump_json(manifest):
+        problems.append(f"{lineage}/{release}/manifest.json is not canonical")
+    data = (leaf / "schema.json").read_bytes()
+    if digest_bytes(data) != manifest["files"]["schema.json"]:
+        problems.append(f"{lineage}/{release}/schema.json: digest mismatch")
+    schema = json.loads(data)
+    if data != inner.canonical_bytes(schema):
+        problems.append(f"{lineage}/{release}/schema.json is not canonical")
+    try:
+        left_open = inner.unclosed_objects(schema)
+    except inner.UnhandledSchemaForm as exc:
+        problems.append(f"{lineage}/{release}/schema.json: {exc}")
+        left_open = []
+    if left_open:
+        problems.append(
+            f"{lineage}/{release}/schema.json leaves {len(left_open)} object "
+            f"schemas open, first {left_open[0]}"
+        )
+    expected = CURRENT_SCHEMA_VERSIONS.get(release)
+    if expected is not None and manifest.get("current_schema_version") != expected:
+        problems.append(
+            f"{lineage}/{release}: current_schema_version "
+            f"{manifest.get('current_schema_version')!r} is not {expected!r}"
+        )
     return problems
 
 
@@ -426,48 +655,14 @@ def check() -> list[str]:
         problems.append("artefacts/index.json does not match the leaves on disk")
     if INDEX.read_bytes() != dump_json(index):
         problems.append("artefacts/index.json is not in canonical form")
-    registry = registry_lineages()
-    if registry != RELEASE_LINEAGE:
-        problems.append(
-            "RELEASE_LINEAGE does not match the schema_version entries of "
-            f"registry.yaml: {sorted(set(registry.items()) ^ set(RELEASE_LINEAGE.items()))}"
-        )
-    known = lineage_labels()
+    problems += _map_problems(registry_entries(), lineage_labels())
     expected = {(lineage, release) for release, lineage in RELEASE_LINEAGE.items()}
     on_disk = {(p.parent.name, p.name) for p in ARTEFACTS.glob("*/*") if p.is_dir()}
     for lineage, release in sorted(on_disk - expected):
         problems.append(f"{lineage}/{release} is not a release in RELEASE_LINEAGE")
     problems += _pending_problems(pending, expected, on_disk)
     for lineage, release in sorted(on_disk & expected):
-        leaf = ARTEFACTS / lineage / release
-        if lineage not in known:
-            problems.append(f"lineage label {lineage!r} is not in SCHEMA_VERSIONS")
-        missing = [name for name in LEAF_FILES if not (leaf / name).is_file()]
-        if missing:
-            problems.append(f"{lineage}/{release}: missing {', '.join(missing)}")
-            continue
-        manifest_bytes = (leaf / "manifest.json").read_bytes()
-        manifest = json.loads(manifest_bytes)
-        if manifest_bytes != dump_json(manifest):
-            problems.append(f"{lineage}/{release}/manifest.json is not canonical")
-        data = (leaf / "schema.json").read_bytes()
-        if digest_bytes(data) != manifest["files"]["schema.json"]:
-            problems.append(f"{lineage}/{release}/schema.json: digest mismatch")
-        schema = json.loads(data)
-        if data != inner.canonical_bytes(schema):
-            problems.append(f"{lineage}/{release}/schema.json is not canonical")
-        left_open = inner.unclosed_objects(schema)
-        if left_open:
-            problems.append(
-                f"{lineage}/{release}/schema.json leaves {len(left_open)} object "
-                f"schemas open, first {left_open[0]}"
-            )
-        if manifest.get("current_schema_version") != CURRENT_SCHEMA_VERSIONS[release]:
-            problems.append(
-                f"{lineage}/{release}: current_schema_version "
-                f"{manifest.get('current_schema_version')!r} is not "
-                f"{CURRENT_SCHEMA_VERSIONS[release]!r}"
-            )
+        problems += _leaf_problems(lineage, release)
     return problems
 
 
@@ -495,8 +690,7 @@ def main(argv: list[str] | None = None) -> int:
         with tempfile.TemporaryDirectory(prefix="freeze-env-") as tmp:
             work = (args.work_dir or Path(tmp)).resolve()
             work.mkdir(parents=True, exist_ok=True)
-            for version in args.release:
-                freeze_release(version, work)
+            freeze_releases(args.release, work)
     except FreezeFailure as exc:
         print(f"FAIL {exc}", file=sys.stderr)
         return 1

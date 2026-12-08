@@ -8,7 +8,8 @@ tolerates the module layout of every release since 2025.10.15
 ``supy.data_model.configuration`` after it).
 
 It closes the release's schema to unknown keys, refuses to write it if any
-object schema with named properties is left open, writes it as canonical
+object schema with named properties is left open or if a schema keyword
+holds a form the walker does not handle (``SCHEMA_FORMS``), writes it as canonical
 bytes to ``--schema`` and writes a small JSON record to ``--out``: the
 package's ``CURRENT_SCHEMA_VERSION``, the defs the export left open before
 closing, and the versions the export was made with.
@@ -33,31 +34,45 @@ import warnings
 
 ROOT = "#"
 
-# Keywords whose value is a schema, a list of schemas, or a map of name ->
-# schema (JSON Schema 2020-12 plus the draft-07 spellings pydantic may emit).
-# Nothing else is walked, so literal data (default, examples, const, enum)
-# is never read as a schema.
-SCHEMA_KEYWORDS = (
-    "additionalItems",
-    "additionalProperties",
-    "contains",
-    "else",
-    "if",
-    "items",
-    "not",
-    "propertyNames",
-    "then",
-    "unevaluatedItems",
-    "unevaluatedProperties",
-)
-SCHEMA_LIST_KEYWORDS = ("allOf", "anyOf", "oneOf", "prefixItems")
-SCHEMA_MAP_KEYWORDS = (
-    "$defs",
-    "definitions",
-    "dependentSchemas",
-    "patternProperties",
-    "properties",
-)
+# Every JSON Schema keyword whose value holds schemas, in draft-07 and
+# 2020-12 (with 2019-09's contentSchema), and the forms its value may take:
+#   schema       one schema (an object or a boolean);
+#   list         an array of schemas;
+#   map          an object of name -> schema;
+#   schema|list  items and additionalItems: one schema, or draft-07's array;
+#   dependencies draft-07: name -> a schema, or an array of property names.
+# The walker follows these keywords only, so literal data (default,
+# examples, const, enum) and the exports' own annotations (unit,
+# display_name, ...) are never read as schemas. A keyword of this table
+# whose value takes any other form is refused, not skipped.
+SCHEMA_FORMS: dict[str, str] = {
+    "additionalItems": "schema|list",
+    "additionalProperties": "schema",
+    "allOf": "list",
+    "anyOf": "list",
+    "contains": "schema",
+    "contentSchema": "schema",
+    "definitions": "map",
+    "$defs": "map",
+    "dependencies": "dependencies",
+    "dependentSchemas": "map",
+    "else": "schema",
+    "if": "schema",
+    "items": "schema|list",
+    "not": "schema",
+    "oneOf": "list",
+    "patternProperties": "map",
+    "prefixItems": "list",
+    "properties": "map",
+    "propertyNames": "schema",
+    "then": "schema",
+    "unevaluatedItems": "schema",
+    "unevaluatedProperties": "schema",
+}
+
+
+class UnhandledSchemaForm(ValueError):
+    """A schema keyword holds a value of a form the walker does not handle."""
 
 
 def canonical_bytes(obj: Any) -> bytes:
@@ -66,20 +81,57 @@ def canonical_bytes(obj: Any) -> bytes:
     return (text + "\n").encode("ascii")
 
 
+def _is_schema(value: Any) -> bool:
+    return isinstance(value, (dict, bool))
+
+
+def _children(node: dict[str, Any], path: str):
+    """Yield ``(subschema, pointer)`` for the schemas directly under ``node``."""
+    for key, form in SCHEMA_FORMS.items():
+        if key not in node:
+            continue
+        value, where = node[key], f"{path}/{key}"
+        if _is_schema(value) and form in {"schema", "schema|list"}:
+            yield value, where
+        elif isinstance(value, list) and form in {"list", "schema|list"}:
+            if not all(_is_schema(item) for item in value):
+                raise UnhandledSchemaForm(
+                    f"{where} holds an array item that is not a schema"
+                )
+            yield from ((item, f"{where}/{i}") for i, item in enumerate(value))
+        elif isinstance(value, dict) and form == "map":
+            for name, sub in value.items():
+                if not _is_schema(sub):
+                    raise UnhandledSchemaForm(f"{where}/{name} is not a schema")
+                yield sub, f"{where}/{name}"
+        elif isinstance(value, dict) and form == "dependencies":
+            for name, sub in value.items():
+                if _is_schema(sub):
+                    yield sub, f"{where}/{name}"
+                elif not (
+                    isinstance(sub, list) and all(isinstance(n, str) for n in sub)
+                ):
+                    raise UnhandledSchemaForm(
+                        f"{where}/{name} is neither a schema nor a list of names"
+                    )
+        else:
+            raise UnhandledSchemaForm(
+                f"{where} has a form the walker does not handle "
+                f"({type(value).__name__}; expected {form})"
+            )
+
+
 def _walk(node: Any, path: str):
-    """Yield ``(schema, pointer)`` for ``node`` and every schema below it."""
+    """Yield ``(schema, pointer)`` for ``node`` and every schema below it.
+
+    Raises ``UnhandledSchemaForm`` for a keyword of ``SCHEMA_FORMS`` whose
+    value is not of a form listed there.
+    """
     if not isinstance(node, dict):
         return
     yield node, path
-    for key in SCHEMA_KEYWORDS:
-        if key in node:
-            yield from _walk(node[key], f"{path}/{key}")
-    for key in SCHEMA_LIST_KEYWORDS:
-        for i, item in enumerate(node.get(key) or ()):
-            yield from _walk(item, f"{path}/{key}/{i}")
-    for key in SCHEMA_MAP_KEYWORDS:
-        for name, sub in (node.get(key) or {}).items():
-            yield from _walk(sub, f"{path}/{key}/{name}")
+    for child, pointer in list(_children(node, path)):
+        yield from _walk(child, pointer)
 
 
 def _def_name(pointer: str) -> str:
@@ -184,8 +236,9 @@ def main(argv=None) -> int:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         config_cls = import_config_class()
-        schema, opened = close_schema(config_cls.model_json_schema())
+        export = config_cls.model_json_schema()
     try:
+        schema, opened = close_schema(export)
         require_closed(schema)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc

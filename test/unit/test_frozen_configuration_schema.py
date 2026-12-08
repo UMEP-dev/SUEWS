@@ -8,8 +8,9 @@ a change to any of them fails until the pin is changed with it.
 The artefacts are the releases' exports alone, without the input forms
 their loaders also accepted (gh#2734 adds those). The errors that
 ``jsonschema`` reports when each release's own sample is checked against its
-bare export are pinned below as a snapshot, so that any change to the
-artefacts or the samples shows. The snapshot says nothing about whether a
+bare export are pinned below as a snapshot, which detects changes to those
+recorded validation errors (a change to a sample that leaves its errors
+unchanged does not show). The snapshot says nothing about whether a
 release's loader accepted its sample; gh#2734 checks the samples against the
 accepted forms.
 """
@@ -178,7 +179,7 @@ def test_release_mapping_is_pinned() -> None:
     assert set(lineages) == set(RELEASE_LINEAGE.values())
     for release, lineage in RELEASE_LINEAGE.items():
         assert lineage in SCHEMA_VERSIONS
-        assert list(lineages[lineage]) == [release]
+        assert release in lineages[lineage]
         manifest = json.loads(
             (ARTEFACTS / lineage / release / "manifest.json").read_bytes()
         )
@@ -206,7 +207,9 @@ def test_schema_returns_the_callers_own_copy() -> None:
     assert frozen_schema.schema("2025.12")["$defs"]
 
 
-@pytest.mark.parametrize("label", ["0.1", "2026.6", "2025.11", "", "not-a-label"])
+# 1999.1 is a synthetic label that no release will ever carry, so the test
+# holds whatever the release calendar brings.
+@pytest.mark.parametrize("label", ["0.1", "1999.1", "2025.11", "", "not-a-label"])
 def test_schema_refuses_unknown_labels(label: str) -> None:
     with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
         frozen_schema.schema(label)
@@ -218,11 +221,70 @@ def test_schema_refuses_a_pending_release(
     copied = tmp_path / "artefacts"
     shutil.copytree(ARTEFACTS, copied)
     index = json.loads((copied / "index.json").read_text(encoding="utf-8"))
-    index["pending"] = ["2026.12.1"]
+    index["pending"] = ["9999.1.1"]
     (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
     monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
     with pytest.raises(frozen_schema.FrozenSchemaError, match="no frozen"):
-        frozen_schema.schema("2026.12.1")
+        frozen_schema.schema("9999.1.1")
+
+
+HOTFIX = "2026.6.5.1"
+
+
+def _add_hotfix(copied: Path, schema_bytes: bytes) -> None:
+    """Add 2026.6.5.1 to lineage 2026.5 with a full, valid digest chain."""
+    base = json.loads((copied / "2026.5" / "2026.6.5" / "manifest.json").read_bytes())
+    leaf = copied / "2026.5" / HOTFIX
+    leaf.mkdir()
+    (leaf / "schema.json").write_bytes(schema_bytes)
+    manifest = {
+        **base,
+        "release": HOTFIX,
+        "files": {"schema.json": _digest(schema_bytes)},
+        "package": {**base["package"], "version": HOTFIX},
+    }
+    manifest_bytes = json.dumps(manifest, sort_keys=True).encode("ascii")
+    (leaf / "manifest.json").write_bytes(manifest_bytes)
+    index = json.loads((copied / "index.json").read_bytes())
+    index["lineages"]["2026.5"][HOTFIX] = _digest(manifest_bytes)
+    (copied / "index.json").write_text(json.dumps(index), encoding="utf-8")
+
+
+def test_schema_reads_a_lineage_whose_releases_share_one_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    base_bytes = (copied / "2026.5" / "2026.6.5" / "schema.json").read_bytes()
+    _add_hotfix(copied, base_bytes)
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    expected = json.loads(base_bytes)
+    assert frozen_schema.schema("2026.6.5") == expected
+    assert frozen_schema.schema(HOTFIX) == expected
+    assert frozen_schema.schema("2026.5") == expected
+
+
+def test_schema_refuses_a_lineage_whose_releases_differ(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    copied = tmp_path / "artefacts"
+    shutil.copytree(ARTEFACTS, copied)
+    base_bytes = (copied / "2026.5" / "2026.6.5" / "schema.json").read_bytes()
+    changed = json.loads(base_bytes)
+    changed["title"] = "a different shape"
+    changed_bytes = (
+        json.dumps(changed, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode("ascii")
+    _add_hotfix(copied, changed_bytes)
+    monkeypatch.setattr(frozen_schema, "_artefacts_root", lambda: copied)
+    # Each release still reads by its own tag; the chain verifies.
+    assert frozen_schema.schema("2026.6.5") == json.loads(base_bytes)
+    assert frozen_schema.schema(HOTFIX) == changed
+    with pytest.raises(
+        frozen_schema.FrozenSchemaError,
+        match=r"different schemas \(2026\.6\.5, 2026\.6\.5\.1\)",
+    ):
+        frozen_schema.schema("2026.5")
 
 
 @pytest.mark.parametrize("target", ["schema.json", "manifest.json"])

@@ -454,9 +454,10 @@ def _publish_files(files: dict[Path, bytes]) -> None:
 
     Every file is first written to a temporary file beside its target; the
     temporary files are then renamed into place in order. If any step
-    fails, the targets already replaced get their old bytes back (or are
-    removed if they did not exist), the directories made here are removed,
-    and ``FreezeFailure`` is raised.
+    fails or is interrupted, the targets already replaced get their old
+    bytes back (or are removed if they did not exist) and the directories
+    made here are removed; an ``OSError`` is raised as ``FreezeFailure``,
+    anything else (such as ``KeyboardInterrupt``) as it was.
     """
     originals = {path: path.read_bytes() if path.is_file() else None for path in files}
     made: list[Path] = []
@@ -468,8 +469,12 @@ def _publish_files(files: dict[Path, bytes]) -> None:
         for path, temp in temps.items():
             os.replace(temp, path)
             replaced.append(path)
-    except OSError as exc:
+    except BaseException as exc:
+        # An interrupt between two renames would otherwise leave a leaf with
+        # no index entry; it is rolled back too, then re-raised as it was.
         _roll_back(originals, replaced, made)
+        if not isinstance(exc, OSError):
+            raise
         raise FreezeFailure(
             f"publishing failed, artefacts left as they were: {exc}"
         ) from exc

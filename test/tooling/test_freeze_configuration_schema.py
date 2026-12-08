@@ -342,6 +342,31 @@ def test_publish_removes_a_temporary_file_whose_write_fails(
     assert _snapshot(isolated) == before
 
 
+def test_publish_rolls_back_when_interrupted_between_renames(
+    isolated: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The new leaf's files are renamed into place, then an interrupt arrives
+    # before the index: the leaf and its directories go again, and the
+    # interrupt is re-raised as it was.
+    before = _snapshot(isolated)
+    leaf = isolated / NEW_LINEAGE / NEW_RELEASE
+    real_replace = os.replace
+
+    def replace(src, dst):
+        if Path(dst) == freezer.INDEX:
+            raise KeyboardInterrupt
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(freezer.os, "replace", replace)
+    with pytest.raises(KeyboardInterrupt):
+        freezer._publish_files({
+            leaf / "schema.json": b"{}\n",
+            leaf / "manifest.json": b"{}\n",
+            freezer.INDEX: b"{}\n",
+        })
+    assert _snapshot(isolated) == before
+
+
 def test_check_fails_when_pending_holds_an_older_release(isolated: Path) -> None:
     _add_release()
     lineage, older = _newest_frozen(isolated)

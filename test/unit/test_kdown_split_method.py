@@ -193,26 +193,51 @@ def test_converter_rejects_mixed_legacy_spartacus_fractions():
         )
 
 
-def test_conflicting_site_direct_fraction_is_refused():
-    """A site-level value the engine would not use is refused, not overwritten (gh#2690)."""
-    with pytest.raises(ValidationError, match=r"sites\[0\]\.properties\.spartacus\.sw_dn_direct_frac"):
-        SUEWSConfig.model_validate(
-            {
-                "model": {
-                    "physics": {
-                        "kdown_split_method": {
-                            "constant": {"sw_dn_direct_frac": 0.61}
-                        }
+def test_site_direct_fraction_follows_model_physics():
+    """The site slot mirrors model.physics; a different site value is not used."""
+    cfg = SUEWSConfig.model_validate(
+        {
+            "model": {
+                "physics": {
+                    "kdown_split_method": {
+                        "constant": {"sw_dn_direct_frac": 0.61}
                     }
-                },
-                "sites": [
-                    {
-                        "gridiv": 1,
-                        "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}},
-                    }
-                ],
-            }
-        )
+                }
+            },
+            "sites": [
+                {
+                    "gridiv": 1,
+                    "properties": {"spartacus": {"sw_dn_direct_frac": 0.2}},
+                }
+            ],
+        }
+    )
+
+    slot = cfg.sites[0].properties.spartacus.sw_dn_direct_frac
+    assert getattr(slot, "value", slot) == pytest.approx(0.61)
+
+
+def test_saved_file_with_edited_physics_fraction_reloads(tmp_path):
+    """A saved file carries the mirrored site slot; editing the physics value reloads."""
+    from importlib.resources import as_file, files
+
+    import yaml
+
+    with as_file(files("supy") / "sample_data" / "sample_config.yml") as sample:
+        cfg = SUEWSConfig.from_yaml(str(sample))
+    saved = tmp_path / "saved.yml"
+    cfg.to_yaml(str(saved))
+    data = yaml.safe_load(saved.read_text(encoding="utf-8"))
+    physics = data["model"]["physics"]
+    assert data["sites"][0]["properties"]["spartacus"]["sw_dn_direct_frac"] == 0.45
+    physics["sw_dn_direct_frac"] = 0.6  # the saved file writes the flat form
+    edited = tmp_path / "edited.yml"
+    edited.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    reloaded = SUEWSConfig.from_yaml(str(edited))
+
+    slot = reloaded.sites[0].properties.spartacus.sw_dn_direct_frac
+    assert getattr(slot, "value", slot) == pytest.approx(0.6)
 
 
 def test_model_owned_kdown_direct_fraction_fills_spartacus_slot():

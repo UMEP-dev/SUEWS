@@ -1236,37 +1236,8 @@ class SUEWSConfig(DataModelBase):
 
     @model_validator(mode="after")
     def _sync_kdown_direct_fraction_to_spartacus(self) -> "SUEWSConfig":
-        """Mirror model-owned k-down split fraction to the legacy bridge slot.
-
-        The site-level ``spartacus.sw_dn_direct_frac`` is an internal slot the
-        engine never reads; the value used is ``model.physics``'s. A site value
-        given in the input that differs from it is refused rather than
-        overwritten (an older file's site value is moved to ``model.physics``
-        by the converter before this runs).
-        """
-        import math
-
+        """Mirror model-owned k-down split fraction to the legacy bridge slot."""
         fraction = _unwrap_value(self.model.physics.sw_dn_direct_frac)
-        conflicts = []
-        for index, site in enumerate(self.sites):
-            spartacus = site.properties.spartacus if site.properties is not None else None
-            if spartacus is None or "sw_dn_direct_frac" not in spartacus.model_fields_set:
-                continue
-            given = _unwrap_value(spartacus.sw_dn_direct_frac)
-            try:
-                same = math.isclose(float(given), float(fraction))
-            except (TypeError, ValueError):
-                same = False
-            if not same:
-                conflicts.append(f"sites[{index}].properties.spartacus.sw_dn_direct_frac = {given!r}")
-        if conflicts:
-            raise ValueError(
-                "The direct shortwave fraction is read from "
-                "model.physics.kdown_split_method.constant.sw_dn_direct_frac "
-                f"(here {fraction!r}); a different site-level value is not used: "
-                + "; ".join(conflicts)
-                + ". Set the value under model.physics and remove the site-level key."
-            )
         for site in self.sites:
             if site.properties is not None and site.properties.spartacus is not None:
                 _assign_trusted(

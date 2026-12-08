@@ -640,15 +640,36 @@ def malformed_layer_error(
     return None
 
 
+# Each case runs the model, so the five axes (net radiation scheme, surface,
+# layer, property, invalid value) are covered pairwise rather than as their
+# full 144-case product: every value of every axis appears, and every pair of
+# values from two axes appears in at least one case. A fault tied to one axis
+# or to two axes together (a property checked only at some layers, NaN
+# slipping past one property's check) still fails a case.
+_SLAB, _FACETS = 3, 1003
+_FIRST, _INTERIOR, _BOTTOM = 0, 1, 4
+_NAN = float("nan")
+_MALFORMED_LAYER_CASES = [
+    pytest.param(_SLAB, "paved", _INTERIOR, "dz", 0.0, id="slab-paved-interior-dz-zero"),
+    pytest.param(_FACETS, "water", _FIRST, "dz", -1.0, id="facets-water-first-dz-neg1"),
+    pytest.param(_SLAB, "water", _BOTTOM, "dz", -999.0, id="slab-water-bottom-dz-neg999"),
+    pytest.param(_FACETS, "paved", _FIRST, "dz", _NAN, id="facets-paved-first-dz-nan"),
+    pytest.param(_SLAB, "water", _FIRST, "k", 0.0, id="slab-water-first-k-zero"),
+    pytest.param(_SLAB, "paved", _BOTTOM, "k", -1.0, id="slab-paved-bottom-k-neg1"),
+    pytest.param(_FACETS, "paved", _INTERIOR, "k", -999.0, id="facets-paved-interior-k-neg999"),
+    pytest.param(_SLAB, "water", _BOTTOM, "k", _NAN, id="slab-water-bottom-k-nan"),
+    pytest.param(_FACETS, "paved", _BOTTOM, "rho_cp", 0.0, id="facets-paved-bottom-rho_cp-zero"),
+    pytest.param(_FACETS, "water", _INTERIOR, "rho_cp", -1.0, id="facets-water-interior-rho_cp-neg1"),
+    pytest.param(_SLAB, "water", _FIRST, "rho_cp", -999.0, id="slab-water-first-rho_cp-neg999"),
+    pytest.param(_SLAB, "paved", _INTERIOR, "rho_cp", _NAN, id="slab-paved-interior-rho_cp-nan"),
+]
+
+
 @pytest.mark.parametrize(
-    "net_radiation", [3, 1003], ids=["slab", "facets"], scope="module"
+    "net_radiation,surface,layer,property_name,invalid",
+    _MALFORMED_LAYER_CASES,
+    scope="module",
 )
-@pytest.mark.parametrize("surface", ["paved", "water"], scope="module")
-@pytest.mark.parametrize(
-    "layer", [0, 1, 4], ids=["first", "interior", "bottom"], scope="module"
-)
-@pytest.mark.parametrize("property_name", ["dz", "k", "rho_cp"], scope="module")
-@pytest.mark.parametrize("invalid", [0.0, -1.0, -999.0, float("nan")], scope="module")
 def test_implicit_rejects_malformed_layers(
     malformed_layer_error, net_radiation, surface, layer, property_name, invalid
 ):

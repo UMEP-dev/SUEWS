@@ -137,6 +137,8 @@ def test_only_qec_bldg_description_changes_from_3_1_0():
         else:
             assert after == before
     description = current_by_key["STEBBS", "QEC_bldg_FA"]["description"]
+    assert description.startswith("Energy consumption")
+    assert "per building footprint area" in description
     assert "sensible occupant metabolism" in description
     assert "latent metabolism is not included" in description
 

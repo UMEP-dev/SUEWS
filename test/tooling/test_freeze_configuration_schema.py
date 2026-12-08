@@ -740,6 +740,109 @@ def test_release_refuses_to_change_a_frozen_release_without_force(
     assert freezer.check() == []
 
 
+def test_mark_pending_writes_the_canonical_index(isolated: Path, capsys) -> None:
+    _add_release()
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
+    assert freezer.INDEX.read_bytes() == freezer.dump_json(
+        freezer.build_index([NEW_RELEASE])
+    )
+    assert freezer.read_pending() == [NEW_RELEASE]
+    out = capsys.readouterr().out
+    assert f"marked {NEW_RELEASE} pending" in out
+    assert "frozen configuration schemas: OK" in out
+    marked = _snapshot(isolated)
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 0
+    assert "already pending" in capsys.readouterr().out
+    assert _snapshot(isolated) == marked
+
+
+def test_mark_pending_reports_what_the_release_pr_still_lacks(
+    isolated: Path, capsys
+) -> None:
+    # The registry entry is there but CURRENT_SCHEMA_VERSIONS is not: the tag
+    # is marked, and the check that follows names what is missing.
+    REGISTRY[NEW_RELEASE] = NEW_LINEAGE
+    assert freezer.main(["--mark-pending", NEW_RELEASE]) == 1
+    assert freezer.read_pending() == [NEW_RELEASE]
+    err = capsys.readouterr().err
+    assert f"FAIL pending release {NEW_RELEASE} is not in CURRENT_SCHEMA_VERSIONS" in err
+
+
+@pytest.mark.parametrize("case", ["frozen", "not a tag", "index out of step"])
+def test_mark_pending_refuses(isolated: Path, capsys, case: str) -> None:
+    _add_release()
+    lineage, newest = _newest_frozen(isolated)
+    tag, message = NEW_RELEASE, ""
+    if case == "frozen":
+        tag, message = newest, f"{newest} already has an artefact ({lineage}/{newest})"
+    elif case == "not a tag":
+        tag, message = "2026.12", "'2026.12' is not a release tag"
+    else:
+        index = freezer.build_index([])
+        index["lineages"][lineage][newest] = "sha256:" + "0" * 64
+        freezer.INDEX.write_bytes(freezer.dump_json(index))
+        message = "does not match the leaves on disk; fix it first"
+    before = _snapshot(isolated)
+    assert freezer.main(["--mark-pending", tag]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("FAIL ")
+    assert message in err
+    assert err.count("\n") == 1
+    assert _snapshot(isolated) == before
+
+
+def test_release_reports_pypi_refusal_as_one_fail_line(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    # Step 8 run before the wheel is on PyPI: one FAIL line, no traceback.
+    _add_release()
+    _write_index([NEW_RELEASE])
+    before = _snapshot(isolated)
+
+    def not_found(url, timeout):
+        raise freezer.urllib.error.HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(freezer.urllib.request, "urlopen", not_found)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 1
+    err = capsys.readouterr().err
+    assert err.startswith(f"FAIL supy {NEW_RELEASE} on PyPI")
+    assert "answered HTTP 404" in err
+    assert err.count("\n") == 1
+    assert _snapshot(isolated) == before
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (FileNotFoundError("uv"), "FAIL uv is not on PATH"),
+        (
+            freezer.subprocess.CalledProcessError(2, ["uv", "venv"]),
+            "FAIL uv venv --quiet ... failed with exit status 2",
+        ),
+    ],
+    ids=["uv missing", "uv fails"],
+)
+def test_release_reports_a_uv_failure_as_one_fail_line(
+    isolated: Path, tmp_path: Path, monkeypatch, capsys, error, message
+) -> None:
+    _add_release()
+    _write_index([NEW_RELEASE])
+    monkeypatch.setattr(
+        freezer,
+        "pypi_release",
+        lambda version: {"files": [], "exclude_newer": "2026-12-01T00:00:00Z"},
+    )
+
+    def run(command, **kwargs):
+        raise error
+
+    monkeypatch.setattr(freezer.subprocess, "run", run)
+    argv = ["--release", NEW_RELEASE, "--work-dir", str(tmp_path / "work")]
+    assert freezer.main(argv) == 1
+    assert capsys.readouterr().err == message + "\n"
+
+
 def test_force_needs_release(capsys) -> None:
     with pytest.raises(SystemExit) as caught:
         freezer.main(["--check", "--force"])

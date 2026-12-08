@@ -11,10 +11,10 @@ Every registry entry outside ``PRE_SCHEMA_RELEASES`` is a formal release
 of the YAML-schema era, and its ``schema_version`` in ``registry.yaml`` is
 its lineage label. Freezing is a post-publication step, because it installs
 the release's published wheel. The release PR adds the registry entry, the
-tag's ``CURRENT_SCHEMA_VERSIONS`` entry here and the tag to the index's
-``pending`` list; once the wheel is on PyPI, a follow-up PR runs
-``--release <tag>``, which writes the leaf and drops the tag from
-``pending``. ``--check`` fails if such a release has no
+tag's ``CURRENT_SCHEMA_VERSIONS`` entry here and, with ``--mark-pending``,
+the tag to the index's ``pending`` list; once the wheel is on PyPI, a
+follow-up PR runs ``--release <tag>``, which writes the leaf and drops the
+tag from ``pending``. ``--check`` fails if such a release has no
 ``schema_version`` in the registry, if ``CURRENT_SCHEMA_VERSIONS`` names
 other releases than the registry, if a formal release has neither an
 artefact nor a pending entry, if ``pending`` holds anything but the newest
@@ -45,6 +45,9 @@ Usage
     # closure, mapping
     python scripts/data_model/freeze_configuration_schema.py --check
 
+    # a release PR: add the new tag to the index's pending list, then --check
+    python scripts/data_model/freeze_configuration_schema.py --mark-pending 2026.12.1
+
 A release environment is ``uv venv --python 3.12``; the release's wheel for
 that interpreter is downloaded, checked against PyPI's sha256 and installed
 with ``jsonschema``, ``pyyaml`` and dependencies resolved with
@@ -52,7 +55,8 @@ with ``jsonschema``, ``pyyaml`` and dependencies resolved with
 separate processes, each in a clean environment with ``-P -s``, and the two
 must give the same bytes.
 
-Exit codes: 0 success, 1 a freeze or check failure, 2 usage error.
+Exit codes: 0 success, 1 a freeze or check failure (one ``FAIL`` line each,
+network and ``uv`` failures included), 2 usage error.
 """
 
 from __future__ import annotations
@@ -69,6 +73,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 REPO = Path(__file__).resolve().parents[2]
@@ -209,19 +214,34 @@ def release_lineages() -> dict[str, str]:
 # ---------------------------------------------------------------------------
 
 
+def _fetch(url: str, what: str, timeout: int) -> bytes:
+    """Return the bytes at ``url``; a network failure is a ``FreezeFailure``."""
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as resp:  # noqa: S310
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise FreezeFailure(f"{what}: {url} answered HTTP {exc.code}") from exc
+    except (urllib.error.URLError, OSError) as exc:
+        raise FreezeFailure(f"{what}: {url} could not be read: {exc}") from exc
+
+
 def pypi_release(version: str) -> dict:
     """Return the release's files and the --exclude-newer cut-off."""
-    with urllib.request.urlopen(PYPI_JSON.format(version=version), timeout=60) as resp:  # noqa: S310
-        data = json.load(resp)
-    files = [
-        {
-            "filename": item["filename"],
-            "sha256": item["digests"]["sha256"],
-            "upload_time": item["upload_time_iso_8601"],
-            "url": item["url"],
-        }
-        for item in data["urls"]
-    ]
+    url = PYPI_JSON.format(version=version)
+    raw = _fetch(url, f"supy {version} on PyPI (is the release published yet?)", 60)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+        files = [
+            {
+                "filename": item["filename"],
+                "sha256": item["digests"]["sha256"],
+                "upload_time": item["upload_time_iso_8601"],
+                "url": item["url"],
+            }
+            for item in data["urls"]
+        ]
+    except (UnicodeDecodeError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise FreezeFailure(f"{url}: not the PyPI JSON expected ({exc!r})") from exc
     if not files:
         raise FreezeFailure(f"supy {version} has no files on PyPI")
     last = max(
@@ -232,12 +252,24 @@ def pypi_release(version: str) -> dict:
     return {"files": files, "exclude_newer": cutoff.strftime("%Y-%m-%dT%H:%M:%SZ")}
 
 
+def _run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
+    """Run ``command`` with ``check=True``; a failure is a ``FreezeFailure``."""
+    try:
+        return subprocess.run(command, check=True, **kwargs)
+    except FileNotFoundError as exc:
+        raise FreezeFailure(f"{command[0]} is not on PATH") from exc
+    except subprocess.CalledProcessError as exc:
+        raise FreezeFailure(
+            f"{' '.join(command[:3])} ... failed with exit status {exc.returncode}"
+        ) from exc
+
+
 def _uv_install(python: Path, exclude_newer: str, *requirements, reinstall=()):
     command = ["uv", "pip", "install", "--quiet", "--python", str(python)]
     command += ["--exclude-newer", exclude_newer]
     for name in reinstall:
         command += ["--reinstall-package", name]
-    subprocess.run([*command, *requirements], check=True)
+    _run([*command, *requirements])
 
 
 def _wheel_tags(filename: str) -> set[str]:
@@ -254,19 +286,15 @@ def install_release(version: str, work: Path, release: dict) -> tuple[Path, dict
     """Install the release's own wheel, verified by digest; return (python, wheel)."""
     python = work / f"venv-{version}" / "bin" / "python"
     if not python.exists():
-        subprocess.run(
-            ["uv", "venv", "--quiet", "--python", PYTHON, str(python.parents[1])],
-            check=True,
-        )
+        _run(["uv", "venv", "--quiet", "--python", PYTHON, str(python.parents[1])])
     _uv_install(python, release["exclude_newer"], "packaging")
-    out = subprocess.run(
+    out = _run(
         [
             str(python),
             "-I",
             "-c",
             "from packaging import tags; print('\\n'.join(map(str, tags.sys_tags())))",
         ],
-        check=True,
         capture_output=True,
         text=True,
     )
@@ -285,8 +313,7 @@ def install_release(version: str, work: Path, release: dict) -> tuple[Path, dict
     path = work / "wheels" / chosen["filename"]
     path.parent.mkdir(parents=True, exist_ok=True)
     if not path.is_file() or _sha256(path) != chosen["sha256"]:
-        with urllib.request.urlopen(chosen["url"], timeout=300) as resp:  # noqa: S310
-            path.write_bytes(resp.read())
+        path.write_bytes(_fetch(chosen["url"], chosen["filename"], 300))
     if _sha256(path) != chosen["sha256"]:
         raise FreezeFailure(f"{chosen['filename']}: sha256 does not match PyPI")
     _uv_install(
@@ -583,6 +610,36 @@ def freeze_releases(versions: list[str], work: Path, force: bool = False) -> Non
         print(f"{state} {version} as {lineage}/{version}: {len(schema_bytes)} bytes")
 
 
+def mark_pending(tag: str) -> None:
+    """Add ``tag`` to the index's ``pending`` list, in the canonical form.
+
+    Refused for a tag that is not a release tag, one that already has a leaf,
+    and an index whose ``pending`` list is malformed or whose ``lineages`` do
+    not match the leaves on disk (it is never rewritten over that evidence).
+    Whether the rest of the release PR is in place is left to ``check()``.
+    """
+    if not RELEASE_TAG.fullmatch(tag):
+        raise FreezeFailure(f"{tag!r} is not a release tag (YYYY.M.D or YYYY.M.D.N)")
+    index = _read_json(INDEX.read_bytes()) if INDEX.is_file() else None
+    if not isinstance(index, dict):
+        raise FreezeFailure("artefacts/index.json is missing or not a JSON object")
+    pending = read_pending()
+    if index.get("lineages") != build_index(pending)["lineages"]:
+        raise FreezeFailure(
+            "artefacts/index.json does not match the leaves on disk; fix it first"
+        )
+    frozen = sorted(
+        f"{p.parent.name}/{p.name}" for p in ARTEFACTS.glob(f"*/{tag}") if p.is_dir()
+    )
+    if frozen:
+        raise FreezeFailure(f"{tag} already has an artefact ({frozen[0]})")
+    if tag in pending:
+        print(f"{tag} is already pending in artefacts/index.json")
+        return
+    _publish_files({INDEX: dump_json(build_index([*pending, tag]))})
+    print(f"marked {tag} pending in artefacts/index.json")
+
+
 def _read_pending_entries(index: dict, problems: list[str]) -> list[str]:
     """Return the index's well-formed pending tags, reporting any others."""
     pending = index.get("pending")
@@ -767,6 +824,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--release", action="append", default=[], help="release tag")
     parser.add_argument("--check", action="store_true", help="check the artefacts")
     parser.add_argument(
+        "--mark-pending",
+        metavar="TAG",
+        help="add a newly tagged release to the index's pending list, then check",
+    )
+    parser.add_argument(
         "--work-dir",
         type=Path,
         help="where release environments are built and reused (default: temporary)",
@@ -777,12 +839,14 @@ def main(argv: list[str] | None = None) -> int:
         help="with --release: replace an already-frozen release whose export differs",
     )
     args = parser.parse_args(argv)
-    if bool(args.release) == args.check:
-        parser.error("give --release or --check")
+    if [bool(args.release), args.check, bool(args.mark_pending)].count(True) != 1:
+        parser.error("give one of --release, --check or --mark-pending")
     if args.force and not args.release:
         parser.error("--force applies to --release only")
     try:
-        if args.check:
+        if args.mark_pending:
+            mark_pending(args.mark_pending)
+        if args.check or args.mark_pending:
             problems = check()
             for problem in problems:
                 print(f"FAIL {problem}", file=sys.stderr)

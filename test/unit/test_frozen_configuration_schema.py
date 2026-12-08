@@ -362,9 +362,15 @@ def _bare_schema_errors(document, schema) -> list[tuple[str, str, str]]:
 def test_release_sample_bare_schema_errors_snapshot(release: str) -> None:
     document = _yaml(RELEASE_SAMPLES / f"{release}.yml")
     schema = frozen_schema.schema(release)
-    assert _bare_schema_errors(document, schema) == sorted(
-        map(tuple, SAMPLE_BARE_SCHEMA_ERRORS[release])
-    )
+    found = _bare_schema_errors(document, schema)
+    if release not in SAMPLE_BARE_SCHEMA_ERRORS:
+        # A newly frozen release: the failure prints the entry to review and
+        # add (the release manual's step 8 says so).
+        pytest.fail(
+            f"no snapshot for {release}; add to SAMPLE_BARE_SCHEMA_ERRORS:\n"
+            f"    {release!r}: {found!r},"
+        )
+    assert found == sorted(map(tuple, SAMPLE_BARE_SCHEMA_ERRORS[release]))
 
 
 @pytest.mark.parametrize("release", sorted(RELEASE_LINEAGE))

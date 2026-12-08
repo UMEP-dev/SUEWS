@@ -645,7 +645,10 @@ def malformed_layer_error(
 # full 144-case product: every value of every axis appears, and every pair of
 # values from two axes appears in at least one case. A fault tied to one axis
 # or to two axes together (a property checked only at some layers, NaN
-# slipping past one property's check) still fails a case.
+# slipping past one property's check) still fails a case. The last two rows
+# go beyond pairwise: they put each whole-column absence sentinel (dz = -999,
+# rho_cp = 0) in the first layer, so a predicate that read only layer 1 would
+# mistake a column with one bad layer for an absent one and skip the check.
 _SLAB, _FACETS = 3, 1003
 _FIRST, _INTERIOR, _BOTTOM = 0, 1, 4
 _NAN = float("nan")
@@ -662,6 +665,8 @@ _MALFORMED_LAYER_CASES = [
     pytest.param(_FACETS, "water", _INTERIOR, "rho_cp", -1.0, id="facets-water-interior-rho_cp-neg1"),
     pytest.param(_SLAB, "water", _FIRST, "rho_cp", -999.0, id="slab-water-first-rho_cp-neg999"),
     pytest.param(_SLAB, "paved", _INTERIOR, "rho_cp", _NAN, id="slab-paved-interior-rho_cp-nan"),
+    pytest.param(_FACETS, "water", _FIRST, "dz", -999.0, id="facets-water-first-dz-neg999"),
+    pytest.param(_SLAB, "paved", _FIRST, "rho_cp", 0.0, id="slab-paved-first-rho_cp-zero"),
 ]
 
 

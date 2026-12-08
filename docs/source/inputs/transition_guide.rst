@@ -330,8 +330,8 @@ Upgrading to Schema 2026.6.dev25
 - **Unreadable labels refused**: a ``schema_version`` that no release used,
   or one newer than the installed SUEWS, is refused rather than guessed at.
 - **Site direct fraction**: ``sites[*].properties.spartacus.sw_dn_direct_frac``
-  is filled from ``model.physics``; a different site-level value is refused,
-  because the model never read it.
+  is filled from ``model.physics`` in a current or unlabelled file; a value
+  given at the site is not used.
 
 A file labelled ``2026.6.dev24`` that still used older spellings the dev24
 loader accepted (for example ``netradiationmethod``) is converted on load as
